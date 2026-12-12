@@ -1255,7 +1255,13 @@ composed the key goes to that row's `discard` with the reason in the report (ADR
 loss `unmapped-structure-type`, which a PDF 1.7 reader pays, and refused at 2a, where section
 6.7.3.4's mapping cannot be met from the file (ADR 4815); `as-shown` and `as-if-printed` take
 that loss (ADR 4919), and `no-data-loss` and `state-every-loss` take it and list each type on the
-appended page, by its name and how many elements are of it (ADR 4942). An element a PDF 1.7 reader reads as
+appended page, by its name and how many elements are of it (ADR 4942). The associated files —
+`/AF` in the catalog or a structure element, `/AFRelationship` and `/Thumb` in a file specification —
+are kept byte for byte at the loss `associated-file-relationship`: a PDF 1.7 reader draws every page
+the same and does not read which attached file is the document's source or data, nor the
+attachment's thumbnail; the report and `xmpMM:History` name the loss, `as-shown` and
+`as-if-printed` take it, and no appended page states it, so `append-statement` is a configuration
+error (`doc/questions/A2332`, ADR 7029). An element a PDF 1.7 reader reads as
 another standard type, and anything else the survey finds, is refused by name and listed in the
 report's `past_iso_32000_1`. The survey reads what a PDF/A-2 file may hold, not the whole source:
 the encryption dictionary (section 6.1.3), the catalog's requirements array (section 6.11) and an

@@ -153,7 +153,9 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    `crates/pdf-archive-convert/src/config.rs::Configuration` is what `Configuration::read` makes
    of it, against the one target the run asks for. A `[profile]` table names the profile and its
    one sentence, and its `default` may only be `stop` — a default of anything else would authorise
-   a loss at every site at once. Each `[site."<requirement>"]` table is one row:
+   a loss at every site at once. A loss no one site takes, such as `unmapped-structure-type` or
+   `associated-file-relationship`, which a PDF 2.0 source written at part 2 pays under its new
+   header, is a key of that table too. Each `[site."<requirement>"]` table is one row:
    `site_identifier` holds the name to a requirement `pdf_archive`'s tables define, `site_remedy`
    to the words of `crates/pdf-archive-convert/src/config.rs::Kind` (`stop`, `discard`,
    `preserve`, `derive`, `supply`) or to `append-statement`, a step word of

@@ -1482,6 +1482,12 @@ pub struct Configuration {
     /// in the report and the file's history; `append-statement` takes it and lists each type on
     /// the appended statement page as well (ADR 4942); anything else leaves the refusal in place.
     unmapped_structure_type: StructureLoss,
+    /// `[profile] associated-file-relationship` — whether a PDF 2.0 source written at PDF/A-2 may
+    /// keep its associated files' `/AF`, `/AFRelationship` and `/Thumb` under the loss
+    /// [`Loss::AssociatedFileRelationship`] (Q2332, ADR 7029). No site's key, for
+    /// `unmapped-structure-type`'s reason: the loss is the header rewrite's. `discard` takes it,
+    /// named in the report and the file's history, which is all the owner's answer asks.
+    associated_file_relationship: bool,
     /// `[profile] base`, and the sites read from it (`doc/rfc/0014` section 6).
     inherited: Option<Inherited>,
 }
@@ -1683,6 +1689,7 @@ impl Configuration {
                         .and_then(Value::as_text)
                         .map(str::to_owned);
                     losses = ProfileLosses::read(tbl);
+                    losses.associated_file_relationship = associated_file_key(tbl)?;
                     check_profile_default(tbl)?;
                     press = press_key(tbl)?.map(|path| (path, tbl.line));
                 }
@@ -1765,6 +1772,7 @@ impl Configuration {
             page_not_held: losses.page_not_held,
             tagging_of_preserved_marks: losses.tagging_of_preserved_marks,
             unmapped_structure_type: losses.unmapped_structure_type,
+            associated_file_relationship: losses.associated_file_relationship,
             inherited,
         };
         press_is_assumed(&read, press.map(|(_, line)| line), target)?;
@@ -1891,6 +1899,10 @@ impl Configuration {
             authorised.authorise(Loss::UnmappedStructureType);
             authorised.unmapped_structure_type_stated =
                 self.unmapped_structure_type == StructureLoss::Stated;
+        }
+        // A fifth, the header rewrite's too, at every level of part 2 (ADR 7029).
+        if self.associated_file_relationship {
+            authorised.authorise(Loss::AssociatedFileRelationship);
         }
         authorised
     }
@@ -2756,6 +2768,8 @@ struct ProfileLosses {
     tagging_of_preserved_marks: StructureLoss,
     /// `unmapped-structure-type`.
     unmapped_structure_type: StructureLoss,
+    /// `associated-file-relationship`, read by [`associated_file_key`] since it has no statement.
+    associated_file_relationship: bool,
 }
 
 impl ProfileLosses {
@@ -2766,7 +2780,34 @@ impl ProfileLosses {
             page_not_held: structure_loss_key(tbl, "page-not-held"),
             tagging_of_preserved_marks: structure_loss_key(tbl, MARKS_KEY),
             unmapped_structure_type: structure_loss_key(tbl, UNMAPPED_STRUCTURE_KEY),
+            associated_file_relationship: false,
         }
+    }
+}
+
+/// The `[profile]` key naming the loss `associated-file-relationship` (ADR 7029).
+const ASSOCIATED_FILE_KEY: &str = "associated-file-relationship";
+
+/// `[profile] associated-file-relationship`: `discard` takes the loss, and any other word leaves
+/// the refusal in place, as [`structure_loss_key`] reads its keys — except `append-statement`,
+/// which is refused out loud: no appended page states an associated file, and a profile asking
+/// for one would otherwise get a loss it asked to see stated taken silently (ADR 7029).
+fn associated_file_key(tbl: &toml::Table) -> Result<bool, ConfigError> {
+    match tbl
+        .get(ASSOCIATED_FILE_KEY)
+        .and_then(Value::as_text)
+        .and_then(remedy_word)
+    {
+        Some((Kind::Discard, false)) => Ok(true),
+        Some((Kind::Discard, true)) => Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: "profile".to_owned(),
+            key: ASSOCIATED_FILE_KEY.to_owned(),
+            wanted: "the string \"discard\", since no appended page states an associated file \
+                     (doc/adr/7029)",
+            found: "the string \"append-statement\"",
+        }),
+        _ => Ok(false),
     }
 }
 

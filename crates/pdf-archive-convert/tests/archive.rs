@@ -1882,6 +1882,7 @@ fn image_interpolation_is_a_loss_and_needs_authorising() {
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -2069,6 +2070,7 @@ fn an_annotation_stating_no_flags_is_made_printable_only_with_authorisation() {
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -2476,6 +2478,7 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -7302,6 +7305,7 @@ fn a_signature_widgets_missing_flags_are_answered_by_the_annotation_rule_that_st
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -8653,6 +8657,7 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8734,6 +8739,7 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8817,6 +8823,7 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -8889,6 +8896,7 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -11477,11 +11485,14 @@ fn a_property_its_schemas_description_leaves_out_is_listed_in_that_description()
 #[test]
 fn a_property_whose_value_type_the_packet_does_not_show_stops_the_run_unless_the_operator_said() {
     // `doc/pdf-a-mitigations.md`'s undeterminable case: a structured value needs a custom value
-    // type described in its own right, and the names of *that* type's fields are no more in the
-    // file than its own name is. So the default is to stop, and the operator's `undeterminable =
-    // "discard"` is what drops the property and describes the rest.
+    // type, and ISO 19005-2 section 6.6.2.3.3's Table 5 gives one type one namespace, so a
+    // structure whose fields are stated in two has none the converter can name (ADR 7030). So the
+    // default is to stop, and the operator's `undeterminable = "discard"` is what drops the
+    // property and describes the rest.
     let structured = "<acme:Batch rdf:parseType=\"Resource\">\n\
-         <acme:when>yesterday</acme:when>\n</acme:Batch>\n";
+         <acme:when>yesterday</acme:when>\n\
+         <other:who xmlns:other=\"http://example.com/other/\">someone</other:who>\n\
+         </acme:Batch>\n";
     let source = a_document_carrying(
         a_packet_using_an_undescribed_schema(structured),
         String::new(),
@@ -12389,6 +12400,7 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -12778,6 +12790,7 @@ fn an_annotation_that_drew_nothing_refuses_a_preserve_by_name() {
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     };
     let (report, output) = convert(&source, target, authorised);
     let output = output.expect("the authorised loss converts");
@@ -12843,6 +12856,7 @@ fn every_loss() -> Authorisations {
         printed_rendition: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
+        associated_file_relationship: false,
     }
 }
 
@@ -20448,6 +20462,10 @@ fn the_report_names_the_writings_its_licence_did_not_judge() {
 }
 #[path = "archive/amendment_claims.rs"]
 mod amendment_claims;
+#[path = "archive/associated_files.rs"]
+mod associated_files;
+#[path = "archive/named_value_types.rs"]
+mod named_value_types;
 #[path = "archive/outright_classes.rs"]
 mod outright_classes;
 #[path = "archive/packet_encodings.rs"]

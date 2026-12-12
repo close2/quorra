@@ -47,6 +47,13 @@ tagging-of-preserved-marks = "discard"
 # discards what the window would not have shown, so it takes the loss, named per type in the report
 # and xmpMM:History; level A refuses it whatever this says (ADR 4919).
 unmapped-structure-type = "discard"
+# A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
+# and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
+# the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
+# reader's reading of which attached file is the document's source or data, and the thumbnail,
+# which no window shows of a page. This profile discards what the window
+# would not have shown, so it takes the loss, named in the report and xmpMM:History.
+associated-file-relationship = "discard"
 
 # ---------------------------------------------------------------------------------------------
 # Attachments. Paper carries none. Note that the answer is still `preserve` wherever preserving is

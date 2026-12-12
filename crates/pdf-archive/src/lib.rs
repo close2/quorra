@@ -96,7 +96,7 @@ pub use crate::table::interaction::{
 pub use crate::table::metadata::{
     ContainerField, MisusedProperty, PacketFault, REQUIRED_PREFIXES, UndescribedField,
     UndescribedProperty, UndescribedSchema, dates_stated, extension_container_fields,
-    incomplete_schema_descriptions, metadata_streams, packet_faults,
+    incomplete_schema_descriptions, metadata_streams, packet_faults, predefined_structure_type,
     properties_outside_their_description, properties_outside_their_schema, undescribed_fields,
     undescribed_schemas,
 };

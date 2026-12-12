@@ -1790,6 +1790,26 @@ pub struct SchemaDescription<'a> {
     pub prefix: &'a str,
     /// `pdfaSchema:property` — the properties it defines, in the order they are to be written.
     pub properties: &'a [PropertyDescription<'a>],
+    /// `pdfaSchema:valueType` — the custom value types its properties name, written only where
+    /// there is one: Table 2 makes the field optional.
+    pub value_types: &'a [ValueTypeDescription<'a>],
+}
+
+/// One custom value type of an extension schema, as ISO 19005-2 section 6.6.2.3.3's Table 5 states
+/// one: the strings are the caller's, for [`SchemaDescription`]'s reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueTypeDescription<'a> {
+    /// `pdfaType:type` — the name a property's or a field's value type selects it by.
+    pub name: &'a str,
+    /// `pdfaType:namespaceURI` — the namespace its fields are named in.
+    pub namespace: &'a str,
+    /// `pdfaType:prefix`.
+    pub prefix: &'a str,
+    /// `pdfaType:description` — what the type is, in one sentence for a person.
+    pub description: &'a str,
+    /// `pdfaType:field` — its fields, each written as Table 6 states one; a field's `type_name`
+    /// and `type_namespace` are this type's and are not written again.
+    pub fields: &'a [FieldDescription<'a>],
 }
 
 /// One property of an extension schema, as Table 4's Property value type states one.
@@ -2649,7 +2669,40 @@ fn schema_item(schema: &SchemaDescription<'_>, declare: bool, out: &mut String) 
     for property in schema.properties {
         property_item(property, false, out);
     }
-    out.push_str("</rdf:Seq></pdfaSchema:property>\n</rdf:li>\n");
+    out.push_str("</rdf:Seq></pdfaSchema:property>\n");
+    if !schema.value_types.is_empty() {
+        out.push_str("<pdfaSchema:valueType><rdf:Seq>\n");
+        for kind in schema.value_types {
+            value_type_item(kind, out);
+        }
+        out.push_str("</rdf:Seq></pdfaSchema:valueType>\n");
+    }
+    out.push_str("</rdf:li>\n");
+}
+
+/// One Table 5 structure, as an item of a `pdfaSchema:valueType` sequence, declaring the
+/// `pdfaType` binding it uses itself: the container's own description binds only the three
+/// prefixes every container needs. Its fields are [`field_item`]s, each declaring its own.
+fn value_type_item(kind: &ValueTypeDescription<'_>, out: &mut String) {
+    out.push_str("<rdf:li xmlns:pdfaType=\"");
+    escaped(EXTENSION_TYPE, out);
+    out.push_str("\" rdf:parseType=\"Resource\">\n");
+    for (local, value) in [
+        ("type", kind.name),
+        ("namespaceURI", kind.namespace),
+        ("prefix", kind.prefix),
+        ("description", kind.description),
+    ] {
+        field("pdfaType", local, value, out);
+    }
+    if !kind.fields.is_empty() {
+        out.push_str("<pdfaType:field><rdf:Seq>\n");
+        for described in kind.fields {
+            field_item(described, out);
+        }
+        out.push_str("</rdf:Seq></pdfaType:field>\n");
+    }
+    out.push_str("</rdf:li>\n");
 }
 
 /// One Table 4 structure, as an item of a `pdfaSchema:property` sequence; with `declare`, the
@@ -4142,11 +4195,11 @@ pub(crate) use xfa_form::xml::unescape_noting;
 #[cfg(test)]
 mod tests {
     use super::{
-        DC, EXTENSION, Event, Form, Name, PDF, PropertyDescription, RDF, RESOURCE_EVENT,
-        RequiredPrefix, Schema, SchemaDescription, Supplement, Value, WriteError, XMP, XMP_MM, Xmp,
-        XmpError, describe, empty_packet, instant, one_item_bag_as_seq, packet, record, remove,
-        remove_items, remove_stray_character_data, respell, restate, restate_array_items,
-        restate_simple_value, spelled_date, supplement,
+        DC, Detail, EXTENSION, Event, Form, Name, PDF, PropertyDescription, RDF, RESOURCE_EVENT,
+        RequiredPrefix, Schema, SchemaDescription, Supplement, Value, ValueTypeDescription,
+        WriteError, XMP, XMP_MM, Xmp, XmpError, describe, empty_packet, instant,
+        one_item_bag_as_seq, packet, record, remove, remove_items, remove_stray_character_data,
+        respell, restate, restate_array_items, restate_simple_value, spelled_date, supplement,
     };
     use super::{
         EXTENSION_FIELD, EXTENSION_PROPERTY, EXTENSION_SCHEMA, EXTENSION_TYPE, FieldDescription,
@@ -4192,6 +4245,7 @@ mod tests {
             namespace: "http://acme.example/ns/1.0/",
             prefix: "acme",
             properties: &properties,
+            value_types: &[],
         }];
         let written = describe(&empty_packet(), &schemas).expect("it is written");
         let read = Xmp::parse_detail(&written).expect("and the result parses");
@@ -4205,6 +4259,69 @@ mod tests {
             1,
             "written into the packet's own rdf:RDF rather than beside it"
         );
+    }
+
+    /// A schema stating a custom value type carries it as Table 2's `pdfaSchema:valueType`, a
+    /// sequence of Table 5 structures whose `pdfaType:field` holds Table 6's, and reads back.
+    #[test]
+    fn a_container_states_a_custom_value_type_and_its_fields_and_reads_back() {
+        let properties = [PropertyDescription {
+            name: "Groups",
+            value_type: "Seq GroupsItem",
+            category: "external",
+            description: "described by the converter",
+        }];
+        let fields = [FieldDescription {
+            type_name: "GroupsItem",
+            type_namespace: "http://acme.example/g/",
+            name: "groupName",
+            value_type: "Text",
+            description: "a field",
+        }];
+        let types = [ValueTypeDescription {
+            name: "GroupsItem",
+            namespace: "http://acme.example/g/",
+            prefix: "acmeG",
+            description: "named by the converter",
+            fields: &fields,
+        }];
+        let schemas = [SchemaDescription {
+            name: "an extension schema",
+            namespace: "http://acme.example/ns/1.0/",
+            prefix: "acme",
+            properties: &properties,
+            value_types: &types,
+        }];
+        let written = describe(&empty_packet(), &schemas).expect("it is written");
+        let read = Xmp::parse_detail(&written).expect("and the result parses");
+        let container = read
+            .iter()
+            .find(|property| property.name.namespace == EXTENSION)
+            .expect("the container property");
+        let schema = container
+            .value
+            .array()
+            .and_then(<[Detail]>::first)
+            .expect("one schema");
+        let kind = schema
+            .field(EXTENSION_SCHEMA, "valueType")
+            .and_then(|field| field.value.array())
+            .and_then(<[Detail]>::first)
+            .expect("one value type");
+        let text = |namespace: &str, local: &str| {
+            kind.field(namespace, local)
+                .and_then(|field| field.value.text())
+                .map(str::to_owned)
+        };
+        assert_eq!(text(EXTENSION_TYPE, "type").as_deref(), Some("GroupsItem"));
+        assert_eq!(text(EXTENSION_TYPE, "prefix").as_deref(), Some("acmeG"));
+        let field_name = kind
+            .field(EXTENSION_TYPE, "field")
+            .and_then(|field| field.value.array())
+            .and_then(<[Detail]>::first)
+            .and_then(|field| field.field(EXTENSION_FIELD, "name"))
+            .and_then(|name| name.value.text());
+        assert_eq!(field_name, Some("groupName"));
     }
 
     /// ISO 19005-2 section 6.6.2.3.3's Table 3 namespace, and the prefix it requires.

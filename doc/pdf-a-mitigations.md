@@ -2937,8 +2937,14 @@ ISO 19005-2 6.6.2.3.2 · PDF/A-2b, 2u, 2a · today **built**
   A property whose value type the serialisation does not show is a structure, whose own custom value
   type would need fields nobody wrote — that stops the run unless the row says
   `undeterminable = "discard"`, which cuts the property and describes the rest. The fields of such a
-  structure are in the file; its type's name is not, and whether the converter may name it is
-  `doc/questions/Q2332` (ADR 6854). A packet already
+  structure are in the file; its type's name is not, and the owner's answer to `doc/questions/Q2332`
+  has the converter name it after the property — `<Property>Item` for an array's items,
+  `<Property>Structure` for a single structure — with the union of every instance's fields, each
+  typed by its serialisation, a nested structure described one level down, and the report's
+  `value_types` and `xmpMM:History` saying the name is the converter's (ADR 7030). A structure whose
+  fields are all those of a value type the 2005 edition predefines is of that type (`Seq Colorant`);
+  one name is one shape across every metadata stream of the file; fields in more than one namespace
+  and values of mixed form stay undeterminable as above. A packet already
   stating a container has the schemas it leaves out described as more items of its own bag rather
   than in a second container, because a packet may state `pdfaExtension:schemas` once (ADR 3339);
   one stating two containers, or one with no bag, is refused by name.

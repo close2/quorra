@@ -666,11 +666,19 @@ pub enum Loss {
     /// default namespace as no standard type. Neither level holds a structure's types to a
     /// requirement, and the meaning is the producer's to state, so nothing is chosen for it.
     UnmappedStructureType,
+    /// A PDF 2.0 source's associated files written at PDF/A-2: `/AF` in the catalog or a structure
+    /// element, and `/AFRelationship` and `/Thumb` in a file specification, ISO 32000-2's "(PDF
+    /// 2.0)" keys (Q2332, ADR 7029).
+    ///
+    /// Every byte is kept, since ISO 32000-1 does not forbid a key it does not define and a PDF 1.7
+    /// reader draws every page the same; what is lost is that reader's reading of the keys — which
+    /// attached file is the document's source or data, and the attachment's thumbnail.
+    AssociatedFileRelationship,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -717,6 +725,7 @@ impl Loss {
         Self::GreyAsThePressBlack,
         Self::PrintedRendition,
         Self::UnmappedStructureType,
+        Self::AssociatedFileRelationship,
     ];
 
     /// The word a caller authorises it by.
@@ -769,6 +778,7 @@ impl Loss {
             Self::GreyAsThePressBlack => "grey-as-the-press-black",
             Self::PrintedRendition => "printed-rendition",
             Self::UnmappedStructureType => "unmapped-structure-type",
+            Self::AssociatedFileRelationship => "associated-file-relationship",
         }
     }
 
@@ -1121,6 +1131,13 @@ impl Loss {
                  reader reads it as no standard type; what the producer's type means, MathML's \
                  math among them, is read only by a reader of PDF 2.0's namespaces"
             }
+            Self::AssociatedFileRelationship => {
+                "a PDF 2.0 source's associated files - /AF in the catalog or a structure element, \
+                 /AFRelationship and /Thumb in a file specification - are kept byte for byte under \
+                 a PDF 1.7 header; a PDF 1.7 reader draws every page the same and does not read \
+                 which attached file is the document's source or data, nor the attachment's \
+                 thumbnail"
+            }
         }
     }
 
@@ -1318,6 +1335,8 @@ pub struct Authorisations {
     /// page `append-statement` composes, one entry a structure type (ADR 4942). No loss of its
     /// own, as [`Self::page_not_held_stated`] is not.
     pub unmapped_structure_type_stated: bool,
+    /// Whether [`Loss::AssociatedFileRelationship`] was authorised.
+    pub associated_file_relationship: bool,
 }
 
 impl Authorisations {
@@ -1371,6 +1390,7 @@ impl Authorisations {
             Loss::GreyAsThePressBlack => self.grey_as_the_press_black,
             Loss::PrintedRendition => self.printed_rendition,
             Loss::UnmappedStructureType => self.unmapped_structure_type,
+            Loss::AssociatedFileRelationship => self.associated_file_relationship,
         }
     }
 
@@ -1431,6 +1451,7 @@ impl Authorisations {
             Loss::GreyAsThePressBlack => self.grey_as_the_press_black = true,
             Loss::PrintedRendition => self.printed_rendition = true,
             Loss::UnmappedStructureType => self.unmapped_structure_type = true,
+            Loss::AssociatedFileRelationship => self.associated_file_relationship = true,
         }
     }
 }

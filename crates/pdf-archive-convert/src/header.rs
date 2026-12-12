@@ -120,10 +120,20 @@ pub(super) fn history(source: &Document, target: Target) -> Option<String> {
                 .iter()
                 .map(|removal| removal.removed.history())
                 .collect();
+            let associated = if lowering
+                .losses()
+                .contains(super::Loss::AssociatedFileRelationship)
+            {
+                "; past it too are the associated files' /AF, /AFRelationship and /Thumb, kept \
+                 byte for byte, whose relationship and thumbnail a PDF 1.7 reader does not read, the loss \
+                 associated-file-relationship (doc/adr/7029)"
+            } else {
+                ""
+            };
             format!(
                 "the source states PDF {stated}, and ISO 19005-2 section 6.1.2 admits only \
                  %PDF-1.0 to %PDF-1.7; nothing in it is past ISO 32000-1 \
-                 {reading}{intents}{blends}{removals}"
+                 {reading}{intents}{blends}{removals}{associated}"
             )
         }
         Some(stated)

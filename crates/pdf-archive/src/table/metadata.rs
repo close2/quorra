@@ -2324,6 +2324,49 @@ static DEVICE_SETTINGS: ValueStructure = ValueStructure {
     fields: &[("Columns", None), ("Rows", None), ("Settings", None)],
 };
 
+/// Every structured value type of the September 2005 edition, as [`STRUCTURE_TYPES`] names them.
+static VALUE_STRUCTURES: &[&ValueStructure] = &[
+    &BEAT_SPLICE_STRETCH,
+    &CFA_PATTERN,
+    &COLORANT,
+    &DEVICE_SETTINGS,
+    &DIMENSIONS,
+    &FLASH,
+    &FONT,
+    &JOB,
+    &MARKER,
+    &MEDIA,
+    &OECF_SFR,
+    &PROJECT_LINK,
+    &RESAMPLE_STRETCH,
+    &RESOURCE_EVENT,
+    &RESOURCE_REF,
+    &THUMBNAIL,
+    &TIME,
+    &TIMECODE,
+    &TIME_SCALE_STRETCH,
+    &VERSION,
+];
+
+/// The September 2005 edition's structured value type whose fields are stated in `namespace`,
+/// where there is one: its name and the fields its table defines.
+///
+/// A structure stating only those fields, in that namespace, is a value of that type as this crate
+/// holds a value to one (`doc/adr/2295`), and a converter describing it names that type rather
+/// than describing it again under a name of its own (`doc/adr/7030`).
+#[must_use]
+pub fn predefined_structure_type(namespace: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    VALUE_STRUCTURES
+        .iter()
+        .find(|structure| structure.uris.contains(&namespace))
+        .map(|structure| {
+            (
+                structure.name,
+                structure.fields.iter().map(|(name, _)| *name).collect(),
+            )
+        })
+}
+
 /// The XMP Basic schema's namespace.
 const BASIC_URI: &str = "http://ns.adobe.com/xap/1.0/";
 /// The Basic Job Ticket schema's namespace.
@@ -4342,13 +4385,14 @@ mod tests {
     use pdf_syntax::Document;
 
     use super::{
-        Findings, Lexical, PREDEFINED, REQUIREMENTS, catalog_metadata_stream,
-        extension_property_value_types_are_defined, extension_schema_container_fields,
-        extension_schema_structure_fields, extension_schemas_embedded,
-        file_identifier_changes_with_history, identification_conformance_level,
-        identification_declares_flavour_f, identification_declares_level_a,
-        identification_part_four, identification_part_two, identification_revision_year,
-        identification_states_no_flavour, identifier_kept_where_history_grew, packet_header,
+        Findings, Lexical, PREDEFINED, REQUIREMENTS, STRUCTURE_TYPES, VALUE_STRUCTURES,
+        catalog_metadata_stream, extension_property_value_types_are_defined,
+        extension_schema_container_fields, extension_schema_structure_fields,
+        extension_schemas_embedded, file_identifier_changes_with_history,
+        identification_conformance_level, identification_declares_flavour_f,
+        identification_declares_level_a, identification_part_four, identification_part_two,
+        identification_revision_year, identification_states_no_flavour,
+        identifier_kept_where_history_grew, packet_header, predefined_structure_type,
         properties_use_known_schemas, provenance_recorded_action_fields_four, states_attribute,
         value_type_is_defined, xmp_packet_header_attributes, xmp_packets_meet_the_xmp_data_model,
         xmp_packets_state_one_rdf_element, xmp_packets_well_formed,
@@ -6266,6 +6310,25 @@ mod tests {
                 "{namespace}"
             );
         }
+    }
+
+    /// [`VALUE_STRUCTURES`] holds exactly the types [`STRUCTURE_TYPES`] names, so the type a
+    /// converter is told a structure is can only be one this crate admits by name.
+    #[test]
+    fn every_structure_type_named_is_one_whose_fields_are_listed() {
+        let mut listed: Vec<&str> = VALUE_STRUCTURES
+            .iter()
+            .map(|structure| structure.name)
+            .collect();
+        let mut named = STRUCTURE_TYPES.to_vec();
+        listed.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(listed, named);
+        let (name, fields) =
+            predefined_structure_type("http://ns.adobe.com/xap/1.0/sType/ResourceRef#")
+                .expect("the 2005 edition defines ResourceRef");
+        assert_eq!(name, "ResourceRef");
+        assert!(fields.contains(&"documentID") && !fields.contains(&"filePath"));
     }
 
     /// Every property [`STRUCTURED`] names is one [`PREDEFINED`] defines, with a shape that can

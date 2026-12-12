@@ -50,6 +50,12 @@
 //!   decision asks the loss of the operator's authorisations as a row asks its own, and refuses the
 //!   file naming it where they do not grant it (ADR 6917). Where the row granting the loss states
 //!   it, the appended page lists each graphics state the key is taken off (ADR 6949).
+//! - **The associated files** — `/AF` in the catalog or a structure element, and `/AFRelationship`
+//!   and `/Thumb` in a file specification — are kept byte for byte at the loss
+//!   `associated-file-relationship`: ISO 32000-1 does not forbid a key it does not define and a
+//!   PDF 1.7 reader draws every page the same, while what it does not read is which attached file
+//!   is the document's source or data, and the attachment's thumbnail (Q2332, ADR 7029). The same
+//!   keys anywhere else are not among the owner's answer, and stay refused.
 //! - **What no PDF/A-2 file holds** — the encryption dictionary, the requirements array, and an
 //!   annotation ISO 19005-2 section 6.3.1 keeps out — is not read at all: its own requirement refuses it or writes the
 //!   file without it, so the header has nothing of it to answer for (ADR 6853, ADR 6895).
@@ -132,6 +138,8 @@ pub(super) struct Lowering {
     /// bring to one: the loss `unmapped-structure-type` at 2b and 2u, refused at 2a (ADR 4718's
     /// third decision, ADR 4815).
     unmapped: Vec<(String, usize)>,
+    /// The associated-file keys, kept at the loss `associated-file-relationship` (ADR 7029).
+    associated: Vec<(String, usize)>,
     /// The pages' output intents, written on the catalog (ADR 6869).
     lifted: Option<LiftedIntents>,
     /// The annotations whose `/BM /Normal` is taken off, with how many places the survey read
@@ -186,17 +194,20 @@ impl Lowering {
 
     /// The losses a `%PDF-1.7` header over this document takes, for the header's decision to ask
     /// of the operator's authorisations (ADR 6917): `unmapped-structure-type` where the lowering
-    /// keeps an element a PDF 1.7 reader reads as no standard type, and each loss a key taken off
-    /// costs. Empty where the header is refused outright, since then no loss is asked.
+    /// keeps an element a PDF 1.7 reader reads as no standard type, `associated-file-relationship`
+    /// where it keeps an associated-file key (ADR 7029), and each loss a key taken off costs.
+    /// Empty where the header is refused outright, since then no loss is asked.
     pub(super) fn losses(&self) -> Losses {
         if !self.complete || !self.refused.is_empty() {
             return Losses::default();
         }
         let unmapped = (!self.unmapped.is_empty()).then_some(Loss::UnmappedStructureType);
+        let associated = (!self.associated.is_empty()).then_some(Loss::AssociatedFileRelationship);
         self.removals
             .iter()
             .filter_map(|removal| removal.removed.loss())
             .chain(unmapped)
+            .chain(associated)
             .fold(Losses::default(), Losses::with)
     }
 
@@ -264,6 +275,14 @@ impl Lowering {
                  define and {reading}"
             )
         });
+        let associated = self.associated.iter().map(|(construct, places)| {
+            format!(
+                "{construct} ({places}): kept byte for byte, since ISO 32000-1 does not forbid a \
+                 key it does not define and a PDF 1.7 reader draws every page the same; what it \
+                 does not read is which attached file is the document's source or data, nor the \
+                 attachment's thumbnail (the loss associated-file-relationship)"
+            )
+        });
         let lifted = self.lifted.iter().map(|lifted| {
             format!(
                 "{PAGE_OUTPUT_INTENTS} ({}): written on the catalog, which states no OutputIntents \
@@ -293,6 +312,7 @@ impl Lowering {
             .chain(lifted)
             .chain(blends)
             .chain(removals)
+            .chain(associated)
             .chain(kept)
             .collect()
     }
@@ -354,6 +374,8 @@ fn read(document: &Document) -> Lowering {
             namespaces.push((construct.to_string(), places));
         } else if is_annotation_blend_mode(construct) {
             blends.push((construct.to_string(), places));
+        } else if is_associated_file_key(construct) {
+            lowering.associated.push((construct.to_string(), places));
         } else if let Some(removed) = Removed::of(construct) {
             match removed.objects(document, places) {
                 Ok(objects) => lowering.removals.push(Removal {
@@ -675,6 +697,21 @@ fn refused_by_name(construct: &Construct) -> Option<&'static str> {
 const STRUCTURE_DESTINATION_ALONE: &str = "a structure destination with no page destination \
      beside it: a PDF 1.7 reader reads a destination's first element as a page object (ISO \
      32000-1 12.3.2.2), and this one names a structure element";
+
+/// Whether a construct is one of the associated-file keys the owner's answer to Q2332 keeps at the
+/// loss `associated-file-relationship` (ADR 7029): §14.13's `/AF` in the catalog (Table 29) or a
+/// structure element (Table 355), and Table 43's `/AFRelationship` and `/Thumb` in a file
+/// specification. Each is ISO 32000-2's "(PDF 2.0)" key, and a PDF 1.7 reader passes over it.
+fn is_associated_file_key(construct: &Construct) -> bool {
+    matches!(
+        construct,
+        Construct::Key { object: "Catalog" | "StructElem", key } if key == "AF"
+    ) || matches!(
+        construct,
+        Construct::Key { object: "FileSpecification", key }
+            if key == "AFRelationship" || key == "Thumb"
+    )
+}
 
 /// Whether a construct is Table 166's annotation `/BM`, which PDF 2.0 added.
 fn is_annotation_blend_mode(construct: &Construct) -> bool {

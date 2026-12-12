@@ -30,6 +30,9 @@ use std::fmt::Write as _;
 // writers cannot name an entry's XMP counterpart two ways.
 use pdf_transform::update::TABLE_349;
 
+mod named_types;
+use named_types::NamedType;
+
 /// The action this conversion records in `xmpMM:History` when it writes the `/DefaultCMYK`.
 ///
 /// `doc/questions/A48` allows the construction on two conditions, and this is the second of them:
@@ -152,6 +155,10 @@ pub(crate) const PARENT_TREE_REBUILT_ACTION: &str = "converted";
 /// `doc/questions/A48` makes the entry naming the clause the condition of that. The word is
 /// `converted`, like every other recorded action here.
 pub(crate) const CMAP_RESTATED_ACTION: &str = "converted";
+
+/// `stEvt:action` for the value types an extension schema container names after the property they
+/// type (ADR 7030): the packet is converted, and the names are this converter's.
+pub(crate) const NAMED_TYPES_ACTION: &str = "converted";
 
 /// Why a packet's properties could not be removed from it.
 const PACKET_NOT_CUTTABLE: &str = "this document states a metadata property in a predefined \
@@ -777,6 +784,9 @@ pub(crate) struct SchemasDescribed {
     /// composes afresh, stating no schema at all: there the replacement is what meets the
     /// requirement, and nothing is described (`doc/adr/2442`).
     pub(crate) replaced: Vec<ObjectId>,
+    /// The `xmpMM:History` parameters naming every value type this conversion named, where it
+    /// named one (ADR 7030).
+    pub(crate) history: Option<String>,
 }
 
 impl SchemasDescribed {
@@ -796,6 +806,9 @@ pub struct DescribedSchema {
     pub prefix: String,
     /// Each property described: the local name and the value type its serialisation showed.
     pub properties: Vec<(String, String)>,
+    /// Each custom value type a structure-valued property selects, named by this converter after
+    /// the property (`doc/questions/A2332` item 2, ADR 7030).
+    pub types: Vec<NamedType>,
 }
 
 impl DescribedSchema {
@@ -818,9 +831,51 @@ impl DescribedSchema {
                         .collect(),
                 ),
             ),
+            (
+                "value_types".to_owned(),
+                Value::Array(self.types.iter().map(named_json).collect()),
+            ),
         ])
     }
 }
+
+/// One value type this converter named, as JSON.
+fn named_json(named: &NamedType) -> Value {
+    let fields = named
+        .fields
+        .iter()
+        .map(|(name, kind)| {
+            Value::Object(vec![
+                ("name".to_owned(), Value::text(name.clone())),
+                ("value_type".to_owned(), Value::text(kind.clone())),
+            ])
+        })
+        .collect();
+    Value::Object(vec![
+        ("name".to_owned(), Value::text(named.name.clone())),
+        ("named_by".to_owned(), Value::text(NAMED_BY.to_owned())),
+        ("namespace".to_owned(), Value::text(named.namespace.clone())),
+        ("prefix".to_owned(), Value::text(named.prefix.clone())),
+        ("fields".to_owned(), Value::Array(fields)),
+    ])
+}
+
+/// Who named a value type the report lists: this converter, after the property, since no file
+/// states a type's name (ADR 7030).
+const NAMED_BY: &str = "this converter, after the property or field it types; the packet states \
+     the fields and no name";
+
+/// The `pdfaType:description` of a value type this converter named, which no file states: the
+/// shape is the producer's, the name the converter's, and nothing is said about a meaning nobody
+/// recorded (ADR 1245's reading, ADR 7030).
+const TYPE_DESCRIPTION: &str = "a structure this file's producer stated and described nowhere; its \
+     fields are the packet's own, each typed by its serialisation, and its name is the converter's, \
+     taken from the property or field it types, and says nothing about what it means";
+
+/// The `pdfaField:description` of a field of a value type this converter named.
+const NAMED_FIELD_DESCRIPTION: &str = "a field this file's producer stated in the structure, \
+     described by the converter that archived it; its value type is the one its serialisation \
+     shows, and nothing about what it means";
 
 /// The `pdfaSchema:schema` field, which no file states.
 ///
@@ -857,6 +912,13 @@ const TYPE_NOT_DETERMINABLE: &str = "this packet states a property in an extensi
      operator two answers: answer the site with `undeterminable = \"discard\"`, which takes the \
      property out of the packet and describes the rest, or correct the source";
 
+/// Why a structure-valued property of a schema the producer describes gains no named type.
+const TYPES_INTO_DESCRIPTION: &str = "this packet states a structure-valued property its \
+     schema's own description does not list; the value type it needs would be named into the \
+     producer's description, which this conversion does not write (doc/adr/7030). Answer the site \
+     with `undeterminable = \"discard\"`, which takes the property out of the packet and describes \
+     the rest, or correct the source";
+
 /// Why a packet whose own container cannot be extended is not given a second one.
 const CONTAINER_ALREADY_THERE: &str = "this packet states an extension schema container that \
      does not describe every schema it uses, and not as the one pdfaExtension:schemas holding \
@@ -891,6 +953,11 @@ fn described(bytes: &[u8], schemas: &[xmp::SchemaDescription<'_>]) -> Result<Vec
     let mut new = Vec::new();
     for schema in schemas {
         match xmp::describe_properties(&bytes, schema.namespace, schema.properties) {
+            // The producer's own description gains properties and no value type: a type named
+            // into it is not built, so a property needing one stays refused (ADR 7030).
+            Ok(_) if !schema.value_types.is_empty() => {
+                return Err(Because::NotBuiltYet(TYPES_INTO_DESCRIPTION));
+            }
             Ok(written) => bytes = written,
             Err(xmp::WriteError::NoPlaceForAProperty { found: 0, .. }) => new.push(schema.clone()),
             Err(error @ xmp::WriteError::NoPlaceForAProperty { .. }) => {
@@ -936,6 +1003,7 @@ pub(super) fn prepare_schema_descriptions(
     edited: Edited<'_>,
 ) -> Result<SchemasDescribed, Because> {
     let catalog_packet = document_packet(document, catalog, edited);
+    let every = every_stated_property(document, edited);
     let mut out = SchemasDescribed::default();
     for at in pdf_archive::metadata_streams(document) {
         // A stream the fresh packet replaces carries no schema of the producer's, so nothing in it
@@ -960,41 +1028,23 @@ pub(super) fn prepare_schema_descriptions(
         if undescribed.is_empty() {
             continue;
         }
+        // A structure-valued property is given a value type named after it where the document's
+        // instances state one shape (ADR 7030); only what that leaves undeterminable is cut or
+        // refused.
+        let named = named_structures(&every, &undescribed);
         let (bytes, undescribed) = if discard_undeterminable {
-            out.cut.extend(undeterminable_properties(&undescribed));
-            cut_the_undeterminable(&bytes, undescribed, catalog_packet.as_deref())?
+            out.cut
+                .extend(undeterminable_properties(&undescribed, &named));
+            cut_the_undeterminable(&bytes, undescribed, catalog_packet.as_deref(), &named)?
         } else {
-            for schema in &undescribed {
-                if schema
-                    .properties
-                    .iter()
-                    .any(|property| property.value_type.is_none())
-                {
-                    return Err(Because::NotBuiltYet(TYPE_NOT_DETERMINABLE));
-                }
-            }
+            every_structure_named(&undescribed, &named)?;
             (bytes, undescribed)
         };
         if undescribed.is_empty() {
             out.packets.insert(at, bytes);
             continue;
         }
-        let rows: Vec<DescribedSchema> = undescribed
-            .iter()
-            .map(|schema| DescribedSchema {
-                namespace: schema.namespace.clone(),
-                prefix: schema.prefix.clone(),
-                properties: schema
-                    .properties
-                    .iter()
-                    .filter_map(|property| {
-                        property
-                            .value_type
-                            .map(|kind| (property.local.clone(), kind.to_owned()))
-                    })
-                    .collect(),
-            })
-            .collect();
+        let rows = described_rows(&undescribed, &named)?;
         let properties: Vec<Vec<xmp::PropertyDescription<'_>>> = rows
             .iter()
             .map(|schema| {
@@ -1010,15 +1060,41 @@ pub(super) fn prepare_schema_descriptions(
                     .collect()
             })
             .collect();
+        let fields: Vec<Vec<Vec<xmp::FieldDescription<'_>>>> = rows
+            .iter()
+            .map(|schema| schema.types.iter().map(named_fields).collect())
+            .collect();
+        let value_types: Vec<Vec<xmp::ValueTypeDescription<'_>>> = rows
+            .iter()
+            .zip(fields.iter())
+            .map(|(schema, fields)| {
+                schema
+                    .types
+                    .iter()
+                    .zip(fields.iter())
+                    .map(|(named, fields)| xmp::ValueTypeDescription {
+                        name: &named.name,
+                        namespace: &named.namespace,
+                        prefix: &named.prefix,
+                        description: TYPE_DESCRIPTION,
+                        fields,
+                    })
+                    .collect()
+            })
+            .collect();
         let schemas: Vec<xmp::SchemaDescription<'_>> = rows
             .iter()
             .zip(properties.iter())
-            .map(|(schema, properties)| xmp::SchemaDescription {
-                name: SCHEMA_NAME,
-                namespace: &schema.namespace,
-                prefix: &schema.prefix,
-                properties,
-            })
+            .zip(value_types.iter())
+            .map(
+                |((schema, properties), value_types)| xmp::SchemaDescription {
+                    name: SCHEMA_NAME,
+                    namespace: &schema.namespace,
+                    prefix: &schema.prefix,
+                    properties,
+                    value_types,
+                },
+            )
             .collect();
         let written = described(&bytes, &schemas)?;
         // Read back rather than trusted, which is `prepare_properties`'s rule: the writer says
@@ -1033,7 +1109,160 @@ pub(super) fn prepare_schema_descriptions(
     if out.packets.is_empty() && out.replaced.is_empty() {
         return Err(Because::NotBuiltYet(NOT_ASKED_FOR));
     }
+    out.history = named_types_history(&out.described);
     Ok(out)
+}
+
+/// The report's row for each schema described: each property with its value type, the serialised
+/// form ADR 1245 reads or the named type [`named_structures`] gave it, and the types named.
+fn described_rows(
+    undescribed: &[pdf_archive::UndescribedSchema],
+    named: &Named,
+) -> Result<Vec<DescribedSchema>, Because> {
+    let mut rows = Vec::with_capacity(undescribed.len());
+    for schema in undescribed {
+        let mut properties = Vec::new();
+        let mut types: Vec<NamedType> = Vec::new();
+        for property in &schema.properties {
+            let key = (schema.namespace.clone(), property.local.clone());
+            if let Some(kind) = property.value_type {
+                properties.push((property.local.clone(), kind.to_owned()));
+            } else if let Some(Ok(typed)) = named.get(&key) {
+                // A schema's types share one list (Table 2's `pdfaSchema:valueType`), so two
+                // properties naming one type name are a collision, not two descriptions.
+                if typed
+                    .types
+                    .iter()
+                    .any(|kind| types.iter().any(|seen| seen.name == kind.name))
+                {
+                    return Err(Because::NotBuiltYet(named_types::NAME_TAKEN));
+                }
+                properties.push((property.local.clone(), typed.value_type.clone()));
+                types.extend(typed.types.iter().cloned());
+            }
+        }
+        rows.push(DescribedSchema {
+            namespace: schema.namespace.clone(),
+            prefix: schema.prefix.clone(),
+            properties,
+            types,
+        });
+    }
+    Ok(rows)
+}
+
+/// The Table 6 description of each field of a type this converter named.
+fn named_fields(named: &NamedType) -> Vec<xmp::FieldDescription<'_>> {
+    named
+        .fields
+        .iter()
+        .map(|(name, kind)| xmp::FieldDescription {
+            type_name: &named.name,
+            type_namespace: &named.namespace,
+            name,
+            value_type: kind,
+            description: NAMED_FIELD_DESCRIPTION,
+        })
+        .collect()
+}
+
+/// What [`named_structures`] gives each structure-valued property.
+type Named = BTreeMap<(String, String), Result<named_types::Typed, &'static str>>;
+
+/// Refuses where a structure-valued property of `undescribed` was given no type, with the reason
+/// it has none.
+fn every_structure_named(
+    undescribed: &[pdf_archive::UndescribedSchema],
+    named: &Named,
+) -> Result<(), Because> {
+    for schema in undescribed {
+        for property in &schema.properties {
+            if property.value_type.is_some() {
+                continue;
+            }
+            let key = (schema.namespace.clone(), property.local.clone());
+            match named.get(&key) {
+                Some(Ok(_)) => {}
+                Some(Err(why)) => return Err(Because::NotBuiltYet(why)),
+                None => return Err(Because::NotBuiltYet(TYPE_NOT_DETERMINABLE)),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether a structure-valued property was given a type it can be described with.
+fn is_named(named: &Named, namespace: &str, local: &str) -> bool {
+    named
+        .get(&(namespace.to_owned(), local.to_owned()))
+        .is_some_and(Result::is_ok)
+}
+
+/// Every property every metadata stream of the document states, in the packet this conversion
+/// writes there, so that one name the converter gives describes one shape in the whole file
+/// (ADR 7030): a reader that holds a custom type by its name across streams then reads the same
+/// fields wherever it meets the name. A stream the fresh packet replaces, and a packet that does
+/// not parse, state nothing here.
+fn every_stated_property(document: &Document, edited: Edited<'_>) -> Vec<xmp::Property> {
+    let mut every = Vec::new();
+    for at in pdf_archive::metadata_streams(document) {
+        if edited.fresh.is_some_and(|fresh| fresh.packet(at).is_some()) {
+            continue;
+        }
+        let Object::Stream(stream) = document.get(at) else {
+            continue;
+        };
+        let packet = edited
+            .packet(at)
+            .or_else(|| producers_packet(document, &stream));
+        if let Some(Ok(properties)) = packet.map(|bytes| xmp::Xmp::parse_detail(&bytes)) {
+            every.extend(properties);
+        }
+    }
+    every
+}
+
+/// The value type each structure-valued property of `undescribed` is given over every instance
+/// `properties` states, or why it has none, keyed by the property's namespace and local name
+/// (ADR 7030).
+fn named_structures(
+    properties: &[xmp::Property],
+    undescribed: &[pdf_archive::UndescribedSchema],
+) -> Named {
+    let mut named = BTreeMap::new();
+    for schema in undescribed {
+        for property in &schema.properties {
+            if property.value_type.is_none() {
+                named.insert(
+                    (schema.namespace.clone(), property.local.clone()),
+                    named_types::of(properties, &schema.namespace, &property.local),
+                );
+            }
+        }
+    }
+    named
+}
+
+/// The `xmpMM:History` parameters naming each value type this conversion named, where any.
+fn named_types_history(described: &[DescribedSchema]) -> Option<String> {
+    let mut entries = Vec::new();
+    for schema in described {
+        for named in &schema.types {
+            // One line per type and schema however many metadata streams describe it.
+            let entry = format!("{} ({}:{})", named.name, schema.prefix, schema.namespace);
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+    }
+    (!entries.is_empty()).then(|| {
+        format!(
+            "extension schema value types named by this conversion after the property or field \
+             each types, since the packet states their fields and no name: {} (doc/questions/A2332, \
+             doc/adr/7030)",
+            entries.join("; ")
+        )
+    })
 }
 
 /// The packets whose value types gain a description of the structure fields they state.
@@ -1317,11 +1546,13 @@ const CUT_UNDETERMINABLE: &str = "its value is a structure, so the value type an
 /// The properties [`cut_the_undeterminable`] takes out, named as the report names a removal.
 fn undeterminable_properties(
     undescribed: &[pdf_archive::UndescribedSchema],
+    named: &Named,
 ) -> Vec<MisusedProperty> {
     let mut out = Vec::new();
     for schema in undescribed {
         for property in &schema.properties {
-            if property.value_type.is_some() {
+            if property.value_type.is_some() || is_named(named, &schema.namespace, &property.local)
+            {
                 continue;
             }
             out.push(MisusedProperty {
@@ -1347,28 +1578,32 @@ fn cut_the_undeterminable(
     bytes: &[u8],
     undescribed: Vec<pdf_archive::UndescribedSchema>,
     catalog_packet: Option<&[u8]>,
+    named: &Named,
 ) -> Result<(Vec<u8>, Vec<pdf_archive::UndescribedSchema>), Because> {
-    let mut names: Vec<XmpName> = Vec::new();
+    let mut cuts: Vec<XmpName> = Vec::new();
     for schema in &undescribed {
         for property in &schema.properties {
-            if property.value_type.is_none() {
-                names.push(XmpName {
+            if property.value_type.is_none() && !is_named(named, &schema.namespace, &property.local)
+            {
+                cuts.push(XmpName {
                     namespace: schema.namespace.clone(),
                     local: property.local.clone(),
                 });
             }
         }
     }
-    if names.is_empty() {
+    if cuts.is_empty() {
         return Ok((bytes.to_vec(), undescribed));
     }
-    let cut = xmp::remove(bytes, &names)
+    let cut = xmp::remove(bytes, &cuts)
         .map_err(|error| Because::not_built_yet_from(PACKET_NOT_CUTTABLE, error))?;
     let left = pdf_archive::undescribed_schemas(&cut, catalog_packet);
-    if left
-        .iter()
-        .any(|schema| schema.properties.iter().any(|it| it.value_type.is_none()))
-    {
+    if left.iter().any(|schema| {
+        schema
+            .properties
+            .iter()
+            .any(|it| it.value_type.is_none() && !is_named(named, &schema.namespace, &it.local))
+    }) {
         return Err(Because::NotBuiltYet(PROPERTY_NOT_CUT));
     }
     Ok((cut, left))
@@ -2068,7 +2303,11 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         return Vec::new();
     };
     let non_empty = |text: &'a str| (!text.is_empty()).then_some(text);
-    let actions: [(&'a str, Option<&'a str>); 27] = [
+    let named_types = recording
+        .edited
+        .described
+        .and_then(|described| described.history.as_deref());
+    let actions: [(&'a str, Option<&'a str>); 28] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2096,6 +2335,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (CMAP_RESTATED_ACTION, recording.cmap),
         (PARENT_TREE_REBUILT_ACTION, recording.parent_tree),
         (REMOVED_PROPERTIES_ACTION, recording.modification),
+        (NAMED_TYPES_ACTION, named_types),
     ];
     actions
         .into_iter()
@@ -3585,6 +3825,7 @@ mod tests {
             namespace: "http://ns.example.org/schema/",
             prefix: "example",
             properties: &[],
+            value_types: &[],
         };
         let refused = super::described(b"not an XMP packet", &[schema]).expect_err("no packet");
         assert!(

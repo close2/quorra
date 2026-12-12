@@ -54,6 +54,13 @@ page-not-held = "discard"
 # structure type, which a printed page never carried. Taken, named in the report and
 # xmpMM:History; level A refuses it whatever this says (ADR 4919).
 unmapped-structure-type = "discard"
+# A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
+# and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
+# the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
+# reader's reading of which attached file is the document's source or data, and the thumbnail,
+# which no printed page shows. This profile keeps what paper shows, so it
+# takes the loss, named in the report and xmpMM:History.
+associated-file-relationship = "discard"
 # No `tagging-of-preserved-marks`: this profile discards an annotation the target forbids, since
 # paper never carried one, so it appends no annotation's marks to a tagged document and the loss
 # never arises (doc/questions/A1011, ADR 3509).
