@@ -1622,9 +1622,36 @@ impl Profile {
     }
 
     /// Converts a colour under the intent and black point `rendering` states.
+    ///
+    /// A colour that reaches the connection space through a grey curve is written as the grey
+    /// ICC.1:2022 Annex F.2 makes it ([`Self::answers_grey`], ADR 7021).
     #[must_use]
     pub fn to_rgb_with(&self, values: &[f32], rendering: Rendering) -> Color {
-        crate::colour::xyz_d50_to_srgb(self.to_xyz_with(values, rendering))
+        let xyz = self.to_xyz_with(values, rendering);
+        if self.answers_grey(rendering) {
+            crate::colour::achromatic_xyz_d50_to_srgb(xyz)
+        } else {
+            crate::colour::xyz_d50_to_srgb(xyz)
+        }
+    }
+
+    /// Whether every colour of this profile under `rendering` is a grey by the profile's own
+    /// construction: the route `rendering`'s intent takes is a grey curve with no `A2B` table
+    /// (ICC.1:2022 Annex F.2, in which the curve's value multiplies the connection space's
+    /// white), under any intent but the absolute colorimetric one.
+    ///
+    /// A one-component profile whose route is a lookup table is not asked: its outputs are the
+    /// table's to state, and they may state a tint. Nor is the absolute intent, under which
+    /// clause 6.3.2.2's Equations (4) to (6) multiply each channel by the media white point's
+    /// own ratio, so a profile whose `wtpt` is a tinted paper answers that paper, which is the
+    /// intent's whole purpose (ADR 7021).
+    #[must_use]
+    pub fn answers_grey(&self, rendering: Rendering) -> bool {
+        rendering.transform() != A2b::Absolute
+            && matches!(
+                self.route(rendering.transform()).transform,
+                Transform::Grey(_)
+            )
     }
 
     /// The D50 XYZ a colour in this profile's space becomes, under `rendering`.
@@ -3033,9 +3060,9 @@ mod stage_tests;
 #[cfg(test)]
 mod tests {
     use super::fixtures::{
-        black_only_clut, complement_clut, ink_limited_cmyk_profile, intent_tables_cmyk_profile,
-        mba_tag, mft2_grid_tag, mft2_tag, one_way_cmyk_profile, profile_of, two_way_cmyk_profile,
-        xyz_tag,
+        black_only_clut, complement_clut, gamma_curve, ink_limited_cmyk_profile,
+        intent_tables_cmyk_profile, mba_tag, mft2_grid_tag, mft2_tag, one_way_cmyk_profile,
+        profile_of, two_way_cmyk_profile, xyz_tag,
     };
     use super::{A2b, Encoding, Identification, Profile, Rendering, Transform, WHITE};
 
@@ -4566,5 +4593,56 @@ mod tests {
                 "the unit range is the identity, bit for bit"
             );
         }
+    }
+
+    /// ICC.1:2022 Annex F.2: a grey curve's value multiplies the connection space's white point,
+    /// so every level of such a profile is a grey and is written as one, the three channels one value at all 256 levels under each intent that takes the
+    /// curve (ADR 7021). The printer profile here states a tinted paper as its `wtpt`, which only
+    /// the absolute intent reads, and under that intent the paper's tint is the answer and the
+    /// channels are left as the conversion makes them.
+    #[test]
+    fn a_grey_curve_answers_a_grey_at_every_level_but_under_the_absolute_intent() {
+        let paper = [0.98_f32, 1.0, 0.75];
+        let profile = Profile::parse(&profile_of(
+            *b"GRAY",
+            *b"XYZ ",
+            2,
+            &[(*b"kTRC", gamma_curve(1.8)), (*b"wtpt", xyz_tag(paper))],
+        ))
+        .expect("a grey-curve profile parses");
+        let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round();
+        for rendering in [
+            Rendering::compensating(),
+            Rendering::without_black_point(),
+            Rendering::new(A2b::Perceptual, true),
+        ] {
+            assert!(profile.answers_grey(rendering), "{rendering:?}");
+            for level in 0..=255_u8 {
+                let colour = profile.to_rgb_with(&[f32::from(level) / 255.0], rendering);
+                assert_eq!(
+                    [byte(colour.r), byte(colour.g)],
+                    [byte(colour.b); 2],
+                    "level {level} under {rendering:?}"
+                );
+            }
+        }
+        let absolute = Rendering::new(A2b::Absolute, false);
+        assert!(!profile.answers_grey(absolute));
+        let white = profile.to_rgb_with(&[1.0], absolute);
+        assert!(white.b < white.r, "the paper's tint: {white:?}");
+    }
+
+    /// A one-component profile whose route is an `A2B` table states its outputs itself, and a
+    /// table may state a tint, so it is not written as a grey whatever its levels come to.
+    #[test]
+    fn a_one_component_table_is_not_taken_for_a_grey_curve() {
+        let profile = Profile::parse(&profile_of(
+            *b"GRAY",
+            *b"XYZ ",
+            2,
+            &[(*b"A2B1", mft2_tag(1, 3, &[0, 0, 0, 0xFFFF, 0x8000, 0x4000]))],
+        ))
+        .expect("a one-component table parses");
+        assert!(!profile.answers_grey(Rendering::compensating()));
     }
 }

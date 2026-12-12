@@ -81,8 +81,8 @@ pub(super) fn transform(matrix: &[f32; 9], vector: [f32; 3]) -> [f32; 3] {
 /// Takes a CIE-based colour from its own XYZ to sRGB: adapt the white point, then convert.
 ///
 /// `white` is the source space's own diffuse white, which the adaptation maps onto the
-/// connection space's D50. Both `CalGray` and `CalRGB` end here, which is why the two share
-/// every step after their own decoding stage.
+/// connection space's D50. `CalRGB` and `Lab` end here; `CalGray` takes the same adaptation and
+/// then `achromatic_xyz_d50_to_srgb`, the same matrix with its grey written as one value.
 ///
 /// # `BlackPoint` is read and deliberately not applied
 ///
@@ -162,6 +162,33 @@ pub(super) fn adapt(xyz: [f32; 3], from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
 pub(crate) fn xyz_d50_to_srgb(xyz: [f32; 3]) -> Color {
     let [r, g, b] = xyz_d50_to_linear_srgb(xyz);
     Color::rgb(gamma(r), gamma(g), gamma(b))
+}
+
+/// Converts a D50 XYZ that its space's own clause makes achromatic to the sRGB grey it is: one
+/// value, written to all three channels (ADR 7021).
+///
+/// Two spaces state their colours as a multiple of a white, and nothing else. ISO 32000-2
+/// §8.6.5.2 for `CalGray`:
+///
+/// > In other words, the A component shall be first decoded by the gamma function, and the
+/// > result shall be multiplied by the components of the white point to obtain the L, M , and N
+/// > components of the intermediate representation.
+///
+/// and ICC.1:2022 Annex F.2 for a monochrome profile's grey curve, which a one-component
+/// `ICCBased` space (§8.6.5.5) and a `/DefaultGray` naming one (§8.6.5.6) draw through: the
+/// curve's normalised value multiplies the connection space's white point, and the product is
+/// the colour.
+///
+/// The white reaches this function as D50 and [`xyz_d50_to_srgb`] carries D50 onto sRGB's white,
+/// so such a colour lands on the grey axis up to the arithmetic, and at a few levels of 256 one
+/// channel comes back a unit off once it is a byte. The clause states a grey, so a grey is
+/// written: the median of the three channels, which at every off level is the value the other
+/// two agree on and wherever all three agree is that value. A byte's rounding is monotone, so
+/// the median's byte is the median of the three bytes, and a one-byte raster of such a space
+/// is the four-byte one's twin (ADR 6605).
+pub(crate) fn achromatic_xyz_d50_to_srgb(xyz: [f32; 3]) -> Color {
+    let Color { r, g, b, .. } = xyz_d50_to_srgb(xyz);
+    Color::grey(r.min(g).max(r.max(g).min(b)))
 }
 
 /// Converts a D50 XYZ to *linear* sRGB, unclamped: [`xyz_d50_to_srgb`] before its transfer

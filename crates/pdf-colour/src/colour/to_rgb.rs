@@ -3,8 +3,8 @@
 use pdf_render::Color;
 
 use super::cie::{
-    D50, adapt, cal_rgb_xyz, cie_to_srgb, constrained, lab, lab_xyz, srgb_to_xyz_d50,
-    xyz_d50_to_srgb,
+    D50, achromatic_xyz_d50_to_srgb, adapt, cal_rgb_xyz, cie_to_srgb, constrained, lab, lab_xyz,
+    srgb_to_xyz_d50, xyz_d50_to_srgb,
 };
 use super::device_cmyk::{channel, cmyk};
 use super::rgb_route::RgbRoute;
@@ -222,10 +222,11 @@ impl ColourSpace {
                 // §8.6.5.2: "the A component shall be first decoded by the gamma function,
                 // and the result shall be multiplied by the components of the white point
                 // to obtain the L, M and N components", which are also X, Y and Z because
-                // a CalGray has no second transformation stage.
+                // a CalGray has no second transformation stage. A multiple of the white is a
+                // grey, and it is written as one (ADR 7021).
                 let decoded = channel(at(0)).powf(*gamma);
                 let xyz = [white[0] * decoded, white[1] * decoded, white[2] * decoded];
-                cie_to_srgb(xyz, *white)
+                achromatic_xyz_d50_to_srgb(adapt(xyz, *white, D50))
             }
             Self::CalRgb {
                 white,

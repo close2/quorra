@@ -981,12 +981,10 @@ fn device_grey_is_written_one_byte_at_every_depth() {
 }
 
 /// §8.6.5.2: in a `CalGray` space "A represents the gray component of a calibrated gray space",
-/// mapped onto the space's own white point scaled, so the clause makes every level a grey; whether
-/// this reader's conversion *answers* one is the table's to say, level by level. A one-bit image's
-/// two levels are black and the white point, both grey, and it is written one byte. At eight bits
-/// the conversion through XYZ leaves a few levels one unit off the axis in one channel — five of
-/// 256 under a D65 white and gamma 2.2, levels 51, 170, 171, 238 and 239 — and such an image is
-/// written in four bytes, so its pixels stay the ones the conversion makes (ADR 6605).
+/// mapped onto the space's own white point scaled, so the clause makes every level a grey, and the
+/// conversion writes each as one (ADR 7021). Whether a level *answers* one is still the table's to
+/// say (ADR 6605), and every level does: a one-bit image's two levels and an eight-bit image's 256,
+/// under a D65 white and gamma 2.2 and under a D50 white and gamma 1.0, so both are written one byte.
 #[test]
 fn cal_grey_is_written_one_byte_exactly_where_its_levels_answer_grey() {
     let into = super::Conversion::device();
@@ -1014,14 +1012,13 @@ fn cal_grey_is_written_one_byte_exactly_where_its_levels_answer_grey() {
             pdf_render::SampleLayout::Grey,
             "one-bit CalGray, white {white:?}, gamma {gamma}"
         );
-        let expected = if super::layout::neutral_levels(&answers).is_some() {
-            pdf_render::SampleLayout::Grey
-        } else {
-            pdf_render::SampleLayout::Rgba
-        };
+        assert!(
+            super::layout::neutral_levels(&answers).is_some(),
+            "every level a grey, white {white:?}, gamma {gamma}"
+        );
         assert_eq!(
             layout_written(&space, 8),
-            expected,
+            pdf_render::SampleLayout::Grey,
             "white {white:?}, gamma {gamma}"
         );
     }
@@ -1239,8 +1236,8 @@ fn a_grey_frame_is_written_one_byte_as_its_twin() {
             &[("/N 1", &profile)],
             true,
         ),
-        // Five of its levels come back a unit off grey (`cal_grey_is_written_one_byte_…`).
-        (calibrated, grey, &[], false),
+        // §8.6.5.2 makes every level a grey, and each is written as one (ADR 7021).
+        (calibrated, grey, &[], true),
         (
             "/ColorSpace [/Indexed /DeviceRGB 1 <0000FF FF0000>]",
             grey,

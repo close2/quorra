@@ -53,7 +53,9 @@ mod to_cmyk;
 mod to_rgb;
 
 pub use cie::cie_to_srgb;
-pub(crate) use cie::{D50, lab_to_xyz, srgb_to_xyz_d50, xyz_d50_to_srgb, xyz_to_lab};
+pub(crate) use cie::{
+    D50, achromatic_xyz_d50_to_srgb, lab_to_xyz, srgb_to_xyz_d50, xyz_d50_to_srgb, xyz_to_lab,
+};
 pub use compositing::{Compositing, Plane};
 pub use conversion::{Conversion, ConversionContext, InkScale};
 pub use extended_srgb::{ExtendedEncoding, ExtendedSrgb};
@@ -1748,6 +1750,31 @@ mod tests {
         // The ends are fixed points whatever the encoding does between them.
         assert_eq!(bytes(space.to_rgb(&[1.0])), (255, 255, 255));
         assert_eq!(bytes(space.to_rgb(&[0.0])), (0, 0, 0));
+    }
+
+    /// §8.6.5.2 makes every colour of a `CalGray` space its white point scaled, a grey, and each
+    /// is written as one value in all three channels (ADR 7021). Through XYZ a few levels came
+    /// back a unit off in one channel — under a D65 white and gamma 2.2, level 51 as
+    /// (48, 48, 47) — and the grey written is the value the other two agree on.
+    #[test]
+    fn calgray_writes_every_level_as_one_grey() {
+        for (white, gamma) in [([0.950_5, 1.0, 1.089], 2.2), ([0.964_2, 1.0, 0.824_9], 1.0)] {
+            let space = ColourSpace::CalGray {
+                white,
+                black: [0.0, 0.0, 0.0],
+                gamma,
+            };
+            for level in 0..=255_u8 {
+                let (r, g, b) = bytes(space.to_rgb(&[f32::from(level) / 255.0]));
+                assert!(r == g && g == b, "level {level}: {:?}", (r, g, b));
+            }
+        }
+        let d65 = ColourSpace::CalGray {
+            white: [0.950_5, 1.0, 1.089],
+            black: [0.0, 0.0, 0.0],
+            gamma: 2.2,
+        };
+        assert_eq!(bytes(d65.to_rgb(&[51.0 / 255.0])), (48, 48, 48));
     }
 
     /// `Gamma` is applied to the component before the white point scales it.
