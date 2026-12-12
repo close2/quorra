@@ -2317,6 +2317,41 @@ fn a_jpx_image_over_the_operators_budget_is_refused_rather_than_reduced() {
     assert_eq!(read_back_wide_samples(&out)[0], 0, "and cleared");
 }
 
+/// A `JPXDecode` image the decoder refuses for its data, inside the operator's budget, is refused
+/// in the decoder's words and not in the budget's (ADR 7070): no larger budget would decode it, so
+/// naming `--image-samples` would send the operator after the wrong cause.
+///
+/// The fixture is [`JPX_SIXTEEN_BIT_RAMP`] with its `COD` marker segment's wavelet transformation
+/// byte set to 7, which ISO/IEC 15444-1 A.6.1 Table A-20 does not define (0 is the 9-7
+/// irreversible filter, 1 the 5-3 reversible one), so the decoder refuses the `COD` marker. Its
+/// grid of 64 samples is far within the budget the test states.
+#[test]
+fn a_jpx_image_the_decoder_refuses_within_the_budget_is_refused_in_the_decoders_words() {
+    pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
+    let mut data = JPX_SIXTEEN_BIT_RAMP.to_vec();
+    let cod = data
+        .windows(2)
+        .position(|window| window == [0xFF, 0x52])
+        .expect("the fixture's COD marker");
+    // A.6.1: marker, `Lcod`, `Scod`, four bytes of `SGcod`, then `SPcod`'s decomposition levels,
+    // code-block width and height and style, and the transformation last.
+    data[cod + 13] = 7;
+    let (report, out) = redact_within(&jpx_page("", &data), Some(1 << 20));
+    let refused = report
+        .refused
+        .iter()
+        .find(|declined| declined.page == Some(1))
+        .expect("the page is refused");
+    assert!(
+        refused.detail.contains("the decoder said")
+            && refused.detail.contains("COD marker")
+            && !refused.detail.contains("--image-samples"),
+        "the decoder's own cause, and no budget: {}",
+        refused.detail
+    );
+    assert!(contains(&out, &data), "the refused page keeps its image");
+}
+
 /// A `JPXDecode` image whose samples are in a colour space no removal can write them back under
 /// is refused in that sentence alone, and not in the budget's, which supposes a resolution limit
 /// (ADRs 1333, 2293). The fixture states a `/ColorSpace` no clause defines, which reaches the same
@@ -8640,19 +8675,21 @@ fn a_deep_two_component_raw_codestream_is_written_back_raw() {
     assert_region_cleared_and_rest_kept(&raster, &planes);
 }
 
-/// A deep `JPXDecode` image of five colour components in a raw codestream is refused by name, not
-/// passed: the tree's decoder reads no such source, so no sample of it is cleared or kept.
+/// A deep `JPXDecode` image of five colour components in a raw codestream is cleared and written
+/// back as a raw codestream, as it came (`doc/questions/A2308`, ADRs 7053 and 7069).
 ///
 /// The source is `pdf_jpx_write::signed_codestream`'s five planes of 17 to 32 bits, the third
-/// signed. The decoder takes a bare codestream for grey under three components and for sRGB from
-/// three, and five channels fit neither, so the planning decode fails and the removal refuses the
-/// page rather than write a file that holds the region under an unapplied annotation. The writer
-/// would carry it back raw (ADR 7053, `a_raw_codestream_of_five_components_states_its_signs_and_reads_back`
-/// in `pdf-jpx-write`); the decoder is what is left (`doc/questions/Q2357`).
+/// signed. A bare codestream says nothing of its space, and §7.4.9 gives the dictionary's
+/// `/ColorSpace` precedence over anything the data says, so the confined decoder reads the five
+/// components as five and leaves their meaning to the `/DeviceN`. The output is a codestream
+/// starting `SOC`, `SIZ` again, stating each component's depth and sign as the source did, the
+/// `/DeviceN` carried, one departure saying so on the page; the region reads zero and every
+/// other integer reads back as it was.
 #[test]
-fn a_deep_five_component_raw_codestream_the_decoder_cannot_read_is_refused() {
+fn a_deep_five_component_raw_codestream_is_written_back_raw() {
     pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
     let depths = [17u8, 24, 20, 32, 19];
+    let signs = [false, false, true, false, false];
     let planes: Vec<Vec<u64>> = depths
         .iter()
         .zip(81u64..)
@@ -8666,7 +8703,7 @@ fn a_deep_five_component_raw_codestream_the_decoder_cannot_read_is_refused() {
             .zip(depths)
             .map(|(samples, depth)| pdf_jpx_write::Plane { depth, samples })
             .collect::<Vec<_>>(),
-        &[false, false, true, false, false],
+        &signs,
     )
     .expect("the fixture's planes fit");
     let image = stream_object(
@@ -8678,19 +8715,55 @@ fn a_deep_five_component_raw_codestream_the_decoder_cannot_read_is_refused() {
         "/FunctionType 4 /Domain [0 1 0 1 0 1 0 1 0 1] /Range [0 1]",
         b"{ add add add add 5 div }",
     );
-    let (report, _) = redact(&masked_page(image, function));
+    let (report, out) = redact(&masked_page(image, function));
+    assert!(report.refused.is_empty(), "cleared: {:?}", report.refused);
     assert!(
-        report
-            .refused
-            .iter()
-            .any(|declined| declined.page == Some(1)
-                && declined.detail.contains("JPEG 2000 image /Im1")
-                && declined
-                    .detail
-                    .contains("was not decoded to its own samples")),
-        "{:#?}",
-        report.refused
+        !contains(&out, &codestream),
+        "the original codestream is gone"
     );
+    assert_eq!(
+        image_entries(&out),
+        ("JPXDecode".to_owned(), "DeviceN".to_owned(), 0),
+        "JPEG 2000 again, the space carried, no /BitsPerComponent"
+    );
+    let written = written_image_data(&out);
+    assert!(
+        pdf_jpx_write::is_bare_codestream(&written),
+        "a raw codestream, as the source was"
+    );
+    let stated: Vec<(u8, bool)> = pdf_model::jpeg2000::Headers::parse(&written)
+        .expect("the written codestream parses")
+        .codestream
+        .expect("a SIZ marker")
+        .depths
+        .iter()
+        .map(|depth| (depth.bits, depth.signed))
+        .collect();
+    assert_eq!(
+        stated,
+        depths.iter().copied().zip(signs).collect::<Vec<_>>(),
+        "each component's depth and sign as the source stated them"
+    );
+    let raw: Vec<&Departure> = report
+        .departures
+        .iter()
+        .filter(|departure| departure.detail.contains("raw JPEG 2000 codestream"))
+        .collect();
+    assert_eq!(raw.len(), 1, "{:#?}", report.departures);
+    assert_eq!(raw[0].page, Some(1));
+    assert!(
+        raw[0].detail.contains("5 colour components"),
+        "{}",
+        raw[0].detail
+    );
+    let samples = read_through_image_reader(&out);
+    assert_eq!((samples.components, samples.depths), (5, depths.to_vec()));
+    let raster = read_back_deep(&out);
+    assert_eq!(raster.channels(), 5);
+    for (channel, depth) in depths.iter().enumerate() {
+        assert_eq!(raster.depth_of(channel), *depth, "channel {channel}");
+    }
+    assert_region_cleared_and_rest_kept(&raster, &planes);
 }
 
 /// A tagged form one page draws once, its first sequence under a redaction. The structure tree's

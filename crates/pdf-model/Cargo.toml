@@ -53,6 +53,9 @@ pdf-spec.workspace = true
 gate-ratchet.workspace = true
 flate2.workspace = true
 iai-callgrind.workspace = true
+# `tests/jpx_channels.rs` writes its five-component witness with the tree's own lossless JPEG 2000
+# writer, whose integers the test states; nothing this crate ships writes a codestream.
+pdf-jpx-write.workspace = true
 pdfref.workspace = true
 png.workspace = true
 raster-compare.workspace = true

@@ -513,9 +513,11 @@ impl Walk<'_> {
     /// A `JPXDecode` image's own samples at full resolution, within the operator's budget, or
     /// the refusal naming why not — one sentence for each reason (ADRs 1333, 2293).
     ///
-    /// The budget's sentence is the decoder's: a codestream past it would come back at a reduced
+    /// The budget's sentence is said where the codestream's grid is past the budget
+    /// ([`Self::past_the_sample_budget`]): such a codestream would come back at a reduced
     /// resolution level, which would resample every sample outside the region, so it is refused
-    /// with the flag that raises the budget. A colour space no PDF space restates — PIMA 7667's
+    /// with the flag that raises the budget. Any other refusal from the decoder is given in the
+    /// decoder's words, since no budget decided it (ADR 7070). A colour space no PDF space restates — PIMA 7667's
     /// e-sRGB and e-sYCC, or a stated `/ColorSpace` this crate does not read — is no question of
     /// resolution and is refused in its own words, as is anything else the decode reported.
     fn jpx_whole(
@@ -531,11 +533,15 @@ impl Walk<'_> {
             (codestream, self.image_samples),
         )
         .map_err(|error| match error {
-            ImageError::Sandboxed { detail } => format!(
+            ImageError::Sandboxed { detail } if self.past_the_sample_budget(codestream) => format!(
                 "§7.4.9: the JPEG 2000 image /{shown} was not decoded to its own samples at \
                  full resolution ({detail}); a reduced resolution level would resample every \
                  sample outside the region, so the page is refused — an operator whose machine \
                  can hold a larger decode states it with --image-samples"
+            ),
+            ImageError::Sandboxed { detail } => format!(
+                "§7.4.9: the JPEG 2000 image /{shown} was not decoded to its own samples: the \
+                 decoder said {detail}; the page is refused"
             ),
             ImageError::UnsupportedColourSpace { space } => format!(
                 "§7.4.9: the JPEG 2000 image /{shown} is in a colour space this removal cannot \
@@ -546,6 +552,29 @@ impl Walk<'_> {
                  ({other}); the page is refused"
             ),
         })
+    }
+
+    /// Whether `codestream`'s image area in all its components is more samples than the
+    /// operator's budget, which is when a refusal from the decoder is the budget's (ADR 7070).
+    ///
+    /// The decoder counts, before it decodes anything, the channels its colour space states and
+    /// an opacity channel, which together are `SIZ`'s `Csiz` wherever no palette re-addresses the
+    /// components (ISO/IEC 15444-1 I.5.3.4, I.5.3.5): over the budget here is then the budget's
+    /// refusal, and within it the decoder's own, whose words alone are the reason. Where a
+    /// palette makes the two counts differ, the decoder's words are quoted in either sentence
+    /// and name the budget themselves where it is the cause. A header this cannot read is not
+    /// the budget's.
+    fn past_the_sample_budget(&self, codestream: &[u8]) -> bool {
+        let Some(siz) = pdf_model::jpeg2000::Headers::parse(codestream)
+            .ok()
+            .and_then(|headers| headers.codestream)
+        else {
+            return false;
+        };
+        let width = u64::from(siz.grid_width.saturating_sub(siz.x_offset));
+        let height = u64::from(siz.grid_height.saturating_sub(siz.y_offset));
+        let components = u64::try_from(siz.depths.len()).unwrap_or(u64::MAX);
+        width.saturating_mul(height).saturating_mul(components) > self.image_samples
     }
 
     /// Plans clearing a `JPXDecode` image on its own samples, or refuses by name (ADRs 1333,

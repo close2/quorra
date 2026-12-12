@@ -627,6 +627,98 @@ fn jpx_codestream(data: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// A bare codestream of five or more components inside a JP2 header that states no colour
+/// specification, so that the decoder counts its channels from the codestream; `None` for
+/// anything else, which is read as it came.
+///
+/// The decoder reads a bare codestream as though a colour specification box stated grey (under
+/// three components) or sRGB (from three), and past four components no repair of that guess
+/// fits, so it refuses the image as having too many channels. Nothing in a bare codestream says
+/// which space its samples are in; ISO 32000-2 §7.4.9 puts that in the image dictionary:
+///
+/// > ColorSpace shall be optional since JPEG 2000 data contain colour space specifications. If
+/// > present, it shall determine how the image samples are interpreted, and the colour space
+/// > specifications in the JPEG 2000 data shall be ignored. The number of ordinary colour
+/// > channels in the JPEG 2000 data shall match the number of components in the colour space;
+/// > a PDF writer shall ensure that the samples are consistent with the colour space used.
+///
+/// and Table 87's `/ColorSpace` entry, §8.9.5.1, says the same of a `JPXDecode` image:
+///
+/// > If ColorSpace is present, any colour space specifications in the JPEG 2000 data shall be
+/// > ignored.
+///
+/// So the space this process would invent is not the one that governs, and the header written
+/// here invents none: ISO/IEC 15444-1 I.5.3.1's image header box with `NC` from `SIZ`'s
+/// `Csiz`, `C` 7, and `UnkC` 1 ("the colourspace of the image is not known"), with I.5.3.2's
+/// bits-per-component box where the components' depths differ. I.5.3 requires a JP2 file to hold
+/// a colour specification box, so this is not a JP2 file a writer may produce; it is the form in
+/// which the decoder is told the channel count and nothing else, and it never leaves the process.
+/// What leaves is `Colour::Unknown` and the count, which the caller sets against the dictionary
+/// (ADR 7069).
+///
+/// One to four components are left as they are: the guess fits them, and two — taken as grey
+/// and a supposed opacity channel — are what `pdf-model` reads against the dictionary's
+/// `/SMaskInData` and `/ColorSpace` already.
+fn jpx_bare_codestream_of_many_components(data: &[u8]) -> Option<Vec<u8>> {
+    /// A.5.1: `SOC`, `SIZ`'s marker, `Lsiz`, `Rsiz`, eight 32-bit fields, then `Csiz`.
+    const CSIZ_AT: usize = 40;
+    if data.get(..4) != Some(&[0xFF, 0x4F, 0xFF, 0x51]) {
+        return None;
+    }
+    let field = |at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(
+            data.get(at..at.checked_add(4)?)?.try_into().ok()?,
+        ))
+    };
+    let components = u16::from_be_bytes(data.get(CSIZ_AT..CSIZ_AT + 2)?.try_into().ok()?);
+    if components < 5 {
+        return None;
+    }
+    // A.5.1 Table A-9: each component's `Ssiz`, `XRsiz` and `YRsiz`, three bytes after `Csiz`.
+    let signs_and_depths: Vec<u8> = (0..usize::from(components))
+        .map(|component| {
+            data.get(component.checked_mul(3)?.checked_add(CSIZ_AT + 2)?)
+                .copied()
+        })
+        .collect::<Option<_>>()?;
+    // B.2: the image area is (`Xsiz` − `XOsiz`) by (`Ysiz` − `YOsiz`).
+    let width = field(8)?.checked_sub(field(16)?)?;
+    let height = field(12)?.checked_sub(field(20)?)?;
+    let boxed = |kind: &[u8; 4], content: &[u8]| -> Option<Vec<u8>> {
+        let mut out = u32::try_from(content.len().checked_add(8)?)
+            .ok()?
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(content);
+        Some(out)
+    };
+    // I.5.3.1: `BPC` is `Ssiz`'s own encoding where every component shares it, and 255 with a
+    // bits-per-component box (I.5.3.2) of each component's where they differ.
+    let shared = signs_and_depths
+        .iter()
+        .all(|byte| Some(byte) == signs_and_depths.first());
+    let bpc = if shared {
+        *signs_and_depths.first()?
+    } else {
+        255
+    };
+    let mut image_header = height.to_be_bytes().to_vec();
+    image_header.extend_from_slice(&width.to_be_bytes());
+    image_header.extend_from_slice(&components.to_be_bytes());
+    image_header.extend_from_slice(&[bpc, 7, 1, 0]);
+    let mut header = boxed(b"ihdr", &image_header)?;
+    if !shared {
+        header.extend(boxed(b"bpcc", &signs_and_depths)?);
+    }
+    // I.5.1 and I.5.2: the signature box, and a file type box of brand and compatibility `jp2 `.
+    let mut file = boxed(b"jP  ", &[0x0D, 0x0A, 0x87, 0x0A])?;
+    file.extend(boxed(b"ftyp", b"jp2 \0\0\0\0jp2 ")?);
+    file.extend(boxed(b"jp2h", &header)?);
+    file.extend(boxed(b"jp2c", data)?);
+    Some(file)
+}
+
 /// Packs decoded pixels into the rows a bilevel filter delivers.
 ///
 /// **Packing only.** One bit per pixel, most significant bit first, each row starting on a
@@ -1403,6 +1495,8 @@ fn jpx_under(data: &[u8], indices: bool, budget: JpxBudget) -> Result<Raster, St
         target_resolution: None,
     };
 
+    let wrapped = jpx_bare_codestream_of_many_components(data);
+    let data = wrapped.as_deref().unwrap_or(data);
     let (image, (stated_width, stated_height)) = jpx_within_budget(data, settings, budget)?;
     let (width, height) = (image.width(), image.height());
 

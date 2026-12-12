@@ -90,6 +90,12 @@ const FOUR_COMPONENT: &[u8] = &[
 /// `entries` goes into the image dictionary beside `/Filter /JPXDecode`, which is where each
 /// test states its `/ColorSpace` and its `/SMaskInData`.
 fn image_fixture(entries: &str) -> Vec<u8> {
+    image_fixture_of(FOUR_COMPONENT, entries, &[])
+}
+
+/// A one-page 8×8 PDF drawing `codestream` as `/Im0` over the whole page, `entries` in its
+/// dictionary and `extra` appended as objects 6 onwards.
+fn image_fixture_of(codestream: &[u8], entries: &str, extra: &[&[u8]]) -> Vec<u8> {
     let content = b"q 8 0 0 8 0 0 cm /Im0 Do Q".as_slice();
     let mut body: Vec<u8> = Vec::new();
     body.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
@@ -107,12 +113,15 @@ fn image_fixture(entries: &str) -> Vec<u8> {
         format!(
             "5 0 obj\n<< /Type /XObject /Subtype /Image /Width 8 /Height 8 \
              /Filter /JPXDecode {entries} /Length {} >>\nstream\n",
-            FOUR_COMPONENT.len()
+            codestream.len()
         )
         .as_bytes(),
     );
-    body.extend_from_slice(FOUR_COMPONENT);
+    body.extend_from_slice(codestream);
     body.extend_from_slice(b"\nendstream\nendobj\n");
+    for object in extra {
+        body.extend_from_slice(object);
+    }
     assemble(&body)
 }
 
@@ -266,4 +275,63 @@ fn a_space_the_channels_already_match_keeps_its_opacity_channel() {
         [200, 100, 50],
         "the first three channels are the colour, opaque"
     );
+}
+
+/// A bare codestream of five components under a stated five-component `/DeviceN` is drawn, all
+/// five read as colour (ADR 7069).
+///
+/// The codestream is the tree's own lossless writer's (`pdf_jpx_write::codestream`): one tile, the
+/// reversible 5-3 filter at no decomposition level, five planes of eight unsigned bits, every
+/// pixel (200, 100, 30, 60, 150). A bare codestream states no space, and §7.4.9 makes the
+/// dictionary's the one that governs: "If present, it shall determine how the image samples are
+/// interpreted, and the colour space specifications in the JPEG 2000 data shall be ignored."
+/// Table 87 gives a `JPXDecode` image no `/Decode` array to apply, so each tint is the integer
+/// over 2⁸ − 1 (§8.9.5.2's default), and the tint transform below, `{ add add 3 div }`, maps
+/// (a, b, c, d, e) to the `DeviceRGB` (a, b, (c + d + e) / 3): 200, 100 and (30 + 60 + 150) / 3 =
+/// 80 of 255. A decoder that lost any of the last three components would draw another blue, and
+/// one that refused five channels would draw nothing and report the image.
+#[test]
+fn five_channels_under_a_declared_device_n_space_are_all_colour() {
+    if let Err(error) = pdf_sandbox::Sandbox::shared().confinement() {
+        panic!("the sandboxed image decoder is not available: {error}");
+    }
+    let planes: Vec<Vec<u64>> = [200u64, 100, 30, 60, 150]
+        .iter()
+        .map(|value| vec![*value; 64])
+        .collect();
+    let codestream = pdf_jpx_write::codestream(
+        8,
+        8,
+        &planes
+            .iter()
+            .map(|samples| pdf_jpx_write::Plane { depth: 8, samples })
+            .collect::<Vec<_>>(),
+    )
+    .expect("five eight-bit planes fit");
+    assert!(pdf_jpx_write::is_bare_codestream(&codestream));
+    let function = b"{ add add 3 div }";
+    let mut tint = format!(
+        "6 0 obj\n<< /FunctionType 4 /Domain [0 1 0 1 0 1 0 1 0 1] /Range [0 1 0 1 0 1] \
+         /Length {} >>\nstream\n",
+        function.len()
+    )
+    .into_bytes();
+    tint.extend_from_slice(function);
+    tint.extend_from_slice(b"\nendstream\nendobj\n");
+    let (raster, unsupported) = render(image_fixture_of(
+        &codestream,
+        "/ColorSpace [/DeviceN [/A /B /C /D /E] /DeviceRGB 6 0 R]",
+        &[&tint],
+    ));
+    assert!(
+        unsupported.is_empty(),
+        "the dictionary states five components and the codestream carries five: {unsupported:?}"
+    );
+    let drawn = centre(&raster);
+    for (got, want) in drawn.into_iter().zip([200u8, 100, 80]) {
+        assert!(
+            got.abs_diff(want) <= 1,
+            "the image drew {drawn:?} where the tint transform gives (200, 100, 80)"
+        );
+    }
 }

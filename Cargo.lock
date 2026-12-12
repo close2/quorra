@@ -4140,6 +4140,7 @@ dependencies = [
  "pdf-ccitt",
  "pdf-colour",
  "pdf-font",
+ "pdf-jpx-write",
  "pdf-render",
  "pdf-sandbox",
  "pdf-signature",

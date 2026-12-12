@@ -408,7 +408,7 @@ how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run.rs	5
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/text	6083b9e9d442927d
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/tests/text_layer.rs	005ecc80f574e352
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	0936ee5f7f5ad9ed
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	26f98a77d98d27e4
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	8019eb1f7f0cbc51
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/accessibility.rs	383b38ba2042cab6
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/marked.rs	e2fdf9e94e9d0391
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/report.rs	bc8d2e16855b4eb0
