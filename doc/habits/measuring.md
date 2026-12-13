@@ -1888,3 +1888,13 @@ Round 1902 (ADR 2638) was briefed to free five pages of `509284`; page 2's one u
 `)`, not a salvaged run, and the page stays photographed. Before a brief or a round claims which pages a
 remedy frees, the survey's unrecognised operators are dumped per page for the witness, and the claim names
 only the pages whose operators the remedy reaches.
+
+## 197. A turn miss on a known load row is released by `main`'s instruction count, and on no other row
+
+`turn_path`'s ISO p101 step, `issue19802`'s step, Plans' three figures and Type 3 tiling's three read outside their bands
+whenever the machine is busy, on `main` as on a branch (ADRs 6766, 6837, 6909, 7013; round 2857 re-measured all five).
+ADR 7061 is the rule: the gate's child under `perf stat -e instructions:u`, `main`'s binary beside the branch's in its own
+target directory, at least six children an arm alternating (two for Type 3), the branch's least and median within 3 % of
+`main`'s (0.5 % for Type 3), `commands` and `step_bytes` equal, the miss read at a load over ten. Then the miss does not hold the merge and no
+band moves. **Any other figure still holds until a page-by-page reading says it is the machine's**, and so does a miss on
+these rows whose counts are over the tolerance: that is a regression found, and it is read by symbol.

@@ -155,7 +155,7 @@ cargo test  --release       -p viewer-ui      --test launch_path    -- --ignored
 cargo test  --release       -p viewer-qt      --test launch_path    -- --ignored --nocapture   # the Qt window's launch on both lanes, banded in doc/checks/toolkit-launch.toml (ADR 2125); the merge's t2-toolkit_launch runs it with the GTK line in one clock hold
 cargo test  --release       -p viewer-gtk     --test launch_path    -- --ignored --nocapture   # the GTK window's launch, the same harness and band file (ADR 2125)
 cargo test  --release       -p viewer-ui      --test window_stages  -- --ignored --nocapture   # quorra's own window stages and the panel's lists, read off its launch table under Xvfb, banded in doc/checks/window-stages.toml (ADR 6238); the merge's t2-window_stages
-cargo test  --release       -p render-raster  --test turn_path      -- --ignored --nocapture   # doc/performance.md 3e's turn and step rows, banded in doc/checks/turn-path.toml (ADR 1513)
+cargo test  --release       -p render-raster  --test turn_path      -- --ignored --nocapture   # doc/performance.md 3e's turn and step rows, banded in doc/checks/turn-path.toml (ADR 1513); a miss on ADR 7061's five rows alone, with `main`'s instruction count, does not hold the merge
 tools/batch.sh raster-examples   # ci.yml's fourteen raster examples, each with --check under Xvfb, one line each (ADR 1575)
 ```
 

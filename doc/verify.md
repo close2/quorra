@@ -168,6 +168,8 @@ cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
   # band, a figure wholly at the lowest level is judged against the first, and one whose clock moved
   # between levels or read a raised line below the second is printed "not judged" with the reason;
   # the render node's holders of this account are listed beside each child (ADRs 2402, 2403, 2421)
+  # a miss is read against `main` before it holds a merge; ADR 7061 names the five rows whose miss at a load over ten
+  # is released by equal user instructions (`perf stat -e instructions:u` of the child, habit 197)
 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture a_planted_busy_device_is_seen_as_busy
   # the device check's calibration: this binary keeps the adapter busy with a compute loop for six
   # seconds and the counter must read over the threshold while it runs, behind the heavy-walk lock
