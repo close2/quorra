@@ -440,6 +440,7 @@ impl Device {
         }
 
         self.price_internal_textures(encoded, viewport, damage)?;
+        self.refuse_oversized_paint_textures(encoded)?;
 
         // Phase 2: allocate (sized by phase 1) and schedule uploads — including
         // the device-resident form of any image, ramp or mesh drawn for the first

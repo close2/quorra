@@ -664,8 +664,7 @@ mod tests {
         );
         queue.submit([encoder.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        gpu.poll(wgpu::PollType::wait_indefinitely())
-            .expect("the copy completes");
+        crate::readback::wait_for(gpu, None).expect("the copy completes");
         let mapped = buffer
             .slice(..)
             .get_mapped_range()

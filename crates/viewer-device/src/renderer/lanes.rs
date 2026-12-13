@@ -611,6 +611,7 @@ pub(super) fn remembered(
             | RenderError::PathEdges { .. }
             | RenderError::TileTime { .. }
             | RenderError::TargetTooLarge { .. }
+            | RenderError::PaintTextureTooLarge { .. }
             | RenderError::ViewportTransformTooLarge { .. }
             | RenderError::PipelineUnavailable { .. },
         )
@@ -983,6 +984,20 @@ mod tests {
                 &QuorraRasterError::Render(RenderError::FrameBudgetExceeded {
                     needed: 423_206_976,
                     budget: 268_435_456,
+                }),
+                CPU
+            ),
+            Some(Kept::Frame)
+        );
+        // An image's texture past the adapter's side: the same pages at the same magnification
+        // ask the same texture, so the frame is the processor's next time too (ADR 7117).
+        assert_eq!(
+            remembered(
+                &QuorraRasterError::Render(RenderError::PaintTextureTooLarge {
+                    resource: "image",
+                    width: 1,
+                    height: 16_385,
+                    limit: 16_384,
                 }),
                 CPU
             ),

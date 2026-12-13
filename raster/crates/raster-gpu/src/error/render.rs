@@ -38,6 +38,24 @@ pub enum RenderError {
         /// The per-side limit, from [`Device::limits`](crate::device::Device::limits).
         limit: u32,
     },
+    /// An image or mesh the frame draws needs a texture with a side past this adapter's
+    /// `max_texture_dimension_2d`, the limit [`TargetTooLarge`](Self::TargetTooLarge) names
+    /// for a target (ADR 7117). Raised before anything of the frame is allocated; `resource`
+    /// is `image`, `reduced image` or `mesh`, and the sides are the texture's, which for a
+    /// reduced image are its reduction's grid.
+    #[error(
+        "{resource} texture {width}x{height} exceeds this adapter's limit of {limit} texels per side"
+    )]
+    PaintTextureTooLarge {
+        /// What the texture holds: `image`, `reduced image` or `mesh`.
+        resource: &'static str,
+        /// The texture's width.
+        width: u32,
+        /// The texture's height.
+        height: u32,
+        /// The per-side limit, from [`Device::limits`](crate::device::Device::limits).
+        limit: u32,
+    },
     /// A zero-size viewport reached a target kind that cannot exist at zero size. (A
     /// zero-size `Readback` is legitimate and yields an empty raster.)
     #[error(

@@ -126,11 +126,16 @@ impl VideoPass {
                 // The poll below runs this callback; the receiver outlives it.
                 let _ = sender.send(result);
             });
-        gpu.poll(wgpu::PollType::Wait {
+        // Bounded by the wait every device wait holds (ADR 7118). A wait that reaches it leaves
+        // the device working and the read-back buffer mid-map, and a later picture that mapped
+        // it again would be a validation error: the size's resources go with the wait.
+        if let Err(error) = gpu.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(|error| format!("the device, waiting for the conversion: {error}"))?;
+            timeout: Some(raster_gpu::device::DEVICE_WAIT),
+        }) {
+            self.sized = None;
+            return Err(format!("the device, waiting for the conversion: {error}"));
+        }
         let on_device = started.elapsed();
         let mapped = Instant::now();
         match receiver.recv() {
@@ -245,9 +250,10 @@ impl VideoPass {
                 // The poll below runs this callback; the receiver outlives it.
                 let _ = sender.send(result);
             });
+        // Bounded as the conversion's wait is (ADR 7118).
         gpu.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
-            timeout: None,
+            timeout: Some(raster_gpu::device::DEVICE_WAIT),
         })
         .map_err(|error| format!("the device, waiting for the read-back: {error}"))?;
         match receiver.recv() {

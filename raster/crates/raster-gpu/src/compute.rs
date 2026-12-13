@@ -1005,10 +1005,7 @@ fn read_flag_and_total(
 ) -> Result<(u32, u32), RenderError> {
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |_| {});
-    gpu.poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|_| RenderError::ReadbackFailed {
-            detail: format!("the device did not answer the {what} readback's map"),
-        })?;
+    crate::readback::wait_for(gpu, None)?;
     let words = {
         let mapped = slice
             .get_mapped_range()

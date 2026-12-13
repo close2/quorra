@@ -208,7 +208,7 @@ impl Device {
         // back below, or is dropped with a failed read, and either is this call's to decide.
         drop(token);
         let waited = Instant::now();
-        if let Err(error) = readback::wait_for(&self.gpu, &submission) {
+        if let Err(error) = readback::wait_for(&self.gpu, Some(&submission)) {
             return Err(self.abandon_frame(bound, error));
         }
         // What the host spent on the submission: recording and submitting it, then waiting

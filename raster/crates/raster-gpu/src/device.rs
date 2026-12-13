@@ -99,6 +99,16 @@ pub use residency::ResidencyRefused;
 pub(crate) use residency::{Residency, ResidencyBudget};
 pub(crate) use staging::KeptInstances;
 
+/// How long any wait for the device is allowed before the device is treated as lost (ADR 7118).
+///
+/// The figure is `render-gpu`'s for the same device and the same software rasteriser: sixty
+/// seconds is what `lavapipe` was measured to need, with room, for a large page at high
+/// resolution in CI, and no frame this crate draws asks more of a device than that page —
+/// a target is held to `max_texture_dimension_2d` a side and a frame to its byte budget. A
+/// hardware device that has not finished in that time has wedged, and the shared RX 580 is
+/// known to (ADR 2675). Both `raster-gpu`'s waits and `render-raster`'s video conversion hold it.
+pub const DEVICE_WAIT: Duration = Duration::from_secs(60);
+
 /// What this adapter can actually do, discoverable before any frame (section 5 of the brief:
 /// a limit that must exist is discoverable, through this and `Scene::cost`).
 #[derive(Debug, Clone, Copy)]

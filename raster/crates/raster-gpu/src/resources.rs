@@ -658,7 +658,9 @@ impl ResourceStore {
     /// [`ResourceProblem::ImageInconsistent`] carrying all three numbers, because a
     /// 60 000×60 000 claim over four bytes and four bytes claimed over a real buffer
     /// are different defects upstream. Bytes over the budget are
-    /// [`DeviceError::ResourceBudgetExceeded`]; neither path stores or charges.
+    /// [`DeviceError::ResourceBudgetExceeded`]; neither path stores or charges. The adapter's
+    /// texture limit is not asked here: what texture an image becomes depends on how a frame
+    /// draws it, so that frame refuses one past the limit (ADR 7117).
     pub(crate) fn upload_image(&mut self, image: &ImageSpec) -> Result<ImageId, DeviceError> {
         if !image.is_consistent() {
             return Err(DeviceError::InvalidResource {

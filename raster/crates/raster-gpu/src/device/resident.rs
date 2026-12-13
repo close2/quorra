@@ -274,6 +274,61 @@ impl Device {
         Ok(bytes)
     }
 
+    /// Refuses a frame one of whose image or mesh textures this adapter cannot create, before
+    /// anything of the frame is allocated (ADR 7117).
+    ///
+    /// The size checked is the texture the frame would make, not the image: an image drawn
+    /// reduced is made at its reduction's grid, so a scan wider than the limit drawn at a
+    /// page's width costs nothing here, and only a placement that samples it at full size —
+    /// a deep zoom, a magnified strip — needs the full-size texture this refuses. A texture an
+    /// earlier frame made already fitted, and an id the device has not got is left to
+    /// [`fill_sampled`](Self::fill_sampled)'s own refusal, which names it.
+    pub(super) fn refuse_oversized_paint_textures(
+        &self,
+        encoded: &Encoded,
+    ) -> Result<(), RenderError> {
+        let limit = self.limits.max_target_size;
+        let ops = std::iter::once(&encoded.root)
+            .chain(&encoded.layers)
+            .flat_map(|plan| &plan.ops)
+            .filter_map(|op| match op {
+                Op::Image(image) => Some(image),
+                _ => None,
+            });
+        for op in ops {
+            let Some(stored) = self.resources.image(ImageId(op.image)) else {
+                continue;
+            };
+            let (resource, width, height, made) = match op.reduced {
+                None => (
+                    "image",
+                    stored.spec.width,
+                    stored.spec.height,
+                    self.image_textures.contains_key(&op.image),
+                ),
+                Some((fx, fy)) => (
+                    "reduced image",
+                    stored.spec.width.div_ceil(fx.max(1)),
+                    stored.spec.height.div_ceil(fy.max(1)),
+                    self.reduced_textures.contains_key(&(op.image, fx, fy)),
+                ),
+            };
+            if !made {
+                texture_fits(resource, width, height, limit)?;
+            }
+        }
+        for &id in &encoded.used_meshes {
+            if self.mesh_textures.contains_key(&id) {
+                continue;
+            }
+            if let Some(stored) = self.resources.mesh(MeshId(id)) {
+                let image = &stored.spec.image;
+                texture_fits("mesh", image.width, image.height, limit)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Realise the frame's referenced images, ramps and meshes as textures, once
     /// per resident resource — created here rather than at upload so startup and
     /// pages without them never pay (brief section 7). Returns the bytes written.
@@ -328,5 +383,54 @@ impl Device {
             self.mesh_textures.insert(id, pair);
         }
         Ok(bytes)
+    }
+}
+
+/// Whether a `width` × `height` texture is one this adapter creates: each side at most `limit`,
+/// the adapter's `max_texture_dimension_2d` (ADR 7117). A side past it is refused by name
+/// rather than handed to `create_texture`, where it is a wgpu validation error — recorded
+/// against the window's frame with nothing typed, and a panic on a device with no handler.
+fn texture_fits(
+    resource: &'static str,
+    width: u32,
+    height: u32,
+    limit: u32,
+) -> Result<(), RenderError> {
+    if width > limit || height > limit {
+        return Err(RenderError::PaintTextureTooLarge {
+            resource,
+            width,
+            height,
+            limit,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod texture_limit_tests {
+    use super::texture_fits;
+    use crate::error::RenderError;
+
+    /// A limit lowered to eight: a side of eight is the adapter's to create, a side of nine is
+    /// refused naming the resource, both sides and the limit, whichever side is long.
+    #[test]
+    fn a_side_past_the_limit_is_refused_by_name() {
+        assert!(texture_fits("image", 8, 8, 8).is_ok());
+        for (width, height) in [(9, 1), (1, 9)] {
+            let refusal = texture_fits("mesh", width, height, 8);
+            assert!(
+                matches!(
+                    refusal,
+                    Err(RenderError::PaintTextureTooLarge {
+                        resource: "mesh",
+                        width: w,
+                        height: h,
+                        limit: 8,
+                    }) if (w, h) == (width, height)
+                ),
+                "{refusal:?}"
+            );
+        }
     }
 }

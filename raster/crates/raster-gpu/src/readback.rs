@@ -383,7 +383,7 @@ fn await_map(
         // receiver was dropped, which only happens after this function returned.
         let _ = sender.send(result);
     });
-    wait_for(gpu, submission)?;
+    wait_for(gpu, Some(submission))?;
     match receiver.recv() {
         Ok(Ok(())) => {}
         Ok(Err(source)) => {
@@ -400,19 +400,40 @@ fn await_map(
     Ok(())
 }
 
-/// Block until the device has executed `submission`, and run the callbacks it made ready.
+/// Block until the device has executed `submission` — or, with `None`, the most recent
+/// submission — and run the callbacks it made ready, for at most
+/// [`DEVICE_WAIT`](crate::device::DEVICE_WAIT) (ADR 7118).
+///
+/// Every wait for this crate's device goes through here, so the bound is one number stated
+/// once. A wait that reaches it is [`RenderError::DeviceLost`]: wgpu leaves the work running
+/// and the buffers it writes mid-map, so a later frame that reused them would meet a
+/// validation error, and the only safe answer is the one every caller already gives a lost
+/// device — stop drawing on it.
 pub(crate) fn wait_for(
     gpu: &wgpu::Device,
-    submission: &wgpu::SubmissionIndex,
+    submission: Option<&wgpu::SubmissionIndex>,
 ) -> Result<(), RenderError> {
-    gpu.poll(wgpu::PollType::Wait {
-        submission_index: Some(submission.clone()),
-        timeout: None,
-    })
-    .map(|_| ())
-    .map_err(|e| RenderError::DeviceLost {
-        detail: e.to_string(),
-    })
+    poll_answer(gpu.poll(wgpu::PollType::Wait {
+        submission_index: submission.cloned(),
+        timeout: Some(crate::device::DEVICE_WAIT),
+    }))
+}
+
+/// What a bounded poll's result is to a frame: finished, or the device lost — by the bound or
+/// by wgpu's own report.
+fn poll_answer(result: Result<wgpu::PollStatus, wgpu::PollError>) -> Result<(), RenderError> {
+    match result {
+        Ok(_) => Ok(()),
+        Err(wgpu::PollError::Timeout) => Err(RenderError::DeviceLost {
+            detail: format!(
+                "the device did not finish within {} s, the bound every wait for it holds",
+                crate::device::DEVICE_WAIT.as_secs()
+            ),
+        }),
+        Err(error) => Err(RenderError::DeviceLost {
+            detail: error.to_string(),
+        }),
+    }
 }
 
 /// The rounding rule of `raster/doc/adr/0005`, for every (alpha, channel) pair there is:
@@ -515,6 +536,24 @@ fn unpad(padded: &[u8], width: u32, height: u32, bytes_per_row: u32) -> Vec<u8> 
 #[cfg(test)]
 mod tests {
     use super::{demultiply, onto_params, unpad};
+
+    /// A poll that reached the bound is the device lost, saying the bound; wgpu's other
+    /// refusal is the device lost in wgpu's words; a finished poll is a finished wait.
+    #[test]
+    fn a_wait_past_the_bound_is_the_device_lost() {
+        use crate::error::RenderError;
+        assert!(super::poll_answer(Ok(wgpu::PollStatus::WaitSucceeded)).is_ok());
+        let timed_out = super::poll_answer(Err(wgpu::PollError::Timeout));
+        assert!(
+            matches!(&timed_out, Err(RenderError::DeviceLost { detail }) if detail.contains("60 s")),
+            "{timed_out:?}"
+        );
+        let wrong = super::poll_answer(Err(wgpu::PollError::WrongSubmissionIndex(3, 2)));
+        assert!(
+            matches!(&wrong, Err(RenderError::DeviceLost { detail }) if detail.contains("(3)")),
+            "{wrong:?}"
+        );
+    }
     use crate::shaders;
     use crate::shaders::layout::{Lane, check};
     use crate::target::Backdrop;
