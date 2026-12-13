@@ -1076,7 +1076,7 @@ fn as_text(value: &Value) -> Option<&str> {
 ///
 /// `pdf_model::xmp` admits a property value of up to a megabyte, and a report is prose for a
 /// person; the cut is on a character boundary so that the message stays text.
-fn short(text: &str) -> String {
+pub(super) fn short(text: &str) -> String {
     const LIMIT: usize = 48;
     let trimmed = text.trim();
     match trimmed.char_indices().nth(LIMIT) {
@@ -1176,17 +1176,17 @@ fn identification_schema_prefix(exam: &Examination<'_>, findings: &mut Findings)
     }
 }
 
-/// Whether a document's own identification schema names a part of ISO 19005 at all, whichever.
+/// The part of ISO 19005 a document's own identification schema names, whichever it is, as the
+/// trimmed text of `pdfaid:part`; `None` where the schema names none.
 ///
 /// The question [`declared_target`] leaves open where it answers `None`: a file naming part 1 or
-/// part 3 has made a claim this crate cannot judge, and a file naming none has made no claim
-/// (`doc/adr/2278`).
-pub(super) fn declares_a_part(document: &Document) -> bool {
-    document_packet(document).is_some_and(|packet| {
-        identification(&packet, "part")
-            .and_then(as_text)
-            .is_some_and(|part| !part.trim().is_empty())
-    })
+/// part 3 has made a claim this crate cannot judge against its own requirements, yet which part it
+/// names still decides whether ISO 19005-2 section 6.8 or ISO 19005-4 section 6.9 admits it at all,
+/// and a file naming none has made no claim (`doc/adr/2278`).
+pub(super) fn declared_part(document: &Document) -> Option<String> {
+    let packet = document_packet(document)?;
+    let part = as_text(identification(&packet, "part")?)?.trim();
+    (!part.is_empty()).then(|| part.to_owned())
 }
 
 /// The target a document's own identification schema claims, where it claims one this crate owns.

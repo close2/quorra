@@ -3693,7 +3693,7 @@ pub(super) fn embedded_files(
         if document.get_key(dict, "EF").as_dict().is_some() {
             specifications.insert(id);
         } else if !removed_annotations.is_some_and(|removed| removed.contains(&id)) {
-            in_place.holder(document, id, dict)?;
+            in_place.holder(document, id, dict, input.target)?;
         }
     }
     let mut found = EmbeddedFiles {
@@ -3786,16 +3786,18 @@ struct InPlace {
 }
 
 impl InPlace {
-    /// Reads the specifications written in place inside `dict`, object `id`.
+    /// Reads the specifications written in place inside `dict`, object `id`, judged as `target`
+    /// judges them.
     fn holder(
         &mut self,
         document: &Document,
         id: ObjectId,
         dict: &Dictionary,
+        target: Target,
     ) -> Result<(), Because> {
         let mut failing = 0_usize;
         let mut visit = |specification: &Dictionary| {
-            if !pdf_archive::table::embedded_file_fails(document, specification) {
+            if !pdf_archive::table::embedded_file_fails(document, specification, target) {
                 return;
             }
             failing = failing.saturating_add(1);

@@ -65,7 +65,7 @@ use crate::finding::{Findings, Where};
 use crate::repairs;
 use crate::requirement::{Applies, Check, Clauses, Requirement};
 use crate::table::states;
-use crate::target::{Flavour, Level, Target};
+use crate::target::{Flavour, Level, Part, Target};
 
 /// The rows this module contributes, which `super::TRANCHES` concatenates.
 pub(super) static REQUIREMENTS: &[Requirement] = &[
@@ -835,10 +835,18 @@ impl Drop for Descent {
 /// Section 6.7.3), so a file's own identification schema says which target it is asking to be
 /// judged against, and `metadata::declared_target` reads it.
 ///
+/// **Which parts the embedded file may claim is the enclosing part's to say, and the two say it
+/// differently.** ISO 19005-2 section 6.8 admits an embedded file that complies with ISO 19005-1 or
+/// with part 2; ISO 19005-4 section 6.9 has it conform with part 1, 2 or 4. Each part requires a
+/// conforming file to state its own part number (part 2 section 6.6.4, part 4 section 6.7.3, and
+/// part 1 its own), so a file whose identification names a part outside the enclosing part's list
+/// conforms to none on that list, and fails here on its part number alone — a PDF/A-4 or a PDF/A-3
+/// file inside a PDF/A-2 document, a PDF/A-3 file inside a PDF/A-4 one ([`admitted`]).
+///
 /// What is left undecided is written down rather than hidden, and it is the part-1 case: an
-/// embedded file declaring ISO 19005-1 is passed over, because part 1 is not a target
-/// (`doc/questions/A17`) and refusing it would be refusing a document over a text this project
-/// does not hold.
+/// embedded file declaring ISO 19005-1, which both lists admit, is passed over, because part 1 is
+/// not a target (`doc/questions/A17`) and refusing it would be refusing a document over a text this
+/// project does not hold.
 ///
 /// **A PDF declaring no part at all fails.** Section 6.8 admits an embedded file on the condition
 /// that it complies, and section 6.9 requires that it conform: the compliance is the condition, and
@@ -846,12 +854,6 @@ impl Drop for Descent {
 /// a conforming file. A document that states none has established nothing the condition can rest
 /// on, and passing it would be the validator supplying a claim the producer never made
 /// (`doc/adr/2278`).
-///
-/// The rule is also **wider than part 2's sentence in one direction and narrower in another**, and
-/// deliberately: section 6.8 admits only ISO 19005-1 and part 2 where section 6.9 admits parts 1, 2
-/// and 4, so an embedded PDF/A-4 file inside a PDF/A-2 document is held to part 4 here and passes,
-/// where the clause would refuse it for its part number alone. That is a rule left unimplemented
-/// rather than implemented wrongly; the row above states the requirement in full.
 ///
 /// **A stream whose data was not decoded is recorded, with the refusal that stopped it** (ADR
 /// 6365). No byte of it was read, so nothing shows the condition holds, and a pass would be the
@@ -865,42 +867,88 @@ impl Drop for Descent {
 fn embedded_file_is_itself_pdfa(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for_each_embedded_file_specification(exam, |place, specification, _| {
-        judge_specification(document, &place, specification, findings);
+        judge_specification(
+            document,
+            &place,
+            specification,
+            exam.target.part(),
+            findings,
+        );
     });
 }
 
+/// The parts of ISO 19005 an embedded file may conform to, by the part the enclosing document is
+/// held to, as the text a file's `pdfaid:part` states for each.
+///
+/// ISO 19005-2 section 6.8 makes the condition of embedding that the file is compliant with
+/// ISO 19005-1 or with part 2 itself; ISO 19005-4 section 6.9 that it conforms with ISO 19005-1,
+/// ISO 19005-2 or ISO 19005-4. Part 3, which neither names, is on neither list.
+const fn admitted(part: Part) -> &'static [&'static str] {
+    match part {
+        Part::Two => &["1", "2"],
+        Part::Four => &["1", "2", "4"],
+    }
+}
+
+/// [`admitted`]'s list as a reader of the report would say it.
+const fn admitted_in_words(part: Part) -> &'static str {
+    match part {
+        Part::Two => {
+            "ISO 19005-2 section 6.8 admits an embedded file only where it complies with \
+                      ISO 19005-1 or ISO 19005-2"
+        }
+        Part::Four => {
+            "ISO 19005-4 section 6.9 admits an embedded file only where it conforms \
+                       with ISO 19005-1, ISO 19005-2 or ISO 19005-4"
+        }
+    }
+}
+
 /// Whether one file specification carries an embedded file that fails ISO 19005-2 section 6.8
-/// and ISO 19005-4 section 6.9 as `embedded-files/embedded-file-is-itself-pdfa` judges it.
+/// or ISO 19005-4 section 6.9, by `target`'s part, as `embedded-files/embedded-file-is-itself-pdfa`
+/// judges it.
 ///
 /// For a converter that has to tell apart the specifications written in place inside one
 /// object, which the row's findings name only by that object.
 #[must_use]
-pub fn embedded_file_fails(document: &Document, specification: &Dictionary) -> bool {
+pub fn embedded_file_fails(
+    document: &Document,
+    specification: &Dictionary,
+    target: Target,
+) -> bool {
     let mut findings = Findings::default();
-    judge_specification(document, &Where::file(), specification, &mut findings);
+    judge_specification(
+        document,
+        &Where::file(),
+        specification,
+        target.part(),
+        &mut findings,
+    );
     !findings.kept().is_empty()
 }
 
-/// What judging each embedded file stream of one document found, by the stream's object and
-/// the embedding depth it was judged at: the sentence to record against every specification that
+/// What judging each embedded file stream of one document found, by the stream's object, the
+/// embedding depth it was judged at and the part the enclosing document is held to: the sentence to record against every specification that
 /// names the stream, or `None` where there is nothing to record.
 ///
 /// **Why a memo, and why on the document** (review 2500, W10; ADR 5614): judging a stream decodes
 /// it, opens it and runs the whole table over it, and N specifications naming one stream made N
 /// such judgements — 10 000 validations of one embedded file from 600 KB of dictionaries, and N^2
 /// one level down. The verdict is a function of the stream's bytes and of how deep the judging
-/// report is nested (past [`MAX_EMBEDDING_DEPTH`] nothing is run), so it is kept by both on the
+/// report is nested (past [`MAX_EMBEDDING_DEPTH`] nothing is run) and of which parts the enclosing
+/// part admits ([`admitted`]), so it is kept by all three on the
 /// document (`pdf_syntax::Document::derived`, ADR 2448), where the row's exemption pass, the
 /// converter's own question ([`embedded_file_fails`]) and the conversion's second validation all
 /// find it.
 #[derive(Default)]
-struct EmbeddedVerdicts(Mutex<HashMap<(ObjectId, usize), Option<String>>>);
+struct EmbeddedVerdicts(Mutex<HashMap<(ObjectId, usize, Part), Option<String>>>);
 
 /// [`embedded_file_is_itself_pdfa`] over one specification, found at `place`.
 fn judge_specification(
     document: &Document,
     place: &Where,
     specification: &Dictionary,
+    part: Part,
     findings: &mut Findings,
 ) {
     let files = document.get_key(specification, "EF");
@@ -929,17 +977,17 @@ fn judge_specification(
                 .0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .get(&(id, depth))
+                .get(&(id, depth, part))
                 .cloned()
         });
         let verdict = remembered.unwrap_or_else(|| {
-            let verdict = judge_stream(document, stream);
+            let verdict = judge_stream(document, stream, part);
             if let Some(id) = id {
                 verdicts
                     .0
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .insert((id, depth), verdict.clone());
+                    .insert((id, depth, part), verdict.clone());
             }
             verdict
         });
@@ -955,13 +1003,13 @@ thread_local! {
     static STREAMS_JUDGED: Cell<u64> = const { Cell::new(0) };
 }
 
-/// One embedded file stream, decoded and held to whatever part of ISO 19005 its bytes claim: the
-/// sentence a specification naming it is reported with, or `None`.
-fn judge_stream(document: &Document, stream: &pdf_syntax::Stream) -> Option<String> {
+/// One embedded file stream, decoded and held to whatever part of ISO 19005 its bytes claim, inside
+/// a document held to `part`: the sentence a specification naming it is reported with, or `None`.
+fn judge_stream(document: &Document, stream: &pdf_syntax::Stream, part: Part) -> Option<String> {
     #[cfg(test)]
     STREAMS_JUDGED.set(STREAMS_JUDGED.get().saturating_add(1));
     match document.decoded_stream_data_reported(stream) {
-        Ok(decoded) => judge_embedded(decoded.data),
+        Ok(decoded) => judge_embedded(decoded.data, part),
         Err(refusal) => Some(undecoded(&refusal)),
     }
 }
@@ -1011,7 +1059,7 @@ fn undecoded(refusal: &pdf_syntax::StreamRefusal) -> String {
 }
 
 /// One embedded file's bytes, held to whatever part of ISO 19005 they claim.
-fn judge_embedded(bytes: Arc<[u8]>) -> Option<String> {
+fn judge_embedded(bytes: Arc<[u8]>, part: Part) -> Option<String> {
     let Ok(embedded) = Document::open(bytes) else {
         return Some(
             "an embedded file does not open as a PDF document, so it conforms to no part of \
@@ -1019,14 +1067,23 @@ fn judge_embedded(bytes: Arc<[u8]>) -> Option<String> {
                 .to_owned(),
         );
     };
-    let Some(target) = super::metadata::declared_target(&embedded) else {
-        return (!super::metadata::declares_a_part(&embedded)).then(|| {
+    let Some(declared) = super::metadata::declared_part(&embedded) else {
+        return Some(
             "an embedded PDF document states no part of ISO 19005 in its identification schema, \
              so nothing establishes the conformance the clause makes the condition of embedding \
              it"
-            .to_owned()
-        });
+            .to_owned(),
+        );
     };
+    if !admitted(part).contains(&declared.as_str()) {
+        return Some(format!(
+            "an embedded file declares part {} of ISO 19005, and {}",
+            super::metadata::short(&declared),
+            admitted_in_words(part)
+        ));
+    }
+    // Part 1, which both lists admit, is not a target this crate holds (`doc/questions/A17`).
+    let target = super::metadata::declared_target(&embedded)?;
     let _descent = Descent::one_level()?;
     let report = crate::check(&embedded, target);
     report.failures().next().map(|failure| {
@@ -1432,11 +1489,11 @@ mod tests {
         pdfa_4f_carries_embedded_files, relationship_stated,
         role_map_terminates_at_a_standard_type, structure_tree_root,
     };
-    use super::{STREAMS_JUDGED, embedded_file_is_itself_pdfa, is_media_type};
+    use super::{STREAMS_JUDGED, embedded_file_is_itself_pdfa, is_media_type, judge_embedded};
     use super::{
         associated_file_media_type, catalog_language_identifier, element_language_identifiers,
     };
-    use crate::target::{Flavour, Level, Target};
+    use crate::target::{Flavour, Level, Part, Target};
 
     /// A one-page document with whatever the fixture adds to its catalog and to its object body.
     fn document(catalog: &str, extra: &str) -> Document {
@@ -1965,6 +2022,66 @@ mod tests {
         );
     }
 
+    /// Which part an embedded file may declare is the enclosing part's list, and the lists differ.
+    ///
+    /// ISO 19005-2 section 6.8 lets a file specification carry an embedded file, and a name
+    /// dictionary an `EmbeddedFiles` tree, on the condition that the embedded file complies with
+    /// ISO 19005-1 or with part 2; ISO 19005-4 section 6.9 requires an embedded file to conform
+    /// with part 1, 2 or 4. Part 2 section 6.6.4 and part 4 section 6.7.3 have a conforming file
+    /// state its own part number, so a file declaring a part off the list conforms to none on it:
+    /// the expected verdict is the admission sentence, whatever else the file holds. A file on the
+    /// list is held to its own part instead (its sentence names the target it fails), and part 1
+    /// is passed over (`doc/questions/A17`).
+    #[test]
+    fn an_embedded_file_declaring_a_part_its_container_does_not_admit_fails_on_that_alone() {
+        let declaring = |part: &str| {
+            let packet = format!(
+                "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\
+                 <x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+                 xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+                 <rdf:Description rdf:about=\"\" \
+                 xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\
+                 <pdfaid:part>{part}</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>\
+                 </rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
+            );
+            let length = packet.len();
+            format!(
+                "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Metadata 3 0 R >>\nendobj\n\
+                 2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+                 3 0 obj\n<< /Type /Metadata /Subtype /XML /Length {length} >>\nstream\n\
+                 {packet}\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"
+            )
+        };
+        let verdict = |part: &str, container: Part| {
+            judge_embedded(declaring(part).into_bytes().into(), container)
+        };
+        let refused = |sentence: Option<String>| {
+            sentence.is_some_and(|sentence| sentence.contains("admits an embedded file only"))
+        };
+        let judged = |sentence: Option<String>| {
+            sentence.is_some_and(|sentence| sentence.starts_with("an embedded file declares PDF/A"))
+        };
+
+        assert_eq!(verdict("1", Part::Two), None, "part 1 is on 6.8's list");
+        assert!(judged(verdict("2", Part::Two)), "part 2 is on 6.8's list");
+        assert!(
+            refused(verdict("3", Part::Two)),
+            "6.8 names parts 1 and 2 only"
+        );
+        assert!(
+            refused(verdict("4", Part::Two)),
+            "6.8 names parts 1 and 2 only"
+        );
+
+        assert_eq!(verdict("1", Part::Four), None, "part 1 is on 6.9's list");
+        assert!(judged(verdict("2", Part::Four)), "part 2 is on 6.9's list");
+        assert!(
+            refused(verdict("3", Part::Four)),
+            "6.9 names parts 1, 2 and 4 only"
+        );
+        assert!(judged(verdict("4", Part::Four)), "part 4 is on 6.9's list");
+    }
+
     /// An embedded file whose data no reader decodes shows no conformance either: a `/Filter`
     /// that is neither a name nor an array (ISO 32000-2 Table 5), a filter no table names, and a
     /// Flate stream whose bytes are no deflate data are each recorded, not passed.
@@ -2028,7 +2145,11 @@ mod tests {
         let specification = specification
             .as_dict()
             .expect("object 4 is a specification");
-        assert!(super::embedded_file_fails(&document, specification));
+        assert!(super::embedded_file_fails(
+            &document,
+            specification,
+            Target::Four(Flavour::Plain)
+        ));
         assert_eq!(
             STREAMS_JUDGED.get() - before,
             1,

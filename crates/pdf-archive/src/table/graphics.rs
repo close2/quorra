@@ -293,14 +293,15 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         check: Check::Unchecked(
             "part 4 sends this profile to ISO 32000 section 8.6.5.5 whole, and that clause closes \
              by requiring a profile to conform to the specification version its header names — so \
-             which text decides is the profile's own choice. This project holds four of those \
-             texts, one for each of the versions 2.2.0, 4.0.0, 4.4.0.0 and 5.0.0.0, and the row \
+             which text decides is the profile's own choice. This project holds five of those \
+             texts, one for each of the versions 2.2.0, 4.0.0, 4.3.0.0, 4.4.0.0 and 5.0.0.0, and the row \
              below checks a profile naming any of them against that edition's required tags. What \
              stays here is what that leaves, and it is most of the population and most of each \
              document: a profile naming 2.1.0 — the commonest version there is — or 2.0.0, 2.3.0, \
-             2.4.0 or 4.1.0 to 4.3.0 names a text that is not here, and for the four that are, \
+             2.4.0, 4.1.0 or 4.2.0 names a text that is not here, and for the five that are, \
              nothing beyond the tag lists is read. A class whose transform forms are not \
-             transcribed here — `spac` under the three ICC.1 editions, `scnr` under ICC.1:2022 \
+             transcribed here — `spac` under the four ICC.1 editions, `scnr` under ICC.1:2010-12 \
+             and ICC.1:2022 \
              — is judged on the tags every class requires and not on its transform",
         ),
     },
@@ -849,15 +850,16 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
 /// Both parts require the `DestOutputProfile` value to be a valid ICC profile stream, and neither
 /// says what makes one valid; the base standard hands the format to the ICC specification itself.
 /// That sentence bottoms out in a text, and **which** text is the profile's own choice: a profile
-/// stating 4.4.0.0 is judged by ICC.1:2022 and one stating 5.0.0.0 by ICC.2:2023, while one
-/// stating 2.x, or 4.0 to 4.3, names a text that is still not here. [`IccEdition`] carries what
+/// stating 4.3.0.0 is judged by ICC.1:2010-12, one stating 4.4.0.0 by ICC.1:2022 and one stating
+/// 5.0.0.0 by ICC.2:2023, while one stating 2.x but 2.2.0, 4.1.0 or 4.2.0 names a text that is
+/// still not here. [`IccEdition`] carries what
 /// makes the header's version the key, and it is **two** grounds rather than one: §8.6.5.5's
 /// closing sentence for a part 4 file, and — because ISO 32000-1:2008, 8.6.5.5 states no such
 /// sentence — each ICC edition's own account of its version field for a part 2 one.
 ///
-/// Four editions are now held and each states the version consistent with itself, so a profile
-/// stating 2.2.0, 4.0.0, 4.4.0.0 or 5.0.0.0 is judged by the text it names; one stating 2.0.0,
-/// 2.1.0, 2.3.0, 2.4.0 or 4.1.0 to 4.3.0 names a text that is not here.
+/// Five editions are now held and each states the version consistent with itself, so a profile
+/// stating 2.2.0, 4.0.0, 4.3.0.0, 4.4.0.0 or 5.0.0.0 is judged by the text it names; one stating
+/// 2.0.0, 2.1.0, 2.3.0, 2.4.0, 4.1.0 or 4.2.0 names a text that is not here.
 ///
 /// So this row is the remainder rather than the whole question, and it is a real remainder in two
 /// directions:
@@ -887,13 +889,13 @@ const DESTINATION_PROFILE_VALIDITY_NEEDS_AN_ICC_TEXT: &str = "both parts require
      particular edition of it, which the profile's own header names. Under part 4 ISO 32000-2 \
      section 8.6.5.5 says so outright; under part 2 it does not, and what selects the edition \
      there is each ICC text's own statement that its version field identifies the edition a \
-     profile conforms to. This project holds four \
+     profile conforms to. This project holds five \
      of those editions and each states its own version number: ICC.1:1998-09 (2.2.0), \
-     ICC.1:2001-12 (4.0.0), ICC.1:2022 (4.4.0.0) and ICC.2:2023 (5.0.0.0). It holds \
-     ISO 15076-1:2010 (4.3.0.0) only as a front-matter preview that stops before clause 7, and \
-     holds ICC.1:2003-09 (4.1.0) not at all. So a profile stating any other version — 2.1.0 \
-     above all, which is most of the profiles that exist — is judged by no text that is here. \
-     For the four that are, the required tags of the profile's class are checked by the row \
+     ICC.1:2001-12 (4.0.0), ICC.1:2010-12 (4.3.0.0, which the ICC states is technically \
+     identical to ISO 15076-1:2010), ICC.1:2022 (4.4.0.0) and ICC.2:2023 (5.0.0.0). It holds \
+     ICC.1:2003-09 (4.1.0) not at all, nor the text of version 4.2.0. So a profile stating any \
+     other version — 2.1.0 above all, which is most of the profiles that exist — is judged by no \
+     text that is here. For the five that are, the required tags of the profile's class are checked by the row \
      beside this one, and the `Profile ID` by the row beside that where the edition states a \
      method (ICC.1:1998-09 has no such field; ICC.1:2001-12 has the field and sends the method \
      to a web note). The rest of what those editions require of a profile is not checked, \
@@ -904,15 +906,18 @@ const DESTINATION_PROFILE_VALIDITY_NEEDS_AN_ICC_TEXT: &str = "both parts require
 /// ISO 19005-2 section 6.2.4.2 names ICC.1:1998-09, ICC.1:2001-12, ICC.1:2003-09 and ISO 15076-1.
 /// The last is undated in that part's clause 2, whose normative-reference boilerplate makes the
 /// latest edition apply, and its title line there pins the part to the one based on ICC.1:2010.
-/// This project holds two of the four:
-/// ICC.1:1998-09 and ICC.1:2001-12. ICC.1:2003-09 is not here — the ICC supplies its past
-/// specifications on request only — and ISO 15076-1:2010 is a front-matter preview. Holding
-/// ICC.1:2022 does not substitute for either of the two that are missing: it is a fifth text,
-/// profile version 4.4.0.0, and part 2 names no edition later than 4.3.0.0.
+/// This project holds three of the four:
+/// ICC.1:1998-09, ICC.1:2001-12, and ICC.1:2010-12 for the last — the ICC's own text, which it
+/// states is technically identical to ISO 15076-1:2010, whose held copy is a front-matter
+/// preview. ICC.1:2003-09 is not here: the ICC supplies its past specifications on request
+/// only, and the request page offers no form to submit. Holding ICC.1:2022 does not substitute
+/// for it: it is another text, profile version 4.4.0.0, and part 2 names no edition later than
+/// 4.3.0.0.
 ///
 /// **A version number identifies which edition a profile claims**, and that was worth establishing
-/// rather than assuming. All four held editions say the major and minor versions are set by the ICC
-/// and each states the number consistent with its own text — 2.2.0, 4.0.0, 4.4.0.0, 5.0.0.0.
+/// rather than assuming. All five held editions say the major and minor versions are set by the ICC
+/// and each states the number consistent with its own text — 2.2.0, 4.0.0, 4.3.0.0, 4.4.0.0,
+/// 5.0.0.0.
 /// ICC.1:2022's foreword walks the chain: ICC.1:2004-08 was proposed as ISO 15076-1:2005 at
 /// revision 4.2, ISO 15076-1:2010 and ICC.1:2010 are technically identical at 4.3.0.0, and 4.4 is
 /// that edition. ISO 19005-2's own NOTE 1 makes the same identification from the other side, calling
@@ -922,15 +927,15 @@ const DESTINATION_PROFILE_VALIDITY_NEEDS_AN_ICC_TEXT: &str = "both parts require
 /// **But a claim is not a conformance, and this clause asks for the second.** Part 2's sentence is a
 /// disjunction over documents and requires no profile to state any particular number; neither held
 /// text requires its own number of a profile either. So the row below judges every `ICCBased`
-/// profile against the two texts held of the four, whatever version it states, and this row keeps
-/// what that leaves: the rest of those two documents, and the two documents that are not here.
-const ICC_PERMITTED_EDITION_NEEDS_THE_TEXTS_IT_NAMES: &str = "part 2 names four ICC texts and this project now holds two of them: ICC.1:1998-09 and \
-     ICC.1:2001-12 (ADR 0950), and the clause 6.3 required-tag lists of both are checked by \
-     the row below. ICC.1:2003-09 is not here — the \
-     ICC supplies its past specifications on request only — and ISO 15076-1:2010 is a preview of \
-     the front matter that stops before clause 7. What stays unchecked is therefore two things \
-     rather than one: everything the two held texts require beyond those tag lists, which is most \
-     of each document; and, for a profile that satisfies neither, whether one of the two texts \
+/// profile against the three texts held of the four, whatever version it states, and this row keeps
+/// what that leaves: the rest of those three documents, and the one document that is not here.
+const ICC_PERMITTED_EDITION_NEEDS_THE_TEXTS_IT_NAMES: &str = "part 2 names four ICC texts and this project now holds three of them: ICC.1:1998-09 and \
+     ICC.1:2001-12 (ADR 0950), and ICC.1:2010-12, which the ICC states is technically identical \
+     to ISO 15076-1:2010; the required-tag lists of all three (clause 6.3 of the first two, \
+     clause 8 of the third) are checked by the row below. ICC.1:2003-09 is not here — the ICC \
+     supplies its past specifications on request only. What stays unchecked is therefore two \
+     things rather than one: everything the three held texts require beyond those tag lists, \
+     which is most of each document; and, for a profile that satisfies none, whether the text \
      not held would admit it all the same. `CLAUDE.md` principle 5 forbids closing either from \
      somebody else's reading";
 
@@ -1448,6 +1453,9 @@ enum IccEdition {
     Nineteen98,
     /// ICC.1:2001-12, profile version 4.0.0.
     TwoThousand1,
+    /// ICC.1:2010-12, profile version 4.3.0.0, which the ICC states is technically identical to
+    /// ISO 15076-1:2010.
+    TwentyTen,
     /// ICC.1:2022, profile version 4.4.0.0.
     TwentyTwo,
     /// ICC.2:2023 — iccMAX — profile version 5.0.0.0.
@@ -1460,6 +1468,7 @@ impl IccEdition {
         match version {
             (2, 2, 0) => Some(Self::Nineteen98),
             (4, 0, 0) => Some(Self::TwoThousand1),
+            (4, 3, 0) => Some(Self::TwentyTen),
             (4, 4, 0) => Some(Self::TwentyTwo),
             (5, 0, 0) => Some(Self::TwentyThree),
             _ => None,
@@ -1471,6 +1480,7 @@ impl IccEdition {
         match self {
             Self::Nineteen98 => "ICC.1:1998-09",
             Self::TwoThousand1 => "ICC.1:2001-12",
+            Self::TwentyTen => "ICC.1:2010-12",
             Self::TwentyTwo => "ICC.1:2022",
             Self::TwentyThree => "ICC.2:2023",
         }
@@ -1480,7 +1490,7 @@ impl IccEdition {
     fn required_tag_clause(self) -> &'static str {
         match self {
             Self::Nineteen98 | Self::TwoThousand1 => "6.3",
-            Self::TwentyTwo | Self::TwentyThree => "8",
+            Self::TwentyTen | Self::TwentyTwo | Self::TwentyThree => "8",
         }
     }
 
@@ -1504,7 +1514,7 @@ impl IccEdition {
     fn profile_id_clause(self) -> Option<&'static str> {
         match self {
             Self::Nineteen98 | Self::TwoThousand1 => None,
-            Self::TwentyTwo => Some("7.2.18"),
+            Self::TwentyTen | Self::TwentyTwo => Some("7.2.18"),
             Self::TwentyThree => Some("7.2.20"),
         }
     }
@@ -1516,9 +1526,8 @@ impl IccEdition {
 /// profile is judged by is the one its own header names, which is the ICC texts' key rather than
 /// ISO 32000's — ISO 32000-2 §8.6.5.5 as Issue #839 leaves it states none, and ISO 32000-1:2008's
 /// 8.6.5.5 ties a profile to the PDF version instead, a rule about the reader ([`IccEdition`],
-/// ADR 0964); and two of the four editions held state the same requirement of the same sixteen
-/// bytes. ICC.1 section 7.2.18 and
-/// ICC.2 section 7.2.20 each say that the field, if it is not zero, shall hold the Profile ID, and
+/// ADR 0964); and three of the five editions held state the same requirement of the same sixteen
+/// bytes. ICC.1:2010-12 and ICC.1:2022 section 7.2.18 and ICC.2 section 7.2.20 each say that the field, if it is not zero, shall hold the Profile ID, and
 /// that the Profile ID is RFC 1321's MD5 taken over the whole profile with three header fields
 /// zeroed — which is `pdf_model::icc::computed_id`. A field that states something else is a profile
 /// asserting an identity its own bytes do not give.
@@ -1613,9 +1622,9 @@ const MATRIX_AND_CURVE_TAGS: [&[u8; 4]; 6] = [b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC"
 /// error here, and the row that asks *which* of the two a profile conforms to would have to be a
 /// different one.
 ///
-/// # ICC.1:2022
+/// # ICC.1:2010-12 and ICC.1:2022
 ///
-/// Section 8.2 requires a `profileDescriptionTag`, a `copyrightTag` and a `mediaWhitePointTag` of
+/// The two state the same lists under the same clause numbers. Section 8.2 requires a `profileDescriptionTag`, a `copyrightTag` and a `mediaWhitePointTag` of
 /// every profile but a `DeviceLink`, and a `chromaticAdaptationTag` on the same unstatable
 /// condition. Section 8.4 then gives a display profile three forms and section 8.5 gives an output
 /// profile two, each with its own required tags. Section 8.5.2's `colorantTableTag` is required
@@ -1664,7 +1673,7 @@ fn missing_required_tags(edition: IccEdition, data: &[u8], class: &[u8]) -> Vec<
                 _ => {}
             }
         }
-        IccEdition::TwentyTwo => {
+        IccEdition::TwentyTen | IccEdition::TwentyTwo => {
             // Section 8.4.2's N-component form, 8.4.3's three-component matrix form, 8.4.4's
             // monochrome form.
             let display = (has(b"A2B0") && has(b"B2A0")) || matrix() || has(b"kTRC");
@@ -1827,25 +1836,29 @@ pub fn icc_profile_component_count(data: &[u8]) -> Option<i64> {
 /// about any document this project holds. Version 5 needs no such fact, because ICC.2 is a
 /// different document rather than a later edition of the same one. The rest belongs to the
 /// unchecked row, which says so.
-/// ISO 19005-2 section 6.2.4.2, first sentence, the half two held editions decide.
+/// ISO 19005-2 section 6.2.4.2, first sentence, the half three held editions decide.
 ///
 /// The clause is a disjunction over four documents — ICC.1:1998-09, ICC.1:2001-12, ICC.1:2003-09
-/// and ISO 15076-1 — so a profile fails it only by conforming to *none* of them. Two of the four
-/// are held, and each states, in its clause 6.3, the tags a profile of a given class shall carry.
-/// A profile that carries neither text's list conforms to neither, and that is what is reported.
+/// and ISO 15076-1 — so a profile fails it only by conforming to *none* of them. Three of the four
+/// are held (ICC.1:2010-12 for ISO 15076-1:2010), and each states, in its clause 6.3 or clause 8,
+/// the tags a profile of a given class shall carry. A profile that carries none of the three
+/// texts' lists conforms to none of them, and that is what is reported.
 ///
 /// **The version number the profile states does not enter this row**, and that is the difference
 /// between it and the section 6.2.3 rows beside it. Part 2 asks for conformance to one of four
-/// documents; it does not ask a profile to *say* which. Nothing in either held text requires the
-/// version field to carry that text's own number — ICC.1:1998-09 section 6.1.3 and ICC.1:2001-12
-/// section 6.1.3 each state the number consistent with themselves and require nothing of a
-/// profile's field — so a profile labelled 2.0.0 or 2.1.0 that carries what ICC.1:1998-09 requires
-/// conforms to ICC.1:1998-09. That reading is what makes the shipped `data/icc/sRGB2014.icc`
-/// admissible, and `doc/adr/0950` records it as a finding rather than leaving it implicit.
+/// documents; it does not ask a profile to *say* which. Neither of the two older held texts
+/// requires the version field to carry that text's own number — ICC.1:1998-09 section 6.1.3 and
+/// ICC.1:2001-12 section 6.1.3 each state the number consistent with themselves and require
+/// nothing of a profile's field — so a profile labelled 2.0.0 or 2.1.0 that carries what
+/// ICC.1:1998-09 requires conforms to ICC.1:1998-09. That reading is what makes the shipped
+/// `data/icc/sRGB2014.icc` admissible, and `doc/adr/0950` records it as a finding rather than
+/// leaving it implicit. ICC.1:2010-12 section 7.2.4 does require the field to state the version
+/// the profile is compliant with; that only narrows the third disjunct, whose tag lists already
+/// ask at least what the first's do, so the row's verdicts are the first two texts' (ADR 7078).
 ///
 /// What this therefore does *not* answer is whether such a profile conforms in every other
-/// respect, nor whether a profile failing both held texts might still conform to one of the two
-/// that are not held. The unchecked row above carries both.
+/// respect, nor whether a profile failing the three held texts might still conform to the one
+/// that is not held. The unchecked row above carries both.
 fn icc_profiles_carry_the_tags_a_permitted_edition_requires(
     exam: &Examination<'_>,
     findings: &mut Findings,
@@ -1869,8 +1882,8 @@ fn icc_profiles_carry_the_tags_a_permitted_edition_requires(
                 Where::object(id).named("ICCBased"),
                 format!(
                     "an ICCBased colour space's profile carries no {missing}, so it conforms to \
-                     neither ICC.1:1998-09 nor ICC.1:2001-12 — the two of this clause's four \
-                     editions this crate can read",
+                     none of ICC.1:1998-09, ICC.1:2001-12 and ICC.1:2010-12 — the three of this \
+                     clause's four editions this crate can read",
                 ),
             );
         }
@@ -1939,11 +1952,13 @@ impl IccTagShortfall {
 }
 
 /// What ISO 19005-2 section 6.2.4.2's tag row finds missing from one profile, or `None` where the
-/// profile satisfies one of the two held editions.
+/// profile satisfies one of the three held editions.
 ///
-/// The clause is a disjunction, so a profile is short only where both ICC.1:1998-09 and
-/// ICC.1:2001-12 find a tag missing; the list given is the first edition's, which is the one the
-/// row's findings name.
+/// The clause is a disjunction, so a profile is short only where ICC.1:1998-09, ICC.1:2001-12 and
+/// ICC.1:2010-12 all find a tag missing; the list given is the first edition's, which is the one
+/// the row's findings name. ICC.1:2010-12's lists ask at least what ICC.1:1998-09's do of each
+/// class this reads, so the third edition admits no profile the first refuses today; it is in the
+/// disjunction because the clause names it, not for a verdict it changes.
 ///
 /// **A stream that is not a profile at all is short of everything**, and is reported as missing
 /// the profile file signature: both held editions' header tables put `acsp` at bytes 36 to 39 of
@@ -1956,7 +1971,9 @@ pub fn icc_tag_shortfall(data: &[u8]) -> Option<IccTagShortfall> {
     }
     let (class, _) = profile_header(data)?;
     let missing = missing_required_tags(IccEdition::Nineteen98, data, class);
-    if missing.is_empty() || missing_required_tags(IccEdition::TwoThousand1, data, class).is_empty()
+    if missing.is_empty()
+        || missing_required_tags(IccEdition::TwoThousand1, data, class).is_empty()
+        || missing_required_tags(IccEdition::TwentyTen, data, class).is_empty()
     {
         return None;
     }
@@ -4504,7 +4521,7 @@ fn jpeg2000_one_best_colour_space_specification(exam: &Examination<'_>, findings
 /// what stops the three routes drifting apart; [`IccEdition`] is where the reading of each edition
 /// lives, and neither table is restated here.
 ///
-/// A profile whose header states a version none of the four held editions claims is not judged at
+/// A profile whose header states a version none of the five held editions claims is not judged at
 /// all, and that is most of the profiles that exist: [`IccEdition::of`] answers `None` for 2.1.0
 /// above all. `DESTINATION_PROFILE_VALIDITY_NEEDS_AN_ICC_TEXT` is where that remainder is named
 /// for the clause that owns it.
@@ -5451,14 +5468,19 @@ mod tests {
     fn an_edition_is_the_version_number_its_own_text_states() {
         assert_eq!(IccEdition::of((2, 2, 0)), Some(IccEdition::Nineteen98));
         assert_eq!(IccEdition::of((4, 0, 0)), Some(IccEdition::TwoThousand1));
+        assert_eq!(
+            IccEdition::of((4, 3, 0)),
+            Some(IccEdition::TwentyTen),
+            "ICC.1:2010-12 section 7.2.4 states 4.3.0.0 as the number consistent with it"
+        );
         assert_eq!(IccEdition::of((4, 4, 0)), Some(IccEdition::TwentyTwo));
         assert_eq!(IccEdition::of((5, 0, 0)), Some(IccEdition::TwentyThree));
         assert_eq!(IccEdition::of((2, 1, 0)), None, "the commonest v2 revision");
         assert_eq!(IccEdition::of((4, 1, 0)), None, "ICC.1:2003-09's version");
         assert_eq!(
-            IccEdition::of((4, 3, 0)),
+            IccEdition::of((4, 2, 0)),
             None,
-            "ISO 15076-1:2010's version"
+            "version 4.2.0, whose text is not here"
         );
         assert_eq!(IccEdition::of((4, 4, 1)), None, "a bug-fix revision of 4.4");
         assert_eq!(IccEdition::of((5, 1, 0)), None, "a later iccMAX");
@@ -5470,6 +5492,7 @@ mod tests {
     fn only_the_two_later_editions_state_a_profile_id_this_can_compute() {
         assert_eq!(IccEdition::Nineteen98.profile_id_clause(), None);
         assert_eq!(IccEdition::TwoThousand1.profile_id_clause(), None);
+        assert_eq!(IccEdition::TwentyTen.profile_id_clause(), Some("7.2.18"));
         assert_eq!(IccEdition::TwentyTwo.profile_id_clause(), Some("7.2.18"));
         assert_eq!(IccEdition::TwentyThree.profile_id_clause(), Some("7.2.20"));
     }
@@ -5567,6 +5590,51 @@ mod tests {
             missing_required_tags(IccEdition::TwentyTwo, &bare, b"mntr").len(),
             4,
             "section 8.2's three tags and section 8.4's form"
+        );
+    }
+
+    /// ICC.1:2010-12 clause 8 is ICC.1:2022's list for the two destination classes: section 8.2's
+    /// description, copyright and media white point tags of every class but a `DeviceLink`;
+    /// section 8.4's three display forms (an `AToB0Tag` with a `BToA0Tag`, the six matrix and curve
+    /// tags, or a `grayTRCTag`); section 8.5's two output forms (the six `AToBx` and `BToAx` tags
+    /// with a `gamutTag`, or a `grayTRCTag`).
+    #[test]
+    fn icc_2010_asks_the_display_and_output_forms_of_its_clause_eight() {
+        let common: [&[u8; 4]; 3] = [b"desc", b"cprt", b"wtpt"];
+        let with = |more: &[&[u8; 4]]| {
+            let tags: Vec<&[u8; 4]> = common.iter().chain(more).copied().collect();
+            profile_of(*b"mntr", &tags)
+        };
+        let edition = IccEdition::TwentyTen;
+        assert_eq!(
+            missing_required_tags(edition, &with(&[b"A2B0", b"B2A0"]), b"mntr"),
+            [] as [&str; 0]
+        );
+        assert_eq!(
+            missing_required_tags(edition, &with(&[b"A2B0"]), b"mntr").len(),
+            1,
+            "section 8.4.2 asks a BToA0Tag beside the AToB0Tag"
+        );
+        assert_eq!(
+            missing_required_tags(edition, &with(&[b"kTRC"]), b"mntr"),
+            [] as [&str; 0]
+        );
+        let seven: [&[u8; 4]; 7] = [
+            b"A2B0", b"A2B1", b"A2B2", b"B2A0", b"B2A1", b"B2A2", b"gamt",
+        ];
+        assert_eq!(
+            missing_required_tags(edition, &with(&seven), b"prtr"),
+            [] as [&str; 0]
+        );
+        assert_eq!(
+            missing_required_tags(edition, &with(&seven[..6]), b"prtr").len(),
+            1,
+            "section 8.5.2 asks a gamutTag"
+        );
+        assert_eq!(
+            missing_required_tags(edition, &profile_of(*b"mntr", &[b"kTRC"]), b"mntr").len(),
+            3,
+            "section 8.2's three tags"
         );
     }
 
