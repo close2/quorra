@@ -1142,8 +1142,10 @@ const CONTRADICTED_NEGATIVE_LINE_WIDTH: [&str; 1] = ["issue19633.pdf page 1"];
 /// `default_cmyk.icc` is somebody else's choice of press. Adopting it because it would move five
 /// pages into agreement is curve-fitting with a licence attached. ADRs 0009 and 0042 argue the
 /// sixteen corners and ADR 6517 where their values come from, and the measurement that supports
-/// the corners over the formula is corpus-wide rather than four pages: §10.4.2.5's formula,
-/// tried, moved the gate from 802 agreeing to 800.
+/// the corners over the formula is corpus-wide rather than four pages: §10.4.2.5's formula, put in
+/// the table's place, moves the whole walk from 1034 agreeing and 47 contradicted pages to 1032
+/// and 49, newly contradicting `freeculture.pdf` page 313 and `issue9017_reduced.pdf` page 1
+/// (ADR 7085).
 ///
 /// What would change this is a *document* asking for a profile — a `/DefaultCMYK`
 /// (§8.6.5.6) or an output intent's `/DestOutputProfile` (§14.11.5), both of which outrank
@@ -1310,23 +1312,24 @@ const CONTRADICTED_NEGATIVE_LINE_WIDTH: [&str; 1] = ["issue19633.pdf page 1"];
 /// ```
 ///
 /// **`transparent.pdf` converts exactly, because it is one flat ink.** The table above samples it
-/// at ours (28, 32, 40) against `ghostscript` (25, 35, 46) — 3, 3 and 6 levels — and
-/// `raster_compare`'s `JUST_NOTICEABLE` is **4**, so exactly one channel of four crosses it and
-/// the differing fraction is the bottle's own area divided by four:
+/// at ours (27, 30, 37) against `ghostscript` (25, 35, 46) — 2, 5 and 9 levels — and
+/// `raster_compare`'s `JUST_NOTICEABLE` is **4**, so two channels of four cross it, green and
+/// blue, and the differing fraction is the bottle's own area divided by two, less its edge:
 ///
 /// ```text
-///   pixels ours inks                               11.515% of the page
-///   blue alone, as a share of all four channels     2.8644%   = 11.46% of pixels ÷ 4
-///   red and green, at the silhouette's edge only    0.4725%
-///   printed by the gate                             3.34%     against a bound of 1.38%
+///   pixels ours inks                                 11.515% of the page
+///   green and blue, as a share of all four channels   5.7325%   = (11.455% + 11.475%) of pixels ÷ 4
+///   red, at the silhouette's edge only                0.2413%
+///   printed by the gate                               5.97%     against a bound of 1.38%
 /// ```
 ///
-/// (Against `ghostscript`'s panel, the consensus member the gate fails the page on, from ADR
-/// 1378's run.)
+/// (Against `ghostscript`'s panel, the consensus member the gate fails the page on, over the
+/// walk's own artefacts on the shipped press's corners, ADR 7085.)
 ///
-/// **The whole failing measurement is two levels of blue.** At four levels rather than six in
-/// every channel this page would report about 0.44% and agree, which is what §10.3.2's licence
-/// costs a verdict when the ink is dark enough to cross a noise threshold and nothing else is.
+/// **The whole failing measurement is two channels over a threshold of four, by one level and by
+/// five.** At four levels in every channel this page would report about 0.24%, the silhouette's
+/// red edge alone, and agree, which is what §10.3.2's licence costs a verdict when the ink is dark
+/// enough to cross a noise threshold and nothing else is.
 ///
 /// # And the press owns all of it on all five, priced by naming a press in the document
 ///
@@ -1338,16 +1341,16 @@ const CONTRADICTED_NEGATIVE_LINE_WIDTH: [&str; 1] = ["issue19633.pdf page 1"];
 ///
 /// ```text
 ///                                          ours                       with hayro's CGATS press
-///   function_based_shading_cmyk p1   2.70 / 10.68 / 17.25% / .9959    0.48 / 1.74 / 0.19% / .9988
-///   function_based_shading_cmyk p2   5.15 / 19.47 / 29.19% / .9956    0.41 / 3.15 / 0.46% / .9988
-///   postscript_type4_many_outputs    7.30 / 18.04 / 37.25% / .9942    0.39 / 0.74 / 0.85% / .9976
-///   transparent p1                   0.64 /  3.01 /  3.34% / .9956    0.41 / 1.77 / 0.66% / .9953
-///   type4psfunc p1                   0.31 /  6.70 /  1.29% / .9998    0.12 / 1.72 / 0.07% / .9954
+///   function_based_shading_cmyk p1   3.76 / 13.51 / 20.42% / .9940    0.48 / 1.74 / 0.19% / .9988
+///   function_based_shading_cmyk p2   5.88 / 19.42 / 35.10% / .9952    0.41 / 3.15 / 0.46% / .9988
+///   postscript_type4_many_outputs    8.17 / 19.55 / 42.38% / .9954    0.39 / 0.74 / 0.85% / .9976
+///   transparent p1                   0.74 /  3.69 /  5.97% / .9952    0.41 / 1.77 / 0.66% / .9953
+///   type4psfunc p1                   0.41 /  7.54 /  2.23% / .9952    0.12 / 1.72 / 0.07% / .9954
 /// ```
 ///
-/// The *ours* column is the gate's own line from ADR 1378's run: four rows reproduce ADR 0510's
-/// figures to the hundredth, and `transparent.pdf`'s moved only at the bottle's silhouette, its
-/// flat interior sampling the same (28, 32, 40). The ablated column is ADR 0510's.
+/// The *ours* column is the gate's own line on the shipped press's corners (ADR 7085), each page
+/// against its worst reference. The ablated column is ADR 0510's: a document naming a press
+/// through `/DefaultCMYK` takes the ICC route, so that column does not read the corners at all.
 ///
 /// **Every one of the five is then inside every bound**, the largest ratio in that column being
 /// 0.63 of what its page allows. So the group's named mechanism owns **100% of every failing
@@ -1418,12 +1421,12 @@ const CONTRADICTED_NEGATIVE_LINE_WIDTH: [&str; 1] = ["issue19633.pdf page 1"];
 ///   2026-07-29 in the shared reference cache, and re-running today's `pdftoppm`, `mutool` and
 ///   `gs` with the gate's own arguments reproduces each of them — ink 80.6357, 77.9291 and
 ///   77.7736 of 255, to the fourth decimal.
-/// - **Our raster has not moved.** The gate prints 5.15 / 19.47 / 29.19% / .9956 for it, which is
-///   this note's own table above (ADR 0510).
-/// - **The camps are the group's subject.** Ours against `poppler` is 0.170 of 255 and 0.130% of
-///   channels — the two that assume standard process inks — against `mupdf` and `ghostscript`
-///   reading Artifex's SWOP profile. That is trap 9's second shape, and it is why page 1 and
-///   page 2 belong to one mechanism.
+/// - **Our raster is this note's own table above.** The gate prints 5.88 / 19.42 / 35.10% / .9952
+///   for it (ADR 7085).
+/// - **The camps are the group's subject.** Ours is the shipped press and `poppler`'s is ADR
+///   0009's swatch, 3.64 of 255 apart over this page's red, green and blue channels; `mupdf` and
+///   `ghostscript` read Artifex's SWOP profile and are 7.8 from ours (ADR 6661's three presses).
+///   That is trap 9's second shape, and it is why page 1 and page 2 belong to one mechanism.
 ///
 /// # Whose departure this is: a choice, and the order the standard ranks it in (ADR 1483)
 ///
@@ -1438,12 +1441,13 @@ const CONTRADICTED_NEGATIVE_LINE_WIDTH: [&str; 1] = ["issue19633.pdf page 1"];
 ///
 /// An Acrobat-written cover whose page names `/DeviceCMYK` and a `/Separation /Cyan` over it,
 /// with no `/OutputIntents` in the catalog, so nothing in the file names the press. Sampled at
-/// device (300, 400) and (500, 800) at 72 dpi: ours **(114, 23, 116)** and **(51, 93, 180)**,
-/// `poppler` 25.03 the same to the unit; `mupdf` 1.28.0 (120, 29, 119) and (26, 99, 175),
-/// `ghostscript` 10.05.1 (120, 30, 120) and (28, 99, 175) — the two reading Artifex's profile
-/// within two units of each other. The walk convicts it on that pair, 35.02% of channels at mean
-/// 4.01. The same two camps as page 1 above, and the same §10.3.2 NOTE: the press a document
-/// does not name is the processor's to assume. On a `mupdf` without colour management the page
+/// device (300, 400) and (500, 800) at 72 dpi: ours **(108, 22, 105)** and **(44, 87, 167)**,
+/// `poppler` 25.03 (114, 23, 116) and (51, 93, 180); `mupdf` 1.28.0 (120, 29, 119) and
+/// (26, 99, 175), `ghostscript` 10.05.1 (120, 30, 120) and (28, 99, 175) — the two reading
+/// Artifex's profile within two units of each other. The walk convicts it on that pair, 41.40%
+/// of channels at mean 5.31, against bounds of 5.00% and 5.00. The
+/// same three presses as page 1 above, and the same §10.3.2 NOTE: the press a document does not
+/// name is the processor's to assume. On a `mupdf` without colour management the page
 /// was ambiguous, its two ICC readers parted (ADR 4273).
 const CONTRADICTED_DEVICE_CMYK_CONVERSION: [&str; 6] = [
     "IOGP-373-07-02-2026-07-v74.pdf page 1",
@@ -1899,7 +1903,7 @@ const CONTRADICTED_MASK_QUANTISATION: [&str; 0] = [];
 /// # Which bounds fail, and what each is made of
 ///
 /// The gate's line is `mean 4.00 worst tile 49.76 differing 6.40% ssim 0.9527` against
-/// `mean 5.00 worst tile 40.00 differing 5.00% ssim 0.9000`. Those four *are*
+/// `mean 5.00 worst tile 40.00 differing 5.00% ssim 0.9000` (ADR 7085). Those four *are*
 /// `Tolerance::TEXT_HEAVY` to the digit, so the bound is the floor and twice the voting pair's
 /// own spread is under it on every measure — which is what `mupdf` and `ghostscript` sitting
 /// 0.55 of 255 and 1.58% apart says directly, measured by hand on the 340 × 340 both of them
@@ -5564,7 +5568,8 @@ const AMBIGUOUS_IMAGE_REDUCTION: [&str; 19] = [
 /// is the specification working as written rather than anybody being wrong. `pdf_colour`'s
 /// `CMYK_CORNERS` is this tree's assumption, the press it ships evaluated at the sixteen corners
 /// (ADR 6517); §10.4.2.5's formula
-/// was tried against the whole oracle and is worse, which is what §10.4.2.1 says to expect.
+/// was tried against the whole oracle and is worse — 1034 agreeing pages to 1032, ADR 7085 — which
+/// is what §10.4.2.1 says to expect.
 ///
 /// That is the whole answer, and the pairwise numbers below only corroborate it. Ours is first
 /// derived rather than read: the shipped corners interpolated at the photograph's 200 × 150

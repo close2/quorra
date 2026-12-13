@@ -88,9 +88,8 @@ pub(super) fn channel(value: f32) -> f32 {
 /// §10.4.2.5's formula is off by up to 129 of 255 at these corners and renders process
 /// magenta as `#FF00FF`, a colour no ink produces — which is the difference between an answer
 /// about subtractive ink and one about additive light. That is an argument; the measurement
-/// is the evidence. Over the whole oracle, switching the swatch table these corners replaced
-/// for §10.4.2.5's formula moved **802 agreeing and 88 contradicted pages to 800 and 90**
-/// (ADR 0484); the oracle is measured against these corners in a round of its own (ADR 6517).
+/// is the evidence. Over the whole oracle, switching these corners for §10.4.2.5's formula moves
+/// **1034 agreeing and 47 contradicted pages to 1032 and 49** (ADR 7085).
 /// So the standard's own lower branch is worse here than its higher one, which is what
 /// §10.4.2.1 says to expect of it.
 #[rustfmt::skip]
