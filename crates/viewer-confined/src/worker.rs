@@ -1332,6 +1332,7 @@ mod tests {
             impl Drop for Lingering {
                 fn drop(&mut self) {
                     std::thread::sleep(std::time::Duration::from_millis(self.0));
+                    LINGERED.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             }
             thread_local! {
@@ -1342,8 +1343,36 @@ mod tests {
             if milliseconds > 0 {
                 LINGERING.set(Some(Lingering(milliseconds)));
             }
+            if std::env::var_os(COUNTING).is_some() {
+                let named = std::fs::read_link("/proc/thread-self")
+                    .expect("the counting child is not confined, so it may read its own threads");
+                let tid = named.file_name().expect("a task's own name").to_owned();
+                let lingered = LINGERED.load(std::sync::atomic::Ordering::SeqCst);
+                JOINED
+                    .lock()
+                    .expect("no thread holding the list panics while holding it")
+                    .push((tid, lingered));
+            }
         }
     }
+
+    /// Every preparation thread the counting child started, in order: its tid as
+    /// `/proc/self/task` names it, and whether the lingering thread's destructor had ended when
+    /// it began ([`LINGERED`]).
+    ///
+    /// A join returns when the kernel clears the thread's tid, which it does before it takes the
+    /// thread out of `/proc/self/task`; under load that window is wide enough to count a joined
+    /// thread as alive, so the child waits for these names to leave before it counts. That wait
+    /// would also outlast a thread the worker dropped unjoined, which is why each entry carries
+    /// what the thread found at its start: a join is the only thing that orders a lingering
+    /// thread's destructor before the next preparation.
+    #[cfg(target_os = "linux")]
+    static JOINED: std::sync::Mutex<Vec<(std::ffi::OsString, bool)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    /// Raised when the lingering thread's destructor has slept its [`LINGER`] out.
+    #[cfg(target_os = "linux")]
+    static LINGERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// Set in the child process [`a_superseded_preparation_stops_and_the_next_is_prepared_after_it`]
     /// starts, which counts its own threads.
@@ -1429,6 +1458,19 @@ mod tests {
         }
         if let Some(running) = preparing.running.take() {
             running.join().expect("the preparation thread");
+        }
+        let joined = std::mem::take(&mut *JOINED.lock().expect("no preparation thread is left"));
+        assert!(
+            matches!(joined.as_slice(), [(_, false), (_, true)]),
+            "the later preparation began after the earlier one's thread was joined: {joined:?}"
+        );
+        let task = std::path::Path::new("/proc/self/task");
+        while joined.iter().any(|(tid, _)| task.join(tid).exists()) {
+            assert!(
+                begun.elapsed() < std::time::Duration::from_secs(60),
+                "the kernel takes a joined thread out of the task list"
+            );
+            std::thread::yield_now();
         }
         assert_eq!(threads(), before, "no preparation is left reading");
         assert!(

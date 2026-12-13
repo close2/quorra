@@ -2350,3 +2350,16 @@ ran from a `pwsh` step, and PowerShell 7 sets `PSModulePath` to its own module d
 the 5.1 child inherited it and found 7's copy of the module, which 5.1 cannot load. On the notebook
 the probe ran from `cmd` over `ssh` and held. The rule: a program that starts Windows PowerShell
 removes `PSModulePath` from the child's environment, and 5.1 then builds its own (ADR 5255).
+
+### 337. A joined thread is still in `/proc/self/task`
+
+CI runs 49020463081 and 49026922189 failed `viewer-confined`'s
+`a_superseded_preparation_stops_and_the_next_is_prepared_after_it` with "no preparation is left
+reading", 7 against 6. The test joined the preparation thread and then counted `/proc/self/task`.
+ADR 3181 had already found the same premise false for one thread's `stat` file: `join` returns when
+the kernel clears the thread's id word, and the task leaves `/proc` only later. A probe found a
+joined thread still listed in 547 of 20 000 joins idle, and 4 465 of 5 000 pinned beside eight busy
+loops. The rule: a test that counts or reads a thread in `/proc` after joining it first waits for
+that thread's own entry to go. Where the test also means to catch a thread the code failed to join,
+it proves the join by an ordering the join alone gives, not by the count (ADR 7101).
+

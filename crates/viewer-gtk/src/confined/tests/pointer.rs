@@ -147,11 +147,15 @@ pub(super) fn hover(window: &Rc<RefCell<ConfinedWindow>>, viewer: &mut Viewer, a
         turn_until(window, "answered the pointer's batch", |window| {
             window.worker.as_ref().is_some_and(|worker| !worker.busy)
         });
-        if window
-            .borrow()
-            .heard
-            .pointed()
-            .is_some_and(|pointed| pointed.at == at)
+        // Both halves: a leave the display sent after the answer forgets the window's point and
+        // shows nothing under it, while the answer it heard still names the point.
+        let held = window.borrow().pointer == Some(at);
+        if held
+            && window
+                .borrow()
+                .heard
+                .pointed()
+                .is_some_and(|pointed| pointed.at == at)
         {
             return;
         }
