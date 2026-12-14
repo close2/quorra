@@ -1207,15 +1207,16 @@ pub struct Geospatial {
     /// `/GPTS`, points in geographic space, "as degrees of latitude and longitude, respectively"
     /// — or as eastings and northings where `/GCS` is a projected system.
     ///
-    /// **Pairs rather than triples, and the condition for the other form is out of this
-    /// reader's reach.** Table 269 requires the array "to hold 3D point coordinates as triples
+    /// **Pairs rather than triples, because no measure read here meets the other form's
+    /// condition.** Table 269 requires the array "to hold 3D point coordinates as triples
     /// rather than pairwise" for the `Geospatial3D` requirement type, "where the third value of
     /// each tripe is an elevation value" — but only "when Geospatial feature information is
-    /// present … in a 3D annotation", and Errata Collection 3's Issue #284 widens that to a
-    /// `RichMedia` annotation, whose Table 333 states no `/GEO` entry until the same erratum
-    /// adds one. A geospatial measure dictionary reaches this module through §12.9's `/VP`
-    /// alone, so the dictionary those triples belong to sits inside an annotation of clause 13,
-    /// which `CLAUDE.md`'s exclusion list excludes.
+    /// present … in a 3D annotation", which is Table 309's `/GEO`, and Errata Collection 3's
+    /// Issue #284 adds a `RichMedia` annotation's (Table 333). Neither `/GEO` is read: their
+    /// `/LPTS` lie "in the 3D annotation view world coordinate space", which exists only where
+    /// U3D or PRC artwork is drawn, and rendering that artwork is on `CLAUDE.md`'s exclusion
+    /// list. The measures this module reads — §12.9's `/VP`, and an image's, a form's or an
+    /// appearance stream's `/Measure` — are outside the condition (ADR 7246).
     pub geographic_points: Vec<[f64; 2]>,
     /// `/LPTS`, the same points in the object's own unit square, which Table 269 says "is
     /// mapped to the rectangular bounds of the `Viewport`, image `XObject`, or forms `XObject`
@@ -1528,8 +1529,9 @@ fn display_units(document: &Document, dict: &Dictionary) -> Option<[String; 3]> 
 
 /// An array of numbers "taken pairwise", which is how Table 269 states three of its entries.
 ///
-/// Pairwise unconditionally, because the one condition under which two of them are triples puts
-/// the dictionary somewhere this module never looks — see [`Geospatial::geographic_points`].
+/// Pairwise unconditionally, because the one condition under which two of them are triples is a
+/// 3D or `RichMedia` annotation's `/GEO`, which this module never reads — see
+/// [`Geospatial::geographic_points`].
 fn pairs(document: &Document, dict: &Dictionary, key: &str) -> Vec<[f64; 2]> {
     let value = document.get_key(dict, key);
     let Some(array) = value.as_array() else {
