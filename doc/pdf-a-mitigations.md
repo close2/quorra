@@ -337,7 +337,9 @@ of repairs · all six · **built in session 2217**, `discard` at `font-maps-as-r
   read, proved before writing by every single-byte code of a simple font drawing its outline at its
   advance as it drew. The producer's words at those places are the loss. A font the proof does not
   hold for — a nonsymbolic TrueType font's unknown `/Encoding` name — keeps the refusal, by name.
-  A `/ToUnicode` `CMap` with entries that do not read is written again at its object from the
+  The file's own `xmpMM:History` gains one `converted` entry naming the clauses, the loss and every
+  object written, `doc/questions/A48`'s condition for writing an interpretation (ADR 7197). A
+  `/ToUnicode` `CMap` with entries that do not read is written again at its object from the
   mappings this reader read, proved to answer every code alike at every width, its dropped entries
   named in the report (ADR 3781); a map cut by one of this reader's bounds keeps the refusal. A
   composite font's encoding `CMap` with entries that do not read is written again from its reading,
@@ -1879,6 +1881,10 @@ earlier (ADR 2246); **built at the loss `cid-to-gid-map-as-read`** for a part 4 
   a part 4 conversion that relabels it PDF 2.0 writes what it said. At a part 2 target ISO 19005-2
   section 5.1 makes ISO 32000-1 the base document whatever the label. This reader draws an absent
   entry as the identity already, so no glyph moves (`doc/history/1706`'s witnesses).
+- **Recorded** — either write is an interpretation `doc/questions/A48` allows on condition that
+  the file's own `xmpMM:History` names the clause, so each conversion that writes it adds one
+  `converted` entry naming the clauses, the fonts, and which of the two readings it is (ADR 7197); a
+  packet that will not take the entry withdraws the write.
 - **By target** — the `Stated` rewrite at 2b/2u/2a, and at 4/4f/4e for a 1.x label. At 4/4f/4e
   for a 2.0 label, or none, the absence states no mapping, and this reader draws the font through
   the identity all the same (`pdf_font::composite` reads an absent entry and `Identity` by one

@@ -1029,8 +1029,10 @@ believing it is easy.
   this reader draws the font through the identity all the same, so `Identity` is written at the
   loss `cid-to-gid-map-as-read`, which both shipped profiles grant, and the page draws pixel for
   pixel as it drew. Where ISO 32000-1 describes the file the same write is its default and asks
-  nothing (ADR 2246). A stated name other than `Identity` is the producer's, which this reader
-  draws as nothing, and stays refused (`doc/questions/Q2370`).
+  nothing (ADR 2246). Either write is named in the file's own `xmpMM:History`, with the reading
+  it is, as `doc/questions/A48` requires of an interpretation (ADR 7197). A stated name other than
+  `Identity` is the producer's, which this reader draws as nothing, and stays refused
+  (`doc/questions/Q2370`).
 
 ---
 

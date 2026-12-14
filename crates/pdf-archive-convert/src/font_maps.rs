@@ -91,6 +91,38 @@ pub(super) struct Restated {
     pub(super) entries: Vec<String>,
 }
 
+impl Restated {
+    /// The `xmpMM:History` parameters recording the maps written as read, naming the clauses and
+    /// the loss, or `None` where nothing was.
+    ///
+    /// `doc/questions/A48` allows a construction that states an interpretation the standard
+    /// defines on condition that the file's own history names the clause; this restatement writes
+    /// this reader's reading of each map in the producer's place (ADR 3570), so the entry names
+    /// the objects written, and a later reader of the archive can find what changed.
+    pub(super) fn history(&self) -> Option<String> {
+        let written: BTreeSet<&ObjectId> = self
+            .dictionaries
+            .keys()
+            .chain(self.streams.keys())
+            .chain(&self.holders)
+            .collect();
+        if written.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "ISO 19005-2 and ISO 19005-4 section 5.1, with ISO 32000-2 Tables 109, 110 and 112 and \
+             sections 9.6.5.1, 9.7.5.3 and 9.10.3: the font maps this reader read past are \
+             written as it read them, at the loss font-maps-as-read - a ToUnicode that is no \
+             stream or an encoding name the standard does not predefine removed, a Differences \
+             array or a CMap whose entries do not all read written as the codes, names and \
+             mappings read - so every glyph draws as it drew and the producer's words at those \
+             places are gone: {} object(s), in the source's object numbering, {}",
+            written.len(),
+            super::sites::ids_named(written)
+        ))
+    }
+}
+
 /// Every font the reader read a map of past, restated as read, or why one is not.
 ///
 /// A font is reached where it is an object of its own stating `/Type /Font`, and where it is

@@ -18,7 +18,7 @@
 use super::{
     Authorisations, Because, Decision, Descendant, Flavour, Loss, Losses, Rewrite, Target, Verdict,
     an_embedded_cid_font_stating, an_embedded_cid_font_stating_no_map, convert, decision,
-    font_resource, holds,
+    document_packet, font_resource, holds,
 };
 use pdf_archive_convert::profiles::{Contribution, named};
 use pdf_syntax::{Document, Limits};
@@ -141,4 +141,52 @@ fn a_stated_name_other_than_identity_stays_refused_with_the_loss_granted() {
     };
     assert!(because.contains("producer's statement"), "{because}");
     assert!(output.is_none(), "and nothing is written");
+}
+
+/// The output's document packet, where the history entries are.
+fn history(output: &[u8]) -> String {
+    String::from_utf8_lossy(&document_packet(output)).into_owned()
+}
+
+#[test]
+fn the_map_written_as_read_is_named_in_the_files_own_history() {
+    // `doc/questions/A48`: an interpretation is written on condition that the file's own history
+    // names the clause, and the entry says this write is the reader's reading of Table 115's
+    // silence rather than a default the producer's edition gave.
+    for (descendant, placed) in [
+        (Descendant::OwnObject, "object(s) of their own:"),
+        (Descendant::Direct, "written directly inside 1 object(s):"),
+    ] {
+        let source = an_embedded_cid_font_stating_no_map("%PDF-2.0", descendant);
+        let (_, output) = convert(&source, TARGET, authorised_by("as-shown"));
+        let recorded = history(&output.expect("the document converts"));
+        for named in [
+            "ISO 19005-4 section 6.2.10.3.2",
+            "ISO 32000-2 Table 115",
+            "at the loss cid-to-gid-map-as-read",
+            placed,
+        ] {
+            assert!(recorded.contains(named), "{named}: {recorded}");
+        }
+    }
+}
+
+#[test]
+fn the_first_editions_default_is_named_in_the_history_as_the_default() {
+    // ISO 32000-2 §I.2 makes ISO 32000-1 the edition describing a file labelled 1.7, and that
+    // edition's table gave the absent entry `Identity`: the entry names the default, and no loss
+    // (ADR 2246).
+    let source = an_embedded_cid_font_stating_no_map("%PDF-1.7", Descendant::OwnObject);
+    let (report, output) = convert(&source, TARGET, Authorisations::default());
+    assert!(matches!(
+        decision(&report, ROW),
+        Decision::Stated {
+            rewrite: Rewrite::CidToGidIdentity,
+            ..
+        }
+    ));
+    let recorded = history(&output.expect("the document converts"));
+    assert!(recorded.contains("ISO 32000-1"), "{recorded}");
+    assert!(recorded.contains("1 object(s) of their own:"), "{recorded}");
+    assert!(!recorded.contains("cid-to-gid-map-as-read"), "{recorded}");
 }

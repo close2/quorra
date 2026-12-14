@@ -117,6 +117,19 @@ const NO_PLACE_TO_RECORD_CMAP: &str = "restating a TrueType font's cmap writes t
      packet will not take that entry \u{2014} so the fonts stay as they are and no file is \
      written (doc/adr/2520)";
 
+/// Why an absent `/CIDToGIDMap` was not written `Identity` even though the row asked for it.
+const NO_PLACE_TO_RECORD_CID_TO_GID: &str = "writing an absent CIDToGIDMap as Identity records the \
+     fonts it reached in this file's own xmpMM:History, naming the clause and whether the value is \
+     the first edition's default or this reader's reading of a silence, and this document's XMP \
+     packet will not take that entry \u{2014} so the fonts stay as they are and no file is written \
+     (doc/questions/A48, doc/adr/2246, doc/adr/7157)";
+
+/// Why a font's maps were not written as read even though the row asked for it.
+const NO_PLACE_TO_RECORD_FONT_MAPS: &str = "writing a font's maps as this reader read them records \
+     the objects it wrote in this file's own xmpMM:History naming the clauses, and this document's \
+     XMP packet will not take that entry \u{2014} so the fonts stay as they are and no file is \
+     written (doc/questions/A48, doc/adr/3570)";
+
 /// Why a transfer function was not removed even though the removal was authorised.
 const NO_PLACE_TO_RECORD_A_TRANSFER: &str = "removing a transfer function other than the \
      identity writes what it said into this file's own xmpMM:History first, and this document's \
@@ -1788,6 +1801,23 @@ impl Prepared {
             .as_ref()
             .ok()
             .and_then(fonts::CmapRestated::history);
+        // The two font restatements are prepared before the packet as well, because each states
+        // an interpretation the file's own history has to name (`doc/questions/A48`; ADRs 2246,
+        // 3570, 7157).
+        let cid_to_gid = asked(wanted(Rewrite::CidToGidIdentity), || {
+            sites::cid_to_gid_maps(document, input, plan.target)
+        });
+        let cid_to_gid_history = cid_to_gid
+            .as_ref()
+            .ok()
+            .and_then(sites::CidToGidSites::history);
+        let font_maps = asked(wanted(Rewrite::FontMapsAsRead), || {
+            super::font_maps::restated(document)
+        });
+        let font_maps_history = font_maps
+            .as_ref()
+            .ok()
+            .and_then(super::font_maps::Restated::history);
         let now = xmp::instant(plan.clock.now());
         let metadata = the_packet(
             plan.target,
@@ -1832,6 +1862,8 @@ impl Prepared {
                 header: header_history.as_deref(),
                 parent_tree: parent_tree_history.as_deref(),
                 cmap: cmap_history.as_deref(),
+                cid_to_gid: cid_to_gid_history.as_deref(),
+                font_maps: font_maps_history.as_deref(),
                 when: now.as_deref(),
                 // At most one of the two constructions is prepared, so one entry says which.
                 default_cmyk: if let Ok(supplied) = &supplied_cmyk {
@@ -1964,6 +1996,19 @@ impl Prepared {
         if cmap_history.is_some() && !recorded_it {
             truetype.cmap_restated = Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_CMAP));
         }
+        // And for the two font restatements, under the same condition (ADRs 2246, 3570, 7157).
+        let cid_to_gid = match cid_to_gid {
+            Ok(_) if cid_to_gid_history.is_some() && !recorded_it => {
+                Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_CID_TO_GID))
+            }
+            cid_to_gid => cid_to_gid,
+        };
+        let font_maps = match font_maps {
+            Ok(_) if font_maps_history.is_some() && !recorded_it => {
+                Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_FONT_MAPS))
+            }
+            font_maps => font_maps,
+        };
         let smoothing_recorded = match smoothing_history {
             Some(_) if !recorded_it => Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_SMOOTHING)),
             _ => Ok(()),
@@ -2110,6 +2155,8 @@ impl Prepared {
             truetype,
             undecodable,
             substitutes: substitutes.as_ref().ok(),
+            cid_to_gid,
+            font_maps,
         };
         let owed = Owed::of(
             plan,
@@ -2788,6 +2835,8 @@ impl Owed {
             truetype,
             undecodable,
             substitutes,
+            cid_to_gid,
+            font_maps,
         } = already;
         let TrueTypeRoutes {
             symbolic_encodings,
@@ -2835,9 +2884,7 @@ impl Owed {
             descriptor_sets: asked(wanted(Rewrite::DescriptorSetRemoved), || {
                 sites::descriptor_sets(document, input)
             }),
-            cid_to_gid: asked(wanted(Rewrite::CidToGidIdentity), || {
-                sites::cid_to_gid_maps(document, input, plan.target)
-            }),
+            cid_to_gid,
             font_types: asked(wanted(Rewrite::FontTypeStated), || {
                 sites::font_types(document, input, plan.target)
             }),
@@ -2850,9 +2897,7 @@ impl Owed {
             font_subtypes: asked(wanted(Rewrite::FontSubtypeStated), || {
                 super::font_subtypes::stated(document, input, substitutes)
             }),
-            font_maps: asked(wanted(Rewrite::FontMapsAsRead), || {
-                super::font_maps::restated(document)
-            }),
+            font_maps,
             compact_reals: asked(wanted(Rewrite::CompactFontRealsRestated), || {
                 super::compact_reals::restated(document, input)
             }),
@@ -2987,6 +3032,10 @@ pub(super) struct Already<'a> {
     /// What the font substitution wrote, where it ran: a font given a face is given its kind
     /// there (ADR 3409).
     substitutes: Option<&'a Substitutes>,
+    /// The `CIDFont`s given `/CIDToGIDMap` `/Identity`, made before the packet that records them.
+    cid_to_gid: Result<sites::CidToGidSites, Because>,
+    /// The fonts whose maps are written as read, made before the packet that records them.
+    font_maps: Result<super::font_maps::Restated, Because>,
 }
 
 /// The preparations that put a rendered TrueType font's codes on §9.6.5.4's route.

@@ -482,17 +482,21 @@ it**: stage 2's fonts read a constructed stream only for the fonts it names that
 document holds (ADR 6629, ADR 6686), and a dictionary only the inserted stream holds is one no
 rewrite of the document's objects reaches.
 
-**Every remedy that writes something is conditional on the file saying so.** The packet that says
-so is composed in stage 2: `Prepared::of` calls
+**A remedy whose permission asks for a record is carried out only where the file says so.** The
+packet that says so is composed in stage 2: `Prepared::of` calls
 `crates/pdf-archive-convert/src/prepare/metadata.rs::the_packet`, which builds the XMP packet with one
 `xmpMM:History` entry per action the conversion records, from a `Recording` that names each — the
 faces substituted, the images unsmoothed, the default colour spaces written, the pages preserved,
 the facts supplied — at the instant the plan's `Clock` gives (ADR 2306). Where the packet will not
 take the entry, `unless_recorded` turns the remedy back into a refusal: the permission and its
-condition are one thing. Two font restatements are not yet recorded there and are named in the
-report alone: an absent `/CIDToGIDMap` written `Identity` (ADRs 2246 and 7157) and a font's maps
-written as this reader read them (ADR 3570). Stage 3's `Rewriter` only inserts the packet `Prepared` holds, and
-the `Conversion`'s `recorded` field carries the same actions into the report.
+condition are one thing. The font restatements are among them, prepared before the packet so
+that their entries are in it: an absent `/CIDToGIDMap` written `Identity`, whose entry says whether
+the value is ISO 32000-1's default or this reader's reading of Table 115's silence (ADRs 2246, 7157
+and 7197), and a font's maps written as this reader read them (ADRs 3570 and 7197). Stage 3's
+`Rewriter` writes the packet `Prepared` holds wherever a rewrite that records an entry is wanted
+(`wants_metadata`). The report names each action by its own fields and losses; the `Conversion`'s
+`recorded` field repeats three of the entries word for word: the header, the default CMYK and the
+substituted faces.
 
 ```mermaid
 flowchart TD
@@ -527,9 +531,10 @@ flowchart TD
 `crates/pdf-archive-convert/src/boundaries.rs`, `crates/pdf-archive-convert/src/actions.rs`,
 `crates/pdf-archive-convert/src/report.rs`,
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
-`crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
+`crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-archive-convert/src/font_maps.rs`,
+`crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093 and ADR 7157. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157 and ADR 7197. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

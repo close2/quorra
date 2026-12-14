@@ -20,8 +20,10 @@ Catalogue: `doc/pdf-a-mitigations.md`, keyed by the same site identifiers.
   The JSON report carries `profile`. **Chosen after launch** (ADR 1966): Shift+A with nothing
   chosen offers the six targets and the shipped profiles with each one's sentence — `quorra`'s
   card, a GTK and a Qt dialogue — and the window keeps the choice. **Under a password** (ADR 1967):
-  a document opened with one converts under it, from the window's `password::Kept`. **Owed**:
-  choosing again in a window that has chosen. Every window, the confined one included, converts in
+  a document opened with one converts under it, from the window's `password::Kept`. **Chosen
+  again** (ADRs 1985, 2001): Ctrl+Shift+A puts the chooser up on the held choice in `quorra`, GTK,
+  Qt, the GTK confined window and through the C ABI; `quorra-confined`, which draws no chooser,
+  says how to choose again and converts nothing (ADR 7198). Every window, the confined one included, converts in
   `quorra-transform-worker`, one at a time, stopped by Shift+Escape (ADRs 4441 to 4444).
 
 ## 2. The sites with no remedy, by how many documents reach them

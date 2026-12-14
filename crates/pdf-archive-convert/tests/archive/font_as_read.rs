@@ -135,6 +135,17 @@ fn a_to_unicode_name_is_removed_as_read() {
     let (font, _) = font_and_program(&output);
     assert!(font.get("ToUnicode").is_none());
     assert!(font.get("Encoding").is_some());
+    // `doc/questions/A48`: the file's own history names the clauses, the loss and the font
+    // written (ADR 3570).
+    let recorded = String::from_utf8_lossy(&document_packet(&output)).into_owned();
+    for named in [
+        "ISO 19005-2 and ISO 19005-4 section 5.1",
+        "at the loss font-maps-as-read",
+        "1 object(s), in the source",
+        "6 0 R",
+    ] {
+        assert!(recorded.contains(named), "{named}: {recorded}");
+    }
 }
 
 /// A nonsymbolic TrueType font's unknown `/Encoding` name is not read as an absent entry: this

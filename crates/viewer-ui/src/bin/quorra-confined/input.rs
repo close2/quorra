@@ -185,8 +185,9 @@ impl Host {
                 }),
                 "q" => self.leaving = true,
                 // The archive key: the worker's policy asks, and the grant starts the conversion
-                // in `quorra-transform-worker` (ADR 4444).
-                "A" => self.ask_to_archive(),
+                // in `quorra-transform-worker` (ADR 4444); with Control, the other windows'
+                // chooser again, which this window answers in words (ADR 7198).
+                "A" => self.ask_to_archive(self.modifiers.control_key()),
                 "m" => {
                     let on = self.measuring.toggle();
                     eprintln!("note: {}", viewer_host::measuring::switched(on));

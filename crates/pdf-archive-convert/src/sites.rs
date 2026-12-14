@@ -1448,6 +1448,67 @@ pub(super) fn cid_to_gid_maps(
     })
 }
 
+/// The most objects one `xmpMM:History` entry names; the count is always stated whole.
+const MOST_NAMED: usize = 20;
+
+/// The objects named, in the source's numbering, up to [`MOST_NAMED`] of them.
+pub(super) fn ids_named<'a>(ids: impl IntoIterator<Item = &'a ObjectId>) -> String {
+    ids.into_iter()
+        .take(MOST_NAMED)
+        .map(|id| format!("{} {} R", id.number, id.generation))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl CidToGidSites {
+    /// The `xmpMM:History` parameters recording the `CIDFont`s given `Identity`, naming the
+    /// clause and the reading, or `None` where none is.
+    ///
+    /// `doc/questions/A48` allows a construction that states an interpretation the standard
+    /// defines on condition that the file's own history names the clause, and both of this
+    /// write's readings are such interpretations: ISO 32000-1's default carried into the edition
+    /// that withdrew it (ADR 2246), and the identity this reader draws an absence through where
+    /// ISO 32000-2 describes the file (ADR 7157). The entry says which, so a later reader can
+    /// tell the producer's default from this reader's reading of a silence.
+    pub(super) fn history(&self) -> Option<String> {
+        if self.at.is_empty() && self.holders.is_empty() {
+            return None;
+        }
+        let reading = if self.as_read {
+            "with ISO 32000-2 Table 115, which requires the entry of a Type 2 CIDFont with an \
+             embedded program and gives it no default: the entry is written Identity, the mapping \
+             this reader drew the fonts through, at the loss cid-to-gid-map-as-read, so every \
+             glyph draws as it drew and the producer's silence is gone"
+        } else {
+            "with ISO 32000-1's default for the entry, that edition describing this file as the \
+             base document of a part 2 target, or by ISO 32000-2 section I.2 as the edition of a \
+             label below PDF 2.0: the entry is written Identity, the default the edition \
+             describing the file gave its absence, so no glyph moved"
+        };
+        let mut sentence = format!(
+            "ISO 19005-2 section 6.2.11.3.2 and ISO 19005-4 section 6.2.10.3.2, {reading}: \
+             embedded Type 2 CIDFonts stating no CIDToGIDMap, in the source's object numbering"
+        );
+        if !self.at.is_empty() {
+            let _ = write!(
+                sentence,
+                ", {} object(s) of their own: {}",
+                self.at.len(),
+                ids_named(&self.at)
+            );
+        }
+        if !self.holders.is_empty() {
+            let _ = write!(
+                sentence,
+                ", written directly inside {} object(s): {}",
+                self.holders.len(),
+                ids_named(&self.holders)
+            );
+        }
+        Some(sentence)
+    }
+}
+
 /// Where `/Type /Font` is written: the fonts that are objects of their own, and the objects that
 /// hold fonts written directly inside them (`doc/adr/2608`).
 #[derive(Debug, Default)]

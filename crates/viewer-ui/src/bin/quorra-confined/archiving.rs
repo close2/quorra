@@ -16,23 +16,56 @@
 
 use std::path::PathBuf;
 
-use viewer_core::{Archiving, DocumentId, Secret};
+use viewer_core::{Archiving, Command, DocumentId, Secret};
 use viewer_host::archiving::{Arrived, NotStarted};
 
 use crate::Host;
 
+/// What this window says to Control+Shift+A, the other windows' chooser again (ADR 1985): it
+/// draws no chooser, so the choice it holds stays and another is the command line's (ADR 7198).
+pub(crate) const CHOOSE_AGAIN_ON_THE_COMMAND_LINE: &str = "nothing was converted, and the \
+     choice this window holds stays: this window draws no chooser, so another target or profile \
+     is chosen by starting it again with --archive <target>:<profile>";
+
+/// What the archive key means in this window: the conversion held, or a sentence to say.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ArchiveKey {
+    /// The conversion `--archive` chose, to be asked of the worker's policy.
+    Convert(Archiving),
+    /// Nothing converts, and the window says why.
+    Say(&'static str),
+}
+
+/// The archive key pressed with `held` as the window holds it; `again` is Control held with it,
+/// the chooser again of the other windows, which never converts under the choice it would change
+/// (ADR 7198).
+pub(crate) fn archive_key(held: Option<&Archiving>, again: bool) -> ArchiveKey {
+    if again {
+        return ArchiveKey::Say(if held.is_some() {
+            CHOOSE_AGAIN_ON_THE_COMMAND_LINE
+        } else {
+            viewer_host::archiving::CHOOSE_ON_THE_COMMAND_LINE
+        });
+    }
+    match viewer_host::archiving::pressed(held) {
+        viewer_host::archiving::Pressed::Convert(Command::Archive(asked)) => {
+            ArchiveKey::Convert(asked)
+        }
+        viewer_host::archiving::Pressed::Convert(_)
+        | viewer_host::archiving::Pressed::Choose(_) => {
+            ArchiveKey::Say(viewer_host::archiving::CHOOSE_ON_THE_COMMAND_LINE)
+        }
+    }
+}
+
 impl Host {
     /// Shift+A: the conversion `--archive` chose, asked of the worker's policy; with none chosen,
-    /// how to choose, since this window draws no chooser.
-    pub(crate) fn ask_to_archive(&mut self) {
-        match viewer_host::archiving::pressed(self.reader.archive.as_ref()) {
-            viewer_host::archiving::Pressed::Convert(command) => self.dispatch(command),
-            viewer_host::archiving::Pressed::Choose(_) => {
-                eprintln!(
-                    "note: {}",
-                    viewer_host::archiving::CHOOSE_ON_THE_COMMAND_LINE
-                );
-            }
+    /// or with Control held (the chooser again of the other windows), how to choose, since this
+    /// window draws no chooser.
+    pub(crate) fn ask_to_archive(&mut self, again: bool) {
+        match archive_key(self.reader.archive.as_ref(), again) {
+            ArchiveKey::Convert(asked) => self.dispatch(Command::Archive(asked)),
+            ArchiveKey::Say(said) => eprintln!("note: {said}"),
         }
     }
 
@@ -111,5 +144,42 @@ impl Host {
                 ),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use viewer_core::Archiving;
+
+    use super::{ArchiveKey, CHOOSE_AGAIN_ON_THE_COMMAND_LINE, archive_key};
+
+    fn held() -> Archiving {
+        viewer_host::archiving::chosen("2b:as-if-printed").expect("a target and a shipped profile")
+    }
+
+    #[test]
+    fn shift_a_converts_under_the_choice_held() {
+        assert_eq!(
+            archive_key(Some(&held()), false),
+            ArchiveKey::Convert(held())
+        );
+    }
+
+    #[test]
+    fn control_shift_a_never_converts_under_the_choice_it_would_change() {
+        // ADR 1985's chooser again: in a window that draws no chooser it says how to choose
+        // again, and the choice held is not converted to on the way.
+        assert_eq!(
+            archive_key(Some(&held()), true),
+            ArchiveKey::Say(CHOOSE_AGAIN_ON_THE_COMMAND_LINE)
+        );
+        assert_eq!(
+            archive_key(None, true),
+            ArchiveKey::Say(viewer_host::archiving::CHOOSE_ON_THE_COMMAND_LINE)
+        );
+        assert_eq!(
+            archive_key(None, false),
+            ArchiveKey::Say(viewer_host::archiving::CHOOSE_ON_THE_COMMAND_LINE)
+        );
     }
 }

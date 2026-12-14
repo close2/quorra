@@ -156,6 +156,22 @@ pub(crate) const PARENT_TREE_REBUILT_ACTION: &str = "converted";
 /// `converted`, like every other recorded action here.
 pub(crate) const CMAP_RESTATED_ACTION: &str = "converted";
 
+/// The action this conversion records in `xmpMM:History` when it writes an absent
+/// `/CIDToGIDMap` as `Identity`.
+///
+/// `doc/questions/A48`: an interpretation the standard defines is stated on condition that the
+/// file's own history names the clause, and the entry says which of ADR 2246's default and ADR
+/// 7157's reading of a silence it is. The word is `converted`, like every other recorded action
+/// here.
+pub(crate) const CID_TO_GID_IDENTITY_ACTION: &str = "converted";
+
+/// The action this conversion records in `xmpMM:History` when it writes a font's maps as this
+/// reader read them.
+///
+/// ADR 3570's restatement under `doc/questions/A48`'s condition: the entry names the clauses and
+/// the objects written. The word is `converted`, like every other recorded action here.
+pub(crate) const FONT_MAPS_AS_READ_ACTION: &str = "converted";
+
 /// `stEvt:action` for the value types an extension schema container names after the property they
 /// type (ADR 7030): the packet is converted, and the names are this converter's.
 pub(crate) const NAMED_TYPES_ACTION: &str = "converted";
@@ -2192,6 +2208,11 @@ pub(super) struct Recording<'a> {
     pub(super) header: Option<&'a str>,
     /// Which TrueType fonts had their program's `cmap` restated, where any did (`doc/adr/2520`).
     pub(super) cmap: Option<&'a str>,
+    /// Which `CIDFont`s had an absent `/CIDToGIDMap` written `Identity`, and on which reading,
+    /// where any did (ADRs 2246, 7157).
+    pub(super) cid_to_gid: Option<&'a str>,
+    /// Which fonts had their maps written as this reader read them, where any did (ADR 3570).
+    pub(super) font_maps: Option<&'a str>,
     /// How many parent tree entries were rebuilt, where any were (`doc/adr/2674`).
     pub(super) parent_tree: Option<&'a str>,
     /// Whether the identification schema's properties are deliberately omitted (`A59`).
@@ -2310,7 +2331,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 29] = [
+    let actions: [(&'a str, Option<&'a str>); 31] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2337,6 +2358,8 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (SMOOTHING_OFF_ACTION, recording.damaged_data),
         (HEADER_ACTION, recording.header),
         (CMAP_RESTATED_ACTION, recording.cmap),
+        (CID_TO_GID_IDENTITY_ACTION, recording.cid_to_gid),
+        (FONT_MAPS_AS_READ_ACTION, recording.font_maps),
         (PARENT_TREE_REBUILT_ACTION, recording.parent_tree),
         (REMOVED_PROPERTIES_ACTION, recording.modification),
         (NAMED_TYPES_ACTION, named_types),

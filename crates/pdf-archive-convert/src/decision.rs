@@ -1129,7 +1129,8 @@ impl Loss {
                  its grammar is written as this viewer read it, the entry removed or the array \
                  written as the codes and names it assigned, so every glyph draws as it drew; the \
                  producer's words at those places are gone, which another reader may have read by \
-                 a convention of its own, and the report names each font and entry"
+                 a convention of its own; the report names each font and entry, and the file's \
+                 own xmpMM:History each object written"
             }
             Self::CmykByFormula => {
                 "every DeviceCMYK colour is read through a DeviceN DefaultCMYK whose tint \
@@ -1178,7 +1179,8 @@ impl Loss {
                  describes, where the entry is required and has no default, is written stating \
                  Identity, the mapping this viewer drew it through, so every glyph draws as it \
                  drew; the producer's silence is gone, which another reader may have read \
-                 another way or refused, and the report names the row"
+                 another way or refused; the report names the row, and the file's own \
+                 xmpMM:History each font"
             }
         }
     }

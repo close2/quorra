@@ -4608,6 +4608,8 @@ impl Rewriter<'_> {
             || self.wants(Rewrite::UndecodableStreamRemoved)
             || self.wants(Rewrite::TrueTypeCmapRestated)
             || self.wants(Rewrite::NotdefGlyphGiven)
+            || self.wants(Rewrite::CidToGidIdentity)
+            || self.wants(Rewrite::FontMapsAsRead)
             // A face embedded for a font the file never carried, and a photographed page
             // (`doc/adr/2394` item 5), are stated in the file's own history (ISO 19005-2 section
             // 6.6.6, NOTE 1), and a packet that needs no other edit would otherwise cross
