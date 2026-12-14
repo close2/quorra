@@ -214,3 +214,50 @@ fn a_shared_array_named_by_every_action_of_a_chain_is_read_under_one_allowance()
     });
     outcome.assert_within_bounds();
 }
+
+/// Review 2497's D07, its field names (ADR 7133): a page-open chain of 255 `ResetForm` actions,
+/// each naming one shared `/Fields` array whose one entry is a text string of a mebibyte. Tables
+/// 239 and 241 make each action name that field, so the chain decodes the string 255 times; the
+/// entries allowance counts one entry per action and never measures it, so read per action that is
+/// 255 MiB of names held from a file of about a mebibyte. The walk holds one allowance of the names'
+/// stored bytes (`model/action-name-bytes`, ADR 4455's 2^24): sixteen actions are read whole, the
+/// seventeenth is not performed, and the cut is named.
+#[test]
+fn a_shared_field_name_named_by_every_action_of_a_chain_is_read_under_one_allowance() {
+    let bounds = Bounds::new(Duration::from_secs(20), 64 << 20).counted_by(
+        crate::counting_allocator::count_from_here,
+        crate::counting_allocator::peak,
+    );
+    let outcome = hostile_shapes::in_a_child(bounds, || {
+        let mut fields = b"[(".to_vec();
+        fields.resize(fields.len() + (1 << 20), b'a');
+        fields.extend_from_slice(b")]");
+        let next = hostile_shapes::references(7, 254);
+        let document = document(
+            "",
+            "/AA << /O 5 0 R >>",
+            vec![
+                format!("<< /S /ResetForm /Fields 6 0 R /Next [{next}] >>").into_bytes(),
+                fields,
+                b"<< /S /ResetForm /Fields 6 0 R >>".to_vec(),
+            ],
+        );
+        let page = document.resolve(&Object::Reference(ObjectId::new(3, 0)));
+        let page = page.as_dict().expect("page one");
+        let actions =
+            pdf_model::action::for_page(&document, page, pdf_model::action::PageTrigger::Open);
+        assert_eq!(
+            actions.len(),
+            16,
+            "sixteen names of a mebibyte are the allowance's 2^24 bytes"
+        );
+        assert!(
+            document
+                .cuts()
+                .iter()
+                .any(|cut| cut.bound.name == "model/action-name-bytes"),
+            "the cut is named"
+        );
+    });
+    outcome.assert_within_bounds();
+}

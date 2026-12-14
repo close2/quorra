@@ -1026,6 +1026,8 @@ pub fn ascii_stage_cut_short(document: &Document, stream: &Stream) -> Option<Str
         return None;
     }
     let mut data: std::sync::Arc<[u8]> = stream.data.to_arc();
+    // One budget across the chain's stages, as the reader's own chain spends it (ADR 3949).
+    let mut budget = pdf_syntax::filter::ChainBudget::new(document.limits());
     for (index, name) in names.iter().enumerate().take(through_the_last) {
         if pdf_syntax::filter::is_image_codec(name.as_bytes()) {
             return None;
@@ -1038,13 +1040,9 @@ pub fn ascii_stage_cut_short(document: &Document, stream: &Stream) -> Option<Str
             Object::Dictionary(parameters) => Some(parameters),
             _ => None,
         };
-        let stage = pdf_syntax::filter::decode_with_parms_reported(
-            name.as_bytes(),
-            &data,
-            parms.as_ref(),
-            document.limits(),
-        )
-        .ok()?;
+        let stage = budget
+            .decode_stage(name.as_bytes(), &data, parms.as_ref())
+            .ok()?;
         match stage.damage {
             Some(pdf_syntax::filter::Damage::Truncated) if is_ascii_stage(name) => {
                 return Some(name.clone());
@@ -3372,15 +3370,16 @@ fn inline_image_filters(exam: &Examination<'_>, findings: &mut Findings) {
 
 #[cfg(test)]
 mod tests {
-    use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
+    use pdf_syntax::serialize::flate_encode;
+    use pdf_syntax::{Dictionary, Document, Limits, Name, Object, ObjectId};
 
     use crate::Examination;
     use crate::finding::Findings;
     use crate::target::Target;
 
     use super::{
-        LARGEST_INTEGER, LONGEST_NAME, LONGEST_STRING, SMALLEST_INTEGER, character_identifiers,
-        cross_reference_keyword_line_endings, crypt_filter_is_identity,
+        LARGEST_INTEGER, LONGEST_NAME, LONGEST_STRING, SMALLEST_INTEGER, ascii_stage_cut_short,
+        character_identifiers, cross_reference_keyword_line_endings, crypt_filter_is_identity,
         document_information_dictionary_needs_piece_info, for_each_value,
         hexadecimal_string_digits, hexadecimal_string_holds_only_digits, indirect_object_syntax,
         integer_values, name_lengths, nothing_after_the_end, page_object_states_type_page,
@@ -3987,8 +3986,7 @@ mod tests {
 
     /// `content` under `/FlateDecode`.
     fn flate(content: &str) -> Vec<u8> {
-        pdf_syntax::serialize::flate_encode(content.as_bytes(), 6)
-            .unwrap_or_else(|| panic!("a text the encoder refused"))
+        flate_encode(content.as_bytes(), 6).unwrap_or_else(|| panic!("a text the encoder refused"))
     }
 
     /// How many decodes the whole read and the hexadecimal walk run between them once the survey
@@ -4362,5 +4360,70 @@ mod tests {
             "the report holds a witness, not a payload"
         );
         assert!(named.contains("40000"), "and says how long the value was");
+    }
+    /// What a chain's innermost stage emits.
+    const STAGE: usize = 64 * 1024;
+
+    /// A file whose object 4 is `stream` under `dict`, opened with `max_stream_len` as its bound.
+    fn document_with_stream(dict: &str, stream: &[u8], max_stream_len: usize) -> Document {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for chunk in [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>\nendobj\n",
+        ] {
+            offsets.push(out.len());
+            out.extend_from_slice(chunk.as_bytes());
+        }
+        offsets.push(out.len());
+        out.extend_from_slice(
+            format!("4 0 obj\n<< {dict} /Length {} >>\nstream\n", stream.len()).as_bytes(),
+        );
+        out.extend_from_slice(stream);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+        let table = out.len();
+        out.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n").as_bytes(),
+        );
+        let limits = Limits {
+            max_stream_len,
+            ..Limits::default()
+        };
+        Document::open_with_limits(out, limits).expect("the file is well formed")
+    }
+
+    /// What [`ascii_stage_cut_short`] answers for object 4 under `bound`: two `FlateDecode` stages,
+    /// each emitting a little more than `2 × STAGE` hexadecimal digits with no `>`, and the
+    /// `ASCIIHexDecode` stage behind them emitting [`STAGE`] bytes from them, cut short.
+    fn cut_short_under(bound: usize) -> Option<String> {
+        let digits = vec![b'0'; 2 * STAGE];
+        let inner = flate_encode(&digits, 0).expect("a stored zlib stream of digits");
+        let stream = flate_encode(&inner, 9).expect("a compressed zlib stream of stored blocks");
+        let document =
+            document_with_stream("/Filter [/FlateDecode /FlateDecode /AHx]", &stream, bound);
+        let object = document.get(ObjectId::new(4, 0));
+        let stream = object.as_stream().expect("object 4 is the stream");
+        ascii_stage_cut_short(&document, stream)
+    }
+
+    /// **A chain whose stages each fit the bound, but whose sum does not, is not judged**: ISO
+    /// 32000-2 §7.3.8.2 Table 5 makes each stage's output the next one's input, and the row spends
+    /// the one budget the reader's own chain does (ADR 3949), so the second `FlateDecode` stage is
+    /// refused as too large and the `ASCIIHexDecode` stage's cut is never reached. Charged per
+    /// stage, every one fits and the row names `AHx`.
+    #[test]
+    fn a_chain_whose_stages_together_pass_the_bound_is_not_judged_though_each_fits() {
+        assert_eq!(cut_short_under(STAGE * 3), None);
+    }
+
+    /// The control: the same chain under a bound that holds both stages names the cut stage.
+    #[test]
+    fn a_chain_whose_stages_together_fit_names_its_cut_ascii_stage() {
+        assert_eq!(cut_short_under(STAGE * 6).as_deref(), Some("AHx"));
     }
 }

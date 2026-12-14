@@ -660,12 +660,13 @@ pub(crate) fn each_stage_in_front_of_the_codec(
 ) -> Result<std::sync::Arc<[u8]>, pdf_syntax::FilterRefusal> {
     let chain = chain_of(document, &stream.dict);
     let mut data: std::sync::Arc<[u8]> = stream.data.to_arc();
+    // One budget across the chain's stages, as the reader's own chain spends it (ADR 3949).
+    let mut budget = pdf_syntax::filter::ChainBudget::new(document.limits());
     for (index, filter) in chain.iter().enumerate().take(decoded_stages(&chain)) {
-        let stage = pdf_syntax::filter::decode_with_parms_reported(
+        let stage = budget.decode_stage(
             filter,
             &data,
             parms_at(document, &stream.dict, index).as_ref(),
-            document.limits(),
         )?;
         each(filter, stage.damage);
         data = stage.data;
@@ -695,4 +696,88 @@ pub(super) fn drawing_nothing() -> Object {
         data: Vec::new().into(),
         decryption_failed: false,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_syntax::filter::FilterRefusal;
+    use pdf_syntax::serialize::flate_encode;
+    use pdf_syntax::{Document, Limits, ObjectId};
+
+    use super::each_stage_in_front_of_the_codec;
+
+    /// What a chain's innermost stage emits.
+    const STAGE: usize = 64 * 1024;
+
+    /// A file whose object 4 is `stream` under `dict`, opened with `max_stream_len` as its bound.
+    fn document_with_stream(dict: &str, stream: &[u8], max_stream_len: usize) -> Document {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for chunk in [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>\nendobj\n",
+        ] {
+            offsets.push(out.len());
+            out.extend_from_slice(chunk.as_bytes());
+        }
+        offsets.push(out.len());
+        out.extend_from_slice(
+            format!("4 0 obj\n<< {dict} /Length {} >>\nstream\n", stream.len()).as_bytes(),
+        );
+        out.extend_from_slice(stream);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+        let table = out.len();
+        out.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n").as_bytes(),
+        );
+        let limits = Limits {
+            max_stream_len,
+            ..Limits::default()
+        };
+        Document::open_with_limits(out, limits).expect("the file is well formed")
+    }
+
+    /// Two `FlateDecode` stages over [`STAGE`] zeros: the inner a stored-block zlib stream, so
+    /// that each stage emits a little more than [`STAGE`] and the two together about twice it.
+    fn two_flate_stages() -> Vec<u8> {
+        let inner = flate_encode(&vec![0u8; STAGE], 0).expect("a stored zlib stream of zeros");
+        flate_encode(&inner, 9).expect("a compressed zlib stream of stored blocks")
+    }
+
+    /// What the walk answers for object 4 of a two-stage chain opened under `bound`.
+    fn walked_under(bound: usize) -> Result<usize, FilterRefusal> {
+        let document = document_with_stream(
+            "/Filter [/FlateDecode /FlateDecode]",
+            &two_flate_stages(),
+            bound,
+        );
+        let object = document.get(ObjectId::new(4, 0));
+        let stream = object.as_stream().expect("object 4 is the stream");
+        each_stage_in_front_of_the_codec(&document, stream, |_, _| {}).map(|data| data.len())
+    }
+
+    /// **A chain whose two stages each fit the bound, but whose sum does not, is refused as
+    /// too large under the chain's bound**: ISO 32000-2 §7.3.8.2 Table 5 makes each stage's output
+    /// the next one's input, so the chain is the work, and the walk spends the one budget the
+    /// reader's own chain does (ADR 3949). Charged per stage, both fit and the walk answers
+    /// [`STAGE`] bytes.
+    #[test]
+    fn a_chain_whose_stages_together_pass_the_bound_is_refused_though_each_fits() {
+        let bound = STAGE * 3 / 2;
+        assert_eq!(
+            walked_under(bound),
+            Err(FilterRefusal::TooLarge { limit: bound })
+        );
+    }
+
+    /// The control: the same chain under a bound that holds both stages is walked whole.
+    #[test]
+    fn a_chain_whose_stages_together_fit_is_walked_whole() {
+        assert_eq!(walked_under(STAGE * 4), Ok(STAGE));
+    }
 }

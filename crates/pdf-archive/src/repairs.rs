@@ -403,6 +403,7 @@ pub static CUTS: &[&str] = &[
     "font/cmap-chain-depth",
     "font/cmap-chain-entries",
     "model/action-array-entries",
+    "model/action-name-bytes",
     "model/displayed-text-bytes",
     "model/fdf-embedded-bytes",
     "model/fdf-embedded-files",

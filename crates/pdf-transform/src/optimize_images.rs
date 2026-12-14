@@ -399,18 +399,14 @@ fn lossless_chain(document: &Document, dict: &Dictionary, data: &[u8]) -> Option
         return None;
     }
     let mut bytes: std::sync::Arc<[u8]> = data.into();
+    // One budget across the chain's stages, as the reader's own chain spends it (ADR 3949).
+    let mut budget = pdf_syntax::filter::ChainBudget::new(document.limits());
     for (filter, parms) in filters.iter().zip(&parms) {
         let name = filter.as_bytes();
         if pdf_syntax::filter::is_image_codec(name) || name == b"Crypt" {
             return None;
         }
-        let stage = pdf_syntax::filter::decode_with_parms_reported(
-            name,
-            &bytes,
-            parms.as_ref(),
-            document.limits(),
-        )
-        .ok()?;
+        let stage = budget.decode_stage(name, &bytes, parms.as_ref()).ok()?;
         if stage
             .damage
             .is_some_and(pdf_syntax::Damage::questions_the_bytes)
@@ -436,5 +432,83 @@ fn holds_reference(value: &Object, depth: usize) -> bool {
             .iter()
             .any(|(_, item)| holds_reference(item, depth.saturating_add(1))),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_syntax::serialize::flate_encode;
+    use pdf_syntax::{Document, Limits, ObjectId};
+
+    use super::lossless_chain;
+
+    /// What a chain's innermost stage emits.
+    const STAGE: usize = 64 * 1024;
+
+    /// A file whose object 4 is `stream` under `dict`, opened with `max_stream_len` as its bound.
+    fn document_with_stream(dict: &str, stream: &[u8], max_stream_len: usize) -> Document {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for chunk in [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>\nendobj\n",
+        ] {
+            offsets.push(out.len());
+            out.extend_from_slice(chunk.as_bytes());
+        }
+        offsets.push(out.len());
+        out.extend_from_slice(
+            format!("4 0 obj\n<< {dict} /Length {} >>\nstream\n", stream.len()).as_bytes(),
+        );
+        out.extend_from_slice(stream);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+        let table = out.len();
+        out.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n").as_bytes(),
+        );
+        let limits = Limits {
+            max_stream_len,
+            ..Limits::default()
+        };
+        Document::open_with_limits(out, limits).expect("the file is well formed")
+    }
+
+    /// Two `FlateDecode` stages over [`STAGE`] zeros: the inner a stored-block zlib stream, so
+    /// that each stage emits a little more than [`STAGE`] and the two together about twice it.
+    fn two_flate_stages() -> Vec<u8> {
+        let inner = flate_encode(&vec![0u8; STAGE], 0).expect("a stored zlib stream of zeros");
+        flate_encode(&inner, 9).expect("a compressed zlib stream of stored blocks")
+    }
+
+    /// The bytes [`lossless_chain`] decodes object 4 of a two-stage chain to under `bound`.
+    fn decoded_under(bound: usize) -> Option<usize> {
+        let document = document_with_stream(
+            "/Filter [/FlateDecode /FlateDecode]",
+            &two_flate_stages(),
+            bound,
+        );
+        let object = document.get(ObjectId::new(4, 0));
+        let stream = object.as_stream().expect("object 4 is the stream");
+        lossless_chain(&document, &stream.dict, &stream.data).map(|data| data.len())
+    }
+
+    /// **A chain whose two stages each fit the bound, but whose sum does not, is not decoded**:
+    /// ISO 32000-2 §7.3.8.2 Table 5 makes each stage's output the next one's input, and the chain
+    /// spends the one budget the reader's own chain does (ADR 3949), so the image is left as the
+    /// file wrote it. Charged per stage, both fit and the chain decodes to [`STAGE`] bytes.
+    #[test]
+    fn a_chain_whose_stages_together_pass_the_bound_is_not_decoded_though_each_fits() {
+        assert_eq!(decoded_under(STAGE * 3 / 2), None);
+    }
+
+    /// The control: the same chain under a bound that holds both stages decodes whole.
+    #[test]
+    fn a_chain_whose_stages_together_fit_decodes_whole() {
+        assert_eq!(decoded_under(STAGE * 4), Some(STAGE));
     }
 }

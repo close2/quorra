@@ -87,6 +87,7 @@ use pdf_syntax::{Allowance, Dictionary, Document, Name, Object, ObjectId, Site};
 
 use crate::article::Bead;
 use crate::destination::Destination;
+use crate::displayed_text::DISPLAYED_TEXT_BYTES;
 
 /// Most actions one activation may perform.
 ///
@@ -1664,6 +1665,7 @@ pub fn read(document: &Document, entry: &Object) -> Vec<Action> {
         path: BTreeSet::new(),
         visits: 0,
         entries: Allowance::new(&crate::repair::ACTION_ARRAY_ENTRIES, WALK_ENTRIES),
+        name_bytes: Allowance::new(&crate::repair::ACTION_NAME_BYTES, DISPLAYED_TEXT_BYTES),
         cut: false,
     };
     walk.push(document, entry);
@@ -1695,7 +1697,17 @@ struct Walk {
     /// the walk, so the walk holds the allowance, and each action's array is charged its length
     /// before it is read ([`stated_entries`]).
     entries: Allowance,
-    /// Whether [`Self::entries`] refused a charge, which ends the walk where it is.
+    /// The stored bytes of the field names the actions decode, over the whole flattening (review
+    /// 2497's D07, ADR 7133).
+    ///
+    /// [`Self::entries`] counts a `/Fields` or `/T` array's entries and never measures them, and
+    /// one text string of a mebibyte in an array named by every action of a chain is decoded once
+    /// per action. The figure is [`DISPLAYED_TEXT_BYTES`], ADR 4455's bound on the text one
+    /// host-side read decodes, because the walk is one such read; each action is charged its
+    /// names' stored bytes before it is read ([`stated_name_bytes`]).
+    name_bytes: Allowance,
+    /// Whether [`Self::entries`] or [`Self::name_bytes`] refused a charge, which ends the walk
+    /// where it is.
     cut: bool,
 }
 
@@ -1729,7 +1741,16 @@ impl Walk {
             // allowance cannot carry is not performed in part: changing half the groups a
             // `SetOCGState` names, or resetting half the fields, is no action the file stated.
             let at = entered.map_or(Site::WholeFile, Site::Object);
-            if let Err(cut) = self.entries.charge(stated_entries(document, dict), at) {
+            // The entries first, so that the array `stated_name_bytes` counts through is one the
+            // entries allowance has carried.
+            let charged = self
+                .entries
+                .charge(stated_entries(document, dict), at)
+                .and_then(|()| {
+                    self.name_bytes
+                        .charge(stated_name_bytes(document, dict), at)
+                });
+            if let Err(cut) = charged {
                 document.record_cut(cut);
                 self.cut = true;
             } else if let Some(action) = one(document, dict) {
@@ -1779,6 +1800,32 @@ fn stated_entries(document: &Document, dict: &Dictionary) -> u64 {
         .get_key(dict, key)
         .as_array()
         .map_or(0, |items| u64::try_from(items.len()).unwrap_or(u64::MAX))
+}
+
+/// The stored bytes of the field names [`one`] will decode out of `dict`: the direct text strings
+/// of Table 214's `/T`, which [`hide`] reads as field names, and of the `/Fields` of Tables 239 and
+/// 241, which [`field_targets`] reads as field names; nothing for the rest. A reference in either
+/// is an identity those readers keep without decoding, so it is charged nothing here.
+fn stated_name_bytes(document: &Document, dict: &Dictionary) -> u64 {
+    let key = match document.get_key(dict, "S").as_name().map(Name::as_bytes) {
+        Some(b"Hide") => "T",
+        Some(b"ResetForm" | b"SubmitForm") => "Fields",
+        _ => return 0,
+    };
+    // not a repair: a length in memory always fits 64 bits; were it not to, the largest charge
+    //   refuses it.
+    let stored = |item: &Object| match item {
+        Object::String(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        _ => 0,
+    };
+    // not a repair: an absent entry is carried as null, no value is substituted.
+    let stated = dict.get(key).cloned().unwrap_or(Object::Null);
+    match document.resolve(&stated) {
+        Object::Array(items) => items
+            .iter()
+            .fold(0, |sum: u64, item| sum.saturating_add(stored(item))),
+        _ => stored(&stated),
+    }
 }
 
 /// Reads one action dictionary, without its `/Next`.
