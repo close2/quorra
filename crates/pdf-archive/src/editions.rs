@@ -799,6 +799,10 @@ pub static READ_IN_BOTH: &[Reading] = &[
         finding: "ISO 32000-1:2008's Table 126 has a Type1C or CIDFontType0C program represented in CFF as Technical Note #5176 describes, where ISO 32000-2's Table 124 says it shall conform to it; a real with no digit is no number the note describes, so the same file is judged the same",
     },
     Reading {
+        row: "fonts/compact-font-programs-follow-their-format",
+        finding: "ISO 32000-1:2008's Table 126 has a Type1C or CIDFontType0C program represented in CFF as Technical Note #5176 describes, where ISO 32000-2's Table 124 says it shall conform to it, and its 9.9 asks the same one font of an embedded CFF file; a layout the note does not describe is no CFF either edition admits, so the same file is judged the same",
+    },
+    Reading {
         row: "fonts/font-dictionary-states-its-subtype",
         finding: "ISO 32000-1:2008's Tables 111, 112, 117 and 121, 9.6.2.3 and 9.6.3 name the same seven Subtype values; the editions differ in other entries",
     },

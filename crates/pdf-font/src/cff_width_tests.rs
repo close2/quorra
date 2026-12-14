@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use super::{advances, charstring_widths, int5, with_advances};
 
 /// `endchar` alone: a charstring that omits its width (the note's section 3.1, Note 7).
-const OMITTED: &[u8] = &[14];
+pub(crate) const OMITTED: &[u8] = &[14];
 
 /// `100 endchar`: a width operand of 100 (`0xef` is 239, a one-byte integer of 239 − 139).
 const OPERAND_100: &[u8] = &[0xef, 14];
@@ -85,7 +85,7 @@ fn name_keyed_with_subroutines(
     reason = "a fixture builder over a font of four glyphs: every quantity is a few hundred, and \
               a wrong table is what the assertions exist to catch"
 )]
-fn cid_keyed_two_font_dicts(private_0: &[u8], private_1: &[u8]) -> Vec<u8> {
+pub(crate) fn cid_keyed_two_font_dicts(private_0: &[u8], private_1: &[u8]) -> Vec<u8> {
     let header = [1u8, 0, 4, 4];
     let names = index(&[b"F"]);
     let strings = index(&[b"Adobe", b"Identity"]);

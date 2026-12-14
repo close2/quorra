@@ -110,6 +110,11 @@ seed() {
     xmp | sfnt | cmap | ccitt | crypt | variable_text | cff_write | type1_write)
         documents | python3 "$here/seed_streams.py" "$t" "$root/$t" -
         ;;
+    # `cff_conformance` skips the three request bytes `cff_write` reads, so it takes that
+    # target's seeds: every embedded bare CFF program, one of each header and length.
+    cff_conformance)
+        documents | python3 "$here/seed_streams.py" cff_write "$root/$t" -
+        ;;
     # §7.4.7 and §7.4.9: the codestreams of the documents naming either filter, in the framing
     # each target reads, written whole into a scratch directory beside the build output and then
     # the smallest of each shape `seed_codecs.py` states kept.

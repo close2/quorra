@@ -1096,6 +1096,11 @@ cd fuzz && cargo +nightly fuzz run cff_write    -- -max_total_time=600 -rss_limi
   # advance writer, `with_advances`, under the DICT operand rule (ADR 2610): the reader reads every
   # advance asked for, and every other glyph's as it was. Seeded by `fuzz/seeds.sh` through
   # `fuzz/seed_streams.py` with every embedded `/Type1C` program, one of each header and length.
+cd fuzz && cargo +nightly fuzz run cff_conformance -- -max_total_time=600 -rss_limit_mb=2048 -timeout=10
+  # The reader that holds a bare CFF program to Technical Note #5176's layout (ADR 7173): the
+  # verdict is a function of the bytes, at most `MOST_DEPARTURES` listed and the rest counted, and
+  # every departure located inside the program. Seeded by `fuzz/seeds.sh` with `cff_write`'s
+  # recipe, whose three request bytes this target skips.
 cd fuzz && cargo +nightly fuzz run type1_write  -- -max_total_time=600 -rss_limit_mb=3072 -timeout=30
   # The writer that grows a simple font's Type 1 program by glyphs for its codes on `.notdef` (ADRs
   # 2620, 2650): the `eexec` section decrypted and written again with `.notdef`'s charstring under

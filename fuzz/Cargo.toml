@@ -425,6 +425,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "cff_conformance"
+path = "fuzz_targets/cff_conformance.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "type1_write"
 path = "fuzz_targets/type1_write.rs"
 test = false

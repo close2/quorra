@@ -165,9 +165,12 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         applies: Applies::Always,
         check: Check::Unchecked(
             "judging a font program against its own format specification is a validator of \
-             sfnt, CFF and Type 1 that nothing in this tree is, and doc/adr/6439 says what each \
-             would take; `pdf-font` reads those formats to draw from them and reports what it \
-             could not use, not whether the program is well-formed. The dictionary's \
+             sfnt and Type 1 that nothing in this tree is, and of a CFF program's Type 2 \
+             charstrings under Technical Note #5177; doc/adr/6439 says what each would take. A \
+             bare CFF program's structure under Technical Note #5176 is judged by \
+             fonts/compact-font-programs-follow-their-format (doc/adr/7173). `pdf-font` reads \
+             those formats to draw from them and reports what it could not use, not whether \
+             the program is well-formed. The dictionary's \
              widths-array length is checked separately by \
              fonts/widths-array-covers-character-range (doc/adr/2178), and a Type 0 font's \
              descendant by fonts/descendant-fonts-holds-one-cidfont (doc/adr/2433)",
@@ -205,6 +208,16 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
         applies: Applies::Always,
         check: Check::Implemented(compact_font_reals_state_a_number),
+    },
+    Requirement {
+        id: "fonts/compact-font-programs-follow-their-format",
+        asks: "Every embedded bare Compact Font Format program shall be laid out as Adobe \
+               Technical Note #5176 lays the format out — its header, INDEXes, DICTs and their \
+               operands, charset, encoding and FDSelect — and hold exactly one font, as the base \
+               standard requires of an embedded CFF.",
+        clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
+        applies: Applies::Always,
+        check: Check::Implemented(compact_font_programs_follow_their_format),
     },
     Requirement {
         id: "fonts/font-dictionary-states-its-subtype",
@@ -1038,6 +1051,76 @@ fn compact_font_reals_state_a_number(exam: &Examination<'_>, findings: &mut Find
             );
         }
     });
+}
+
+/// Every embedded bare CFF program whose bytes depart from the layout Adobe Technical Note #5176
+/// gives the format, or that holds more than one font.
+///
+/// ISO 32000-2 §9.9's Table 124 holds a `/FontFile3` of `/Subtype` `Type1C` or `CIDFontType0C` to
+/// the note, and §9.9 requires an embedded CFF file to consist of exactly one font or `CIDFont`;
+/// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 hold a conforming file to both.
+/// [`pdf_font::cff::conformance::judge`] reads the whole layout and names each departure with the
+/// section it breaks; which of the note's rules it holds a program to, and which it does not, is
+/// its module comment and ADR 7173. The population is every program a font descriptor files under
+/// `/FontFile3` with one of the two names, drawn or not: the part's sentence is about every font
+/// program in the file. A stream that does not decode, or decodes to nothing, is
+/// `fonts/font-programs-embedded`'s, and a
+/// program `/OpenType` wraps is an sfnt whose `CFF ` table this row does not reach. A real that
+/// states no digit is `fonts/compact-font-reals-state-a-number`'s and is not repeated here. One
+/// finding a program, at its stream, naming the first departure and how many there are.
+fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Findings) {
+    let document = exam.document;
+    let mut read = BTreeSet::new();
+    for (_, object) in exam.objects() {
+        let dict = match object {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            _ => continue,
+        };
+        let Some(Object::Reference(at)) = dict.get("FontFile3") else {
+            continue;
+        };
+        if !read.insert(*at) {
+            continue;
+        }
+        if !filed_as_bare_compact(document, *at) {
+            continue;
+        }
+        let Object::Stream(stream) = document.get(*at) else {
+            continue;
+        };
+        // A stream that decodes to nothing holds no program at all, which is
+        // `fonts/font-programs-embedded`'s finding (ADR 3427) and not a layout to judge.
+        let Some(data) = document
+            .decoded_stream_data(&stream)
+            .filter(|data| !data.is_empty())
+        else {
+            continue;
+        };
+        let judged = pdf_font::cff::conformance::judge(&data);
+        if let Some(first) = judged.departures.first() {
+            findings.record(
+                Where::object(*at),
+                format!(
+                    "the embedded CFF program departs from the layout Adobe Technical Note \
+                     #5176 gives the format in {} place(s); the first: {first}",
+                    judged.count()
+                ),
+            );
+        }
+    }
+}
+
+/// Whether the stream at `at` is a `/FontFile3` program filed as a bare CFF (`Type1C` or
+/// `CIDFontType0C`, ISO 32000-2 §9.9's Table 125).
+fn filed_as_bare_compact(document: &Document, at: ObjectId) -> bool {
+    let Object::Stream(stream) = document.get(at) else {
+        return false;
+    };
+    document
+        .get_key(&stream.dict, "Subtype")
+        .as_name()
+        .is_some_and(|name| matches!(name.as_bytes(), b"Type1C" | b"CIDFontType0C"))
 }
 
 /// Every font dictionary whose `/BaseFont` is of a type other than a name.
@@ -2082,10 +2165,15 @@ pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Finding
         };
         for key in ["FontFile", "FontFile2", "FontFile3"] {
             if let Some(Object::Reference(at)) = dict.get(key) {
-                findings.record(
-                    Where::object(*at).named(key),
-                    "a font program, judged against no format specification of its own",
-                );
+                // A bare CFF's layout is judged by its own row (ADR 7173); its charstrings are
+                // what is left unjudged, and the place says so rather than the whole program.
+                let what = if key == "FontFile3" && filed_as_bare_compact(exam.document, *at) {
+                    "a CFF program, whose Type 2 charstrings were judged against no format \
+                     specification"
+                } else {
+                    "a font program, judged against no format specification of its own"
+                };
+                findings.record(Where::object(*at).named(key), what);
             }
         }
     }
@@ -3948,9 +4036,9 @@ mod tests {
         actual_text_states_no_private_use, cid_system_info_agrees_with_the_cmap,
         cid_to_gid_map_only_on_embedded_type2, cid_to_gid_map_present,
         cidfonttype0_glyphs_selected_by_cid, cmap_embedded_or_predefined,
-        compact_font_reals_state_a_number, consistent, descendant_fonts_holds_one_cidfont,
-        embedded_cmap_states_its_own_write_mode, encoding_cmap_maps_codes_to_cids,
-        font_dictionary_states_type_font, font_programs_embedded,
+        compact_font_programs_follow_their_format, compact_font_reals_state_a_number, consistent,
+        descendant_fonts_holds_one_cidfont, embedded_cmap_states_its_own_write_mode,
+        encoding_cmap_maps_codes_to_cids, font_dictionary_states_type_font, font_programs_embedded,
         font_programs_filed_by_their_format, glyph_procedure_width, is_private_use,
         no_notdef_glyph_shown, non_symbolic_truetype_differences_are_listed_names,
         non_symbolic_truetype_uses_a_standard_encoding, private_use_codes,
@@ -4330,6 +4418,48 @@ mod tests {
             Vec::<String>::new(),
             "a real stating the digit 0 is the number zero"
         );
+    }
+
+    /// A one-glyph name-keyed CFF laid out as Technical Note #5176 lays it out, header first, with
+    /// the header's major version `major`, in hex: Name INDEX `A`, a Top DICT stating
+    /// `CharStrings` at 32 and an empty Private DICT at 38, empty String and Global Subr INDEXes,
+    /// and a `CharStrings` INDEX holding glyph 0's `endchar`.
+    fn laid_out_cff(major: u8) -> String {
+        let mut program = vec![major, 0, 4, 1, 0, 1, 1, 1, 2, b'A', 0, 1, 1, 1, 14];
+        program.extend_from_slice(&[29, 0, 0, 0, 32, 17, 139, 29, 0, 0, 0, 38, 18]);
+        program.extend_from_slice(&[0, 0, 0, 0, 0, 1, 1, 1, 2, 14]);
+        program.iter().fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+    }
+
+    #[test]
+    fn a_cff_program_departing_from_its_layout_is_reported_and_one_following_it_is_not() {
+        // Adobe Technical Note #5176 through §9.9's Table 124, at ISO 19005-2 section 6.2.11.2
+        // and ISO 19005-4 section 6.2.10.2 (ADR 7173).
+        let with = |major: u8| {
+            let hex = format!("{}>", laid_out_cff(major));
+            page_with(
+                "BT /F1 12 Tf (hi) Tj ET",
+                &format!(
+                    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /F /FirstChar 104 \
+                     /LastChar 105 /Widths [500 500] /FontDescriptor 6 0 R >>\nendobj\n6 0 obj\n\
+                     << /Type /FontDescriptor /FontName /F /Flags 32 /FontBBox [0 0 1 1] \
+                     /ItalicAngle 0 /Ascent 1 /Descent 0 /CapHeight 1 /StemV 1 /FontFile3 7 0 R \
+                     >>\nendobj\n7 0 obj\n<< /Subtype /Type1C /Filter /ASCIIHexDecode /Length {} \
+                     >>\nstream\n{hex}\nendstream\nendobj\n",
+                    hex.len()
+                ),
+            )
+        };
+        assert_eq!(
+            findings(&with(1), compact_font_programs_follow_their_format),
+            Vec::<String>::new()
+        );
+        let departs = findings(&with(2), compact_font_programs_follow_their_format);
+        assert_eq!(departs.len(), 1, "{departs:?}");
+        assert!(departs[0].contains("major version 2"), "{departs:?}");
     }
 
     #[test]

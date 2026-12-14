@@ -258,6 +258,9 @@ through `crates/pdf-font/src/type1.rs::draw`, and that file's tests hold the sam
 ones in `crates/pdf-font/src/cff_budget_tests.rs`: a fan-out past the budget is refused, a modest
 one is evaluated to its answer. No static pre-scan exists: it would be a second
 charstring interpreter in a crate that reads them through `read-fonts` precisely to have one.
+`crates/pdf-font/src/cff_conformance.rs`, mounted from `cff.rs` as `cff::conformance`, is not on
+this path either: it is the PDF/A validator's reader of a bare CFF's layout against Technical Note
+#5176 (ADR 7173), runs only when a file is judged, and interprets no charstring.
 
 ```mermaid
 flowchart TD

@@ -702,6 +702,9 @@ mod reals;
 
 #[path = "cff_rekeyed.rs"]
 mod rekeyed;
+
+#[path = "cff_conformance.rs"]
+pub mod conformance;
 pub use cids_given::{CidToGive, MOST_CID_BYTES_GIVEN, highest_cid, with_cids_given};
 pub use reals::{DictKind, DigitlessReal, digitless_reals, with_digitless_reals_restated};
 pub use rekeyed::{cid_keyed_by_map, name_keyed_cff};
