@@ -41,6 +41,7 @@ fn element(parent: Option<usize>, role: &str, name: &str) -> AccessibilityNode {
         artifact: None,
         print_field: None,
         control: None,
+        field_flags: viewer_core::FieldFlags::default(),
         value: None,
         value_lines: Vec::new(),
         annotation: None,
@@ -2058,4 +2059,76 @@ fn no_string_in_the_update_carries_a_nul() {
         "the replacement is said: {:?}",
         strings(&update)
     );
+}
+
+/// A substitution speaks for an element's content and not for what that content lets a person do.
+///
+/// §14.9.3 makes `/Alt` "a complete (or whole) word or phrase substitution for the current
+/// element", so the span below the paragraph is not spoken twice — but a check box and a link
+/// below it are things a person acts on, and a tree that dropped them left a field reachable by
+/// no route on the bus (ADR 7406). They are published after what the substitution says, as its
+/// children; what an `Artifact` silenced stays silent (§14.8.4.8.7).
+#[test]
+fn a_substitution_keeps_what_a_person_can_act_on_below_it() {
+    let mut paragraph = element(None, "P", "tick to agree, or read the terms");
+    paragraph.substituted = true;
+    let check_box = AccessibilityNode {
+        control: Some(Control::CheckBox { on: false }),
+        annotation: Some(pdf_syntax::ObjectId::new(7, 0)),
+        ..element(Some(1), "Form", "")
+    };
+    let link = AccessibilityNode {
+        annotation: Some(pdf_syntax::ObjectId::new(8, 0)),
+        ..element(Some(0), "Link", "the terms")
+    };
+    let silenced = AccessibilityNode {
+        control: Some(Control::PushButton),
+        annotation: Some(pdf_syntax::ObjectId::new(9, 0)),
+        ..element(Some(4), "Form", "")
+    };
+    let nodes = [
+        paragraph,
+        element(Some(0), "Span", "tick to agree"),
+        check_box,
+        link,
+        element(Some(0), "Artifact", ""),
+        silenced,
+    ];
+    let update = built(view(&nodes, &[]));
+    assert_eq!(
+        node(&update, NodeId(16)).children(),
+        [NodeId(18), NodeId(19)],
+        "the check box and the link hang from the substituted paragraph, in the structure's order"
+    );
+    assert_eq!(node(&update, NodeId(18)).role(), Role::CheckBox);
+    assert!(node(&update, NodeId(18)).supports_action(Action::Click));
+    assert!(node(&update, NodeId(19)).supports_action(Action::Click));
+    for unspoken in [17, 20, 21] {
+        assert!(
+            update.nodes.iter().all(|(id, _)| *id != NodeId(unspoken)),
+            "node {unspoken} is text the substitution spoke for, or below an Artifact"
+        );
+    }
+}
+
+/// A field's Table 227 `ReadOnly` and `Required` reach the platform, and an element without them
+/// claims neither (ADR 7407).
+#[test]
+fn a_fields_read_only_and_required_flags_are_published() {
+    let flagged = |read_only: bool, required: bool| {
+        let nodes = [AccessibilityNode {
+            field_flags: viewer_core::FieldFlags {
+                read_only,
+                required,
+            },
+            ..form(Some(Control::Text(TextControl::default())))
+        }];
+        let update = built(view(&nodes, &[]));
+        let field = node(&update, NodeId(16));
+        (field.is_read_only(), field.is_required())
+    };
+    assert_eq!(flagged(true, true), (true, true));
+    assert_eq!(flagged(true, false), (true, false));
+    assert_eq!(flagged(false, true), (false, true));
+    assert_eq!(flagged(false, false), (false, false));
 }

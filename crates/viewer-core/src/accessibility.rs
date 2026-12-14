@@ -122,6 +122,27 @@ pub struct TableCell {
     pub progression: BlockProgression,
 }
 
+/// ISO 32000-2 Table 227's two field flags that an assistive technology announces with the control.
+///
+/// Bit 1, `ReadOnly`: "If set, an interactive PDF processor shall not allow a user to change the
+/// value of the field". Bit 2, `Required`: "If set, the field shall have a value at the time it
+/// is exported by a submit-form action". The first is what makes a control a person cannot type
+/// into say so *before* the refusal rather than after it, and the second is what a form's user
+/// interface marks; AT-SPI carries both as the `read-only` and `required` states (ADR 7407).
+///
+/// Both are read as this view holds them, so a value a document's script set
+/// (`pdf_model::form::FormField`) is the one published — and `read_only` is the flag that still
+/// binds, which is `false` where the reader's level for
+/// `pdf_model::restriction::Operation::ChangeReadOnly` lifted it: a field the reader may fill is
+/// not announced as one they may not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FieldFlags {
+    /// Table 227 bit 1, where it still binds this reader.
+    pub read_only: bool,
+    /// Table 227 bit 2.
+    pub required: bool,
+}
+
 /// One element of §14.7's structure tree, as an accessibility API would take it.
 #[expect(
     clippy::struct_excessive_bools,
@@ -456,6 +477,11 @@ pub struct AccessibilityNode {
     /// (`pdf-model --example element_bounds_census`) — and for a widget the field tree does not
     /// reach, which §12.7.4.2 makes "simply a Widget annotation" belonging to no field.
     pub control: Option<pdf_model::form::Control>,
+    /// Table 227's `ReadOnly` and `Required` for the field behind [`Self::control`], as this view
+    /// holds them: what a person may not change, and what a submission will ask of them.
+    ///
+    /// Default — neither — for every element that names no widget of a field.
+    pub field_flags: FieldFlags,
     /// What the field behind [`Self::control`] says now, for a text field and a combo box: §12.7.4.3's
     /// variable text as the widget lays it out.
     ///
@@ -752,6 +778,7 @@ impl AccessibilityNode {
             drawn: None,
             enclosed_a_refusal: false,
             control: None,
+            field_flags: FieldFlags::default(),
             value: None,
             value_lines: Vec::new(),
             annotation: None,
@@ -1972,6 +1999,8 @@ pub(crate) struct Readback<'a> {
     pub(crate) languages: &'a BTreeMap<ObjectId, String>,
     /// §12.7's control for each widget annotation of a field with a widget on this page.
     pub(crate) controls: &'a BTreeMap<ObjectId, pdf_model::form::Control>,
+    /// Table 227's `ReadOnly` and `Required` for each such widget's field (ADR 7407).
+    pub(crate) field_flags: &'a BTreeMap<ObjectId, FieldFlags>,
     /// The name §14.9.3 says a user interface shows for each such widget's field: Table 226's
     /// `/TU`, else §12.7.4.2's fully qualified name.
     pub(crate) fields: &'a BTreeMap<ObjectId, String>,
@@ -2064,6 +2093,12 @@ pub(crate) fn finish(
             .objects
             .iter()
             .find_map(|object| page.controls.get(object).cloned()),
+        // The same widget's field, so the flags are the control's own (ADR 7407).
+        field_flags: gathered
+            .objects
+            .iter()
+            .find_map(|object| page.field_flags.get(object).copied())
+            .unwrap_or_default(),
         // Found as the control is, through the element's own references (ADR 1489).
         value: valued.map(|(_, value)| value.clone()),
         // The same widget's glyphs, where its layout placed any (ADR 1501).
@@ -2472,6 +2507,7 @@ mod tests {
             artifact: None,
             print_field: None,
             control: None,
+            field_flags: crate::FieldFlags::default(),
             value: None,
             value_lines: Vec::new(),
             annotation: None,

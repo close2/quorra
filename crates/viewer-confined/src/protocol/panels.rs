@@ -2017,6 +2017,7 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
             artifact,
             print_field,
             control,
+            field_flags,
             value,
             value_lines,
             annotation,
@@ -2078,6 +2079,11 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
                 writer.u8(control_kind::NONE);
             }
         }
+        // Table 227's `ReadOnly` and `Required` of that control's field, read through this view's
+        // state and the reader's restriction level, which only this side holds (ADR 7407).
+        writer
+            .bool(field_flags.read_only)
+            .bool(field_flags.required);
         // §12.7.4.3's text of that control's field, in the shape `Answer::Fields` gives it: the
         // field's value is read through this view's state, which only this side holds (ADR 1489).
         encode_shown(writer, value.as_ref());
@@ -2210,6 +2216,10 @@ pub(super) fn decode_accessibility(
             print_field: decode_print_field(reader)?,
             enclosed_a_refusal: reader.bool("a node's refusal flag")?,
             control: decode_optional_control(reader)?,
+            field_flags: viewer_core::FieldFlags {
+                read_only: reader.bool("a field's read-only flag")?,
+                required: reader.bool("a field's required flag")?,
+            },
             value: decode_shown(reader)?,
             annotation: reader.option_object("a node's annotation")?,
             // §14.8.4.8.3's header cells, checked the same way the parent link is: a header is a

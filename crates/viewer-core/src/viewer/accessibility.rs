@@ -238,6 +238,7 @@ impl Viewer {
                     language: languages.get(annotation).cloned(),
                     bounds: self.device_rect(open, on_screen.page, widget.rect),
                     control: Some(this_widgets_control(&field.control, widget)),
+                    field_flags: field_flags(open, field),
                     value: field.value.clone(),
                     value_lines,
                     annotation: Some(*annotation),
@@ -303,6 +304,7 @@ impl Viewer {
             places: &referenced.places,
             languages: &referenced.languages,
             controls: &referenced.controls,
+            field_flags: &referenced.field_flags,
             fields: &referenced.fields,
             values: &referenced.values,
             glyphs: &referenced.glyphs,
@@ -356,6 +358,7 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
     let places = pdf_model::structure::annotation_rectangles(&open.document, &shown.dict);
     let languages = pdf_model::structure::annotation_languages(&open.document, &shown.dict);
     let mut controls = BTreeMap::new();
+    let mut flags = BTreeMap::new();
     let mut fields = BTreeMap::new();
     let mut values = BTreeMap::new();
     let mut glyphs = BTreeMap::new();
@@ -373,6 +376,7 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
                 widget.annotation,
                 this_widgets_control(&field.control, widget),
             );
+            flags.insert(widget.annotation, field_flags(open, &field));
             fields.insert(widget.annotation, field.name.shown().into_owned());
         }
     }
@@ -380,6 +384,7 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
         places,
         languages,
         controls,
+        field_flags: flags,
         fields,
         values,
         glyphs,
@@ -399,6 +404,8 @@ struct Referenced {
     languages: BTreeMap<ObjectId, String>,
     /// §12.7's control for each widget annotation of a field with a widget on this page.
     controls: BTreeMap<ObjectId, pdf_model::form::Control>,
+    /// Table 227's `ReadOnly` and `Required` for each such widget's field (ADR 7407).
+    field_flags: BTreeMap<ObjectId, crate::FieldFlags>,
     /// The name §14.9.3 says a user interface shows for each such widget's field (ADR 1394).
     fields: BTreeMap<ObjectId, String>,
     /// §12.7.4.3's text for each such widget whose field is a text field or a combo box (ADR 1489).
@@ -406,6 +413,19 @@ struct Referenced {
     /// Where §12.7.4.3's layout placed each glyph of those values, in default user space
     /// (ADR 1501).
     glyphs: BTreeMap<ObjectId, Vec<pdf_model::view::FieldGlyph>>,
+}
+
+/// Table 227's two flags of `field` as an assistive technology is owed them (ADR 7407).
+///
+/// `ReadOnly` is published where it still binds: the reader's level for
+/// `pdf_model::restriction::Operation::ChangeReadOnly` lifts it as it lifts the refused fill
+/// (ADR 4007), and a field the reader may fill announced as one they may not is the sentence a
+/// screen reader would get wrong. `Required` restricts the export, not the reader, and stands.
+fn field_flags(open: &Open, field: &pdf_model::form::FormField) -> crate::FieldFlags {
+    crate::FieldFlags {
+        read_only: field.read_only && !open.view.reaches_read_only(),
+        required: field.required,
+    }
 }
 
 /// The field's control with §12.7.5.2's on state replaced by **this widget's**.

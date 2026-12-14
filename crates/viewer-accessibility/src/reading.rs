@@ -311,27 +311,118 @@ fn place(viewer: &dyn Answering, page: usize, viewport: (f32, f32)) -> [f32; 4] 
 /// three hosts publish, and the third copy of a rule is where two hosts stop agreeing about it
 /// (ADR 0623).
 ///
+/// **Every command is classified here, by an exhaustive `match`**, so a variant added to
+/// [`viewer_core::Command`] does not build until somebody has said whether it republishes (ADR
+/// 7405); a list of the commands that do is silent about the next one. A command republishes if it
+/// can change **a field's value or state, an optional content group, an appearance, which document
+/// is the one shown, or whether Table 227's `ReadOnly` binds this reader**. Anything that can run
+/// one of the document's scripts can change the first three, since §12.6.4.17's scripts set
+/// values, switch layers and hide fields — which is why §12.7.5.2's toggle by Space or Enter
+/// ([`viewer_core::Command::Activate`]), §12.7.5.3's commit and a script's timer are all on the
+/// first arm. What stays off it changes only the view, which [`Showing`] already compares, or the
+/// host's own configuration, or nothing a page shows.
+///
 /// `Event::Dirty` looked like the condition and is not: it fires when the flag *changes*, so only
 /// the first edit of a session raises it.
 ///
-/// **A released pointer is on this list and it was not on `viewer-ui`'s**, which is what driving
+/// **A released pointer republishes and the other pointer actions do not**, which is what driving
 /// the two native hosts over a real bus showed: those hosts delegate §12.7's widgets, so an
 /// assistive technology's `Action.DoAction` arrives as a press and a release on the page rather
 /// than as an [`viewer_core::Edit`] — and §12.5.1's activation, §12.6.3's triggers and
 /// §12.7.5.2's toggling all follow from a click. The *release* rather than the motion is what
 /// keeps it cheap: a drag emits hundreds of `Dragged` and one `Released`, so this costs one tree
 /// per click and per completed selection rather than one per pointer sample.
+///
+/// **A tick republishes, and what it costs is written down rather than avoided** (ADR 7405): a
+/// script's `app.setInterval` fires inside one and can set any field, and nothing in the command
+/// says whether one did. A host gathers a reading only while an assistive technology has brought
+/// its bridge up, so the price is one gather per tick of a running clock — a tenth of a second
+/// under §12.4.4's presentation, a frame during a transition — paid only by a person listening.
 #[must_use]
 pub fn republishes(command: &viewer_core::Command) -> bool {
-    matches!(
-        command,
-        viewer_core::Command::Edit(_)
-            | viewer_core::Command::Undo
-            | viewer_core::Command::Redo
-            | viewer_core::Command::SetGroup { .. }
-            | viewer_core::Command::Pointer {
-                action: viewer_core::PointerAction::Released,
-                ..
-            }
-    )
+    use viewer_core::{Command, PointerAction};
+    match command {
+        // Which document is shown, and so every node in the tree.
+        Command::Open { .. }
+        | Command::Close(..)
+        | Command::Focus(..)
+        | Command::Recipient(..)
+        | Command::Supply { .. }
+        | Command::OpenSignedRevision { .. }
+        // §12.7's field values and states, directly or through the scripts §12.6.3's triggers run.
+        | Command::Edit(..)
+        | Command::Undo
+        | Command::Redo
+        | Command::Activate(..)
+        | Command::Focused(..)
+        | Command::CommitField { .. }
+        | Command::CancelField { .. }
+        | Command::OpeningList { .. }
+        | Command::OpenedList { .. }
+        | Command::Respond { .. }
+        | Command::Unanswered { .. }
+        | Command::Answer { .. }
+        | Command::Scripts(..)
+        | Command::AnswerScripts { .. }
+        | Command::AnswerScript { .. }
+        | Command::Presented
+        | Command::Tick { .. }
+        | Command::Print(..)
+        | Command::Save
+        | Command::SaveFreshCopy { .. }
+        | Command::Delegate(..)
+        // The reader's level for Table 227's `ReadOnly`, which decides whether a field is
+        // published as one they cannot change (ADR 7407).
+        | Command::Restrict(..)
+        | Command::Pointer {
+            action: PointerAction::Released,
+            ..
+        }
+        // §8.11's optional content: a switch, and §8.11.4.4's categories that decide one.
+        | Command::SetGroup { .. }
+        | Command::Audience(..)
+        | Command::Clock(..) => true,
+        // The view, which `Showing` compares; a page change it sees republishes on its own.
+        Command::Present(..)
+        | Command::Resize { .. }
+        | Command::GoTo(..)
+        | Command::Zoom { .. }
+        | Command::Scroll { .. }
+        | Command::View(..)
+        | Command::History(..)
+        | Command::Layout(..)
+        | Command::Pointer { .. }
+        | Command::Select(..)
+        | Command::Find(..)
+        | Command::RenderReady { .. }
+        | Command::Declined { .. }
+        // The host's configuration and the reader's settings, none of them in §14.7's tree.
+        | Command::Trust(..)
+        | Command::References(..)
+        | Command::Author(..)
+        | Command::TypingLanguage(..)
+        | Command::Separations(..)
+        | Command::Guidelines(..)
+        | Command::NullFontSubstitute(..)
+        | Command::PlaysHere(..)
+        | Command::ShowsVideoHere(..)
+        | Command::OpensMediaWindows(..)
+        | Command::Oversize(..)
+        | Command::Beside(..)
+        | Command::MemoBudget(..)
+        | Command::Keys(..)
+        // Operations that read the document and change nothing it shows.
+        | Command::Copy
+        | Command::Archive(..)
+        | Command::Extract { .. }
+        | Command::Report
+        | Command::SaveRevocation
+        | Command::PlayingIn { .. }
+        | Command::InHand { .. }
+        | Command::PolicyCopy { .. }
+        | Command::RevocationMaterial { .. } => false,
+    }
 }
+
+#[cfg(test)]
+mod tests;

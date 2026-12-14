@@ -671,3 +671,69 @@ fn a_field_set_in_an_unreadable_font_program_has_places_from_its_substitute() {
         "the first line above the second on the screen, whose y grows downward: {boxes:?}"
     );
 }
+
+/// Opens `bytes` and answers the one page's widgets, after `restrict` if a host sent one.
+fn widgets_under(
+    bytes: Vec<u8>,
+    restrict: Option<viewer_core::RestrictionPolicy>,
+) -> Vec<viewer_core::AccessibilityNode> {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    if let Some(policy) = restrict {
+        viewer
+            .handle(Command::Restrict(viewer_core::RestrictionScope::Window(
+                policy,
+            )))
+            .for_each(drop);
+    }
+    let Answer::Accessibility(mut pages) = viewer.query(Query::AccessibilityTree) else {
+        panic!("an open document answers the question");
+    };
+    pages.remove(0).widgets
+}
+
+/// Table 227's bits 1 and 2 reach the widget's node, and `ReadOnly` only where it still binds the
+/// reader (ADR 7407): `/Ff 3` is a field marked read-only and required, and a reader whose level
+/// for `ChangeReadOnly` is `off` may fill it, so it is not announced as one they cannot.
+#[test]
+fn a_fields_read_only_and_required_reach_its_widget() {
+    let bytes = assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 3 /T (total) /Rect [10 150 190 170] \
+         /P 3 0 R >>",
+    ]);
+    let [obeyed] = widgets_under(bytes.clone(), None)
+        .try_into()
+        .unwrap_or_else(|widgets: Vec<_>| panic!("one widget, not {}", widgets.len()));
+    assert_eq!(
+        obeyed.field_flags,
+        viewer_core::FieldFlags {
+            read_only: true,
+            required: true,
+        }
+    );
+    let lifted = viewer_core::RestrictionPolicy::default().with(
+        pdf_model::restriction::Operation::ChangeReadOnly,
+        viewer_core::RestrictionLevel::Off,
+    );
+    let [lifted] = widgets_under(bytes, Some(lifted))
+        .try_into()
+        .unwrap_or_else(|widgets: Vec<_>| panic!("one widget, not {}", widgets.len()));
+    assert_eq!(
+        lifted.field_flags,
+        viewer_core::FieldFlags {
+            read_only: false,
+            required: true,
+        },
+        "the reader lifted bit 1; bit 2 is about the export and stands"
+    );
+}

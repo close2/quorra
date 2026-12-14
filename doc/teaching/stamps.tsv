@@ -309,7 +309,7 @@ how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/c
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389
 how-a-page-lands-on-the-screen.md	Stage 7	crates/render-raster/src/present.rs	66f47473905065a6
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	c202035d06318537
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	27abf7c6a5a51113
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	ac4bae93b3dac9be
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	b382a36c78e11e1d
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	13293143a0d81852
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/event.rs	11277e0615a2e3c1
@@ -336,7 +336,7 @@ how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-syntax/src/lib.rs	bb
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-cpu/src/lib.rs	2ecc9456d2e693d0
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-gpu/src/lib.rs	dd04aa41f1fd6f61
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-raster/src/lib.rs	68717567ae094139
-how-a-page-lands-on-the-screen.md	The whole walk	crates/viewer-core/src/lib.rs	bf1e57c34d54e2cf
+how-a-page-lands-on-the-screen.md	The whole walk	crates/viewer-core/src/lib.rs	7e774840b1e2d32c
 how-a-page-lands-on-the-screen.md	The whole walk	doc/crate-map.md	5d794658dcde43c4
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/cms.rs	9cef2ab9b13e0b82
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/eddsa.rs	54a5a13a8486743a
@@ -423,7 +423,7 @@ how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run.rs	5
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/text/readback.rs	84669b18bf981740
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/structure.rs	e50d7dccf187c596
 how-text-is-selected-and-copied.md	Stage 2	crates/viewer-core/src/open.rs	3a6e599cc7e88db6
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	4efa28d05052f036
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	387832eaf44f7e9e
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open.rs	3a6e599cc7e88db6
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open/interpretation.rs	2e8141b8c61ae1f4
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	875603d06ac390a6

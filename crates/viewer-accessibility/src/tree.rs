@@ -459,9 +459,9 @@ fn page_name(view: &PageView, of: usize) -> String {
 ///
 /// Two things happen here that the flat list does not state. **A substitution ends the walk**:
 /// §14.9.3 makes `/Alt` "a complete (or whole) word or phrase substitution for the current
-/// element", so an element stating one is published with that text and its descendants are not
-/// published at all — speaking both would speak the thing twice, once in the author's words and
-/// once in the file's. And **an element with nothing on this page never reaches here**, because
+/// element", so an element stating one is published with that text and its descendants' text is
+/// not — speaking both would speak the thing twice, once in the author's words and once in the
+/// file's. What a person acts on below it is still published, after it ([`is_interactive`]). And **an element with nothing on this page never reaches here**, because
 /// `viewer_core` prunes it.
 ///
 /// `allocated` counts the nodes built *below* the elements — their text runs and what a control
@@ -475,42 +475,17 @@ fn elements(
     out: &mut Vec<(NodeId, Node)>,
     allocated: &mut u64,
 ) -> Vec<NodeId> {
-    let mut roots: Vec<NodeId> = Vec::new();
     // What each cell named as a header would be said as, built once for the whole page.
     let spoken = spoken_headers(view);
     // §14.8.5.5's continuation, turned round: the answer says which list each one continues, and
     // the relation this platform has runs the other way. See [`continued_by`].
     let continued_by = continued_by(view);
-    // One entry per element of the answer: the children collected for it so far, and whether it
-    // is published at all. Parent-first ordering means a node's parent is always already here.
-    let mut children: Vec<Vec<NodeId>> = vec![Vec::new(); view.nodes.len()];
-    let mut published: Vec<bool> = vec![false; view.nodes.len()];
-
-    for (index, node) in view.nodes.iter().enumerate() {
-        let publish = match node.parent {
-            None => true,
-            // Published only under a published parent that has not already spoken for it, and
-            // that is not an `Artifact`: see [`silences_below`].
-            Some(parent) => {
-                published.get(parent).copied().unwrap_or(false)
-                    && !view
-                        .nodes
-                        .get(parent)
-                        .is_some_and(|parent| parent.substituted || silences_below(parent))
-            }
-        };
-        if !publish {
-            continue;
-        }
-        if let Some(slot) = published.get_mut(index) {
-            *slot = true;
-        }
-        let id = band.element(index);
-        match node.parent.and_then(|parent| children.get_mut(parent)) {
-            Some(list) => list.push(id),
-            None => roots.push(id),
-        }
-    }
+    let Publication {
+        mut roots,
+        children,
+        published,
+        released,
+    } = publication(view, band);
 
     // The nodes themselves, in the same order, once every child list is complete.
     // Where each of them is, once for the page rather than once per node: the third of
@@ -547,6 +522,15 @@ fn elements(
         // control's name.
         if let Some(on) = mapping.toggled {
             built.set_toggled(if on { Toggled::True } else { Toggled::False });
+        }
+        // Table 227's bits 1 and 2, which AT-SPI carries as the `read-only` and `required` states: a
+        // field a person cannot change says so before they try, and one a submission will ask
+        // for says so before it is sent (ADR 7407).
+        if node.field_flags.read_only {
+            built.set_read_only();
+        }
+        if node.field_flags.required {
+            built.set_required();
         }
         let mut description: Vec<String> = Vec::new();
         if let Some((name, reason)) = mapping.unmapped {
@@ -600,7 +584,11 @@ fn elements(
             Some(list) => list,
             None => &[],
         };
-        let below = in_k_order(node, kids, &mut built, band, mapping.speaks, allocated, out);
+        let mut below = in_k_order(node, kids, &mut built, band, mapping.speaks, allocated, out);
+        // What a substitution kept of what it spoke for comes after what it says, in the order the
+        // structure states it: §14.7's tree gives it no place among the substituted element's
+        // content, because that content is not published.
+        below.extend(released.get(index).into_iter().flatten().copied());
         if !below.is_empty() {
             built.set_children(below);
         }
@@ -1226,6 +1214,108 @@ fn enclosing(
 /// made of; what is *spoken* is this tree's to decide (ADR 4352).
 fn silences_below(node: &AccessibilityNode) -> bool {
     matches!(node.standard, Ok(StandardType::Artifact))
+}
+
+/// Which of a page's elements are published, and under which node each one hangs.
+struct Publication {
+    /// The elements the page node holds directly.
+    roots: Vec<NodeId>,
+    /// For each element of the answer, its published children in structure order.
+    children: Vec<Vec<NodeId>>,
+    /// Whether each element of the answer is published at all.
+    published: Vec<bool>,
+    /// For each substituted element, what it keeps of what it spoke for: only what a person acts
+    /// on (ADR 7406).
+    released: Vec<Vec<NodeId>>,
+}
+
+/// Decides [`Publication`] for one page, parent-first, which is the order the answer is in: a
+/// node's parent is always decided before it.
+fn publication(view: &PageView, band: Band) -> Publication {
+    let mut roots: Vec<NodeId> = Vec::new();
+    // One entry per element of the answer: the children collected for it so far, and whether it
+    // is published at all. Parent-first ordering means a node's parent is always already here.
+    let mut children: Vec<Vec<NodeId>> = vec![Vec::new(); view.nodes.len()];
+    let mut published: Vec<bool> = vec![false; view.nodes.len()];
+    // For an element a substitution spoke for, the substituted element it is under; and what each
+    // substituted element carries of what it spoke for, which is only what a person acts on.
+    let mut spoken_for: Vec<Option<usize>> = vec![None; view.nodes.len()];
+    let mut released: Vec<Vec<NodeId>> = vec![Vec::new(); view.nodes.len()];
+
+    for (index, node) in view.nodes.iter().enumerate() {
+        let parent = node.parent.and_then(|at| Some((at, view.nodes.get(at)?)));
+        let publish = match parent {
+            None => true,
+            // Published only under a published parent that has not already spoken for it, and
+            // that is not an `Artifact`: see [`silences_below`].
+            Some((at, parent)) => {
+                published.get(at).copied().unwrap_or(false)
+                    && !(parent.substituted || silences_below(parent))
+            }
+        };
+        if publish {
+            if let Some(slot) = published.get_mut(index) {
+                *slot = true;
+            }
+            let id = band.element(index);
+            match node.parent.and_then(|parent| children.get_mut(parent)) {
+                Some(list) => list.push(id),
+                None => roots.push(id),
+            }
+            continue;
+        }
+        // **A substitution speaks for content, not for what the content lets a person do**
+        // (ADR 7406). Below a substituted element whose chain to it no `Artifact` cut, see
+        // [`is_interactive`].
+        let Some((at, parent)) = parent else { continue };
+        let under = if silences_below(parent) {
+            None
+        } else if parent.substituted && published.get(at).copied().unwrap_or(false) {
+            Some(at)
+        } else {
+            spoken_for.get(at).copied().flatten()
+        };
+        if let Some(slot) = spoken_for.get_mut(index) {
+            *slot = under;
+        }
+        if let Some(substituted) = under
+            && is_interactive(node)
+        {
+            if let Some(slot) = published.get_mut(index) {
+                *slot = true;
+            }
+            if let Some(list) = released.get_mut(substituted) {
+                list.push(band.element(index));
+            }
+        }
+    }
+
+    Publication {
+        roots,
+        children,
+        published,
+        released,
+    }
+}
+
+/// Whether a person can act on this element: it is an annotation or it is a field's control.
+///
+/// # Why a substitution does not speak for it
+///
+/// ISO 32000-2 §14.9.3:
+///
+/// > When applied to structure elements, the alternate description text (see 7.9.2.2, "Text
+/// > string type") is a complete (or whole) word or phrase substitution for the current element.
+///
+/// and Table 355's `/Alt` is "\[a]n alternative description of the structure element and its
+/// children in human-readable form". A *description* replaces what the content says; it cannot
+/// replace a check box a person ticks or a link they follow, and nothing in §14.7 lets a reader
+/// withhold what the page lets a person do (ADR 1381). §14.9.5's `/E` is the same substitution
+/// for an abbreviation. So [`elements`] speaks a substituted element's text once, in the author's
+/// words, and still publishes the `Form`, `Link` or `Annot` elements below it — after it, as
+/// its children — rather than leaving a field reachable by no route on the bus (ADR 7406).
+fn is_interactive(node: &AccessibilityNode) -> bool {
+    node.annotation.is_some() || node.control.is_some()
 }
 
 /// What Table 385's artifact attributes are *said* as, for §14.8.4.8.7's `Artifact` element.
