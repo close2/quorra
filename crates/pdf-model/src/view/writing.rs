@@ -2298,9 +2298,13 @@ fn write_added_appearance(document: &Document, update: &mut Update, dict: &mut D
         return false;
     };
     // No content and a report is a layout that declined — text no face this program may write
-    // covers — and is the shortfall `false` names; no content and no report is nothing to draw.
-    let Some(content) = built.content else {
-        return built.report.is_none();
+    // covers — and is the shortfall `false` names. No content and no report is an annotation
+    // that draws nothing, and the clause still asks for its appearance dictionary: an empty form
+    // `XObject` states exactly that, as `appearance::for_annotation` writes it (ADR 7301).
+    let content = match built.content {
+        Some(content) => content,
+        None if built.report.is_none() => Vec::new(),
+        None => return false,
     };
     let resources = promote_resource_streams(update, resources);
     let id = update.allocate();
@@ -2467,7 +2471,8 @@ fn spoken_in(content: &mut Vec<u8>, language: &str) {
 /// Returns whether the annotation ends this update showing what it says. `false` is the one case
 /// that is a shortfall — the text could not be laid out, so the annotation is written with no
 /// appearance at all and the next reader constructs from Table 177's Required `/DA`. A note whose
-/// text a person removed draws nothing and is `true`: there is nothing to show and nothing owed.
+/// text a person removed draws nothing, owes nothing and is `true`, written with an empty stream
+/// because §12.5.2 asks every annotation outside its two exceptions for an appearance dictionary.
 fn write_retyped_appearance(
     document: &Document,
     update: &mut Update,
@@ -2497,12 +2502,19 @@ fn write_retyped_appearance(
     let resources =
         crate::variable_text::for_a_file_in(document, &built.resources, &mut update.subset_names)
             .ok();
-    let unwritten = resources.is_none();
-    let (Some(mut content), Some(resources)) = (built.content, resources) else {
+    // A note a person emptied, with no border, draws nothing and owes nothing; Table 166 still
+    // asks for its appearance dictionary, and an empty stream is the one that says what the
+    // annotation now states (ADR 7301).
+    let content = match built.content {
+        Some(content) => Some(content),
+        None if built.report.is_none() => Some(Vec::new()),
+        None => None,
+    };
+    let (Some(mut content), Some(resources)) = (content, resources) else {
         // Table 177 makes `/AP` decisive over `/DA`, so a stream that draws the producer's text is
         // exactly what an annotation that no longer says it must not keep.
         dict.remove("AP");
-        return !unwritten && built.report.is_none();
+        return false;
     };
     if let Some(language) = language {
         spoken_in(&mut content, language);

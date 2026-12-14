@@ -295,8 +295,10 @@ pub fn tree_description<'a>(description: Option<&'a str>, name: &'a str) -> &'a 
 /// `/Name` is always written — Table 187: "PDF writers should include this entry" — and the
 /// description goes in `/Contents` rather than beside the file, because the clause's one `shall`
 /// makes that the entry a reader shows: "Interactive PDF processors shall use this entry rather
-/// than the optional Desc entry". No `/AP` is written: this tree synthesises the four icons
-/// (`crate::icon`), and a stream drawn here would be a second artwork for the same clause.
+/// than the optional Desc entry". The appearance dictionary §12.5.2 asks a writer for is not in
+/// what this returns: it is [`crate::appearance::for_annotation`]'s construction from this
+/// dictionary, the icon `crate::icon` draws, and the caller writes it under a number of its own
+/// (ADR 7301).
 ///
 /// `icon` is one of [`ICONS`]; a caller that lets a person choose refuses any other name before
 /// reaching here, because the viewer would report it by name (trap 5).

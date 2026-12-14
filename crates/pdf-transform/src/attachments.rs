@@ -65,8 +65,11 @@
 //! optional Desc entry". The page's `/Annots` is rewritten where it is — the array's own object
 //! where the page references one, the page otherwise — for the reason `ViewState::save` gives:
 //! inlining a referenced array would leave the old object in the file saying something else.
-//! No `/AP` is written: this tree synthesises the four icons (`pdf_model::icon`), and a stream
-//! this crate drew would be a second artwork for the same clause. Where the annotation sits when
+//! Its `/AP` is the one Table 166 asks a writer for — "\[a] PDF writer shall include an
+//! appearance dictionary when writing or updating the PDF file except for the two cases listed
+//! below" — and it is `pdf_model::appearance::for_annotation`'s, which draws the icon with the
+//! same `pdf_model::icon` figures the viewer draws a file's own annotations with, so the file
+//! carries this tree's one artwork rather than a second (ADR 7301). Where the annotation sits when
 //! nobody says is a choice the standard leaves open, and [`OnPage::rect`] states it. ADR 0803.
 
 use std::collections::BTreeMap;
@@ -593,8 +596,8 @@ fn attach(
             at,
             attaching,
             on_page,
-            annotation_id,
-            specification_id,
+            (annotation_id, specification_id),
+            &mut next,
             &mut replacements,
         )?;
         file_in_tree(
@@ -806,13 +809,15 @@ fn remove(
 /// `/Annots` is appended to, because §12.5.2 makes the array's order the drawing order and a file
 /// added last belongs on top of what was there. Answers the page's object, for the structure
 /// tree's filing.
+///
+/// The appearance stream takes the next number of `next` ([`with_its_appearance`]).
 fn file_on_page(
     document: &Document,
     at: usize,
     attaching: &Attaching<'_>,
     on_page: &OnPage,
-    annotation_id: ObjectId,
-    specification_id: ObjectId,
+    (annotation_id, specification_id): (ObjectId, ObjectId),
+    next: &mut u32,
     replacements: &mut BTreeMap<ObjectId, Object>,
 ) -> Result<ObjectId, Refusal> {
     let pages = Pages::new(document);
@@ -851,6 +856,7 @@ fn file_on_page(
         icon,
         Some(description),
     );
+    let annotation = with_its_appearance(document, annotation, next, replacements);
     replacements.insert(annotation_id, Object::Dictionary(annotation));
 
     match page.dict.get("Annots").cloned() {
@@ -877,6 +883,42 @@ fn file_on_page(
         }
     }
     Ok(page_id)
+}
+
+/// `annotation` with the appearance dictionary ISO 32000-2 §12.5.2's Table 166 asks a writer for,
+/// its `/N` the stream `pdf_model::appearance::for_annotation` constructs, under a new number.
+///
+/// > A PDF writer shall include an appearance dictionary when writing or updating the PDF file
+/// > except for the two cases listed below.
+///
+/// A file attachment annotation is neither case unless its rectangle is a point, and that
+/// exception frees a writer rather than forbidding it, so the stream is written there too. The
+/// four names [`OnPage::ICONS`] admits are the four §12.5.6.15 names `pdf_model::icon` draws, and
+/// [`file_on_page`] refuses any other before this is reached, so the construction draws whole and
+/// owes nothing; the conditions below say so rather than write a partial drawing as if whole.
+fn with_its_appearance(
+    document: &Document,
+    mut annotation: pdf_syntax::Dictionary,
+    next: &mut u32,
+    replacements: &mut BTreeMap<ObjectId, Object>,
+) -> pdf_syntax::Dictionary {
+    if let Some(written) = pdf_model::appearance::for_annotation(document, &annotation)
+        && written.drawn
+        && written.owed.is_none()
+    {
+        let stream_id = take(next);
+        replacements.insert(stream_id, written.stream);
+        let mut appearances = pdf_syntax::Dictionary::new();
+        appearances.insert(
+            pdf_syntax::Name::new(&b"N"[..]),
+            Object::Reference(stream_id),
+        );
+        annotation.insert(
+            pdf_syntax::Name::new(&b"AP"[..]),
+            Object::Dictionary(appearances),
+        );
+    }
+    annotation
 }
 
 /// Reads a date a caller typed, in ISO 8601's `YYYY-MM-DDTHH:MM:SS` with an optional `Z` or

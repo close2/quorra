@@ -1125,3 +1125,120 @@ fn an_added_note_no_face_can_set_is_named_rather_than_written_bare_in_silence() 
         "the text is carried for the next reader to lay out from Table 177's /DA"
     );
 }
+
+/// The content of the form `XObject` an annotation's `/AP` `/N` names, or `None` where the
+/// annotation states no appearance dictionary.
+fn normal_appearance_content(document: &Document, annotation: ObjectId) -> Option<Vec<u8>> {
+    let appearances = entry(document, annotation, "AP");
+    let normal = document.get_key(appearances.as_dict()?, "N");
+    let stream = normal.as_stream()?;
+    assert_eq!(
+        stream
+            .dict
+            .get("Subtype")
+            .and_then(Object::as_name)
+            .and_then(|n| n.as_str()),
+        Some("Form"),
+        "§12.5.5: an appearance stream is a form XObject"
+    );
+    Some(
+        document
+            .decoded_stream_data(stream)
+            .expect("the stream decodes")
+            .to_vec(),
+    )
+}
+
+/// An added free text annotation a person left empty is written with an appearance that draws
+/// nothing, rather than with none.
+///
+/// ISO 32000-2 §12.5.2's Table 166: "A PDF writer shall include an appearance dictionary when
+/// writing or updating the PDF file except for the two cases listed below" — a `/Rect` whose
+/// opposite corners coincide, and a `/Subtype` of `Popup`, `Projection` or `Link`. A free text
+/// annotation over a rectangle of area is neither. `add_free_text` states `/BS` with `/W 0`, so
+/// with no text there is no mark at all, and the appearance that says so is an empty stream.
+#[test]
+fn an_added_note_left_empty_is_written_with_an_appearance_that_draws_nothing() {
+    let document = Document::open(one_empty_page()).expect("the fixture opens");
+    let page = pdf_model::Pages::new(&document)
+        .get(0)
+        .expect("page one")
+        .id
+        .expect("a page reached through the tree is an object");
+    let mut view = ViewState::of(&document);
+    let added = view
+        .add_free_text(
+            &document,
+            page,
+            [20.0, 20.0, 180.0, 80.0],
+            "",
+            [0.0, 0.0, 0.0],
+        )
+        .expect("a rectangle with area is something to write in");
+    let written = view.save(&document).expect("the fixture can be written");
+    assert!(
+        written.unappeared.is_empty(),
+        "nothing is owed: {:?}",
+        written.unappeared
+    );
+    let saved = Document::open(written.bytes).expect("what was written can be read");
+    let content = normal_appearance_content(&saved, added)
+        .expect("Table 166 asks for an appearance dictionary");
+    assert!(
+        content.iter().all(u8::is_ascii_whitespace),
+        "an empty note draws nothing: {:?}",
+        String::from_utf8_lossy(&content)
+    );
+}
+
+/// A free text annotation whose text a person removed keeps an appearance dictionary, and the
+/// stream it names now draws nothing rather than the producer's words.
+///
+/// §12.5.2's Table 166 asks a writer for the dictionary, as above; Table 177's "The annotation
+/// dictionary's AP entry, if present, shall take precedence over the DA entry" is why the stream
+/// that drew the old text cannot be the one kept.
+#[test]
+fn a_note_whose_text_a_person_removed_is_written_with_an_appearance_that_draws_nothing() {
+    let document = Document::open(one_empty_page()).expect("the fixture opens");
+    let page = pdf_model::Pages::new(&document)
+        .get(0)
+        .expect("page one")
+        .id
+        .expect("a page reached through the tree is an object");
+    let mut view = ViewState::of(&document);
+    let added = view
+        .add_free_text(
+            &document,
+            page,
+            [20.0, 20.0, 180.0, 80.0],
+            "old",
+            [0.0, 0.0, 0.0],
+        )
+        .expect("a rectangle with area is something to write in");
+    let first = view.save(&document).expect("the fixture can be written");
+    let document = Document::open(first.bytes).expect("what was written can be read");
+    let before = normal_appearance_content(&document, added).expect("the note was drawn");
+    assert!(
+        !before.iter().all(u8::is_ascii_whitespace),
+        "the stored stream draws the old text"
+    );
+
+    let mut view = ViewState::of(&document);
+    assert!(view.set_free_text(&document, added, ""));
+    let written = view
+        .save(&document)
+        .expect("the retyped note can be written");
+    assert!(
+        written.unappeared.is_empty(),
+        "nothing is owed: {:?}",
+        written.unappeared
+    );
+    let saved = Document::open(written.bytes).expect("what was written can be read");
+    let content = normal_appearance_content(&saved, added)
+        .expect("Table 166 asks for an appearance dictionary");
+    assert!(
+        content.iter().all(u8::is_ascii_whitespace),
+        "the note draws nothing now: {:?}",
+        String::from_utf8_lossy(&content)
+    );
+}

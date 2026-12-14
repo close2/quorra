@@ -2763,7 +2763,9 @@ fn clearing_a_free_text_annotation_does_not_uncover_its_rich_text() {
         "an emptied note draws nothing at all"
     );
 
-    // And the saved file says the same: no `/Contents`, and no appearance to contradict it.
+    // And the saved file says the same: no `/Contents`, and an appearance that draws nothing —
+    // §12.5.2's Table 166 asks a writer for the dictionary, and Table 177 makes the stream decisive
+    // over `/DA`, so it must not draw the producer's words.
     let written = view.save(&document).expect("the fixture can be written");
     let reopened = Document::open(written.bytes).expect("what was written is a PDF");
     let dict = reopened
@@ -2775,9 +2777,17 @@ fn clearing_a_free_text_annotation_does_not_uncover_its_rich_text() {
         contents_of(&reopened, &dict).is_none_or(|text| text.is_empty()),
         "the note is empty in the file too"
     );
+    let appearances = reopened.get_key(&dict, "AP");
+    let normal = reopened.get_key(
+        appearances.as_dict().expect("an appearance dictionary"),
+        "N",
+    );
+    let content = reopened
+        .decoded_stream_data(normal.as_stream().expect("its /N is a stream"))
+        .expect("the stream decodes");
     assert!(
-        reopened.get_key(&dict, "AP").as_dict().is_none(),
-        "and carries no appearance stream drawing what it no longer says"
+        content.iter().all(u8::is_ascii_whitespace),
+        "and its appearance stream draws nothing it no longer says"
     );
 }
 

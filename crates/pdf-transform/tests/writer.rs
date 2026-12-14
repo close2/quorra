@@ -488,9 +488,36 @@ fn a_file_attached_to_a_page_is_listed_there_and_its_icon_is_drawn_inside_its_re
             .and_then(|n| n.as_str()),
         Some("Graph")
     );
-    assert!(
-        annotation.get("AP").is_none(),
-        "no appearance stream is written; the icon is this tree's own artwork"
+    // ISO 32000-2 §12.5.2's Table 166: "A PDF writer shall include an appearance dictionary when
+    // writing or updating the PDF file except for the two cases listed below", and a file
+    // attachment annotation with a square of area is neither. §12.5.5 makes the stream a form
+    // XObject placed on `/Rect`; the construction's box is the rectangle itself.
+    let appearances = document.get_key(&annotation, "AP");
+    let appearances = appearances
+        .as_dict()
+        .expect("an appearance dictionary is written");
+    let normal = document.get_key(appearances, "N");
+    let normal = normal.as_stream().expect("its /N is a stream");
+    assert_eq!(
+        normal
+            .dict
+            .get("Subtype")
+            .and_then(Object::as_name)
+            .and_then(|n| n.as_str()),
+        Some("Form"),
+        "§12.5.5: an appearance stream is a form XObject"
+    );
+    let bbox: Vec<f64> = document
+        .get_key(&normal.dict, "BBox")
+        .as_array()
+        .expect("§8.10.2's required /BBox")
+        .iter()
+        .map(|value| value.as_number().expect("a number"))
+        .collect();
+    assert_eq!(
+        bbox,
+        rect.map(f64::from),
+        "the box is the annotation's /Rect"
     );
 
     // Trap 1 in miniature: the icon is on the page, and only where the rectangle says.
