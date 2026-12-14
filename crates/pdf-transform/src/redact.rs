@@ -133,8 +133,9 @@
 //! - a **Type 3 glyph** whose description the interpreter could not draw in full, where its marks
 //!   are measured rather than declared;
 //! - a **composite font** whose `CMap` does not resolve;
-//! - a **calculator function** (§7.10.5) of two inputs under a region, which no stitching function
-//!   divides, a one-input one whose `/Domain` or `/Range` states no stitching over it or whose
+//! - a **calculator function** (§7.10.5) of two inputs under a region whose `/Range` states no
+//!   constant, whose program is not one procedure, or whose guard would pass the reader's budget
+//!   (ADR 7358), a one-input one whose `/Domain` or `/Range` states no stitching over it or whose
 //!   region-only spans outnumber the bound on a stitching function's pieces, and a **shading**
 //!   whose data meeting the region do not read — a mesh stream or a sample table that does not
 //!   decode as its clause states;

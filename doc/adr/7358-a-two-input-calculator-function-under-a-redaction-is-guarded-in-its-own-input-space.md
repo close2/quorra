@@ -1,7 +1,8 @@
 # 7358 — A two-input calculator function under a redaction is guarded in its own input space
 
-Session 2894. Status: **proposed** — a plan, no code, to the owner's `doc/questions/Q2395` item 2,
-the question in §4, answered before it is built. Context: the owner's `doc/questions/A2357` ("redaction is something where we
+Session 2894. Status: **accepted** — the owner's `doc/questions/A2395` item 2: "Option 1 — allow
+the `ADR 7358` Type 4 guard around a verbatim copy of the producer's 2-input calculator function
+body". Built in session 2906 (ADR 7453 §3). Context: the owner's `doc/questions/A2357` ("redaction is something where we
 shouldn't depart"), ADRs 1124, 1363, 2528, 7357. ISO 32000-2 §12.5.6.23, §8.7.4.5.2 (Table 78),
 §7.10.1, §7.10.4, §7.10.5.1 to §7.10.5.3.
 
@@ -59,6 +60,10 @@ it is built: `doc/questions/Q2395` item 2, with this ADR as its reading.
 
 ## Consequences
 
-- None yet: §12.5.6.23 keeps the refusal and stays `departed` on it.
-- Built, the guard ends the last refusal the row holds apart from the deep `JPXDecode` cases (ADR 7357)
-  and the 38-bit 0 the owner decided (A2246).
+- The owner placed the guard on the near side of the authoring line (A2395 item 2), so the
+  refusal `a_two_input_calculator_function_under_the_region_is_refused_by_name` asserted is gone;
+  the construction is `pdf-transform`'s `redact/located/guard.rs`.
+- §12.5.6.23 no longer departs on a two-input calculator function. What remains refused of one is
+  a function whose guard cannot be written: no `/Range` to hold a constant, a program that is not
+  one braced procedure, a placement with no inverse, more than sixty-four quadrilaterals, or a
+  guarded program past the reader's budget — each a defect or a bound, named in the report.

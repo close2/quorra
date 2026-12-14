@@ -1659,16 +1659,13 @@ struct Integers {
 /// samples at most sixteen.
 ///
 /// Where every channel is [`FLOAT_EXACT_BITS`] or fewer, the drawing decode's samples rounded are
-/// the codestream's integers, and they are taken. A deeper channel is decoded again by the
-/// decoder's exact path, `Image::decode_exact`, which carries a reversible component in `i64`
-/// through E-6 to E-8, F.3's 5-3 filter, G.2's reversible transform and G.1.2's shift, to Table
-/// A.11's 38 bits (ADR 6165).
+/// the codestream's integers, and they are taken. A deeper channel is decoded again by
+/// [`exact_interleaved`], in integers to ISO/IEC 15444-1 Table A.11's 38 bits.
 ///
 /// # Errors
 ///
-/// A channel past [`FLOAT_EXACT_BITS`] that the exact path does not read — quantised or under the
-/// 9-7 filter, whose integers no decode states exactly — or a channel outside 1 to
-/// [`crate::MAX_PRECISION`].
+/// A channel past [`FLOAT_EXACT_BITS`] that the decoder's integer path does not read, or a channel
+/// outside 1 to [`crate::MAX_PRECISION`].
 fn jpx_own_integers(
     image: &hayro_jpeg2000::Image<'_>,
     decoded: &hayro_jpeg2000::DecodedImage<'_>,
@@ -1705,21 +1702,31 @@ fn jpx_own_integers(
 /// `f32`, whose integers are exact to 2^24 and no further (ADR 2470).
 const FLOAT_EXACT_BITS: u8 = 24;
 
-/// A reversible image's channels read by the decoder's exact path and interleaved, `width` bytes a
-/// sample, big-endian, for a channel deeper than [`FLOAT_EXACT_BITS`] (ADR 6165).
+/// An image's channels read in integers by the decoder and interleaved, `width` bytes a sample,
+/// big-endian, for a channel deeper than [`FLOAT_EXACT_BITS`].
 ///
-/// `depths` are the drawing decode's, which the exact decode answers in the same order (both order
-/// by the channel definition box), and they are held to it.
+/// `Image::decode_reconstructed` carries a reversible component in `i64` through E-6 to E-8, F.3's
+/// 5-3 filter, G.2's reversible transform and G.1.2's shift, which are the codestream's own
+/// integers (ADR 6165), and an irreversible one through Formula E-6 with `r` one half, F.3.8.2's
+/// 9-7 lifting and G.3's transform in `f64`, rounded to the nearest integer in the channel's range
+/// (ADR 7357, the owner's `doc/questions/A2395`). ISO/IEC 15444-1 E.1.1.2 states no integers for
+/// the second kind — `r` "can be arbitrarily chosen by the decoder" — so the test such a
+/// reconstruction meets is that its own arithmetic adds less than a sample's unit to what Formula
+/// E-6 admits, as the drawing decode's `f32` does to 2^24 and no further. A 9-7 channel at or below
+/// [`FLOAT_EXACT_BITS`] is taken from the drawing decode under the same test.
+///
+/// `depths` are the drawing decode's, which the integer decode answers in the same order (both
+/// order by the channel definition box), and they are held to it.
 fn exact_interleaved(
     image: &hayro_jpeg2000::Image<'_>,
     depths: &[u8],
     width: usize,
 ) -> Result<Vec<u8>, String> {
     let mut context = hayro_jpeg2000::DecoderContext::default();
-    let components = image.decode_exact(&mut context).map_err(|error| {
+    let components = image.decode_reconstructed(&mut context).map_err(|error| {
         format!(
-            "JPX: a channel past {FLOAT_EXACT_BITS} bits, whose integers only the exact decode \
-             carries, and it answered: {error}"
+            "JPX: a channel past {FLOAT_EXACT_BITS} bits, whose integers only the decoder's \
+             integer path carries, and it answered: {error}"
         )
     })?;
     let exact: Vec<u8> = components
@@ -1728,7 +1735,7 @@ fn exact_interleaved(
         .collect();
     if exact != depths {
         return Err(format!(
-            "JPX: the exact decode answered channels of {exact:?} bits where the image's are \
+            "JPX: the integer decode answered channels of {exact:?} bits where the image's are \
              {depths:?}"
         ));
     }

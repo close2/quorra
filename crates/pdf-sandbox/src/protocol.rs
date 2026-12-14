@@ -723,9 +723,10 @@ pub struct Raster {
 /// 32000-2 §7.4.9 repeats — "bits per sample shall be between 1 to 38 inclusive".
 ///
 /// Only a writer's request ([`crate::Request::JpxWhole`]) is answered past sixteen bits (ADR
-/// 2470), and past twenty-four only where the channel is reversible: the decoder's drawing path
-/// carries a sample in an `f32`, whose integers are exact to 2^24, and its exact path carries a
-/// reversible component's integers in `i64` to the full 38 (ADR 6165).
+/// 2470), and past twenty-four through the decoder's integer path: its drawing path carries a
+/// sample in an `f32`, whose integers are exact to 2^24, and the integer path carries a reversible
+/// component's integers in `i64` to the full 38 (ADR 6165) and reconstructs an irreversible one in
+/// `f64` (ADR 7357).
 pub const MAX_PRECISION: u8 = 38;
 
 impl Raster {

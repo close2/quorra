@@ -25,6 +25,9 @@
 
 use std::fmt::Write as _;
 
+#[path = "support/irreversible.rs"]
+mod irreversible;
+
 use pdf_syntax::{Document, Limits, Object, ObjectId};
 use pdf_transform::redact::RedactPlan;
 use pdf_transform::{Budget, MemorySinks, Plan, Policy, Source, apply};
@@ -44,24 +47,27 @@ const SAMPLES: [u8; 6] = [0xC3, 0x5A, 0x96, 0xC3, 0x5A, 0x96];
 const OVERLAY: &str = "0 g 0 0 120 26 re f";
 
 /// Writes a flat object list into a §7.5.4 cross-referenced file, objects numbered from one.
-fn assemble(objects: &[String]) -> Vec<u8> {
-    let mut out = String::from("%PDF-1.7\n");
+fn assemble<T: AsRef<[u8]>>(objects: &[T]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
         offsets.push(out.len());
-        let _ = writeln!(out, "{} 0 obj {object} endobj", index + 1);
+        out.extend_from_slice(format!("{} 0 obj ", index + 1).as_bytes());
+        out.extend_from_slice(object.as_ref());
+        out.extend_from_slice(b" endobj\n");
     }
     let at = out.len();
     let size = objects.len() + 1;
-    let _ = writeln!(out, "xref\n0 {size}\n0000000000 65535 f ");
+    let mut table = format!("xref\n0 {size}\n0000000000 65535 f \n");
     for offset in &offsets {
-        let _ = writeln!(out, "{offset:010} 00000 n ");
+        let _ = writeln!(table, "{offset:010} 00000 n ");
     }
     let _ = write!(
-        out,
+        table,
         "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
     );
-    out.into_bytes()
+    out.extend_from_slice(table.as_bytes());
+    out
 }
 
 /// A one-page document holding [`CONTENT`] and one `/Redact` annotation whose extra entries are
@@ -400,4 +406,117 @@ fn a_redaction_without_an_overlay_is_removed_the_same_way() {
     assert!(report.refused.is_empty(), "{:?}", report.refused);
     removed(&bytes, &out);
     assert!(report.departures.is_empty(), "{:?}", report.departures);
+}
+
+/// A 32-bit `JPXDecode` image under the irreversible 9-7 filter, wholly inside the region, is
+/// destroyed rather than covered (ADR 7357, the owner's `doc/questions/A2395`).
+///
+/// §12.5.6.23: "that portion of the image data shall be destroyed". ISO/IEC 15444-1 E.1.1.2 gives
+/// such a component no integers of its own, so what the region held is its reconstruction
+/// ([`irreversible::reconstructed`]) and the codestream that codes it. The proof is extraction:
+/// every image stream of the written file is decoded to its own integers, and each is 0; neither
+/// the producer's codestream nor any sample it held, coded or reconstructed, is in the file's bytes;
+/// the text the region held is gone with it.
+#[test]
+fn a_deep_9_7_jpx_image_in_the_region_leaves_no_sample_in_the_file() {
+    pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
+    let depth = 32u8;
+    // Sixteen coefficients within 2^28 of the midpoint, every one distinct and none 0.
+    let plane: Vec<u64> = (0..16u64)
+        .map(|index| (1 << 31) - (1 << 27) + index * 0x0101_0101 + 1)
+        .collect();
+    let (codestream, exponent) = irreversible::codestream(depth, 4, 4, &plane);
+    let reconstructed = irreversible::reconstructed(&plane, depth, exponent);
+    let source = pdf_jpx_write::around(&codestream, pdf_jpx_write::Colour::Greyscale)
+        .expect("the codestream is wrapped");
+    let mut image = format!(
+        "<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray \
+         /Filter /JPXDecode /Length {} >>\nstream\n",
+        source.len()
+    )
+    .into_bytes();
+    image.extend_from_slice(&source);
+    image.extend_from_slice(b"\nendstream");
+    let objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R \
+          >> /XObject << /Im1 6 0 R >> >> /Contents 4 0 R /Annots [7 0 R] >>"
+            .to_vec(),
+        format!(
+            "<< /Length {} >>\nstream\n{CONTENT}\nendstream",
+            CONTENT.len() + 1
+        )
+        .into_bytes(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        image,
+        b"<< /Type /Annot /Subtype /Redact /Rect [10 40 130 66] >>".to_vec(),
+    ];
+    let bytes = assemble(&objects);
+
+    let (report, out) = redact(&bytes);
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    let text = page_text(&out);
+    assert!(text.contains("KEEP"), "the outside text survives: {text:?}");
+    assert!(
+        !contains(&out, b"SECRET"),
+        "the text is in the file's bytes"
+    );
+    assert!(
+        !contains(&out, &codestream),
+        "the producer's codestream is gone"
+    );
+    for value in plane.iter().chain(&reconstructed) {
+        let field = u32::try_from(*value)
+            .expect("a 32-bit sample")
+            .to_be_bytes();
+        assert!(
+            !contains(&out, &field),
+            "a sample the region held, {value}, is in the file's bytes"
+        );
+    }
+    let document = Document::open_with_limits(out.clone(), Limits::DEFAULT).expect("it opens");
+    let size = document
+        .trailer()
+        .get("Size")
+        .and_then(Object::as_integer)
+        .and_then(|size| u32::try_from(size).ok())
+        .expect("a /Size");
+    let mut images = 0;
+    for number in 1..size {
+        let object = document.get(ObjectId {
+            number,
+            generation: 0,
+        });
+        let Some(stream) = object.as_stream() else {
+            continue;
+        };
+        let is_image = stream
+            .dict
+            .get("Subtype")
+            .and_then(Object::as_name)
+            .is_some_and(|name| name.as_bytes() == b"Image");
+        if !is_image {
+            continue;
+        }
+        images += 1;
+        let request = pdf_sandbox::Request::JpxWhole {
+            data: &stream.data,
+            indices: false,
+            samples: 1 << 20,
+        };
+        let Ok(pdf_sandbox::Decoded::Raster(raster)) = pdf_sandbox::decode_here(&request) else {
+            panic!("image {number} is written back as JPEG 2000 at 32 bits");
+        };
+        assert_eq!(raster.depth_of(0), depth, "the component keeps its depth");
+        for at in 0..16 {
+            assert_eq!(raster.sample(at), Some(0), "image {number}, sample {at}");
+        }
+    }
+    assert_eq!(images, 1, "the image is written, destroyed");
+    assert_eq!(
+        out.windows(5).filter(|window| window == b"%%EOF").count(),
+        1,
+        "a new file with no earlier revision the removed bytes could stay in"
+    );
 }

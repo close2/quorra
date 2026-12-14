@@ -1292,8 +1292,11 @@ colour (ADR 1324); a form entered under its `/Matrix`, an object another page al
 rather than replaced, a clipping boundary kept without its marks, and Type 3, composite and vertical
 codes, `sh`, soft-mask groups and shadings each cut by their own clause's geometry (ADRs 1351, 1352,
 1363). A calculator function serving the region's own colours is served by a stitching function written
-over the producer's program (ADR 2528). It refuses rather than cuts wrong — a two-input calculator function under the region, a
-JPX image beyond the operator's budget or with a component deeper than the decoder reads exactly — a
+over the producer's program (ADR 2528), and a two-input one under a function-based shading by a Type 4
+guard in its own input space around the producer's program text (ADRs 7358, 7453); a component past
+twenty-four bits is read by the decoder's integer path, exactly where reversible and in `f64` where
+9-7 (ADRs 6581, 7453). It refuses rather than cuts wrong — a calculator function no guard or stitching
+can be written over, a JPX image beyond the operator's budget — a
 component of seventeen to twenty-four bits, or one that states a sign, goes back as JPEG 2000 through
 the tree's own lossless writer, as a JPX file with its reader requirements box where the colour
 components are other than one or three, and refused by name where a raw codestream of two, five or more states no colour box (ADRs 2470, 2480, 2481) — or in

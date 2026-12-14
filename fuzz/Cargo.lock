@@ -1088,12 +1088,12 @@ dependencies = [
 [[package]]
 name = "hayro-ccitt"
 version = "0.4.0"
-source = "git+https://github.com/close2/hayro?rev=5184ea7b9c9bf5812251179526ccbe9f6286be0e#5184ea7b9c9bf5812251179526ccbe9f6286be0e"
+source = "git+https://github.com/close2/hayro?rev=e491c583613333026d6966f0a821dcf92fc543bc#e491c583613333026d6966f0a821dcf92fc543bc"
 
 [[package]]
 name = "hayro-jbig2"
 version = "0.3.1"
-source = "git+https://github.com/close2/hayro?rev=5184ea7b9c9bf5812251179526ccbe9f6286be0e#5184ea7b9c9bf5812251179526ccbe9f6286be0e"
+source = "git+https://github.com/close2/hayro?rev=e491c583613333026d6966f0a821dcf92fc543bc#e491c583613333026d6966f0a821dcf92fc543bc"
 dependencies = [
  "hayro-ccitt",
 ]
@@ -1101,7 +1101,7 @@ dependencies = [
 [[package]]
 name = "hayro-jpeg2000"
 version = "0.4.1"
-source = "git+https://github.com/close2/hayro?rev=5184ea7b9c9bf5812251179526ccbe9f6286be0e#5184ea7b9c9bf5812251179526ccbe9f6286be0e"
+source = "git+https://github.com/close2/hayro?rev=e491c583613333026d6966f0a821dcf92fc543bc#e491c583613333026d6966f0a821dcf92fc543bc"
 
 [[package]]
 name = "heck"

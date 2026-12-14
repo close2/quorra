@@ -37,8 +37,10 @@
 //! stitching function written over it (ADR 2528) — the producer's program, as the producer's own
 //! object, for every parameter outside the spans the region alone carries, and the constant a
 //! sampled function's samples are cleared to for those inside. A function-based shading's
-//! two-input program has no stitching to divide it, and the page is refused by name where the
-//! region meets its domain.
+//! two-input program has no stitching to divide it, so where the region meets its domain it is
+//! written afresh behind a guard in its own input space ([`guard`], ADR 7358): the constant at
+//! every point the region's quadrilaterals hold there, and the producer's program text, copied
+//! byte for byte, at every other.
 //!
 //! # How the destroyed data are written
 //!
@@ -59,6 +61,8 @@ use pdf_syntax::serialize::flate_encode;
 
 use super::mesh::{self, Placement};
 use super::{Walk, mapping};
+
+mod guard;
 
 /// Which resource category a destroyed entry is named in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -543,10 +547,10 @@ impl Walk<'_> {
                         bx0 < region[2] && bx1 > region[0] && by0 < region[3] && by1 > region[1]
                     })
                 });
-                if meets {
-                    return Err(two_input_calculator_refusal());
+                if !meets {
+                    return Ok(None);
                 }
-                Ok(None)
+                self.guarded_calculator(&object, &dict, domain, to_display)
             }
             kind => Err(format!(
                 "§8.7.4.5.2: a function-based shading meeting the region names a function of \
@@ -554,6 +558,36 @@ impl Walk<'_> {
                 kind.map_or_else(|| "absent".to_owned(), |kind| kind.to_string())
             )),
         }
+    }
+
+    /// §7.10.5: a two-input calculator function the region meets, written afresh behind a guard
+    /// that serves the region's points ADR 1124's constant and every other point the producer's
+    /// program ([`guard`], ADR 7358).
+    fn guarded_calculator(
+        &self,
+        object: &Object,
+        dict: &Dictionary,
+        domain: [f64; 4],
+        to_display: &[Transform],
+    ) -> Result<Option<Built>, String> {
+        let outputs =
+            super::numbers(self.document, dict, "Range").map_or(0, |range| range.len() / 2);
+        if outputs == 0 || outputs > MAX_CALCULATOR_OUTPUTS {
+            return Err(guard::unguarded(
+                "states no /Range of between one and sixty-four outputs",
+            ));
+        }
+        let quads = guard::quadrilaterals(&self.region_bounds(), to_display, domain)?;
+        if quads.is_empty() {
+            return Ok(None);
+        }
+        let program = match object {
+            Object::Stream(stream) => self.document.decoded_stream_data(stream),
+            _ => None,
+        }
+        .ok_or_else(|| guard::unguarded("is no stream whose program decodes"))?;
+        let guarded = guard::program(&program, &quads, outputs)?;
+        Ok(Some(fresh_stream(dict, &guarded)))
     }
 
     /// A shading's `/Function`, whole: [`Self::build_function`] under the room the viewer's own
@@ -1137,23 +1171,29 @@ impl Sampled {
 
     /// The function written afresh: the producer's dictionary with the table re-encoded.
     fn stream(dict: &Dictionary, data: &[u8]) -> Built {
-        let mut entries: Vec<(Name, Built)> = dict
-            .iter()
-            .filter(|(key, _)| {
-                !matches!(
-                    key.as_bytes(),
-                    b"Filter" | b"DecodeParms" | b"DP" | b"Length"
-                )
-            })
-            .map(|(key, value)| (key.clone(), Built::Source(value.clone())))
-            .collect();
-        entries.push((
-            Name::new(&b"Filter"[..]),
-            Built::Source(Object::Name(Name::new(&b"FlateDecode"[..]))),
-        ));
-        let encoded = flate_encode(data, 6).unwrap_or_default();
-        Built::New(Box::new(Built::Stream(entries, encoded)))
+        fresh_stream(dict, data)
     }
+}
+
+/// A function stream written afresh: the producer's dictionary with `data` as its stream,
+/// `FlateDecode`d, as an object of its own.
+fn fresh_stream(dict: &Dictionary, data: &[u8]) -> Built {
+    let mut entries: Vec<(Name, Built)> = dict
+        .iter()
+        .filter(|(key, _)| {
+            !matches!(
+                key.as_bytes(),
+                b"Filter" | b"DecodeParms" | b"DP" | b"Length"
+            )
+        })
+        .map(|(key, value)| (key.clone(), Built::Source(value.clone())))
+        .collect();
+    entries.push((
+        Name::new(&b"Filter"[..]),
+        Built::Source(Object::Name(Name::new(&b"FlateDecode"[..]))),
+    ));
+    let encoded = flate_encode(data, 6).unwrap_or_default();
+    Built::New(Box::new(Built::Stream(entries, encoded)))
 }
 
 /// The most pieces a stitching function written over a calculator function may have: each
@@ -1274,17 +1314,6 @@ fn calculator_unstitchable(why: &str) -> String {
         "§7.10.5: a calculator function serves parameters the region alone carries, and one that \
          {why} cannot have them cut out by a stitching function (§7.10.4); the page is refused"
     )
-}
-
-/// The refusal for a two-input calculator function under a region.
-///
-/// A §7.10.4 stitching function has one input, so no stitching divides a function of two; the
-/// program is the producer's text and a rewrite of it would be one this build authored.
-fn two_input_calculator_refusal() -> String {
-    "§7.10.5: a function-based shading's two-input calculator function serves a domain the region \
-     meets, and a stitching function (§7.10.4) divides one input only — a program rewritten to \
-     omit the region's values would be one this build authored; the page is refused"
-        .to_owned()
 }
 
 /// The refusal for a sample table that does not read.

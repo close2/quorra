@@ -196,10 +196,11 @@ or Table 300 `/S` makes "the rendition" non-viable from either dictionary (ADRs 
 and the controller bar is drawn over the image (ADR 4080).
 
 - **Beside this bucket and not in it** — §12.5.6.23 is `departed` on two refusals with their cost
-  recorded, a `JPXDecode` component past the twenty-four bits the decoder reads exactly (ADRs 1371,
-  2470) and a two-input calculator function under a function-based shading the region meets (ADR
-  2528), a one-input calculator function serving region-only colours being served by a stitching
-  function written over the producer's program (ADR 2528); a component of
+  recorded, a 38-bit `JPXDecode` component's integer 0 outside the region (A2246) and a script that
+  restates an emptied field's value (ADR 7341); a one-input calculator function serving region-only
+  colours is served by a stitching function written over the producer's program (ADR 2528), a
+  two-input one by a Type 4 guard around the producer's program text (ADRs 7358, 7453), and an
+  irreversible component past twenty-four bits is reconstructed in `f64` (ADRs 7357, 7453); a component of
   seventeen to twenty-four bits, or one stating a sign, is written back as JPEG 2000 by `pdf-jpx-write`,
   as a JPX file where the image has other than one or three colour components, refused where a raw codestream of two, five or more states no colour box (ADRs 2480, 2481); every other content class the clause reaches is removed, and
   Table 195's overlay is a choice its own `should` leaves (ADRs 1124, 1622).

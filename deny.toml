@@ -195,12 +195,13 @@ allow-git = [
     # The first, the owner's fork of the JBIG2, JPEG 2000 and CCITT codecs: its `quorra/t88-patches`
     # is the commit upstream published `hayro-jbig2` 0.3.1, `hayro-jpeg2000` 0.4.1 and `hayro-ccitt`
     # 0.4.0 from, whose `src/` each is byte for byte, with three commits on `hayro-jbig2` for T.88
-    # and nothing else (doc/questions/A514, ADR 2102). A git source rather than crates.io for a
+    # (doc/questions/A514, ADR 2102) and two on `hayro-jpeg2000` for its deep integers (ADRs 6165
+    # and 7357, the owner's A2246 and A2395), and nothing else. A git source rather than crates.io for a
     # second reason too: it is a different package from the crates.io copy the reference renderer
     # `tools/hayro-compare` reaches through `hayro-syntax`, whose `unsafe` feature turns on `simd`,
     # and Cargo unifies a package's features over a build — so the worker's codecs would otherwise
     # be compiled with `fearless_simd` by any build that also selects the reference renderer (ADR
-    # 1714). It gives this entry back the day an upstream release carries the three commits.
+    # 1714). It gives this entry back the day an upstream release carries the five commits.
     "https://github.com/close2/hayro",
     # The second, the owner's fork of the JPEG codec: `zune-jpeg` 0.5.15's own commit `31d81fed`
     # with `doc/patches/zune-jpeg-*.patch` applied and nothing else, `zune-core` coming from the

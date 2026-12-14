@@ -433,22 +433,28 @@ mozjpeg-rs = { version = "=0.9.2", default-features = false }
 # upstream's commit `ea9c81dc`, which upstream tags `hayro-jbig2-v0.3.1` and `hayro-jpeg2000-v0.4.1`
 # and whose tree is each published crate's `src/` byte for byte, with three commits on `hayro-jbig2`
 # — T.88's three symbol-dictionary loops bounded (ADR 1447), section 7.4.6.2's EXTTEMPLATE decoded
-# (ADR 1459), and Annex H.2's arithmetic-decoder sequence as a unit test (ADR 1485) — and one on
-# `hayro-jpeg2000` alone (below), which leaves this crate's tree as the three left it. The day an
-# upstream release carries all four, these lines go back to upstream. 0.3.1
+# (ADR 1459), and Annex H.2's arithmetic-decoder sequence as a unit test (ADR 1485) — and two on
+# `hayro-jpeg2000` alone (below), which leave this crate's tree as the three left it. The day an
+# upstream release carries all five, these lines go back to upstream. 0.3.1
 # bounds a §7.4.7 text region's symbol instances by the segment's own length (`segment_data_len ×
 # 32`, upstream #1278) where 0.3.0 refused more than a flat 10 000, which a page of scanned text
 # exceeds: three crawled documents state 13 264, 22 043 and 4 794.
-hayro-jbig2 = { git = "https://github.com/close2/hayro", rev = "5184ea7b9c9bf5812251179526ccbe9f6286be0e", version = "0.3.1", default-features = false, features = ["std"] }
-# **Upstream's 0.4.1 and one commit, from the fork and commit `hayro-jbig2` comes from above** — one
+hayro-jbig2 = { git = "https://github.com/close2/hayro", rev = "e491c583613333026d6966f0a821dcf92fc543bc", version = "0.3.1", default-features = false, features = ["std"] }
+# **Upstream's 0.4.1 and two commits, from the fork and commit `hayro-jbig2` comes from above** — one
 # source for the three codecs, so the reference renderer's `simd` cannot reach this one either the
-# day it asks for a `0.4` (it asks for `^0.3.5` today; ADR 1714). The commit is `Image::decode_exact`
+# day it asks for a `0.4` (it asks for `^0.3.5` today; ADR 1714). The first is `Image::decode_exact`
 # (ADR 6165, the owner's doc/questions/A2246; `doc/patches/hayro-jpeg2000-exact-reversible-decode.patch`):
 # `Image::decode` carries every sample in an `f32`, whose integers are exact to 2^24 only, and the
 # commit carries a reversible component in `i64` through E-6 to E-8, F.3's 5-3 filter, G.2's RCT and
 # G.1.2's shift, to Table A.11's 38 bits — the integers a redaction writes back (`pdf-sandbox`'s
-# `Request::JpxWhole`). It is offered upstream as https://github.com/LaurenzV/hayro/issues/1970, to
-# be rebased onto upstream's `main` as a pull request if upstream wants it. 0.4.1 is the first release carrying the three ISO/IEC 15444-1 fixes
+# `Request::JpxWhole`). The second is `Image::decode_reconstructed` (ADR 7357, the owner's
+# doc/questions/A2395; `doc/patches/hayro-jpeg2000-irreversible-f64-reconstruction.patch`): a 9-7
+# component, to which E.1.1.2 gives no integers ("r is a reconstruction parameter, which can be
+# arbitrarily chosen by the decoder"), reconstructed by E-6 with `r` one half, F.3.8.2 and G.3 in
+# `f64`, whose arithmetic adds less than a unit to what E-6 admits where `f32` adds more past 2^24;
+# `decode_exact` is unchanged by it and still refuses such a component. Both are offered upstream
+# as https://github.com/LaurenzV/hayro/issues/1970, to be rebased onto upstream's `main` as a pull
+# request if upstream wants them. 0.4.1 is the first release carrying the three ISO/IEC 15444-1 fixes
 # this tree needs. Two are E-6's reconstruction term `r * 2 ^ (Mb - Nb)`, which 0.4.0 left out and
 # which was then wrong where `Mb - Nb` is zero (upstream `9cce046b` and #1340; against ISO/IEC
 # 15444-5's reference software the worst sample error over the corpus falls from 87 levels to 1, ADR
@@ -458,7 +464,7 @@ hayro-jbig2 = { git = "https://github.com/close2/hayro", rev = "5184ea7b9c9bf581
 # 0321). `pdf-sandbox` asks for a reduced level where an image does not fit its sample budget, and
 # counts that budget from the header before a sample is decoded — which is why 0.4.1 having no
 # ceiling of its own on a side (#1355) admits nothing the worker did not already bound.
-hayro-jpeg2000 = { git = "https://github.com/close2/hayro", rev = "5184ea7b9c9bf5812251179526ccbe9f6286be0e", version = "0.4.1", default-features = false, features = ["std"] }
+hayro-jpeg2000 = { git = "https://github.com/close2/hayro", rev = "e491c583613333026d6966f0a821dcf92fc543bc", version = "0.4.1", default-features = false, features = ["std"] }
 
 # Cryptography, for ISO 32000-2 §7.6's standard security handler. Five primitives, all
 # from RustCrypto, all named by the clause that needs them: RC4 and AES for §7.6.3.2's
@@ -668,7 +674,7 @@ getrandom = "0.4.3"
 # **From the repository and commit `hayro-jbig2` comes from**, because that crate names this one by
 # path inside its workspace, and the same crate from two sources would be two crates with one name
 # compiled into one binary. 0.4.0's code is 0.3.0's under a new number.
-hayro-ccitt = { git = "https://github.com/close2/hayro", rev = "5184ea7b9c9bf5812251179526ccbe9f6286be0e", version = "0.4.0", default-features = false }
+hayro-ccitt = { git = "https://github.com/close2/hayro", rev = "e491c583613333026d6966f0a821dcf92fc543bc", version = "0.4.0", default-features = false }
 
 # The whole `hayro` renderer, used by `tools/hayro-compare` and by nothing else. It is the
 # only other feature-complete pure-Rust PDF rasteriser, which makes it two things this

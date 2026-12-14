@@ -1,7 +1,7 @@
 # 7357 — A deep 9-7 JPEG 2000 component is reconstructed in `f64`, by a patch to the owner's fork
 
 Session 2894. Status: **accepted; the patch built outside the tree, its pin the owner's
-(`doc/questions/Q2395`)**. Context: the owner's `doc/questions/A2357` (fix §12.5.6.23's remaining
+(`doc/questions/Q2395`)** — pushed by the owner (A2395) and pinned in session 2906 (ADR 7453). Context: the owner's `doc/questions/A2357` (fix §12.5.6.23's remaining
 refusals in rounds), ADRs 1371, 2470, 6165, 6581, 7053, 7069. ISO 32000-2 §12.5.6.23; ISO/IEC 15444-1
 E.1.1.1 (Formula E-3), E.1.1.2 (Formula E-6), E-2, F.3.7, F.3.8.2 and Table F-4, G.1.2, G.3, Table A.11.
 Code: `doc/patches/hayro-jpeg2000-irreversible-f64-reconstruction.patch`, one commit on the pinned

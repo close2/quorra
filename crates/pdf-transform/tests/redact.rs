@@ -28,6 +28,8 @@ use pdf_transform::{
     apply_protected,
 };
 
+#[path = "support/irreversible.rs"]
+mod irreversible;
 mod support;
 
 /// Assembles a one-page PDF: Helvetica in `/F1`, a 200×200 media box, the given content stream
@@ -5434,6 +5436,74 @@ fn a_32_and_a_38_bit_jpx_component_are_cleared_exactly_and_written_back() {
     }
 }
 
+/// A 32-bit and a 38-bit `JPXDecode` component under the irreversible 9-7 filter are
+/// reconstructed, cleared and written back as JPEG 2000 (ADR 7357, the owner's
+/// `doc/questions/A2395`).
+///
+/// ISO/IEC 15444-1 E.1.1.2 states no integers for such a component: Formula E-6's reconstruction
+/// parameter is the decoder's to choose, and F.3.8.2's lifting has no rounding. So the test the
+/// written samples meet is the one a reader can: the reconstruction's own arithmetic adds less than
+/// a sample's unit to what Formula E-6 admits. Past 2^24 the drawing decode's `f32` misses it, and
+/// the decoder's `f64` path meets it; here, with no decomposition level, E-6 with `r` one half is
+/// the whole reconstruction, so every sample outside the region reads back as E-6's integer
+/// exactly ([`irreversible::reconstructed`]), the region's as 0 (1 at 38 bits, A2246), and the
+/// producer's codestream is gone. §7.4.9 lets a component be "between 1 to 38 inclusive" bits.
+#[test]
+fn a_32_and_a_38_bit_9_7_jpx_component_are_reconstructed_cleared_and_written_back() {
+    pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
+    for (depth, cleared) in [(32u8, 0u64), (38, 1)] {
+        // Coefficients within 2^29 of the midpoint, so E-6's step of three or more halves keeps
+        // each reconstruction inside the depth's range rather than held at an end.
+        let mid = 1u64 << (depth - 1);
+        let plane: Vec<u64> = deep_samples(30, 64, u64::from(depth))
+            .into_iter()
+            .map(|value| mid - (1 << 29) + value)
+            .collect();
+        let (codestream, exponent) = irreversible::codestream(depth, 8, 8, &plane);
+        let reconstructed = irreversible::reconstructed(&plane, depth, exponent);
+        assert_ne!(reconstructed, plane, "E-6 scales what the 9-7 band codes");
+        let source = pdf_jpx_write::around(&codestream, pdf_jpx_write::Colour::Greyscale)
+            .expect("the codestream is wrapped");
+        let mut image = format!(
+            "<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray \
+             /Filter /JPXDecode /Length {} >>\nstream\n",
+            source.len()
+        )
+        .into_bytes();
+        image.extend_from_slice(&source);
+        image.extend_from_slice(b"\nendstream");
+        let bytes = masked_page(image, b"null".to_vec());
+
+        let (report, out) = redact(&bytes);
+        assert!(
+            report.refused.is_empty(),
+            "{depth} bits cleared: {:?}",
+            report.refused
+        );
+        assert!(!contains(&out, &source), "the original file is gone");
+        assert!(
+            !contains(&out, &codestream),
+            "the original codestream is gone"
+        );
+        let raster = read_back_deep(&out);
+        assert_eq!(raster.depth_of(0), depth, "the component keeps its depth");
+        for row in 0..8usize {
+            for col in 0..8usize {
+                let want = if col < 4 {
+                    cleared
+                } else {
+                    reconstructed[row * 8 + col]
+                };
+                assert_eq!(
+                    raster.sample(row * 8 + col),
+                    Some(want),
+                    "{depth} bits, row {row} column {col}"
+                );
+            }
+        }
+    }
+}
+
 /// `count` integers below 2^`depth` from a fixed xorshift sequence, the two extremes first.
 fn deep_samples(depth: u8, count: usize, seed: u64) -> Vec<u64> {
     let mask = (1u64 << depth) - 1;
@@ -7919,10 +7989,81 @@ fn a_calculator_function_under_an_axial_shading_is_left_alone() {
     );
 }
 
-/// A calculator function of two inputs under a function-based shading the region meets keeps a
-/// refusal of its own: §7.10.4's stitching function has one input.
+/// The written function of a function-based shading sampled over its unit domain on a 41 × 41
+/// grid: each point the shading's `/Matrix` places inside one of `regions` (by more than a
+/// hundredth of a unit) is served 0, and each it places outside every one of them by as much is
+/// served `producer`'s value. Answers how many points fell inside and outside.
+fn guarded_grid(
+    out: &[u8],
+    matrix: [f64; 6],
+    regions: &[[f64; 4]],
+    producer: impl Fn(f32, f32) -> f32,
+) -> (usize, usize) {
+    let (_, function) = output_function(out);
+    let [sx, ky, kx, sy, tx, ty] = matrix;
+    let (mut inside, mut outside) = (0, 0);
+    for row in 0..=40u8 {
+        for col in 0..=40u8 {
+            let (xf, yf) = (f32::from(col) / 40.0, f32::from(row) / 40.0);
+            let (x, y) = (f64::from(xf), f64::from(yf));
+            let (px, py) = (sx * x + kx * y + tx, ky * x + sy * y + ty);
+            let within = |margin: f64| {
+                regions.iter().any(|[x0, y0, x1, y1]| {
+                    px > x0 - margin && px < x1 + margin && py > y0 - margin && py < y1 + margin
+                })
+            };
+            let got = function.eval(&[xf, yf]);
+            if within(-0.01) {
+                inside += 1;
+                assert_eq!(got, vec![0.0], "({x}, {y}) is the region's: the constant");
+            } else if !within(0.01) {
+                outside += 1;
+                let want = producer(xf, yf);
+                assert!(
+                    got.len() == 1 && (got[0] - want).abs() < 1e-6,
+                    "({x}, {y}) is outside: the producer's {want}, got {got:?}"
+                );
+            }
+        }
+    }
+    (inside, outside)
+}
+
+/// The output's `/Sh0` function's decoded program.
+fn output_program(out: &[u8]) -> Vec<u8> {
+    let document = Document::open_with_limits(out.to_vec(), Limits::DEFAULT).expect("it opens");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let shadings = document.get_key(&page.resources, "Shading");
+    let shading = document.resolve(
+        shadings
+            .as_dict()
+            .and_then(|dict| dict.get("Sh0"))
+            .expect("the page names /Sh0"),
+    );
+    let function = document.get_key(shading.as_dict().expect("a dictionary"), "Function");
+    let stream = function
+        .as_stream()
+        .expect("a calculator function is a stream");
+    document
+        .decoded_stream_data(stream)
+        .expect("it decodes")
+        .to_vec()
+}
+
+/// A calculator function of two inputs under a function-based shading the region meets is
+/// written afresh behind a guard in its own input space (ADR 7358, the owner's
+/// `doc/questions/A2395`).
+///
+/// §8.7.4.5.2: the colour "at each point within this domain rectangle" is the function's, and the
+/// `/Matrix` "maps the domain rectangle into a corresponding rectangle or parallelogram in the
+/// target coordinate space"; §7.10.4's stitching function has one input, so nothing divides a
+/// function of two. The written program tests its input against the region mapped back into its
+/// `(x, y)` and serves ADR 1124's constant there; everywhere else it runs the producer's program,
+/// whose text it carries byte for byte. Sampled by the processor's evaluator, which the processor
+/// draws through, on a grid either side of the region; and the device is handed the same program,
+/// so the graphics lane draws the guard rather than the producer's values under it.
 #[test]
-fn a_two_input_calculator_function_under_the_region_is_refused_by_name() {
+fn a_two_input_calculator_function_under_the_region_is_guarded_in_its_own_input_space() {
     let shading = b"<< /ShadingType 1 /ColorSpace /DeviceGray /Domain [0 1 0 1] \
         /Matrix [160 0 0 160 20 20] /Function 7 0 R >>"
         .to_vec();
@@ -7930,19 +8071,112 @@ fn a_two_input_calculator_function_under_the_region_is_refused_by_name() {
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]",
         b"{ add 2 div }",
     );
+    let region = [75.0, 75.0, 125.0, 125.0];
     let bytes = page_with(
         "<< /Shading << /Sh0 6 0 R >> >>",
         "/Sh0 sh",
-        [75.0, 75.0, 125.0, 125.0],
+        region,
         &[shading, function],
     );
-    let (report, _) = redact(&bytes);
-    let refused = report.refused.first().expect("the page is refused");
-    assert!(
-        refused.detail.contains("two-input calculator"),
-        "{}",
-        refused.detail
+    let (report, out) = redact(&bytes);
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    let (inside, outside) = guarded_grid(
+        &out,
+        [160.0, 0.0, 0.0, 160.0, 20.0, 20.0],
+        &[region.map(f64::from)],
+        f32::midpoint,
     );
+    assert!(
+        inside > 0 && outside > 0,
+        "{inside} inside, {outside} outside"
+    );
+    let program = output_program(&out);
+    assert!(
+        contains(&program, b"{ add 2 div \n}"),
+        "the producer's body, byte for byte: {}",
+        String::from_utf8_lossy(&program)
+    );
+    let (_, parsed) = output_function(&out);
+    assert!(
+        parsed.device_program([0.0, 1.0, 0.0, 1.0]).is_some(),
+        "the device is handed the guarded program"
+    );
+}
+
+/// The guard holds under a rotated `/Matrix` and a region of two quadrilaterals (Table 195's
+/// `/QuadPoints`), each a parallelogram in the function's input space, and around a producer's
+/// program whose comment holds a brace (§7.2.4: a comment runs to the end of its line).
+#[test]
+fn a_rotated_two_input_calculator_function_is_guarded_from_each_quadrilateral() {
+    let (cos, sin) = (
+        120.0 * 30f64.to_radians().cos(),
+        120.0 * 30f64.to_radians().sin(),
+    );
+    let matrix = [cos, sin, -sin, cos, 80.0, 20.0];
+    let shading = format!(
+        "<< /ShadingType 1 /ColorSpace /DeviceGray /Domain [0 1 0 1] /Matrix [{} {} {} {} {} {}] \
+         /Function 7 0 R >>",
+        matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]
+    )
+    .into_bytes();
+    let body = b" % the producer's note }\n 2 copy gt { exch } if pop ";
+    let mut text = b"{".to_vec();
+    text.extend_from_slice(body);
+    text.push(b'}');
+    let function = stream_object("/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]", &text);
+    let annotation = "<< /Type /Annot /Subtype /Redact /Rect [40 40 150 160] /QuadPoints [40 60 \
+         70 60 70 40 40 40 110 160 150 160 150 120 110 120] >>";
+    let bytes = page_with_annotation(
+        "<< /Shading << /Sh0 6 0 R >> >>",
+        "/Sh0 sh",
+        annotation,
+        &[shading, function],
+    );
+    let (report, out) = redact(&bytes);
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    let regions = [[40.0, 40.0, 70.0, 60.0], [110.0, 120.0, 150.0, 160.0]];
+    let (inside, outside) = guarded_grid(&out, matrix, &regions, f32::min);
+    assert!(
+        inside > 0 && outside > 0,
+        "{inside} inside, {outside} outside"
+    );
+    let program = output_program(&out);
+    assert!(
+        contains(&program, body),
+        "the producer's body, comment and all: {}",
+        String::from_utf8_lossy(&program)
+    );
+}
+
+/// A two-input calculator function the guard cannot be written for is refused by name: one with no
+/// `/Range` has no constant to serve the region (Table 38 requires the entry of a Type 4 function),
+/// and one whose stream is not one braced procedure has no body to carry (§7.10.5.1).
+#[test]
+fn a_two_input_calculator_function_with_no_guard_is_refused_by_name() {
+    for (dictionary, program) in [
+        ("/FunctionType 4 /Domain [0 1 0 1]", &b"{ add 2 div }"[..]),
+        (
+            "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]",
+            b"{ add } 2 div",
+        ),
+    ] {
+        let shading = b"<< /ShadingType 1 /ColorSpace /DeviceGray /Domain [0 1 0 1] \
+            /Matrix [160 0 0 160 20 20] /Function 7 0 R >>"
+            .to_vec();
+        let bytes = page_with(
+            "<< /Shading << /Sh0 6 0 R >> >>",
+            "/Sh0 sh",
+            [75.0, 75.0, 125.0, 125.0],
+            &[shading, stream_object(dictionary, program)],
+        );
+        let (report, _) = redact(&bytes);
+        let refused = report.refused.first().expect("the page is refused");
+        assert!(
+            refused.detail.contains("guarded out of it"),
+            "{dictionary}: {}",
+            refused.detail
+        );
+    }
 }
 
 /// A calculator function that states no `/Range` (Table 38 requires it for Type 4 functions), or
