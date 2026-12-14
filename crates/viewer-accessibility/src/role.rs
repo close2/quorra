@@ -137,8 +137,9 @@ pub struct Mapping {
     ///
     /// so the level is part of the *name* and `H7` is as legal as `H1`. `None` for `H`, whose
     /// level "is not indicated through this structure element, but instead is derived from the
-    /// nesting of the logical structure" — a derivation this program does not do, and a level
-    /// invented here would be a claim about the document rather than a reading of it.
+    /// nesting of the logical structure": one element's type cannot say it, so the caller that
+    /// holds the element's ancestors asks [`unnumbered_heading_level`] (ADR 7365). `None` for
+    /// `Title` too, which §14.8.4.5 gives no level at all.
     pub level: Option<u32>,
     /// The type the document wrote, where §14.8.4 does not define it, and why it is not one.
     ///
@@ -315,6 +316,45 @@ pub fn map(
         note: header_note(standard, scope).or_else(|| form_note(standard, control)),
         toggled: form_toggled(standard, control),
     }
+}
+
+/// The level of §14.8.4.5's `H`, from the types of the elements that enclose it, nearest first.
+///
+/// ISO 32000-2 §14.8.4.5, Table 366, `H`:
+///
+/// > The heading level is not indicated through this structure element, but instead is derived
+/// > from the nesting of the logical structure within a given Document or DocumentFragment
+/// > structure element.
+///
+/// The clause does not say which elements' nesting counts, so the count here is this program's
+/// reading and is recorded as one (ADR 7365): **one level for each `Sect` between the `H` and the
+/// nearest enclosing `Document` or `DocumentFragment`, and never less than 1.** `Sect` alone,
+/// because Table 365 makes it the one grouping type that groups "with consideration for their
+/// hierarchy": a `Part` groups "without consideration for their hierarchy", a `Div` is
+/// "orthogonal to the semantic structure", and `NonStruct` has "no inherent structural
+/// significance", so none of those three makes a heading below it a level deeper. The same row
+/// says an `H` "should always be the first structure element within its parent", so the `Sect`
+/// nearest it is the one it heads: `Document > Sect > H` is a first-level heading and
+/// `Document > Sect > Sect > H` a second-level one. The walk stops at the nearest `Document` or
+/// `DocumentFragment` because the clause derives the level "within a given" one, so a fragment
+/// nested in a document starts its own outline. `None` for an ancestor stands for one whose type
+/// is not standard, which states no hierarchy and is not counted.
+///
+/// The cost of the floor: an `H` placed directly in a `Document` and one heading its first `Sect`
+/// are both level 1, since a level 0 is not one a platform can carry.
+#[must_use]
+pub fn unnumbered_heading_level<'a>(
+    enclosing: impl IntoIterator<Item = Option<&'a StandardType>>,
+) -> u32 {
+    let mut sections: u32 = 0;
+    for standard in enclosing {
+        match standard {
+            Some(StandardType::Document | StandardType::DocumentFragment) => break,
+            Some(StandardType::Section) => sections = sections.saturating_add(1),
+            _ => {}
+        }
+    }
+    sections.max(1)
 }
 
 /// Which of the platform's controls §14.8.4.7.2's `Form` becomes.
@@ -561,6 +601,46 @@ mod tests {
         assert_eq!(map("H17", true, false, None, None).level, Some(17));
         assert_eq!(map("H", true, false, None, None).role, Role::Heading);
         assert_eq!(map("H", true, false, None, None).level, None);
+    }
+
+    /// ISO 32000-2 §14.8.4.5, Table 366: `H`'s level is derived from the nesting within its
+    /// `Document` or `DocumentFragment`, read as one level per enclosing `Sect`, at least 1 (ADR
+    /// 7365). Ancestors are given nearest first.
+    #[test]
+    fn an_unnumbered_heading_takes_its_level_from_the_sections_around_it() {
+        use super::unnumbered_heading_level as level;
+        let sect = StandardType::Section;
+        let document = StandardType::Document;
+        // `Document > Sect > H` and `Document > Sect > Sect > H`.
+        assert_eq!(level([Some(&sect), Some(&document)]), 1);
+        assert_eq!(level([Some(&sect), Some(&sect), Some(&document)]), 2);
+        // Table 365: a `Part`, a `Div` and `NonStruct` state no hierarchy, so they add none.
+        let part = StandardType::Part;
+        let div = StandardType::Division;
+        let non_struct = StandardType::NonStructural;
+        assert_eq!(
+            level([
+                Some(&div),
+                Some(&sect),
+                Some(&non_struct),
+                Some(&part),
+                Some(&sect),
+                Some(&document)
+            ]),
+            2
+        );
+        // The clause counts within a given `Document` or `DocumentFragment`: the nearest one ends
+        // the count, so the sections outside a nested fragment are not this heading's.
+        let fragment = StandardType::DocumentFragment;
+        assert_eq!(
+            level([Some(&sect), Some(&fragment), Some(&sect), Some(&document)]),
+            1
+        );
+        // A heading directly in a document, or with no enclosing element at all, is level 1.
+        assert_eq!(level([Some(&document)]), 1);
+        assert_eq!(level([]), 1);
+        // A nonstandard ancestor states no hierarchy.
+        assert_eq!(level([None, Some(&sect)]), 1);
     }
 
     /// A role the platform filters out never carries the element's text away with it.

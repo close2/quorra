@@ -180,6 +180,32 @@ fn a_pages_elements_arrive_as_roles() {
     assert_eq!(node(&update, NodeId(18)).role(), Role::Image);
 }
 
+/// ISO 32000-2 §14.8.4.5, Table 366: an `H`'s level is derived from the nesting within its
+/// `Document` or `DocumentFragment`, one level per enclosing `Sect` (ADR 7365), while a `Title`,
+/// which the same table gives no level, crosses without one.
+#[test]
+fn an_unnumbered_heading_crosses_at_the_level_its_sections_give_it() {
+    let nodes = [
+        element(None, "Document", ""),
+        element(Some(0), "Title", "The book"),
+        element(Some(0), "Sect", ""),
+        element(Some(2), "H", "A chapter"),
+        element(Some(2), "Sect", ""),
+        element(Some(4), "H", "A section of it"),
+    ];
+    let update = built(view(&nodes, &[]));
+    let title = node(&update, NodeId(17));
+    assert_eq!(title.role(), Role::Heading);
+    assert_eq!(title.level(), None);
+    let chapter = node(&update, NodeId(19));
+    assert_eq!(chapter.role(), Role::Heading);
+    assert_eq!(chapter.level(), Some(1));
+    let section = node(&update, NodeId(21));
+    assert_eq!(section.role(), Role::Heading);
+    assert_eq!(section.level(), Some(2));
+    assert_eq!(section.label(), Some("A section of it"));
+}
+
 /// A `Sect` named by its Table 355 `/T` is a region a person can be taken to by that name, its
 /// children still say what is in it, and a `Sect` without a title and a titled `Div` stay sections
 /// (ADR 1405).

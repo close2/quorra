@@ -553,10 +553,12 @@ signature's signed revision refuses the save first, as it refused the edit in st
 the level (ADR 3992). Then `before_save` runs Table 200's `/WS` document script and an XFA form's
 `preSave`, so that whatever they write into a field is in the update; a `preSave` that declines the
 save is the document's restriction on its reader, asked at the reader's level for
-`Operation::Save` (ADR 2763): the level judges only that declining — proceed or warn writes, ask
-holds the save for an answer, refuse writes nothing — and a save no `preSave` declined is written
-at every level (`crates/pdf-model/src/restriction.rs::verdict`). Then
-`crates/pdf-model/src/view/writing.rs::save`, then `/DS` after a save that was written.
+`Operation::Save` (ADR 2763): the level judges only that declining — proceed writes, warn writes
+and says so in `Event::Warned`, ask holds the save in `Held::Save` and says so in `Event::Asking`
+until a `Command::Answer`, refuse writes nothing and says so in `Event::Refused` — and a save no
+`preSave` declined is written at every level (`crates/pdf-model/src/restriction.rs::verdict`). A
+save not written still fires the `postSave` its `preSave` pushed, but not `/DS`. A written save goes
+to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
 
 1. **One replacement object per field typed into.** `ViewState::save` walks the view state's
    edited values — the log replayed into them — and, for
@@ -612,8 +614,10 @@ file beneath it.
 
 ```mermaid
 flowchart TD
-    CMD["Command::Save<br/>viewer-core/src/viewer/editing.rs::save<br/>Table 200 /WS, /DS"]
-    LOGW["ViewState::save over the log<br/>pdf-model/src/view/writing.rs<br/>clause 12.7.4.1"]
+    CMD["Command::Save<br/>viewer-core/src/viewer/editing.rs::save<br/>a signed revision refused first, ADR 3992<br/>Table 200 /WS, XFA preSave"]
+    LEVEL{"a preSave declined it?<br/>Operation::Save's level, restriction.rs::verdict<br/>ADR 2763"}
+    HELD["ask: Held::Save, written on a yes<br/>refuse: Event::Refused, nothing written"]
+    LOGW["ViewState::save over the edited map<br/>the log replayed into it<br/>pdf-model/src/view/writing.rs<br/>clause 12.7.4.1; /DS after"]
     VAL["the field dictionary with its new /V"]
     AP["the appearance as a new object, /AP /N on the widget<br/>Update::write_appearance, appearance.rs::for_saving<br/>ADRs 3953, 3954"]
     OWED["what could not be written, named<br/>/NeedAppearances, ADR 1159; Table 231 bit 14"]
@@ -621,7 +625,9 @@ flowchart TD
     HOST["Event::Saved: one writer, beside the original<br/>viewer-host/src/saving.rs, ADR 4031"]
     REOPEN["the next open: newest section first<br/>pdf-syntax/src/xref.rs<br/>clause 7.5.6, ADR 0100"]
 
-    CMD --> LOGW
+    CMD --> LEVEL
+    LEVEL -->|"no, or proceed, or warn"| LOGW
+    LEVEL -->|"ask or refuse"| HELD
     LOGW --> VAL
     LOGW --> AP
     LOGW --> OWED

@@ -533,7 +533,13 @@ fn elements(
         if mapping.speaks && !node.name.is_empty() {
             say(&mut built, &node.name);
         }
-        if let Some(level) = mapping.level {
+        // §14.8.4.5's `H` states no level of its own; the nesting the clause derives it from is
+        // this page's answer, which carries every ancestor of an element it holds.
+        let level = mapping.level.or_else(|| {
+            matches!(node.standard, Ok(StandardType::UnnumberedHeading))
+                .then(|| crate::role::unnumbered_heading_level(enclosing(view.nodes, index)))
+        });
+        if let Some(level) = level {
             built.set_level(usize::try_from(level).unwrap_or(usize::MAX));
         }
         // §12.7.5.2's two toggling buttons, whose state is half of what the control means. AT-SPI
@@ -1183,6 +1189,24 @@ fn unmapped(name: &str, reason: Nonstandard) -> String {
                                   Table 355 makes S required)"
             .to_owned(),
     }
+}
+
+/// The standard types of the elements enclosing `nodes[index]`, nearest first, `None` for one
+/// whose type is not standard — the nesting [`crate::role::unnumbered_heading_level`] counts.
+///
+/// The walk takes at most one step per node of the answer, so a parent index that came back on
+/// itself ends it rather than looping: the answer is parent-first, but this does not rest on it.
+fn enclosing(
+    nodes: &[AccessibilityNode],
+    index: usize,
+) -> impl Iterator<Item = Option<&StandardType>> {
+    let mut at = nodes.get(index).and_then(|node| node.parent);
+    std::iter::from_fn(move || {
+        let node = nodes.get(at?)?;
+        at = node.parent;
+        Some(node.standard.as_ref().ok())
+    })
+    .take(nodes.len())
 }
 
 /// Whether `node` is an `Artifact` element, whose descendants are published and spoken as
