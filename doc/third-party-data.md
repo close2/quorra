@@ -1194,13 +1194,16 @@ choice and the owner took it.
 
 ISO 32000-2's Table 124 files a `/FontFile2` program as a TrueType font program as the TrueType
 Reference Manual describes one, and its `OpenType` row hands the format to ISO/IEC 14496-22, which
-this tree does not hold. Neither text is on this disk: both were read on their publishers' sites for
-ADRs 2327 and 2343, and nothing was downloaded or kept.
+this tree does not hold. Neither text is in this tree: both were read on their publishers' sites for
+ADRs 2327 and 2343, and their table pages for ADR 7429, whose copies stayed outside the tree; the
+owner's `doc/questions/A2310` lets OpenType 1.9.1 stand for ISO/IEC 14496-22, argued rule by rule.
 
 | text | read at |
 |---|---|
 | **TrueType Reference Manual**, chapter 6, *Font Files* (Apple) | `https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6.html` |
 | **OpenType specification 1.9.1**, *OpenType font file* (Microsoft), read as evidence for ISO/IEC 14496-22 | `https://learn.microsoft.com/en-us/typography/opentype/spec/otff` |
+| **TrueType Reference Manual**, chapter 6, the `head`, `maxp`, `hhea`, `hmtx`, `loca`, `glyf` and `cmap` pages (Apple) | `https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6<tag>.html` |
+| **OpenType specification 1.9.1**, the same seven tables' pages (Microsoft) | `https://learn.microsoft.com/en-us/typography/opentype/spec/<tag>` |
 
 **Cited by section and paraphrased, never quoted.** Neither page states terms that would let this
 tree reproduce its prose, which under ADR 0187 is the same as none granted, and the quotation gate
@@ -1210,7 +1213,9 @@ Manual requires of a font with TrueType outlines; a table's checksum as the sum 
 and `head`'s `checkSumAdjustment` as 0xB1B0AFBA less the whole file's sum with that field zero — and,
 from the OpenType chapter, that a collection is several fonts' directories under a `ttcf` header,
 whose `checkSumAdjustment` a collection does not use. `crates/pdf-font/src/sfnt.rs`'s `checksummed`
-and `crates/pdf-font/src/embedding.rs`'s `collection_face` are where those facts act.
+and `crates/pdf-font/src/embedding.rs`'s `collection_face` are where those facts act. From the table
+pages it takes the rules `crates/pdf-font/src/sfnt_conformance.rs` judges a program by, each paraphrased
+under the page that states it, and where the two texts differ, which one admits more (ADR 7429).
 
 ## MIL-STD-1189A — Code 39, the symbology `xfa-barcode` encodes for `code3Of9` and `logmars`
 

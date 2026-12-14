@@ -803,6 +803,10 @@ pub static READ_IN_BOTH: &[Reading] = &[
         finding: "ISO 32000-1:2008's Table 126 has a FontFile Type 1 program in the original format the Adobe Type 1 Font Format describes, where ISO 32000-2's Table 124 says it shall conform to that format and/or Technical Note #5015; a program whose structure or charstrings the format does not describe is no Type 1 program either edition admits, so the same file is judged the same",
     },
     Reading {
+        row: "fonts/sfnt-programs-follow-their-format",
+        finding: "ISO 32000-1:2008's Table 126 has a FontFile2 program as the TrueType Reference Manual describes one and a FontFile3 OpenType program as the OpenType Specification v.1.4 describes one, where ISO 32000-2's Table 124 says each shall conform to the Manual and to ISO/IEC 14496-22:2019; this row reads OpenType 1.9.1 for the latter (A2310) and has not read v.1.4, so the editions are taken to judge the same file the same until it is read",
+    },
+    Reading {
         row: "fonts/compact-font-programs-follow-their-format",
         finding: "ISO 32000-1:2008's Table 126 has a Type1C or CIDFontType0C program represented in CFF as Technical Note #5176 describes, where ISO 32000-2's Table 124 says it shall conform to it, and its 9.9 asks the same one font of an embedded CFF file; a layout the note does not describe, or a Type 2 charstring Technical Note #5177 does not, is no CFF either edition admits, so the same file is judged the same",
     },

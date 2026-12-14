@@ -51,6 +51,7 @@ pub mod repair;
 pub mod restate;
 mod runs;
 mod sfnt;
+pub mod sfnt_conformance;
 pub mod shaping;
 pub mod shipped_program;
 pub mod shown;

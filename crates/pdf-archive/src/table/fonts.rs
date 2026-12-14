@@ -165,8 +165,12 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
         applies: Applies::Always,
         check: Check::Unchecked(
-            "judging a font program against its own format specification is a validator of \
-             sfnt that nothing in this tree is; doc/adr/6439 says what it would take. A bare CFF \
+            "judging a font program against its own format specification takes a validator of \
+             each format, and an sfnt program's TrueType instructions and its tables beyond those \
+             fonts/sfnt-programs-follow-their-format reads are judged by none; doc/adr/6439 says \
+             what it would take. An sfnt program's directory and its head, maxp, hhea, hmtx, \
+             loca, glyf, cmap and CFF tables are judged within a budget by \
+             fonts/sfnt-programs-follow-their-format (doc/adr/7429). A bare CFF \
              program's structure under Technical Note #5176, and its Type 2 charstrings under \
              Technical Note #5177 within a budget, are judged by \
              fonts/compact-font-programs-follow-their-format (doc/adr/7173, doc/adr/7317), and a \
@@ -235,6 +239,18 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
         applies: Applies::Always,
         check: Check::Implemented(type1_programs_follow_their_format),
+    },
+    Requirement {
+        id: "fonts/sfnt-programs-follow-their-format",
+        asks: "Every embedded TrueType or OpenType font program shall be laid out as the \
+               TrueType Reference Manual and ISO/IEC 14496-22 lay the sfnt format out — its \
+               table directory and checksums, and the head, maxp, hhea, hmtx, loca, glyf and \
+               cmap tables it carries — with an OpenType program's CFF table laid out as Adobe \
+               Technical Note #5176 lays the format out and its charstrings written as Technical \
+               Note #5177 writes them.",
+        clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
+        applies: Applies::Always,
+        check: Check::Implemented(sfnt_programs_follow_their_format),
     },
     Requirement {
         id: "fonts/font-dictionary-states-its-subtype",
@@ -1219,6 +1235,104 @@ fn type1_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Fin
             );
         }
     }
+}
+
+/// Every embedded TrueType or OpenType program whose bytes depart from the sfnt format as the
+/// TrueType Reference Manual and the OpenType specification lay it out, or whose `CFF ` table
+/// departs from Technical Notes #5176 and #5177.
+///
+/// ISO 32000-2 §9.9's Table 124 holds a `/FontFile2` program to the Manual and a `/FontFile3`
+/// `OpenType` program to ISO/IEC 14496-22, for which the OpenType specification 1.9.1 stands
+/// (`doc/questions/A2310`); ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 hold a
+/// conforming file to both. [`pdf_font::sfnt_conformance::judge`] reads the directory and the
+/// tables its module comment lists and names each departure with the page that states the rule,
+/// within a budget; where both texts differ, what either admits is admitted (ADR 7429). An
+/// `OpenType` program's `CFF ` table is then judged as `fonts/compact-font-programs-follow-their-format`
+/// judges a bare one (ADRs 7173 and 7317), since the table is a CFF program. The population is
+/// every program a font descriptor files under `/FontFile2`, or under `/FontFile3` with the
+/// `/Subtype` `OpenType`, drawn or not, whose bytes open with a scaler type either text names for
+/// one font ([`sfnt_data`]); a collection, a program in another format and one that does not
+/// decode are `fonts/font-programs-filed-by-their-format`'s and `fonts/font-programs-embedded`'s.
+/// A program past the budget is not refused here for what was not read but named by
+/// `programs_not_judged`. One finding a program, at its stream, naming the first departure and how
+/// many there are: the sfnt's before the `CFF ` table's layout, the layout's before its charstrings'.
+fn sfnt_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Findings) {
+    let document = exam.document;
+    let mut read = BTreeSet::new();
+    for (_, object) in exam.objects() {
+        let dict = match object {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            _ => continue,
+        };
+        for key in ["FontFile2", "FontFile3"] {
+            let Some(Object::Reference(at)) = dict.get(key) else {
+                continue;
+            };
+            if !read.insert(*at) {
+                continue;
+            }
+            let Some(data) = sfnt_data(document, key, *at) else {
+                continue;
+            };
+            if let Some(departure) = sfnt_departure(&data) {
+                findings.record(Where::object(*at), departure);
+            }
+        }
+    }
+}
+
+/// The first departure of an sfnt program, its `CFF ` table's included, with how many there are.
+fn sfnt_departure(data: &[u8]) -> Option<String> {
+    use pdf_font::cff::conformance as compact;
+    let judged = pdf_font::sfnt_conformance::judge(data);
+    if let Some(first) = judged.departures.first() {
+        return Some(format!(
+            "the embedded sfnt program departs from the TrueType Reference Manual and the \
+             OpenType specification in {} place(s); the first: {first}",
+            judged.count()
+        ));
+    }
+    let cff = data.get(judged.cff?)?;
+    let layout = compact::judge(cff);
+    if let Some(first) = layout.departures.first() {
+        return Some(format!(
+            "the embedded OpenType program's CFF table departs from the layout Adobe Technical \
+             Note #5176 gives the format in {} place(s); the first: {first}",
+            layout.count()
+        ));
+    }
+    let charstrings = compact::charstrings::judge(cff);
+    let first = charstrings.departures.first()?;
+    Some(format!(
+        "the embedded OpenType program's CFF table's Type 2 charstrings depart from Adobe \
+         Technical Note #5177 in {} place(s); the first: {first}",
+        charstrings.count()
+    ))
+}
+
+/// The decoded bytes of the stream at `at`, filed under `key`, where Table 124 files it as an sfnt
+/// program — `/FontFile2`, or `/FontFile3` stating `/Subtype /OpenType` — and they open with a
+/// scaler type the TrueType Reference Manual or the OpenType specification names for one font:
+/// `0x00010000`, `true`, `typ1` or `OTTO`.
+fn sfnt_data(document: &Document, key: &str, at: ObjectId) -> Option<Vec<u8>> {
+    let Object::Stream(stream) = document.get(at) else {
+        return None;
+    };
+    let filed = match key {
+        "FontFile2" => true,
+        "FontFile3" => document
+            .get_key(&stream.dict, "Subtype")
+            .as_name()
+            .is_some_and(|name| name.as_bytes() == b"OpenType"),
+        _ => false,
+    };
+    if !filed {
+        return None;
+    }
+    let data = document.decoded_stream_data(&stream)?;
+    let scaler = data.get(..4)?;
+    matches!(scaler, [0, 1, 0, 0] | b"true" | b"typ1" | b"OTTO").then(|| data.to_vec())
 }
 
 /// A `/FontFile` Type 1 program as the Type 1 judges read it, unframed, and divided into Table 125's
@@ -2310,6 +2424,10 @@ pub fn table_124_rows(dictionary: &str, program: &[u8]) -> Option<Vec<Table124Ro
 /// but a bare CFF program whose Type 2 charstrings were run whole, which
 /// `fonts/compact-font-programs-follow-their-format` judged in full (ADR 7317).
 ///
+/// An sfnt program is judged by `fonts/sfnt-programs-follow-their-format` in its directory and
+/// the tables that row reads, never in its TrueType instructions or its other tables (ADR 7429),
+/// so it stays here, the place saying what was judged and what was not.
+///
 /// One place a program, named by the key it is filed under. Read by [`crate::unjudged::unjudged`], which
 /// says why a row that judges nothing still names what it did not judge (ADR 5637).
 pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Findings) {
@@ -2337,12 +2455,43 @@ pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Finding
                         Some(why) => why,
                         None => continue,
                     }
+                } else if let Some(data) = sfnt_data(exam.document, key, *at) {
+                    sfnt_unjudged(&data)
                 } else {
                     "a font program, judged against no format specification of its own"
                 };
                 findings.record(Where::object(*at).named(key), what);
             }
         }
+    }
+}
+
+/// What of an sfnt program [`sfnt_programs_follow_their_format`] did not judge.
+fn sfnt_unjudged(data: &[u8]) -> &'static str {
+    use pdf_font::cff::conformance::charstrings;
+    use pdf_font::sfnt_conformance::{Reach, judge};
+    let judged = judge(data);
+    if judged.reach == Reach::PastBudget {
+        return "an sfnt program, whose tables ran past the judging budget before every one was \
+                read (doc/adr/7429)";
+    }
+    let cff_whole = judged
+        .cff
+        .and_then(|range| data.get(range))
+        .is_none_or(|cff| {
+            matches!(
+                charstrings::judge(cff).reach,
+                charstrings::Reach::Whole { .. }
+            )
+        });
+    if cff_whole {
+        "an sfnt program, judged in its directory and its head, maxp, hhea, hmtx, loca, glyf, \
+         cmap and CFF tables, and against no format specification in its TrueType instructions \
+         and its other tables (doc/adr/7429)"
+    } else {
+        "an sfnt program, whose CFF table's Type 2 charstrings were not run whole, and which is \
+         judged against no format specification in its TrueType instructions and its other \
+         tables (doc/adr/7317, doc/adr/7429)"
     }
 }
 
@@ -4264,10 +4413,10 @@ mod tests {
         font_programs_filed_by_their_format, glyph_procedure_width, is_private_use,
         no_notdef_glyph_shown, non_symbolic_truetype_differences_are_listed_names,
         non_symbolic_truetype_uses_a_standard_encoding, private_use_codes, programs_not_judged,
-        simple_font_states_its_widths, symbolic_truetype_states_no_encoding, table_124_rows,
-        to_unicode_maps_every_shown_code, to_unicode_present, to_unicode_values_are_usable,
-        type1_programs_follow_their_format, type3_glyph_procedures_state_their_width,
-        widths_array_covers_character_range,
+        sfnt_programs_follow_their_format, simple_font_states_its_widths,
+        symbolic_truetype_states_no_encoding, table_124_rows, to_unicode_maps_every_shown_code,
+        to_unicode_present, to_unicode_values_are_usable, type1_programs_follow_their_format,
+        type3_glyph_procedures_state_their_width, widths_array_covers_character_range,
     };
 
     #[test]
@@ -4929,6 +5078,42 @@ mod tests {
                 .all(|found| found.contains("decodes whole and is not a program")),
             "{spaced:?}"
         );
+    }
+
+    #[test]
+    fn an_sfnt_program_departing_from_its_directory_is_reported_and_one_following_it_is_not() {
+        // The TrueType Reference Manual's chapter 6 and the OpenType specification through §9.9's
+        // Table 124, at ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 (ADR 7429):
+        // both derive searchRange from the table count, and two tables give 2 × 16, not the 0
+        // `an_sfnt_naming` writes. A directory of no tables states nothing to derive.
+        let page = |hex: &str| {
+            page_with(
+                "BT /F1 12 Tf (hi) Tj ET",
+                &format!(
+                    "5 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /F /FirstChar 104 \
+                     /LastChar 105 /Widths [500 500] /FontDescriptor 6 0 R >>\nendobj\n6 0 obj\n\
+                     << /Type /FontDescriptor /FontName /F /Flags 32 /FontBBox [0 0 1 1] \
+                     /ItalicAngle 0 /Ascent 1 /Descent 0 /CapHeight 1 /StemV 1 /FontFile2 7 0 R \
+                     >>\nendobj\n7 0 obj\n<< /Filter /ASCIIHexDecode /Length {} >>\nstream\n\
+                     {hex}>\nendstream\nendobj\n",
+                    hex.len() + 1
+                ),
+            )
+        };
+        let departing = an_sfnt_naming(*b"\0\x01\0\0", &[b"head", b"maxp"]);
+        let departs = findings(&page(&departing), sfnt_programs_follow_their_format);
+        assert_eq!(departs.len(), 1, "{departs:?}");
+        assert!(departs[0].contains("states searchRange"), "{departs:?}");
+        let empty = an_sfnt_naming(*b"\0\x01\0\0", &[]);
+        assert_eq!(
+            findings(&page(&empty), sfnt_programs_follow_their_format),
+            Vec::<String>::new()
+        );
+        // Judged or not, its instructions and other tables are judged by no row, so the umbrella
+        // row still names it, saying what was judged.
+        let unjudged = findings(&page(&empty), programs_not_judged);
+        assert_eq!(unjudged.len(), 1, "{unjudged:?}");
+        assert!(unjudged[0].contains("doc/adr/7429"), "{unjudged:?}");
     }
 
     /// An sfnt whose table directory names `tags`, each table empty, written as hexadecimal for

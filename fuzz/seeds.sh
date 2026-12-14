@@ -120,6 +120,11 @@ seed() {
     type1_conformance)
         documents | python3 "$here/seed_streams.py" type1_write "$root/$t" -
         ;;
+    # `sfnt_conformance` reads an embedded TrueType or OpenType program as it stands, which is
+    # what `sfnt`'s seeds are.
+    sfnt_conformance)
+        documents | python3 "$here/seed_streams.py" sfnt "$root/$t" -
+        ;;
     # §7.4.7 and §7.4.9: the codestreams of the documents naming either filter, in the framing
     # each target reads, written whole into a scratch directory beside the build output and then
     # the smallest of each shape `seed_codecs.py` states kept.
