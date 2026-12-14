@@ -803,7 +803,7 @@ fn read_back(
 }
 
 /// One glyph's outline as `read-fonts` draws it, each command's coordinates as bits.
-fn outline(program: &Program, glyph: u16) -> Result<Vec<(u8, [u32; 6])>, Type1Error> {
+pub(super) fn outline(program: &Program, glyph: u16) -> Result<Vec<(u8, [u32; 6])>, Type1Error> {
     /// Records each command.
     struct Recorded(Vec<(u8, [u32; 6])>);
     impl OutlinePen for Recorded {
@@ -987,7 +987,7 @@ fn encrypt_in_place(bytes: &mut [u8], mut r: u16) {
 }
 
 /// Section 7.1's decryption under the initial key `r`.
-fn decrypt(cipher: &[u8], mut r: u16) -> Vec<u8> {
+pub(super) fn decrypt(cipher: &[u8], mut r: u16) -> Vec<u8> {
     cipher
         .iter()
         .map(|&byte| {
@@ -999,7 +999,7 @@ fn decrypt(cipher: &[u8], mut r: u16) -> Vec<u8> {
 }
 
 /// Section 7.1's encryption under the initial key `r`.
-fn encrypt(plain: &[u8], mut r: u16) -> Vec<u8> {
+pub(super) fn encrypt(plain: &[u8], mut r: u16) -> Vec<u8> {
     plain
         .iter()
         .map(|&byte| {
@@ -1020,12 +1020,12 @@ fn step(cipher: u8, r: u16) -> u16 {
 }
 
 /// White space as a Type 1 program's PostScript reads it.
-fn is_white(byte: u8) -> bool {
+pub(super) fn is_white(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0c | 0)
 }
 
 /// PostScript's delimiters.
-fn is_delimiter(byte: u8) -> bool {
+pub(super) fn is_delimiter(byte: u8) -> bool {
     matches!(
         byte,
         b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'

@@ -76,6 +76,19 @@ impl Rewriter<'_> {
                 .and_then(|followed| followed.programs.get(&id))
         {
             count(applied, Rewrite::CompactFontLayoutFollowed);
+            self.count_carried(id, applied);
+            return Rewritten::Changed(followed.clone());
+        }
+        // A Type 1 program restated to follow Adobe Type 1 Font Format, made from what the metrics
+        // route, the refiling or the embedding writes at the object, so asked before each (ADR
+        // 7325).
+        if self.wants(Rewrite::Type1FontFormatFollowed)
+            && let Some(followed) = self
+                .type1_format
+                .and_then(|followed| followed.programs.get(&id))
+        {
+            count(applied, Rewrite::Type1FontFormatFollowed);
+            self.count_carried(id, applied);
             return Rewritten::Changed(followed.clone());
         }
         // A CFF program's digitless DICT reals restated in their own bytes: new bytes and a new
@@ -454,6 +467,28 @@ impl Rewriter<'_> {
         if self.wants(Rewrite::PacketHeaderBeginRespelled) && headers.begins_respelled.contains(&id)
         {
             count(applied, Rewrite::PacketHeaderBeginRespelled);
+        }
+    }
+
+    /// Counts the rewrites a font program restated to follow its format's specification carries:
+    /// it is made from what the metrics route, or else the refiling, writes at the object, so the
+    /// branch that writes it writes their edits too (ADRs 7277 and 7325).
+    fn count_carried(&self, id: ObjectId, applied: &mut BTreeMap<Rewrite, usize>) {
+        if let Some(metrics) = self.metrics
+            && metrics.at.contains_key(&id)
+        {
+            if self.wants(Rewrite::RestateFontMetrics) && metrics.horizontal.contains(&id) {
+                count(applied, Rewrite::RestateFontMetrics);
+            }
+            if self.wants(Rewrite::RestateVerticalFontMetrics) && metrics.vertical.contains(&id) {
+                count(applied, Rewrite::RestateVerticalFontMetrics);
+            }
+        } else if self.wants(Rewrite::FontProgramRefiled)
+            && self
+                .font_files
+                .is_some_and(|refiled| refiled.faces.contains_key(&id))
+        {
+            count(applied, Rewrite::FontProgramRefiled);
         }
     }
 

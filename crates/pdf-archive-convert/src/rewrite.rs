@@ -754,6 +754,14 @@ pub enum Rewrite {
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
     /// Table 124; every glyph draws the outline it drew (ADR 7277).
     CompactFontLayoutFollowed,
+    /// Every embedded Type 1 program that departed from Adobe Type 1 Font Format's structure only
+    /// by leaving out a Private dictionary entry the specification gives the one value of, or by a
+    /// fixed-content portion other than its 512 zeros and `cleartomark`, states them as the
+    /// specification gives them.
+    ///
+    /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
+    /// Table 124; every glyph draws the outline it drew (ADR 7325).
+    Type1FontFormatFollowed,
     /// Every embedded `Encoding` `CMap` that mapped codes with `beginbfchar` states the same
     /// mappings with `begincidchar`, each destination the CID this reader read it as.
     ///
@@ -1877,6 +1885,12 @@ impl Rewrite {
                  Technical Note #5176 gives it, the entry dropped or an empty Private DICT \
                  given, so every glyph it draws is unchanged"
             }
+            Self::Type1FontFormatFollowed => {
+                "an embedded Type 1 program that left out a Private dictionary entry Adobe Type 1 \
+                 Font Format gives the one value of (an empty BlueValues, MinFeature, password), \
+                 or held other bytes where the 512 zeros and cleartomark stand, states them as \
+                 the specification gives them, so every glyph it draws is unchanged"
+            }
             Self::FontSubtypeStated => {
                 "a font dictionary that stated no Subtype, or one no font dictionary table names, \
                  states the kind its embedded program is filed as under ISO 32000-2 \u{a7}9.9's \
@@ -2327,6 +2341,7 @@ impl Rewrite {
             Self::FontSubtypeStated => "font-subtype-stated",
             Self::CompactFontRealsRestated => "compact-font-reals-restated",
             Self::CompactFontLayoutFollowed => "compact-font-layout-followed",
+            Self::Type1FontFormatFollowed => "type1-font-format-followed",
             Self::EncodingCmapRestated => "encoding-cmap-restated",
             Self::CidKeyedProgramWritten => "cid-keyed-program-written",
             Self::FontMapsAsRead => "font-maps-as-read",
@@ -2690,6 +2705,7 @@ impl<'a> Rewriter<'a> {
             font_maps: prepared.owed.font_maps.as_ref().ok(),
             compact_reals: prepared.owed.compact_reals.as_ref().ok(),
             compact_layout: prepared.owed.compact_layout.as_ref().ok(),
+            type1_format: prepared.owed.type1_format.as_ref().ok(),
             encoding_cmaps: prepared.owed.encoding_cmaps.as_ref().ok(),
             cid_keyed_programs: prepared.owed.cid_keyed_programs.as_ref().ok(),
             font_files: prepared.owed.font_files.as_ref().ok(),
@@ -2967,6 +2983,15 @@ fn enter(
                 .is_some_and(|followed| followed == added)
         {
             count(applied, Rewrite::CompactFontLayoutFollowed);
+        }
+        // The same for a Type 1 program restated to follow its specification (ADR 7325).
+        if rewriter.wants(Rewrite::Type1FontFormatFollowed)
+            && rewriter
+                .type1_format
+                .and_then(|followed| followed.programs.get(&id))
+                .is_some_and(|followed| followed == added)
+        {
+            count(applied, Rewrite::Type1FontFormatFollowed);
         }
         // An element or a parent-tree node another preparation wrote — the photographed page's
         // pruned element, the rebuilt parent tree — loses what a removed annotation takes too.
@@ -3762,6 +3787,8 @@ struct Rewriter<'a> {
     compact_reals: Option<&'a super::compact_reals::Restated>,
     /// The CFF programs restated in Technical Note #5176's layout (ADR 7277).
     compact_layout: Option<&'a super::compact_layout::Followed>,
+    /// The Type 1 programs restated to follow Adobe Type 1 Font Format (ADR 7325).
+    type1_format: Option<&'a super::type1_format::Followed>,
     /// The `Encoding` `CMap`s whose `bfchar` sections are restated as `cidchar` (ADR 3428).
     encoding_cmaps: Option<&'a super::encoding_cmaps::Restated>,
     /// The `CIDFontType0` programs written CID-keyed, and the `CIDFont`s whose map goes (ADR 3446).

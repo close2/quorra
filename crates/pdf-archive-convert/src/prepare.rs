@@ -2158,6 +2158,7 @@ impl Prepared {
             substitutes: substitutes.as_ref().ok(),
             cid_to_gid,
             font_maps,
+            metrics: metrics.as_ref().ok(),
         };
         let owed = Owed::of(
             plan,
@@ -2347,6 +2348,7 @@ impl Prepared {
             Rewrite::FontMapsAsRead => self.owed.font_maps.as_ref().err().cloned(),
             Rewrite::CompactFontRealsRestated => self.owed.compact_reals.as_ref().err().cloned(),
             Rewrite::CompactFontLayoutFollowed => self.owed.compact_layout.as_ref().err().cloned(),
+            Rewrite::Type1FontFormatFollowed => self.owed.type1_format.as_ref().err().cloned(),
             Rewrite::EncodingCmapRestated => self.owed.encoding_cmaps.as_ref().err().cloned(),
             Rewrite::CidKeyedProgramWritten => self.owed.cid_keyed_programs.as_ref().err().cloned(),
             Rewrite::FontProgramRefiled => self.owed.font_files.as_ref().err().cloned(),
@@ -2533,6 +2535,28 @@ impl Prepared {
     }
 
     /// The objects the conversion adds, in the source's numbering, for `super::rewrite::enter` to find.
+    /// Writes each program the embedding or the metrics route added, restated to follow its
+    /// format's specification, over the one they wrote (ADRs 7277 and 7325).
+    fn write_followed_programs_over(&self, out: &mut BTreeMap<ObjectId, Object>) {
+        let followed = [
+            self.owed
+                .compact_layout
+                .as_ref()
+                .ok()
+                .map(|followed| &followed.programs),
+            self.owed
+                .type1_format
+                .as_ref()
+                .ok()
+                .map(|followed| &followed.programs),
+        ];
+        for (id, program) in followed.into_iter().flatten().flatten() {
+            if let Some(added) = out.get_mut(id) {
+                added.clone_from(program);
+            }
+        }
+    }
+
     /// Whether the program written as read at `id` is the metrics route's to write, its advances
     /// restated in the same bytes as read (ADR 3569).
     fn restated_from_the_program_as_read(&self, substitutes: &Substitutes, id: ObjectId) -> bool {
@@ -2627,15 +2651,7 @@ impl Prepared {
         if let Ok(substitutes) = &self.substitutes {
             for (id, object) in &substitutes.written {
                 if !self.restated_from_the_program_as_read(substitutes, *id) {
-                    // The embedding's program restated in Technical Note #5176's layout, where
-                    // the layout's answer restated it (ADR 7277).
-                    let followed = self
-                        .owed
-                        .compact_layout
-                        .as_ref()
-                        .ok()
-                        .and_then(|followed| followed.programs.get(id));
-                    out.insert(*id, followed.unwrap_or(object).clone());
+                    out.insert(*id, object.clone());
                 }
             }
         }
@@ -2644,6 +2660,7 @@ impl Prepared {
                 out.insert(*id, object.clone());
             }
         }
+        self.write_followed_programs_over(&mut out);
         if let Ok(states) = &self.owed.appearance_states {
             for (id, object) in &states.written {
                 out.insert(*id, object.clone());
@@ -2730,6 +2747,9 @@ pub(super) struct Owed {
     pub(super) compact_reals: Result<super::compact_reals::Restated, Because>,
     /// The CFF programs restated in Technical Note #5176's layout, or why one is not (ADR 7277).
     pub(super) compact_layout: Result<super::compact_layout::Followed, Because>,
+    /// The Type 1 programs restated to follow Adobe Type 1 Font Format, or why one is not (ADR
+    /// 7325).
+    pub(super) type1_format: Result<super::type1_format::Followed, Because>,
     /// The `Encoding` `CMap`s restated with `begincidchar`, or why none are (ADR 3428).
     pub(super) encoding_cmaps: Result<super::encoding_cmaps::Restated, Because>,
     /// The `CIDFontType0` programs written CID-keyed, or why none are (ADR 3446).
@@ -2849,6 +2869,7 @@ impl Owed {
             substitutes,
             cid_to_gid,
             font_maps,
+            metrics,
         } = already;
         let TrueTypeRoutes {
             symbolic_encodings,
@@ -2915,6 +2936,7 @@ impl Owed {
             }),
             // Prepared below, once the refiling it reads is.
             compact_layout: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
+            type1_format: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             encoding_cmaps: asked(wanted(Rewrite::EncodingCmapRestated), || {
                 super::encoding_cmaps::restated(document, input)
             }),
@@ -2996,14 +3018,25 @@ impl Owed {
                 signatures::foreign_handlers(document)
             }),
         };
-        // A program the refiling files as another format is no bare CFF program in the output,
-        // so the layout's answer reads the refiling's, and the embedding's rewritten programs.
+        // A program the refiling files as another format is no program of the format in the
+        // output, so each answer reads the refiling's, and what the metrics route and the
+        // embedding write: the program judged is the one written (ADRs 7277 and 7325).
         owed.compact_layout = asked(wanted(Rewrite::CompactFontLayoutFollowed), || {
             super::compact_layout::followed(
                 document,
                 input,
                 owed.font_files.as_ref().ok(),
                 substitutes,
+                metrics,
+            )
+        });
+        owed.type1_format = asked(wanted(Rewrite::Type1FontFormatFollowed), || {
+            super::type1_format::followed(
+                document,
+                input,
+                owed.font_files.as_ref().ok(),
+                substitutes,
+                metrics,
             )
         });
         owed
@@ -3061,6 +3094,9 @@ pub(super) struct Already<'a> {
     cid_to_gid: Result<sites::CidToGidSites, Because>,
     /// The fonts whose maps are written as read, made before the packet that records them.
     font_maps: Result<super::font_maps::Restated, Because>,
+    /// What the metrics route writes, where it ran: a font program restated to follow its
+    /// format's specification is made from it (ADRs 7277 and 7325).
+    metrics: Option<&'a Metrics>,
 }
 
 /// The preparations that put a rendered TrueType font's codes on §9.6.5.4's route.

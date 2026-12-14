@@ -266,7 +266,9 @@ counterpart, `crates/pdf-font/src/type1_conformance.rs` mounted from `type1.rs` 
 counts each charstring's random bytes, and runs none of them. Nor is
 `crates/pdf-font/src/cff_followed.rs` (`cff::with_layout_followed`): the PDF/A converter's
 restatement of such a program in that layout, which copies charstrings and subroutines verbatim
-(ADR 7277).
+(ADR 7277); nor its Type 1 counterpart, `crates/pdf-font/src/type1_followed.rs`
+(`type1::with_format_followed`, ADR 7325), which re-encrypts a program's portion with every
+charstring's bytes kept and draws each glyph from both programs only to prove them the same.
 
 ```mermaid
 flowchart TD

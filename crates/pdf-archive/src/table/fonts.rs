@@ -1191,58 +1191,19 @@ fn type1_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Fin
         // §9.9's Table 125: a `/Length3` of 0 says the zeros and `cleartomark` were left out, for
         // the PDF processor to add.
         let fixed_included = document.get_key(&stream.dict, "Length3").as_integer() != Some(0);
-        let judged = match crate::type1_sections(&data) {
-            Some(sections) if sections.framed => pdf_font::type1::conformance::judge(
-                &sections.program,
-                pdf_font::type1::conformance::Portions {
-                    clear: sections.clear,
-                    encrypted: sections.encrypted,
-                    fixed_included,
-                },
-            ),
-            // Unframed, the program is judged as written, a hexadecimal encrypted portion in its
-            // own form, so that section 7.2's rules of that form are read of the bytes it has.
-            Some(sections) => {
-                let stated = |name: &str| {
-                    document
-                        .get_key(&stream.dict, name)
-                        .as_integer()
-                        .and_then(|length| usize::try_from(length).ok())
-                };
-                // Where the encrypted portion ends is §9.9's `/Length1` and `/Length2` wherever
-                // they divide the program where its portions meet: read off the bytes, its last
-                // ciphertext bytes can be zeros or white space the fixed-content portion's run
-                // would take in. Where they do not, `fonts/font-programs-filed-by-their-format`
-                // says so and the bytes' own division is judged.
-                let encrypted_end = match (stated("Length1"), stated("Length2")) {
-                    (Some(length1), Some(length2))
-                        if !sections.hexadecimal
-                            && sections.stated_by(Some(length1), Some(length2)) =>
-                    {
-                        length1.saturating_add(length2)
-                    }
-                    _ => data.len().saturating_sub(sections.fixed),
-                };
-                pdf_font::type1::conformance::judge(
-                    &data,
-                    pdf_font::type1::conformance::Portions {
-                        clear: sections.clear,
-                        encrypted: encrypted_end.saturating_sub(sections.clear),
-                        fixed_included,
-                    },
-                )
-            }
-            // A program opening as a Type 1 program whose clear text names no `eexec` is the whole
-            // of its clear text, which is the departure.
-            None => pdf_font::type1::conformance::judge(
-                &data,
-                pdf_font::type1::conformance::Portions {
-                    clear: data.len(),
-                    encrypted: 0,
-                    fixed_included,
-                },
-            ),
+        let stated = |name: &str| {
+            document
+                .get_key(&stream.dict, name)
+                .as_integer()
+                .and_then(|length| usize::try_from(length).ok())
         };
+        let (program, portions) = crate::type1_sections::type1_portions(
+            &data,
+            stated("Length1"),
+            stated("Length2"),
+            fixed_included,
+        );
+        let judged = pdf_font::type1::conformance::judge(&program, portions);
         if let Some(first) = judged.departures.first() {
             findings.record(
                 Where::object(*at),

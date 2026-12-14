@@ -67,6 +67,12 @@ pub use glyphs_given::{
 };
 #[path = "type1_conformance.rs"]
 pub mod conformance;
+#[path = "type1_followed.rs"]
+mod followed;
+pub use followed::{FormatFollowed, NotFollowed, with_format_followed};
+#[cfg(test)]
+#[path = "type1_followed_tests.rs"]
+mod followed_tests;
 #[path = "type1_to_cff.rs"]
 mod to_cff;
 pub use to_cff::{MOST_GLYPHS, as_cid_keyed_cff};

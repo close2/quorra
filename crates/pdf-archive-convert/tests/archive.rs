@@ -20049,6 +20049,8 @@ mod derived_converted;
 mod notdef_glyph;
 #[path = "archive/truetype_no_glyph.rs"]
 mod truetype_no_glyph;
+#[path = "archive/type1_format_followed.rs"]
+mod type1_format_followed;
 #[path = "archive/type1_notdef_glyph.rs"]
 mod type1_notdef_glyph;
 #[path = "archive/type1_under_cid_font.rs"]

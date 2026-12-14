@@ -275,6 +275,13 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: super::super::compact_layout::ROW,
         answer: Answer::Mechanical(Rewrite::CompactFontLayoutFollowed),
     },
+    // ISO 19005-2 section 6.2.11.2, ISO 19005-4 section 6.2.10.2, through §9.9's Table 124 and
+    // Adobe Type 1 Font Format: a program restated to follow the specification's structure where
+    // the restatement changes nothing drawn, and refused by its departure elsewhere (ADR 7325).
+    Remedy {
+        requirement: super::super::type1_format::ROW,
+        answer: Answer::Mechanical(Rewrite::Type1FontFormatFollowed),
+    },
     Remedy {
         requirement: "fonts/font-dictionary-states-its-subtype",
         answer: Answer::Mechanical(Rewrite::FontSubtypeStated),

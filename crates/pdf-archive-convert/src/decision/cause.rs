@@ -27,6 +27,10 @@ pub enum Cause {
     /// that changes nothing drawn repairs it; the departure names the place and the section.
     #[error("the CFF program's layout: {0}")]
     CffLayout(pdf_font::cff::NotFollowed),
+    /// A Type 1 program departs from Adobe Type 1 Font Format's structure where no restatement
+    /// that changes nothing drawn repairs it; the departure names the place and the section.
+    #[error("the Type 1 program's structure: {0}")]
+    Type1Format(pdf_font::type1::NotFollowed),
     /// An OpenType program's tables could not be read.
     #[error("the OpenType program: {0}")]
     OpenType(skrifa::raw::ReadError),
@@ -81,6 +85,7 @@ impl PartialEq for Cause {
         match (self, other) {
             (Self::Cff(a), Self::Cff(b)) => a == b,
             (Self::CffLayout(a), Self::CffLayout(b)) => a == b,
+            (Self::Type1Format(a), Self::Type1Format(b)) => a == b,
             (Self::OpenType(a), Self::OpenType(b)) => a == b,
             (Self::Outline(a), Self::Outline(b)) => Arc::ptr_eq(a, b),
             (Self::Restate(a), Self::Restate(b)) => a == b,

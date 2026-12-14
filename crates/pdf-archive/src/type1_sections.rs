@@ -242,6 +242,69 @@ fn rfind(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|at| at.saturating_add(from))
 }
 
+/// A `/FontFile` program's bytes as `fonts/type1-programs-follow-their-format` judges them, and
+/// the division into portions it judges them by, where `length1` and `length2` are the stream's
+/// `/Length1` and `/Length2` and `fixed_included` is false where its `/Length3` is 0 (§9.9's Table
+/// 125: the zeros and `cleartomark` left out, for the PDF processor to add).
+///
+/// The framing, the hexadecimal form and lengths that do not divide the program are
+/// `fonts/font-programs-filed-by-their-format`'s to report, so they are not judged again here: a
+/// framed program is judged unframed, divided where its own structure divides it; an unframed one
+/// as written, a hexadecimal encrypted portion in its own form, so that Adobe Type 1 Font Format
+/// section 7.2's rules of that form are read of the bytes it has. Where the encrypted portion ends
+/// is `/Length1` and `/Length2` wherever they divide the program where its portions meet: read off
+/// the bytes, its last ciphertext bytes can be zeros or white space the fixed-content portion's
+/// run would take in. A program opening as a Type 1 program whose clear text names no `eexec` is
+/// the whole of its clear text, which is the departure. The validator and the converter both ask
+/// this, so a program the converter restates is judged as the validator will judge it.
+#[must_use]
+pub fn type1_portions(
+    data: &[u8],
+    length1: Option<usize>,
+    length2: Option<usize>,
+    fixed_included: bool,
+) -> (
+    std::borrow::Cow<'_, [u8]>,
+    pdf_font::type1::conformance::Portions,
+) {
+    use pdf_font::type1::conformance::Portions;
+    match type1_sections(data) {
+        Some(sections) if sections.framed => {
+            let portions = Portions {
+                clear: sections.clear,
+                encrypted: sections.encrypted,
+                fixed_included,
+            };
+            (std::borrow::Cow::Owned(sections.program), portions)
+        }
+        Some(sections) => {
+            let encrypted_end = match (length1, length2) {
+                (Some(length1), Some(length2))
+                    if !sections.hexadecimal
+                        && sections.stated_by(Some(length1), Some(length2)) =>
+                {
+                    length1.saturating_add(length2)
+                }
+                _ => data.len().saturating_sub(sections.fixed),
+            };
+            let portions = Portions {
+                clear: sections.clear,
+                encrypted: encrypted_end.saturating_sub(sections.clear),
+                fixed_included,
+            };
+            (std::borrow::Cow::Borrowed(data), portions)
+        }
+        None => (
+            std::borrow::Cow::Borrowed(data),
+            Portions {
+                clear: data.len(),
+                encrypted: 0,
+                fixed_included,
+            },
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

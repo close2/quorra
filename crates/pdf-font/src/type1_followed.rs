@@ -1,0 +1,344 @@
+//! A Type 1 program restated to follow the structure Adobe Type 1 Font Format gives it, where the
+//! restatement changes nothing a reader draws (ADR 7325).
+//!
+//! [`super::conformance::judge`] names each departure of a program from the specification. Two
+//! kinds of them leave out something whose content the specification fixes itself, so a program
+//! can be made to state it without any value of the producer's being chosen:
+//!
+//! - **A Private dictionary entry the specification requires and gives the value of.** Section 5.3
+//!   requires `BlueValues` and says that a font wanting no alignment zones states it as the empty
+//!   array; a program that states no `BlueValues` states no zones, which is what the empty array
+//!   states. Section 5.13 requires `MinFeature` and `password` and gives each its one value,
+//!   `{16 16}` and 5839. The entry is written directly after the `begin` that opens the Private
+//!   dictionary, and the dictionary's stated size raised by as many, so a dictionary made for its
+//!   entries has room for them.
+//! - **A fixed-content portion that is not the 512 zeros and `cleartomark` section 2.3 gives it.**
+//!   The portion's content is the specification's, not the producer's, and section 2.4's
+//!   `closefile` has ended the encrypted text before it: nothing in it defines the font. It is
+//!   written as the section gives it.
+//!
+//! Every other departure states something the specification does not let this module know — a
+//! `BlueScale` past its restriction, zones closer than `BlueFuzz` allows, a real where an integer
+//! stands, a `lenIV` no edition defines, a charstring never defined — and is answered
+//! [`NotFollowed::Departs`], naming it. Choosing what such a program meant would be a decision
+//! this crate has no ground for.
+//!
+//! # How, and what is proved
+//!
+//! An entry is added by decrypting the encrypted portion under section 7.2's key, inserting the
+//! entries as clear text, and encrypting it again under the same key. The four random bytes eexec
+//! puts in front are the plaintext's own and are kept, so the first ciphertext bytes, which section
+//! 7.2's rules about the two forms read, do not change; each charstring is kept byte for byte under
+//! its own encryption (section 7.3). The program is written unframed with a binary encrypted
+//! portion, and the three lengths §9.9's Table 125 asks for are returned beside it.
+//!
+//! The result is judged again, and every glyph is drawn from both programs through `read-fonts`
+//! ([`super::Program`]): a restatement that left a departure, made one, or moved one segment of
+//! one outline is refused rather than written.
+
+use super::Program;
+use super::conformance::{Departure, Dictionary, Fault, Portions, judge};
+use super::glyphs_given::{decrypt, encrypt, is_delimiter, is_white, outline};
+
+/// Section 7.2: the encrypted portion's initial key.
+const EEXEC_KEY: u16 = 55_665;
+
+/// The entries this module writes into a Private dictionary that lacks them, each with the value
+/// the specification gives it: section 5.3's empty `BlueValues` for a font stating no zones, and
+/// section 5.13's `MinFeature` and `password`.
+const GIVEN_ENTRIES: [(&str, &str); 3] = [
+    ("BlueValues", "[ ]"),
+    ("MinFeature", "{16 16}"),
+    ("password", "5839"),
+];
+
+/// The fixed-content portion section 2.3 gives a program: 512 ASCII zeros, written as eight lines
+/// of 64, and `cleartomark`.
+fn fixed_content() -> Vec<u8> {
+    let mut portion = Vec::with_capacity(532);
+    for _ in 0..8 {
+        portion.extend_from_slice(&[b'0'; 64]);
+        portion.push(b'\n');
+    }
+    portion.extend_from_slice(b"cleartomark\n");
+    portion
+}
+
+/// Why a program is not restated.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NotFollowed {
+    /// The first departure this module does not restate, or the first the restated program still
+    /// has.
+    #[error("{0}")]
+    Departs(Departure),
+    /// The restatement does not draw every glyph's outline as the program as read drew it, or one
+    /// of the two does not read.
+    #[error(
+        "the program restated to follow Adobe Type 1 Font Format does not draw every glyph as \
+         the program as read did"
+    )]
+    DrawsOtherwise,
+}
+
+/// A program [`with_format_followed`] restated, with the three lengths §9.9's Table 125 states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormatFollowed {
+    /// The restated program: the clear text, the binary encrypted portion and the fixed content.
+    pub program: Vec<u8>,
+    /// `/Length1`, `/Length2` and `/Length3` of [`Self::program`].
+    pub lengths: [usize; 3],
+}
+
+/// The Private dictionary entry `fault` names as missing, where this module gives it.
+fn given_entry(fault: &Fault) -> Option<(&'static str, &'static str)> {
+    match fault {
+        Fault::Missing(Dictionary::Private, key) => GIVEN_ENTRIES
+            .iter()
+            .find(|(given, _)| given == key)
+            .copied(),
+        _ => None,
+    }
+}
+
+/// Whether `fault` is of the fixed-content portion (section 2.3).
+fn of_fixed_content(fault: &Fault) -> bool {
+    matches!(
+        fault,
+        Fault::NoFixedContent | Fault::FewZeros(_) | Fault::NoCleartomark
+    )
+}
+
+/// `program`, divided as `portions` says, restated to follow Adobe Type 1 Font Format as the
+/// module comment describes; `Ok(None)` where it departs from it nowhere [`judge`] looks.
+///
+/// # Errors
+///
+/// [`NotFollowed::Departs`] naming the first departure the module does not restate, or, where
+/// the restatement could not be built or left a departure, the first the result still has;
+/// [`NotFollowed::DrawsOtherwise`] where a glyph of the restatement draws otherwise.
+pub fn with_format_followed(
+    program: &[u8],
+    portions: Portions,
+) -> Result<Option<FormatFollowed>, NotFollowed> {
+    let judged = judge(program, portions);
+    let Some(first) = judged.departures.first().cloned() else {
+        return Ok(None);
+    };
+    if let Some(other) = judged.departures.iter().find(|departure| {
+        given_entry(&departure.fault).is_none() && !of_fixed_content(&departure.fault)
+    }) {
+        return Err(NotFollowed::Departs(other.clone()));
+    }
+    // A departure past the listed ones is of a kind the judge stopped naming, so it is not assumed
+    // to be one restated here.
+    if judged.beyond > 0 {
+        return Err(NotFollowed::Departs(first));
+    }
+    let entries: Vec<(&str, &str)> = judged
+        .departures
+        .iter()
+        .filter_map(|departure| given_entry(&departure.fault))
+        .collect();
+    let fixed_too = judged
+        .departures
+        .iter()
+        .any(|departure| of_fixed_content(&departure.fault));
+    let restated = restated(program, portions, &entries, fixed_too)
+        .ok_or_else(|| NotFollowed::Departs(first.clone()))?;
+    let portions_written = Portions {
+        clear: restated.lengths[0],
+        encrypted: restated.lengths[1],
+        fixed_included: restated.lengths[2] > 0,
+    };
+    if let Some(departure) = judge(&restated.program, portions_written)
+        .departures
+        .into_iter()
+        .next()
+    {
+        return Err(NotFollowed::Departs(departure));
+    }
+    if !draws_as_it_did(program, &restated.program) {
+        return Err(NotFollowed::DrawsOtherwise);
+    }
+    Ok(Some(restated))
+}
+
+/// The program written again: the clear text as it was, the encrypted portion with `entries`
+/// added to its Private dictionary, and the fixed content as section 2.3 gives it where
+/// `fixed_too`, or as it was. `None` where the encrypted portion is not binary, or its Private
+/// dictionary does not open as `/Private <size> dict dup begin`.
+fn restated(
+    program: &[u8],
+    portions: Portions,
+    entries: &[(&str, &str)],
+    fixed_too: bool,
+) -> Option<FormatFollowed> {
+    let clear_end = portions.clear;
+    let encrypted_end = clear_end.checked_add(portions.encrypted)?;
+    let clear = program.get(..clear_end)?;
+    let cipher = program.get(clear_end..encrypted_end)?;
+    let fixed = program.get(encrypted_end..)?;
+    let encrypted = if entries.is_empty() {
+        cipher.to_vec()
+    } else {
+        // Section 7.2 tells the forms apart by the first four bytes: a hexadecimal portion is
+        // another row's to restate in binary first.
+        if cipher.get(..4)?.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        let plain = decrypt(cipher, EEXEC_KEY);
+        encrypt(&with_entries(&plain, entries)?, EEXEC_KEY)
+    };
+    let fixed: Vec<u8> = if fixed_too {
+        fixed_content()
+    } else {
+        fixed.to_vec()
+    };
+    let mut written = Vec::with_capacity(
+        clear
+            .len()
+            .saturating_add(encrypted.len())
+            .saturating_add(fixed.len()),
+    );
+    written.extend_from_slice(&header_written(clear));
+    written.extend_from_slice(&encrypted);
+    written.extend_from_slice(&fixed);
+    Some(FormatFollowed {
+        lengths: [clear.len(), encrypted.len(), fixed.len()],
+        program: written,
+    })
+}
+
+/// The clear text with a carriage return in the white space after `eexec` written as a line feed,
+/// for the reason `super::glyphs_given`'s `Sections::header_written` gives: `read-fonts` skips a
+/// carriage return there only where a line feed follows somewhere in the data, and the
+/// re-encrypted bytes decide that. Section 7.2 reads either as white space, and the length is
+/// kept.
+fn header_written(clear: &[u8]) -> Vec<u8> {
+    let stated = clear
+        .iter()
+        .rposition(|byte| !is_white(*byte))
+        .map_or(0, |last| last.saturating_add(1));
+    clear
+        .iter()
+        .enumerate()
+        .map(|(at, &byte)| {
+            if at >= stated && byte == b'\r' {
+                b'\n'
+            } else {
+                byte
+            }
+        })
+        .collect()
+}
+
+/// The decrypted text with `entries` defined directly after the `begin` that opens its Private
+/// dictionary, and that dictionary's stated size raised by as many.
+fn with_entries(plain: &[u8], entries: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let opened = private_opened(plain)?;
+    // not a repair: a size that does not read as an integer is a dictionary this module does not
+    // restate, and the departure is reported as found.
+    let size: u64 = std::str::from_utf8(plain.get(opened.size.clone())?)
+        .ok()?
+        .parse()
+        .ok()?;
+    let raised = size.checked_add(u64::try_from(entries.len()).ok()?)?;
+    let mut written = Vec::with_capacity(plain.len().saturating_add(64));
+    written.extend_from_slice(plain.get(..opened.size.start)?);
+    written.extend_from_slice(raised.to_string().as_bytes());
+    written.extend_from_slice(plain.get(opened.size.end..opened.begun)?);
+    for (key, value) in entries {
+        written.extend_from_slice(format!("\n/{key} {value} def").as_bytes());
+    }
+    written.extend_from_slice(plain.get(opened.begun..)?);
+    Some(written)
+}
+
+/// Where the Private dictionary opens in the decrypted text.
+struct Opened {
+    /// The integer `dict` is given, by byte range.
+    size: std::ops::Range<usize>,
+    /// The byte after `begin`.
+    begun: usize,
+}
+
+/// The first `/Private` token of the decrypted text, read as `/Private <size> dict dup begin`.
+///
+/// The Private dictionary is opened before any charstring is read (section 2.4 puts `RD` and its
+/// kin inside it), so the text up to it holds no binary bytes a token could be mistaken in.
+fn private_opened(plain: &[u8]) -> Option<Opened> {
+    let key = b"/Private";
+    let at = plain
+        .windows(key.len())
+        .enumerate()
+        .find_map(|(at, window)| {
+            let follows = plain.get(at.checked_add(key.len())?).copied();
+            (window == key && follows.is_some_and(|byte| is_white(byte) || is_delimiter(byte)))
+                .then_some(at)
+        })?;
+    let mut tokens = Tokens {
+        plain,
+        at: at.checked_add(key.len())?,
+    };
+    let size = tokens.next()?;
+    let size_text = plain.get(size.clone())?;
+    if size_text.is_empty() || !size_text.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    for expected in [&b"dict"[..], b"dup", b"begin"] {
+        let token = tokens.next()?;
+        if plain.get(token)? != expected {
+            return None;
+        }
+    }
+    Some(Opened {
+        size,
+        begun: tokens.at,
+    })
+}
+
+/// The white-space-separated tokens of clear PostScript text from a byte on.
+struct Tokens<'p> {
+    plain: &'p [u8],
+    at: usize,
+}
+
+impl Tokens<'_> {
+    /// The next token's byte range.
+    fn next(&mut self) -> Option<std::ops::Range<usize>> {
+        let rest = self.plain.get(self.at..)?;
+        let start = self
+            .at
+            .checked_add(rest.iter().position(|byte| !is_white(*byte))?)?;
+        let rest = self.plain.get(start..)?;
+        // not a repair: a token running to the end of the text ends there.
+        let length = rest
+            .iter()
+            .position(|byte| is_white(*byte))
+            .unwrap_or(rest.len());
+        self.at = start.checked_add(length)?;
+        Some(start..self.at)
+    }
+}
+
+/// Whether every glyph of `restated` has the name, advance and outline it has in `original`, as
+/// `read-fonts` reads both.
+fn draws_as_it_did(original: &[u8], restated: &[u8]) -> bool {
+    let (Ok(original), Ok(restated)) = (Program::parse(original), Program::parse(restated)) else {
+        return false;
+    };
+    let names = original.glyph_names();
+    if names != restated.glyph_names() {
+        return false;
+    }
+    (0..names.len()).all(|glyph| {
+        let Ok(glyph) = u16::try_from(glyph) else {
+            return false;
+        };
+        let advances = (original.advance(glyph), restated.advance(glyph));
+        let outlines = (outline(&original, glyph), outline(&restated, glyph));
+        matches!(advances, (Ok(a), Ok(b)) if a.map(f32::to_bits) == b.map(f32::to_bits))
+            && matches!(outlines, (Ok(a), Ok(b)) if a == b)
+    })
+}
