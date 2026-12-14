@@ -81,7 +81,7 @@ fn a_hybrid_form() -> Vec<u8> {
     out.into_bytes()
 }
 
-/// A deadline and a wall no run of this test is meant to reach.
+/// A deadline, a wall and a sequence budget no run of this test is meant to reach.
 const OUT_OF_THE_WAY: Duration = Duration::from_mins(1);
 
 /// The runners a level that runs scripts makes, `viewer_host::scripting`'s worker, with its
@@ -91,8 +91,8 @@ const OUT_OF_THE_WAY: Duration = Duration::from_mins(1);
 /// the answer a measure of the machine: on a loaded one, a calculation's questions crossing to the
 /// worker's form and back outlasted `pdf_script_worker::DEADLINE` or the form realm's wall, the run
 /// was stopped, the activation kept nothing it had calculated, and the window never heard `Total`.
-/// The view state's one-second sequence budget is the clock left, which no command reaches (ADR
-/// 7333).
+/// The view state's one-second sequence budget is the third clock, and [`unhurried`] states it
+/// out of the way too (ADRs 7333, 7389).
 #[derive(Debug)]
 struct Unhurried;
 
@@ -106,9 +106,13 @@ impl ScriptRunners for Unhurried {
     }
 }
 
-/// Scripts run by [`Unhurried`]'s runners, the command both sides are given after the open.
-fn unhurried() -> Command {
-    Command::Scripts(Scripting::Run(Arc::new(Unhurried)))
+/// Sequences held to [`OUT_OF_THE_WAY`] and scripts run by [`Unhurried`]'s runners: the commands
+/// both sides are given after the open.
+fn unhurried() -> [Command; 2] {
+    [
+        Command::SequenceBudget(OUT_OF_THE_WAY),
+        Command::Scripts(Scripting::Run(Arc::new(Unhurried))),
+    ]
 }
 
 /// `Units` typed as `21` and committed, as the window's entry sends them.
@@ -149,7 +153,7 @@ fn a_form_s_calculations_through_the_worker_are_the_in_process_ones() {
     let path = written("xfa-calculated", &bytes);
     let window = a_window_confined(&path, None, nothing_restricted());
     settled(&window);
-    for command in std::iter::once(unhurried()).chain(typing()) {
+    for command in unhurried().into_iter().chain(typing()) {
         window.borrow_mut().dispatch(command);
     }
     turn_until(&window, "heard Total calculated from Units", |window| {
@@ -175,9 +179,9 @@ fn a_form_s_calculations_through_the_worker_are_the_in_process_ones() {
                 password: None,
                 fragment: None,
             },
-            unhurried(),
         ]
         .into_iter()
+        .chain(unhurried())
         .chain(typing())
         .collect(),
     );

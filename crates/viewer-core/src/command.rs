@@ -619,6 +619,21 @@ pub enum Command {
     /// computed is on the page; a document asked under [`crate::Scripting::Ask`] keeps its answer
     /// (ADR 1616).
     Scripts(crate::Scripting),
+    /// How long one sequence of a document's scripts may run before the view state stops it: a
+    /// commit's walk of Table 224's `/CO` (ISO 32000-2 §12.7.3), the open sequence, a document
+    /// trigger's chain, an FDF file's scripts, an XFA form's activation
+    /// (`pdf_model::view::ViewState::hold_sequences_to`).
+    ///
+    /// **A host-supplied value, because it is a measure of the machine**: each script is held to
+    /// its runner's own budget, and this bounds how many a document runs back to back. The default
+    /// is [`pdf_model::view::MAX_SEQUENCE_TIME`], one second, short enough that a person waiting on
+    /// a commit reads a stop as one (ADR 1603); a host whose verdict must not depend on how loaded
+    /// the machine is states a longer one (ADRs 3469, 7389). A document cannot send it. The time
+    /// a runner spends starting its worker for the sequence's first script is counted in it
+    /// (ADR 7389).
+    ///
+    /// Applies to every open document and to every one opened afterwards, until it is sent again.
+    SequenceBudget(std::time::Duration),
     /// What each open document may keep, in bytes, of the rasters it decoded and the colour
     /// profiles it parsed for the pages after (`pdf_model::FontCache::set_memo_budget`).
     ///

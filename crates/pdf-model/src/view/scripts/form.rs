@@ -218,7 +218,10 @@ impl Runner for ThroughRunner<'_> {
             self.timed_out = true;
             return Ran {
                 steps: u64::MAX,
-                outcome: Err("the activation ran past its time budget".to_owned()),
+                outcome: Err(format!(
+                    "the scripts' sequence budget of {} ms was spent before it ran",
+                    self.budget.as_millis()
+                )),
             };
         }
         let ran = self

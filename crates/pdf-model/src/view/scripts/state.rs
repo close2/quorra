@@ -264,6 +264,13 @@ impl ViewState {
         self.sequence_budget = budget;
     }
 
+    /// The budget every sequence of scripts is held to: [`super::MAX_SEQUENCE_TIME`] unless
+    /// [`Self::hold_sequences_to`] said otherwise.
+    #[must_use]
+    pub fn sequence_budget(&self) -> std::time::Duration {
+        self.sequence_budget
+    }
+
     /// How many sequences of scripts were stopped by their time budget: a commit's walk of Table
     /// 224's `/CO` (ISO 32000-2 §12.7.3), the open sequence, a document trigger's chain, an FDF
     /// file's scripts, an XFA form's activation.

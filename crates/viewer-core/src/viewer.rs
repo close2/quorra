@@ -236,6 +236,9 @@ pub struct Viewer {
     /// [`Command::MemoBudget`] last said: [`pdf_model::content::MEMO_BUDGET`] until a host says
     /// otherwise (`doc/questions/A1283`, ADR 4171).
     memo_budget: usize,
+    /// How long one sequence of a document's scripts may run, as [`Command::SequenceBudget`] last
+    /// said: [`pdf_model::view::MAX_SEQUENCE_TIME`] until a host says otherwise (ADR 7389).
+    sequence_budget: std::time::Duration,
     /// What the window's keyboard holds, as [`Command::Keys`] last said: none down until a host
     /// says otherwise (ADR 1771).
     keys: pdf_model::view::Keys,
@@ -388,6 +391,7 @@ impl Viewer {
             trust: crate::TrustPolicy::default(),
             scripting: crate::Scripting::Off,
             memo_budget: pdf_model::content::MEMO_BUDGET,
+            sequence_budget: pdf_model::view::MAX_SEQUENCE_TIME,
             keys: pdf_model::view::Keys::default(),
             delegated: pdf_model::view::WidgetAppearances::default(),
             audience: pdf_model::optional_content::Audience::NONE,
@@ -665,6 +669,15 @@ impl Viewer {
                 for open in self.documents.values_mut() {
                     open.fonts.set_memo_budget(bytes);
                     open.kept.fit(bytes);
+                }
+            }
+            // The scripts' sequence budget, applied to every open document and to every one
+            // opened afterwards — `Command::Restrict`'s rule. It bounds the next sequence; nothing
+            // drawn is superseded (ADR 7389).
+            Command::SequenceBudget(budget) => {
+                self.sequence_budget = budget;
+                for open in self.documents.values_mut() {
+                    open.view.hold_sequences_to(budget);
                 }
             }
             Command::Separations(simulate) => {
@@ -1036,6 +1049,29 @@ mod tests {
             })
             .for_each(drop);
         assert_eq!(budget(&viewer, 2), 0);
+    }
+
+    /// The scripts' sequence budget reaches the document already open and the one opened after
+    /// it, and is the view state's one second where no host said otherwise (ADR 7389).
+    #[test]
+    fn the_sequence_budget_reaches_every_open_document_and_every_later_one() {
+        let mut viewer = showing_page_one();
+        let budget = |viewer: &Viewer, id| viewer.documents[&DocumentId(id)].view.sequence_budget();
+        assert_eq!(budget(&viewer, 1), pdf_model::view::MAX_SEQUENCE_TIME);
+        let stated = std::time::Duration::from_secs(60);
+        viewer
+            .handle(Command::SequenceBudget(stated))
+            .for_each(drop);
+        assert_eq!(budget(&viewer, 1), stated);
+        viewer
+            .handle(Command::Open {
+                id: DocumentId(2),
+                bytes: two_pages().into(),
+                password: None,
+                fragment: None,
+            })
+            .for_each(drop);
+        assert_eq!(budget(&viewer, 2), stated);
     }
 
     /// What a run of events asks to be drawn: page, target and how many commands, in order.

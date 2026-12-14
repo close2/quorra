@@ -375,6 +375,7 @@ fn evaluate(document: &Document, resource: &Resource, counts: &mut Counts) {
             activation.report.len()
         ),
         Ended::Budget(limit) => format!("merge activation ended on its {limit} limit"),
+        Ended::Stopped => "merge activation ended on a run that was stopped".to_owned(),
     };
     *counts.outcomes.entry(outcome).or_default() += 1;
 }

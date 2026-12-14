@@ -80,8 +80,9 @@ pub(crate) const MAX_SCRIPT_BYTES: usize = 1 << 20;
 /// budget would hold a commit for minutes. Ten field events' worth is longer than any sequence a
 /// form fills with and short enough that a person still reads the stop as one (ADR 1603). It is
 /// the view state's default; a host nobody waits on may hold sequences to another budget with
-/// [`ViewState::hold_sequences_to`] (ADR 3469).
-pub(super) const MAX_SEQUENCE_TIME: Duration = Duration::from_secs(1);
+/// [`ViewState::hold_sequences_to`] (ADR 3469), and a host states one through
+/// `viewer_core::Command::SequenceBudget` (ADR 7389).
+pub const MAX_SEQUENCE_TIME: Duration = Duration::from_secs(1);
 
 /// One script a runner is handed, at one of §12.6.3's sites or the document's open.
 ///

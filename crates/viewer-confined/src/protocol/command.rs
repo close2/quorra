@@ -203,6 +203,10 @@ pub(super) mod command_kind {
     // `on` and `warn`: every document is handed a runner that asks the window's; what `warn` says
     // is the window's runner's to say (ADR 5397).
     pub(in crate::protocol) const SCRIPTS_RUN: u8 = 68;
+    // The scripts' sequence budget, in whole milliseconds as a script run's wall crosses. It
+    // crosses because the confined worker holds the view state that keeps the clock, and the host
+    // is the only party that knows what its machine is for (ADR 7389).
+    pub(in crate::protocol) const SEQUENCE_BUDGET: u8 = 69;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -330,6 +334,11 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         }
         Command::MemoBudget(bytes) => {
             writer.u8(k::MEMO_BUDGET).usize(*bytes);
+        }
+        Command::SequenceBudget(budget) => {
+            // Past `u64::MAX` milliseconds is past any run, so it crosses as the largest.
+            let millis = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX);
+            writer.u8(k::SEQUENCE_BUDGET).u64(millis);
         }
         Command::Keys(keys) => {
             writer.u8(k::KEYS).u8(u8::from(keys.shift)
@@ -935,6 +944,9 @@ pub(crate) fn decode_command_holding(
             millis: reader.u32("a tick")?,
         },
         k::MEMO_BUDGET => Command::MemoBudget(reader.usize("a memo budget")?),
+        k::SEQUENCE_BUDGET => Command::SequenceBudget(std::time::Duration::from_millis(
+            reader.u64("a sequence budget")?,
+        )),
         k::KEYS => {
             let held = reader.u8("the keys")?;
             Command::Keys(pdf_model::view::Keys {

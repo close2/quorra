@@ -407,6 +407,9 @@ pub(crate) fn describe_command(command: &Command) -> String {
         ),
         Command::Oversize(oversize) => format!("oversized pages {oversize:?}"),
         Command::MemoBudget(bytes) => format!("document memo {bytes} bytes"),
+        Command::SequenceBudget(budget) => {
+            format!("script sequences {} ms", budget.as_millis())
+        }
         Command::Answer { proceed, .. } => format!("answer {proceed}"),
         Command::Scripts(scripting) => describe_scripting(scripting).to_owned(),
         Command::AnswerScripts { proceed, .. } => format!("answer scripts {proceed}"),

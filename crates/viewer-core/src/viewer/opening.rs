@@ -225,6 +225,9 @@ impl Viewer {
         // short of memory is short of it for every document (`doc/questions/A1283`, ADR 4171).
         // An atomic store, and no memo is made by it.
         open.fonts.set_memo_budget(self.memo_budget);
+        // The scripts' sequence budget, on the same rule: it is the host's measure of its machine,
+        // whichever document runs on it (ADR 7389).
+        open.view.hold_sequences_to(self.sequence_budget);
         // A document opened *during* a presentation arrives in the mode the host is in: §12.4.4.2's
         // node is a property of the page being shown and NOTE 2's saved groups of the document, so
         // both are taken here rather than only on `Command::Present`.

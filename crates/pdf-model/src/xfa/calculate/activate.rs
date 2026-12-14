@@ -483,6 +483,13 @@ pub enum Ended {
     /// The named limit was reached and the activation's edits were dropped: `activations`,
     /// `steps`, `names` or `bytes`, each a field of [`Limits`].
     Budget(&'static str),
+    /// A run came back past the steps it was handed with the sentence saying why it stopped, and
+    /// the activation's edits were dropped as for a budget. A run's steps are not the only bound
+    /// on it: its runner may hold it to a clock (a worker's deadline, the wall of the realm that
+    /// runs it, the view state's sequence budget), and a run a clock stopped ends the activation
+    /// as a spent step budget does (page 380). The report's last sentence quotes the run's, which
+    /// names the bound that stopped it (ADR 7390).
+    Stopped,
 }
 
 /// A field a person entered a value into whose calculation says the entry is the host's to
@@ -527,7 +534,7 @@ pub struct Invalid {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Activation {
     /// The fields whose value a script changed, by PDF field name, in document order. Empty
-    /// where [`Self::ended`] is a budget.
+    /// where [`Self::ended`] is not [`Ended::Settled`].
     pub edits: Vec<(String, Scalar)>,
     /// Every sentence the activation owes a report: each script refused or stopped, by the field
     /// it belongs to, and the limit it ended on.
@@ -541,18 +548,18 @@ pub struct Activation {
     /// A merge tests every container (page 382's initialization); any other stimulus tests those
     /// it changed, those around what it changed, and those whose script read what it changed
     /// (page 382's interactive validation, with the dependency tracking pages 382 and 396
-    /// describe). Empty where [`Self::ended`] is a budget.
+    /// describe). Empty where [`Self::ended`] is not [`Ended::Settled`].
     pub script_tests: Vec<Vec<Invalid>>,
     /// The fields of a person's entry whose calculation has `override` `error` or `warning`, in
     /// the order entered: the host presents the message page 642 asks for, an error for the first
-    /// and a warning for the second. Empty where [`Self::ended`] is a budget, which keeps neither
-    /// the calculated values nor the replacement of the entry.
+    /// and a warning for the second. Empty where [`Self::ended`] is not [`Ended::Settled`],
+    /// which keeps neither the calculated values nor the replacement of the entry.
     pub overridden: Vec<Overridden>,
     /// Whether a script of [`Stimulus::PreSave`], [`Stimulus::PreSubmit`], [`Stimulus::PrePrint`]
     /// or [`Stimulus::PreOpen`] set
     /// `$event.cancelAction`, which page 402 says "causes the action to abort". Kept where
-    /// [`Self::ended`] is a budget: the flag was set before the action was consummated, and the
-    /// limit that dropped the scripts' values does not clear it.
+    /// [`Self::ended`] is not [`Ended::Settled`]: the flag was set before the action was
+    /// consummated, and the limit that dropped the scripts' values does not clear it.
     pub cancelled: bool,
     /// The `submit`s the events performed, in the order they fired, each for a host to carry out
     /// as a submit-form action (ADR 2738), at most [`MAX_SUBMITS`]. Empty where [`Self::ended`] is
@@ -1244,6 +1251,9 @@ struct Session<'f, 'a, 'r> {
     reported: BTreeSet<String>,
     unreported: usize,
     ended: Option<&'static str>,
+    /// The sentence of the run that came back past the steps it was handed and so ended the
+    /// activation, where one did: what names the clock or count that stopped it ([`Ended::Stopped`]).
+    stopped: Option<String>,
     /// The entries whose `override` the host presents.
     overridden: Vec<Overridden>,
     /// What each entered field's entry replaced, by container, for its `change` event's `$event`.
@@ -1306,6 +1316,7 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
             reported: BTreeSet::new(),
             unreported: 0,
             ended: None,
+            stopped: None,
             overridden: Vec::new(),
             replaced: BTreeMap::new(),
             hooks: None,
@@ -1824,6 +1835,9 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
         }
         self.steps_left = handed.saturating_sub(ran.steps);
         if ran.steps > handed {
+            if self.ended.is_none() {
+                self.stopped = ran.outcome.as_ref().err().cloned();
+            }
             self.ended.get_or_insert("steps");
         }
         ran.outcome
@@ -2654,11 +2668,18 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
     /// The activation's answer.
     fn finish(mut self, initial: &[Scalar], script_tests: Vec<Vec<Invalid>>) -> Activation {
         if let Some(limit) = self.ended {
-            let sentence = format!(
-                "the activation ended on its {limit} limit after {} runs, and nothing it \
-                 calculated is kept (page 380)",
-                self.run
-            );
+            let sentence = match &self.stopped {
+                Some(why) => format!(
+                    "the activation ended after {} runs on a run that was stopped ({why}), and \
+                     nothing it calculated is kept (page 380)",
+                    self.run
+                ),
+                None => format!(
+                    "the activation ended on its {limit} limit after {} runs, and nothing it \
+                     calculated is kept (page 380)",
+                    self.run
+                ),
+            };
             // The limit's sentence is the one a person most needs, so it is kept past the cap.
             self.report.push(sentence);
         }
@@ -2693,7 +2714,11 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
         Activation {
             edits,
             report: self.report,
-            ended: self.ended.map_or(Ended::Settled, Ended::Budget),
+            ended: match (self.ended, &self.stopped) {
+                (None, _) => Ended::Settled,
+                (Some(_), Some(_)) => Ended::Stopped,
+                (Some(limit), None) => Ended::Budget(limit),
+            },
             activations: self.run,
             script_tests: if self.ended.is_none() {
                 script_tests

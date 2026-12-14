@@ -410,6 +410,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::Oversize(..)
         | Command::Beside(..)
         | Command::MemoBudget(..)
+        | Command::SequenceBudget(..)
         | Command::Keys(..)
         // Operations that read the document and change nothing it shows.
         | Command::Copy

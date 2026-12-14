@@ -270,8 +270,9 @@ fn a_javascript_calculation_that_never_ends_is_stopped_and_the_entry_is_kept() {
         );
         let said = view.script_reports().join("\n");
         assert!(
-            said.contains("ended on its steps limit"),
-            "{script}: {said}"
+            said.contains("the activation ended after")
+                && said.contains("(the script was stopped: "),
+            "{script}: the activation's sentence quotes the run's own stop: {said}"
         );
         assert!(
             worker.deaths().is_empty(),
@@ -311,9 +312,48 @@ fn a_form_s_javascript_is_held_to_the_wall_its_host_states() {
             "under a wall of {wall:?}: {said}"
         );
         if wall < OUT_OF_THE_WAY {
-            assert!(said.contains("ended on its steps limit"), "{said}");
+            assert!(
+                said.contains("on a run that was stopped (")
+                    && said.contains("its wall-time budget of 1 ms"),
+                "the activation names the wall that ended it: {said}"
+            );
+            assert!(!said.contains("steps limit"), "and not its steps: {said}");
         }
     }
+}
+
+/// An activation a run's deadline ends names the deadline (ADR 7390): the worker's first run
+/// builds its realm before it answers, which no 1 ms deadline admits, so the worker is killed,
+/// and the activation's sentence quotes the run's, which says how long the worker was given.
+/// It said "ended on its steps limit" for a run that had spent none, because a run a clock
+/// stops comes back past the steps it was handed.
+#[test]
+fn an_activation_a_run_s_deadline_ends_names_the_deadline() {
+    let template = [
+        field("Units", ""),
+        field("Total", &javascript("Units.rawValue * 2", "")),
+    ]
+    .concat();
+    let document = document(&template, &[("Units", "3"), ("Total", "")]);
+    let worker = Arc::new(
+        ScriptWorker::with_program(WORKER)
+            .with_deadline(Duration::from_millis(1))
+            .with_wall(OUT_OF_THE_WAY),
+    );
+    let mut view = view_off_the_clock(&document, &worker);
+    view.activate_form_on_merge(&document);
+    let said = view.script_reports().join("\n");
+    assert_eq!(
+        shown(&view, &document, "Total").as_deref(),
+        Some(""),
+        "{said}"
+    );
+    assert!(
+        said.contains("on a run that was stopped (")
+            && said.contains("its worker had not answered after 1 ms and was stopped"),
+        "the activation names the deadline that ended it: {said}"
+    );
+    assert!(!said.contains("steps limit"), "and not its steps: {said}");
 }
 
 /// With no runner supplied, which is the level `off`, no worker starts and nothing is calculated.
@@ -510,6 +550,13 @@ fn held_to_the_sequence_budget(language: fn(&str, &str) -> String) {
     }
     let said = view.script_reports().join("\n");
     assert!(said.contains("ran longer than their budget"), "{said}");
+    assert!(
+        said.contains(
+            "on a run that was stopped (the scripts' sequence budget of 1000 ms was \
+                       spent before it ran)"
+        ),
+        "the activation names the sequence budget that ended it (ADR 7390): {said}"
+    );
 }
 
 /// An activation the sequence clock stops still says what the scripts it had already run ended

@@ -8,6 +8,8 @@ a host state the deadline and the wall "for a host whose verdicts must not be a 
 machine"; ADR 2525, the view state's one-second sequence budget; ADR 5501, which put a form's scripts
 through the confined worker.
 
+**Amended by ADR 7389 (session 2898): the third clock is a host's to state (`viewer_core::Command::SequenceBudget`), and both form-calculation tests state it out of the way. Amended by ADR 7390: an activation a clock ended names it.**
+
 ## The failure
 
 Round 2887's gate run failed `viewer-gtk`'s

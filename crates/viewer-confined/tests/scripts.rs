@@ -578,8 +578,50 @@ fn notes_of(events: impl IntoIterator<Item = Event>) -> Vec<String> {
         .collect()
 }
 
+/// A deadline, a wall and a sequence budget no run of these tests is meant to reach.
+const OUT_OF_THE_WAY: Duration = Duration::from_mins(1);
+
+/// The runners `Scripts::On` makes, `viewer_host::scripting`'s worker, with its deadline and its
+/// wall out of the way (ADR 5014).
+///
+/// The form tests ask whether the worker's form and the in-process one agree, and every clock
+/// between a keystroke and the calculated value makes that answer a measure of the machine: a
+/// calculation's questions cross to the worker's form and back, and on a loaded machine they
+/// outlast the run's deadline, the form realm's wall or the view state's one-second sequence
+/// budget. The run stops, the activation keeps nothing it calculated, and the fields differ for
+/// a reason that is not the subject. The first two are this runner's; the third is
+/// [`unhurried`]'s `Command::SequenceBudget` (ADRs 7333, 7389).
+#[derive(Debug)]
+struct Unhurried;
+
+impl viewer_core::ScriptRunners for Unhurried {
+    fn runner(&self) -> std::sync::Arc<dyn pdf_model::view::ScriptRunner> {
+        std::sync::Arc::new(
+            pdf_script_worker::ScriptWorker::new()
+                .with_deadline(OUT_OF_THE_WAY)
+                .with_wall(OUT_OF_THE_WAY),
+        )
+    }
+}
+
+/// What both sides are told after the open: sequences held to [`OUT_OF_THE_WAY`], then scripts
+/// run at `level` — by [`Unhurried`]'s runners at `on`, by `viewer_host::scripting`'s otherwise.
+fn unhurried(level: Scripts) -> [Command; 2] {
+    let scripting = match level {
+        Scripts::On => viewer_core::Scripting::Run(std::sync::Arc::new(Unhurried)),
+        other => viewer_host::scripting(other),
+    };
+    [
+        Command::SequenceBudget(OUT_OF_THE_WAY),
+        Command::Scripts(scripting),
+    ]
+}
+
 /// The hybrid form at `level` through the worker and in process: each side's fields once the
 /// commands have been handled, the notes each reported, and the calls the worker made.
+///
+/// Both sides open the document with scripts off and are then given [`unhurried`], so that the
+/// same runners and the same budget stand over both.
 fn the_form_on_both_sides(
     level: Scripts,
 ) -> (
@@ -590,7 +632,10 @@ fn the_form_on_both_sides(
     usize,
 ) {
     let bytes = hybrid_form();
-    let mut through = confined(&bytes, level);
+    let mut through = confined(&bytes, Scripts::Off);
+    through
+        .handle_all(&unhurried(level))
+        .expect("the level and the budget cross");
     let mut said_through = Vec::new();
     for command in presenting_and_typing() {
         said_through.extend(notes_of(
@@ -601,7 +646,10 @@ fn the_form_on_both_sides(
 
     let mut here = Viewer::new(400, 400, 1.0);
     let mut said_here = Vec::new();
-    for command in opening(&bytes, level) {
+    for command in opening(&bytes, Scripts::Off)
+        .into_iter()
+        .chain(unhurried(level))
+    {
         for _ in here.handle(command) {}
     }
     for command in presenting_and_typing() {
