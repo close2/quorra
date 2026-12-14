@@ -93,20 +93,6 @@ pub const EXCLUDED: &[Excluded] = &[
                  transmission a person did not see",
     },
     Excluded {
-        holder: Holder::App,
-        members: &["launchURL"],
-        kind: Member::Method,
-        reason: "leaves the machine: it is a link's question, under the host's level for links, \
-                 and a script may raise it only once the host carries a script's request",
-    },
-    Excluded {
-        holder: Holder::Doc,
-        members: &["submitForm"],
-        kind: Member::Method,
-        reason: "is a submission, under the host's level for submissions, and a script may ask \
-                 for one only once the host carries a script's request",
-    },
-    Excluded {
         holder: Holder::Field,
         members: &["browseForFileToSubmit", "buttonImportIcon"],
         kind: Member::Method,

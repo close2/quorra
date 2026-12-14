@@ -36,6 +36,7 @@ mod guard;
 mod jobs;
 mod members;
 mod pages;
+mod requests;
 mod util;
 mod window;
 pub mod xfa;

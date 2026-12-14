@@ -262,6 +262,45 @@ mod tests {
 
     /// Choosing a level for this document only departs from the window's, crosses as the
     /// document scope's command, can be taken back, and goes when a document opens.
+    /// The levels the reader set on the card's document scope survive a crashed worker: the
+    /// restart reopens the same document, and its `Opened` tells the new worker the departures
+    /// again rather than forgetting them as a newly opened document's (ADR 7254). The document
+    /// after it opens at the window's levels, as before.
+    #[test]
+    fn a_restart_carries_the_documents_departures_to_the_new_worker() {
+        let mut host = a_host();
+        host.departures = host
+            .departures
+            .with(Operation::FillInForm, Some(RestrictionLevel::On));
+        let departed = host.departures;
+        host.died(&viewer_confined::ConfinedError::WorkerDied {
+            detail: "killed by signal 6".to_owned(),
+        });
+        assert!(host.resume.is_some(), "a restart is owed");
+        let _open = opening(&mut host);
+        host.event(viewer_core::Event::Opened {
+            document: viewer_core::DocumentId(0),
+            pages: 1,
+        });
+        assert_eq!(host.departures, departed, "the reader's levels are kept");
+        let held = format!("{:?}", host.held);
+        assert!(
+            held.contains(&format!(
+                "{:?}",
+                Command::Restrict(RestrictionScope::Document(departed))
+            )),
+            "the new worker is told them: {held}"
+        );
+        host.event(viewer_core::Event::Opened {
+            document: viewer_core::DocumentId(0),
+            pages: 1,
+        });
+        assert!(
+            !host.departures.departs(),
+            "the next document opens at the window's levels"
+        );
+    }
+
     #[test]
     fn a_document_level_departs_and_goes_with_the_document() {
         let mut host = a_host();

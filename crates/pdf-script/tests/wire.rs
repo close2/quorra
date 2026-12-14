@@ -204,6 +204,28 @@ const WINDOW: pdf_model::view::WindowView = pdf_model::view::WindowView {
     layout: pdf_model::viewer_preferences::PageLayout::TwoPageLeft,
 };
 
+/// A URL a script asks to have opened, and the submit-form actions it states, with and without a
+/// list of fields (ADR 7253).
+fn request_edits() -> Vec<ScriptEdit> {
+    vec![
+        ScriptEdit::Launch {
+            url: "https://example.org/".to_owned(),
+        },
+        ScriptEdit::Submit {
+            url: "https://example.org/cgi".to_owned(),
+            fields: Some(vec!["name".to_owned(), String::new()]),
+            flags: pdf_model::action::SubmitFlags(0b10_0000_0110),
+            charset: Some("utf-8".to_owned()),
+        },
+        ScriptEdit::Submit {
+            url: String::new(),
+            fields: None,
+            flags: pdf_model::action::SubmitFlags(0),
+            charset: None,
+        },
+    ]
+}
+
 /// One change of each kind to the window's view (ADR 1736), steps along its history (ADR 2805),
 /// and a field's `/Opt` rewritten (ADR 1737).
 fn view_and_option_edits() -> Vec<ScriptEdit> {
@@ -368,6 +390,7 @@ fn outcome() -> Outcome {
         ]
         .into_iter()
         .chain(view_and_option_edits())
+        .chain(request_edits())
         .collect(),
         ending: Ending::Exceeded(Exceeded::Wall(Duration::from_millis(100))),
         refusals: vec![

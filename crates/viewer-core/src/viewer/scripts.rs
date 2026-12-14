@@ -372,6 +372,72 @@ impl Viewer {
         }
     }
 
+    /// Every link a document's script asked to have opened and every form it asked to have
+    /// submitted, each raised as the event the action it stands for raises — §12.6.4.8's
+    /// [`Event::OpenUri`] and §12.7.6.2's [`Event::Submit`] — so that the host's level for links or
+    /// for submissions decides it as it decides a click's: "a script raising the question a link
+    /// raises and never more" (`doc/questions/A193` answer 4, ADR 7253).
+    ///
+    /// Every document's, as a form's submits are: a script runs in the document it belongs to, and
+    /// a host asks about the request by the document it names. Each request is said first, since
+    /// a person who clicked nothing is owed the fact that the document, not they, asked.
+    pub(super) fn carry_out_script_requests(&mut self, events: &mut Vec<Event>) {
+        use pdf_model::view::ScriptRequest;
+
+        for (id, open) in &mut self.documents {
+            let requests = open.view.take_script_requests();
+            if requests.is_empty() {
+                continue;
+            }
+            let before = open.view.clone();
+            let mut outcome = crate::interact::Outcome::default();
+            for request in requests {
+                match request {
+                    ScriptRequest::Launch(uri) => {
+                        outcome.notes.push(format!(
+                            "a script of the document asks for {uri:?} to be opened, which is \
+                             asked as a link's URI is (ADR 7253)"
+                        ));
+                        outcome.uris.push(uri);
+                    }
+                    ScriptRequest::Submit(action) => {
+                        outcome.notes.push(format!(
+                            "a script of the document asks for the form to be submitted to \
+                             {:?}, which is asked as a submit-form action's submission is (ADR \
+                             7253)",
+                            action.url
+                        ));
+                        crate::interact::script_submitted(
+                            &open.document,
+                            &mut open.view,
+                            &action,
+                            &mut outcome,
+                        );
+                    }
+                }
+            }
+            if open.view != before {
+                open.stale();
+            }
+            if !outcome.notes.is_empty() {
+                events.push(Event::Reported {
+                    document: *id,
+                    page: Some(open.page_index),
+                    notes: outcome.notes,
+                });
+            }
+            for uri in outcome.uris {
+                events.push(Event::OpenUri { document: *id, uri });
+            }
+            for submission in outcome.submissions {
+                events.push(Event::Submit {
+                    document: *id,
+                    submission: Box::new(submission),
+                });
+            }
+        }
+    }
+
     /// Every question a document's script is waiting on, put after the command that raised it
     /// (ADR 1628).
     ///

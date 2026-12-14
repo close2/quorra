@@ -149,6 +149,9 @@ impl Host {
                 self.confined = None;
                 // A save the dead worker owed is never answered, and the next worker is owed none.
                 self.saves_owed = 0;
+                // The document scope's levels are the reader's for this document, which the
+                // restart reopens: kept for its `Opened` (ADR 7254).
+                self.carried_departures = Some(self.departures);
                 eprintln!(
                     "{problem}; starting another and returning to page {} at the magnification \
                      and position the reader was at — attempt {} of {}.",

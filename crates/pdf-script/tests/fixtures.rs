@@ -14,9 +14,10 @@
 
 use std::time::Instant;
 
+use pdf_model::action::SubmitFlags;
 use pdf_model::aform::{Call, Trigger};
 use pdf_model::view::{
-    Alignment, BorderStyle, Display, FieldState, FieldType, ScriptSite, WidgetState,
+    Alignment, BorderStyle, Display, FieldState, FieldType, ScriptEdit, ScriptSite, WidgetState,
 };
 use pdf_script::{Budget, Ending, Event, Exceeded, Outcome, RefusalKind, Request, run};
 
@@ -344,41 +345,122 @@ fn get_field_of_the_event_s_own_field_reads_its_value() {
     assert_eq!(ran.value.as_deref(), Some("7!"), "{ran:?}");
 }
 
+/// Adobe's reference ("app methods", `launchURL`; "Doc methods", `getURL`), at `ab3b42a7`: each
+/// takes `cURL` first. `doc/questions/A193` answer 4 makes the call the question a link raises, so
+/// the run refuses nothing and hands the URL out as data (ADR 7253).
 #[test]
-fn launch_url_is_refused_by_name_and_logged_even_when_caught() {
+fn launch_url_and_get_url_hand_their_url_out_and_refuse_nothing() {
     let ran = outcome(&request(
         Trigger::Format,
-        r#"try { app.launchURL("https://example.org/"); } catch (e) { console.println(e.name); }
+        r#"app.launchURL("https://example.org/", true);
+           this.getURL({ cURL: "https://example.org/b", bAppend: true });
            event.value = "after";"#,
         "1",
         "",
         false,
     ));
     assert_eq!(ran.ending, Ending::Finished);
+    assert!(ran.refusals.is_empty(), "{:?}", ran.refusals);
     assert_eq!(ran.value.as_deref(), Some("after"));
-    let refusal = ran.refusals.first().expect("the refusal is recorded");
-    assert_eq!(refusal.member, "app.launchURL");
-    assert!(matches!(refusal.kind, RefusalKind::Excluded(_)));
-    assert_eq!(ran.log, vec!["NotAllowedError".to_owned()]);
+    assert_eq!(
+        ran.edits,
+        vec![
+            ScriptEdit::Launch {
+                url: "https://example.org/".to_owned()
+            },
+            ScriptEdit::Launch {
+                url: "https://example.org/b".to_owned()
+            },
+        ]
+    );
 }
 
+/// The reference's note under both: "File and JavaScript URLs can be executed only when operating
+/// in a privileged context", and no context here is privileged (RFC 0008 section 4.3).
 #[test]
-fn submit_form_is_refused_by_name_and_stops_an_uncaught_script() {
+fn a_file_or_javascript_url_is_refused_by_name() {
+    let ran = outcome(&request(
+        Trigger::Format,
+        r#"try { app.launchURL(" FILE:///etc/passwd"); } catch (e) { console.println(e.name); }
+           try { this.getURL("javascript:void 0"); } catch (e) { console.println(e.name); }"#,
+        "1",
+        "",
+        false,
+    ));
+    assert!(ran.edits.is_empty(), "{:?}", ran.edits);
+    let members: Vec<&str> = ran.refusals.iter().map(|r| r.member.as_str()).collect();
+    assert_eq!(members, ["app.launchURL", "this.getURL"]);
+    assert_eq!(ran.log, ["NotAllowedError", "NotAllowedError"]);
+}
+
+/// `this.submitForm`'s arguments onto Table 239 and Table 240 (ADR 7253): positional, with the
+/// deprecated `bFDF` false meaning HTML (bit 3), `bEmpty` bit 2, a field named by a string.
+#[test]
+fn submit_form_states_the_submit_form_action_its_arguments_give() {
     let ran = outcome(&request(
         Trigger::Keystroke,
-        r#"this.submitForm("https://example.org/"); event.rc = false;"#,
+        r#"this.submitForm("https://example.org/cgi", false, true, "name", true);"#,
+        "1",
+        "",
+        true,
+    ));
+    assert_eq!(ran.ending, Ending::Finished);
+    assert!(ran.refusals.is_empty(), "{:?}", ran.refusals);
+    assert_eq!(
+        ran.edits,
+        vec![ScriptEdit::Submit {
+            url: "https://example.org/cgi".to_owned(),
+            fields: Some(vec!["name".to_owned()]),
+            flags: SubmitFlags((1 << 1) | (1 << 2) | (1 << 3)),
+            charset: None,
+        }]
+    );
+}
+
+/// The object form, `cSubmitAs` before every deprecated flag (the reference's priority), an empty
+/// list submitting no field, and an argument Table 239 cannot state said rather than dropped.
+#[test]
+fn submit_form_reads_its_object_form_and_says_what_it_cannot_carry() {
+    let ran = outcome(&request(
+        Trigger::Keystroke,
+        r#"this.submitForm({ cURL: "https://example.org/x", cSubmitAs: "xfdf", bPDF: true,
+             aFields: [], bCanonical: true, cCharset: "utf-8", cPassword: "secret" });"#,
+        "1",
+        "",
+        true,
+    ));
+    assert_eq!(
+        ran.edits,
+        vec![ScriptEdit::Submit {
+            url: "https://example.org/x".to_owned(),
+            fields: Some(Vec::new()),
+            flags: SubmitFlags((1 << 5) | (1 << 9)),
+            charset: Some("utf-8".to_owned()),
+        }]
+    );
+    assert!(
+        ran.notes.iter().any(|note| note.contains("cPassword")),
+        "{:?}",
+        ran.notes
+    );
+}
+
+/// A packaging no submit-form action states is not a request an action raises, so it is refused by
+/// name, and the uncaught throw stops the script.
+#[test]
+fn submit_form_as_xdp_is_refused_by_name() {
+    let ran = outcome(&request(
+        Trigger::Keystroke,
+        r#"this.submitForm({ cURL: "https://example.org/", cSubmitAs: "XDP" }); event.rc = false;"#,
         "1",
         "",
         true,
     ));
     assert!(ran.rc, "the line after the refused call did not run");
+    assert!(ran.edits.is_empty(), "{:?}", ran.edits);
     let refusal = ran.refusals.first().expect("the refusal is recorded");
     assert_eq!(refusal.member, "this.submitForm");
-    assert!(
-        refusal.sentence().contains("Tier 2"),
-        "{}",
-        refusal.sentence()
-    );
+    assert!(matches!(refusal.kind, RefusalKind::Unreachable(_)));
     assert!(matches!(ran.ending, Ending::Threw(_)), "{:?}", ran.ending);
 }
 

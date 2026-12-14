@@ -73,8 +73,18 @@ impl Host {
                 // The next document's attempts start from nothing (`Asking::opened`'s rule).
                 self.asking.opened();
                 // A document opens at the window's levels, so the card's document scope goes back
-                // to them too: the core's `Open` forgets the departures (ADR 1145).
-                self.departures = viewer_core::RestrictionOverride::NONE;
+                // to them too: the core's `Open` forgets the departures (ADR 1145). The one
+                // exception is the document a restart reopened, whose departures the reader set
+                // before its worker died: they are told to the new worker again (ADR 7254).
+                self.departures = self
+                    .carried_departures
+                    .take()
+                    .unwrap_or(viewer_core::RestrictionOverride::NONE);
+                if self.departures.departs() {
+                    self.dispatch(Command::Restrict(viewer_core::RestrictionScope::Document(
+                        self.departures,
+                    )));
+                }
                 self.report_due.opened();
                 // A document opens where its own view says, which the viewer states as a
                 // `PageChanged` when it is not the first page. Until it does, this is page one.

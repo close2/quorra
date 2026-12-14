@@ -115,6 +115,7 @@ impl ViewState {
                 ScriptEdit::Bookmark { number, generation } => {
                     self.ask_bookmark(*number, *generation);
                 }
+                ScriptEdit::Launch { .. } | ScriptEdit::Submit { .. } => self.ask_for(edit),
             }
         }
         applied.drawn =

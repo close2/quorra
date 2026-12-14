@@ -931,6 +931,25 @@ fn submitted(
     );
 }
 
+/// A script's `this.submitForm`, carried out as the submit-form action its arguments state with no
+/// click to read Table 240 bit 5's coordinates from, and handed to the host as a widget's action's
+/// submission is, under the same level for submissions (`doc/questions/A193` answer 4, ADR 7253).
+pub(crate) fn script_submitted(
+    document: &Document,
+    view: &mut pdf_model::view::ViewState,
+    submit: &pdf_model::action::SubmitForm,
+    outcome: &mut Outcome,
+) {
+    submitted(
+        document,
+        view,
+        submit,
+        None,
+        "a script's this.submitForm",
+        outcome,
+    );
+}
+
 /// A `submit` a hybrid form's own event performed (XFA 3.3 pages 450–453 and 858; ADR 2738), carried
 /// out as the submit-form action it states, between the form's `preSubmit` and `postSubmit` events
 /// as for one a widget's action states: page 446's standard submit processing is the same for

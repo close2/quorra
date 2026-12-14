@@ -395,6 +395,9 @@ pub(super) struct Scripting {
     /// The outline as a realm is told it, once a script has needed it, and the items scripts
     /// executed (ADR 1934).
     pub(super) bookmarks: super::script_bookmarks::Bookmarks,
+    /// The links scripts asked to have opened and the forms they asked to have submitted, in the
+    /// order asked, until a host takes them (ADR 7253).
+    pub(super) requests: Vec<super::ScriptRequest>,
 }
 
 /// Most console requests a view state holds for a host: a script that clears the console in a

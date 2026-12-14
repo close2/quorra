@@ -413,7 +413,11 @@ window runs them at the same levels: the level crosses to its view worker as a c
 is handed a relay per document, and each run comes back over the pipe to the runner the window made
 (`crates/viewer-confined/src/window_runners.rs`, ADRs 5382, 5397), a form's script asking the
 worker's form its questions inside that run (ADR 5501). What a script may reach is this document and
-this viewer and nothing beyond (ADR 1904).
+this viewer and nothing beyond (ADR 1904), with two calls that reach past it only as requests:
+`app.launchURL` (and `this.getURL`) and `this.submitForm` leave the worker as data, and the viewer
+raises them as the very `Event::OpenUri` and `Event::Submit` a link and a submit-form action raise, so
+the host's levels for links and for submissions decide them — "a script raising the question a link
+raises and never more" (`doc/questions/A193-does-the-owner-accept-rfc-0008-and-how-does-it-answer-its-eleven-questions.md` answer 4, ADR 7253).
 
 ```mermaid
 flowchart TD
@@ -447,7 +451,8 @@ flowchart TD
 `crates/pdf-script-worker/src/client.rs`, `crates/pdf-script-worker/src/worker.rs`,
 `crates/viewer-host/src/policy.rs`, `crates/viewer-confined/src/window_runners.rs`,
 `doc/rfc/0008-a-script-is-a-document-acting-on-its-reader.md`, ADR 1579, ADR 1591, ADR 1602,
-ADR 1603, ADR 1608, ADR 1609, ADR 1616, ADR 1627, ADR 1904, ADR 5382, ADR 5397 and ADR 5501.
+ADR 1603, ADR 1608, ADR 1609, ADR 1616, ADR 1627, ADR 1904, ADR 5382, ADR 5397, ADR 5501 and
+ADR 7253.
 Redraw it when the order of the commit's triggers changes, when a third tier appears, when the
 worker stops being a process of its own, when a lost worker's realm is rebuilt from anything but the
 fields and the document-level scripts, or when the default level changes.

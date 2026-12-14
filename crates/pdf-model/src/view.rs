@@ -40,6 +40,7 @@ mod pages;
 mod script_annotations;
 mod script_bookmarks;
 mod script_model;
+mod script_requests;
 mod script_sites;
 mod script_timers;
 mod scripts;
@@ -66,6 +67,7 @@ pub use script_model::{
     PageState, Property, ScriptEdit, ScriptSite, Sound, TextFlag, ViewChange, WidgetState,
     WindowView, ZoomType,
 };
+pub use script_requests::{MAX_SCRIPT_REQUESTS, ScriptRequest};
 pub use script_sites::ScriptsRan;
 pub use script_timers::{MAX_TIMER_RUN, MAX_TIMERS, MIN_PERIOD, OVERLONG_RUNS, SCRIPT_SHARE};
 pub(crate) use scripts::MAX_SCRIPT_BYTES;

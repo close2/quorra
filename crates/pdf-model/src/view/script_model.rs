@@ -1178,6 +1178,29 @@ pub enum ScriptEdit {
         /// Its generation number.
         generation: u16,
     },
+    /// `app.launchURL(cURL, bNewFrame)` or `this.getURL(cURL, bAppend)`: a URL a script asks to
+    /// have opened, which a host asks about exactly as it asks about §12.6.4.8's URI action — the
+    /// question a link raises, under the level for links, and never more (`doc/questions/A193`
+    /// answer 4; [`ViewState::take_script_requests`], ADR 7253).
+    Launch {
+        /// The URL, as the script spelled it.
+        url: String,
+    },
+    /// `this.submitForm(…)`: §12.7.6.2's submit-form action as the script's arguments state it in
+    /// Table 239's and Table 240's terms, composed and handed to a host as a widget's submit-form
+    /// action is, under the level for submissions (`doc/questions/A193` answer 4,
+    /// [`ViewState::take_script_requests`], ADR 7253).
+    Submit {
+        /// `cURL`: Table 239's `/F`.
+        url: String,
+        /// `aFields`: Table 239's `/Fields` as fully qualified names, which is how a script names a
+        /// field; `None` where the script gave none.
+        fields: Option<Vec<String>>,
+        /// Table 240's flags the arguments set.
+        flags: crate::action::SubmitFlags,
+        /// `cCharset`: Table 239's `/CharSet`.
+        charset: Option<String>,
+    },
 }
 
 /// What a script asked of the host's console (ADR 1762): Adobe's "console methods", each a
@@ -1253,7 +1276,9 @@ impl ScriptEdit {
             | Self::Calculation { .. }
             | Self::View { .. }
             | Self::Console(_)
-            | Self::Bookmark { .. } => false,
+            | Self::Bookmark { .. }
+            | Self::Launch { .. }
+            | Self::Submit { .. } => false,
         }
     }
 }

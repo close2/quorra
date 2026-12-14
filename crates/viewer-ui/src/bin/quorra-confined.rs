@@ -314,6 +314,10 @@ struct Host {
     /// card's document scope and gone when a document opens, as the core's `Open` forgets them
     /// (ADRs 1145, 7221).
     departures: viewer_core::RestrictionOverride,
+    /// The departures a crashed worker's document had, kept from the death to the reopened
+    /// document's `Opened`, where they are sent to the new worker rather than forgotten: a restart
+    /// reopens the reader's document, it does not open another (ADR 7254).
+    carried_departures: Option<viewer_core::RestrictionOverride>,
     /// How many saves the reader asked for that no `Event::Saved` has answered yet. A worker's
     /// `Saved` is written only while one is owed, so a worker cannot write beside the document
     /// unasked (review 2385's W01, ADR 4039).
@@ -425,6 +429,7 @@ impl Host {
             reader: viewer_host::ReaderWords::default(),
             restrictions: viewer_core::RestrictionPolicy::default(),
             departures: viewer_core::RestrictionOverride::NONE,
+            carried_departures: None,
             saves_owed: 0,
             typing: None,
             modifiers: winit::keyboard::ModifiersState::empty(),

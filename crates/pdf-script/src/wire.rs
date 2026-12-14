@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use pdf_model::action::{PageTrigger, Trigger as AnnotationTrigger};
+use pdf_model::action::{PageTrigger, SubmitFlags, Trigger as AnnotationTrigger};
 use pdf_model::aform::Trigger;
 use pdf_model::destination::View;
 use pdf_model::form::Choice;
@@ -45,8 +45,9 @@ use crate::{
 /// held at the event, the field's rich value, a widget's line width and its `/DA` font and size, a
 /// group's intent, the pages' words, and a request to the host's console (ADR 1762); 14 the
 /// outline, the item an outline item's script runs at, and an item executed (ADR 1934); 15 a step
-/// along the window's history of views (ADR 2805).
-pub const VERSION: u8 = 15;
+/// along the window's history of views (ADR 2805); 16 a URL a script asks to have opened and a
+/// submit-form action it states (ADR 7253).
+pub const VERSION: u8 = 16;
 
 /// The console's three requests, in the order their tag counts them (ADR 1762).
 const CONSOLE_COMMANDS: [ConsoleCommand; 3] = [
@@ -847,7 +848,40 @@ fn put_edit(out: &mut Vec<u8>, edit: &ScriptEdit) {
             put_u32(out, *number);
             out.extend_from_slice(&generation.to_le_bytes());
         }
+        ScriptEdit::Launch { url } => {
+            put_u8(out, 17);
+            put_str(out, url);
+        }
+        ScriptEdit::Submit { .. } => put_submit(out, edit),
     }
+}
+
+/// Writes a script's submit-form action (ADR 7253): Table 239's `/F`, `/Fields` by name where the
+/// script gave a list, `/Flags` and `/CharSet`.
+fn put_submit(out: &mut Vec<u8>, edit: &ScriptEdit) {
+    let ScriptEdit::Submit {
+        url,
+        fields,
+        flags,
+        charset,
+    } = edit
+    else {
+        return;
+    };
+    put_u8(out, 18);
+    put_str(out, url);
+    match fields {
+        None => put_bool(out, false),
+        Some(fields) => {
+            put_bool(out, true);
+            put_len(out, fields.len());
+            for field in fields {
+                put_str(out, field);
+            }
+        }
+    }
+    put_u32(out, flags.0);
+    put_optional(out, charset.as_deref());
 }
 
 /// Writes one of the three edits a host's clock or speaker carries out: a timer set, a timer
@@ -1497,6 +1531,28 @@ impl<'a> Reader<'a> {
                 number: self.u32()?,
                 generation: u16::from_le_bytes(self.array()?),
             },
+            17 => ScriptEdit::Launch {
+                url: self.string()?,
+            },
+            18 => {
+                let url = self.string()?;
+                let fields = if self.boolean()? {
+                    let count = self.count()?;
+                    let mut fields = Vec::new();
+                    for _ in 0..count {
+                        fields.push(self.string()?);
+                    }
+                    Some(fields)
+                } else {
+                    None
+                };
+                ScriptEdit::Submit {
+                    url,
+                    fields,
+                    flags: SubmitFlags(self.u32()?),
+                    charset: self.optional()?,
+                }
+            }
             _ => return Err(WireError::Invalid("edit")),
         })
     }

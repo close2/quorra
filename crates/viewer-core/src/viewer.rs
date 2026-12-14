@@ -430,6 +430,7 @@ impl Viewer {
         self.carry_out_focus_requests(&mut events);
         self.carry_out_view_requests(&mut events);
         self.carry_out_bookmark_requests(&mut events);
+        self.carry_out_script_requests(&mut events);
         self.say_what_scripts_said(&mut events);
         self.ask_about_scripts(&mut events);
         self.send_form_submits(&mut events);
@@ -473,6 +474,9 @@ impl Viewer {
                     open.view.activate_form_on_close(&open.document);
                 }
                 self.say_what_scripts_said(events);
+                // A closing script's link or submission is asked before its document goes, since
+                // a submission is composed from the document's fields (ADR 7253).
+                self.carry_out_script_requests(events);
                 if self.documents.remove(&id).is_some() {
                     events.push(Event::Closed(id));
                 }

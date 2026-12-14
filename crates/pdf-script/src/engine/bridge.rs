@@ -313,6 +313,7 @@ fn document(context: &mut Context) -> JsResult<()> {
     super::window::install(&global, context)?;
     super::annotations::install(&global, context)?;
     super::bookmarks::install(&global, context)?;
+    super::requests::document(&global, context)?;
     refusers(&global, Holder::Doc, context)?;
     refusers(&global, Holder::Global, context)?;
 
@@ -321,6 +322,7 @@ fn document(context: &mut Context) -> JsResult<()> {
     members::app(&app, context)?;
     super::pages::app(&app, context)?;
     super::window::app(&app, context)?;
+    super::requests::app(&app, context)?;
     refusers(&app, Holder::App, context)?;
     data(&global, "app", JsValue::from(app), false, context)?;
     let util = ObjectInitializer::new(context).build();
