@@ -29,6 +29,7 @@ mod font_notes_on_every_page;
 mod font_paint_type_audit;
 mod font_subset_reader_audit;
 mod glyph_clip_direction;
+mod hidden_objects;
 mod logical_order;
 mod null_font_substitute;
 mod ocr_text_layer;

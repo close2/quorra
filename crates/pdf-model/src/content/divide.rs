@@ -1174,6 +1174,9 @@ struct PieceRun {
     marked: Vec<super::MarkedSpan>,
     /// §14.7.5.3's objects the piece drew by `Do`, each closed inside its own operator.
     objects: Vec<super::ObjectSpan>,
+    /// The objects the piece met, and whether it showed each; see
+    /// [`super::Interpretation::hidden_objects`].
+    met_objects: std::collections::BTreeMap<pdf_syntax::ObjectId, super::Presence>,
     associated: Vec<(Range<usize>, crate::attachment::Attachment)>,
     measured_xobjects: Vec<crate::measurement::MeasuredXObject>,
     /// The extents of sections with an `/MCID` still open, which only the last piece may leave.
@@ -1339,6 +1342,9 @@ impl Interpreter<'_> {
         self.artifacts.append(&mut run.artifacts);
         self.marked.append(&mut run.marked);
         self.object_items.append(&mut run.objects);
+        for (object, presence) in std::mem::take(&mut run.met_objects) {
+            self.meet_object(object, presence);
+        }
         self.associated.append(&mut run.associated);
         self.measured_xobjects.append(&mut run.measured_xobjects);
         self.marking.append(&mut run.marking);
@@ -1572,6 +1578,7 @@ fn run_piece(
         artifacts: piece.artifacts,
         marked: piece.marked,
         objects: piece.object_items,
+        met_objects: piece.met_objects,
         associated: piece.associated,
         measured_xobjects: piece.measured_xobjects,
         marking: piece.marking,

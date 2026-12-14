@@ -1088,6 +1088,27 @@ pub struct Interpretation {
     /// held only for a document making §14.8.1's claim. A copy off such a page whose fields the
     /// tree names stays in page order, which is the complete answer rather than a short one.
     pub objects: Vec<ObjectSpan>,
+    /// The form and image `XObject`s, appearance streams and annotations that §8.11's optional
+    /// content hid as a whole every time this page met them, each by the object it is.
+    ///
+    /// Table 93 says of a form's `/OC` that "\[i]f it is determined to be invisible, the entire
+    /// form shall be skipped, as if there were no Do operator to invoke it", and §8.11.3.3 hides an
+    /// annotation whose group is off; a `Do` inside a hidden section is skipped the same way
+    /// (§8.11.3.1). Nothing such an object holds is interpreted, so neither [`Self::marked`] nor
+    /// [`Self::objects`] can say anything about it — and a structure element whose content is
+    /// there would otherwise be indistinguishable from one whose content is on another page.
+    /// This is that statement: a §14.7.5.3 object reference to one of these, or a §14.7.5.2
+    /// sequence whose Table 357 `/Stm` names one, is content this page hid (ADR 7213).
+    ///
+    /// Only an object an indirect reference can name is recorded, because only such an object can
+    /// be a content item's `/Obj` or `/Stm`. An object drawn once and hidden once is not here: the
+    /// page showed it, and what it drew is in the other two lists. Empty, as [`Self::objects`] is,
+    /// on a document whose `/MarkInfo` does not state `/Marked true`.
+    ///
+    /// **What it cannot say**: a form nested inside one of these was never reached, so a sequence
+    /// whose `/Stm` names the inner form is not stated hidden; nor is one whose `/K` breaks
+    /// §14.7.5.2 by stating no `/Stm` for a sequence that lives in a form.
+    pub hidden_objects: std::collections::BTreeSet<ObjectId>,
     /// §14.13.5's associated files, each with the range of [`Self::text`] its section covered.
     ///
     /// One entry per file per `/AF`-tagged marked-content sequence. The clause's own example is

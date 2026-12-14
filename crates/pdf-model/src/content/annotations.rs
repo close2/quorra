@@ -15,7 +15,7 @@ use pdf_syntax::{Dictionary, Object, ObjectId};
 use crate::page::Page;
 
 use super::ext_gstate::{blend_mode, known_blend_mode};
-use super::report::{ContentStream, ObjectItem, ObjectSpan, Unsupported};
+use super::report::{ContentStream, ObjectItem, ObjectSpan, Presence, Unsupported};
 use super::{GraphicsState, Interpreter};
 
 impl Interpreter<'_> {
@@ -178,6 +178,34 @@ impl Interpreter<'_> {
         }
     }
 
+    /// Whether Table 93's `/OC` of an annotation's appearance stream skips it, recording the
+    /// meeting for [`super::Interpretation::hidden_objects`].
+    ///
+    /// §12.5.5 makes every appearance stream a form `XObject`, and Table 93 asks a form's `/OC`
+    /// before the form is processed: "If it is determined to be invisible, the entire form shall
+    /// be skipped, as if there were no Do operator to invoke it." The annotation dictionary's `/OC`
+    /// (§8.11.3.3) was asked before this, and both must show. A constructed appearance is no
+    /// stream the file wrote and states none. The annotation and its stream are both recorded,
+    /// because an object reference names the one and a marked-content reference's `/Stm` the
+    /// other (§14.7.5.2, §14.7.5.3).
+    fn appearance_skipped(
+        &mut self,
+        appearance: &crate::annotation::Appearance,
+        id: Option<ObjectId>,
+    ) -> bool {
+        let skipped = if let crate::annotation::Content::Stored(stream) = &appearance.content
+            && let Some(oc) = stream.dict.get("OC").cloned()
+        {
+            !self.shows_optional_content(&oc)
+        } else {
+            false
+        };
+        let presence = Presence::of(skipped);
+        self.note_met_object(id, presence);
+        self.note_met_object(appearance.source, presence);
+        skipped
+    }
+
     /// [`Self::draw_annotation`]'s body.
     fn draw_one_annotation(
         &mut self,
@@ -207,6 +235,7 @@ impl Interpreter<'_> {
         if let Some(oc) = dict.get("OC").cloned()
             && !self.shows_optional_content(&oc)
         {
+            self.note_met_object(id, Presence::HiddenByOptionalContent);
             return;
         }
         // §12.6.4.11: a hide action "hides or shows one or more annotations on the screen
@@ -300,21 +329,9 @@ impl Interpreter<'_> {
                 // is still in default user space and can undo what the page does to it.
                 self.view_dependent |= adjust.view_dependent;
                 let base = adjust.transform.then(base);
-                // §12.5.5: "Each appearance stream is a form XObject", and Table 93's `/OC` of
-                // a form is asked before the form is processed: "If it is determined to be
-                // invisible, the entire form shall be skipped, as if there were no Do operator
-                // to invoke it." The annotation dictionary's `/OC` (§8.11.3.3) was asked above,
-                // and both must show. A constructed appearance is no stream the file wrote and
-                // states none. Silent, as the annotation's is; a sound playing in the rectangle
-                // is still painted below, as it is over an appearance that draws nothing.
-                let skipped = if let crate::annotation::Content::Stored(stream) =
-                    &appearance.content
-                    && let Some(oc) = stream.dict.get("OC").cloned()
-                {
-                    !self.shows_optional_content(&oc)
-                } else {
-                    false
-                };
+                // Silent, as the annotation's own `/OC` is; a sound playing in the rectangle is
+                // still painted below, as it is over an appearance that draws nothing.
+                let skipped = self.appearance_skipped(&appearance, id);
                 if snapshot && let Some(background) = playing.take() {
                     self.draw_playing(dict, background, page_base);
                 }

@@ -1073,6 +1073,9 @@ pub(crate) struct Readback {
     /// which a copy in logical order places where the tree names them (ADR 1970) and §14.9's tree
     /// attributes to the element naming them. Empty on every untagged page.
     pub(crate) objects: Vec<pdf_model::content::ObjectSpan>,
+    /// The objects §8.11 hid every time the page met them (`Interpretation::hidden_objects`),
+    /// which §14.9's tree reads to leave out what nothing of is shown (ADR 7213).
+    pub(crate) hidden_objects: std::collections::BTreeSet<ObjectId>,
     /// §14.9's `/Alt`, `/E` and `/Lang` spans, kept beside them for the same reason.
     pub(crate) described: Vec<pdf_model::accessibility::Described>,
     /// The catalog's `/Lang`, which §14.9.2.3 makes the document-wide default.
@@ -1088,6 +1091,7 @@ impl Readback {
             marked: std::mem::take(&mut interpretation.marked),
             artifacts: std::mem::take(&mut interpretation.artifacts),
             objects: std::mem::take(&mut interpretation.objects),
+            hidden_objects: std::mem::take(&mut interpretation.hidden_objects),
             described: std::mem::take(&mut interpretation.described),
             language: interpretation.language.take(),
         }

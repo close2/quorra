@@ -6,7 +6,7 @@
 use pdf_render::Transform;
 use pdf_syntax::{Dictionary, Object};
 
-use super::report::{ContentStream, ObjectItem, ObjectSpan, Unsupported};
+use super::report::{ContentStream, ObjectItem, ObjectSpan, Presence, Unsupported};
 use super::run::{name_at, narrow};
 use super::transparency::GroupBody;
 use super::{GraphicsState, Interpreter};
@@ -71,6 +71,7 @@ impl Interpreter<'_> {
         if let Some(oc) = &group
             && !self.shows_optional_content(oc)
         {
+            self.note_met_object(named, Presence::HiddenByOptionalContent);
             // §8.9.5.4 step a), as Errata Collection 3 amends it: "[i]f the base image contains
             // an OC entry that specifies that the content is not visible, then nothing shall be
             // shown." Terminal — the `/Alternates` are **not** examined, because steps c) and d)
@@ -80,6 +81,7 @@ impl Interpreter<'_> {
             return;
         }
         if self.is_hidden() {
+            self.note_met_object(named, Presence::HiddenByOptionalContent);
             return;
         }
 
@@ -98,6 +100,7 @@ impl Interpreter<'_> {
         // `/MCID`, so what it draws is recorded here as the element's — without it, §14.8.2.2.2
         // would call its text an artifact by absence. Hidden content is not recorded: it was
         // returned from above.
+        self.note_met_object(named, Presence::Shown);
         let claimed = self
             .tagged
             .as_ref()
@@ -118,6 +121,35 @@ impl Interpreter<'_> {
                 enclosed_a_refusal: closed.is_some_and(|closed| closed.enclosed_a_refusal),
             },
         });
+    }
+
+    /// Records that this page met `object`, shown or hidden by §8.11 as a whole, for
+    /// [`super::Interpretation::hidden_objects`].
+    ///
+    /// Only on a page whose document claims §14.8's rules, as [`super::Interpretation::objects`]
+    /// is: the record exists for the structure tree, and an untagged page pays nothing for it.
+    pub(super) fn note_met_object(
+        &mut self,
+        object: Option<pdf_syntax::ObjectId>,
+        presence: Presence,
+    ) {
+        if self.tagged.is_some()
+            && let Some(object) = object
+        {
+            self.meet_object(object, presence);
+        }
+    }
+
+    /// Adds one meeting with `object` to what the page met: shown once is shown.
+    pub(super) fn meet_object(&mut self, object: pdf_syntax::ObjectId, presence: Presence) {
+        self.met_objects
+            .entry(object)
+            .and_modify(|met| {
+                if presence == Presence::Shown {
+                    *met = Presence::Shown;
+                }
+            })
+            .or_insert(presence);
     }
 
     /// Draws a form or image `XObject` that [`Self::draw_xobject`] found, and found visible.

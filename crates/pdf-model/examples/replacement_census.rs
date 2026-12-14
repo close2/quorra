@@ -157,6 +157,7 @@ fn differences(replaced: &Interpretation, whole: &Interpretation) -> Vec<&'stati
         inferred_separators,
         marked,
         objects,
+        hidden_objects,
         associated_files,
         measured_xobjects,
         language,
@@ -219,6 +220,10 @@ fn differences(replaced: &Interpretation, whole: &Interpretation) -> Vec<&'stati
     );
     differs(marked == &whole.marked, "§14.7.5.2's spans");
     differs(objects == &whole.objects, "§14.7.5.3's spans");
+    differs(
+        hidden_objects == &whole.hidden_objects,
+        "§8.11's hidden objects",
+    );
     differs(
         format!("{associated_files:?}") == format!("{:?}", whole.associated_files),
         "§14.13.5's associated files",

@@ -884,6 +884,38 @@ struct Drawn {
 }
 
 impl ContentItem {
+    /// Whether this page stated that §8.11 hid the whole of this item (ADR 7189, ADR 7213).
+    ///
+    /// - A sequence the page interpreted is hidden where every recording of it is
+    ///   [`Presence::HiddenByOptionalContent`]: it opened inside, or was, a section whose `/OC`
+    ///   is off.
+    /// - A sequence whose Table 357 `/Stm` names a form or an appearance stream §8.11 skipped
+    ///   every time the page met it is hidden though never interpreted: Table 93 skips such a
+    ///   form "as if there were no Do operator to invoke it", so nothing it holds was shown.
+    /// - An object reference (§14.7.5.3) is hidden where its annotation or `XObject` is one of
+    ///   those skipped objects.
+    ///
+    /// An item the page did not meet is not hidden, because absence is not evidence: its content
+    /// may be on another page, or in a form nested inside a skipped one, which was never reached.
+    fn hidden_on(self, page: &Readback<'_>) -> bool {
+        match self {
+            Self::Sequence(sequence) => {
+                if sequence
+                    .stream
+                    .is_some_and(|stream| page.hidden_objects.contains(&stream))
+                {
+                    return true;
+                }
+                let spans = sequence.of(page.marked);
+                !spans.is_empty()
+                    && spans
+                        .iter()
+                        .all(|span| span.presence == Presence::HiddenByOptionalContent)
+            }
+            Self::Object(object) => page.hidden_objects.contains(&object),
+        }
+    }
+
     /// What the page's interpretation recorded for this item.
     ///
     /// An object's text is only the part no marked-content sequence covers, because §14.7.5.3's
@@ -1194,33 +1226,18 @@ fn prune(
 /// the document's current state of optional content groups" for its features, and §14.8.2.4's
 /// `shall` is about what tagged PDF's *content* is, which the readback still holds.
 ///
-/// **Wholly hidden is stated, never inferred.** An element is withheld when every content item
-/// it encloses, its descendants' included, is a marked-content sequence the interpretation
-/// recorded on this page and every recording is [`pdf_model::content::Presence::HiddenByOptionalContent`].
-/// An object reference keeps it, because the interpretation records no presence for an object
-/// (a hidden one is not recorded at all, and absence says nothing); so does a sequence this page
-/// did not record, and an element with no content item. A sequence that opened shown and hides
-/// part of itself is shown, and `spoken` already leaves its hidden bytes out.
+/// **Wholly hidden is stated, never inferred.** An element is withheld when it encloses at least
+/// one content item, its descendants' included, and the page stated every one hidden
+/// ([`ContentItem::hidden_on`]). Anything the page did not state keeps it: an element with no
+/// content item, a sequence or an object this page did not meet. A sequence that opened shown and
+/// hides part of itself is shown, and `spoken` already leaves its hidden bytes out.
 pub(crate) fn withhold_hidden(
     gathered: Vec<(Option<usize>, Gathered)>,
     page: &Readback<'_>,
 ) -> Vec<(Option<usize>, Gathered)> {
-    prune(gathered, |entry| !wholly_hidden(&entry.items, page.marked))
-}
-
-/// Whether optional content hides every one of `items`, by [`withhold_hidden`]'s rule.
-fn wholly_hidden(items: &[ContentItem], marked: &[MarkedSpan]) -> bool {
-    !items.is_empty()
-        && items.iter().all(|item| match item {
-            ContentItem::Sequence(sequence) => {
-                let spans = sequence.of(marked);
-                !spans.is_empty()
-                    && spans
-                        .iter()
-                        .all(|span| span.presence == Presence::HiddenByOptionalContent)
-            }
-            ContentItem::Object(_) => false,
-        })
+    prune(gathered, |entry| {
+        entry.items.is_empty() || !entry.items.iter().all(|item| item.hidden_on(page))
+    })
 }
 
 /// What §14.9 says one element's span of the readback should be spoken as.
@@ -1895,6 +1912,8 @@ pub(crate) struct Readback<'a> {
     pub(crate) marked: &'a [MarkedSpan],
     /// §14.7.5.3's objects the structure tree claims, with the range of the readback each covers.
     pub(crate) objects: &'a [ObjectSpan],
+    /// The objects §8.11 hid every time this page met them, which [`withhold_hidden`] reads.
+    pub(crate) hidden_objects: &'a BTreeSet<ObjectId>,
     /// §14.9's substitutions the interpreter recorded inside those sequences.
     pub(crate) described: &'a [Described],
     /// The bytes of [`Self::text`] whose codes §8.11 hid, which no element speaks (ADR 7149).

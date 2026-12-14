@@ -1786,6 +1786,7 @@ impl<'a> Interpreter<'a> {
                 .then(|| crate::structure::Tree::of(document))
                 .flatten(),
             object_items: Vec::new(),
+            met_objects: BTreeMap::new(),
             stream_structures: BTreeMap::new(),
             output_intent,
             grey,
@@ -1934,6 +1935,7 @@ impl<'a> Interpreter<'a> {
             artifacts,
             marked,
             object_items,
+            met_objects,
             marking,
             associated,
             measured_xobjects,
@@ -2003,6 +2005,7 @@ impl<'a> Interpreter<'a> {
             artifacts: artifacts.clone(),
             marked: marked.clone(),
             object_items: object_items.clone(),
+            met_objects: met_objects.clone(),
             marking: marking.clone(),
             associated: associated.clone(),
             measured_xobjects: measured_xobjects.clone(),
@@ -2072,6 +2075,7 @@ impl<'a> Interpreter<'a> {
             artifacts,
             marked,
             object_items,
+            met_objects,
             marking,
             associated,
             measured_xobjects,
@@ -2127,6 +2131,7 @@ impl<'a> Interpreter<'a> {
         self.artifacts = artifacts;
         self.marked = marked;
         self.object_items = object_items;
+        self.met_objects = met_objects;
         self.marking = marking;
         self.associated = associated;
         self.measured_xobjects = measured_xobjects;
@@ -2237,6 +2242,9 @@ struct Checkpoint {
     /// in the tree — and without it every widget's value on a tagged form, and every form a tree
     /// names by `OBJR`, would be classified an artifact by absence.
     object_items: Vec<ObjectSpan>,
+    /// Every object a content item can name that this page met, and whether it was ever shown;
+    /// [`Interpretation::hidden_objects`] is what was not.
+    met_objects: BTreeMap<ObjectId, Presence>,
     /// Marked-content sequences a malformed content stream left open, which the annotation pass
     /// would otherwise close on a stack that had not been opened.
     marking: Vec<marked::OpenSequence>,
@@ -2757,6 +2765,14 @@ fn settle_finished_list(
 ///
 /// Split out because it is bookkeeping rather than interpretation, and because `interpret_with`
 /// is held to a hundred lines.
+/// The objects of [`Interpretation::hidden_objects`]: met on the page, and never shown there.
+fn hidden_every_time(met: &BTreeMap<ObjectId, Presence>) -> BTreeSet<ObjectId> {
+    met.iter()
+        .filter(|(_, presence)| **presence == Presence::HiddenByOptionalContent)
+        .map(|(object, _)| *object)
+        .collect()
+}
+
 fn finished(document: &Document, mut interpreter: Interpreter<'_>) -> Interpretation {
     interpreter.settle_list_charge();
     // The bound is asked every `CHECK_EVERY` operators and the presses join it at admission only,
@@ -2877,6 +2893,7 @@ fn finished(document: &Document, mut interpreter: Interpreter<'_>) -> Interpreta
         artifacts,
         marked: interpreter.marked,
         objects: interpreter.object_items,
+        hidden_objects: hidden_every_time(&interpreter.met_objects),
         inferred_separators: interpreter.inferred_separators,
         associated_files: interpreter.associated,
         measured_xobjects: interpreter.measured_xobjects,
@@ -3403,6 +3420,9 @@ struct Interpreter<'a> {
     /// in the tree — and without it every widget's value on a tagged form, and every form a tree
     /// names by `OBJR`, would be classified an artifact by absence.
     object_items: Vec<ObjectSpan>,
+    /// Every object a content item can name that this page met, and whether it was ever shown;
+    /// [`Interpretation::hidden_objects`] is what was not.
+    met_objects: BTreeMap<ObjectId, Presence>,
     /// The structure tree, for a document that claims §14.8's rules apply to it.
     ///
     /// `Some` only where the catalog's `/MarkInfo` states `/Marked true` — §14.8.1 makes that "a

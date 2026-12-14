@@ -3202,6 +3202,92 @@ fn a_section_whose_parts_a_layer_hides() -> Vec<u8> {
     assemble(&body)
 }
 
+/// What a layer hides inside a form or behind an object reference leaves the accessibility tree
+/// too, and comes back with the layer (ADR 7213).
+///
+/// Table 93 skips a form whose `/OC` is off "as if there were no Do operator to invoke it", and
+/// §8.11.3.1 skips a `Do` inside a hidden section the same way, so nothing such a form holds is
+/// interpreted; §8.11.3.3 hides an annotation whose group is off. The page states each skipped
+/// object, and an element whose content is a sequence there (§14.7.5.2's `/Stm`) or the object
+/// itself (§14.7.5.3's `/Obj`) is withheld by ADR 7189's rule.
+#[test]
+fn what_a_layer_hides_in_a_form_or_behind_an_object_reference_is_left_out_until_the_layer_is_on() {
+    let nodes = |viewer: &Viewer| -> Vec<(Option<usize>, String, String)> {
+        let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("the query always answers");
+        };
+        pages
+            .iter()
+            .flat_map(|page| page.nodes.iter())
+            .map(|node| (node.parent, node.role.clone(), node.name.trim().to_owned()))
+            .collect()
+    };
+    let mut viewer = open_600_by_200(objects_a_layer_hides());
+    let off = nodes(&viewer);
+    let names: Vec<&str> = off.iter().map(|(_, _, name)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Chapter", "Shown"],
+        "the form's sequence, the hidden form and the hidden annotation are withheld: {off:?}"
+    );
+    switch_the_one_group_on(&mut viewer);
+    let on = nodes(&viewer);
+    let names: Vec<&str> = on.iter().map(|(_, _, name)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Chapter", "Shown", "Inner", "An object", "A note"],
+        "with the layer on, every element is back: {on:?}"
+    );
+}
+
+/// A tagged page: a `Sect` titled `Chapter` holding a `P` of `Shown` on the page; a `P` titled
+/// `Inside a form` whose marked-content reference names a sequence of `Inner` inside the form
+/// `/Fm1`, drawn inside a section on a group the default configuration turns off; a `Figure` with
+/// `/Alt (An object)` whose object reference names the form `/Fm2`, whose own `/OC` is that group;
+/// and an `Annot` with `/Alt (A note)` naming a `Square` annotation whose `/OC` is that group.
+fn objects_a_layer_hides() -> Vec<u8> {
+    let content = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 150 Td (Shown) Tj ET EMC \
+                   /OC /oc1 BDC /Fm1 Do EMC q 1 0 0 1 300 100 cm /Fm2 Do Q";
+    let inner = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 100 Td (Inner) Tj ET EMC";
+    let square = "0 0 1 rg 0 0 50 50 re f";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R \
+         /MarkInfo << /Marked true >> /OCProperties << /OCGs [5 0 R] \
+         /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> /Properties << /oc1 5 0 R >> \
+         /XObject << /Fm1 13 0 R /Fm2 14 0 R >> >> /Annots [15 0 R] /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /OCG /Name (parts) >>\nendobj\n\
+         6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n\
+         7 0 obj\n<< /Type /StructTreeRoot /K [8 0 R] >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /Sect /T (Chapter) /P 7 0 R /Pg 3 0 R \
+         /K [9 0 R 10 0 R 11 0 R 12 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R /K [0] >>\nendobj\n\
+         10 0 obj\n<< /Type /StructElem /S /P /T (Inside a form) /P 8 0 R /Pg 3 0 R \
+         /K << /Type /MCR /Stm 13 0 R /MCID 0 >> >>\nendobj\n\
+         11 0 obj\n<< /Type /StructElem /S /Figure /Alt (An object) /P 8 0 R /Pg 3 0 R \
+         /K << /Type /OBJR /Obj 14 0 R >> >>\nendobj\n\
+         12 0 obj\n<< /Type /StructElem /S /Annot /Alt (A note) /P 8 0 R /Pg 3 0 R \
+         /K << /Type /OBJR /Obj 15 0 R >> >>\nendobj\n\
+         13 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] /StructParents 1 \
+         /Resources << /Font << /F1 6 0 R >> >> /Length {} >>\nstream\n{inner}\nendstream\nendobj\n\
+         14 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 50 50] /OC 5 0 R \
+         /StructParent 2 /Length {} >>\nstream\n{square}\nendstream\nendobj\n\
+         15 0 obj\n<< /Type /Annot /Subtype /Square /Rect [500 20 560 80] /OC 5 0 R \
+         /StructParent 3 /P 3 0 R /AP << /N 16 0 R >> >>\nendobj\n\
+         16 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 60 60] /Length {} >>\nstream\n\
+         {square}\nendstream\nendobj\n",
+        content.len(),
+        inner.len(),
+        square.len(),
+        square.len()
+    );
+    assemble(&body)
+}
+
 /// A tagged page of one `P` whose single marked-content sequence holds `Left`, then a section on
 /// a group the default configuration turns off holding `Secret` inside a `Span` with `/Alt
 /// (hush)`, then `Right`.

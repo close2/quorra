@@ -297,6 +297,7 @@ impl Viewer {
             hidden: &hidden,
             marked: &readback.marked,
             objects: &readback.objects,
+            hidden_objects: &readback.hidden_objects,
             described: &readback.described,
             places: &referenced.places,
             languages: &referenced.languages,
