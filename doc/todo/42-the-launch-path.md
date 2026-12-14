@@ -257,7 +257,10 @@ for a rule that is a property of the whole file. One stable sort and one bulk bu
 cross-reference streams are a compressed table, and a processor that wants object 12 must find its
 entry — which does not require materialising the other 101 317. Whether this tree can defer that is
 a question about `xref.rs`'s `Option<Location>` map (ADR 0100), and the answer changes what
-`was_recovered` and the writer can promise.
+`was_recovered` and the writer can promise. ADR 7414 argues the construction (review 2326 F11): a
+lookup answered newest section first from each section's records, the whole-chain statements
+computed on first ask, and the build gated on a callgrind split of the open between filing records
+and inflating streams, which is the measurement it runs first.
 
 **The floor this paragraph quoted was four hundred and eighty rounds old, and its *ranking* was
 what had rotted** — the total having been re-taken in the meantime and the composition not. It read

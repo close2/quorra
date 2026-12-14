@@ -96,7 +96,8 @@ pub struct XrefTable {
 
 impl XrefTable {
     /// The repairs reading this table needed: a rebuild, a chain cut short, a trailer or a
-    /// `startxref` found by scanning, a subsection renumbered.
+    /// `startxref` found by scanning, a subsection renumbered, and what the lexer and the parser
+    /// repaired in the table, its trailer or its stream's dictionary and extent.
     ///
     /// Carried here because the table is read before a [`crate::Document`] exists to record
     /// them; the document copies them into its own log when it is built.
@@ -110,6 +111,14 @@ impl XrefTable {
         self.repairs.record(Repair::new(class, at));
     }
 
+    /// Records the repairs a lexer or a parser made reading this table's own bytes, each already
+    /// at its file offset (ADR 7413).
+    fn note_parsed(&mut self, parsed: Vec<Repair>) {
+        for repair in parsed {
+            self.repairs.record(repair);
+        }
+    }
+
     /// Records what reading the section at `at` repaired: the entries it lost, and its own.
     fn note_section(&mut self, section: &Section, at: usize) {
         if section.lost > 0 || !section.unread.is_empty() {
@@ -117,6 +126,9 @@ impl XrefTable {
         }
         for class in &section.repaired {
             self.note(class, Site::Offset(at));
+        }
+        for repair in &section.parsed {
+            self.repairs.record(*repair);
         }
     }
 
@@ -1091,9 +1103,10 @@ pub fn rebuild(file: &FileBytes, limits: Limits, had_header: bool) -> SyntaxResu
     // A scanned table has no trailer, so find one. Without `/Root` the document cannot be
     // navigated, and the scan is the last chance to locate it.
     if table.trailer.get("Root").is_none()
-        && let Some(dict) = find_trailer_by_scan(input, limits, &stream_data)
+        && let Some((dict, parsed)) = find_trailer_by_scan(input, limits, &stream_data)
     {
         table.merge_trailer(&dict);
+        table.note_parsed(parsed);
     }
     // And in a file written entirely with cross-reference streams there is no `trailer`
     // keyword to find, because §7.5.8.1 forbids one:
@@ -1118,9 +1131,10 @@ pub fn rebuild(file: &FileBytes, limits: Limits, had_header: bool) -> SyntaxResu
     // document whose `startxref` is wrong opens as though it were not encrypted, and every
     // string and stream in it comes back as ciphertext that nothing reports (trap 5).
     if table.trailer.get("Root").is_none()
-        && let Some(dict) = find_xref_stream_trailer_by_scan(input, limits, &table)
+        && let Some((dict, parsed)) = find_xref_stream_trailer_by_scan(input, limits, &table)
     {
         table.merge_trailer(&dict);
+        table.note_parsed(parsed);
     }
     if table.trailer.get("Root").is_none()
         && let Some(id) = find_catalog_by_scan(input, limits, &table)
@@ -1352,6 +1366,15 @@ struct Section {
     /// The repairs reading this section needed, recorded by the chain's reader at the
     /// section's offset (ADR 3477).
     repaired: Vec<&'static RepairClass>,
+    /// The repairs the lexer and the parser made reading the section's own bytes — its table, its
+    /// trailer dictionary, its stream's dictionary and extent — each at the offset it was made.
+    ///
+    /// Offsets into the window [`read_section`] read until it returns, and file offsets after: no
+    /// object read here is read again through [`crate::Document`], so this is the one place these
+    /// repairs can be kept (ADR 7413). Each class names the clause the bytes depart from, and a
+    /// cross-reference stream's dictionary is §7.5.8.2's trailer, so a key written twice there is a
+    /// trailer key read once.
+    parsed: Vec<Repair>,
     /// The highest number of an in-use entry this section stated past its own `/Size`, which
     /// [`Section::ignoring_past_size`] took out of `entries`.
     past_size: Option<u32>,
@@ -1416,6 +1439,15 @@ impl Section {
             .iter()
             .any(|class| class.name == repair::TRAILER_UNREADABLE.name)
     }
+
+    /// The section with [`Self::parsed`]'s offsets, counted from the start of the window it was
+    /// read from, moved to file offsets: the window begins at `offset`.
+    fn placed_at(mut self, offset: usize) -> Self {
+        for repair in &mut self.parsed {
+            *repair = repair.placed(offset, None);
+        }
+        self
+    }
 }
 
 /// How many bytes a cross-reference section's window starts with.
@@ -1457,7 +1489,10 @@ fn read_section(
             // already bounded what reading it cost; the budget is the same one a stream meets.
             let section = match read_classic_table(file, &mut lexer, base, limits, read_position) {
                 Some(section) if section.entries.in_use.len() > budget => Err(past_budget()),
-                section => Ok(section),
+                section => Ok(section.map(|mut section| {
+                    section.parsed.extend_from_slice(lexer.repairs());
+                    section.placed_at(offset)
+                })),
             };
             return (section, lexer.examined());
         }
@@ -1468,7 +1503,10 @@ fn read_section(
             match parser.parse_indirect_object() {
                 Ok((_, object)) => object.as_stream().map_or(Ok(None), |stream| {
                     match read_xref_stream(stream, base, limits, budget, read_position) {
-                        Some(StreamRead::Read(section)) => Ok(Some(section)),
+                        Some(StreamRead::Read(mut section)) => {
+                            section.parsed.extend_from_slice(parser.repairs());
+                            Ok(Some(section.placed_at(offset)))
+                        }
                         Some(StreamRead::PastBudget) => Err(past_budget()),
                         None => Ok(None),
                     }
@@ -1585,16 +1623,7 @@ fn read_classic_table(
                 entries.extend(realigned(file, subsection, &mut repaired));
             }
             Some(crate::Token::Keyword(word)) if word == b"trailer" => {
-                let mut parser = Parser::at(lexer.input(), lexer.position(), limits);
-                let trailer = parser
-                    .parse_object()
-                    .ok()
-                    .and_then(|object| object.as_dict().cloned())
-                    .unwrap_or_else(|| {
-                        repaired.push(&repair::TRAILER_UNREADABLE);
-                        Dictionary::default()
-                    });
-                lexer.note_examined(parser.examined());
+                let (trailer, parsed) = trailer_after_keyword(lexer, limits, &mut repaired);
                 return Some(Section {
                     entries: Statements::of_classic(entries, read_position),
                     trailer,
@@ -1603,6 +1632,7 @@ fn read_classic_table(
                     classic: true,
                     free_head,
                     repaired,
+                    parsed,
                     past_size: None,
                 });
             }
@@ -1623,6 +1653,27 @@ fn read_classic_table(
         repaired,
         free_head,
     ))
+}
+
+/// The trailer dictionary that follows the `trailer` keyword at the lexer's cursor, beside the
+/// repairs parsing it needed at offsets into the lexer's input (ADR 7413). One that does not read
+/// is the empty dictionary, recorded in `repaired` as unreadable.
+fn trailer_after_keyword(
+    lexer: &mut crate::lexer::Lexer<'_>,
+    limits: Limits,
+    repaired: &mut Vec<&'static RepairClass>,
+) -> (Dictionary, Vec<Repair>) {
+    let mut parser = Parser::at(lexer.input(), lexer.position(), limits);
+    let trailer = parser
+        .parse_object()
+        .ok()
+        .and_then(|object| object.as_dict().cloned())
+        .unwrap_or_else(|| {
+            repaired.push(&repair::TRAILER_UNREADABLE);
+            Dictionary::default()
+        });
+    lexer.note_examined(parser.examined());
+    (trailer, parser.repairs().to_vec())
 }
 
 /// How many of a subsection's in-use entries are checked against the objects they point at.
@@ -1750,7 +1801,7 @@ fn finish(
     mut repaired: Vec<&'static RepairClass>,
     free_head: Option<u32>,
 ) -> Section {
-    let (trailer, looked) = find_trailer_from(lexer.input(), offset, limits);
+    let (trailer, looked, parsed) = find_trailer_from(lexer.input(), offset, limits);
     lexer.note_examined(looked);
     // The section ended without its `trailer` keyword where §7.5.5 puts it, so what follows
     // was searched for.
@@ -1767,6 +1818,7 @@ fn finish(
         classic: true,
         free_head,
         repaired,
+        parsed,
         past_size: None,
     }
 }
@@ -1885,6 +1937,7 @@ fn read_xref_stream(
         classic: false,
         free_head,
         repaired,
+        parsed: Vec::new(),
         past_size: None,
     }))
 }
@@ -2412,9 +2465,15 @@ fn last_startxref_from(input: &[u8], from: usize) -> Option<usize> {
 /// `startxref` that ends its update, so a `trailer` past it is the next update's — and that one's
 /// `/Prev` names this same section, which made a missing keyword read as a cycle and end the
 /// chain as though it were whole (review 2326 F03, ADR 4017).
-fn find_trailer_from(input: &[u8], offset: usize, limits: Limits) -> (Option<Dictionary>, usize) {
+///
+/// Third, the repairs parsing the dictionary needed, at offsets into `input` (ADR 7413).
+fn find_trailer_from(
+    input: &[u8],
+    offset: usize,
+    limits: Limits,
+) -> (Option<Dictionary>, usize, Vec<Repair>) {
     let Some(rest) = input.get(offset..) else {
-        return (None, input.len());
+        return (None, input.len(), Vec::new());
     };
     let update_end = rest
         .windows(b"startxref".len())
@@ -2433,7 +2492,7 @@ fn find_trailer_from(input: &[u8], offset: usize, limits: Limits) -> (Option<Dic
         .windows(b"trailer".len())
         .position(|window| window == b"trailer")
     else {
-        return (None, looked);
+        return (None, looked, Vec::new());
     };
     let at = offset
         .saturating_add(found)
@@ -2444,7 +2503,7 @@ fn find_trailer_from(input: &[u8], offset: usize, limits: Limits) -> (Option<Dic
         // A trailer that does not parse is recorded as `TRAILER_UNREADABLE` by `finish`.
         .ok()
         .and_then(|object| object.as_dict().cloned());
-    (trailer, parser.examined())
+    (trailer, parser.examined(), parser.repairs().to_vec())
 }
 
 /// Finds the last `trailer` dictionary anywhere in the file.
@@ -2454,11 +2513,13 @@ fn find_trailer_from(input: &[u8], offset: usize, limits: Limits) -> (Option<Dic
 ///
 /// A `trailer` inside the data of a stream the scan stepped over is the stream's bytes, for
 /// [`scan`]'s reason: an attached PDF's trailer is not this file's (ADR 4015).
+///
+/// Beside the dictionary, the repairs parsing it needed, at file offsets (ADR 7413).
 fn find_trailer_by_scan(
     input: &[u8],
     limits: Limits,
     stream_data: &[(usize, usize)],
-) -> Option<Dictionary> {
+) -> Option<(Dictionary, Vec<Repair>)> {
     let inside_data = |at: usize| {
         let index = stream_data.partition_point(|(from, _)| *from <= at);
         index
@@ -2472,14 +2533,17 @@ fn find_trailer_by_scan(
         .rev()
         .find(|(at, window)| *window == b"trailer" && !inside_data(*at))
         .map(|(at, _)| at)?;
-    Parser::at(input, found.saturating_add(b"trailer".len()), limits)
+    let mut parser = Parser::at(input, found.saturating_add(b"trailer".len()), limits);
+    parser
         .parse_object()
         // A trailer that does not parse leaves the table scanned, recorded as `XREF_REBUILT`.
         .ok()
         .and_then(|object| object.as_dict().cloned())
+        .map(|dict| (dict, parser.repairs().to_vec()))
 }
 
-/// Finds the last cross-reference stream's dictionary, which §7.5.8.2 makes a trailer.
+/// Finds the last cross-reference stream's dictionary, which §7.5.8.2 makes a trailer, beside
+/// the repairs parsing it needed at file offsets (ADR 7413).
 ///
 /// The companion to [`find_trailer_by_scan`] for the file §7.5.8.1 describes, which carries no
 /// `trailer` keyword at all — so without this a rebuild of such a file recovers `/Root` from
@@ -2497,7 +2561,7 @@ fn find_xref_stream_trailer_by_scan(
     input: &[u8],
     limits: Limits,
     table: &XrefTable,
-) -> Option<Dictionary> {
+) -> Option<(Dictionary, Vec<Repair>)> {
     let mut headers: Vec<usize> = table
         .object_numbers()
         .filter_map(|number| match table.location(number) {
@@ -2518,7 +2582,8 @@ fn find_xref_stream_trailer_by_scan(
     candidates.dedup();
 
     for offset in candidates.into_iter().rev() {
-        let Ok((_, object)) = Parser::at(input, offset, limits).parse_indirect_object() else {
+        let mut parser = Parser::at(input, offset, limits);
+        let Ok((_, object)) = parser.parse_indirect_object() else {
             continue;
         };
         let Some(dict) = object.as_dict() else {
@@ -2529,7 +2594,7 @@ fn find_xref_stream_trailer_by_scan(
             .and_then(Object::as_name)
             .is_some_and(|name| name == &"XRef")
         {
-            return Some(dict.clone());
+            return Some((dict.clone(), parser.repairs().to_vec()));
         }
     }
     None

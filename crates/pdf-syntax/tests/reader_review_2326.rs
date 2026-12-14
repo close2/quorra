@@ -415,3 +415,126 @@ fn a_rebuilt_update_reads_the_copy_further_into_the_file() {
         );
     }
 }
+
+/// Where a repair of `class` was logged at a file offset, each such offset.
+fn logged_offsets(document: &Document, class: &RepairClass) -> Vec<usize> {
+    document
+        .repairs()
+        .iter()
+        .filter(|repair| repair.class.name == class.name)
+        .filter_map(|repair| match repair.at {
+            repair::Site::Offset(offset) => Some(offset),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A catalog and an empty page tree, then the one cross-reference stream as object 3, whose
+/// `/Length` states `shortfall` bytes fewer than its data holds.
+fn stream_section_short_by(shortfall: usize) -> (Vec<u8>, usize) {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    let at = file.len();
+    let records = [
+        [0, 0, 65535],
+        [1, file.offset(1), 0],
+        [1, file.offset(2), 0],
+        [1, u64::try_from(at).expect("a few hundred bytes"), 0],
+    ];
+    let mut data = Vec::new();
+    for record in &records {
+        for (width, value) in [1_usize, 4, 2].into_iter().zip(record) {
+            data.extend_from_slice(&value.to_be_bytes()[8 - width..]);
+        }
+    }
+    file.stream(
+        3,
+        "/Type /XRef /Size 4 /W [1 4 2] /Root 1 0 R",
+        &(data.len() - shortfall).to_string(),
+        &data,
+    );
+    file.push(&format!("startxref\n{at}\n%%EOF\n"));
+    (file.bytes, at)
+}
+
+/// ISO 32000-2 §7.3.8.2 has a stream's `/Length` state "the number of bytes from the beginning of
+/// the line following the keyword stream to the last byte just before the keyword endstream", and
+/// §7.5.8.2 makes a cross-reference stream an ordinary stream in that respect. Review 2326 F02: the
+/// stream was read to its `endstream`, and the parser's record of that was dropped, so the one
+/// section of this file read as though it were well formed. The repair is logged at the file
+/// offset of the stream's object, which is where the section is.
+#[test]
+fn a_cross_reference_stream_with_a_wrong_length_is_a_repair() {
+    let (bytes, at) = stream_section_short_by(10);
+    let document = Document::open(bytes).expect("the stream is read to its endstream");
+    assert!(
+        object(&document, 1).as_dict().is_some(),
+        "the section was read, not rebuilt"
+    );
+    assert!(!logged(&document, &repair::XREF_REBUILT));
+    let offsets = logged_offsets(&document, &repair::STREAM_EXTENT_FROM_ENDSTREAM);
+    assert!(
+        offsets.iter().any(|&offset| offset >= at),
+        "the stream extent is a repair at a file offset in the section, not before {at}: {offsets:?}"
+    );
+
+    let (bytes, _) = stream_section_short_by(0);
+    let document = Document::open(bytes).expect("a well-formed stream section");
+    assert!(
+        !logged(&document, &repair::STREAM_EXTENT_FROM_ENDSTREAM),
+        "and a stream whose /Length is right is no repair"
+    );
+}
+
+/// A classic section whose trailer writes `/Root` twice, the first naming the catalog; and, where
+/// `findable` is false, a `startxref` that names no section, so the trailer is found by a scan.
+fn classic_with_root_twice(findable: bool) -> (Vec<u8>, usize) {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    let xref = file.len();
+    file.push("xref\n0 3\n0000000000 65535 f \n");
+    for number in 1..=2 {
+        file.push(&format!("{:010} 00000 n \n", file.offset(number)));
+    }
+    let trailer = file.len();
+    let named = if findable { xref } else { xref + 1 };
+    file.push(&format!(
+        "trailer\n<< /Size 3 /Root 1 0 R /Root 2 0 R >>\nstartxref\n{named}\n%%EOF\n"
+    ));
+    (file.bytes, trailer)
+}
+
+/// ISO 32000-2 §7.3.7: "[m]ultiple entries in the same dictionary shall not have the same key".
+/// A trailer is §7.5.5's dictionary, and Table 15's `/Root` there decides which catalog the reader
+/// opens, so a second `/Root` read without a word decided which document was shown in silence.
+/// Review 2326 F02: the parser that read the trailer of a classic section, and the one that read a
+/// trailer a rebuild found by scanning, each kept a record nobody read. The repair is logged at a
+/// file offset inside the trailer, and the first `/Root` is the one read.
+#[test]
+fn a_classic_trailer_with_root_twice_is_a_repair() {
+    for findable in [true, false] {
+        let (bytes, trailer) = classic_with_root_twice(findable);
+        let document = Document::open(bytes).expect("the trailer is read");
+        assert_eq!(
+            logged(&document, &repair::XREF_REBUILT),
+            !findable,
+            "the section is read where startxref names it (findable {findable})"
+        );
+        assert_eq!(
+            document.trailer().get("Root"),
+            Some(&Object::Reference(ObjectId {
+                number: 1,
+                generation: 0
+            })),
+            "the first /Root is read (findable {findable})"
+        );
+        let offsets = logged_offsets(&document, &repair::DUPLICATE_KEY);
+        assert!(
+            offsets.iter().any(|&offset| offset > trailer),
+            "the repeated key is a repair at a file offset in the trailer, past {trailer} \
+             (findable {findable}): {offsets:?}"
+        );
+    }
+}
