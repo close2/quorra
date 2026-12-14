@@ -685,11 +685,22 @@ pub enum Loss {
     /// and `/R` beside it): a person who could have repaired the `/AS` by hand loses the material,
     /// and a reader that guesses a state shows something the archive no longer can.
     UnselectedAppearance,
+    /// An embedded Type 2 `CIDFont` stating no `/CIDToGIDMap` in a file ISO 32000-2 describes,
+    /// written with the `Identity` this reader drew it through (ADR 7157).
+    ///
+    /// ISO 32000-2's Table 115 makes the entry required for a Type 2 `CIDFont` with an embedded
+    /// program and gives it no default, so the absence states no mapping; `pdf_font::composite`
+    /// reads it as the identity, as it reads `Identity`, and the page draws as it drew. What is
+    /// lost is the producer's silence: a reader with another reading of the absence — or one that
+    /// refuses the font for it — no longer meets the absence, and meets this reader's choice
+    /// instead. Where ISO 32000-1 describes the file the same write is its default restated and
+    /// loses nothing (ADR 2246).
+    CidToGidMapAsRead,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -738,6 +749,7 @@ impl Loss {
         Self::UnmappedStructureType,
         Self::AssociatedFileRelationship,
         Self::UnselectedAppearance,
+        Self::CidToGidMapAsRead,
     ];
 
     /// The word a caller authorises it by.
@@ -792,6 +804,7 @@ impl Loss {
             Self::UnmappedStructureType => "unmapped-structure-type",
             Self::AssociatedFileRelationship => "associated-file-relationship",
             Self::UnselectedAppearance => "unselected-appearance",
+            Self::CidToGidMapAsRead => "cid-to-gid-map-as-read",
         }
     }
 
@@ -1160,6 +1173,13 @@ impl Loss {
                  stay, and no page changes; what goes is the material a person could have chosen \
                  a state from by hand"
             }
+            Self::CidToGidMapAsRead => {
+                "an embedded Type 2 CIDFont stating no CIDToGIDMap in a file ISO 32000-2 \
+                 describes, where the entry is required and has no default, is written stating \
+                 Identity, the mapping this viewer drew it through, so every glyph draws as it \
+                 drew; the producer's silence is gone, which another reader may have read \
+                 another way or refused, and the report names the row"
+            }
         }
     }
 
@@ -1361,6 +1381,8 @@ pub struct Authorisations {
     pub associated_file_relationship: bool,
     /// Whether [`Loss::UnselectedAppearance`] was authorised.
     pub unselected_appearance: bool,
+    /// Whether [`Loss::CidToGidMapAsRead`] was authorised.
+    pub cid_to_gid_map_as_read: bool,
 }
 
 impl Authorisations {
@@ -1416,6 +1438,7 @@ impl Authorisations {
             Loss::UnmappedStructureType => self.unmapped_structure_type,
             Loss::AssociatedFileRelationship => self.associated_file_relationship,
             Loss::UnselectedAppearance => self.unselected_appearance,
+            Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read,
         }
     }
 
@@ -1478,6 +1501,7 @@ impl Authorisations {
             Loss::UnmappedStructureType => self.unmapped_structure_type = true,
             Loss::AssociatedFileRelationship => self.associated_file_relationship = true,
             Loss::UnselectedAppearance => self.unselected_appearance = true,
+            Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read = true,
         }
     }
 }
@@ -3046,6 +3070,26 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                     authorised,
                     prepared,
                 )
+            }
+        }
+        // An absent `/CIDToGIDMap` written `Identity` restates ISO 32000-1's default where that
+        // edition describes the file, and is this reader's reading of the silence where ISO
+        // 32000-2 does, at the loss `cid-to-gid-map-as-read` (ADRs 2246, 7157).
+        Answer::Stated(_, Rewrite::CidToGidIdentity, reinterprets) => {
+            match (
+                &prepared.owed.cid_to_gid,
+                prepared.obstacle(Rewrite::CidToGidIdentity),
+            ) {
+                (_, Some(because)) => Decision::Refused(because),
+                (Ok(sites), None) if sites.as_read => losing(
+                    Losses::one(Loss::CidToGidMapAsRead),
+                    Rewrite::CidToGidIdentity,
+                    authorised,
+                ),
+                (_, None) => Decision::Stated {
+                    rewrite: Rewrite::CidToGidIdentity,
+                    reinterprets,
+                },
             }
         }
         // A button whose states name no stream is written drawing nothing in each of them: the

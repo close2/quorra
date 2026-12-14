@@ -1348,19 +1348,15 @@ const CID_TO_GID_MAP_IN_ANOTHER_OBJECT: &str = "an embedded Type 2 CIDFont here 
      CIDToGIDMap that is neither a stream nor the name Identity, or what it is written in is not \
      a dictionary this rewrite finds it in by the positions a font is written at";
 
-/// Why a `/CIDToGIDMap` is not written, and why a stated one is not replaced.
-const CID_TO_GID_MAP_NOT_DERIVED: &str = "an embedded Type 2 CIDFont here states no \
-     CIDToGIDMap, or states one that is neither a stream nor the name Identity, and which of \
-     those two it is decides the answer together with the file's own version. ISO 32000-1's table \
-     gives Identity as this entry's default, so an *absent* entry is written as Identity wherever \
-     that edition is the one describing the file: at a part 2 target, which ISO 19005-2 section \
-     5.1 builds on that edition, and at a part 4 target when the file is labelled PDF 1.7 or earlier, which \
-     ISO 32000-2 \u{a7}I.2 makes the statement that ISO 32000-1 describes it. ISO 32000-2's Table \
-     115 requires the entry and states no default, so for a file labelled PDF 2.0, or labelled \
-     with no version at all, the same write would assert a mapping the file's own base document \
-     does not supply, and deriving the map from the embedded program is a reading of the font \
-     this converter does not make. An entry that is *there* and is neither shape is the \
-     producer's statement, and replacing it would change which glyph every code selects";
+/// Why a stated `/CIDToGIDMap` is not replaced.
+const CID_TO_GID_MAP_NOT_DERIVED: &str = "an embedded Type 2 CIDFont here states a CIDToGIDMap \
+     that is neither a stream nor the name Identity. That value is the producer's statement, and \
+     replacing it would change which glyph every code selects: this reader does not draw the font \
+     from its program through it, so writing Identity would show glyphs the window never drew. \
+     An *absent* entry is a \
+     different case and is written: as ISO 32000-1's default where that edition describes the \
+     file, and as this reader's own reading of the silence, at the loss cid-to-gid-map-as-read, \
+     where ISO 32000-2 does";
 
 /// The first version ISO 32000-2 describes; every earlier one is ISO 32000-1's (§I.2).
 const FIRST_VERSION_WITHOUT_THE_DEFAULT: Version = Version { major: 2, minor: 0 };
@@ -1373,6 +1369,10 @@ pub(super) struct CidToGidSites {
     /// The objects a `CIDFont` is written directly inside: a Type 0 font object whose
     /// `/DescendantFonts` array writes it, or the object a Type 0 font written directly is in.
     pub(super) holders: BTreeSet<ObjectId>,
+    /// Whether ISO 32000-2 is the edition describing the file, so that the absent entry had no
+    /// default and `Identity` is this reader's reading of the silence rather than a restatement
+    /// of the producer's — the loss [`super::Loss::CidToGidMapAsRead`] (ADR 7157).
+    pub(super) as_read: bool,
 }
 
 /// Every embedded Type 2 `CIDFont` that is to be given `/CIDToGIDMap` `/Identity`.
@@ -1388,6 +1388,13 @@ pub(super) struct CidToGidSites {
 /// said `Identity`; the write carries that into the edition that has no default (ADR 2246). The
 /// label is [`Document::version`]'s — the header raised by any catalog's `/Version` — and a file
 /// that states none never said which edition describes it.
+///
+/// **Where ISO 32000-2 describes the file** — a part 4 target and a label of 2.0 or none — Table
+/// 115 makes the entry required for a Type 2 `CIDFont` with an embedded program and gives it no
+/// default, so the absence says nothing. This reader draws it as the identity all the same
+/// (`pdf_font::composite` reads an absent entry and `Identity` by one arm), so the same write is
+/// what the window drew rather than what the file said, and [`CidToGidSites::as_read`] marks it
+/// for the loss `cid-to-gid-map-as-read` (ADR 7157).
 ///
 /// **Where the dictionary is written does not change what its absent entry said**, so a `CIDFont`
 /// written directly in its Type 0 font's `/DescendantFonts` array, as §9.7.6.1 allows, is given
@@ -1406,9 +1413,6 @@ pub(super) fn cid_to_gid_maps(
             .version()
             .is_some_and(|version| version < FIRST_VERSION_WITHOUT_THE_DEFAULT),
     };
-    if !described_by_the_first_edition {
-        return Err(Because::NotBuiltYet(CID_TO_GID_MAP_NOT_DERIVED));
-    }
     let (named, elsewhere) = objects_named(input, &[CID_TO_GID_MAP_PRESENT])?;
     let mut holders = BTreeSet::new();
     if elsewhere {
@@ -1437,7 +1441,11 @@ pub(super) fn cid_to_gid_maps(
         }
         at.insert(id);
     }
-    Ok(CidToGidSites { at, holders })
+    Ok(CidToGidSites {
+        at,
+        holders,
+        as_read: !described_by_the_first_edition,
+    })
 }
 
 /// Where `/Type /Font` is written: the fonts that are objects of their own, and the objects that

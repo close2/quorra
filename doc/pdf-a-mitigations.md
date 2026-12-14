@@ -1867,7 +1867,9 @@ and every part 4 flavour, every page reaching the font is photographed (A1176, A
 #### `fonts/cid-to-gid-map-present`
 ISO 19005-2 6.2.11.3.2, ISO 19005-4 6.2.10.3.2 · all six · **built** (`Stated`) wherever ISO
 32000-1 describes the file — every part 2 target, and part 4 for a file labelled PDF 1.7 or
-earlier (ADR 2246); a part 4 file labelled 2.0, or with no version, stays `not-built-yet`
+earlier (ADR 2246); **built at the loss `cid-to-gid-map-as-read`** for a part 4 file labelled
+2.0, or with no version (ADR 7157); a stated value that is neither shape stays `not-built-yet`
+(`doc/questions/Q2370`)
 
 - **Mitigation** — **decided by which edition describes the file.** ISO 32000-1's table gives the
   entry `Identity` as its default; ISO 32000-2's Table 115 requires it and gives none (ADR 0955).
@@ -1877,10 +1879,15 @@ earlier (ADR 2246); a part 4 file labelled 2.0, or with no version, stays `not-b
   a part 4 conversion that relabels it PDF 2.0 writes what it said. At a part 2 target ISO 19005-2
   section 5.1 makes ISO 32000-1 the base document whatever the label. This reader draws an absent
   entry as the identity already, so no glyph moves (`doc/history/1706`'s witnesses).
-- **By target** — the `Stated` rewrite at 2b/2u/2a, and at 4/4f/4e for a 1.x label; at 4/4f/4e for
-  a 2.0 label no mitigation except deriving the map from the embedded program, which is a reading
-  of the font this converter does not make. An entry that is present and neither shape is the
-  producer's statement, refused at every target. A `CIDFont` written directly into its Type 0
+- **By target** — the `Stated` rewrite at 2b/2u/2a, and at 4/4f/4e for a 1.x label. At 4/4f/4e
+  for a 2.0 label, or none, the absence states no mapping, and this reader draws the font through
+  the identity all the same (`pdf_font::composite` reads an absent entry and `Identity` by one
+  arm): `Identity` is written as what the window drew, at the loss `cid-to-gid-map-as-read` —
+  the producer's silence, which another reader may read otherwise — granted by both shipped
+  profiles (ADR 7157; witness `6-2-10-3-2-t01-fail-a` converts under both and passes veraPDF).
+  An entry that is present and neither shape is the producer's statement, refused at every target:
+  this reader draws such a font as nothing (ADR 1094), so writing `Identity` would draw glyphs the
+  window never drew, and what to write instead is `doc/questions/Q2370`'s. A `CIDFont` written directly into its Type 0
   font's `/DescendantFonts` is in the row's population and is reported at no object (ADR 2413);
   where it was written does not change what its absent entry said, so the same `Stated` rewrite
   writes the entry into the array's element under the same two conditions (ADR 2432). A direct
@@ -1891,8 +1898,8 @@ earlier (ADR 2246); a part 4 file labelled 2.0, or with no version, stays `not-b
   `cid-to-gid = "identity"` is expressible and is the operator asserting that their producer's
   fonts are identity-ordered — which for a subset-embedded TrueType CIDFont is nearly always true
   and is exactly the kind of fact a fleet operator knows.
-- **Departure** — **B** at part 4 for a 2.0 label, narrowed by the same predicate; elsewhere the
-  rewrite answers it.
+- **Departure** — none needed for an absent entry, which a rewrite answers at every target; for a
+  stated value that is neither shape, **B**, narrowed by the same predicate.
 
 #### `fonts/descendant-fonts-holds-one-cidfont`
 ISO 19005-2 6.2.11.2, ISO 19005-4 6.2.10.2 · all six · **built for an `Identity-H` font this reader

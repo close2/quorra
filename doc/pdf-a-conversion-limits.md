@@ -1023,6 +1023,14 @@ believing it is easy.
   so before anybody archives it.
 - **§2.1 remains the exception**: where a code cannot be named, substitution draws the wrong
   character rather than a different-looking one, and that font refuses.
+- **An absent `/CIDToGIDMap` in a file ISO 32000-2 describes is written as this reader read it**
+  (ADR 7157). Table 115 requires the entry for an embedded Type 2 `CIDFont` and gives it no
+  default, so a file labelled PDF 2.0, or with no label, that leaves it out states no mapping;
+  this reader draws the font through the identity all the same, so `Identity` is written at the
+  loss `cid-to-gid-map-as-read`, which both shipped profiles grant, and the page draws pixel for
+  pixel as it drew. Where ISO 32000-1 describes the file the same write is its default and asks
+  nothing (ADR 2246). A stated name other than `Identity` is the producer's, which this reader
+  draws as nothing, and stays refused (`doc/questions/Q2370`).
 
 ---
 

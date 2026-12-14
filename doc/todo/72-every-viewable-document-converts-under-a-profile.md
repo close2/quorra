@@ -238,8 +238,10 @@ groups, in the order a slot should take them:
 6. **`not-built-yet` sites each reached by one to three witnesses**: the JPEG 2000 rows (a
    component deeper than sixteen bits is written back as JPEG 2000, ADR 2484; the corpora's
    count of such images is in `doc/history/1825-a-deep-jpeg-2000-image-is-written-back-as-jpeg-2000-and-the-census-finds-none.md`), the
-   composite font rows (`cid-to-gid-map-present` for a file labelled PDF 2.0, ADR 2246 writing it
-   for a 1.x label, `embedded-cmap-states-its-own-write-mode`,
+   composite font rows (`cid-to-gid-map-present` for a stated name other than `Identity`, which
+   this reader draws as nothing and `doc/questions/Q2370` asks about — an absent entry is written
+   for a 1.x label by ADR 2246 and for a 2.0 label at the loss `cid-to-gid-map-as-read` by ADR 7157,
+   `embedded-cmap-states-its-own-write-mode`,
    `font-programs-embedded`'s shapes, the TrueType route), `spot-colourants-appear-in-the-colorants-dictionary`
    with no Separation of its own, `graphics-state-blend-modes-are-defined`, `no-reference-xobjects`,
    `normal-appearance-shape`, the `to-unicode` rows at 2u, `role-map-terminates-at-a-standard-type`

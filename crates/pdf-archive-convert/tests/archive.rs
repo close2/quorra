@@ -1884,6 +1884,7 @@ fn image_interpolation_is_a_loss_and_needs_authorising() {
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -2073,6 +2074,7 @@ fn an_annotation_stating_no_flags_is_made_printable_only_with_authorisation() {
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -2482,6 +2484,7 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -6348,18 +6351,20 @@ fn a_direct_font_in_an_object_defined_at_generation_two_is_typed_in_that_object(
 }
 
 #[test]
-fn a_direct_descendant_of_a_pdf_two_file_stays_refused_at_part_four() {
-    // The control for the test above: labelled 2.0, the same direct font is the file's own
-    // statement under an edition with no default, and keeps the refusal that names the label.
+fn a_direct_descendant_of_a_pdf_two_file_asks_for_the_map_as_read_at_part_four() {
+    // The control for the test above: labelled 2.0, the same direct font is one ISO 32000-2
+    // describes, whose Table 115 gives the entry no default, so writing `Identity` is this
+    // reader's reading of the silence and asks for the loss that says so (ADR 7157).
     let source = an_embedded_cid_font_stating_no_map("%PDF-2.0", Descendant::Direct);
     let (report, output) = to_part_four(&source);
-    let Decision::Refused(Because::NotBuiltYet(because)) =
-        decision(&report, "fonts/cid-to-gid-map-present")
-    else {
-        panic!("no edition supplies the mapping");
-    };
-    assert!(because.contains("labelled PDF 2.0"), "{because}");
-    assert!(output.is_none(), "and nothing is written");
+    assert_eq!(
+        decision(&report, "fonts/cid-to-gid-map-present"),
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::CidToGidMapAsRead),
+            rewrite: Rewrite::CidToGidIdentity,
+        }
+    );
+    assert!(output.is_none(), "and nothing is written unasked");
 }
 
 #[test]
@@ -6401,24 +6406,22 @@ fn a_type0_font_whose_descendant_is_null_is_given_one_that_draws_nothing() {
 }
 
 #[test]
-fn a_cid_to_gid_map_a_pdf_two_file_left_out_stays_refused_at_part_four() {
+fn a_cid_to_gid_map_a_pdf_two_file_left_out_asks_for_the_map_as_read_at_part_four() {
     // The control: labelled 2.0, the file is one ISO 32000-2 describes, whose Table 115 has no
-    // default for the entry to restate — so writing `Identity` would be this converter's reading
-    // of the program, and the row refuses with the sentence that says so.
+    // default for the entry to restate — so writing `Identity` is not a statement of what the file
+    // said but of what this reader drew, and it waits on the loss `cid-to-gid-map-as-read`
+    // (ADR 7157; `archive/cid_to_gid_as_read.rs` converts it).
     let source = an_embedded_cid_font_stating_no_map_under("%PDF-2.0");
     let row = "fonts/cid-to-gid-map-present";
     let (report, output) = to_part_four(&source);
-    let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, row) else {
-        panic!(
-            "no edition supplies the mapping: {:?}",
-            decision(&report, row)
-        );
-    };
-    assert!(
-        because.contains("labelled PDF 2.0"),
-        "and the refusal names the label that decided it: {because}"
+    assert_eq!(
+        decision(&report, row),
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::CidToGidMapAsRead),
+            rewrite: Rewrite::CidToGidIdentity,
+        }
     );
-    assert!(output.is_none(), "and nothing is written");
+    assert!(output.is_none(), "and nothing is written unasked");
 }
 
 /// The `/ToUnicode` `CMap` the font in a converted output names, as text.
@@ -7238,6 +7241,7 @@ fn a_signature_widgets_missing_flags_are_answered_by_the_annotation_rule_that_st
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -8591,6 +8595,7 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8674,6 +8679,7 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8759,6 +8765,7 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -8833,6 +8840,7 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -12338,6 +12346,7 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -12729,6 +12738,7 @@ fn an_annotation_that_drew_nothing_refuses_a_preserve_by_name() {
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     };
     let (report, output) = convert(&source, target, authorised);
     let output = output.expect("the authorised loss converts");
@@ -12796,6 +12806,7 @@ fn every_loss() -> Authorisations {
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
         unselected_appearance: false,
+        cid_to_gid_map_as_read: false,
     }
 }
 
@@ -20035,6 +20046,9 @@ mod same_kind_substitute;
 mod twin_codes;
 #[path = "archive/unselected_appearance.rs"]
 mod unselected_appearance;
+
+#[path = "archive/cid_to_gid_as_read.rs"]
+mod cid_to_gid_as_read;
 
 #[test]
 fn a_soft_mask_group_stating_no_resources_is_given_its_own_for_the_default() {

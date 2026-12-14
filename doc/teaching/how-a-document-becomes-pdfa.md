@@ -489,7 +489,9 @@ so is composed in stage 2: `Prepared::of` calls
 faces substituted, the images unsmoothed, the default colour spaces written, the pages preserved,
 the facts supplied — at the instant the plan's `Clock` gives (ADR 2306). Where the packet will not
 take the entry, `unless_recorded` turns the remedy back into a refusal: the permission and its
-condition are one thing. Stage 3's `Rewriter` only inserts the packet `Prepared` holds, and
+condition are one thing. Two font restatements are not yet recorded there and are named in the
+report alone: an absent `/CIDToGIDMap` written `Identity` (ADRs 2246 and 7157) and a font's maps
+written as this reader read them (ADR 3570). Stage 3's `Rewriter` only inserts the packet `Prepared` holds, and
 the `Conversion`'s `recorded` field carries the same actions into the report.
 
 ```mermaid
@@ -527,7 +529,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
 `crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973 and ADR 7093. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093 and ADR 7157. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

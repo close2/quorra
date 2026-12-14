@@ -245,6 +245,15 @@ remedy = "discard"
 [site."fonts/font-maps-read-as-written"]
 remedy = "discard"
 
+# An embedded Type 2 CIDFont stating no CIDToGIDMap in a file ISO 32000-2 describes (labelled PDF
+# 2.0, or with no label, at a part 4 target): ISO 32000-2 Table 115 requires the entry and gives it no
+# default, and this reader draws the font through the identity mapping all the same. The entry is
+# written Identity, so every glyph draws as it drew; the loss `cid-to-gid-map-as-read`, the
+# producer's silence, which another reader may have read another way (ADR 7157). Where ISO 32000-1
+# describes the file the same write is that edition's default and asks nothing (ADR 2246).
+[site."fonts/cid-to-gid-map-present"]
+remedy = "discard"
+
 # Stream data a filter decodes only in part — it runs out before the filter's end-of-data, breaks
 # the filter's grammar part way, or decodes to bytes its check value disagrees with (ISO 32000-2
 # 7.4) — which section 5.1 of both parts forbids through the base standard: the data states nothing

@@ -213,8 +213,10 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: "fonts/cid-system-info-agrees-with-the-cmap",
         answer: Answer::Stated(None, Rewrite::CollectionRestated, COLLECTION_RESTATED),
     },
-    // ISO 19005-2 section 6.2.11.3.2, ISO 19005-4 section 6.2.10.3.2 — written where ISO
-    // 32000-1 describes the file, and `super::super::sites` refuses it elsewhere and says why (ADR 2246).
+    // ISO 19005-2 section 6.2.11.3.2, ISO 19005-4 section 6.2.10.3.2 — an absent entry written
+    // as ISO 32000-1's default where that edition describes the file (ADR 2246), and at the loss
+    // `cid-to-gid-map-as-read` where ISO 32000-2 does (ADR 7157); a stated value that is neither
+    // shape is refused by `super::super::sites`, which says why.
     Remedy {
         requirement: "fonts/cid-to-gid-map-present",
         answer: Answer::Stated(None, Rewrite::CidToGidIdentity, CID_TO_GID_REINTERPRETS),
@@ -406,6 +408,12 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
                 .with(Loss::OptionalContentOfPhotographedPages)
                 .with(Loss::UnreadableProgram),
         ),
+    ),
+    // An absent entry restates ISO 32000-1's default where that edition describes the file, and
+    // is written as this reader read the silence where ISO 32000-2 does (ADR 7157).
+    (
+        "fonts/cid-to-gid-map-present",
+        Conditional::PerDocument(Losses::one(Loss::CidToGidMapAsRead)),
     ),
 ];
 
