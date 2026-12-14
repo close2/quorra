@@ -758,6 +758,42 @@ fn a_history_entry_added_moves_the_changing_identifier_of_a_file_written_whole()
 }
 
 #[test]
+fn a_permanent_identifier_shorter_than_table_15_allows_is_not_carried_into_the_output() {
+    // ISO 19005-2 section 6.1.3 asks the trailer for the ID key the base standard defines, and
+    // ISO 32000-2 Table 15 says what that is: "Each PDF file identifier byte-string shall have a
+    // minimum length of 16 bytes." §14.4 keeps a rewritten file's permanent identifier, so a
+    // source stating a shorter one — the veraPDF suite's `/ID [<><>]` is the empty case — has
+    // none to keep, and carrying it would write an output its own second verdict refuses. The
+    // output is then written as §14.4's first-written file: both halves one value, of the
+    // minimum length (ADR 7229).
+    let target = Target::Two(Level::B);
+    let identifier = "<1D3A4B5C6D7E8F90A1B2C3D4E5F60718>";
+    for stated in ["<> <>", "<0102030405060708> <0102030405060708>"] {
+        let mut source = Conforming::part_two().build();
+        let text = String::from_utf8_lossy(&source).into_owned();
+        let at = text
+            .rfind(&format!("/ID [{identifier} {identifier}]"))
+            .expect("the fixture's trailer states its /ID");
+        let span = at + "/ID [".len()..at + "/ID [".len() + identifier.len() * 2 + 1;
+        source.splice(span, stated.bytes());
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output =
+            output.unwrap_or_else(|| panic!("{stated}: the document converts: {report:?}"));
+        let verdict = holds(&output, target);
+        assert_eq!(
+            verdict.verdict(),
+            Verdict::Conforms,
+            "{stated}: {}",
+            verdict.render()
+        );
+        let (permanent, changing) =
+            identifiers_of(&Document::open(output).expect("the output opens"));
+        assert_eq!(permanent.len(), 16, "{stated}: Table 15's minimum length");
+        assert_eq!(permanent, changing, "{stated}: §14.4's first-written file");
+    }
+}
+
+#[test]
 fn a_pdf_two_source_holding_a_construct_past_iso_32000_1_is_refused_naming_it() {
     // ISO 19005-2 section 6.1.2 requires a %PDF-1.n header and section 5.1 a file meeting ISO
     // 32000-1. Table 31's `/Tabs` value `/A` is "(PDF 2.0)", and nothing restates it in ISO

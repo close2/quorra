@@ -440,13 +440,11 @@ pub(crate) fn restated(
                 (spare, programs, &mut copied),
                 MAX_COPIED_BYTES,
             ) else {
-                return Err(if copied > MAX_COPIED_BYTES {
-                    Because::NotBuiltYet(OVER_BUDGET)
-                } else if cid_notdef_glyph::shows_cid_0(document, dict, shown) {
-                    cid_0_shown
+                return Err(Because::NotBuiltYet(if copied > MAX_COPIED_BYTES {
+                    OVER_BUDGET
                 } else {
-                    NOT_GIVEN
-                });
+                    cid_notdef_glyph::why_not_given(document, dict, shown)
+                }));
             };
             // Two `Type0` fonts over one descendant would each restate its one map.
             if found.descendants.contains_key(&given.descendant) {
@@ -609,6 +607,14 @@ fn cid_cff_given(
     ) else {
         return Err(if *copied > MAX_COPIED_BYTES {
             Because::NotBuiltYet(OVER_BUDGET)
+        } else if fonts.iter().any(|(member_dict, shown)| {
+            cid_cff_notdef_glyph::shows_a_cid_past_the_charset(
+                document,
+                member_dict,
+                shown.iter().copied(),
+            )
+        }) {
+            Because::NotBuiltYet(cid_cff_notdef_glyph::CID_PAST_THE_CHARSET)
         } else if showing_zero.is_empty() {
             refused
         } else {

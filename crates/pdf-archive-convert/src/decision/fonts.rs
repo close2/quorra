@@ -451,7 +451,7 @@ pub(crate) const THE_GLYPH_IS_NOT_IN_THE_PROGRAM: &str = "this file shows a char
      ISO 19005-2 section 6.2.11.8 and ISO 19005-4 section 6.2.10.9 forbid a text-showing \
      operator to reference in any rendering mode. The file carries the program, so the mapping \
      is the producer's and fixed. For a TrueType, simple CFF or CID-keyed CFF program, or a Type \
-     1 program under a Type1 font that names it as a stream, this conversion gives such a code a \
+     1 program under a Type1 or MMType1 font that names it as a stream, this conversion gives such a code a \
      glyph of its own copied from the program's .notdef glyph, so the page draws what it drew; \
      the program here is of another kind, or one this conversion could not extend and prove. \
      Where the font is *not* \
@@ -533,7 +533,7 @@ mod tests {
             "TrueType",
             "simple CFF",
             "CID-keyed CFF",
-            "Type 1 program under a Type1 font",
+            "Type 1 program under a Type1 or MMType1 font",
         ] {
             assert!(
                 THE_GLYPH_IS_NOT_IN_THE_PROGRAM.contains(program),

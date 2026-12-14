@@ -2405,6 +2405,27 @@ pub(super) struct Converted {
     pub(super) applied: BTreeMap<Rewrite, usize>,
 }
 
+/// §14.4's permanent identifier the output keeps: the source's, where it states one.
+///
+/// A conversion rewrites this document rather than making another, so its permanent identifier
+/// "shall not change" (ISO 32000-2 §14.4; ADR 3971). What it keeps has to be one, though, and
+/// Table 15 of ISO 32000-2 §7.5.5 says what one is:
+///
+/// > Each PDF file identifier byte-string shall have a minimum length of 16 bytes.
+///
+/// A source whose first element is shorter — the empty string included — states no permanent
+/// identifier to keep, and carrying it would write an output that fails ISO 19005-2 section
+/// 6.1.3 (and ISO 19005-4 section 5.1, through Table 15) over the source's bytes. The output is
+/// then written as §14.4's "first written" file, both halves the digest of the bytes written —
+/// the same floor `pdf_syntax::write`'s fresh copy holds a source's identifier to (ADR 7229).
+pub(crate) fn kept_permanent_identifier(document: &Document) -> Option<Vec<u8>> {
+    pdf_syntax::serialize::permanent_identifier(document)
+        .filter(|stated| stated.len() >= MINIMUM_IDENTIFIER_LENGTH)
+}
+
+/// ISO 32000-2 Table 15's minimum length, in bytes, of each half of a file identifier.
+const MINIMUM_IDENTIFIER_LENGTH: usize = 16;
+
 /// Rewrites the document and serializes it.
 ///
 /// The walk is [`pdf_transform::optimize`]'s closure walk with one difference, and the difference is
@@ -2430,9 +2451,7 @@ pub(super) fn convert(
     let mut applied = BTreeMap::new();
 
     let mut assembly = Assembly::new(vec![document]);
-    // §14.4: a conversion rewrites this document rather than making another, so its permanent
-    // identifier "shall not change" (ADR 3971).
-    assembly.set_permanent_identifier(pdf_syntax::serialize::permanent_identifier(document));
+    assembly.set_permanent_identifier(kept_permanent_identifier(document));
     // Keyed by object so that the walk's lookup of each queued object is a logarithm of what the
     // conversion changed rather than a scan of it (`doc/adr/5647`).
     let mut replaced: BTreeMap<ObjectId, Object> = BTreeMap::new();

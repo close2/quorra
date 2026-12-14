@@ -2013,7 +2013,11 @@ ISO 19005-2 6.2.11.4.1 and 6.2.11.8, ISO 19005-4 6.2.10.4.1 and 6.2.10.9 · all 
   item 3). A `CIDFontType2`, CFF or Type 1 program keeps the refusal until its glyph map or
   charstrings are written. A code §9.7.6.3 calls invalid under a `Type0` font's own embedded CMap,
   drawn as CID 0, is given a codespace range of its own and sent by a `cidchar` to a fresh CID past
-  every CID the collection's `-UCS2` CMap maps, the CMap renamed with it (ADR 3237). One escape is not a remedy but is worth repeating in the report: where the font is **not** embedded, the limits document's
+  every CID the collection's `-UCS2` CMap maps, the CMap renamed with it (ADR 3237). A code a
+  string ends partway through is shorter than every range its bytes begin, so no such range exists
+  for it and it is refused by name, the construction asked in Q2379 (ADR 7232). A CID past 65535
+  under a CID-keyed CFF program is refused by name too, since a charset holds 16-bit CIDs (ADR
+  7231). An `MMType1` instance's CFF or Type 1 program takes the `Type1` route (ADR 7230). One escape is not a remedy but is worth repeating in the report: where the font is **not** embedded, the limits document's
   section 4.9 substitution applies instead, and `--font <base-font>=<path>` supplying the intended
   face moves the document into that case. **The flag is built** (ADR 1209): the program is the
   operator's, the licence ISO 19005-2 section 6.2.11.4.1 demands is theirs to state, and the report

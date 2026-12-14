@@ -13,8 +13,8 @@ use pdf_syntax::object::ObjectId;
 use pdf_syntax::{Document, Limits};
 
 use super::{
-    Authorisations, Conforming, Decision, Level, Rewrite, Target, Verdict, conversion, convert,
-    decision, holds, stream,
+    Authorisations, Because, Conforming, Decision, Level, Rewrite, Target, Verdict, conversion,
+    convert, decision, holds, stream,
 };
 
 const NOTDEF_SHOWN: &str = "fonts/no-notdef-glyph-shown";
@@ -117,7 +117,14 @@ fn program() -> Vec<u8> {
 /// A page showing `codes` (hex, two bytes a code under `Identity-H`) in a `Type0` font over
 /// [`program`], whose `/W` gives CID 1 the program's 500 and CID 7 the 600 glyph 0 has.
 fn a_page_showing(codes: &str) -> Vec<u8> {
+    a_page_showing_under(codes, "/Identity-H", Vec::new())
+}
+
+/// [`a_page_showing`] with the `Type0` font's `/Encoding` stated as `encoding`, and `cmaps`
+/// written as objects 9 and up for it to name; the program follows them.
+fn a_page_showing_under(codes: &str, encoding: &str, cmaps: Vec<String>) -> Vec<u8> {
     let program = program();
+    let program_at = cmaps.len().saturating_add(9);
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
@@ -126,18 +133,24 @@ fn a_page_showing(codes: &str) -> Vec<u8> {
             String::new(),
             format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td <{codes}> Tj ET").into_bytes(),
         )),
-        objects: vec![
-            "<< /Type /Font /Subtype /Type0 /BaseFont /F /Encoding /Identity-H \
-             /DescendantFonts [7 0 R] >>"
-                .to_owned(),
+        objects: [
+            format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /F /Encoding {encoding} \
+                 /DescendantFonts [7 0 R] >>"
+            ),
             "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F /CIDSystemInfo << /Registry \
              (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R /DW 600 \
              /W [1 [500]] >>"
                 .to_owned(),
-            "<< /Type /FontDescriptor /FontName /F /Flags 4 /FontBBox [0 0 800 800] \
-             /ItalicAngle 0 /Ascent 800 /Descent 0 /CapHeight 700 /StemV 80 /FontFile3 9 0 R >>"
-                .to_owned(),
-        ],
+            format!(
+                "<< /Type /FontDescriptor /FontName /F /Flags 4 /FontBBox [0 0 800 800] \
+                 /ItalicAngle 0 /Ascent 800 /Descent 0 /CapHeight 700 /StemV 80 /FontFile3 \
+                 {program_at} 0 R >>"
+            ),
+        ]
+        .into_iter()
+        .chain(cmaps)
+        .collect(),
         binary_objects: vec![stream(
             &format!("/Subtype /CIDFontType0C /Length {}", program.len()),
             &program,
@@ -295,5 +308,47 @@ fn a_code_whose_own_cid_is_0_is_sent_to_a_fresh_cid_given_a_copy_of_notdef() {
         );
         let packet = String::from_utf8(super::document_packet(&output)).expect("UTF-8");
         assert!(packet.contains("to CID 8"), "{packet}");
+    }
+}
+
+#[test]
+fn a_cid_past_65535_is_refused_naming_the_charset_that_cannot_hold_it() {
+    // An embedded CMap (ISO 32000-2 §9.7.5.3) sends code <0002> to CID 65536. The charset of a
+    // CID-keyed CFF program states each CID as a 16-bit number (Adobe Technical Note #5176, section
+    // 13), so no glyph can be keyed by it, the code reaches the glyph for CID 0 by §9.7.6.3, and
+    // the refusal says why rather than reciting the conditions of a copy that cannot exist
+    // (ADR 7231).
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo \
+                << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> def /CMapName /Past \
+                def /CMapType 1 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 2 \
+                begincidchar <0001> 1 <0002> 65536 endcidchar endcmap CMapName currentdict \
+                /CMap defineresource pop end end";
+    let source = a_page_showing_under(
+        "00010002",
+        "9 0 R",
+        vec![format!(
+            "<< /Type /CMap /CMapName /Past /CIDSystemInfo << /Registry (Adobe) /Ordering \
+             (Identity) /Supplement 0 >> /Length {} >>\nstream\n{cmap}\nendstream",
+            cmap.len()
+        )],
+    );
+    let before = font_of(&source);
+    let [_, past]: [Code; 2] = before
+        .decode(&[0, 1, 0, 2])
+        .try_into()
+        .expect("two codes in the codespace");
+    assert_eq!(before.cid(past), Some(65_536));
+    assert_eq!(before.drawn_cid(past), Some(0), "it falls back to CID 0");
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    assert!(output.is_none(), "nothing is written");
+    for row in [NOTDEF_SHOWN, EVERY_GLYPH] {
+        match decision(&report, row) {
+            Decision::Refused(Because::NotBuiltYet(sentence)) => assert!(
+                sentence.contains("CID past 65535")
+                    && sentence.contains("Adobe Technical Note #5176"),
+                "{row}: {sentence}"
+            ),
+            other => panic!("{row}: {other:?}"),
+        }
     }
 }

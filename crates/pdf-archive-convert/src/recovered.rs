@@ -318,9 +318,7 @@ fn build(
 
     let kept_catalog = document.catalog().ok();
     let mut assembly = Assembly::new(vec![document]);
-    // §14.4: a conversion rewrites this document rather than making another, so its permanent
-    // identifier "shall not change" (ADR 3971).
-    assembly.set_permanent_identifier(pdf_syntax::serialize::permanent_identifier(document));
+    assembly.set_permanent_identifier(crate::rewrite::kept_permanent_identifier(document));
     let assembly_error = |error: pdf_syntax::AssemblyError| Refusal::Assembly(error.to_string());
     let catalog_at = assembly.reserve().map_err(assembly_error)?;
     let root_at = assembly.reserve().map_err(assembly_error)?;

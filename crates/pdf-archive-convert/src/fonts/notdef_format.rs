@@ -16,29 +16,29 @@ use super::truetype_cmap::{NOTDEF_NOT_GIVEN, NOTDEF_ROWS};
 use super::{cff_notdef_glyph, cid_cff_notdef_glyph, cid_notdef_glyph};
 
 /// Why the rows stay refused where a font they name embeds a Type 1 program the restatement does
-/// not extend: one under an `MMType1` font, or one the descriptor does not name as a stream.
+/// not extend: one the descriptor does not name as a stream.
 const IN_TYPE_1: &str = "this file shows a character code that reaches the .notdef glyph of an \
      embedded Type 1 program (a FontFile stream), and this conversion gives such a code a glyph of \
      its own only in a TrueType, simple CFF or CID-keyed CFF program, or a Type 1 program under a \
-     Type1 font that names it as a stream, and only where every font the requirement names has \
+     Type1 or MMType1 font that names it as a stream, and only where every font the requirement names has \
      one: it does not extend this font's Type 1 program";
 
 /// Why the rows stay refused where a font they name embeds an OpenType program.
 const IN_OPENTYPE: &str = "this file shows a character code that reaches the .notdef glyph of an \
      embedded OpenType program (a FontFile3 stream of subtype OpenType), and this conversion gives \
      such a code a glyph of its own only in a TrueType, simple CFF or CID-keyed CFF program, or a \
-     Type 1 program under a Type1 font that names it as a stream, and only where every font the \
+     Type 1 program under a Type1 or MMType1 font that names it as a stream, and only where every font the \
      requirement names has one: it does not extend an OpenType program";
 
 /// Why the rows stay refused where a font they name embeds no program.
 const NOT_EMBEDDED: &str = "this file shows a character code that reaches the .notdef glyph of a \
      font that embeds no program, and this conversion gives such a code a glyph of its own only in \
      a TrueType, simple CFF or CID-keyed CFF program the file embeds, or a Type 1 program under a \
-     Type1 font that names it as a stream, and only where every font the requirement names has \
+     Type1 or MMType1 font that names it as a stream, and only where every font the requirement names has \
      one";
 
 /// Whether the restatement extends the program `dict`'s font embeds: a TrueType program under a
-/// `TrueType` or `CIDFontType2` font, a simple CFF or Type 1 program under a `Type1` font, or a
+/// `TrueType` or `CIDFontType2` font, a simple CFF or Type 1 program under a `Type1` or `MMType1` font, or a
 /// CID-keyed CFF program.
 pub(crate) fn extends(document: &Document, dict: &Dictionary) -> bool {
     document
@@ -123,7 +123,7 @@ mod tests {
                 "TrueType",
                 "simple CFF",
                 "CID-keyed CFF",
-                "Type 1 program under a Type1 font",
+                "Type 1 program under a Type1 or MMType1 font",
             ] {
                 assert!(sentence.contains(program), "{program}: {sentence}");
             }

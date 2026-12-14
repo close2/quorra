@@ -27,6 +27,11 @@ const EVERY_GLYPH: &str = "fonts/embedded-programs-define-every-glyph-shown";
 const FACE: &[u8] = include_bytes!("../../../../data/standard-fonts/FoxitSerif.pfb");
 
 fn a_page_showing_codes_without_glyphs() -> Vec<u8> {
+    a_page_showing_codes_without_glyphs_under("Type1")
+}
+
+/// The same page, its font dictionary's `/Subtype` being `subtype`.
+fn a_page_showing_codes_without_glyphs_under(subtype: &str) -> Vec<u8> {
     let mut each = vec!["722".to_owned(); 66];
     "500".clone_into(&mut each[0]);
     "250".clone_into(&mut each[9]);
@@ -41,7 +46,7 @@ fn a_page_showing_codes_without_glyphs() -> Vec<u8> {
         )),
         objects: vec![
             format!(
-                "<< /Type /Font /Subtype /Type1 /BaseFont /ChromSerifOTF /FirstChar 1 \
+                "<< /Type /Font /Subtype /{subtype} /BaseFont /ChromSerifOTF /FirstChar 1 \
                  /LastChar 66 /Widths [{widths}] /FontDescriptor 7 0 R /Encoding << /Type \
                  /Encoding /BaseEncoding /WinAnsiEncoding /Differences [1 /uni4E00 10 /.notdef] >> >>"
             ),
@@ -147,5 +152,40 @@ fn a_code_on_notdef_and_a_code_on_no_glyph_are_given_glyphs_of_their_own() {
             packet.contains("the CFF program of 1 simple font"),
             "{packet}"
         );
+    }
+}
+
+#[test]
+fn a_multiple_master_instance_is_given_glyphs_as_a_type_1_font_is() {
+    // ISO 32000-2 §9.6.2.3 gives a multiple master instance's dictionary "the same entries as a
+    // Type 1 font dictionary", Subtype aside, and Table 124 admits `/FontFile3` of `/Subtype
+    // /Type1C` "for a Type1 or MMType1 font dictionary": the program is the one the `Type1` case
+    // above extends, so the same copy answers the same two rows (ADR 7230).
+    let source = a_page_showing_codes_without_glyphs_under("MMType1");
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let (report, output) = convert(&source, target, Authorisations::default());
+        for row in [NOTDEF_SHOWN, EVERY_GLYPH] {
+            assert!(
+                matches!(
+                    decision(&report, row),
+                    Decision::Stated {
+                        rewrite: Rewrite::NotdefGlyphGiven,
+                        ..
+                    }
+                ),
+                "{row}: {:?}",
+                decision(&report, row)
+            );
+        }
+        let output = output.expect("the document converts");
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let (_, after) = font_of(&output);
+        let ten = Code::single_byte(10);
+        assert_eq!(after.selected_glyph_name(ten), Some("notdef"));
+        assert_ne!(after.glyph_index(ten), Some(pdf_font::NOTDEF_GLYPH));
     }
 }

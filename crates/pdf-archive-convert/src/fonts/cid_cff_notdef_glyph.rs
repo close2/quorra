@@ -61,6 +61,40 @@ pub(crate) const CID_CFF_0_SHOWN: &str = "this file shows CID 0 of a CIDFontType
      program can be written and read back, and the font loads again with every shown code \
      drawing what it drew: one of those does not hold here";
 
+/// Why a `Type0` font over a CID-keyed CFF program keeps the refusal where a shown code's own CID
+/// is past 65535.
+///
+/// The charset of a CID-keyed CFF program states each glyph's CID as a 16-bit number (Adobe
+/// Technical Note #5176, section 13), so no glyph can be keyed by such a CID and copying `.notdef`
+/// under it is not a construction that exists. The code's glyph is reached only by sending the
+/// code to another CID, and that is a restatement of the font's encoding — which
+/// [`super::fresh_cid`] carries out for an `Identity-H` encoding and a code whose own CID is 0,
+/// and not for an embedded `CMap` (ADR 7231).
+pub(crate) const CID_PAST_THE_CHARSET: &str = "this file shows a code of a CIDFontType0 \
+     font whose CMap sends it to a CID past 65535, and the charset of a CID-keyed CFF program \
+     states each glyph's CID as a 16-bit number (Adobe Technical Note #5176, section 13), so no \
+     glyph of the program can be keyed by that CID and the code reaches the glyph for CID 0, the \
+     .notdef glyph. Giving the code a glyph of its own means sending it to another CID by \
+     restating the font's encoding, which this conversion does only where the Encoding is \
+     Identity-H and the code's own CID is 0; it does not restate an embedded CMap";
+
+/// Whether any code in the strings `shown` is given a CID past 65535 by the `Type0` font's own
+/// `CMap`: a CID no CFF charset can hold ([`CID_PAST_THE_CHARSET`]).
+pub(crate) fn shows_a_cid_past_the_charset<'a>(
+    document: &Document,
+    dict: &Dictionary,
+    mut shown: impl Iterator<Item = &'a [u8]>,
+) -> bool {
+    loaded_as_stated(document, dict).is_some_and(|font| {
+        shown.any(|text| {
+            font.decode(text).into_iter().any(|code| {
+                font.cid(code)
+                    .is_some_and(|cid| u16::try_from(cid).is_err())
+            })
+        })
+    })
+}
+
 /// The objects one CID-keyed CFF font's glyphs are given by.
 #[derive(Debug)]
 pub(crate) struct CidCffGlyphsGiven {

@@ -419,7 +419,10 @@ serializer with one `Rewriter` deciding, object by object, what is replaced: the
 `optimize` uses, except that a changed object is *replaced* so every reference lands on the new one.
 Each `Rewrite` variant reaches every place its requirement is about and nothing else, and its count
 of places done becomes the `changed` the report prints as *(1 done)*. Nothing in `rewrite.rs`
-decides anything; the objects it inserts were built in stage 2.
+decides anything; the objects it inserts were built in stage 2. What it writes into the trailer is
+the serializer's: §14.4's `/ID`, keeping the source's permanent identifier where the source states
+one that ISO 32000-2 Table 15 would call one, sixteen bytes or more, and otherwise both halves the
+digest of the bytes written (`kept_permanent_identifier`, ADR 7229).
 
 The remedies come in five shapes, and they differ by what happens to the document's content:
 
@@ -534,7 +537,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-archive-convert/src/font_maps.rs`,
 `crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157 and ADR 7197. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197 and ADR 7229. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

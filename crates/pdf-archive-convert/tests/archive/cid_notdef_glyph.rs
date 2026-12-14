@@ -612,3 +612,41 @@ fn an_invalid_code_under_an_embedded_cmap_is_sent_to_a_fresh_cid_by_its_own_cmap
         );
     }
 }
+
+#[test]
+fn a_string_ending_partway_through_a_code_is_refused_saying_so() {
+    // ISO 32000-2 §9.7.6.3: `(\000$#)` under `Identity-H` is code <0024> and then one byte, `#`,
+    // which begins the two-byte range and is all the string has left. The code is invalid and drawn
+    // as CID 0, and no codespace range of exactly its own bytes could be added without splitting
+    // every code beginning with `#` differently, so the refusal says that (ADR 7232). The
+    // replacement keeps the content stream's length, so no offset moves.
+    let mut source = a_page_showing_notdef(Map::Identity, (600, 600));
+    let at = source
+        .windows(10)
+        .position(|window| window == b"<00000024>")
+        .expect("the fixture's string");
+    source.splice(at..at + 10, b"(\\000$#)  ".iter().copied());
+    let (_, font) = font_of(&source);
+    let codes = font.decode(b"\x00$#");
+    assert_eq!(codes.len(), 2, "{codes:?}");
+    assert!(
+        codes
+            .last()
+            .is_some_and(|last| !last.in_codespace() && last.length() == 1)
+    );
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert!(
+            matches!(
+                decision(&report, NOTDEF_SHOWN),
+                Decision::Refused(Because::NotBuiltYet(why)) if why.contains("ends partway through")
+            ),
+            "{:?}",
+            decision(&report, NOTDEF_SHOWN)
+        );
+        assert!(output.is_none(), "and no file is written");
+    }
+}

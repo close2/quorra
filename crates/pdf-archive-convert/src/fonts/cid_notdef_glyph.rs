@@ -77,6 +77,67 @@ pub(crate) const CID_0_SHOWN: &str = "this file shows CID 0 of a CIDFontType2 fo
      past every CID the font uses, and the font loads again with every shown code drawing what \
      it drew: one of those does not hold here";
 
+/// Why a `Type0` font keeps the refusal where a string it shows ends partway through a code.
+///
+/// ISO 32000-2 §9.7.6.3 chooses, for bytes no codespace range matches, the range their longest
+/// partial match begins, and that range's length "determines the total number of bytes to
+/// consume"; a string that ends sooner leaves a code shorter than the range, which is invalid and
+/// drawn as CID 0. ADR 3237's construction gives an invalid code a codespace range of exactly its
+/// own bytes, which leaves every other code split as before only because the range is as long as
+/// the ones its bytes began. A cut-short code is shorter than each of those, so a range holding it
+/// would split every other code beginning with its bytes differently (ADR 7232,
+/// `doc/questions/Q2379`).
+pub(crate) const CODE_CUT_SHORT: &str = "this file shows a string that ends partway \
+     through a character code of a Type0 font: ISO 32000-2 section 9.7.6.3 takes the codespace \
+     range the code's first bytes begin, the string holds fewer bytes than that range's codes, \
+     and the code is drawn as CID 0, the CIDFont's .notdef character, which ISO 19005-2 section \
+     6.2.11.8 and ISO 19005-4 section 6.2.10.9 forbid a text-showing operator to reference. This \
+     conversion sends an invalid code to a fresh CID by giving it a codespace range of exactly \
+     its own bytes (doc/adr/3237), and a code cut short is shorter than every range its first \
+     bytes begin, so a range holding it would change how every other code beginning with those \
+     bytes is read; doc/questions/Q2379 asks whether a restated encoding may do that";
+
+/// Whether a string in `shown` ends partway through a code of the `Type0` font `dict`
+/// ([`CODE_CUT_SHORT`]): its last code is invalid, and the same string with one more byte would
+/// have made that code longer.
+pub(crate) fn ends_inside_a_code<'a>(
+    document: &Document,
+    dict: &Dictionary,
+    mut shown: impl Iterator<Item = &'a [u8]>,
+) -> bool {
+    loaded_as_stated(document, dict).is_some_and(|font| {
+        shown.any(|text| {
+            let codes = font.decode(text);
+            let Some((at, last)) = codes.len().checked_sub(1).zip(codes.last()) else {
+                return false;
+            };
+            let longer = [text, &[0]].concat();
+            !last.in_codespace()
+                && font
+                    .decode(&longer)
+                    .get(at)
+                    .is_some_and(|extended| extended.length() > last.length())
+        })
+    })
+}
+
+/// The sentence a `CIDFontType2` font named by the `.notdef` rows keeps where [`given`] gave it
+/// nothing: [`CODE_CUT_SHORT`] for a string that ends partway through a code, [`CID_0_SHOWN`] for
+/// a code drawn as CID 0, and [`CID_NOT_GIVEN`] for the rest.
+pub(crate) fn why_not_given<'a>(
+    document: &Document,
+    dict: &Dictionary,
+    shown: impl Iterator<Item = &'a [u8]> + Clone,
+) -> &'static str {
+    if ends_inside_a_code(document, dict, shown.clone()) {
+        CODE_CUT_SHORT
+    } else if shows_cid_0(document, dict, shown) {
+        CID_0_SHOWN
+    } else {
+        CID_NOT_GIVEN
+    }
+}
+
 /// Whether any code in the strings `shown` is drawn as CID 0 by the `Type0` font `dict`, after
 /// ISO 32000-2 §9.7.6.3's fallbacks, which end at CID 0 too ([`LoadedFont::drawn_cid`]).
 pub(crate) fn shows_cid_0<'a>(

@@ -50,19 +50,20 @@ pub(crate) struct CffGlyphsGiven {
     pub(crate) written: Vec<(ObjectId, Object)>,
 }
 
-/// Whether a font dictionary is a simple `Type1` font whose descriptor embeds a bare CFF program
+/// Whether a font dictionary is a simple `Type1` or `MMType1` font whose descriptor embeds a bare CFF program
 /// as `/FontFile3` of `/Subtype /Type1C` — a font [`given`] can carry.
 pub(crate) fn is_simple_cff(document: &Document, dict: &Dictionary) -> bool {
     program_of(document, dict).is_some_and(|(_, _, format)| format == Format::Cff)
 }
 
-/// Whether a font dictionary is a simple `Type1` font whose descriptor embeds a Type 1 program as
+/// Whether a font dictionary is a simple `Type1` or `MMType1` font whose descriptor embeds a Type 1 program as
 /// `/FontFile` — the other font [`given`] can carry (`doc/adr/2620`).
 pub(crate) fn is_simple_type1(document: &Document, dict: &Dictionary) -> bool {
     program_of(document, dict).is_some_and(|(_, _, format)| format == Format::Type1)
 }
 
-/// The two programs a simple `Type1` font's descriptor names, by ISO 32000-2 §9.9.1's Table 124.
+/// The two programs a simple `Type1` or `MMType1` font's descriptor names, by ISO 32000-2 §9.9.1's
+/// Table 124.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
     /// A bare CFF program, `/FontFile3` of `/Subtype /Type1C`.
@@ -83,8 +84,18 @@ impl Format {
 
 /// The font's descriptor, the reference to its program and the program's format, for a font
 /// [`is_simple_cff`] or [`is_simple_type1`] admits.
+///
+/// An `MMType1` font is admitted beside `Type1`: ISO 32000-2 §9.6.2.3 gives a multiple master
+/// instance's dictionary "the same entries as a Type 1 font dictionary", and Table 124 admits
+/// `/FontFile` and `/FontFile3` of `/Subtype /Type1C` in the descriptor of a `Type1` or `MMType1`
+/// font dictionary alike.
+/// The instance's design coordinates apply to every glyph of the program alike, so a copy of the
+/// `.notdef` charstring draws what `.notdef` drew, and the reload proves it (ADR 7230).
 fn program_of(document: &Document, dict: &Dictionary) -> Option<(Dictionary, ObjectId, Format)> {
-    if document.get_key(dict, "Subtype").as_name()?.as_bytes() != b"Type1" {
+    if !matches!(
+        document.get_key(dict, "Subtype").as_name()?.as_bytes(),
+        b"Type1" | b"MMType1"
+    ) {
         return None;
     }
     let resolved = document.resolve(dict.get("FontDescriptor")?);
