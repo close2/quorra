@@ -15,7 +15,7 @@
 )]
 
 use xfa_form::datasets::Datasets;
-use xfa_form::merge::FormDom;
+use xfa_form::merge::{FormDom, MergeOptions};
 use xfa_form::template::Template;
 use xfa_form::xml::parse;
 
@@ -57,7 +57,8 @@ fn merged(template: &str, data: &str) -> (FormDom, String) {
     );
     let data_tree = parse(text.as_bytes()).expect("the data is XML");
     let datasets = Datasets::new(text, data_tree, 0);
-    let form = FormDom::merge(&template, Some(&datasets)).expect("merges");
+    let form =
+        FormDom::merge(&template, Some(&datasets), &MergeOptions::default()).expect("merges");
     let outline = form.outline(&template);
     (form, outline)
 }

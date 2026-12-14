@@ -107,7 +107,9 @@ pub use submit::FormBody;
 pub use xfa_form::config::Config;
 pub use xfa_form::datasets::{Change, Datasets, Kept};
 pub use xfa_form::locale::LocaleSet;
-pub use xfa_form::merge::{Declined, FormDom, MAX_FORM_NODES, Matched, MergeError};
+pub use xfa_form::merge::{
+    Declined, FormDom, MAX_FORM_NODES, Matched, MergeError, MergeMode, MergeOptions,
+};
 pub use xfa_form::template::{Class, Content, Language, Override, Presence, Template};
 pub use xfa_form::xml::XmlError;
 pub use xfa_form::{MAX_PACKET_BYTES, PacketError};
@@ -160,6 +162,17 @@ impl Resource {
     #[must_use]
     pub fn before_submit(&self, fields: &[(String, Change)]) -> Vec<Vec<String>> {
         self.validations(validate::Occasion::Submit, fields)
+    }
+
+    /// What the validations a print runs found, where the form's `config` asks for them before
+    /// one (page 1340's `prePrint`): the null, datatype and format tests over every field of the
+    /// form, and whether one failed at the level `error`. `fields` are every field of the form by
+    /// its PDF name, with the value the view shows (ADR 7182).
+    #[must_use]
+    pub fn before_print(&self, fields: &[(String, Change)]) -> PrintValidations {
+        let (messages, erring) =
+            validate::before_print((&self.template, &self.locales, &self.config), fields);
+        PrintValidations { messages, erring }
     }
 
     fn validations(
@@ -304,6 +317,68 @@ impl Resource {
     }
 }
 
+/// What XFA 3.3's validations before a print found (page 1340's `prePrint`; ADR 7182).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrintValidations {
+    /// One `Vec` per message the person is shown, as page 386's `validationMessaging` groups them,
+    /// each holding one sentence per failure; a validation that could not be run is named here
+    /// too.
+    pub messages: Vec<Vec<String>>,
+    /// Whether a test failed at the level `error`. Page 1340 has such a failure cancel every
+    /// pending action but a save, and a warning let it go ahead; a print is the reader's own, so a
+    /// host asserts [`crate::restriction::Restriction::PrintInvalid`] against
+    /// [`crate::restriction::Operation::Print`] and lets the reader's level decide (`CLAUDE.md`
+    /// principle 3).
+    pub erring: bool,
+}
+
+/// The validations `document`'s XFA form asks for before a print (XFA 3.3 page 1340's `prePrint`),
+/// over every field by the value `view` shows; nothing where the document states no XFA resource
+/// or the form does not list `prePrint`.
+///
+/// A form this program does not lay out — Table 29's `/NeedsRendering`, or page 333's test on its
+/// template — is the dynamic half's, and where it asks for its validations before a print they
+/// are named as not run rather than passed, as a submit names them. A resource that does not read
+/// cannot say whether it asks, and that is named too (ADR 7182).
+#[must_use]
+pub fn before_print(document: &Document, view: &crate::view::ViewState) -> PrintValidations {
+    let not_run = |why: String| PrintValidations {
+        messages: vec![vec![format!(
+            "the document's XFA validations were not run before this print: {why}"
+        )]],
+        erring: false,
+    };
+    let Some(stated) = stated(document).filter(|stated| stated.resource) else {
+        return PrintValidations::default();
+    };
+    let resource = match Resource::read(document) {
+        Some(Ok(resource)) => resource,
+        Some(Err(error)) => {
+            return not_run(format!(
+                "its XFA resource does not read, so whether its form asks for them (XFA 3.3 page \
+                 1340's prePrint) is not known: {error}"
+            ));
+        }
+        None => return PrintValidations::default(),
+    };
+    if !resource.config.validates_on_print() {
+        return PrintValidations::default();
+    }
+    if stated.needs_rendering {
+        return not_run(
+            "it asks to be regenerated when opened (Table 29's /NeedsRendering), so its XFA form \
+             is a dynamic one"
+                .to_owned(),
+        );
+    }
+    if let Some(why) = resource.template.dynamic() {
+        return not_run(format!("its XFA form is a dynamic one: {why}"));
+    }
+    let table = crate::view::widgets_by_field_name(document);
+    let fields = crate::submission::xfa_fields(document, view, &table);
+    resource.before_print(&fields)
+}
+
 /// The Form DOM of `document`'s XFA resource: its template merged with its `datasets` packet, or
 /// an empty merge where the resource holds none (XFA 3.3 chapter 4 page 172; ADR 3917). `None`
 /// where the document states no resource in either of §K.2's forms.
@@ -425,11 +500,16 @@ fn merged_stream(
         .child(0, "template")
         .or_else(|| tree.first("template"))
         .ok_or(PacketError::Missing("template"))?;
+    // XFA 3.3 page 172's `mergeMode` and the config's extended mapping rules (ADR 7181).
+    let options = MergeOptions {
+        mode: MergeMode::read(&tree, template),
+        unfollowed: Config::read(&tree).unfollowed(),
+    };
     let template = read_template(document, id, &tree, template);
     let datasets = tree
         .first("datasets")
         .map(|at| Datasets::new(text, tree, at));
-    let form = FormDom::merge(&template, datasets.as_ref())?;
+    let form = FormDom::merge(&template, datasets.as_ref(), &options)?;
     Ok((template, form, locales))
 }
 
@@ -455,12 +535,15 @@ fn merged_packets(
     let template_id = named("template").ok_or(PacketError::Missing("template"))?;
     // The template's tree is dropped once its containers are read, before the `datasets` packet
     // is parsed, so that the two trees are never held together (ADR 4107).
-    let template = {
+    let (template, mode) = {
         let tree = packet_tree(document, template_id, "template")?;
         let root = tree
             .first("template")
             .ok_or(PacketError::Missing("template"))?;
-        read_template(document, template_id, &tree, root)
+        (
+            read_template(document, template_id, &tree, root),
+            MergeMode::read(&tree, root),
+        )
     };
     let datasets = match named("datasets") {
         Some(id) => {
@@ -470,13 +553,27 @@ fn merged_packets(
         }
         None => None,
     };
-    let form = FormDom::merge(&template, datasets.as_ref())?;
-    // As `Resource::from_packets` reads them; a `config` packet that does not read was recorded
-    // at its stream by the resource's own reading, and leaves the default locale here.
-    let locales = locales.then(|| {
-        let config = named("config").and_then(|id| packet_tree(document, id, "config").ok());
-        Resource::locales(document, named("localeSet"), config.as_ref())
+    // As `Resource::from_packets` reads them; a `config` packet that does not read is recorded at
+    // its stream, as `config` records it, and leaves the defaults here: the default locale, and no
+    // extended mapping rule to name.
+    let config = named("config").and_then(|id| {
+        packet_tree(document, id, "config")
+            .inspect_err(|_| {
+                document.record_repair(
+                    &crate::repair::XFA_CONFIG_UNREADABLE,
+                    pdf_syntax::Site::Object(id),
+                );
+            })
+            .ok()
     });
+    let options = MergeOptions {
+        mode,
+        unfollowed: config
+            .as_ref()
+            .and_then(|tree| Config::read(tree).unfollowed()),
+    };
+    let form = FormDom::merge(&template, datasets.as_ref(), &options)?;
+    let locales = locales.then(|| Resource::locales(document, named("localeSet"), config.as_ref()));
     Ok((template, form, locales))
 }
 
@@ -757,7 +854,7 @@ mod tests {
     /// the one a merge over what `Resource::read` read builds.
     #[test]
     fn the_array_form_merges_as_the_stream_form_does() {
-        use super::{FormDom, Resource, merged};
+        use super::{FormDom, MergeOptions, Resource, merged};
         let as_packets = document(&[
             "<< /Type /Catalog /Pages 2 0 R /AcroForm 3 0 R >>",
             PAGES,
@@ -777,12 +874,85 @@ mod tests {
             .expect("a resource")
             .expect("it reads");
         let outline = |form: FormDom| form.outline(&resource.template);
-        let alone = FormDom::merge(&resource.template, Some(&resource.datasets)).expect("merges");
+        let alone = FormDom::merge(
+            &resource.template,
+            Some(&resource.datasets),
+            &MergeOptions::default(),
+        )
+        .expect("merges");
         let from_packets = merged(&as_packets).expect("a resource").expect("merges");
         let from_stream = merged(&as_stream).expect("a resource").expect("merges");
         assert_eq!(from_packets.bound(), 4);
         assert_eq!(outline(from_packets.clone()), outline(alone));
         assert_eq!(outline(from_packets), outline(from_stream));
+    }
+
+    /// XFA 3.3 page 172: a root subform stating `mergeMode="matchTemplate"` asks for a method
+    /// this merge does not carry out, and the document's merge is refused by name in both of
+    /// §K.2's forms rather than built as `consumeData` (ADR 7181).
+    #[test]
+    fn a_root_subform_stating_match_template_is_refused_by_name() {
+        use super::{MergeError, merged};
+        let template = TEMPLATE.replace(
+            "<subform name=\"form1\">",
+            "<subform name=\"form1\" mergeMode=\"matchTemplate\">",
+        );
+        let as_packets = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 3 0 R >>",
+            PAGES,
+            "<< /Fields [] /XFA [(xdp:xdp) 4 0 R (template) 5 0 R (datasets) 6 0 R \
+             (</xdp:xdp>) 7 0 R] >>",
+            &stream(XDP_OPEN),
+            &stream(&template),
+            &stream(DATASETS),
+            &stream("</xdp:xdp>"),
+        ]);
+        let as_stream = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 3 0 R >> >>",
+            PAGES,
+            &stream(&format!("{XDP_OPEN}{template}{DATASETS}</xdp:xdp>")),
+        ]);
+        for document in [as_packets, as_stream] {
+            assert_eq!(
+                merged(&document).expect("a resource").err(),
+                Some(MergeError::MergeMode("matchTemplate".to_owned()))
+            );
+        }
+    }
+
+    /// XFA 3.3 page 531: a config packet's `record` element nominates the data groups that are
+    /// records, which the merge does not carry out, so the Form DOM it builds over the data as
+    /// loaded records the rule under `config` (ADR 7181).
+    #[test]
+    fn a_config_that_nominates_records_is_declined() {
+        use super::merged;
+        let config = "<config xmlns=\"http://www.xfa.org/schema/xci/3.1/\"><present><common>\
+                      <data><record>S</record></data></common></present></config>";
+        let as_packets = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 3 0 R >>",
+            PAGES,
+            "<< /Fields [] /XFA [(xdp:xdp) 4 0 R (config) 5 0 R (template) 6 0 R \
+             (datasets) 7 0 R (</xdp:xdp>) 8 0 R] >>",
+            &stream(XDP_OPEN),
+            &stream(config),
+            &stream(TEMPLATE),
+            &stream(DATASETS),
+            &stream("</xdp:xdp>"),
+        ]);
+        let as_stream = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 3 0 R >> >>",
+            PAGES,
+            &stream(&format!("{XDP_OPEN}{config}{TEMPLATE}{DATASETS}</xdp:xdp>")),
+        ]);
+        for document in [as_packets, as_stream] {
+            let form = merged(&document).expect("a resource").expect("merges");
+            assert_eq!(form.bound(), 4);
+            let [declined] = form.declined() else {
+                panic!("{:?}", form.declined());
+            };
+            assert_eq!(declined.container, "config");
+            assert!(declined.reason.contains("record"), "{}", declined.reason);
+        }
     }
 
     /// A stream of `inflated` bytes of XML whitespace, compressed and written in hexadecimal so the

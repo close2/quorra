@@ -360,7 +360,8 @@ fn a_layout_past_its_budget_stops() {
                h=\"1in\"/></pageArea></pageSet><draw/><draw/></subform></template>";
     let tree = parse(xdp.as_bytes()).expect("well formed");
     let template = Template::read(&tree, 0);
-    let form = FormDom::merge(&template, None).expect("merges");
+    let form =
+        FormDom::merge(&template, None, &crate::merge::MergeOptions::default()).expect("merges");
     assert_eq!(
         lay_out_within(&template, &form, &LocaleSet::default(), &Pitch, 3),
         Err(LayoutError::TooLarge)

@@ -38,7 +38,8 @@
 //! [`media`]'s caller does (ADR 2763). A `prePrint` script's is the same flag against a print,
 //! [`Restriction::PrintCancelled`] (ADR 2777), and a `preOpen` script's the same flag against the
 //! opening of a drop-down list a person is filling in, [`Restriction::OpeningCancelled`] (ADR
-//! 2791).
+//! 2791). The form's validations before a print failing at the level `error`, which page 1340 has
+//! cancel the print, are [`Restriction::PrintInvalid`], handed over the same way (ADR 7182).
 //!
 //! # Why a reason and not a boolean
 //!
@@ -660,6 +661,14 @@ pub enum Restriction {
     /// Asserted only against [`Operation::Print`], by the caller that ran the `prePrint` events
     /// of the print being asked about, for [`Self::SaveCancelled`]'s reason (ADR 2777).
     PrintCancelled,
+    /// An XFA form's validations before a print, which its `config` asks for with page 1340's
+    /// `prePrint`, failing at the level `error`: page 1340 has such a failure cancel every pending
+    /// action but a save — the document declining its reader's print until its fields are valid.
+    ///
+    /// Asserted only against [`Operation::Print`], by the caller that ran
+    /// [`crate::xfa::before_print`] for the print being asked about, for [`Self::SaveCancelled`]'s
+    /// reason (ADR 7182).
+    PrintInvalid,
     /// An XFA form's `preOpen` script that set `$event.cancelAction` under the opening of a
     /// drop-down choice list, the flag page 399 says cancels "whatever action fired the event" —
     /// the document declining to show its reader the choices of a field the reader is filling in

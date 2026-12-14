@@ -1,5 +1,5 @@
-//! XFA 3.3's `config` packet, read for what binding a field's data and validating a form at a save
-//! depend on.
+//! XFA 3.3's `config` packet, read for what binding a field's data and validating a form before a
+//! save, a submit or a print depend on.
 //!
 //! Three things are read, each where XFA 3.3 places it (ADR 2450):
 //!
@@ -9,8 +9,10 @@
 //!   transform's `ref` names. The table's other rules — sequences 1 to 13 — change which data
 //!   nodes exist, what they are named and what they hold, so this program, which carries none of
 //!   them out, names them rather than binding past them (trap 5).
-//! - **Page 1340's `validate`**: the activities before which validations run; `preSave` is the
-//!   one that makes a save a moment the null test is run at, and the default is `preSubmit` alone.
+//! - **Page 1340's `validate`**: the activities before which validations run; `preSave` makes a
+//!   save a moment the null test is run at, `prePrint` a print, and the default is `preSubmit`
+//!   alone. Its fourth activity, `preExecute`, precedes a request to a web service a form's
+//!   `execute` sends, and this program sends none, so it is not read.
 //!   Page 1340's note has the Acrobat family look under `acrobat` and fall back to `present`, and
 //!   this crate does the same, for a host that presents the form as the Acrobat family does.
 //! - **Page 386's `validationMessaging`**: how the messages of a validation are presented.
@@ -51,6 +53,8 @@ pub struct Config {
     validates_on_save: bool,
     /// Whether validations run before a submit (page 1340's `preSubmit`, the default).
     validates_on_submit: bool,
+    /// Whether validations run before a print (page 1340's `prePrint`).
+    validates_on_print: bool,
     /// Page 386's option.
     messaging: Messaging,
     /// The text of `config`'s `acrobat`, `acrobat7`, `dynamicRender` element, where it is stated.
@@ -66,6 +70,7 @@ impl Default for Config {
             unfollowed: Vec::new(),
             validates_on_save: false,
             validates_on_submit: true,
+            validates_on_print: false,
             messaging: Messaging::default(),
             dynamic_render: None,
         }
@@ -112,6 +117,7 @@ impl Config {
             validate.is_some_and(|element| element.text.split_whitespace().any(|a| a == activity))
         };
         config.validates_on_save = lists("preSave");
+        config.validates_on_print = lists("prePrint");
         // Page 1340 makes validating before a submit alone the default, and an element supplied
         // and left empty prevents even that.
         config.validates_on_submit = validate.is_none_or(|_| lists("preSubmit"));
@@ -232,6 +238,12 @@ impl Config {
         self.validates_on_submit
     }
 
+    /// Whether the form asks for its validations before a print (page 1340's `prePrint`).
+    #[must_use]
+    pub fn validates_on_print(&self) -> bool {
+        self.validates_on_print
+    }
+
     /// Page 386's option.
     #[must_use]
     pub fn messaging(&self) -> Messaging {
@@ -268,6 +280,7 @@ mod tests {
         assert_eq!(read.unfollowed(), None);
         assert!(!read.validates_on_save());
         assert!(read.validates_on_submit());
+        assert!(!read.validates_on_print());
         assert_eq!(read.bind_picture("prix"), Ok(None));
         assert_eq!(read.messaging(), Messaging::Individually);
     }
@@ -305,6 +318,25 @@ mod tests {
             assert!(!config(other).dynamic_render_required(), "{other}");
         }
         assert!(!Config::default().dynamic_render_required());
+    }
+
+    /// Page 1340 lists `prePrint`, validating before the form is printed, beside `preSave` and
+    /// `preSubmit`; a form that does not list it, and one with no `validate`, does not validate
+    /// before a print.
+    #[test]
+    fn a_config_that_lists_pre_print_validates_before_a_print() {
+        let print = |text: &str| config(text).validates_on_print();
+        assert!(print(
+            "<config><acrobat><validate>prePrint</validate></acrobat></config>"
+        ));
+        assert!(print(
+            "<config><present><validate>preSubmit prePrint</validate></present></config>"
+        ));
+        assert!(!print("<config/>"));
+        assert!(!print(
+            "<config><acrobat><validate>preSave preSubmit</validate></acrobat></config>"
+        ));
+        assert!(!Config::default().validates_on_print());
     }
 
     #[test]

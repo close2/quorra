@@ -67,6 +67,17 @@ fn hybrid_valued(fields: &str, data: &str, named: &[(&str, &str)]) -> Vec<u8> {
 
 /// [`hybrid_valued`], each widget's field stating the entries `entries` as well.
 fn hybrid_stating(fields: &str, data: &str, named: &[(&str, &str)], entries: &str) -> Vec<u8> {
+    hybrid_configured(fields, data, named, entries, None)
+}
+
+/// [`hybrid_stating`], with a `config` packet holding `config` where it is given.
+fn hybrid_configured(
+    fields: &str,
+    data: &str,
+    named: &[(&str, &str)],
+    entries: &str,
+    config: Option<&str>,
+) -> Vec<u8> {
     let stream = |text: &str| {
         format!(
             "<< /Length {} >>\nstream\n{text}\nendstream",
@@ -92,10 +103,14 @@ fn hybrid_stating(fields: &str, data: &str, named: &[(&str, &str)], entries: &st
         .map(|at| format!("{} 0 R", at.saturating_add(7)))
         .collect();
     let kids = kids.join(" ");
+    let config_packet = config.map_or_else(String::new, |_| {
+        format!("(config) {} 0 R ", named.len().saturating_add(7))
+    });
     let mut bodies = vec![
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] \
-         /XFA [(template) 5 0 R (datasets) 6 0 R] >> >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] \
+             /XFA [{config_packet}(template) 5 0 R (datasets) 6 0 R] >> >>"
+        ),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [{kids}] >>"),
         format!("<< /T (form1[0]) /Kids [{kids}] >>"),
@@ -106,6 +121,9 @@ fn hybrid_stating(fields: &str, data: &str, named: &[(&str, &str)], entries: &st
     for &field in named {
         bodies.push(widget(field, y));
         y = y.saturating_sub(40);
+    }
+    if let Some(config) = config {
+        bodies.push(stream(config));
     }
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
@@ -1456,6 +1474,91 @@ fn a_pre_print_cancel_action_is_asked_at_the_reader_s_level_for_print() {
         assert_eq!(printing(&answered), printed, "answered {proceed}");
         assert_eq!(value(&viewer, "Total"), total, "answered {proceed}");
     }
+}
+
+/// Opens a hybrid form whose `config` asks for its validations before a print and whose `Units`
+/// field, left empty, its null test holds at `level` (`error` or `warning`), under one level for
+/// the reader's `print`, and asks to print it. No script runs: the validations are the form's
+/// own, not a script's.
+fn validated_print_under(null_test: &str, level: RestrictionLevel) -> Vec<Event> {
+    let fields = format!(
+        "<field name=\"Units\"><ui><textEdit/></ui><value><text/></value>\
+         <validate nullTest=\"{null_test}\"/></field>\
+         <field name=\"Total\"><ui><textEdit/></ui><value><text/></value></field>"
+    );
+    let config = "<config xmlns=\"http://www.xfa.org/schema/xci/3.1/\"><acrobat>\
+                  <validate>prePrint</validate></acrobat></config>";
+    let mut viewer = Viewer::new(800, 1000, 1.0);
+    viewer
+        .handle(Command::Restrict(RestrictionScope::Window(
+            RestrictionPolicy::default().with(Operation::Print, level),
+        )))
+        .for_each(drop);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: hybrid_configured(
+                &fields,
+                "<Units/><Total/>",
+                &[("Units", ""), ("Total", "")],
+                "",
+                Some(config),
+            )
+            .into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    viewer.handle(Command::Presented).for_each(drop);
+    viewer
+        .handle(Command::Print(viewer_core::Printing::Start(a4())))
+        .collect()
+}
+
+/// XFA 3.3 page 1340: a form whose `config` lists `prePrint` is validated before it is printed,
+/// and for every activity but a save a failure at the level `error` cancels the pending action
+/// while a warning lets it go ahead. The print is the reader's own, so the failure is
+/// asked at the reader's level for `print` (`CLAUDE.md`, ADR 7182): `on` prints nothing and says
+/// why, `warn` prints and says why, `off` prints. The failure's message is reported at every
+/// level, and a warning restricts nothing.
+#[test]
+fn a_pre_print_validation_that_errs_is_asked_at_the_reader_s_level_for_print() {
+    let said = |events: &[Event]| {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Warned { operation, .. } => Some(("warned", *operation)),
+                Event::Refused { operation, .. } => Some(("refused", *operation)),
+                Event::Asking { operation, .. } => Some(("asking", *operation)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let reported = |events: &[Event]| {
+        events.iter().any(|event| {
+            matches!(event, Event::Reported { notes, .. }
+                if notes.iter().any(|note| note.starts_with("form1[0].Units[0] is printed empty")))
+        })
+    };
+    let events = validated_print_under("error", RestrictionLevel::On);
+    assert!(!printing(&events), "on prints nothing");
+    assert_eq!(said(&events), [("refused", Operation::Print)]);
+    assert!(reported(&events));
+
+    let events = validated_print_under("error", RestrictionLevel::Warn);
+    assert!(printing(&events), "warn prints");
+    assert_eq!(said(&events), [("warned", Operation::Print)]);
+    assert!(reported(&events));
+
+    let events = validated_print_under("error", RestrictionLevel::Off);
+    assert!(printing(&events), "off prints");
+    assert_eq!(said(&events), []);
+    assert!(reported(&events));
+
+    let events = validated_print_under("warning", RestrictionLevel::On);
+    assert!(printing(&events), "a warning lets the print go ahead");
+    assert_eq!(said(&events), []);
+    assert!(reported(&events));
 }
 
 /// The sentences reported as the document closes.

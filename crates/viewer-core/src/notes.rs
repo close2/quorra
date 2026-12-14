@@ -838,6 +838,12 @@ pub(crate) fn restricted(
                 "this document's XFA form has a prePrint script that set $event.cancelAction, \
                  which XFA 3.3 page 399 says cancels the print — {tail}"
             ),
+            // The form's own validations before a print, which page 1340 has an error cancel the
+            // print over (ADR 7182).
+            Restriction::PrintInvalid => format!(
+                "this document's XFA form asks for its validations before a print, and one fails \
+                 at the level error, which XFA 3.3 page 1340 says cancels the print — {tail}"
+            ),
             // The same flag under a drop-down list's `preOpen` (page 392), which declines to show
             // the list the reader asked for (ADR 2791).
             Restriction::OpeningCancelled => format!(

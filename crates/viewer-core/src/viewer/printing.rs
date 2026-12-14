@@ -206,8 +206,11 @@ impl Viewer {
     /// "just before rendering for print begins": both before the intent is set, so that what a
     /// script writes into a field is on the paper (ADRs 1614, 2777). **A `prePrint` script may
     /// decline the print**, by setting `$event.cancelAction`, which page 399 says cancels
-    /// "whatever action fired the event"; a print is the reader's own, so that is a document's
-    /// restriction on its reader and is asked at the reader's level for
+    /// "whatever action fired the event", **and so may the form's validations**, where its
+    /// `config` lists page 1340's `prePrint` and a test fails at the level `error`, which that
+    /// page says cancels the pending action; each failure's message is reported whatever its
+    /// level (ADR 7182). A print is the reader's own, so either is a document's restriction on its
+    /// reader and is asked at the reader's level for
     /// `pdf_model::restriction::Operation::Print`, here, as a save's `preSave` is: `off` prints,
     /// `warn` prints and says so, `ask` holds the print for [`Command::Answer`], and `on` prints
     /// nothing, says why, and fires the `postPrint` page 400's cleanup owes the `prePrint` that
@@ -231,12 +234,22 @@ impl Viewer {
         if before.changed {
             open.stale();
         }
+        // XFA 3.3 page 1340's `prePrint`: the form's own validations, over what its `prePrint`
+        // scripts left in the fields (ADR 7182).
+        let validated = pdf_model::xfa::before_print(&open.document, &open.view);
+        events.extend(validated.messages.into_iter().map(|notes| Event::Reported {
+            document: id,
+            page: None,
+            notes,
+        }));
         let operation = Operation::Print;
-        let asserted = if before.cancelled {
-            vec![Restriction::PrintCancelled]
-        } else {
-            Vec::new()
-        };
+        let mut asserted = Vec::new();
+        if before.cancelled {
+            asserted.push(Restriction::PrintCancelled);
+        }
+        if validated.erring {
+            asserted.push(Restriction::PrintInvalid);
+        }
         match policy.level(operation).level().verdict(asserted) {
             Verdict::Proceed => Self::print_intent(id, open, policy, (sheet, fidelity), events),
             Verdict::Warn(restrictions) => {

@@ -5,7 +5,7 @@
 //! (pages 171–213) and chapter 9's data binding for dynamic forms (pages 333–370) build the Form
 //! DOM, and only then do the `initialize` events, the Form DOM's `ready` and the layout run
 //! (pages 181 and 388). This module is the merge in `consumeData` mode, the default page 172
-//! gives `mergeMode`:
+//! gives `mergeMode` (its other value is refused, below):
 //!
 //! - **instances by `occur`** (pages 337 and 339–345): an empty merge makes `initial` of each
 //!   repeatable container; a merge with data makes `min`, then one more for each further match
@@ -37,6 +37,22 @@
 //! one of those constructions the merge records it in [`FormDom::declined`] rather than
 //! guessing.
 //!
+//! **What the form states outside its containers** ([`MergeOptions`]) is read too. Page 172 has
+//! the root subform's `mergeMode` choose the algorithm, `consumeData` by default; page 847 lists
+//! `matchTemplate` as its one other value, and page 991 has the attribute ignored on any other
+//! subform. `matchTemplate` changes every automatic binding of the form — only direct matches
+//! (page 175), a data node made where none matches directly (page 185), a data node bound again
+//! under a different parent subform (page 200), reach through relational data by a data
+//! description (pages 199 and 988) — so no node a `consumeData` walk would bind can stand for it,
+//! and the merge refuses the form by name ([`MergeError::MergeMode`]) rather than build one
+//! (ADR 7181). The config packet's extended mapping rules this program does not carry out (pages
+//! 508–509, [`crate::config::Config::unfollowed`]) — a record element, a start node or a range
+//! among them, each of which changes which data group is the record (page 531) — are recorded in
+//! [`FormDom::declined`] under the name `config`, the merge going ahead over the data as loaded
+//! without them. Several data groups under `xfa:data` with no such rule are not several records:
+//! page 531 has the data loader take the first data group as the one record by default, the
+//! others supplying data only where something reaches outside the record.
+//!
 //! **Budgets** (principle 3). A template's nesting is bounded by `xml::MAX_DEPTH` and its
 //! elements by `xml::MAX_ELEMENTS`, but `occur` multiplies: nested `initial` counts compound
 //! (page 340), so [`MAX_FORM_NODES`] bounds the instances made, and the walk keeps its own stack
@@ -45,6 +61,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use super::config::Config;
 use super::datasets::Datasets;
 use super::template::{Bind, Class, Presence, Relation, Template};
 use super::xml::{self, Tree};
@@ -70,6 +87,66 @@ pub enum MergeError {
     /// The resource's template, or a packet stated beside it, could not be read.
     #[error(transparent)]
     Unread(#[from] PacketError),
+    /// The root subform states a `mergeMode` other than `consumeData`, the one algorithm this
+    /// merge carries out (XFA 3.3 pages 172 and 847; ADR 7181).
+    #[error(
+        "the root subform states mergeMode=\"{0}\", and this merge carries out only consumeData"
+    )]
+    MergeMode(String),
+}
+
+/// The algorithm the root subform's `mergeMode` names (XFA 3.3 pages 172 and 847).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum MergeMode {
+    /// A data node binds one form node by name; the default, and the one this merge carries out.
+    #[default]
+    ConsumeData,
+    /// Page 172's newer, more restrictive method, which this merge refuses.
+    MatchTemplate,
+    /// A value page 847 does not list, as the template states it.
+    Unlisted(String),
+}
+
+impl MergeMode {
+    /// The `mergeMode` of the root subform of the template element `template` in `tree`: its
+    /// first `subform` child, the container [`FormDom::merge`] takes as the root. Page 991 has the
+    /// attribute ignored on every other subform, so no other is read.
+    #[must_use]
+    pub fn read(tree: &Tree, template: usize) -> Self {
+        let stated = tree
+            .get(template)
+            .into_iter()
+            .flat_map(|element| element.children.iter().copied())
+            .filter_map(|child| tree.get(child))
+            .find(|child| child.local == "subform")
+            .and_then(|root| root.attribute("mergeMode"));
+        match stated {
+            None | Some("consumeData") => Self::ConsumeData,
+            Some("matchTemplate") => Self::MatchTemplate,
+            Some(other) => Self::Unlisted(other.to_owned()),
+        }
+    }
+
+    /// The value as the template states it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::ConsumeData => "consumeData",
+            Self::MatchTemplate => "matchTemplate",
+            Self::Unlisted(value) => value,
+        }
+    }
+}
+
+/// What a form states about its merge outside the template's containers: the root subform's
+/// `mergeMode` and the config packet's extended mapping rules (ADR 7181).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeOptions {
+    /// The root subform's `mergeMode` ([`MergeMode::read`]).
+    pub mode: MergeMode,
+    /// The sentence naming the config packet's extended mapping rules this program does not carry
+    /// out, where it states any ([`crate::config::Config::unfollowed`]).
+    pub unfollowed: Option<String>,
 }
 
 /// How a form node found its data.
@@ -94,7 +171,7 @@ pub struct Declined {
     /// The container's name, or its class where it has none.
     pub container: String,
     /// What was not followed, with its page.
-    pub reason: &'static str,
+    pub reason: String,
 }
 
 /// One node of the Form DOM.
@@ -150,14 +227,30 @@ pub struct FormDom {
 
 impl FormDom {
     /// Merges `template` with `datasets`' data, or with none: an empty merge (page 172) where
-    /// there is no packet, no `xfa:data` or no record under it.
+    /// there is no packet, no `xfa:data` or no record under it. `options` is what the form states
+    /// about the merge outside the template's containers.
     ///
     /// # Errors
     ///
-    /// [`MergeError`]: a template with no root subform, or one that would pass the node budget.
-    pub fn merge(template: &Template, datasets: Option<&Datasets>) -> Result<Self, MergeError> {
+    /// [`MergeError`]: a template with no root subform, one that would pass the node budget, or a
+    /// `mergeMode` other than `consumeData`.
+    pub fn merge(
+        template: &Template,
+        datasets: Option<&Datasets>,
+        options: &MergeOptions,
+    ) -> Result<Self, MergeError> {
+        if options.mode != MergeMode::ConsumeData {
+            return Err(MergeError::MergeMode(options.mode.as_str().to_owned()));
+        }
         let data = datasets.and_then(|datasets| Data::new(datasets.tree(), datasets.data()?));
-        Merge::new(template, data).run()
+        let mut merge = Merge::new(template, data);
+        if let Some(unfollowed) = &options.unfollowed {
+            merge.declined.push(Declined {
+                container: "config".to_owned(),
+                reason: unfollowed.clone(),
+            });
+        }
+        merge.run()
     }
 
     /// Merges the template and the data of one XDP document's bytes — a form's whole resource
@@ -186,6 +279,10 @@ impl FormDom {
             .ok_or(PacketError::Missing("template"))?;
         // not a repair: the reading's repair classes are dropped because no document holds these
         //   bytes to record them at; `pdf_model::xfa::merged` records them where one does.
+        let options = MergeOptions {
+            mode: MergeMode::read(&tree, template),
+            unfollowed: Config::read(&tree).unfollowed(),
+        };
         let (template, _) = Template::read_noting(&tree, template);
         let datasets = tree.first("datasets");
         let datasets = datasets.map(|at| {
@@ -194,7 +291,7 @@ impl FormDom {
             let text = String::from_utf8_lossy(bytes).into_owned();
             Datasets::new(text, tree, at)
         });
-        Self::merge(&template, datasets.as_ref())
+        Self::merge(&template, datasets.as_ref(), &options)
     }
 
     /// The Form DOM's nodes, the root first, which the layout processor walks.
@@ -895,14 +992,14 @@ impl<'t, 'd> Merge<'t, 'd> {
         Ok(at)
     }
 
-    fn decline(&mut self, container: usize, reason: &'static str) {
+    fn decline(&mut self, container: usize, reason: &str) {
         let name = self.template.get(container).map_or_else(String::new, |c| {
             // not a repair: a nameless container is reported by its class; nothing is bound by it.
             c.name.clone().unwrap_or_else(|| c.class.name().to_owned())
         });
         let declined = Declined {
             container: name,
-            reason,
+            reason: reason.to_owned(),
         };
         if !self.declined.contains(&declined) {
             self.declined.push(declined);
@@ -917,7 +1014,7 @@ mod tests {
 
     use std::fmt::Write as _;
 
-    use super::{FormDom, MergeError};
+    use super::{FormDom, MergeError, MergeMode, MergeOptions};
     use crate::datasets::Datasets;
     use crate::template::Template;
     use crate::xml::parse;
@@ -935,7 +1032,8 @@ mod tests {
             let tree = parse(text.as_bytes()).expect("XML");
             Datasets::new(text, tree, 0)
         });
-        let form = FormDom::merge(&template, datasets.as_ref()).expect("merges");
+        let form =
+            FormDom::merge(&template, datasets.as_ref(), &MergeOptions::default()).expect("merges");
         let outline = form.outline(&template);
         (form, outline)
     }
@@ -1398,9 +1496,106 @@ mod tests {
         .expect("XML");
         let template = Template::read(&tree, 0);
         assert_eq!(
-            FormDom::merge(&template, None).map(|f| f.len()),
+            FormDom::merge(&template, None, &MergeOptions::default()).map(|f| f.len()),
             Err(MergeError::TooLarge)
         );
+    }
+
+    const XDP_DATA: &str = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+                            <xfa:data><root><section><line-item>item1</line-item></section>\
+                            <section><line-item>item2</line-item></section></root></xfa:data>\
+                            </xfa:datasets>";
+
+    /// Page 172: the root subform's `mergeMode="matchTemplate"` asks for the newer method, whose
+    /// bindings differ from `consumeData`'s throughout (pages 175, 185 and 200), so the merge
+    /// refuses it by name rather than bind it as `consumeData`. The template is Example 4.63's
+    /// second (pages 201–202).
+    #[test]
+    fn match_template_mode_is_refused_by_name() {
+        let section = "<subform name=\"section\"><occur min=\"0\" max=\"-1\"/>\
+                       <bind match=\"dataRef\" ref=\"$.section[*]\"/><field name=\"line-item\"/>\
+                       </subform>";
+        let xdp = format!(
+            "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template>\
+             <subform name=\"root\" mergeMode=\"matchTemplate\">{section}{section}</subform>\
+             </template>{XDP_DATA}</xdp:xdp>"
+        );
+        let refused = FormDom::from_xdp(xdp.as_bytes()).expect_err("refused");
+        assert_eq!(refused, MergeError::MergeMode("matchTemplate".to_owned()));
+        assert!(refused.to_string().contains("matchTemplate"), "{refused}");
+        // `consumeData` stated outright is page 172's default and merges as Example 4.63's first.
+        let consume = xdp.replace("matchTemplate", "consumeData");
+        assert_eq!(
+            FormDom::from_xdp(consume.as_bytes())
+                .expect("merges")
+                .bound(),
+            5
+        );
+    }
+
+    /// Page 847 lists two values for `mergeMode`, and a value outside them is named rather than
+    /// read as either; page 991 has the attribute ignored on every subform but the root.
+    #[test]
+    fn merge_mode_is_read_from_the_root_subform_alone() {
+        let mode = |template: &str| {
+            let tree = parse(template.as_bytes()).expect("XML");
+            MergeMode::read(&tree, 0)
+        };
+        assert_eq!(
+            mode("<template><subform/></template>"),
+            MergeMode::ConsumeData
+        );
+        assert_eq!(
+            mode("<template><subform mergeMode=\"matchTemplate\"/></template>"),
+            MergeMode::MatchTemplate
+        );
+        assert_eq!(
+            mode("<template><subform mergeMode=\"both\"/></template>"),
+            MergeMode::Unlisted("both".to_owned())
+        );
+        assert_eq!(
+            mode(
+                "<template><subform name=\"r\"><subform mergeMode=\"matchTemplate\"/></subform>\
+                 </template>"
+            ),
+            MergeMode::ConsumeData
+        );
+        let unlisted = FormDom::from_xdp(b"<template><subform mergeMode=\"both\"/></template>");
+        assert_eq!(
+            unlisted.err(),
+            Some(MergeError::MergeMode("both".to_owned()))
+        );
+    }
+
+    /// Page 531: a config `record` element nominates the data groups that are records, which
+    /// changes which group the root subform binds (page 182); this merge does not carry the rule
+    /// out, so it records it under `config` and merges the data as loaded.
+    #[test]
+    fn a_config_that_nominates_records_is_declined() {
+        let form = FormDom::from_xdp(
+            b"<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><config><present><common><data>\
+              <record>section</record></data></common></present></config><template>\
+              <subform name=\"root\"><field name=\"x\"/></subform></template></xdp:xdp>",
+        )
+        .expect("merges");
+        let [declined] = form.declined() else {
+            panic!("{:?}", form.declined());
+        };
+        assert_eq!(declined.container, "config");
+        assert!(declined.reason.contains("record"), "{}", declined.reason);
+    }
+
+    /// Page 531: with no `record` element the data loader takes the first data group as the one
+    /// record, so a second data group under `xfa:data` is not a record left unmerged, and nothing
+    /// is declined for it.
+    #[test]
+    fn further_data_groups_are_not_further_records() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><field name=\"x\"/></subform>",
+            Some("<a><x>1</x></a><b><x>2</x></b>"),
+        );
+        assert_eq!(outline, "r[0] (Record)\n  x[0] = \"1\" (Direct)\n");
+        assert_eq!(form.declined(), &[]);
     }
 
     /// The bytes entry point reads a whole XDP, `datasets` optional.

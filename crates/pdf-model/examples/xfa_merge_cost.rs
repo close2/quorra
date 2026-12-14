@@ -116,6 +116,7 @@ fn main() {
             std::hint::black_box(pdf_model::xfa::FormDom::merge(
                 &resource.template,
                 Some(&resource.datasets),
+                &pdf_model::xfa::MergeOptions::default(),
             ))
             .ok()?;
             Some(began.elapsed())

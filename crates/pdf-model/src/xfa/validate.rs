@@ -1,11 +1,12 @@
-//! XFA 3.3's validations, run where a form asks for them before a save or a submit (ADRs 2450,
-//! 2474, 2475).
+//! XFA 3.3's validations, run where a form asks for them before a save, a submit or a print (ADRs
+//! 2450, 2474, 2475, 7182).
 //!
 //! Chapter 10 names the tests a container is put through (page 381's table): the null-content
 //! test, the datatype test, and the format and script tests of the `validate` element. This
 //! module runs the first two where a save asks for them, and the first, the second and the format
 //! test where a submit does (page 447's standard submit processing runs the null test and then the
-//! format test over the whole form, whatever the submit carries). The script test is a script's,
+//! format test over the whole form, whatever the submit carries), and those three where a print
+//! does, since nothing a print writes carries the format test out in its place. The script test is a script's,
 //! and runs where scripts run, in [`super::Resource::activate`] (ADR 2696).
 //!
 //! Chapter 10's `validate` element tests a field or an exclusion group for null content first
@@ -39,19 +40,33 @@ use xfa_form::datasets::{Change, Formatted, canonical_text, format_test, item};
 use xfa_form::locale::LocaleSet;
 use xfa_form::template::{Class, Container, Digits, NullTest, Template};
 
-/// The moment a form's validations are run at: page 1340's `preSave` and `preSubmit`.
+/// The moment a form's validations are run at: page 1340's `preSave`, `preSubmit` and `prePrint`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Occasion {
     /// A form saved to a file (page 1340, page 506).
     Save,
     /// A form submitted to a server (page 1340, page 447).
     Submit,
+    /// A form printed (page 1340's `prePrint`).
+    Print,
     /// The very end of processing, where page 388 fires `docClose` only if every validation
     /// succeeded (ADR 2777).
     Close,
 }
 
 impl Occasion {
+    /// Whether the form's `config` asks for its validations at this moment (page 1340); a closing
+    /// form is validated whatever it states, page 388's condition on `docClose` being of every
+    /// validation.
+    fn asked(self, config: &Config) -> bool {
+        match self {
+            Self::Save => config.validates_on_save(),
+            Self::Submit => config.validates_on_submit(),
+            Self::Print => config.validates_on_print(),
+            Self::Close => true,
+        }
+    }
+
     /// What the sentence says of the moment and of page 1340's consequence of a failure there.
     ///
     /// A save saves whether the validations succeed or fail. A submit is cancelled by an error and
@@ -69,6 +84,11 @@ impl Occasion {
                  cancels and a warning lets go ahead, and whether this submit is cancelled is its \
                  host\'s submit policy\'s to say"
             }
+            Self::Print => {
+                "the form asks for its validations before a print (page 1340), which an error \
+                 cancels and a warning lets go ahead, and whether this print is cancelled is the \
+                 reader\'s to say at their level for printing"
+            }
             Self::Close => {
                 "the form's validations are run as it closes, and its docClose events fire only \
                  where none of them fails at the level error (XFA 3.3 page 388)"
@@ -81,6 +101,7 @@ impl Occasion {
         match self {
             Self::Save => "saved",
             Self::Submit => "submitted",
+            Self::Print => "printed",
             Self::Close => "left",
         }
     }
@@ -98,12 +119,7 @@ pub(crate) fn before(
     (template, locales, config): (&Template, &LocaleSet, &Config),
     fields: &[(String, Change)],
 ) -> Vec<Vec<String>> {
-    let asked = match occasion {
-        Occasion::Save => config.validates_on_save(),
-        Occasion::Submit => config.validates_on_submit(),
-        Occasion::Close => true,
-    };
-    if !asked {
+    if !occasion.asked(config) {
         return Vec::new();
     }
     let failed: Vec<String> = fields
@@ -128,6 +144,36 @@ pub(crate) fn before(
     grouped(config, failed)
 }
 
+/// What the validations before a print found, where the form asks for them (page 1340's
+/// `prePrint`): [`before`]'s messages, and whether a test failed at the level `error`, which page
+/// 1340 says cancels every pending action but a save and lets a warning go ahead (ADR 7182).
+pub(crate) fn before_print(
+    (template, locales, config): (&Template, &LocaleSet, &Config),
+    fields: &[(String, Change)],
+) -> (Vec<Vec<String>>, bool) {
+    if !Occasion::Print.asked(config) {
+        return (Vec::new(), false);
+    }
+    let messages = before(Occasion::Print, (template, locales, config), fields);
+    let erring = fields.iter().any(|(name, value)| {
+        let Some(target) = template.resolve(name) else {
+            return false;
+        };
+        let Some(container) = template.get(target) else {
+            return false;
+        };
+        let tested = Tested {
+            occasion: Occasion::Print,
+            template,
+            locales,
+            target,
+            container,
+        };
+        tested.erring(name, value)
+    });
+    (messages, erring)
+}
+
 /// What the null, datatype and format tests found of each field and exclusion group before a save
 /// or a submit, for the validation state the `validationState` event follows (pages 396–397; ADR
 /// 2706): the container, the test and whether it failed. Empty where the form does not ask for its
@@ -138,12 +184,7 @@ pub(crate) fn verdicts(
     (template, locales, config): (&Template, &LocaleSet, &Config),
     fields: &[(String, Change)],
 ) -> Vec<(usize, Test, bool)> {
-    let asked = match occasion {
-        Occasion::Save => config.validates_on_save(),
-        Occasion::Submit => config.validates_on_submit(),
-        Occasion::Close => true,
-    };
-    if !asked {
+    if !occasion.asked(config) {
         return Vec::new();
     }
     let mut found = Vec::new();
@@ -174,7 +215,7 @@ pub(crate) fn verdicts(
             Test::Datatype,
             tested.datatype_failure(name, value).is_some(),
         ));
-        if occasion == Occasion::Submit {
+        if matches!(occasion, Occasion::Submit | Occasion::Print) {
             found.push((
                 target,
                 Test::Format,
@@ -382,14 +423,21 @@ impl Tested<'_> {
     }
 
     /// The sentence for `name` where its `validate` picture cannot format its value (page 382's
-    /// format test), at a submit only: a save reports that test as a change it did not keep
-    /// (ADR 2434).
+    /// format test), at a submit or a print only: a save reports that test as a change it did not
+    /// keep (ADR 2434).
     fn format_failure(&self, name: &str, value: &Change) -> Option<String> {
+        self.format_verdict(name, value).map(|(said, _)| said)
+    }
+
+    /// [`Self::format_failure`]'s sentence, with whether the failure stands at the level `error`:
+    /// a test failing at the level its `formatTest` gives `error` (pages 384–385), or one that
+    /// cannot be run, which shows nothing valid.
+    fn format_verdict(&self, name: &str, value: &Change) -> Option<(String, bool)> {
         let container = self.container;
         let Change::Text(text) = value else {
             return None;
         };
-        if self.occasion != Occasion::Submit
+        if !matches!(self.occasion, Occasion::Submit | Occasion::Print)
             || container.class != Class::Field
             || text.is_empty()
             || container.pictures.validate.is_none()
@@ -401,11 +449,12 @@ impl Tested<'_> {
             Err(cannot) => {
                 let datatype_says = container.value_type.as_deref().is_some_and(restrictive);
                 return (!datatype_says && !cannot.not_a_number).then(|| {
-                    format!(
+                    let said = format!(
                         "{name}'s format test (XFA 3.3 page 382) cannot be run: {}; {}",
                         cannot.reason,
                         self.occasion.clause()
-                    )
+                    );
+                    (said, true)
                 });
             }
         };
@@ -416,18 +465,38 @@ impl Tested<'_> {
                     .pictures
                     .message("formatTest")
                     .map_or_default(|said| format!(", and its message for it is {said:?}"));
-                Some(format!(
+                let said = format!(
                     "{name} holds {:?}, which its validate picture cannot format (its format test \
                      at the level {level}, XFA 3.3 page 382){said}; {}",
                     canonical.value,
                     self.occasion.clause()
-                ))
+                );
+                Some((said, level == "error"))
             }
-            Formatted::Unrun(reason) => Some(format!(
-                "{name}'s format test (XFA 3.3 page 382) cannot be run: {reason}; {}",
-                self.occasion.clause()
+            Formatted::Unrun(reason) => Some((
+                format!(
+                    "{name}'s format test (XFA 3.3 page 382) cannot be run: {reason}; {}",
+                    self.occasion.clause()
+                ),
+                true,
             )),
         }
+    }
+
+    /// Whether one of `name`'s tests fails on `value` at the level `error`: its null test where its
+    /// `nullTest` is `error` (page 384), its datatype test, which page 386 fails at `error`
+    /// always, and its format test where its `formatTest` is `error`. A test that cannot be run
+    /// counts, since it shows nothing valid, as [`erring_at_close`] counts one.
+    fn erring(&self, name: &str, value: &Change) -> bool {
+        if !matches!(self.container.class, Class::Field | Class::ExclGroup) {
+            return false;
+        }
+        (self.container.pictures.null_test == NullTest::Error
+            && self.null_failure(name, value).is_some())
+            || self.datatype_failure(name, value).is_some()
+            || self
+                .format_verdict(name, value)
+                .is_some_and(|(_, erring)| erring)
     }
 
     /// The canonical value of a text typed into the field, `text` itself where its widget is not
@@ -582,7 +651,7 @@ fn is_null(container: &Container, value: &Change) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Occasion, before};
+    use super::{Occasion, before, before_print};
     use xfa_form::config::Config;
     use xfa_form::datasets::Change;
     use xfa_form::locale::LocaleSet;
@@ -872,6 +941,55 @@ mod tests {
         assert_eq!(said.len(), 3, "{said:?}");
         assert!(said[0][0].starts_with("form1[0].LoanAmount[0] is submitted empty"));
         assert!(said[0][0].contains("\"Enter the amount of the loan in dollars.\""));
+    }
+
+    /// Page 1340 lists `prePrint`, validating before the form is printed, and has an error cancel
+    /// every pending action but a save while a warning lets it go ahead: a field its null test
+    /// requires is named and the run errs; one it only recommends is named and does not.
+    #[test]
+    fn a_print_the_form_validates_before_names_each_failure_and_says_whether_one_errs() {
+        let (template, locales, config) = (template(), locales(), config("prePrint", ""));
+        let resource = (&template, &locales, &config);
+        let (said, erring) = before_print(resource, &fields());
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(said[0][0].starts_with("form1[0].LoanAmount[0] is printed empty"));
+        assert!(
+            said[0][0].contains("before a print (page 1340)"),
+            "{}",
+            said[0][0]
+        );
+        assert!(erring);
+        let warned = vec![("form1[0].Note[0]".to_owned(), Change::Text(String::new()))];
+        let (said, erring) = before_print(resource, &warned);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(!erring);
+    }
+
+    /// Page 1340's default validates before a submit alone, so a form that does not list
+    /// `prePrint` is not validated before a print.
+    #[test]
+    fn a_form_that_does_not_list_pre_print_is_not_tested_at_a_print() {
+        let unstated = Config::read(&parse(b"<config/>").expect("well formed"));
+        for config in [unstated, config("preSubmit preSave", "")] {
+            assert_eq!(
+                before_print((&template(), &locales(), &config), &fields()),
+                (Vec::new(), false)
+            );
+        }
+    }
+
+    /// The format test runs before a print as before a submit, nothing a print writes carrying it
+    /// out instead, and a failure at the level `error` (page 385) errs.
+    #[test]
+    fn a_print_runs_the_format_test() {
+        let fields = typed(&[("Both", "123")]);
+        let (said, erring) = before_print(
+            (&typed_template(), &locales(), &config("prePrint", "")),
+            &fields,
+        );
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0][0].contains("cannot format") && said[0][0].contains("level error"));
+        assert!(erring);
     }
 
     #[test]

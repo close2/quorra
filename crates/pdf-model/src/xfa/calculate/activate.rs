@@ -958,9 +958,9 @@ impl Resource {
 
     /// The validations once the stimulus's scripts have settled: the script tests — every
     /// container's at a merge and before an activity the form's `config` lists (page 1340, the
-    /// whole form being what a save or a submit writes), else those the stimulus reached — and,
-    /// before a save or a submit, the null, datatype and format tests, each verdict recorded in
-    /// `kept` (ADR 2706). Answers the script tests' failures as page 386 groups them.
+    /// whole form being what a save, a submit or a print carries), else those the stimulus
+    /// reached — and, before a save, a submit or a print, the null, datatype and format tests,
+    /// each verdict recorded in `kept` (ADRs 2706, 7182). Answers the script tests' failures as page 386 groups them.
     fn validated(
         &self,
         session: &mut Session<'_, '_, '_>,
@@ -979,6 +979,10 @@ impl Resource {
             Stimulus::PreSubmit { .. } => (
                 self.config.validates_on_submit(),
                 Some(validate::Occasion::Submit),
+            ),
+            Stimulus::PrePrint => (
+                self.config.validates_on_print(),
+                Some(validate::Occasion::Print),
             ),
             _ => (false, None),
         };

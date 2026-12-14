@@ -2826,9 +2826,10 @@ fn a_click_sets_no_cancel_action() {
 /// XFA 3.3 page 1340: validations run "automatically ... before specified activities", `preSubmit`
 /// alone by default and an empty element preventing even that, and page 382 makes the script test
 /// one of them. So a submit tests every container's script — a field nobody entered into among
-/// them — where the `config` lists `preSubmit` or states nothing, and a save only where it lists
-/// `preSave`. Page 1340 has an error cancel a submit; the tree names the failure and leaves the
-/// cancelling to the host's submit policy (ADR 2475), so the activation is not cancelled.
+/// them — where the `config` lists `preSubmit` or states nothing, a save only where it lists
+/// `preSave`, and a print only where it lists `prePrint`. Page 1340 has an error cancel a submit
+/// or a print; the tree names the failure and leaves the cancelling to the host's submit policy
+/// and the reader's print level (ADRs 2475, 7182), so the activation is not cancelled.
 #[test]
 fn the_script_tests_run_before_the_activities_the_config_lists() {
     let template = [
@@ -2842,12 +2843,13 @@ fn the_script_tests_run_before_the_activities_the_config_lists() {
     let values = [("Amount", "150"), ("Log", "")];
     let listed = |activities: &str| format!("<acrobat><validate>{activities}</validate></acrobat>");
     let failing = vec![vec![(name("Amount"), Level::Error)]];
-    for (config, at_save, at_submit) in [
-        (None, false, true),
-        (Some(listed("preSubmit")), false, true),
-        (Some(listed("preSave")), true, false),
-        (Some(listed("preSave preSubmit")), true, true),
-        (Some(listed("")), false, false),
+    for (config, at_save, at_submit, at_print) in [
+        (None, false, true, false),
+        (Some(listed("preSubmit")), false, true, false),
+        (Some(listed("preSave")), true, false, false),
+        (Some(listed("preSave preSubmit")), true, true, false),
+        (Some(listed("prePrint")), false, false, true),
+        (Some(listed("")), false, false, false),
     ] {
         let saving = act(&template, &values, config.as_deref(), Stimulus::PreSave);
         let submitting = pre_submit(&template, &values, config.as_deref(), "Log");
@@ -2859,6 +2861,13 @@ fn the_script_tests_run_before_the_activities_the_config_lists() {
             "{config:?} at a submit"
         );
         assert!(!submitting.cancelled);
+        let printing = act(&template, &values, config.as_deref(), Stimulus::PrePrint);
+        assert_eq!(
+            invalid(&printing),
+            expect(at_print),
+            "{config:?} at a print"
+        );
+        assert!(!printing.cancelled);
         let after = act(&template, &values, config.as_deref(), Stimulus::PostSave);
         assert!(invalid(&after).is_empty(), "no post-event validates");
     }

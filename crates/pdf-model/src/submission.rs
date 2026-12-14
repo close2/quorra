@@ -405,7 +405,23 @@ fn xfa_validations(
         owed.push(not_run(&format!("its XFA form is a dynamic one: {why}")));
         return;
     }
-    let fields: Vec<(String, crate::xfa::Change)> = table
+    let fields = xfa_fields(document, view, table);
+    owed.extend(
+        resource
+            .before_submit(&fields)
+            .into_iter()
+            .map(|message| message.join("; ")),
+    );
+}
+
+/// Every field of `table` by its PDF name, with the value this view shows in the terms an XFA data
+/// value needs: what XFA 3.3's validations before a submit or a print test (ADRs 2475, 7182).
+pub(crate) fn xfa_fields(
+    document: &Document,
+    view: &ViewState,
+    table: &crate::view::FieldTable,
+) -> Vec<(String, crate::xfa::Change)> {
+    table
         .iter()
         .filter_map(|(name, widgets)| {
             let widget = *widgets.first()?;
@@ -419,13 +435,7 @@ fn xfa_validations(
                 xfa_change(document, field.value.as_ref())?,
             ))
         })
-        .collect();
-    owed.extend(
-        resource
-            .before_submit(&fields)
-            .into_iter()
-            .map(|message| message.join("; ")),
-    );
+        .collect()
 }
 
 /// A field's `/V` in the terms an XFA data value needs, as the body would carry it: a button's

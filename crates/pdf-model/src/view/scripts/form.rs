@@ -663,7 +663,9 @@ impl ViewState {
     /// ([`Self::activate_form_before_save`]): page 399 has `cancelAction` cancel "whatever action
     /// fired the event", and a print is the reader's own, so the caller asks its level with
     /// `crate::restriction::Restriction::PrintCancelled` against
-    /// `crate::restriction::Operation::Print` (ADR 2777).
+    /// `crate::restriction::Operation::Print` (ADR 2777). The form's null, datatype and format
+    /// tests before a print are [`crate::xfa::before_print`]'s, which the caller runs after this,
+    /// over what the scripts left (ADR 7182).
     pub fn activate_form_before_print(&mut self, document: &Document) -> FormAction {
         self.run_form(document, Raised::Action(Stimulus::PrePrint), Instant::now())
     }
