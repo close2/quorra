@@ -380,7 +380,10 @@ fn tail(text: &str) -> String {
 /// Fields 14 and 15 of `proc(5)`'s `stat`, in clock ticks of `USER_HZ`, which the kernel reports
 /// at 100 a second whatever its own tick is; the fields are counted after the closing parenthesis
 /// of the command name, which may itself hold spaces.
-fn processor_time() -> Option<Duration> {
+///
+/// Crate-visible so that a body meant to pass its processor bound can spin on the clock the bound
+/// is measured with, rather than on the wall clock a loaded machine schedules it less than.
+pub(crate) fn processor_time() -> Option<Duration> {
     let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
     let (_, after_name) = stat.rsplit_once(')')?;
     let mut fields = after_name.split_whitespace();

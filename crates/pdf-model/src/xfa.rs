@@ -525,11 +525,15 @@ fn resource_text(document: &Document) -> Option<Result<(String, xml::Tree), Pack
     let ids = packet_streams(&packets);
     for id in ids {
         let object = document.get(id);
-        let Some(bytes) = object
-            .as_stream()
-            .and_then(|stream| document.decoded_stream_data(stream))
-        else {
+        let Some(stream) = object.as_stream() else {
             return Some(Err(PacketError::Undecodable("XDP")));
+        };
+        // Each packet decodes within what the whole has left, so the concatenation is bounded
+        // while it is decoded, not after.
+        let room = MAX_PACKET_BYTES.saturating_sub(whole.len());
+        let bytes = match decoded_within_bound(document, stream, room, "XDP") {
+            Ok(bytes) => bytes,
+            Err(error) => return Some(Err(error)),
         };
         if whole.len().saturating_add(bytes.len()) > MAX_PACKET_BYTES {
             return Some(Err(PacketError::TooLarge {
@@ -619,6 +623,31 @@ fn packet_tree(
     decoded_packet(document, id, name).map(|(_, tree)| tree)
 }
 
+/// A packet stream's decoded bytes, the decode itself stopped past `most` bytes.
+///
+/// [`MAX_PACKET_BYTES`] is a decompression-bomb bound (principle 3), so it is held while the
+/// stream inflates: a decode run to the document's own stream bound, a gibibyte by default, and
+/// measured afterwards would have spent what the bound exists to refuse. A decode stopped there is
+/// [`PacketError::DecodesPastBound`]; any other refusal is [`PacketError::Undecodable`], as it
+/// was when the whole decode was asked for. Damage is not a refusal: the bytes that came out are
+/// the packet, and the XML reader judges them (ADR 7141).
+fn decoded_within_bound(
+    document: &Document,
+    stream: &pdf_syntax::Stream,
+    most: usize,
+    name: &'static str,
+) -> Result<std::sync::Arc<[u8]>, PacketError> {
+    match document.decoded_within(stream, most) {
+        Ok(decoded) => Ok(decoded.data),
+        Err(pdf_syntax::StreamRefusal::Filter {
+            why: pdf_syntax::filter::FilterRefusal::TooLarge { .. },
+            ..
+        }) => Err(PacketError::DecodesPastBound { packet: name }),
+        // not a repair: a decline — the packet is refused by name, nothing stands in for it.
+        Err(_) => Err(PacketError::Undecodable(name)),
+    }
+}
+
 /// One packet's decoded bytes, held to [`MAX_PACKET_BYTES`], and the tree parsed from them.
 fn decoded_packet(
     document: &Document,
@@ -627,9 +656,9 @@ fn decoded_packet(
 ) -> Result<(std::sync::Arc<[u8]>, xml::Tree), PacketError> {
     let object = document.get(id);
     let stream = object.as_stream().ok_or(PacketError::Undecodable(name))?;
-    let bytes = document
-        .decoded_stream_data(stream)
-        .ok_or(PacketError::Undecodable(name))?;
+    let bytes = decoded_within_bound(document, stream, MAX_PACKET_BYTES, name)?;
+    // A decode the document's memo already held is handed out whole, whatever its length
+    // (`Document::decoded_within`), so the length is still checked.
     if bytes.len() > MAX_PACKET_BYTES {
         return Err(PacketError::TooLarge {
             packet: name,
@@ -754,6 +783,80 @@ mod tests {
         assert_eq!(from_packets.bound(), 4);
         assert_eq!(outline(from_packets.clone()), outline(alone));
         assert_eq!(outline(from_packets), outline(from_stream));
+    }
+
+    /// A stream of `inflated` bytes of XML whitespace, compressed and written in hexadecimal so the
+    /// builder's text holds it: a small stream whose decode is large.
+    fn bomb(inflated: usize) -> String {
+        use std::fmt::Write as _;
+        use std::io::Write as _;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        let chunk = vec![b' '; 1 << 16];
+        let mut left = inflated;
+        while left > 0 {
+            let take = left.min(chunk.len());
+            encoder
+                .write_all(chunk.get(..take).unwrap_or_default())
+                .expect("a Vec takes every write");
+            left = left.saturating_sub(take);
+        }
+        let compressed = encoder.finish().expect("a Vec takes every write");
+        let mut hex = String::with_capacity(compressed.len().saturating_mul(2).saturating_add(1));
+        for byte in &compressed {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        hex.push('>');
+        format!(
+            "<< /Length {} /Filter [/ASCIIHexDecode /FlateDecode] >>\nstream\n{hex}\nendstream",
+            hex.len()
+        )
+    }
+
+    /// `MAX_PACKET_BYTES` bounds the decode itself: a planted packet of a few kilobytes that
+    /// inflates past it is refused as decoding past the bound, a refusal only the bounded decode
+    /// gives, in both of §K.2's forms; and a packet of half the bound in the stream form decodes
+    /// and reaches the XML reader, the control (review 2318's X02). Half, because the bound is the
+    /// filter chain's and charges the hexadecimal stage's output as well as the inflated bytes.
+    #[test]
+    fn a_packet_that_inflates_past_the_bound_is_stopped_while_it_decodes() {
+        use super::{MAX_PACKET_BYTES, PacketError, Resource};
+        let past = bomb(MAX_PACKET_BYTES.saturating_add(1));
+        assert!(
+            past.len() < 200_000,
+            "the planted stream is small: {}",
+            past.len()
+        );
+        let as_stream = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 3 0 R >> >>",
+            PAGES,
+            &past,
+        ]);
+        let as_packets = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 3 0 R >>",
+            PAGES,
+            "<< /Fields [] /XFA [(template) 4 0 R] >>",
+            &past,
+        ]);
+        let stopped = |packet| Some(Err(PacketError::DecodesPastBound { packet }));
+        assert_eq!(
+            Resource::read(&as_stream).map(|read| read.map(drop)),
+            stopped("XDP")
+        );
+        assert_eq!(
+            super::resource_text(&as_packets).map(|read| read.map(drop)),
+            stopped("XDP")
+        );
+
+        let inside = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 3 0 R >> >>",
+            PAGES,
+            &bomb(MAX_PACKET_BYTES / 2),
+        ]);
+        // Whitespace is no element: the decode came out whole and the reader found no template.
+        assert_eq!(
+            Resource::read(&inside).map(|read| read.map(drop)),
+            Some(Err(PacketError::Missing("template")))
+        );
     }
 
     /// Table 29's flag is read where the catalog states it `true`, with or without a resource

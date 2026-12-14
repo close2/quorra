@@ -19,7 +19,7 @@ mod hostile_shapes;
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hostile_shapes::{Bounds, Ended};
 
@@ -115,18 +115,28 @@ fn a_body_past_its_processor_time_is_named() {
         counting_allocator::count_from_here,
         counting_allocator::peak,
     );
+    // The body spins on the clock the harness measures, until it has spent five times the bound:
+    // a wall-clock spin is scheduled less than its length on a loaded machine and can end under
+    // the bound. Where the platform gives no processor time the harness reports none, the
+    // assertion below is not reached, and the body returns at once.
     let outcome = hostile_shapes::in_a_child(bounds, || {
-        let started = Instant::now();
+        let Some(started) = hostile_shapes::processor_time() else {
+            return;
+        };
         let mut spin = 0_u64;
-        while started.elapsed() < Duration::from_millis(400) {
-            spin = black_box(spin.wrapping_add(1));
+        while hostile_shapes::processor_time()
+            .is_some_and(|now| now.saturating_sub(started) < Duration::from_millis(250))
+        {
+            for _ in 0..10_000 {
+                spin = black_box(spin.wrapping_add(1));
+            }
         }
     });
     assert_eq!(outcome.ended, Ended::Returned);
     if outcome.processor.is_some() {
         let why = outcome
             .within_bounds()
-            .expect_err("400 ms of spinning is past 50 ms");
+            .expect_err("250 ms of processor time is past 50 ms");
         assert!(why.contains("processor time"), "{why}");
     }
 }

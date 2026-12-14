@@ -50,6 +50,21 @@ const MAX_PICTURE: usize = 512;
 /// to choose.
 const MAX_VARIABLE: usize = 12;
 
+/// The most characters of a value this module parses under a picture. XFA 3.3 states no limit,
+/// and the value is whatever the host holds for the field, as long as a file likes; a picture's value
+/// is a date, a time, a number or a short mask, so this bounds a hostile file and is not a reading
+/// (principle 3). It is what keeps a numeric `8`'s fraction, read digit by digit, from costing the
+/// square of an unbounded length (ADR 7141).
+const MAX_VALUE: usize = 4096;
+
+/// The most steps one parse's match may take, a step being one position of the backtracking
+/// walk. A numeric or text clause's failures are remembered, so its walk is the product of a few
+/// hundred tokens and the value's length; a date or time clause's are not, and its variable-width
+/// symbols are each a branch per run length, so a clause of a dozen `*`s against forty spaces
+/// would try some 10^10 splits. Past the budget the parse is refused by name rather than finished
+/// (principle 3).
+const MAX_STEPS: usize = 1 << 20;
+
 /// Parses `input` under `picture` in the prevailing `locale`: the canonical value of the first
 /// alternative that matches, `Ok(None)` where none does.
 ///
@@ -70,9 +85,15 @@ pub(crate) fn canonicalize(
             picture.len()
         ));
     }
+    let length = input.chars().count();
+    if length > MAX_VALUE {
+        return Err(format!(
+            "its value is {length} characters, past the {MAX_VALUE} this reader parses under a picture"
+        ));
+    }
     for alternative in split_unquoted(picture, '|') {
         let clauses = clauses(alternative.trim(), hint, locale, locales, Purpose::Parse)?;
-        if let Some(canonical) = parse_clauses(&clauses, input) {
+        if let Some(canonical) = parse_clauses(&clauses, input)? {
             return Ok(Some(canonical));
         }
     }
@@ -268,6 +289,14 @@ fn clauses(
                 Some(sub) => predefined(category, sub, clause_locale, locales)?,
                 None => rest[used..used + close].to_owned(),
             };
+            // A predefined body comes from the document's `localeSet`, not from the picture, so
+            // the picture's own length did not bound it.
+            if body.len() > MAX_PICTURE {
+                return Err(format!(
+                    "its picture clause's predefined body is {} bytes, past this reader's {MAX_PICTURE}",
+                    body.len()
+                ));
+            }
             pieces.push(clause(
                 &body,
                 category,
@@ -763,15 +792,34 @@ impl Read {
     }
 }
 
-/// Matches `input` against an alternative's pieces, in order, and writes its canonical value.
-fn parse_clauses(pieces: &[Piece], input: &str) -> Option<String> {
+/// Matches `input` against an alternative's pieces, in order, and writes its canonical value:
+/// `Ok(None)` where it does not match.
+///
+/// # Errors
+///
+/// A sentence where the match passed [`MAX_STEPS`] before it was decided.
+fn parse_clauses(pieces: &[Piece], input: &str) -> Result<Option<String>, String> {
     let chars: Vec<char> = input.chars().collect();
     let mut walker = Walker {
         pieces,
         input: &chars,
         failed: HashSet::new(),
+        steps: 0,
     };
-    let read = walker.walk(0, 0, 0, Read::default())?;
+    let found = walker.walk(0, 0, 0, Read::default());
+    if walker.steps > MAX_STEPS {
+        return Err(format!(
+            "matching its value against its picture clause took past this reader's {MAX_STEPS} steps"
+        ));
+    }
+    let Some(read) = found else {
+        return Ok(None);
+    };
+    Ok(whole_value(&read))
+}
+
+/// The canonical value of a whole match.
+fn whole_value(read: &Read) -> Option<String> {
     let of = |wanted| read.done.iter().find(|(c, _)| *c == wanted).map(|(_, v)| v);
     match (of(Category::Date), of(Category::Time)) {
         // Page 1157: a date clause and a time clause compounded read a date-time (page 1047).
@@ -791,11 +839,13 @@ type Choice<'a> = (usize, Box<dyn Fn(&mut Read) + 'a>);
 /// The backtracking match over one alternative. A numeric or text clause's failures are
 /// remembered by [`Position`], so a run of optional digits costs the product of its length and
 /// the input's rather than a power; a date or time clause's are not, because its validity is
-/// decided once the whole clause is read, and [`MAX_VARIABLE`] bounds it.
+/// decided once the whole clause is read, and [`MAX_STEPS`] bounds it.
 struct Walker<'a> {
     pieces: &'a [Piece],
     input: &'a [char],
     failed: HashSet<Position>,
+    /// The positions walked so far; past [`MAX_STEPS`] every position fails, which ends the walk.
+    steps: usize,
 }
 
 #[expect(
@@ -804,6 +854,12 @@ struct Walker<'a> {
               a name's index is under the thirteen a locale list holds"
 )]
 impl Walker<'_> {
+    /// Counts one step of the walk; `false` once the walk is past [`MAX_STEPS`].
+    fn charge(&mut self) -> bool {
+        self.steps = self.steps.saturating_add(1);
+        self.steps <= MAX_STEPS
+    }
+
     /// The input's next `length` characters as text, where there are that many.
     fn ahead(&self, at: usize, length: usize) -> Option<String> {
         self.input.get(at..at + length).map(|s| s.iter().collect())
@@ -817,6 +873,9 @@ impl Walker<'_> {
 
     /// Piece `p`, token `t` of it, at character `at`.
     fn walk(&mut self, p: usize, t: usize, at: usize, read: Read) -> Option<Read> {
+        if !self.charge() {
+            return None;
+        }
         let Some(piece) = self.pieces.get(p) else {
             return (at == self.input.len()).then_some(read);
         };
@@ -959,34 +1018,35 @@ impl Walker<'_> {
                 expands,
             } => {
                 // Page 1177: an `8` right of the radix parses as it formats, every fraction digit
-                // there is, so it may read a digit and stay where it is.
-                if *expands
-                    && read.fraction.is_some()
-                    && let Some(digit) = here.filter(char::is_ascii_digit)
-                {
+                // there is, so it may read a digit and stay where it is. Staying is tried longest
+                // run first, each length then taking the token's own choices where the run stops,
+                // as reading one digit and walking the same token again would; a loop rather than
+                // that recursion, so a long fraction costs no stack per digit.
+                if *expands && read.fraction.is_some() {
+                    let run = self.input.get(at..).map_or(0, |rest| {
+                        rest.iter().take_while(|c| c.is_ascii_digit()).count()
+                    });
                     let mut more = read.clone();
-                    if let Some(fraction) = &mut more.fraction {
-                        fraction.push(digit);
+                    if let (Some(fraction), Some(digits)) =
+                        (&mut more.fraction, self.input.get(at..at + run))
+                    {
+                        fraction.extend(digits);
                     }
-                    if let Some(found) = self.walk(p, t, at + 1, more) {
-                        return Some(found);
+                    for stayed in (1..=run).rev() {
+                        if !self.charge() {
+                            return None;
+                        }
+                        let there = self.input.get(at + stayed).copied();
+                        let options = num_digit_choices(there, *required, *space);
+                        if let Some(found) = self.first(p, t, at + stayed, &more, options) {
+                            return Some(found);
+                        }
+                        if let Some(fraction) = &mut more.fraction {
+                            fraction.pop();
+                        }
                     }
                 }
-                if let Some(digit) = here.filter(char::is_ascii_digit) {
-                    options.push((
-                        1,
-                        Box::new(move |r: &mut Read| match &mut r.fraction {
-                            Some(fraction) => fraction.push(digit),
-                            None => r.whole.push(digit),
-                        }),
-                    ));
-                }
-                if *space && here == Some(' ') {
-                    options.push((1, keep()));
-                }
-                if !required {
-                    options.push((0, keep()));
-                }
+                options.extend(num_digit_choices(here, *required, *space));
             }
             Token::Grouping(symbol) => {
                 if let Some(length) = self.stands(at, symbol) {
@@ -1073,6 +1133,29 @@ impl Walker<'_> {
         }
         self.first(p, t, at, &read, options)
     }
+}
+
+/// A numeric digit token's choices at a character `here`: a digit read into the whole or the
+/// fraction, a space where the token admits one, and nothing where the digit is optional
+/// (pages 1177-1178).
+fn num_digit_choices<'a>(here: Option<char>, required: bool, space: bool) -> Vec<Choice<'a>> {
+    let mut options: Vec<Choice<'a>> = Vec::new();
+    if let Some(digit) = here.filter(char::is_ascii_digit) {
+        options.push((
+            1,
+            Box::new(move |r: &mut Read| match &mut r.fraction {
+                Some(fraction) => fraction.push(digit),
+                None => r.whole.push(digit),
+            }),
+        ));
+    }
+    if space && here == Some(' ') {
+        options.push((1, Box::new(|_| {})));
+    }
+    if !required {
+        options.push((0, Box::new(|_| {})));
+    }
+    options
 }
 
 /// A clause's canonical value from what it read, `None` where what it read is no value of its
@@ -1651,5 +1734,66 @@ mod tests {
             formatted("h:MM", None, "en_US", "14:30").as_deref(),
             Some("2:30")
         );
+    }
+
+    /// A date clause of twelve whitespace runs against forty spaces, which no year can finish and
+    /// whose splits number some 10^10, is refused by name once the walk passes its step budget
+    /// rather than enumerated (review 2318's X16, its first part).
+    #[test]
+    fn a_date_clause_of_spaces_ends_in_bounded_work() {
+        let refused = canonicalize(
+            "date{************}",
+            None,
+            "en_US",
+            &locales(),
+            &" ".repeat(40),
+        )
+        .expect_err("the walk passes its budget");
+        assert!(refused.contains("steps"), "{refused}");
+    }
+
+    /// An expanding `8` reads a fraction of thousands of digits, as page 1177 has it read every
+    /// fraction digit there is, without a stack frame per digit; a value past [`super::MAX_VALUE`]
+    /// is refused by name before any match (review 2318's X16, its second part).
+    #[test]
+    fn an_expanding_eight_reads_a_long_fraction_without_recursion() {
+        let fraction = "5".repeat(super::MAX_VALUE - 2);
+        let value = format!("1.{fraction}");
+        // A thread of 256 KiB: the recursion this replaced took a frame chain per digit.
+        let read = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || parsed("zz9.8", "en_US", &value))
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow");
+        assert_eq!(
+            read,
+            Some(format!("1.{}", "5".repeat(super::MAX_VALUE - 2)))
+        );
+        let refused = canonicalize(
+            "zz9.8",
+            None,
+            "en_US",
+            &locales(),
+            &format!("1.{fraction}5"),
+        )
+        .expect_err("one character past the bound");
+        assert!(refused.contains("characters"), "{refused}");
+    }
+
+    /// A predefined clause's body comes from the `localeSet`, and is held to the picture's bound
+    /// as the picture is (review 2318's X16, its third part).
+    #[test]
+    fn a_predefined_body_is_held_to_the_picture_bound() {
+        let long = "D".to_owned() + &" ".repeat(super::MAX_PICTURE);
+        let text = format!(
+            "<localeSet><locale name=\"en_US\"><datePatterns>\
+             <datePattern name=\"med\">{long}</datePattern></datePatterns></locale></localeSet>"
+        );
+        let tree = parse(text.as_bytes()).expect("well formed");
+        let locales = LocaleSet::read(Some((&tree, 0)), None);
+        let refused = canonicalize("date.medium{}", None, "en_US", &locales, "1")
+            .expect_err("the body is past the bound");
+        assert!(refused.contains("predefined body"), "{refused}");
     }
 }

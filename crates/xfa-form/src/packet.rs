@@ -30,6 +30,18 @@ pub enum PacketError {
         /// Its length.
         bytes: usize,
     },
+    /// A packet's decode would run past [`MAX_PACKET_BYTES`], and the host stopped it there.
+    ///
+    /// The bound is held while the packet decodes, not after: a stream of a few kilobytes can
+    /// inflate to the host's own stream bound, and the packet's whole length is therefore never
+    /// known, which is why this is not [`Self::TooLarge`].
+    #[error(
+        "the XFA {packet} packet decodes past this reader's {MAX_PACKET_BYTES}-byte bound, and its decode stopped there"
+    )]
+    DecodesPastBound {
+        /// Which packet.
+        packet: &'static str,
+    },
     /// A packet is not XML this crate reads.
     #[error("the XFA {packet} packet: {error}")]
     Xml {

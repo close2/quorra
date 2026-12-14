@@ -678,6 +678,24 @@ pub(crate) fn escape(text: &str) -> String {
     out
 }
 
+/// The first character of `text` that XML 1.0 cannot carry, which no escaping writes either.
+///
+/// XML 1.0 section 2.2's `Char` production admits the tab, the line feed, the carriage return and
+/// the ranges U+0020 to U+D7FF, U+E000 to U+FFFD and U+10000 to U+10FFFF. XFA 3.3 page 417 restates
+/// it and draws the consequence: a value holding any other character can be neither loaded from nor
+/// saved to an XML data document. A character reference is held to the same production (XML 1.0's
+/// well-formedness constraint on legal characters, which the page cites), and page 126 forbids NUL
+/// as text or as a reference, so such a value has no spelling in a `datasets` packet at all. A
+/// Rust `char` is never a surrogate, so the production's gap at U+D800 to U+DFFF cannot occur here.
+pub(crate) fn first_unwritable(text: &str) -> Option<char> {
+    text.chars().find(|&character| {
+        !matches!(
+            character,
+            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..
+        )
+    })
+}
+
 /// Whether `name` can be written as an element's tag without escaping, which a data node's name
 /// taken from a template must be before this module writes one (XML 1.0 section 2.3's `Name`, its
 /// ASCII part, and any character past it, which that production admits nearly whole).

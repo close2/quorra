@@ -283,6 +283,21 @@ impl Datasets {
             &defaulted(config, container, &binding)?,
             entered,
         )?;
+        // XFA 3.3 page 417: a value holding a character XML 1.0 cannot carry cannot be saved to an
+        // XML data document, and writing it raw would leave a packet no conforming reader opens,
+        // losing every field's data with it. Replacing the character would write a value other
+        // than the one the host holds, which the packet is kept to agree with; the field is
+        // named as unkept instead, as every other value this writer cannot write is (ADR 7141).
+        let written = match &content {
+            Content::Text(text) => xml::first_unwritable(text),
+            Content::Values(values) => values.iter().find_map(|value| xml::first_unwritable(value)),
+        };
+        if let Some(character) = written {
+            return Err(format!(
+                "its value holds U+{:04X}, a character XML 1.0 cannot carry, so the datasets packet cannot hold it (XFA 3.3 page 417)",
+                u32::from(character)
+            ));
+        }
         let node = match binding {
             Binding::Nothing => return Ok(()),
             Binding::Direct(steps) => descend(nodes, record_node, &steps, true)?,
@@ -967,5 +982,55 @@ mod tests {
         );
         assert_eq!(kept.text, None);
         assert_eq!(kept.unkept.len(), 3, "{:?}", kept.unkept);
+    }
+
+    /// A value holding a character outside XML 1.0's `Char` production is named and not written
+    /// (XFA 3.3 page 417), whether it is a control character or a noncharacter, while a value
+    /// beside it is written and the packet still parses; a tab, inside the production, is kept
+    /// (review 2318's X07).
+    #[test]
+    fn a_value_xml_cannot_hold_is_named_not_written() {
+        let t = template(TEMPLATE);
+        let d = datasets("<datasets><data><order/></data></datasets>");
+        let kept = d.keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[
+                (
+                    "order.customer.name".to_owned(),
+                    Change::Text("a\u{1}b".to_owned()),
+                ),
+                (
+                    "order.region".to_owned(),
+                    Change::Text("x\u{FFFE}".to_owned()),
+                ),
+                (
+                    "order.customer.city".to_owned(),
+                    Change::Text("tab\there".to_owned()),
+                ),
+            ],
+        );
+        let reasons: Vec<(&str, &str)> = kept
+            .unkept
+            .iter()
+            .map(|(name, why)| (name.as_str(), why.as_str()))
+            .collect();
+        assert_eq!(reasons.len(), 2, "{reasons:?}");
+        assert!(
+            reasons.first().is_some_and(|(name, why)| *name == "order.customer.name" && why.contains("U+0001")),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons
+                .get(1)
+                .is_some_and(|(name, why)| *name == "order.region" && why.contains("U+FFFE")),
+            "{reasons:?}"
+        );
+        let written = datasets(&kept.text.expect("the tab's value is written"));
+        assert_eq!(
+            written.value(&t, "order.customer.city").as_deref(),
+            Some("tab\there")
+        );
+        assert_eq!(written.value(&t, "order.customer.name"), None);
     }
 }
