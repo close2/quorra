@@ -800,7 +800,7 @@ pub static READ_IN_BOTH: &[Reading] = &[
     },
     Reading {
         row: "fonts/type1-programs-follow-their-format",
-        finding: "ISO 32000-1:2008's Table 126 has a FontFile Type 1 program in the original format the Adobe Type 1 Font Format describes, where ISO 32000-2's Table 124 says it shall conform to that format and/or Technical Note #5015; a program whose structure the format does not describe is no Type 1 program either edition admits, so the same file is judged the same",
+        finding: "ISO 32000-1:2008's Table 126 has a FontFile Type 1 program in the original format the Adobe Type 1 Font Format describes, where ISO 32000-2's Table 124 says it shall conform to that format and/or Technical Note #5015; a program whose structure or charstrings the format does not describe is no Type 1 program either edition admits, so the same file is judged the same",
     },
     Reading {
         row: "fonts/compact-font-programs-follow-their-format",

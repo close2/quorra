@@ -109,6 +109,9 @@ const FIXED_ZEROS: usize = 512;
 /// `BlueScale` where the Private dictionary states none (section 5.6).
 const DEFAULT_BLUE_SCALE: f64 = 0.039_625;
 
+/// `BlueShift` where the Private dictionary states none (section 5.7).
+const DEFAULT_BLUE_SHIFT: f64 = 7.0;
+
 /// `BlueFuzz` where the Private dictionary states none (section 5.8).
 const DEFAULT_BLUE_FUZZ: i64 = 1;
 
@@ -667,6 +670,86 @@ pub fn judge(program: &[u8], portions: Portions) -> Judged {
     reader.judge_clear(&mut judged);
     fixed_content(fixed, encrypted_end, portions.fixed_included, &mut judged);
     judged
+}
+
+/// What a program's charstrings are run from: each glyph's and each `Subrs` entry's
+/// charstring-encrypted bytes with where they were defined, and the Private dictionary's entries a
+/// run reads. Read by [`charstrings::judge`].
+#[derive(Debug, Default)]
+struct Sources {
+    /// Each glyph's name, its charstring's bytes and the program byte its definition begins at.
+    glyphs: Vec<(String, Vec<u8>, usize)>,
+    /// Each `Subrs` entry's bytes and place, by index; an index put twice keeps the later bytes,
+    /// as PostScript's `put` would.
+    subrs: HashMap<i64, (Vec<u8>, usize)>,
+    /// The random bytes each charstring opens with (sections 5.12 and 7.3).
+    len_iv: usize,
+    /// `BlueShift`, or its default 7 (section 5.7).
+    blue_shift: f64,
+    /// Whether the Private dictionary defines `OtherSubrs`.
+    other_subrs: bool,
+}
+
+/// The charstrings of a program and what a run reads beside them, read as [`judge`] reads the
+/// structure; `None` where the encrypted portion cannot be read, holds no Private dictionary, or
+/// states a `lenIV` no edition of the format defines — each the structure's own departure.
+fn sources(program: &[u8], portions: Portions) -> Option<Sources> {
+    let clear_end = portions.clear.min(program.len());
+    let encrypted_end = clear_end
+        .saturating_add(portions.encrypted)
+        .min(program.len());
+    let clear = program.get(..clear_end)?;
+    let encrypted = program.get(clear_end..encrypted_end)?;
+    let mut reader = Reader::default();
+    reader.read(&tokens(clear, &|at| at, &mut Vec::new()));
+    // The structure's departures are `judge`'s to report; here they only decide whether the
+    // charstrings can be found at all.
+    let (text, places) = decrypted(encrypted, clear_end, &mut Judged::default())?;
+    // not a repair: a plaintext offset past the decrypted bytes is located at the portion's end; a
+    // place, not a value of the file's.
+    let place = |at: usize| places.get(at).copied().unwrap_or(encrypted_end);
+    reader.read(&tokens(&text, &place, &mut Vec::new()));
+    reader.entry(Dictionary::Font, "Private")?;
+    let len_iv = match reader.entry(Dictionary::Private, "lenIV").map(|e| &e.value) {
+        None => DEFAULT_LEN_IV,
+        Some(Value::Integer(value)) if *value >= 0 => *value,
+        Some(_) => return None,
+    };
+    let blue_shift = match reader
+        .entry(Dictionary::Private, "BlueShift")
+        .map(|e| &e.value)
+    {
+        // not a repair: an integer of a few units is exact as a double.
+        #[expect(clippy::cast_precision_loss, reason = "a BlueShift is a few units")]
+        Some(Value::Integer(value)) => *value as f64,
+        Some(Value::Real(value)) => *value,
+        _ => DEFAULT_BLUE_SHIFT,
+    };
+    let mut subrs = HashMap::new();
+    if let Some(Entry {
+        value: Value::Built { puts, .. },
+        ..
+    }) = reader.entry(Dictionary::Private, "Subrs")
+    {
+        for (index, value, at) in puts {
+            if let Value::Charstring(bytes) = value {
+                subrs.insert(*index, (bytes.clone(), *at));
+            }
+        }
+    }
+    let other_subrs = reader.entry(Dictionary::Private, "OtherSubrs").is_some();
+    Some(Sources {
+        glyphs: reader
+            .glyphs
+            .into_iter()
+            .map(|(name, bytes, at)| (String::from_utf8_lossy(&name).into_owned(), bytes, at))
+            .collect(),
+        subrs,
+        // not a repair: `len_iv` was held non-negative above, so this always converts.
+        len_iv: usize::try_from(len_iv).ok()?,
+        blue_shift,
+        other_subrs,
+    })
 }
 
 /// Whether the clear text ends with `eexec` and nothing after it but white space (section 2.3).
@@ -1679,6 +1762,9 @@ fn defined(tokens: &[Token], mut at: usize) -> Option<usize> {
         }
     }
 }
+
+#[path = "type1_conformance/charstrings.rs"]
+pub mod charstrings;
 
 #[cfg(test)]
 #[path = "type1_conformance_tests.rs"]

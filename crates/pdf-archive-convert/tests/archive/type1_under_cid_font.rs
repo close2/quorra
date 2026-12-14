@@ -94,22 +94,24 @@ fn standard_subrs() -> Vec<Vec<u8>> {
         charstring(&[(&[3, 0], &[12, 16, 12, 17, 12, 17, 12, 33, 11])]),
         charstring(&[(&[0, 1], &[12, 16, 11])]),
         charstring(&[(&[0, 2], &[12, 16, 11])]),
-        charstring(&[(&[3], &[11])]),
+        charstring(&[(&[], &[11])]),
     ]
 }
 
-/// A flex from (50, 0) to (350, 0) bulging 20 units up, closed by a line 100 units down.
+/// A flex from (50, 0) to (350, 0) bulging 5 units up, closed by a line 100 units down: its
+/// joining point (200, 5) and the control points beside it level at the extreme, and 5 units below
+/// `BlueShift`'s default 7, as section 8.3 asks (pages 72 and 74).
 fn flexed() -> Vec<u8> {
     let mut parts: Vec<(&[i32], &[u8])> = vec![(&[50, 600], HSBW), (&[0, 0], RMOVETO)];
     parts.push((&[1], CALLSUBR));
     let points: [&[i32]; 7] = [
-        &[100, 0],
-        &[0, 20],
+        &[150, 0],
+        &[-100, 2],
+        &[50, 3],
         &[50, 0],
-        &[50, -20],
-        &[50, 20],
         &[50, 0],
-        &[0, -20],
+        &[50, -3],
+        &[50, -2],
     ];
     for point in points {
         parts.push((point, RMOVETO));
@@ -125,11 +127,13 @@ fn flexed() -> Vec<u8> {
 /// order, so CIDs 1 to 4 select them under §9.7.4.2's rule; with its `/Length1` and `/Length2`.
 ///
 /// It states the entries the Adobe Type 1 Font Format requires of every program — `FontType` 1
-/// (section 2.3), `BlueValues`, `MinFeature` and `password` (sections 5.3 and 5.13) — so a
-/// conversion is not refused on `fonts/type1-programs-follow-their-format` (ADR 7237).
+/// (section 2.3), `BlueValues`, `MinFeature` and `password` (sections 5.3 and 5.13) — and the
+/// `OtherSubrs` a program calling Flex includes (chapter 8, page 68), so a conversion is not
+/// refused on `fonts/type1-programs-follow-their-format` (ADR 7237, ADR 7373).
 fn program() -> (Vec<u8>, usize, usize) {
     let mut private = b"dup /Private 8 dict dup begin\n/RD{string currentfile exch readstring pop}\
-        executeonly def\n/ND{noaccess def}executeonly def\n/NP{noaccess put}executeonly def\n/BlueValues [] def\n/MinFeature {16 16} def\n/password 5839 def\n"
+        executeonly def\n/ND{noaccess def}executeonly def\n/NP{noaccess put}executeonly def\n/BlueValues [] def\n/MinFeature {16 16} def\n/password 5839 def\n\
+        /OtherSubrs [{} {} {} {}] def\n"
         .to_vec();
     let subrs = standard_subrs();
     private.extend_from_slice(format!("/Subrs {} array\n", subrs.len()).as_bytes());
@@ -139,7 +143,9 @@ fn program() -> (Vec<u8>, usize, usize) {
         private.extend_from_slice(&subr);
         private.extend_from_slice(b" NP\n");
     }
-    private.extend_from_slice(b"2 index /CharStrings 5 dict dup begin\n");
+    // Section 2.4's `ND` defines the array in the Private dictionary; without it the font holds no
+    // `Subrs` for a `callsubr` to reach.
+    private.extend_from_slice(b"ND\n2 index /CharStrings 5 dict dup begin\n");
     let aacute = charstring(&[(&[50, 600], HSBW), (&[0, 150, 700, 65, 194], SEAC)]);
     for (name, body) in [
         (".notdef", rectangle(0, 500, 400, 600)),

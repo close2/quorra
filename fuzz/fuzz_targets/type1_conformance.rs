@@ -14,11 +14,22 @@
 //!   the list and the ones past it.
 //! - **A departure is somewhere in the program**: every departure's byte is inside the program or
 //!   at its end, where a portion the program runs out before is located.
+//!
+//! The same program's charstrings are then run under the format's chapters 6 and 8 (ADR 7373),
+//! which follows every `Subrs` call a glyph makes, so a few bytes can ask for a great deal of work.
+//! Under a budget of a hundred thousand numbers and commands, so an input stays fast, the same
+//! three properties hold, and one more: **the work stays inside the budget**, and a judgement that
+//! stopped short says so.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use pdf_font::type1::conformance::charstrings::{Reach, judge_within};
 use pdf_font::type1::conformance::{MOST_DEPARTURES, Portions, judge};
+
+/// The charstrings' budget here: a hundred thousand numbers and commands keeps an input fast while
+/// still reaching nested subroutines.
+const FUZZ_BUDGET: u64 = 100_000;
 
 /// Where the clear text ends: after `eexec` and the white space after it, where the program names
 /// one, as `/Length1` divides it.
@@ -79,6 +90,26 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(judged.departures.len(), MOST_DEPARTURES);
     }
     for departure in &judged.departures {
+        assert!(
+            departure.at <= program.len(),
+            "{departure} is past the program's {} bytes",
+            program.len()
+        );
+    }
+
+    let charstrings = judge_within(program, portions, FUZZ_BUDGET);
+    assert_eq!(
+        charstrings,
+        judge_within(program, portions, FUZZ_BUDGET),
+        "the charstrings' verdict is a function of the bytes"
+    );
+    assert!(charstrings.departures.len() <= MOST_DEPARTURES);
+    assert!(charstrings.work <= FUZZ_BUDGET, "the work stays inside the budget");
+    if let Reach::PastBudget { judged, glyphs } = charstrings.reach {
+        assert_eq!(charstrings.work, FUZZ_BUDGET);
+        assert!(judged < glyphs, "a judgement past the budget stopped short");
+    }
+    for departure in &charstrings.departures {
         assert!(
             departure.at <= program.len(),
             "{departure} is past the program's {} bytes",

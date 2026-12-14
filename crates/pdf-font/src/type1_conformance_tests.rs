@@ -8,11 +8,11 @@ use super::{C1, C2, Dictionary, EEXEC_KEY, Fault, Kind, MOST_DEPARTURES, Portion
 /// A program's parts as text, each replaceable by a test: the clear text up to `eexec`, the
 /// Private dictionary's entries, its `Subrs`, its `CharStrings` and what ends the decrypted text.
 #[derive(Clone)]
-struct Parts {
+pub(super) struct Parts {
     clear: Vec<u8>,
-    private: Vec<u8>,
-    subrs: Vec<u8>,
-    charstrings: Vec<u8>,
+    pub(super) private: Vec<u8>,
+    pub(super) subrs: Vec<u8>,
+    pub(super) charstrings: Vec<u8>,
     ending: Vec<u8>,
     fixed: Vec<u8>,
 }
@@ -21,7 +21,7 @@ struct Parts {
 const CHARSTRING: &[u8] = b"\x01\x02\x03\x04\x05";
 
 /// `/name count RD bytes ND`, the form section 2.4 writes a glyph in.
-fn glyph(name: &str, bytes: &[u8]) -> Vec<u8> {
+pub(super) fn glyph(name: &str, bytes: &[u8]) -> Vec<u8> {
     let mut out = format!("/{name} {} RD ", bytes.len()).into_bytes();
     out.extend_from_slice(bytes);
     out.extend_from_slice(b" ND\n");
@@ -29,7 +29,7 @@ fn glyph(name: &str, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// `dup index count RD bytes NP`, the form section 2.4 writes a subroutine in.
-fn subr(index: i64, bytes: &[u8]) -> Vec<u8> {
+pub(super) fn subr(index: i64, bytes: &[u8]) -> Vec<u8> {
     let mut out = format!("dup {index} {} RD ", bytes.len()).into_bytes();
     out.extend_from_slice(bytes);
     out.extend_from_slice(b" NP\n");
@@ -37,7 +37,7 @@ fn subr(index: i64, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// A program as section 2.3's example lays one out, with a glyph `A` and one subroutine.
-fn conforming() -> Parts {
+pub(super) fn conforming() -> Parts {
     Parts {
         clear: b"%!FontType1-1.1: Test 001.000\n\
             11 dict begin\n\
@@ -83,7 +83,7 @@ fn conforming() -> Parts {
 }
 
 /// The encryption method of section 7.1, from `key`.
-fn encrypt(plain: &[u8], key: u16) -> Vec<u8> {
+pub(super) fn encrypt(plain: &[u8], key: u16) -> Vec<u8> {
     let mut r = key;
     plain
         .iter()
@@ -125,7 +125,7 @@ impl Parts {
     }
 
     /// The program and its portions.
-    fn program(&self) -> (Vec<u8>, Portions) {
+    pub(super) fn program(&self) -> (Vec<u8>, Portions) {
         self.with_encrypted(&self.cipher())
     }
 
