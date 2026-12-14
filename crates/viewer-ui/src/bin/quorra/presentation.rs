@@ -292,8 +292,8 @@ impl App {
     /// own scroll bars and navigation controls, and this window draws none of the three — its
     /// panel, find bar and cards are Table 29's "other window", and its restriction levels are a
     /// card a key opens rather than a menu bar. That is a fact about this window rather than a
-    /// reading, and it is not what the other two windows do: they hide their tool bars and status
-    /// line and keep their menu bar, which holds the reader's restriction levels (ADRs 1145, 1429).
+    /// reading, and it is not what the other two windows do: they hide their tool bars, status line
+    /// and command menus, and keep the menu holding the reader's restriction levels (ADR 6189).
     pub(crate) fn report_unobeyable_chrome(&self) {
         let Answer::Preferences(preferences) = self.viewer.query(Query::Preferences) else {
             return;

@@ -48,6 +48,7 @@ mod page_past_the_tile;
 mod path_closure_raster_audit;
 mod rectangle_across_a_cut;
 mod sampled_shading;
+mod scan_conversion_aliased;
 mod separable_blend_oracle_audit;
 mod shading_placement;
 mod soft_mask;

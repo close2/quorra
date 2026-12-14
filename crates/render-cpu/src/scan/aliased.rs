@@ -11,14 +11,29 @@
 //! crossing of a row depends on where the surface began — 7 203 pixels of `evince-1013-0.pdf`, 136 005
 //! pixels wide, moved by one between the page drawn whole and the same page in three strips.
 //!
-//! So such a mark is converted here instead, and **each row's crossings are a function of the page's
+//! So such a mark is converted here instead, and **each row's pixels are a function of the page's
 //! vertices and the row's number alone**: the path is mapped by the page's matrix and flattened there,
-//! in `f64`, and a pixel is painted where its centre `(i + ½, j + ½)` lies inside the shape under the
-//! mark's fill rule, every edge counted over the half-open span `[top, bottom)` of its own rows. That
-//! is the sampling rule an aliased converter has always applied here — this converter changes where it
-//! is computed, not what it computes — and it stays inside §10.7.4's departure (1): a pixel the shape
-//! meets off its centre is not painted, as the anti-aliased branches paint it at its area rather than
-//! whole (ADR 1560). Only the surface's corner, a whole number of pixels, is taken off at the end.
+//! in `f64`, and the pixels painted are the ones §10.7.4 names for a device that paints a pixel whole
+//! or not at all:
+//!
+//! > A shape shall be scan-converted by painting any pixel whose half-open square region intersects
+//! > the shape, no matter how small the intersection is.
+//!
+//! A pixel the shape's interior meets is one whose centre `(i + ½, j + ½)` lies inside under the
+//! mark's fill rule, or one an edge of the flattened shape passes through the open square of: an edge
+//! has the inside on at least one side, so the square holds interior points beside it. Shapes are
+//! half-open as pixels are — "boundaries along their 'floor' sides, but not along their 'ceiling'
+//! sides" — so an edge lying along a square's side meets the square only where the shape lies on the
+//! square's side of it, which the centre has already answered; that is why an edge counts only for a
+//! square whose interior it crosses. Edges stated exactly twice in opposite directions are taken out
+//! first, since they change no winding anywhere and a subpath that retraces itself encloses nothing
+//! (ADR 2330); two such edges that only partly coincide are counted as edges, which can paint a
+//! pixel along a zero-width spike of a path that has area elsewhere. A shape with no area at all is
+//! ADR 2330's and is drawn as `pdf_render::collapsed` decides. This is the clause's rule where the
+//! anti-aliased branches depart from it by painting a crossed pixel at its area (ADR 1560): a render
+//! asked for without anti-aliasing, and a mark past the range, paint whole pixels, and the reason
+//! for that departure does not reach them (ADR 7270). Only the surface's corner, a whole number of
+//! pixels, is taken off at the end.
 //!
 //! A curve is flattened into a number of chords fixed by its control polygon on the page, so its
 //! chords are the same on every surface; the number is held to [`MOST_CHORDS`], which a curve whose
@@ -38,7 +53,9 @@
 use crate::CpuRasterError;
 
 /// The flattening tolerance, in device pixels: a chord leaves its curve by at most about this much,
-/// well under the half pixel a centre sample resolves.
+/// so a pixel the curve meets by less than this may be met by no chord, and one no chord should
+/// meet may be. §10.7.4's own premise is the flattened shape: "curves have been flattened to
+/// sequences of straight lines".
 const TOLERANCE: f64 = 0.125;
 
 /// The most chords one curve is flattened into.
@@ -58,19 +75,25 @@ pub(super) struct Run {
     pub(super) bottom: u32,
 }
 
-/// One edge of the flattened shape on the page, stated top to bottom.
+/// One edge of the flattened shape on the page, stated top to bottom, or left to right where it is
+/// horizontal.
 #[derive(Clone, Copy)]
 struct Edge {
     top: (f64, f64),
     bottom: (f64, f64),
-    /// `+1` for an edge stated downward, `-1` for one stated upward: §8.5.3.3.2's direction.
+    /// `+1` for an edge stated downward, `-1` for one stated upward: §8.5.3.3.2's direction. A
+    /// horizontal edge crosses no row's centre line and so changes no winding [`runs`] counts; its
+    /// sign says only whether it was stated rightward, so that its retracing cancels it. After
+    /// [`cancelled`], the sum of the directions of the edges stated with this geometry.
     winding: i32,
 }
 
 impl Edge {
     fn between(from: (f64, f64), to: (f64, f64)) -> Option<Self> {
-        // A horizontal edge crosses no row's centre line, and an edge stated twice in one
-        // direction is two edges, so nothing here merges or drops anything else.
+        // An edge of no length meets no square's interior and crosses no centre line.
+        if from == to {
+            return None;
+        }
         #[expect(
             clippy::float_cmp,
             reason = "exactly horizontal is the one case with no row to cross; a hair off it is an \
@@ -78,7 +101,19 @@ impl Edge {
         )]
         let horizontal = from.1 == to.1;
         if horizontal {
-            return None;
+            return Some(if from.0 < to.0 {
+                Self {
+                    top: from,
+                    bottom: to,
+                    winding: 1,
+                }
+            } else {
+                Self {
+                    top: to,
+                    bottom: from,
+                    winding: -1,
+                }
+            });
         }
         Some(if from.1 < to.1 {
             Self {
@@ -100,6 +135,97 @@ impl Edge {
         let (x0, y0) = self.top;
         let (x1, y1) = self.bottom;
         x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+    }
+
+    /// The columns `[first, past)` of row `row` whose open squares `(i, i+1) × (row, row+1)` this
+    /// edge passes through, held to `[low, high]`; `None` where it passes through none.
+    ///
+    /// The part of the edge inside the row's open band is an open segment whose `x` runs over the
+    /// open interval between its two ends there (a horizontal edge, inside the band, over the
+    /// closed one), and the open square `(i, i+1)` meets either exactly where `i < right` and
+    /// `i + 1 > left`: the columns `floor(left)` up to `ceil(right)`. A vertical edge on a whole
+    /// column meets no square's interior, and that formula gives it none.
+    fn columns_through(&self, row: f64, low: i64, high: i64) -> Option<(i64, i64)> {
+        let (from, to) = (row, row + 1.0);
+        #[expect(
+            clippy::float_cmp,
+            reason = "exactly horizontal, as `Edge::between` decided it"
+        )]
+        let horizontal = self.top.1 == self.bottom.1;
+        let (start, end) = if horizontal {
+            if !(from < self.top.1 && self.top.1 < to) {
+                return None;
+            }
+            (self.top.0, self.bottom.0)
+        } else {
+            if !(self.top.1 < to && self.bottom.1 > from) {
+                return None;
+            }
+            let upper = if self.top.1 >= from {
+                self.top.0
+            } else {
+                self.crossing(from)
+            };
+            let lower = if self.bottom.1 <= to {
+                self.bottom.0
+            } else {
+                self.crossing(to)
+            };
+            (upper, lower)
+        };
+        let (left, right) = (start.min(end), start.max(end));
+        let first = clamped(left.floor(), low, high);
+        let past = clamped(right.ceil(), low, high);
+        (first < past).then_some((first, past))
+    }
+
+    /// The order [`cancelled`] groups edges in: by top, then by bottom.
+    fn geometry(&self, other: &Self) -> std::cmp::Ordering {
+        self.top
+            .1
+            .total_cmp(&other.top.1)
+            .then(self.top.0.total_cmp(&other.top.0))
+            .then(self.bottom.1.total_cmp(&other.bottom.1))
+            .then(self.bottom.0.total_cmp(&other.bottom.0))
+    }
+}
+
+/// `edges` with each set stated at one geometry made one edge of their summed direction, and the
+/// sets whose directions cancel taken out, sorted by top.
+///
+/// Edges stated at the same two ends in opposite directions change no winding anywhere, so the
+/// centre test is the same without them; and §10.7.4 paints a pixel an edge crosses because the
+/// inside lies on one side of it, which a retraced edge does not have. A subpath that retraces
+/// itself encloses no area and marks nothing (ADR 2330), and this is that, edge by edge.
+fn cancelled(mut edges: Vec<Edge>) -> Vec<Edge> {
+    edges.sort_unstable_by(Edge::geometry);
+    let mut kept: Vec<Edge> = Vec::with_capacity(edges.len());
+    for edge in edges {
+        match kept.last_mut() {
+            Some(last) if last.geometry(&edge).is_eq() => {
+                last.winding = last.winding.saturating_add(edge.winding);
+            }
+            _ => kept.push(edge),
+        }
+    }
+    kept.retain(|edge| edge.winding != 0);
+    kept
+}
+
+/// `value`, a whole number or not a number, held to `[low, high]`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "`low` and `high` bound a surface on the page's grid, within ±2^33 and exact in f64, \
+              and the cast is of a whole number strictly between them"
+)]
+fn clamped(value: f64, low: i64, high: i64) -> i64 {
+    if value.is_nan() || value <= low as f64 {
+        low
+    } else if value >= high as f64 {
+        high
+    } else {
+        value as i64
     }
 }
 
@@ -277,26 +403,14 @@ fn flatten(edges: &mut Vec<Edge>, points: &[(f64, f64)]) {
 }
 
 /// The first whole number `i` whose centre `i + ½` is at or past `x`, held to `[low, high]`.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    reason = "`low` and `high` bound a surface on the page's grid, within ±2^33 and exact in f64, \
-              and the cast is of a whole number strictly between them"
-)]
 fn first_centre_at_or_past(x: f64, low: i64, high: i64) -> i64 {
-    let centre = (x - 0.5).ceil();
-    if centre.is_nan() || centre <= low as f64 {
-        low
-    } else if centre >= high as f64 {
-        high
-    } else {
-        centre as i64
-    }
+    clamped((x - 0.5).ceil(), low, high)
 }
 
 /// The runs of pixels of a `width` × `height` surface whose first column and row on the page's grid
-/// are `corner`, whose centres lie inside `path` mapped by `grid` under `fill_rule`; `None` where a
-/// vertex maps to no finite point. Vertically adjacent rows with the same pixels are one run.
+/// are `corner` that `path` mapped by `grid` meets under `fill_rule`, as the module comment states
+/// §10.7.4's rule; `None` where a vertex maps to no finite point. Vertically adjacent rows with the
+/// same pixels are one run.
 ///
 /// # Errors
 ///
@@ -309,12 +423,10 @@ pub(super) fn runs(
     corner: (u32, u32),
     (width, height): (u32, u32),
 ) -> Result<Option<Vec<Run>>, CpuRasterError> {
-    let Some(mut edges) = bounded_edges(path, grid)? else {
+    let Some(edges) = bounded_edges(path, grid)? else {
         return Ok(None);
     };
-    // Edges with one top are taken in the same row whatever their order, and each row's crossings
-    // are sorted below, so the order among them decides nothing that a stable sort would keep.
-    edges.sort_unstable_by(|a, b| a.top.1.total_cmp(&b.top.1));
+    let edges = cancelled(edges);
     let (left, top) = (i64::from(corner.0), i64::from(corner.1));
     let (right, bottom) = (
         left.saturating_add(i64::from(width)),
@@ -328,9 +440,10 @@ pub(super) fn runs(
         .iter()
         .map(|edge| edge.bottom.1)
         .fold(f64::NEG_INFINITY, f64::max);
-    // Rows whose centre line `j + ½` lies in `[highest, lowest)`, on the surface.
-    let first_row = first_centre_at_or_past(highest, top, bottom);
-    let past_row = first_centre_at_or_past(lowest, top, bottom);
+    // Rows whose open band `(j, j+1)` meets `[highest, lowest]`, on the surface: every row an edge
+    // passes through, and so every row whose centre line lies in `[highest, lowest)`.
+    let first_row = clamped(highest.floor(), top, bottom);
+    let past_row = clamped(lowest.ceil(), top, bottom);
 
     let mut runs: Vec<Run> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
@@ -339,12 +452,24 @@ pub(super) fn runs(
     let mut crossings: Vec<(f64, i32)> = Vec::new();
     let mut active: Vec<Edge> = Vec::new();
     let mut next = 0;
+    // The edges whose rows reach this row's band: everything whose top is above its floor and
+    // whose bottom is below its ceiling, which `Edge::columns_through` asks exactly.
+    let mut through: Vec<Edge> = Vec::new();
+    let mut next_through = 0;
     for row in first_row..past_row {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a row of a surface, within ±2^33 and exact in f64"
         )]
-        let centre = row as f64 + 0.5;
+        let floor = row as f64;
+        let centre = floor + 0.5;
+        while let Some(edge) = edges.get(next_through)
+            && edge.top.1 < floor + 1.0
+        {
+            through.push(*edge);
+            next_through = next_through.saturating_add(1);
+        }
+        through.retain(|edge| edge.bottom.1 > floor);
         while next < edges.len() && edges[next].top.1 <= centre {
             active.push(edges[next]);
             next = next.saturating_add(1);
@@ -359,31 +484,16 @@ pub(super) fn runs(
         );
         crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
         spans.clear();
-        let mut winding = 0_i32;
-        let mut entered = 0.0;
-        for &(x, direction) in &crossings {
-            let was_inside = inside(fill_rule, winding);
-            winding = winding.wrapping_add(direction);
-            let is_inside = inside(fill_rule, winding);
-            if !was_inside && is_inside {
-                entered = x;
-            } else if was_inside && !is_inside {
-                let from = first_centre_at_or_past(entered, left, right);
-                let to = first_centre_at_or_past(x, left, right);
-                if from < to {
-                    // Both lie in `[left, right]` on the page, so less `left` they are columns of
-                    // the surface, within its width.
-                    let span = (
-                        column(from.saturating_sub(left)),
-                        column(to.saturating_sub(left)),
-                    );
-                    match spans.last_mut() {
-                        Some(last) if last.1 >= span.0 => last.1 = last.1.max(span.1),
-                        _ => spans.push(span),
-                    }
-                }
+        centre_spans(&crossings, fill_rule, (left, right), &mut spans);
+        for edge in &through {
+            if let Some((from, to)) = edge.columns_through(floor, left, right) {
+                spans.push((
+                    column(from.saturating_sub(left)),
+                    column(to.saturating_sub(left)),
+                ));
             }
         }
+        merge(&mut spans);
         let on_surface = column(row.saturating_sub(top));
         if spans == previous {
             for &index in &open {
@@ -404,6 +514,49 @@ pub(super) fn runs(
         }
     }
     Ok(Some(runs))
+}
+
+/// Appends to `spans` the columns of `[left, right)`, less `left`, whose centres lie inside under
+/// `fill_rule` on a row whose centre line the edges cross at `crossings`, sorted by `x`.
+fn centre_spans(
+    crossings: &[(f64, i32)],
+    fill_rule: tiny_skia::FillRule,
+    (left, right): (i64, i64),
+    spans: &mut Vec<(u32, u32)>,
+) {
+    let mut winding = 0_i32;
+    let mut entered = 0.0;
+    for &(x, direction) in crossings {
+        let was_inside = inside(fill_rule, winding);
+        winding = winding.wrapping_add(direction);
+        let is_inside = inside(fill_rule, winding);
+        if !was_inside && is_inside {
+            entered = x;
+        } else if was_inside && !is_inside {
+            let from = first_centre_at_or_past(entered, left, right);
+            let to = first_centre_at_or_past(x, left, right);
+            if from < to {
+                // Both lie in `[left, right]` on the page, so less `left` they are columns of
+                // the surface, within its width.
+                spans.push((
+                    column(from.saturating_sub(left)),
+                    column(to.saturating_sub(left)),
+                ));
+            }
+        }
+    }
+}
+
+/// `spans` sorted and joined where they meet or overlap, so that one row's pixels are stated once.
+fn merge(spans: &mut Vec<(u32, u32)>) {
+    spans.sort_unstable();
+    spans.dedup_by(|later, kept| {
+        let meets = kept.1 >= later.0;
+        if meets {
+            kept.1 = kept.1.max(later.1);
+        }
+        meets
+    });
 }
 
 /// Whether a winding number is inside under `fill_rule` — §8.5.3.3.2 and §8.5.3.3.3.
