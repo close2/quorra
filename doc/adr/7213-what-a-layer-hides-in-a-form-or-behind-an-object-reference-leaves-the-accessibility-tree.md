@@ -35,6 +35,9 @@ which is exactly what Table 357's `/Stm` and Table 358's `/Obj` name.
 2. **`ContentItem::hidden_on` reads it.** A sequence whose `/Stm` names such an object is hidden; an
    object reference to one is hidden; a sequence the page interpreted keeps ADR 7189's rule.
    `withhold_hidden` withholds an element every one of whose items is hidden.
+> **Amended by ADR 7286 (session 2885): this item's last sentence does not hold — what a skipped form names is
+> stated by its bytes and hidden by Table 93 — and its two cases are owed; ADR 7286 narrows the construction.**
+
 3. **What it cannot say, kept by "stated, never inferred"**: a form nested inside a skipped form was
    never reached, so a sequence whose `/Stm` names the inner form keeps its element; so does a
    sequence in a form whose `/K` breaks §14.7.5.2 by stating no `/Stm`, which `named_sequences`'

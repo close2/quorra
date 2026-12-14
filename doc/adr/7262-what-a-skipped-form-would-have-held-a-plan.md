@@ -5,6 +5,9 @@ Session 2882. Status: **deferred**, not built: the plan for a round that owns th
 (`draw_xobject`'s hidden branch, `meet_object`), `crates/pdf-model/src/content/report.rs` (`MarkedSpan`,
 `named_sequences`, `Interpretation::hidden_objects`), `crates/viewer-core/src/accessibility.rs` (`hidden_on`).
 
+**Amended by ADR 7286 (session 2885): the argument is decided (build); the construction below is narrowed to keep
+`Interpretation::marked` as it is, and its first two reasons for waiting are answered there.**
+
 ## The two cases
 
 ADR 7213 §3 left two elements in the accessibility tree over content a layer hides: a sequence whose `/Stm` names a form

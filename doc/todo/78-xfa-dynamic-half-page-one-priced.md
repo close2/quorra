@@ -177,15 +177,14 @@ past the first content area, one or two rounds.
 **Built (ADR 3917)**, in `consumeData` mode, each rule with a test naming its XFA 3.3
 page: instances by `occur` (`initial` in an empty merge, `min` then one per further match below `max`
 with data; pages 337–346), a subform to a data group and a field to a data value (181, 198), same-named
-siblings paired in order and a bound node not bound again (185, 200), the direct and then the ancestor
-match (181–185), transparent containers (193–194), `bind`'s `once`, `none`, `global` and `dataRef`
+siblings paired in order and a bound node not bound again (185, 200), the direct, the ancestor and then
+the sibling match (181–188, ADR 7285), transparent containers (193–194), `bind`'s `once`, `none`, `global` and `dataRef`
 (`$data.`, `$record.`, `$.`, a bare name, `[n]`, `[*]`; 176, 199–200, 349), an exclusion group's short and
 long formats (196–197), `subformSet`'s three relations (349–353), `xfa:dataNode` (150), and instances made
 past the minimum for their contents' indirect matches, page 346's greedy matching (ADR 7261). The defaults of
 `occur` are a reading (ADR 3917). No script runs (ADR 3919).
 
 **The second round**, what the first declines out loud or leaves out:
-- the sibling match (pages 185–187), the scope match that ascends through a data group's siblings;
 - data nodes created by the merge: a `dataRef` naming an absent node, with its ancestors and `[*]`'s
   next instance (page 199), and attributes matched as data values (step 3, page 202);
 - several records under `xfa:data`, each bound in turn (page 182's current record), and a global's

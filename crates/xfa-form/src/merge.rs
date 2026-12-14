@@ -19,8 +19,8 @@
 //!   container whose own explicit reference finds nothing unbound is not made at all (page 349);
 //! - **a container bound by name** (pages 181–185): a subform to a data group and a field to a
 //!   data value of its name, same-named ones paired in document order, a data node bound once
-//!   (page 200); the direct match first and then the ancestor match, nearer scopes before
-//!   farther (page 185);
+//!   (page 200); the direct match first, then the ancestor match, then the sibling match, nearer
+//!   scopes before farther within each (pages 185–187);
 //! - **transparent containers** (pages 193–194): a nameless subform or field without a data
 //!   reference, a subform stating `scope="none"`, an area — copied into the Form DOM and bound to
 //!   nothing, their contents binding in their parent's place;
@@ -165,8 +165,14 @@ pub enum Matched {
     /// A direct match: the node's name in the data group its nearest bound ancestor binds
     /// (page 181).
     Direct,
-    /// An ancestor match: the name found in a data group bound farther up (page 185).
+    /// An ancestor match: the name found in the data group of the nearest bound ancestor, where
+    /// only unbound containers stand between — a portion of the template enclosed in a subform
+    /// the data has no group for (page 185).
     Ancestor,
+    /// A sibling match: the name found in a data group bound farther up than the nearest bound
+    /// ancestor, so the data node is a peer of a data group bound between — a portion of the
+    /// data enclosed in a group of its own (pages 185–187, Example 4.54).
+    Sibling,
     /// A `global` field's data value, outside the record (page 176).
     Global,
     /// A `dataRef`'s data (page 199).
@@ -905,7 +911,12 @@ impl<'t, 'd> Merge<'t, 'd> {
         let global = c.bind == Bind::Global && c.class == Class::Field;
         let scopes = self.scopes(parent);
         let direct = self.direct_scope(parent);
-        for scope in scopes {
+        // Page 185's order is direct, then ancestor, then sibling, fewer generations first within
+        // each; the scopes nearest first are that order. The nearest is the direct match's where
+        // the parent is bound and the ancestor match's where only unbound containers stand
+        // between; every farther one has a bound data group between, which the name found there
+        // is a peer of (pages 185–187).
+        for (generation, scope) in scopes.into_iter().enumerate() {
             let Some(data) = self.data.as_mut() else {
                 break;
             };
@@ -913,8 +924,10 @@ impl<'t, 'd> Merge<'t, 'd> {
                 data.consume(at);
                 let how = if Some(scope) == direct {
                     Matched::Direct
-                } else {
+                } else if generation == 0 {
                     Matched::Ancestor
+                } else {
+                    Matched::Sibling
                 };
                 return (Some(at), Some(how));
             }
@@ -927,7 +940,7 @@ impl<'t, 'd> Merge<'t, 'd> {
     }
 
     /// The data groups bound by `node` and its ancestors, nearest first: the scopes page 185's
-    /// direct and ancestor matches search, in that order.
+    /// direct, ancestor and sibling matches search, in that order.
     fn scopes(&self, node: usize) -> Vec<usize> {
         let mut scopes = Vec::new();
         let mut at = Some(node);
@@ -1374,6 +1387,63 @@ mod tests {
         );
         assert!(outline.contains("  address[0]\n    apt[0] = \"\" (Ancestor)\n"));
         assert!(outline.contains("city[0] = \"London\" (Ancestor)"));
+    }
+
+    /// Pages 187–188, Example 4.54 and its figure: the data encloses the address in a group the
+    /// template's `address` subform binds, while the template encloses the names there too; no
+    /// ancestor match being possible, `first` and `last` bind the record's values by a sibling
+    /// match, peers of the `address` group.
+    #[test]
+    fn example_4_54_binds_by_sibling_match() {
+        let (form, outline) = merged(
+            "<subform name=\"registration\"><subform name=\"address\">\
+             <field name=\"first\"/><field name=\"last\"/><field name=\"apt\"/>\
+             <field name=\"street\"/><field name=\"city\"/></subform></subform>",
+            Some(
+                "<registration><first>Jack</first><last>Spratt</last><address><apt>7</apt>\
+                 <street>99 Candlestick Lane</street><city>London</city></address></registration>",
+            ),
+        );
+        assert_eq!(
+            outline,
+            "registration[0] (Record)\n  address[0] (Direct)\n    \
+             first[0] = \"Jack\" (Sibling)\n    last[0] = \"Spratt\" (Sibling)\n    \
+             apt[0] = \"7\" (Direct)\n    street[0] = \"99 Candlestick Lane\" (Direct)\n    \
+             city[0] = \"London\" (Direct)\n"
+        );
+        assert_eq!(form.bound(), 7);
+    }
+
+    /// Page 185: only where no ancestor match is found does the merge fall back on a sibling
+    /// match. `x` sits in an unbound `inner` inside a bound `a`; the `x` in `a`'s group is the
+    /// ancestor match and binds, the record's `x` (a sibling match) is left.
+    #[test]
+    fn an_ancestor_match_outranks_a_sibling_match() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><subform name=\"a\"><subform name=\"inner\">\
+             <field name=\"x\"/></subform></subform></subform>",
+            Some("<r><x>sibling</x><a><x>ancestor</x></a></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  a[0] (Direct)\n    inner[0]\n      x[0] = \"ancestor\" (Ancestor)\n"
+        );
+    }
+
+    /// Page 185: within the sibling matches the one ascending through fewer generations wins.
+    /// `x` in a bound `b` inside a bound `a` finds no `x` of its own or by ancestor match; the
+    /// `x` beside `b` binds before the record's.
+    #[test]
+    fn a_nearer_sibling_match_outranks_a_farther_one() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><subform name=\"a\"><subform name=\"b\">\
+             <field name=\"x\"/></subform></subform></subform>",
+            Some("<r><x>far</x><a><x>near</x><b><y>1</y></b></a></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  a[0] (Direct)\n    b[0] (Direct)\n      x[0] = \"near\" (Sibling)\n"
+        );
     }
 
     /// Pages 193–194, Example 4.58: a nameless subform is copied into the Form DOM, stays
