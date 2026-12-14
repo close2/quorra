@@ -263,7 +263,10 @@ this path either: it is the PDF/A validator's reader of a bare CFF's layout agai
 #5176 (ADR 7173), runs only when a file is judged, and interprets no charstring. Its Type 1
 counterpart, `crates/pdf-font/src/type1_conformance.rs` mounted from `type1.rs` as
 `type1::conformance` (ADR 7237), is off the path the same way: it decrypts a program's portions and
-counts each charstring's random bytes, and runs none of them.
+counts each charstring's random bytes, and runs none of them. Nor is
+`crates/pdf-font/src/cff_followed.rs` (`cff::with_layout_followed`): the PDF/A converter's
+restatement of such a program in that layout, which copies charstrings and subroutines verbatim
+(ADR 7277).
 
 ```mermaid
 flowchart TD

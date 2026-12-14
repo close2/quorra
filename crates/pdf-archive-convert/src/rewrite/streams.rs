@@ -68,6 +68,16 @@ impl Rewriter<'_> {
             count(applied, Rewrite::DerivedEmbeddedFile);
             return Rewritten::Changed(derived.clone());
         }
+        // A CFF program restated in Technical Note #5176's layout, its digitless reals restated
+        // with it, so asked before the reals alone (ADR 7277).
+        if self.wants(Rewrite::CompactFontLayoutFollowed)
+            && let Some(followed) = self
+                .compact_layout
+                .and_then(|followed| followed.programs.get(&id))
+        {
+            count(applied, Rewrite::CompactFontLayoutFollowed);
+            return Rewritten::Changed(followed.clone());
+        }
         // A CFF program's digitless DICT reals restated in their own bytes: new bytes and a new
         // `/Filter` together, so a whole stream (ADR 3426).
         if self.wants(Rewrite::CompactFontRealsRestated)

@@ -2345,6 +2345,7 @@ impl Prepared {
             Rewrite::FontSubtypeStated => self.owed.font_subtypes.as_ref().err().cloned(),
             Rewrite::FontMapsAsRead => self.owed.font_maps.as_ref().err().cloned(),
             Rewrite::CompactFontRealsRestated => self.owed.compact_reals.as_ref().err().cloned(),
+            Rewrite::CompactFontLayoutFollowed => self.owed.compact_layout.as_ref().err().cloned(),
             Rewrite::EncodingCmapRestated => self.owed.encoding_cmaps.as_ref().err().cloned(),
             Rewrite::CidKeyedProgramWritten => self.owed.cid_keyed_programs.as_ref().err().cloned(),
             Rewrite::FontProgramRefiled => self.owed.font_files.as_ref().err().cloned(),
@@ -2625,7 +2626,15 @@ impl Prepared {
         if let Ok(substitutes) = &self.substitutes {
             for (id, object) in &substitutes.written {
                 if !self.restated_from_the_program_as_read(substitutes, *id) {
-                    out.insert(*id, object.clone());
+                    // The embedding's program restated in Technical Note #5176's layout, where
+                    // the layout's answer restated it (ADR 7277).
+                    let followed = self
+                        .owed
+                        .compact_layout
+                        .as_ref()
+                        .ok()
+                        .and_then(|followed| followed.programs.get(id));
+                    out.insert(*id, followed.unwrap_or(object).clone());
                 }
             }
         }
@@ -2718,6 +2727,8 @@ pub(super) struct Owed {
     pub(super) font_maps: Result<super::font_maps::Restated, Because>,
     /// The CFF programs whose digitless DICT reals are restated, or why none are (ADR 3426).
     pub(super) compact_reals: Result<super::compact_reals::Restated, Because>,
+    /// The CFF programs restated in Technical Note #5176's layout, or why one is not (ADR 7277).
+    pub(super) compact_layout: Result<super::compact_layout::Followed, Because>,
     /// The `Encoding` `CMap`s restated with `begincidchar`, or why none are (ADR 3428).
     pub(super) encoding_cmaps: Result<super::encoding_cmaps::Restated, Because>,
     /// The `CIDFontType0` programs written CID-keyed, or why none are (ADR 3446).
@@ -2844,7 +2855,7 @@ impl Owed {
             standard_route,
             cmap_restated,
         } = truetype;
-        Self {
+        let mut owed = Self {
             font_widths: asked(
                 wanted(Rewrite::FontWidthArrayRestated) || wanted(Rewrite::FontWidthsStated),
                 || super::font_widths::restated(document, input, spare),
@@ -2901,6 +2912,8 @@ impl Owed {
             compact_reals: asked(wanted(Rewrite::CompactFontRealsRestated), || {
                 super::compact_reals::restated(document, input)
             }),
+            // Prepared below, once the refiling it reads is.
+            compact_layout: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             encoding_cmaps: asked(wanted(Rewrite::EncodingCmapRestated), || {
                 super::encoding_cmaps::restated(document, input)
             }),
@@ -2981,7 +2994,18 @@ impl Owed {
             foreign_handlers: asked(wanted(Rewrite::ForeignPermissionHandlers), || {
                 signatures::foreign_handlers(document)
             }),
-        }
+        };
+        // A program the refiling files as another format is no bare CFF program in the output,
+        // so the layout's answer reads the refiling's, and the embedding's rewritten programs.
+        owed.compact_layout = asked(wanted(Rewrite::CompactFontLayoutFollowed), || {
+            super::compact_layout::followed(
+                document,
+                input,
+                owed.font_files.as_ref().ok(),
+                substitutes,
+            )
+        });
+        owed
     }
 }
 

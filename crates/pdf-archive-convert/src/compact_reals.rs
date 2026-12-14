@@ -87,7 +87,7 @@ pub(super) fn restated(
 /// Whether every glyph of `restated` draws the outline the same glyph of `original` drew.
 ///
 /// A glyph neither program draws counts as drawn alike; one only one of them draws does not.
-fn draws_as_it_did(original: &[u8], restated: &[u8]) -> bool {
+pub(super) fn draws_as_it_did(original: &[u8], restated: &[u8]) -> bool {
     let Ok(glyphs) = pdf_font::cff::glyph_count(original) else {
         return false;
     };

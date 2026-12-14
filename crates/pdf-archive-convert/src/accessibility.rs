@@ -233,6 +233,7 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         | Rewrite::CidToGidIdentity
         | Rewrite::CidToGidMapRemoved
         | Rewrite::CompactFontRealsRestated
+        | Rewrite::CompactFontLayoutFollowed
         | Rewrite::CidKeyedProgramWritten
         | Rewrite::EncodingCmapRestated
         | Rewrite::FontMapsAsRead

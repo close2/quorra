@@ -747,6 +747,13 @@ pub enum Rewrite {
     /// Table 124 and Adobe Technical Note #5176's encoding of a real; every other byte of the
     /// program is unchanged, and every glyph draws as it did (ADR 3426).
     CompactFontRealsRestated,
+    /// Every embedded CFF program that departed from Adobe Technical Note #5176's layout only by
+    /// a delta array with no operand or a Font DICT locating no Private DICT states the same
+    /// values in the layout the note gives it: the entry dropped, an empty Private DICT given.
+    ///
+    /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
+    /// Table 124; every glyph draws the outline it drew (ADR 7277).
+    CompactFontLayoutFollowed,
     /// Every embedded `Encoding` `CMap` that mapped codes with `beginbfchar` states the same
     /// mappings with `begincidchar`, each destination the CID this reader read it as.
     ///
@@ -1864,6 +1871,12 @@ impl Rewrite {
                  reader read it as, in the same bytes, so every other byte of the program and \
                  every glyph it draws are unchanged"
             }
+            Self::CompactFontLayoutFollowed => {
+                "an embedded CFF program that stated a delta array with no number, or a Font \
+                 DICT locating no Private DICT, states the same values in the layout Adobe \
+                 Technical Note #5176 gives it, the entry dropped or an empty Private DICT \
+                 given, so every glyph it draws is unchanged"
+            }
             Self::FontSubtypeStated => {
                 "a font dictionary that stated no Subtype, or one no font dictionary table names, \
                  states the kind its embedded program is filed as under ISO 32000-2 \u{a7}9.9's \
@@ -2313,6 +2326,7 @@ impl Rewrite {
             Self::CidToGidMapRemoved => "cid-to-gid-map-removed",
             Self::FontSubtypeStated => "font-subtype-stated",
             Self::CompactFontRealsRestated => "compact-font-reals-restated",
+            Self::CompactFontLayoutFollowed => "compact-font-layout-followed",
             Self::EncodingCmapRestated => "encoding-cmap-restated",
             Self::CidKeyedProgramWritten => "cid-keyed-program-written",
             Self::FontMapsAsRead => "font-maps-as-read",
@@ -2675,6 +2689,7 @@ impl<'a> Rewriter<'a> {
             font_subtypes: prepared.owed.font_subtypes.as_ref().ok(),
             font_maps: prepared.owed.font_maps.as_ref().ok(),
             compact_reals: prepared.owed.compact_reals.as_ref().ok(),
+            compact_layout: prepared.owed.compact_layout.as_ref().ok(),
             encoding_cmaps: prepared.owed.encoding_cmaps.as_ref().ok(),
             cid_keyed_programs: prepared.owed.cid_keyed_programs.as_ref().ok(),
             font_files: prepared.owed.font_files.as_ref().ok(),
@@ -2943,6 +2958,16 @@ fn enter(
     // [`Spare`] is what keeps its number from colliding with one the source uses.
     if let Some(added) = rewriter.added.get(&id) {
         let placed = assembly.replace(0, id)?;
+        // A program the embedding writes again, restated in Technical Note #5176's layout, goes in
+        // here rather than through the stream rewrite, and is counted here (ADR 7277).
+        if rewriter.wants(Rewrite::CompactFontLayoutFollowed)
+            && rewriter
+                .compact_layout
+                .and_then(|followed| followed.programs.get(&id))
+                .is_some_and(|followed| followed == added)
+        {
+            count(applied, Rewrite::CompactFontLayoutFollowed);
+        }
         // An element or a parent-tree node another preparation wrote — the photographed page's
         // pruned element, the rebuilt parent tree — loses what a removed annotation takes too.
         let mut added = added.clone();
@@ -3735,6 +3760,8 @@ struct Rewriter<'a> {
     font_maps: Option<&'a super::font_maps::Restated>,
     /// The CFF programs whose digitless DICT reals are restated (ADR 3426).
     compact_reals: Option<&'a super::compact_reals::Restated>,
+    /// The CFF programs restated in Technical Note #5176's layout (ADR 7277).
+    compact_layout: Option<&'a super::compact_layout::Followed>,
     /// The `Encoding` `CMap`s whose `bfchar` sections are restated as `cidchar` (ADR 3428).
     encoding_cmaps: Option<&'a super::encoding_cmaps::Restated>,
     /// The `CIDFontType0` programs written CID-keyed, and the `CIDFont`s whose map goes (ADR 3446).

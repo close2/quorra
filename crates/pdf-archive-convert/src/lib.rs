@@ -149,6 +149,7 @@ mod census;
 mod cid_keyed_programs;
 mod cmaps;
 mod collections;
+mod compact_layout;
 mod compact_reals;
 mod component_counts;
 mod config;

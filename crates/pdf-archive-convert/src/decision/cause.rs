@@ -23,6 +23,10 @@ pub enum Cause {
     /// A CFF program's reader refused the program (ISO 32000-2 §9.9's `FontFile3`).
     #[error("the CFF program: {0}")]
     Cff(pdf_font::cff::CffError),
+    /// A CFF program departs from Adobe Technical Note #5176's layout where no restatement
+    /// that changes nothing drawn repairs it; the departure names the place and the section.
+    #[error("the CFF program's layout: {0}")]
+    CffLayout(pdf_font::cff::NotFollowed),
     /// An OpenType program's tables could not be read.
     #[error("the OpenType program: {0}")]
     OpenType(skrifa::raw::ReadError),
@@ -76,6 +80,7 @@ impl PartialEq for Cause {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Cff(a), Self::Cff(b)) => a == b,
+            (Self::CffLayout(a), Self::CffLayout(b)) => a == b,
             (Self::OpenType(a), Self::OpenType(b)) => a == b,
             (Self::Outline(a), Self::Outline(b)) => Arc::ptr_eq(a, b),
             (Self::Restate(a), Self::Restate(b)) => a == b,

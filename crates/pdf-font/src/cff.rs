@@ -705,7 +705,15 @@ mod rekeyed;
 
 #[path = "cff_conformance.rs"]
 pub mod conformance;
+
+#[path = "cff_followed.rs"]
+mod followed;
+
+#[cfg(test)]
+#[path = "cff_followed_tests.rs"]
+mod followed_tests;
 pub use cids_given::{CidToGive, MOST_CID_BYTES_GIVEN, highest_cid, with_cids_given};
+pub use followed::{NotFollowed, with_layout_followed};
 pub use reals::{DictKind, DigitlessReal, digitless_reals, with_digitless_reals_restated};
 pub use rekeyed::{cid_keyed_by_map, name_keyed_cff};
 pub use stretched::with_outlines_scaled;
@@ -905,6 +913,9 @@ struct Moved {
     charset_at: Option<i64>,
     /// Where the `FDSelect` now is, where the rebuild wrote a fresh one.
     fd_select_at: Option<i64>,
+    /// The size and offset of the Private DICT the DICT being restated now names, where the
+    /// rebuild wrote a fresh one.
+    private: Option<(i64, i64)>,
 }
 
 impl Moved {
@@ -916,6 +927,7 @@ impl Moved {
             charstrings_at: None,
             charset_at: None,
             fd_select_at: None,
+            private: None,
         }
     }
 
@@ -940,6 +952,12 @@ impl Moved {
     /// The same, with a fresh `FDSelect` at `at`.
     const fn fd_select_to(mut self, at: i64) -> Self {
         self.fd_select_at = Some(at);
+        self
+    }
+
+    /// The same, with a fresh Private DICT of `size` bytes at `at`.
+    const fn private_to(mut self, size: i64, at: i64) -> Self {
+        self.private = Some((size, at));
         self
     }
 }
@@ -1208,9 +1226,14 @@ fn dict_restated(entries: &[(Vec<u8>, u16)], moved: Moved) -> Vec<u8> {
                 ));
             }
             OP_PRIVATE => {
-                let (size, at) = dict_two_ints(operands).unwrap_or((0, 0));
+                let (size, at) = if let Some(relocated) = moved.private {
+                    relocated
+                } else {
+                    let (size, at) = dict_two_ints(operands).unwrap_or((0, 0));
+                    (size, at.saturating_add(delta))
+                };
                 out.extend_from_slice(&int5(size));
-                out.extend_from_slice(&int5(at.saturating_add(delta)));
+                out.extend_from_slice(&int5(at));
             }
             OP_FD_ARRAY => out.extend_from_slice(&int5(
                 moved

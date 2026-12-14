@@ -20033,6 +20033,8 @@ fn a_font_with_a_descriptor_and_no_widths_is_given_the_widths_the_viewer_draws_i
             .collect::<Vec<_>>()
     );
 }
+#[path = "archive/cff_layout_followed.rs"]
+mod cff_layout_followed;
 #[path = "archive/cff_notdef_glyph.rs"]
 mod cff_notdef_glyph;
 #[path = "archive/cid_cff_notdef_glyph.rs"]

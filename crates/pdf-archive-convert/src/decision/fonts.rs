@@ -268,6 +268,13 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: "fonts/compact-font-reals-state-a-number",
         answer: Answer::Mechanical(Rewrite::CompactFontRealsRestated),
     },
+    // ISO 19005-2 section 6.2.11.2, ISO 19005-4 section 6.2.10.2, through §9.9's Table 124 and
+    // Adobe Technical Note #5176: a program restated in the layout the note gives it where the
+    // restatement changes nothing drawn, and refused by its departure elsewhere (ADR 7277).
+    Remedy {
+        requirement: super::super::compact_layout::ROW,
+        answer: Answer::Mechanical(Rewrite::CompactFontLayoutFollowed),
+    },
     Remedy {
         requirement: "fonts/font-dictionary-states-its-subtype",
         answer: Answer::Mechanical(Rewrite::FontSubtypeStated),
