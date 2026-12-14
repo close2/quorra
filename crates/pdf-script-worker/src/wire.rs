@@ -24,7 +24,7 @@ use std::time::Duration;
 ///
 /// Different from every other worker's, so that a host started on the wrong program refuses it at
 /// its first nine bytes.
-pub const MAGIC: &[u8; 8] = b"PDFSCW03";
+pub const MAGIC: &[u8; 8] = b"PDFSCW04";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -45,7 +45,7 @@ pub const FRAME_QUESTION: u8 = 4;
 pub const FRAME_ANSWER: u8 = 5;
 
 /// The first byte of a run.
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 
 /// Longest script, in bytes, a run carries.
 ///

@@ -72,6 +72,11 @@ pub struct FormRun {
     pub language: FormLanguage,
     /// How many steps the script may take (page 380's means of ending a seemingly infinite loop).
     pub steps_left: u64,
+    /// The wall-clock budget a JavaScript script is held to inside the worker, in whole
+    /// milliseconds on the wire, as a field event's run states it (ADR 5014): the worker builds
+    /// its form realm under the first one it is sent, and refuses a later one that differs (ADR
+    /// 7333). A `FormCalc` script is held to counts alone and does not read it.
+    pub wall: std::time::Duration,
     /// The script.
     pub script: String,
 }
@@ -122,6 +127,10 @@ pub fn encode_form_run(run: &FormRun) -> Vec<u8> {
         FormLanguage::JavaScript => 1,
     });
     out.extend_from_slice(&run.steps_left.to_le_bytes());
+    // A wall past `u32::MAX` milliseconds is written as that many, as a field event's run writes
+    // one (`crate::wire::encode_run`).
+    let wall = u32::try_from(run.wall.as_millis()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&wall.to_le_bytes());
     put_str(&mut out, &run.script);
     out
 }
@@ -145,6 +154,7 @@ pub fn decode_form_run(bytes: &[u8]) -> Result<FormRun, WireError> {
         _ => return Err(WireError::Invalid("language")),
     };
     let steps_left = reader.u64()?;
+    let wall = std::time::Duration::from_millis(u64::from(reader.u32()?));
     let script = reader.string()?;
     if script.len() > MAX_SCRIPT_BYTES {
         return Err(WireError::ScriptTooLong(script.len()));
@@ -154,6 +164,7 @@ pub fn decode_form_run(bytes: &[u8]) -> Result<FormRun, WireError> {
         node,
         language,
         steps_left,
+        wall,
         script,
     })
 }
@@ -444,6 +455,7 @@ mod tests {
             node: 7,
             language: FormLanguage::FormCalc,
             steps_left: 99,
+            wall: crate::wire::DEFAULT_WALL,
             script: "$ = 1 + 2".to_owned(),
         }
     }
@@ -453,6 +465,7 @@ mod tests {
             node: 8,
             language: FormLanguage::JavaScript,
             steps_left: 1,
+            wall: std::time::Duration::from_secs(3),
             script: "Units.rawValue * Price.rawValue".to_owned(),
         }
     }

@@ -6,6 +6,8 @@ for the fill and the clip, and ADR 1360's for a mark a matrix of rank zero colla
 reading of the point is withdrawn, its reading of the line kept. Context: ADRs 0154, 1060, 1348,
 1360, 1622, 2331.
 
+**Amended by ADR 7302 (session 2891): §4's departure is the coverage lanes' alone; a whole-pixel conversion paints the pixels a retraced boundary passes through.**
+
 ## 1. Does a zero-area intersection intersect?
 
 §10.7.4: "A shape shall be scan-converted by painting any pixel whose half-open square region

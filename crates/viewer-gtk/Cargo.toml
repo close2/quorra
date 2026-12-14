@@ -63,6 +63,9 @@ pdf-media-worker.workspace = true
 # `tools/conformance/test-support/keyed_on_no_id.rs`, which the confined window's copy encrypted
 # afresh saves into, keys the file by §7.6.4.3.2 Algorithm 2's MD5 (ADR 5414).
 md-5.workspace = true
+# `src/confined/tests/form_scripts.rs` runs a form's calculations under a runner whose deadline and
+# wall are out of the way, so that its verdict is not a measure of the machine (ADRs 5014, 7333).
+pdf-script-worker.workspace = true
 
 [lints]
 workspace = true

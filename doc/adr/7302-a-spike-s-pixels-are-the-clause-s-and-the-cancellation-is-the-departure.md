@@ -1,6 +1,7 @@
 # 7302 — A spike's pixels are §10.7.4's answer, and cancelling a retraced edge is the departure: a plan
 
-Session 2887, a clause round. Status: **deferred** to a round that owns §10.7.4's row; nothing is built. Row: §10.7.4 (`departed`). Context:
+Session 2887, a clause round; built in session 2891. Status: **accepted and built** (`render_cpu::scan::aliased::runs`;
+`crates/render-cpu/tests/all/scan_conversion_aliased.rs`). Row: §10.7.4 (`departed`). Context:
 ADR 7270, which named "opposite edges that only partly coincide still paint along a zero-width spike"
 as a defect left in `render_cpu::scan::aliased`; ADR 2330 §4, the retraced-subpath departure.
 
@@ -42,3 +43,20 @@ would move the converter further from the clause, so it was not kept.
    the EXAMPLE gives a zero-height rectangle.
 4. Run `aliased_past_the_range`, `raster_golden` and `drawn_while_read` first: they are what would
    show a document that relies on the cancellation.
+
+## Built (session 2891)
+
+1. `aliased::runs` sorts the edges by `Edge::geometry`; `cancelled` is gone. Every stated edge
+   counts toward the squares it crosses, and the centre test is unchanged, because the winding sum
+   at a centre is the same with a retraced pair counted twice as with it taken out.
+2. `a_subpath_that_retraces_itself_paints_the_pixels_its_boundary_passes_through` holds the
+   retraced subpath to the pixels whose open squares its two segments pass through, computed by a
+   Liang–Barsky clip with open bounds; `a_spike_paints_the_pixels_its_line_passes_through` holds the
+   square's 16 pixels and the spike's 10, counted by hand and checked against the same clip. Both
+   fail on the converter that cancelled.
+3. Cost: the probe page above, callgrind, `RAYON_NUM_THREADS=1`, four draws less one, divided by
+   three: 262.4 M → 259.8 M instructions a draw (−1.0%), the pixel sums identical. The merge of
+   equal geometries and the pass that dropped zero sums were the saving.
+4. §10.7.4's note confines the retraced-subpath departure to the coverage lanes. The residue of
+   plan item 3 stands: an edge lying exactly on a pixel row inside a shape with area paints no row.
+5. ADR 7270 and ADR 2330 each carry an amendment line naming this ADR.

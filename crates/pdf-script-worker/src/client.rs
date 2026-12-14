@@ -596,6 +596,7 @@ impl ScriptWorker {
             node: here,
             language,
             steps_left,
+            wall: self.wall,
             script: script.to_owned(),
         };
         let Some(host) = state.host.as_mut() else {

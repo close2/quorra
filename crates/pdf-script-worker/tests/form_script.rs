@@ -282,6 +282,40 @@ fn a_javascript_calculation_that_never_ends_is_stopped_and_the_entry_is_kept() {
     }
 }
 
+/// A form's JavaScript is held to the wall its host states, as a field event's is (ADRs 5014,
+/// 7333): twenty thousand loop steps, some 400 ms of a debug worker's time and well inside the
+/// activation's steps, finish under a wall out of the way and are stopped under one of a
+/// millisecond. The form realm was built under a field event's 100 ms whatever the host stated,
+/// so the first half failed there.
+#[test]
+fn a_form_s_javascript_is_held_to_the_wall_its_host_states() {
+    let script = "var n = 0; for (var i = 0; i &lt; 20; i++) { for (var j = 0; j &lt; 1000; j++) \
+                  { n += j; } } n";
+    let template = [field("Units", ""), field("Total", &javascript(script, ""))].concat();
+    let document = document(&template, &[("Units", "3"), ("Total", "")]);
+    for (wall, expected) in [
+        (OUT_OF_THE_WAY, Some("9990000")),
+        (Duration::from_millis(1), Some("")),
+    ] {
+        let worker = Arc::new(
+            ScriptWorker::with_program(WORKER)
+                .with_deadline(OUT_OF_THE_WAY)
+                .with_wall(wall),
+        );
+        let mut view = view_off_the_clock(&document, &worker);
+        view.activate_form_on_merge(&document);
+        let said = view.script_reports().join("\n");
+        assert_eq!(
+            shown(&view, &document, "Total").as_deref(),
+            expected,
+            "under a wall of {wall:?}: {said}"
+        );
+        if wall < OUT_OF_THE_WAY {
+            assert!(said.contains("ended on its steps limit"), "{said}");
+        }
+    }
+}
+
 /// With no runner supplied, which is the level `off`, no worker starts and nothing is calculated.
 #[test]
 fn without_a_runner_nothing_runs_and_nothing_starts() {

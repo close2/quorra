@@ -144,10 +144,12 @@
 //! # What this does not cover
 //!
 //! A subpath whose boundary retraces itself off any one line — out along two sides of a triangle
-//! and back the same way — also encloses no area, and is filled as itself, which marks nothing.
-//! Recognising it is the winding integral's question asked exactly of every subpath that is not
-//! on a line, a cancellation of directed edges no simpler test answers; no document this tree
-//! holds writes one, and §10.7.4's row records it as a departure with that cost (ADR 2330).
+//! and back the same way — also encloses no area, and is filled as itself. The anti-aliased
+//! branches mark nothing for it: recognising it is the winding integral's question asked exactly of
+//! every subpath that is not on a line, a cancellation of directed edges no simpler test answers;
+//! no document this tree holds writes one, and §10.7.4's row records it as a departure with that
+//! cost (ADR 2330). A whole-pixel conversion paints the pixels its boundary passes through, as
+//! §10.7.4's NOTE 1 asks (ADR 7302).
 
 use crate::geom::{Path, PathCommand, Point, Transform};
 use crate::paint::{Stroke, thinnest_line};

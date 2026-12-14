@@ -6545,6 +6545,7 @@ dependencies = [
  "pdf-model",
  "pdf-render",
  "pdf-sandbox",
+ "pdf-script-worker",
  "pdf-signature",
  "pdf-syntax",
  "raster-gpu",

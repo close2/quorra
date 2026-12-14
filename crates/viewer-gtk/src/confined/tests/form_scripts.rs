@@ -2,9 +2,12 @@
 //! worker's form, beside the in-process viewer given the same commands (ADR 5501).
 
 use std::fmt::Write as _;
+use std::sync::Arc;
+use std::time::Duration;
 
-use pdf_model::view::QualifiedName;
-use viewer_core::{Command, Committing, Edit, Entered, Viewer};
+use pdf_model::view::{QualifiedName, ScriptRunner};
+use pdf_script_worker::ScriptWorker;
+use viewer_core::{Command, Committing, Edit, Entered, ScriptRunners, Scripting, Viewer};
 
 use super::filling::{give, settled};
 use super::{a_window_confined, nothing_restricted, turn_until, written};
@@ -78,6 +81,36 @@ fn a_hybrid_form() -> Vec<u8> {
     out.into_bytes()
 }
 
+/// A deadline and a wall no run of this test is meant to reach.
+const OUT_OF_THE_WAY: Duration = Duration::from_mins(1);
+
+/// The runners a level that runs scripts makes, `viewer_host::scripting`'s worker, with its
+/// deadline and its wall out of the way (ADR 5014).
+///
+/// The test asks whether the worker's form and the in-process one agree, and a run's clocks made
+/// the answer a measure of the machine: on a loaded one, a calculation's questions crossing to the
+/// worker's form and back outlasted `pdf_script_worker::DEADLINE` or the form realm's wall, the run
+/// was stopped, the activation kept nothing it had calculated, and the window never heard `Total`.
+/// The view state's one-second sequence budget is the clock left, which no command reaches (ADR
+/// 7333).
+#[derive(Debug)]
+struct Unhurried;
+
+impl ScriptRunners for Unhurried {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(
+            ScriptWorker::with_program(worker_programs::require(&worker_programs::SCRIPT))
+                .with_deadline(OUT_OF_THE_WAY)
+                .with_wall(OUT_OF_THE_WAY),
+        )
+    }
+}
+
+/// Scripts run by [`Unhurried`]'s runners, the command both sides are given after the open.
+fn unhurried() -> Command {
+    Command::Scripts(Scripting::Run(Arc::new(Unhurried)))
+}
+
 /// `Units` typed as `21` and committed, as the window's entry sends them.
 fn typing() -> Vec<Command> {
     let units = QualifiedName::from("form1[0].Units[0]");
@@ -103,20 +136,20 @@ fn value_of(fields: &[viewer_core::FormField], short: &str) -> Option<String> {
         .map(|shown| shown.text.clone())
 }
 
-/// **A form's calculations run through the worker as in process** (ADR 5501): at `on` the
-/// confined window's runner runs `Total`'s `FormCalc` and `Mark`'s JavaScript, asking the worker's
-/// form what each reads and telling it what each assigns, and the fields the courier hears
-/// afterwards are the in-process viewer's, given the same level, document and keystrokes.
+/// **A form's calculations run through the worker as in process** (ADR 5501): with scripts run
+/// the confined window's runner runs `Total`'s `FormCalc` and `Mark`'s JavaScript, asking the
+/// worker's form what each reads and telling it what each assigns, and the fields the courier
+/// hears afterwards are the in-process viewer's, given the same document, runners and keystrokes.
+/// Both sides open the document with scripts off and are then given [`unhurried`], so that no run
+/// on either side is under a deadline a loaded machine can reach (ADR 7333).
 #[gtk4::test]
 fn a_form_s_calculations_through_the_worker_are_the_in_process_ones() {
     worker_programs::require(&worker_programs::SCRIPT);
-    let mut confining = nothing_restricted();
-    confining.reader.scripts = viewer_host::Scripts::On;
     let bytes = a_hybrid_form();
     let path = written("xfa-calculated", &bytes);
-    let window = a_window_confined(&path, None, confining);
+    let window = a_window_confined(&path, None, nothing_restricted());
     settled(&window);
-    for command in typing() {
+    for command in std::iter::once(unhurried()).chain(typing()) {
         window.borrow_mut().dispatch(command);
     }
     turn_until(&window, "heard Total calculated from Units", |window| {
@@ -136,13 +169,13 @@ fn a_form_s_calculations_through_the_worker_are_the_in_process_ones() {
             Command::Restrict(viewer_core::RestrictionScope::Window(
                 viewer_core::RestrictionPolicy::uniform(viewer_core::RestrictionLevel::Off),
             )),
-            Command::Scripts(viewer_host::scripting(viewer_host::Scripts::On)),
             Command::Open {
                 id: viewer_core::DocumentId(1),
                 bytes: bytes.into(),
                 password: None,
                 fragment: None,
             },
+            unhurried(),
         ]
         .into_iter()
         .chain(typing())

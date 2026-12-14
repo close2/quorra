@@ -306,14 +306,110 @@ fn a_clip_admits_the_pixels_its_fill_paints() {
     );
 }
 
-/// A subpath that retraces itself off any one line encloses nothing, and marks nothing (ADR 2330):
-/// its edges, stated twice in opposite directions, cancel.
+/// The pixels whose open square `(i, i+1) × (j, j+1)` the open segment from `from` to `to` passes
+/// through: where the parameters `t` in `(0, 1)` at which `x` lies in `(i, i+1)` and those at which
+/// `y` lies in `(j, j+1)` overlap in an open interval (Liang–Barsky's clipping, with open bounds).
+/// Sorted by row, then column, as [`painted`] lists them.
+fn passed_through(from: (f64, f64), to: (f64, f64)) -> Vec<(u32, u32)> {
+    /// The open interval of `t` at which `start + t · step` lies in `(low, low + 1)`.
+    fn within(start: f64, step: f64, low: f64) -> (f64, f64) {
+        if step == 0.0 {
+            return if low < start && start < low + 1.0 {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            } else {
+                (0.0, 0.0)
+            };
+        }
+        let (a, b) = ((low - start) / step, (low + 1.0 - start) / step);
+        (a.min(b), a.max(b))
+    }
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let mut pixels = Vec::new();
+    for row in 0..SIDE {
+        for column in 0..SIDE {
+            let across = within(from.0, dx, f64::from(column));
+            let down = within(from.1, dy, f64::from(row));
+            let low = across.0.max(down.0).max(0.0);
+            let high = across.1.min(down.1).min(1.0);
+            if low < high {
+                pixels.push((column, row));
+            }
+        }
+    }
+    pixels
+}
+
+/// `pixels` sorted by row, then column, once each, as [`painted`] lists them.
+fn in_raster_order(mut pixels: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    pixels.sort_unstable_by_key(|&(column, row)| (row, column));
+    pixels.dedup();
+    pixels
+}
+
+/// A subpath that retraces itself off any one line encloses nothing, and its boundary passes
+/// through pixels all the same: §10.7.4's NOTE 1, "a filling region is considered to intersect
+/// every pixel through which its boundary passes, even if the interior of the filling region is
+/// empty". So the pixels painted are those its two segments pass through, and no others (ADR 7302).
 #[test]
-fn a_subpath_that_retraces_itself_marks_nothing() {
-    let retraced = polygon(&[&[(2.3, 1.7), (15.1, 7.9), (9.4, 13.3), (15.1, 7.9)]]);
+fn a_subpath_that_retraces_itself_paints_the_pixels_its_boundary_passes_through() {
+    let (start, turn, end): ((f32, f32), (f32, f32), (f32, f32)) =
+        ((2.3, 1.7), (15.1, 7.9), (9.4, 13.3));
+    let retraced = polygon(&[&[start, turn, end, turn]]);
+    let wide = |point: (f32, f32)| (f64::from(point.0), f64::from(point.1));
+    let mut expected = passed_through(wide(start), wide(turn));
+    expected.extend(passed_through(wide(turn), wide(end)));
+    let expected = in_raster_order(expected);
+    assert!(
+        expected.contains(&(2, 1)) && expected.contains(&(15, 7)) && expected.contains(&(9, 13)),
+        "the expectation reaches both segments' ends: {expected:?}"
+    );
     assert_eq!(
         painted(&drawn(&page_of(retraced, FillRule::NonZero))),
-        Vec::<(u32, u32)>::new(),
-        "no pixel"
+        expected,
+        "the pixels the retraced boundary passes through"
+    );
+}
+
+/// A square with a spike out along `y = 4 + (x − 6) / 2` from `(6, 4)` to `(16, 9)` and back: the
+/// spike has no interior, and NOTE 1 paints every pixel its boundary passes through all the same.
+/// The square `[2, 6] × [2, 6]` paints columns 2 to 5 of rows 2 to 5; the spike's line crosses rows
+/// 4 to 8, two columns a row, and passes through the lattice points `(8, 5)`, `(10, 6)`, `(12, 7)`
+/// and `(14, 8)` between them, which meet no further square's interior.
+#[test]
+fn a_spike_paints_the_pixels_its_line_passes_through() {
+    let spiked = polygon(&[&[
+        (2.0, 2.0),
+        (6.0, 2.0),
+        (6.0, 4.0),
+        (16.0, 9.0),
+        (6.0, 4.0),
+        (6.0, 6.0),
+        (2.0, 6.0),
+    ]]);
+    let square = (2..=5).flat_map(|row| (2..=5).map(move |column| (column, row)));
+    let spike = (4..=8).flat_map(|row| {
+        let first = 6 + 2 * (row - 4);
+        [(first, row), (first + 1, row)]
+    });
+    let expected = in_raster_order(square.chain(spike).collect());
+    assert_eq!(
+        expected.len(),
+        16 + 10,
+        "the square's sixteen and the spike's ten"
+    );
+    assert_eq!(
+        in_raster_order(
+            passed_through((6.0, 4.0), (16.0, 9.0))
+                .into_iter()
+                .chain((2..=5).flat_map(|row| (2..=5).map(move |column| (column, row))))
+                .collect()
+        ),
+        expected,
+        "the hand count is the segment's own"
+    );
+    assert_eq!(
+        painted(&drawn(&page_of(spiked, FillRule::NonZero))),
+        expected,
+        "the square's pixels and the spike's"
     );
 }

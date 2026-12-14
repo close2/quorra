@@ -2376,3 +2376,18 @@ waited on the loader lock a driver thread held. No `#![forbid(unsafe_code)]` cra
 native code its threads were still running did. The rule: a test host never starts the instance thread.
 Every test host of a window is made through one helper that passes `--cpu` and asserts no instance
 thread, and a test counts the file's constructor calls so that a second construction site fails at once.
+
+### 339. A test that waits on a run under a deadline measures the machine
+
+Round 2887's gate run failed `viewer-gtk`'s
+`a_form_s_calculations_through_the_worker_are_the_in_process_ones` after two minutes, and the test
+passed in its first attempt and three of three alone. The stderr said "the activation ended on its
+steps limit", which is how a run stopped by a clock ends an activation. A calculation through the
+confined window crosses three processes per question, and three clocks stood over it: the run's
+250 ms deadline, the worker's form realm's 100 ms wall, which no host could state, and the view
+state's one-second sequence budget. Lifting the first alone still failed, under the second. Eight
+busy loops pinned beside the test did not reproduce it, because the scheduler favours a woken task,
+and the whole test at `nice 19` only timed out. The script worker alone at `nice 19`, through
+`PDF_SCRIPT_WORKER`, reproduced it three of three. The rule: list every clock between a test and the
+answer it waits for, state each out of the way where the test's subject is not the clock, and name
+the one that cannot be moved; and slow the bounded process alone when probing (ADR 7333).

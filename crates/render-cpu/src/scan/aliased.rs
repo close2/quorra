@@ -25,11 +25,13 @@
 //! half-open as pixels are — "boundaries along their 'floor' sides, but not along their 'ceiling'
 //! sides" — so an edge lying along a square's side meets the square only where the shape lies on the
 //! square's side of it, which the centre has already answered; that is why an edge counts only for a
-//! square whose interior it crosses. Edges stated exactly twice in opposite directions are taken out
-//! first, since they change no winding anywhere and a subpath that retraces itself encloses nothing
-//! (ADR 2330); two such edges that only partly coincide are counted as edges, which can paint a
-//! pixel along a zero-width spike of a path that has area elsewhere. A shape with no area at all is
-//! ADR 2330's and is drawn as `pdf_render::collapsed` decides. This is the clause's rule where the
+//! square whose interior it crosses. Every stated edge counts, one a subpath states twice in opposite
+//! directions included: NOTE 1 reads the clause's "intersects" as "a filling region is considered to
+//! intersect every pixel through which its boundary passes, even if the interior of the filling
+//! region is empty", so a subpath that retraces itself and a zero-width spike paint the pixels their
+//! edges pass through. The coverage branches leave a retraced subpath unmarked, ADR 2330's
+//! departure, for the cost of recognising it; here recognising it would be the extra work (ADR 7302).
+//! A shape with no area at all is ADR 2330's and is drawn as `pdf_render::collapsed` decides. This is the clause's rule where the
 //! anti-aliased branches depart from it by painting a crossed pixel at its area (ADR 1560): a render
 //! asked for without anti-aliasing, and a mark past the range, paint whole pixels, and the reason
 //! for that departure does not reach them (ADR 7270). Only the surface's corner, a whole number of
@@ -82,9 +84,7 @@ struct Edge {
     top: (f64, f64),
     bottom: (f64, f64),
     /// `+1` for an edge stated downward, `-1` for one stated upward: §8.5.3.3.2's direction. A
-    /// horizontal edge crosses no row's centre line and so changes no winding [`runs`] counts; its
-    /// sign says only whether it was stated rightward, so that its retracing cancels it. After
-    /// [`cancelled`], the sum of the directions of the edges stated with this geometry.
+    /// horizontal edge crosses no row's centre line and so changes no winding [`runs`] counts.
     winding: i32,
 }
 
@@ -179,7 +179,7 @@ impl Edge {
         (first < past).then_some((first, past))
     }
 
-    /// The order [`cancelled`] groups edges in: by top, then by bottom.
+    /// The order [`runs`] takes edges in: by top, then by bottom.
     fn geometry(&self, other: &Self) -> std::cmp::Ordering {
         self.top
             .1
@@ -188,28 +188,6 @@ impl Edge {
             .then(self.bottom.1.total_cmp(&other.bottom.1))
             .then(self.bottom.0.total_cmp(&other.bottom.0))
     }
-}
-
-/// `edges` with each set stated at one geometry made one edge of their summed direction, and the
-/// sets whose directions cancel taken out, sorted by top.
-///
-/// Edges stated at the same two ends in opposite directions change no winding anywhere, so the
-/// centre test is the same without them; and §10.7.4 paints a pixel an edge crosses because the
-/// inside lies on one side of it, which a retraced edge does not have. A subpath that retraces
-/// itself encloses no area and marks nothing (ADR 2330), and this is that, edge by edge.
-fn cancelled(mut edges: Vec<Edge>) -> Vec<Edge> {
-    edges.sort_unstable_by(Edge::geometry);
-    let mut kept: Vec<Edge> = Vec::with_capacity(edges.len());
-    for edge in edges {
-        match kept.last_mut() {
-            Some(last) if last.geometry(&edge).is_eq() => {
-                last.winding = last.winding.saturating_add(edge.winding);
-            }
-            _ => kept.push(edge),
-        }
-    }
-    kept.retain(|edge| edge.winding != 0);
-    kept
 }
 
 /// `value`, a whole number or not a number, held to `[low, high]`.
@@ -423,10 +401,10 @@ pub(super) fn runs(
     corner: (u32, u32),
     (width, height): (u32, u32),
 ) -> Result<Option<Vec<Run>>, CpuRasterError> {
-    let Some(edges) = bounded_edges(path, grid)? else {
+    let Some(mut edges) = bounded_edges(path, grid)? else {
         return Ok(None);
     };
-    let edges = cancelled(edges);
+    edges.sort_unstable_by(Edge::geometry);
     let (left, top) = (i64::from(corner.0), i64::from(corner.1));
     let (right, bottom) = (
         left.saturating_add(i64::from(width)),

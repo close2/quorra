@@ -4,6 +4,8 @@ Session 2601. Status: **accepted**. Built in `pdf-script-worker` (`wire::Run::wa
 `wire::DEFAULT_WALL`, `ScriptWorker::with_wall`, `worker.rs`'s `DocumentRealm`). Context: ADRs 1609
 (the worker and its deadline), 1794 (`OUT_OF_THE_WAY`), 4998 (counts raced by clocks).
 
+**Amended by ADR 7333 (session 2891): a form's run carries the wall too (`form_wire::FormRun::wall`, `VERSION` 4), and the worker builds its form realm under the first one it is sent.**
+
 ## Context
 
 `end_to_end::what_the_budgets_admit_runs_and_what_they_refuse_is_named_not_fatal` asserts two

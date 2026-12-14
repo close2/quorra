@@ -6,6 +6,8 @@ Row: §10.7.4 (`departed`). Context: ADRs 0025, 0738, 1082, 1560, 2330 and 2331,
 departure, and the 51 later ADRs `cargo run -q -p conformance --bin departures` lists, read by three
 Sonnet readers (17 each); ADRs 5767 and 5797, which built the converter this changes.
 
+**Amended by ADR 7302 (session 2891): decision 2's cancellation is withdrawn; every stated edge counts, so a subpath that retraces itself and a spike paint the pixels their boundary passes through, as §10.7.4's NOTE 1 reads the clause.**
+
 ## The reading
 
 §10.7.4: "A shape shall be scan-converted by painting any pixel whose half-open square region

@@ -12,9 +12,10 @@
 //!
 //! A `FormCalc` run is held to the steps the host named and to `pdf_formcalc`'s other ceilings
 //! ([`Budget::CALCULATION`]); a JavaScript run to the steps the host named and to the budget of a
-//! field's event ([`ScriptBudget::FIELD_EVENT`]: its wall clock, its loop, recursion and stack
-//! limits and its guards on what an argument can make large), in one realm kept for the worker's
-//! life so that the form's globals persist (XFA 3.3 page 414). The host holds the conversation to
+//! field's event ([`ScriptBudget::FIELD_EVENT`]: its loop, recursion and stack limits and its
+//! guards on what an argument can make large) with the wall clock the run states, as a field
+//! event's run states it (ADRs 5014, 7333), in one realm kept for the worker's life so that the
+//! form's globals persist (XFA 3.3 page 414); a later run stating another wall is refused by name. The host holds the conversation to
 //! a deadline and to a count of questions ([`crate::form_wire::MAX_QUESTIONS`]) from its side,
 //! which is the side that is trusted, and the activation's sequence to its own clock, whichever the
 //! language.
@@ -42,7 +43,7 @@ use crate::form_wire::{
 /// A pipe's: a worker that cannot write to its host has nobody to refuse to.
 pub(super) fn serve_run(
     pipes: &Rc<RefCell<Pipes>>,
-    realm: &mut Option<FormRealm>,
+    realm: &mut Option<HeldRealm>,
     payload: &[u8],
 ) -> Result<(), std::io::Error> {
     let done = match decode_form_run(payload) {
@@ -84,15 +85,31 @@ fn execute(pipes: &Rc<RefCell<Pipes>>, run: &FormRun) -> Done {
     Done { steps, outcome }
 }
 
-/// The JavaScript script, run in the worker's form realm, which is made at the first such run.
+/// The worker's form realm and the wall its first run stated, which it holds every run to.
+pub(super) struct HeldRealm {
+    realm: FormRealm,
+    wall: std::time::Duration,
+}
+
+/// The JavaScript script, run in the worker's form realm, which is made at the first such run
+/// under the wall that run states.
 fn execute_javascript(
     pipes: &Rc<RefCell<Pipes>>,
-    realm: &mut Option<FormRealm>,
+    realm: &mut Option<HeldRealm>,
     run: &FormRun,
 ) -> Done {
     if realm.is_none() {
-        match FormRealm::new(ScriptBudget::FIELD_EVENT) {
-            Ok(made) => *realm = Some(made),
+        let budget = ScriptBudget {
+            wall: run.wall,
+            ..ScriptBudget::FIELD_EVENT
+        };
+        match FormRealm::new(budget) {
+            Ok(made) => {
+                *realm = Some(HeldRealm {
+                    realm: made,
+                    wall: run.wall,
+                });
+            }
             Err(sentence) => {
                 return Done {
                     steps: 0,
@@ -101,11 +118,25 @@ fn execute_javascript(
             }
         }
     }
-    let Some(realm) = realm.as_mut() else {
-        return Done {
-            steps: 0,
-            outcome: Err("the form's realm could not be constructed".to_owned()),
-        };
+    let realm = match realm.as_mut() {
+        Some(held) if held.wall != run.wall => {
+            return Done {
+                steps: 0,
+                outcome: Err(format!(
+                    "the run states a wall-time budget of {} ms, and this worker's form realm \
+                     holds every run to the {} ms its first run stated",
+                    run.wall.as_millis(),
+                    held.wall.as_millis()
+                )),
+            };
+        }
+        Some(held) => &mut held.realm,
+        None => {
+            return Done {
+                steps: 0,
+                outcome: Err("the form's realm could not be constructed".to_owned()),
+            };
+        }
     };
     let host = Rc::new(Conversation::new(pipes));
     let shared: Rc<dyn FormHost> = Rc::clone(&host) as Rc<dyn FormHost>;
