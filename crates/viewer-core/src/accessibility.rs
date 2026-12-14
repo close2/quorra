@@ -1193,25 +1193,45 @@ fn prune(gathered: Vec<(Option<usize>, Gathered)>) -> Vec<(Option<usize>, Gather
 /// The `Described` spans are rebased onto the slice, so a span that straddles the element's edge
 /// is clipped to it rather than dropped: half a substitution is still what the clause says about
 /// the half that is here.
-fn spoken(text: &str, described: &[Described], spans: &[(usize, usize)]) -> String {
+///
+/// **What ISO 32000-2 §8.11 hid is not spoken** (ADR 7149): the slice is the span less its hidden
+/// bytes, and each substitution is rebased onto what is left. One lying wholly inside a hidden
+/// section is left with nothing and is dropped; one enclosing a hidden section keeps the shown
+/// text on either side, and is still spoken once.
+fn spoken(
+    text: &str,
+    described: &[Described],
+    hidden: &crate::select::Hidden,
+    spans: &[(usize, usize)],
+) -> String {
     let mut out = String::new();
     for (start, end) in spans {
-        let Some(slice) = text.get(*start..*end) else {
+        if text.get(*start..*end).is_none() {
             continue;
-        };
+        }
+        let slice = hidden.text(text, *start..*end);
+        let rebased = |at: usize| hidden.shown_before(*start..*end, at);
         let within: Vec<Described> = described
             .iter()
             .filter(|item| item.range.start < *end && item.range.end > *start)
+            .filter(|item| {
+                if item.range.is_empty() {
+                    !hidden.hides(item.range.start)
+                } else {
+                    !hidden
+                        .shown(item.range.start.max(*start)..item.range.end.min(*end))
+                        .is_empty()
+                }
+            })
             .map(|item| Described {
-                range: item.range.start.max(*start).saturating_sub(*start)
-                    ..item.range.end.min(*end).saturating_sub(*start),
+                range: rebased(item.range.start)..rebased(item.range.end),
                 alt: item.alt.clone(),
                 expansion: item.expansion.clone(),
                 language: item.language.clone(),
                 phrase_languages: item.phrase_languages.clone(),
             })
             .collect();
-        for run in pdf_model::accessibility::speech(slice, &within, None) {
+        for run in pdf_model::accessibility::speech(&slice, &within, None) {
             out.push_str(&run.text);
         }
     }
@@ -1835,6 +1855,8 @@ pub(crate) struct Readback<'a> {
     pub(crate) objects: &'a [ObjectSpan],
     /// §14.9's substitutions the interpreter recorded inside those sequences.
     pub(crate) described: &'a [Described],
+    /// The bytes of [`Self::text`] whose codes §8.11 hid, which no element speaks (ADR 7149).
+    pub(crate) hidden: &'a crate::select::Hidden,
     /// §12.5.2's `/Rect` for each annotation this page lists, in **default user space**.
     ///
     /// [`pdf_model::structure::annotation_rectangles`] is what reads it, and the mapping into the
@@ -1871,7 +1893,7 @@ pub(crate) fn finish(
     let own = ranges(page, &gathered.own);
     let name = gathered.phrase.unwrap_or_else(|| {
         // The element's own content items, not its descendants': see `AccessibilityNode::name`.
-        spoken(page.text, page.described, &own)
+        spoken(page.text, page.described, page.hidden, &own)
     });
     // **An element with no text of its own is called by its title**, and a `Form` element with
     // none by its field (ADR 1405, ADR 1394). The element's `/T` first, because Table 355 makes it

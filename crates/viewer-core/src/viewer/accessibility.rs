@@ -291,8 +291,10 @@ impl Viewer {
         } else {
             Referenced::default()
         };
+        let hidden = crate::select::Hidden::of(&readback.text, &readback.placed);
         let page = crate::accessibility::Readback {
             text: &readback.text,
+            hidden: &hidden,
             marked: &readback.marked,
             objects: &readback.objects,
             described: &readback.described,

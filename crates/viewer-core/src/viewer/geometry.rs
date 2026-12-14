@@ -484,6 +484,7 @@ impl Viewer {
         let Some(origin) = open.on(page).map(|on_screen| on_screen.origin) else {
             return Vec::new();
         };
+        let hidden = crate::select::Hidden::of(&readback.text, &readback.placed);
         crate::select::lines_for(&readback.placed, ranges)
             .into_iter()
             .filter_map(|line| {
@@ -532,13 +533,17 @@ impl Viewer {
                     // decided by where the glyphs landed, so two glyphs beside each other on the
                     // screen may be far apart in the readback — with another element's words in
                     // between. Those are not this element's to speak, and the space that has no
-                    // glyph is the whole of what is being recovered here.
-                    if let Some(between) = readback.text.get(written..span.start)
+                    // glyph is the whole of what is being recovered here. What §8.11 hid between
+                    // the two is not there to speak, and the space the shown glyph brought is
+                    // (ADR 7149).
+                    let between = (written <= span.start)
+                        .then(|| hidden.text(&readback.text, written..span.start));
+                    if let Some(between) = between
                         && !between.is_empty()
                         && between.chars().all(char::is_whitespace)
                         && let Some(previous) = characters.last_mut()
                     {
-                        text.push_str(between);
+                        text.push_str(&between);
                         previous.bytes = previous.bytes.saturating_add(between.len());
                     }
                     text.push_str(slice);

@@ -13,7 +13,7 @@ use std::ops::Range;
 use pdf_font::shaping;
 use pdf_model::content::{Placed, Presence};
 
-/// Whether a pointer, a highlight, a copy or a search may reach this code.
+/// Whether a pointer, a highlight, a copy, a search or a screen reader's caret may reach this code.
 ///
 /// Only codes ISO 32000-2 §8.11 left on the page. A hidden code is still in the text layer, because
 /// a redaction must reach it (ADR 5557), and what a window offers a pointer is this module's choice:
@@ -147,6 +147,10 @@ pub(crate) fn quads_for(placed: &[Placed], range: (usize, usize)) -> Vec<[f32; 8
 /// reached and never left. The glyph is still drawn and is still in the selection; what it is not
 /// is somewhere the caret can be.
 ///
+/// **A code ISO 32000-2 §8.11 hid is left out too**, as [`reachable`] leaves it out of a drag: a
+/// screen reader's caret and the tree's lines read what the screen shows, which §8.11.3.1 permits
+/// and §14.9.4's "what a person would see when viewing the content" points to (ADR 7149).
+///
 /// Each entry is the code's range of the readback and its quadrilateral in the display list's own
 /// space, in the order the page drew them — which for a line of text is reading order and for a
 /// producer that wrote its glyphs out of order is not. Ordering by position is deliberately not
@@ -169,7 +173,7 @@ pub(crate) fn lines_for(
             let (low, high) = (from.min(to), from.max(to));
             entry.span.start < *high && entry.span.end > *low
         });
-        if entry.span.is_empty() || !within {
+        if entry.span.is_empty() || !within || !reachable(entry) {
             continue;
         }
         match (last, lines.last_mut()) {
@@ -690,6 +694,16 @@ impl Hidden {
         pieces
     }
 
+    /// How many of `range`'s bytes before `at` are not hidden: where byte `at` of the readback lands
+    /// in [`Self::text`]'s answer for `range`.
+    pub(crate) fn shown_before(&self, range: Range<usize>, at: usize) -> usize {
+        let end = at.clamp(range.start, range.end);
+        self.shown(range.start..end)
+            .iter()
+            .map(ExactSizeIterator::len)
+            .sum()
+    }
+
     /// `text`'s bytes `range` without the hidden ones: borrowed where nothing in it is hidden,
     /// which is every selection on a page with no hidden code.
     pub(crate) fn text<'t>(&self, text: &'t str, range: Range<usize>) -> std::borrow::Cow<'t, str> {
@@ -1029,10 +1043,11 @@ fn lowered(letter: char, spare: &mut Vec<char>, into: &mut Vec<char>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Hidden, Order, find as find_ordered, logical_copy, over_text, position_at, quads_for,
-        rejoined,
+        Hidden, Order, find as find_ordered, lines_for, logical_copy, over_text, position_at,
+        quads_for, rejoined,
     };
     use pdf_model::content::{Placed, Presence};
+    use std::ops::Range;
 
     /// [`super::find`] over a page whose glyph positions decided nothing.
     fn find(text: &str, needle: &str) -> Vec<(usize, usize)> {
@@ -1177,7 +1192,7 @@ mod tests {
             "a text with no soft hyphen is not copied again"
         );
         let text = "Trans\u{ad}\nparency Next";
-        let piece = |range: std::ops::Range<usize>, after| LogicalPiece { range, after };
+        let piece = |range: Range<usize>, after| LogicalPiece { range, after };
         let split = text.find("parency").unwrap_or_default();
         let next = text.find("Next").unwrap_or_default();
         assert_eq!(
@@ -1582,6 +1597,30 @@ mod tests {
         assert_eq!(find_ordered(&text, "after", &order), vec![(14, 19)]);
         // The screen shows `before after`, and so does the search.
         assert_eq!(find_ordered(&text, "before after", &order), vec![(0, 19)]);
+    }
+
+    #[test]
+    fn a_screen_reader_s_lines_leave_a_hidden_section_out() {
+        // ADR 7149: a caret stands on no code §8.11 hid. The line is `before` and `after`'s
+        // glyphs alone, and where the hidden bytes sat in the readback, `shown_before` counts
+        // only what is left.
+        let (text, placed) = hidden_middle();
+        let lines = lines_for(&placed, &[(0, text.len())]);
+        let spans: Vec<Range<usize>> = lines
+            .iter()
+            .flatten()
+            .map(|(span, _)| span.clone())
+            .collect();
+        assert!(
+            spans.iter().all(|span| !(7..13).contains(&span.start)),
+            "{spans:?}"
+        );
+        assert_eq!(spans.len(), "beforeafter".len(), "{spans:?}");
+        let hidden = Hidden::of(&text, &placed);
+        assert_eq!(hidden.shown_before(0..text.len(), 6), 6);
+        assert_eq!(hidden.shown_before(0..text.len(), 13), 6);
+        assert_eq!(hidden.shown_before(0..text.len(), 14), 7);
+        assert_eq!(hidden.shown_before(2..text.len(), 15), 6);
     }
 
     #[test]

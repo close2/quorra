@@ -106,14 +106,23 @@ pub(crate) enum Bind {
     DataRef(String),
 }
 
-/// A `subform`'s or `subformSet`'s `occur` (XFA 3.3 pages 263 and 339–345, the element at page
-/// 786).
+/// A container's `occur` (XFA 3.3 pages 263 and 339–345 for a `subform` or `subformSet`, pages
+/// 294–302 for a `pageArea` or `pageSet`, the element at page 786).
 ///
-/// **The defaults are a reading, because the text gives two.** Page 339 opens by giving every
-/// missing attribute of a present element the default 1, and page 786 gives `initial` a default
-/// of 1; pages 263, 340, 341 and 357 say `max` and `initial` duplicate `min`, and page 357's
-/// Example 9.17 is built on it. The majority, and the one with a worked example, is taken: an
-/// absent `min` is 1, an absent `max` and an absent `initial` are the `min` (ADR 3917).
+/// **A subform's defaults are a reading, because the text gives two.** Page 339 opens by giving
+/// every missing attribute of a present element the default 1, and page 786 gives `initial` a
+/// default of 1; pages 263, 340, 341 and 357 say `max` and `initial` duplicate `min`, and page
+/// 357's Example 9.17 is built on it. The majority, and the one with a worked example, is taken:
+/// an absent `min` is 1, an absent `max` and an absent `initial` are the `min` (ADR 3917).
+///
+/// **A page container's defaults are page 786's other ones**, and the text gives them once
+/// (ADR 7150). Of `min`, "if the enclosing container is a pageArea element or a pageSet element
+/// the default is 0"; of `max`, which "defaults to the value of the min property", where `min` is
+/// absent, "if the enclosing container is a pageArea element or a pageSet element the default is
+/// -1".
+///
+/// Page 298 says the same of a page container with no `occur` at all, which "allows itself to
+/// replicate without limit". Page 786 gives `initial` "no meaning" there, and it is left at `min`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Occur {
     /// The fewest instances a non-empty merge makes at one place (page 343).
@@ -124,21 +133,34 @@ pub(crate) struct Occur {
     pub(crate) initial: u32,
 }
 
-impl Default for Occur {
-    /// Page 339: with no `occur` element, all three bounds are 1.
-    fn default() -> Self {
-        Self {
-            min: 1,
-            max: Some(1),
-            initial: 1,
+impl Occur {
+    /// A `class` container's bounds where it has no `occur` element: page 339's three 1s for a
+    /// subform, page 298's unlimited replication from none for a `pageArea` or `pageSet`.
+    fn absent(class: Class) -> Self {
+        if Self::paginates(class) {
+            Self {
+                min: 0,
+                max: None,
+                initial: 0,
+            }
+        } else {
+            Self {
+                min: 1,
+                max: Some(1),
+                initial: 1,
+            }
         }
     }
-}
 
-impl Occur {
-    /// Reads an `occur` element. A bound that does not read as the integer page 786 gives it —
-    /// a `min` or `initial` below zero, a `max` below -1 — is read as absent and noted.
-    fn read(occur: &Element, noted: &mut Vec<Noted>) -> Self {
+    /// Whether page 786 gives `class` the page containers' defaults rather than a subform's.
+    fn paginates(class: Class) -> bool {
+        matches!(class, Class::PageArea | Class::PageSet)
+    }
+
+    /// Reads a `class` container's `occur` element. A bound that does not read as the integer
+    /// page 786 gives it — a `min` or `initial` below zero, a `max` below -1 — is read as absent
+    /// and noted.
+    fn read(occur: &Element, class: Class, noted: &mut Vec<Noted>) -> Self {
         let mut bound = |name: &str| -> Option<i64> {
             let value = occur.attribute(name)?;
             let read = value.trim().parse::<i64>().ok().filter(|&n| {
@@ -151,11 +173,16 @@ impl Occur {
             read
         };
         let saturate = |n: i64| u32::try_from(n).unwrap_or(u32::MAX);
-        let min = bound("min").map_or(1, saturate);
+        let stated_min = bound("min").map(saturate);
+        let absent = Self::absent(class);
+        let min = stated_min.unwrap_or(absent.min);
         let max = match bound("max") {
             Some(-1) => None,
             Some(n) => Some(saturate(n)),
-            None => Some(min),
+            // Page 786: `max` "defaults to the value of the min property", and to the class's
+            // own default only "[i]n the absence of a min property".
+            None if stated_min.is_some() => Some(min),
+            None => absent.max,
         };
         let initial = bound("initial").map_or(min, saturate);
         Self { min, max, initial }
@@ -549,7 +576,8 @@ pub struct Container {
     pub(crate) locale: Option<String>,
     /// Its picture clauses.
     pub pictures: Pictures,
-    /// Its `occur` (pages 263 and 339–345); every bound 1 where it states none.
+    /// Its `occur` (pages 263, 294–302 and 339–345); page 786's defaults for its class where it
+    /// states none.
     pub(crate) occur: Occur,
     /// Its `presence` as the template states it (page 67), which no script has changed.
     pub(crate) presence: Presence,
@@ -737,7 +765,7 @@ impl Template {
                     .filter(|locale| !locale.trim().is_empty())
                     .map(str::to_owned),
                 pictures: Pictures::default(),
-                occur: Occur::default(),
+                occur: Occur::absent(class),
                 presence: Presence::of(element.attribute("presence")),
                 relation: Relation::of(element.attribute("relation")),
                 calculation: None,
@@ -886,14 +914,23 @@ impl Template {
     }
 
     /// Why this template is not an XFAF form's, if it is not: page 333's test, a `subformSet`
-    /// or an `occur` whose bounds differ or are unbounded (ADR 2380). Table 29's
+    /// or a subform's `occur` whose bounds differ or are unbounded (ADR 2380). Table 29's
     /// `/NeedsRendering` is the catalog's, and the caller reads it.
+    ///
+    /// Page 333 decides it "at the level of individual subforms", so a `pageArea`'s or a
+    /// `pageSet`'s `occur`, which page 263 says controls how many times it is copied "into the
+    /// Layout DOM during layout", makes no form dynamic: page 786's own default for one is
+    /// unbounded (ADR 7150).
     #[must_use]
     pub fn dynamic(&self) -> Option<&'static str> {
         if self.containers.iter().any(|c| c.class == Class::SubformSet) {
             return Some("its template holds a subformSet");
         }
-        if self.containers.iter().any(|c| c.occur.varies()) {
+        if self
+            .containers
+            .iter()
+            .any(|c| c.class == Class::Subform && c.occur.varies())
+        {
             return Some("its template lets a container occur a varying number of times");
         }
         if self.unfollowed_shape {
@@ -1271,7 +1308,7 @@ fn read_properties(
             }
             "event" => read_event(container, tree, child, property),
             "calculate" => read_calculate(container, tree, child, property),
-            "occur" => container.occur = Occur::read(property, noted),
+            "occur" => container.occur = Occur::read(property, container.class, noted),
             _ => {}
         }
     }
@@ -1485,6 +1522,63 @@ mod tests {
         assert!(varying.dynamic().is_some());
         let set = template("<template><subform name=\"r\"><subformSet/></subform></template>");
         assert!(set.dynamic().is_some());
+    }
+
+    /// Page 786's defaults for a page container: an absent `min` is 0, and an absent `max` with
+    /// it is -1, no limit; page 298 gives a page container with no `occur` the same. A stated
+    /// `min` is still what an absent `max` takes, as page 786 says `max` "defaults to the value of
+    /// the min property". A subform beside them keeps its own default of 1.
+    #[test]
+    fn a_page_areas_occur_takes_page_786s_defaults() {
+        let t = template(
+            "<template><subform name=\"r\"><pageSet><pageArea name=\"p\"><occur/></pageArea>\
+             <pageArea name=\"q\"/><pageArea name=\"m\"><occur min=\"2\"/></pageArea></pageSet>\
+             <subform name=\"s\"><occur/></subform></subform></template>",
+        );
+        let occur = |index: usize| t.get(index).expect("the container is read").occur;
+        let unlimited = super::Occur {
+            min: 0,
+            max: None,
+            initial: 0,
+        };
+        assert_eq!(occur(1), unlimited, "the pageSet, with no occur");
+        assert_eq!(occur(2), unlimited, "the pageArea with an empty occur");
+        assert_eq!(occur(3), unlimited, "the pageArea with no occur");
+        assert_eq!(
+            occur(4),
+            super::Occur {
+                min: 2,
+                max: Some(2),
+                initial: 2,
+            },
+            "the pageArea whose occur states min alone"
+        );
+        assert_eq!(
+            occur(5),
+            super::Occur {
+                min: 1,
+                max: Some(1),
+                initial: 1,
+            },
+            "the subform with an empty occur"
+        );
+    }
+
+    /// Page 333 decides static or dynamic "at the level of individual subforms": a static subform
+    /// tree whose `pageArea` spells out page 786's own default, `<occur max="-1"/>`, or bounds its
+    /// pages unequally, is not a dynamic form.
+    #[test]
+    fn a_page_areas_occur_does_not_make_a_form_dynamic() {
+        let spelled = template(
+            "<template><subform name=\"r\"><pageSet><pageArea name=\"p\"><occur max=\"-1\"/>\
+             </pageArea></pageSet><field name=\"f\"/></subform></template>",
+        );
+        assert_eq!(spelled.dynamic(), None);
+        let bounded = template(
+            "<template><subform name=\"r\"><pageSet><occur min=\"1\" max=\"3\"/><pageArea \
+             name=\"p\"/></pageSet><field name=\"f\"/></subform></template>",
+        );
+        assert_eq!(bounded.dynamic(), None);
     }
 
     /// Page 227, Example 6.4: a field's `font` that uses the prototype `#HELV-RED` is red 10pt

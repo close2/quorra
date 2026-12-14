@@ -89,7 +89,7 @@ how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/view/fields.rs	d91d7f
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-syntax/src/document.rs	3f9755cbbac3506e
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-syntax/src/document/objects.rs	7af932a50a8593a1
 how-a-form-field-is-filled.md	Stage 1	crates/viewer-core/src/query.rs	fa0ab982f98bc487
-how-a-form-field-is-filled.md	Stage 1	crates/viewer-core/src/viewer/geometry.rs	16dc8975539e24a2
+how-a-form-field-is-filled.md	Stage 1	crates/viewer-core/src/viewer/geometry.rs	3ec11737b66844ce
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-core/src/command.rs	13293143a0d81852
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-core/src/viewer/editing.rs	9c2c50e85b273f14
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-gtk/src/controls.rs	b0ac724c0c487bd8
@@ -418,10 +418,11 @@ how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run.rs	5
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/text/readback.rs	84669b18bf981740
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/structure.rs	e50d7dccf187c596
 how-text-is-selected-and-copied.md	Stage 2	crates/viewer-core/src/open.rs	e99cb04cdb595998
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	35b42b59cf30a249
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open.rs	e99cb04cdb595998
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open/interpretation.rs	2e8141b8c61ae1f4
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	5391ea4add543e38
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/geometry.rs	16dc8975539e24a2
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	875603d06ac390a6
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/geometry.rs	3ec11737b66844ce
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/pointer.rs	957ae499e9b0c1aa
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ffi/include/quorra.h	cb76bc0e58afe195
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/confined.rs	a550ed8ec02d0ed4
@@ -438,13 +439,13 @@ how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/content/report.r
 how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/structure.rs	e50d7dccf187c596
 how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/structure/logical.rs	5177bbabcbf640ba
 how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/open/interpretation.rs	2e8141b8c61ae1f4
-how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/select.rs	5391ea4add543e38
+how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/select.rs	875603d06ac390a6
 how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/viewer/answers.rs	08756288aa88d29b
 how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/viewer/editing.rs	9c2c50e85b273f14
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/command.rs	13293143a0d81852
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/event.rs	11277e0615a2e3c1
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/open.rs	e99cb04cdb595998
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/select.rs	5391ea4add543e38
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/select.rs	875603d06ac390a6
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/answers.rs	08756288aa88d29b
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/editing.rs	9c2c50e85b273f14
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/include/quorra.h	cb76bc0e58afe195
@@ -470,7 +471,7 @@ how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/command
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/open.rs	e99cb04cdb595998
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/open/interpretation.rs	2e8141b8c61ae1f4
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/query.rs	fa0ab982f98bc487
-how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/select.rs	5391ea4add543e38
+how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/select.rs	875603d06ac390a6
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/viewer/editing.rs	9c2c50e85b273f14
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/viewer/pointer.rs	957ae499e9b0c1aa
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-host/src/copying.rs	526be0bfbbba1f86

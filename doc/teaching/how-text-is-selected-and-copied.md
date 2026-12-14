@@ -402,7 +402,11 @@ falls into a run per syllable, which a highlight does not show and a caret movin
 "lines" does. `crates/viewer-core/src/viewer/geometry.rs::device_lines` hands those lines to the
 accessibility tree, for a screen reader's text interface, and speaks the `/ActualText` section once:
 the `k` and the `-` are one character `c` whose box covers both glyphs, so the paragraph's first
-line is `Der Druc` (ADR 2086).
+line is `Der Druc` (ADR 2086). A screen reader reads what the screen shows, as a pointer does:
+`lines_for` leaves out a code `reachable` refuses, `device_lines` writes the space between two shown
+glyphs from the readback less `Hidden`'s bytes, and the tree's element names leave those bytes out
+too (`crates/viewer-core/src/accessibility.rs::spoken`). A section on a layer that is off is
+therefore neither a caret position nor a word spoken, which §8.11.3.1 permits (ADR 7149).
 
 ```mermaid
 flowchart TD
@@ -413,7 +417,7 @@ flowchart TD
     SPANS["one range per page<br/>viewer-core/src/open/interpretation.rs::spans"]
     SEL["Query::Selection: text and merged runs<br/>viewer-core/src/viewer/geometry.rs::selected, select.rs::quads_for, joins"]
     DRAW["each host draws the runs in its colour<br/>quorra overlays.rs, viewer-gtk/src/host/window.rs, viewer-qt/src/host/input.rs"]
-    CARET["one entry per code, a replacement once, grouped into lines<br/>select.rs::lines_for, continues<br/>viewer-core/src/viewer/geometry.rs::device_lines"]
+    CARET["one entry per shown code, a replacement once, grouped into lines<br/>select.rs::lines_for, continues<br/>viewer-core/src/viewer/geometry.rs::device_lines<br/>clause 8.11.3.1, ADR 7149"]
 
     HOSTS --> POINTER
     POINTER --> AT
@@ -431,8 +435,9 @@ flowchart TD
 `crates/viewer-gtk/src/host/input.rs`, `crates/viewer-gtk/src/host/window.rs`,
 `crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
-`crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`, ADR 0118, ADR 0225,
-ADR 1370, ADR 2086 and ADR 7125. Redraw it when a host starts computing positions itself, when a selection stops being two
+`crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
+`crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125 and
+ADR 7149. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will, through `quorra_pointer`.
 

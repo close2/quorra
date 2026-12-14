@@ -2998,6 +2998,139 @@ fn a_drag_selects_nothing_of_a_layer_that_is_off_and_all_of_it_once_it_is_on() {
     );
 }
 
+/// What a screen reader reads of text on an optional-content layer that is off: nothing of it.
+///
+/// ADR 7149's choice, which §8.11.3.1 permits — "[a]n interactive PDF processor may choose whether
+/// to use the document's current state of optional content groups" for its other features — and
+/// which §14.9.4 points to in asking replacement text for "what a person would see when viewing
+/// the content". The caret's lines of an untagged page (`PageStructure::drawn`) and an element's
+/// name and lines on a tagged one leave the section out, a `/Alt` inside the section with it;
+/// mode 3's invisible text stays, and turning the group on through `Command::SetGroup` reads the
+/// section like any other text.
+#[test]
+fn a_screen_reader_reads_nothing_of_a_layer_that_is_off_and_all_of_it_once_it_is_on() {
+    let open = |bytes: Vec<u8>| {
+        let mut viewer = Viewer::new(600, 200, 1.0);
+        let events: Vec<Event> = viewer
+            .handle(Command::Open {
+                id: DOCUMENT,
+                bytes: bytes.into(),
+                password: None,
+                fragment: None,
+            })
+            .collect();
+        serve(&mut viewer, &request(&events).clone());
+        viewer
+    };
+    let read = |viewer: &Viewer| -> (String, Vec<String>) {
+        let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("the query always answers");
+        };
+        let mut names = String::new();
+        let mut lines = Vec::new();
+        for page in pages {
+            for node in &page.nodes {
+                names.push_str(&node.name);
+                names.push('|');
+                lines.extend(node.lines.iter().map(|line| line.text.clone()));
+            }
+            if let Some(drawn) = &page.drawn {
+                lines.extend(drawn.lines.iter().map(|line| line.text.clone()));
+            }
+        }
+        (names, lines)
+    };
+    let switch_on = |viewer: &mut Viewer| {
+        let Answer::Layers(layers) = viewer.query(Query::Layers) else {
+            panic!("the document states an /Order over its group");
+        };
+        let Some(viewer_core::Layer::Group {
+            group, on: false, ..
+        }) = layers.first()
+        else {
+            panic!("the one entry is a group the configuration starts off: {layers:?}");
+        };
+        let events: Vec<Event> = viewer
+            .handle(Command::SetGroup {
+                group: *group,
+                on: true,
+            })
+            .collect();
+        if events
+            .iter()
+            .any(|event| matches!(event, Event::NeedsRender(_)))
+        {
+            serve(viewer, &request(&events).clone());
+        }
+    };
+
+    // Untagged: the page's drawn text is what a screen reader moves a caret through.
+    let mut untagged = open(text_beside_a_layer_that_is_off());
+    let (_, lines) = read(&untagged);
+    let all = lines.join("\n");
+    assert!(
+        all.contains("Left") && all.contains("Right") && all.contains("Under"),
+        "the shown text and mode 3's are read: {lines:?}"
+    );
+    assert!(!all.contains("Secret"), "the hidden word is not: {lines:?}");
+    switch_on(&mut untagged);
+    let (_, lines) = read(&untagged);
+    assert!(
+        lines.join("\n").contains("Secret"),
+        "with the layer on, its word is read: {lines:?}"
+    );
+
+    // Tagged: one paragraph whose content holds the hidden section, and a `/Alt` inside it.
+    let mut tagged = open(a_paragraph_around_a_layer_that_is_off());
+    let (names, lines) = read(&tagged);
+    assert!(
+        names.contains("Left") && names.contains("Right"),
+        "the paragraph's shown words are its name: {names:?}"
+    );
+    assert!(
+        !names.contains("Secret") && !names.contains("hush"),
+        "neither the hidden word nor the /Alt inside its section is spoken: {names:?}"
+    );
+    let all = lines.join("\n");
+    assert!(
+        all.contains("Left") && all.contains("Right") && !all.contains("Secret"),
+        "the paragraph's caret lines leave the hidden word out: {lines:?}"
+    );
+    switch_on(&mut tagged);
+    let (names, _) = read(&tagged);
+    assert!(
+        names.contains("hush"),
+        "with the layer on, the section's /Alt is spoken: {names:?}"
+    );
+}
+
+/// A tagged page of one `P` whose single marked-content sequence holds `Left`, then a section on
+/// a group the default configuration turns off holding `Secret` inside a `Span` with `/Alt
+/// (hush)`, then `Right`.
+fn a_paragraph_around_a_layer_that_is_off() -> Vec<u8> {
+    let content = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 100 Td (Left) Tj ET \
+                   /OC /oc1 BDC /Span <</Alt (hush)>> BDC \
+                   BT /F1 24 Tf 70 100 Td (Secret) Tj ET EMC EMC \
+                   BT /F1 24 Tf 145 100 Td (Right) Tj ET EMC";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R \
+         /MarkInfo << /Marked true >> /OCProperties << /OCGs [5 0 R] \
+         /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> /Properties << /oc1 5 0 R >> >> \
+         /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /OCG /Name (secret) >>\nendobj\n\
+         6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n\
+         7 0 obj\n<< /Type /StructTreeRoot /K [8 0 R] >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K [0] >>\nendobj\n",
+        content.len()
+    );
+    assemble(&body)
+}
+
 /// One line of Helvetica across a 600 by 200 page whose middle word is on a group the default
 /// configuration turns off, and one line of rendering mode 3 below it.
 fn text_beside_a_layer_that_is_off() -> Vec<u8> {
