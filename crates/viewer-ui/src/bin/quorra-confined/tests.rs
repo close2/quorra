@@ -713,6 +713,61 @@ fn the_worker_is_told_the_readers_restrictions() {
     );
 }
 
+/// `--media-files=`, which the usage line names, is taken at each of its four levels and is the
+/// level of the window launched with it; `refuse` declines a clip unasked and `ask` puts it on the
+/// card (ADRs 3201, 7221).
+#[test]
+fn a_launch_takes_each_media_level_and_obeys_it() {
+    for level in viewer_host::MediaFiles::ALL {
+        let words = [
+            format!("{}{}", viewer_host::MEDIA_FILES, level.as_str()),
+            "document.pdf".to_owned(),
+        ];
+        let arguments = crate::arguments::read(words.into_iter())
+            .unwrap_or_else(|refused| panic!("{level:?} refused: {refused}"));
+        assert_eq!(arguments.media_files, level);
+        let mut host = Host::launched_with(arguments, Instant::now());
+        assert_eq!(host.media_files, level);
+        // `warn` and `open` hand the clip to this machine's player, which a test does not start;
+        // the two levels that hand nothing over are the ones whose obeying is seen here.
+        match level {
+            viewer_host::MediaFiles::Refuse => {
+                host.event(a_clip());
+                assert!(!host.question.shown, "refuse asks nothing");
+            }
+            viewer_host::MediaFiles::Ask => {
+                host.event(a_clip());
+                assert!(host.question.shown, "ask puts the clip on the card");
+            }
+            viewer_host::MediaFiles::Warn | viewer_host::MediaFiles::Open => {}
+        }
+    }
+}
+
+/// Every act word this window carries is taken at a level rather than refused, and a word for an
+/// act it does not perform is refused by name rather than taken and not obeyed.
+#[test]
+fn every_carried_act_word_is_taken_and_the_rest_refused() {
+    for word in crate::arguments::CARRIED {
+        if word == viewer_host::RESTRICTIONS || word == viewer_host::IGNORE_RESTRICTIONS {
+            continue;
+        }
+        let typed = [format!("{word}ask"), "document.pdf".to_owned()];
+        assert!(
+            crate::arguments::read(typed.into_iter()).is_ok(),
+            "{word} is carried"
+        );
+    }
+    let typed = [
+        format!("{}ask", viewer_host::EMBEDDED_DOCUMENTS),
+        "document.pdf".to_owned(),
+    ];
+    assert!(
+        crate::arguments::read(typed.into_iter())
+            .is_err_and(|refused| refused.contains("embedded document is refused at every level"))
+    );
+}
+
 /// A restriction at `ask` is put on the window's card, and Enter answers it (ADR 3042).
 #[test]
 fn a_restriction_at_ask_is_put_on_the_card() {

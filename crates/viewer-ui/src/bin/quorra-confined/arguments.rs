@@ -75,15 +75,16 @@ pub(crate) fn file_name(path: &std::path::Path) -> String {
 }
 
 /// The settings words this window carries out: a link, a file the document names, a form sent to
-/// a server and a launched document handed to this machine's own handler, each put to the reader
-/// on a card (ADRs 2040, 2076, 2171) — and the levels of a document's restrictions, which the
+/// a server, a launched document handed to this machine's own handler and a media file handed to
+/// its player, each put to the reader on a card (ADRs 2040, 2076, 2171, 3201) — and the levels of a document's restrictions, which the
 /// worker is told before its document because this window fills, commits and saves forms (ADR
 /// 3042).
-pub(crate) const CARRIED: [&str; 6] = [
+pub(crate) const CARRIED: [&str; 7] = [
     viewer_host::LINKS,
     viewer_host::REMOTE_DOCUMENTS,
     viewer_host::SUBMISSIONS,
     viewer_host::LAUNCHED_DOCUMENTS,
+    viewer_host::MEDIA_FILES,
     viewer_host::RESTRICTIONS,
     viewer_host::IGNORE_RESTRICTIONS,
 ];
@@ -101,29 +102,46 @@ pub(crate) fn not_carried(word: &str) -> &'static str {
     }
 }
 
-/// Reads the arguments or says why not; the usage line is the refusal.
+/// Reads the process's arguments or says why not, and leaves with status 2 where it cannot.
 pub(crate) fn arguments() -> Arguments {
+    read(std::env::args().skip(1)).unwrap_or_else(|refusal| {
+        eprintln!("{refusal}");
+        std::process::exit(2);
+    })
+}
+
+/// The usage line, which is the refusal for a command line this window cannot read.
+fn usage() -> String {
+    format!(
+        "usage: quorra-confined {USAGE} [{}] {} document.pdf",
+        viewer_host::MACHINE_FONTS,
+        viewer_host::ReaderWords::USAGE
+    )
+}
+
+/// Reads a command line, the program's name already taken off, or answers the sentence that says
+/// why not.
+///
+/// Apart from [`arguments`] so that a test reads a command line the way a launch does, without a
+/// process to start.
+pub(crate) fn read(words: impl Iterator<Item = String>) -> Result<Arguments, String> {
     let mut path = None;
     let mut topics = 0u8;
     let mut processor = false;
     let mut faces = false;
     let mut typed = viewer_host::policy::Words::default();
-    let mut arguments = std::env::args().skip(1);
+    let mut arguments = words;
     while let Some(argument) = arguments.next() {
         // Read as every window reads them (ADRs 1581, 2120, 2156): the reader's words on this
         // side, which has the filesystem, carried across the wire; a settings word this window
         // has no level for refused by name rather than taken and not obeyed.
         let taken = typed
             .take(std::ffi::OsStr::new(&argument), &mut arguments)
-            .unwrap_or_else(|complaint| {
-                eprintln!("{complaint}");
-                std::process::exit(2);
-            });
+            .map_err(|complaint| complaint.to_string())?;
         if let Some(viewer_host::policy::Taken::Setting(word)) = taken
             && !CARRIED.contains(&word)
         {
-            eprintln!("{argument}: {}", not_carried(word));
-            std::process::exit(2);
+            return Err(format!("{argument}: {}", not_carried(word)));
         }
         if taken.is_some() {
             // Taken, and in force.
@@ -134,32 +152,14 @@ pub(crate) fn arguments() -> Arguments {
         } else if argument == viewer_host::MACHINE_FONTS {
             faces = true;
         } else if let Some(list) = argument.strip_prefix("--trace=") {
-            topics = match viewer_host::parse_topics(list) {
-                Ok(topics) => topics,
-                Err(said) => {
-                    eprintln!("{said}");
-                    std::process::exit(2);
-                }
-            };
+            topics = viewer_host::parse_topics(list)?;
         } else if path.is_none() {
             path = Some(PathBuf::from(argument));
         } else {
-            eprintln!(
-                "usage: quorra-confined {USAGE} [{}] {} document.pdf",
-                viewer_host::MACHINE_FONTS,
-                viewer_host::ReaderWords::USAGE
-            );
-            std::process::exit(2);
+            return Err(usage());
         }
     }
-    let Some(path) = path else {
-        eprintln!(
-            "usage: quorra-confined {USAGE} [{}] {} document.pdf",
-            viewer_host::MACHINE_FONTS,
-            viewer_host::ReaderWords::USAGE
-        );
-        std::process::exit(2);
-    };
+    let path = path.ok_or_else(usage)?;
     // RFC 0008 section 6.3's level is pinned here, and a person who asked for another is told so
     // rather than given a word this window would not obey (`doc/questions/A193`, ADR 1616).
     let asked = typed.reader().scripts;
@@ -173,7 +173,7 @@ pub(crate) fn arguments() -> Arguments {
         typed.scripts(viewer_host::Scripts::Off);
     }
     let (settings, reader) = typed.into_parts();
-    Arguments {
+    Ok(Arguments {
         path,
         topics,
         processor,
@@ -186,5 +186,5 @@ pub(crate) fn arguments() -> Arguments {
         launched_documents: settings.launched_documents,
         media_files: settings.media_files,
         restrictions: settings.restrictions,
-    }
+    })
 }

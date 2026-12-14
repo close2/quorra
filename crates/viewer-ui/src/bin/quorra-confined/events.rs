@@ -72,6 +72,9 @@ impl Host {
                 self.opened_an_offer();
                 // The next document's attempts start from nothing (`Asking::opened`'s rule).
                 self.asking.opened();
+                // A document opens at the window's levels, so the card's document scope goes back
+                // to them too: the core's `Open` forgets the departures (ADR 1145).
+                self.departures = viewer_core::RestrictionOverride::NONE;
                 self.report_due.opened();
                 // A document opens where its own view says, which the viewer states as a
                 // `PageChanged` when it is not the first page. Until it does, this is page one.

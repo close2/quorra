@@ -13,7 +13,7 @@
 //! decoder bounds-checked field by field, chosen per page by size (ADR 0607).
 //!
 //! Arrows, Page Up and Down or Space turn pages, Home and End jump, `+` and `-` zoom, the wheel
-//! scrolls, `q` quits, `r` opens the permissions menu for a launched document and a media clip, Tab walks a form's fields, `m` measures. **Escape is the abort**: it ends the worker with a kill it cannot decline
+//! scrolls, `q` quits, `r` opens the permissions menu for a document's restrictions and what it asks of this machine, Tab walks a form's fields, `m` measures. **Escape is the abort**: it ends the worker with a kill it cannot decline
 //! (ADR 0241) and takes back this side's own drawing thread (ADR 0650) — the reader's answer to
 //! a document written to take for ever, and it does not block. The window title carries the page
 //! and §12.4.2's label; what a page could not draw is printed, as everywhere else in this tree.
@@ -306,9 +306,14 @@ struct Host {
     /// differently after a crash (ADR 1580).
     reader: viewer_host::ReaderWords,
     /// The levels of a document's restrictions the reader set with `--restrictions=` or
-    /// `--ignore-restrictions`, `Off` for every operation where they set none. Kept for
-    /// [`Self::reader`]'s reason: every worker is told them before its document (ADR 3042).
+    /// `--ignore-restrictions`, `Off` for every operation where they set none, and changed on the
+    /// permissions card. Kept for [`Self::reader`]'s reason: every worker is told them before its
+    /// document (ADRs 3042, 7221).
     restrictions: viewer_core::RestrictionPolicy,
+    /// What the open document departs from [`Self::restrictions`] in, set on the permissions
+    /// card's document scope and gone when a document opens, as the core's `Open` forgets them
+    /// (ADRs 1145, 7221).
+    departures: viewer_core::RestrictionOverride,
     /// How many saves the reader asked for that no `Event::Saved` has answered yet. A worker's
     /// `Saved` is written only while one is owed, so a worker cannot write beside the document
     /// unasked (review 2385's W01, ADR 4039).
@@ -419,6 +424,7 @@ impl Host {
             faces,
             reader: viewer_host::ReaderWords::default(),
             restrictions: viewer_core::RestrictionPolicy::default(),
+            departures: viewer_core::RestrictionOverride::NONE,
             saves_owed: 0,
             typing: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
@@ -707,29 +713,38 @@ impl Host {
     }
 }
 
+impl Host {
+    /// A window at what its command line said: every level it carries in force before the first
+    /// document is asked for (ADR 3042).
+    fn launched_with(arguments: Arguments, began: Instant) -> Self {
+        let Arguments {
+            path,
+            topics,
+            processor,
+            faces,
+            reader,
+            restrictions,
+            links,
+            remote_documents,
+            submissions,
+            launched_documents,
+            media_files,
+        } = arguments;
+        let mut host = Self::new(path, topics, processor, faces, began);
+        host.reader = reader;
+        host.restrictions = restrictions;
+        host.links = links;
+        host.remote_documents = remote_documents;
+        host.submissions = submissions;
+        host.launched_documents = launched_documents;
+        host.media_files = media_files;
+        host
+    }
+}
+
 fn main() {
     let began = Instant::now();
-    let Arguments {
-        path,
-        topics,
-        processor,
-        faces,
-        reader,
-        restrictions,
-        links,
-        remote_documents,
-        submissions,
-        launched_documents,
-        media_files,
-    } = arguments();
-    let mut host = Host::new(path, topics, processor, faces, began);
-    host.reader = reader;
-    host.restrictions = restrictions;
-    host.links = links;
-    host.remote_documents = remote_documents;
-    host.submissions = submissions;
-    host.launched_documents = launched_documents;
-    host.media_files = media_files;
+    let mut host = Host::launched_with(arguments(), began);
     host.anticipate();
     let event_loop = EventLoop::new().expect("an event loop");
     event_loop.set_control_flow(ControlFlow::Wait);

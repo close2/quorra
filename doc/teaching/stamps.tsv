@@ -459,7 +459,7 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/keys.rs	664db6
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window.rs	cb5eb48719861086
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/cpp/window.cpp	5ee0ec974be75348
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/src/host.rs	fc28a8304fca414e
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	3a7bc5d4f8a0479b
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	3a67b0ea64f88f93
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra/typing/clipboard.rs	d7ca23dc79b075dd
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/clipboard.rs	dfed6eb6be4fa586
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6

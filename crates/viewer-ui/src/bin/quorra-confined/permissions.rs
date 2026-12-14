@@ -1,23 +1,58 @@
-//! The machine-side policies — a launched document and a media clip handed to this machine's own
-//! program, a link's address handed to its opener, and a file a document names opened beside it —
-//! adjustable without a round trip to the worker.
+//! The reader's levels in this window: a document's restrictions in the window's scope and the
+//! open document's (`CLAUDE.md` principle 3, ADR 1145), and the machine-side policies — a form
+//! sent to a server, a launched document and a media clip handed to this machine's own program, a
+//! link's address handed to its opener, and a file a document names opened beside it.
+//!
+//! The menu is `viewer_host::Restrictions`' own, the one every other window draws: a restriction
+//! chosen here is `Restrictions::chose`'s command sent to the worker, which computes the verdicts
+//! (ADR 3042); an act chosen here is a level this side reads, with no round trip to the worker.
 
-use viewer_host::{Act, ActLevel, Restrictions};
+use viewer_host::{Act, ActLevel, Restrictions, Row};
 use winit::keyboard::{Key, NamedKey};
 
 use super::Host;
 
+/// The acts this window performs itself, and therefore the ones whose levels it offers (ADR
+/// 1190's rule: a host owes the control for an operation exactly when it can perform it). §O.2.1's
+/// embedded document is refused at every level here (`arguments::not_carried`) and a script's
+/// level is pinned (`doc/questions/A193`); neither is offered as a choice this window would not
+/// obey.
+const OFFERED: [Act; 5] = [
+    Act::Submitting,
+    Act::LaunchedDocuments,
+    Act::HandingMedia,
+    Act::OpeningLinks,
+    Act::OpeningRemote,
+];
+
 impl Host {
-    fn permissions_rows(&self) -> Vec<viewer_host::Row> {
-        let standing = Restrictions::new(viewer_core::RestrictionPolicy::default())
+    /// Every level this window holds, as the one value the other windows hold them in.
+    fn standing(&self) -> Restrictions {
+        let mut standing = Restrictions::new(self.restrictions)
+            .with(ActLevel::Submissions(self.submissions))
             .with(ActLevel::LaunchedDocuments(self.launched_documents))
             .with(ActLevel::MediaFiles(self.media_files))
             .with(ActLevel::Links(self.links))
             .with(ActLevel::RemoteDocuments(self.remote_documents));
-        let mut rows = standing.act_rows(Act::LaunchedDocuments);
-        rows.extend(standing.act_rows(Act::HandingMedia));
-        rows.extend(standing.act_rows(Act::OpeningLinks));
-        rows.extend(standing.act_rows(Act::OpeningRemote));
+        standing.depart(self.departures);
+        standing
+    }
+
+    /// `Restrictions::rows`' two scopes whole and its machine heading, then the acts in
+    /// [`OFFERED`].
+    fn permissions_rows(&self) -> Vec<Row> {
+        let standing = self.standing();
+        let mut rows = Vec::new();
+        for row in standing.rows() {
+            let machine = matches!(row, Row::Machine { .. });
+            rows.push(row);
+            if machine {
+                break;
+            }
+        }
+        for act in OFFERED {
+            rows.extend(standing.act_rows(act));
+        }
         rows
     }
 
@@ -48,25 +83,35 @@ impl Host {
     }
 
     fn permissions_choose(&mut self) {
-        let Some(chosen) = self.permissions.act_level() else {
-            return;
-        };
-        match chosen {
-            ActLevel::LaunchedDocuments(level) => self.launched_documents = level,
-            ActLevel::MediaFiles(level) => self.media_files = level,
-            ActLevel::Links(level) => self.links = level,
-            ActLevel::RemoteDocuments(level) => self.remote_documents = level,
-            // The four acts this menu offers are the four this window performs itself.
-            ActLevel::Submissions(_)
-            | ActLevel::EmbeddedDocuments(_)
-            | ActLevel::Scripts(_)
-            | ActLevel::ImportedData(_)
-            | ActLevel::FullScreen(_)
-            | ActLevel::PrintLosses(_) => {
-                return;
+        if let Some(chose) = self.permissions.chosen() {
+            // A restriction's level: the arithmetic is `Restrictions::chose`'s, and the worker is
+            // told, because it is the worker that answers filling, saving, selecting and copying.
+            let mut standing = self.standing();
+            let command = standing.chose(chose);
+            self.restrictions = standing.window();
+            self.departures = standing.document();
+            self.dispatch(command);
+            eprintln!("{}", viewer_host::chosen(chose));
+        } else if let Some(chosen) = self.permissions.act_level() {
+            match chosen {
+                ActLevel::Submissions(level) => self.submissions = level,
+                ActLevel::LaunchedDocuments(level) => self.launched_documents = level,
+                ActLevel::MediaFiles(level) => self.media_files = level,
+                ActLevel::Links(level) => self.links = level,
+                ActLevel::RemoteDocuments(level) => self.remote_documents = level,
+                // Not in `OFFERED`, so not on the card.
+                ActLevel::EmbeddedDocuments(_)
+                | ActLevel::Scripts(_)
+                | ActLevel::ImportedData(_)
+                | ActLevel::FullScreen(_)
+                | ActLevel::PrintLosses(_) => {
+                    return;
+                }
             }
+            eprintln!("{}", viewer_host::act_chosen(chosen));
+        } else {
+            return;
         }
-        eprintln!("{}", viewer_host::act_chosen(chosen));
         self.permissions.refill(self.permissions_rows());
     }
 
@@ -93,19 +138,193 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pdf_model::restriction::Operation;
     use std::{path::PathBuf, time::Instant};
+    use viewer_core::{Command, RestrictionLevel, RestrictionPolicy, RestrictionScope};
+    use viewer_host::{Chose, Scope};
 
-    #[test]
-    fn launch_menu_changes_the_policy_without_a_worker() {
-        let mut host = Host::new(
+    fn a_host() -> Host {
+        Host::new(
             PathBuf::from("unopened.pdf"),
             0,
             true,
             false,
             Instant::now(),
+        )
+    }
+
+    /// An open that has not finished until the sender is dropped, so a command is held in order
+    /// rather than sent: what is held is what goes over the wire next.
+    fn opening(host: &mut Host) -> std::sync::mpsc::Sender<()> {
+        let (tell, told) = std::sync::mpsc::channel::<()>();
+        host.opening = Some(viewer_host::Loading::start(move || {
+            let _ = told.recv();
+            Err("no worker in a test".to_owned())
+        }));
+        tell
+    }
+
+    /// Moves the card's keyboard down until it is on `wanted`, and answers whether it got there.
+    fn walk_to(host: &mut Host, wanted: Chose) -> bool {
+        loop {
+            if host.permissions.chosen() == Some(wanted) {
+                return true;
+            }
+            if !host.permissions.move_by(1) {
+                return false;
+            }
+        }
+    }
+
+    /// The card holds what `Restrictions::rows` offers in both scopes: every operation, its
+    /// four levels, and under the document scope the way back (ADRs 1145, 7221).
+    #[test]
+    fn the_card_offers_every_operation_in_both_scopes() {
+        let host = a_host();
+        let rows = host.permissions_rows();
+        for scope in Scope::ALL {
+            for operation in RestrictionPolicy::OPERATIONS {
+                let offered = rows
+                    .iter()
+                    .filter(|row| {
+                        matches!(row, Row::Level(entry)
+                            if entry.chose.scope == scope && entry.chose.operation == operation)
+                    })
+                    .count();
+                let owed = if scope == Scope::Document { 5 } else { 4 };
+                assert_eq!(offered, owed, "{scope:?} {operation:?}");
+            }
+        }
+        let acts: Vec<ActLevel> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::ActLevel(entry) => Some(entry.level),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            acts.len(),
+            OFFERED.len() * 4,
+            "four levels of each act offered"
         );
+        assert!(
+            acts.iter()
+                .any(|level| matches!(level, ActLevel::Submissions(_)))
+        );
+        assert!(
+            !acts.iter().any(|level| matches!(
+                level,
+                ActLevel::EmbeddedDocuments(_) | ActLevel::Scripts(_)
+            )),
+            "no level this window would not obey"
+        );
+    }
+
+    /// Choosing `copy: ask` in the window's scope sets the window's level and sends
+    /// `Command::Restrict` with it to the worker; a worker started again is told it too.
+    #[test]
+    fn a_window_level_chosen_on_the_card_reaches_the_worker() {
+        let mut host = a_host();
+        let _open = opening(&mut host);
+        assert!(host.permissions_key(&Key::Character("r".into())));
+        let wanted = Chose {
+            scope: Scope::Window,
+            operation: Operation::Extract,
+            level: Some(RestrictionLevel::Ask),
+        };
+        assert!(walk_to(&mut host, wanted), "copy: ask is on the card");
+        assert!(host.permissions_key(&Key::Named(NamedKey::Enter)));
+        assert_eq!(
+            host.restrictions.level(Operation::Extract),
+            RestrictionLevel::Ask
+        );
+        let sent: Vec<String> = host.held.iter().map(|held| format!("{held:?}")).collect();
+        let expected = format!(
+            "{:?}",
+            Command::Restrict(RestrictionScope::Window(
+                RestrictionPolicy::default().with(Operation::Extract, RestrictionLevel::Ask)
+            ))
+        );
+        assert!(
+            sent.iter().any(|held| held.contains(&expected)),
+            "{sent:?} carries {expected}"
+        );
+        assert_eq!(
+            format!("{:?}", host.restrict()),
+            expected,
+            "what a new worker is told before its document"
+        );
+        assert!(
+            host.permissions.shown,
+            "the card stays up for the next choice"
+        );
+    }
+
+    /// Choosing a level for this document only departs from the window's, crosses as the
+    /// document scope's command, can be taken back, and goes when a document opens.
+    #[test]
+    fn a_document_level_departs_and_goes_with_the_document() {
+        let mut host = a_host();
+        let _open = opening(&mut host);
+        host.permissions_key(&Key::Character("r".into()));
+        let on = Chose {
+            scope: Scope::Document,
+            operation: Operation::FillInForm,
+            level: Some(RestrictionLevel::On),
+        };
+        assert!(walk_to(&mut host, on));
+        host.permissions_key(&Key::Named(NamedKey::Enter));
+        assert_eq!(
+            host.departures.level(Operation::FillInForm),
+            Some(RestrictionLevel::On)
+        );
+        assert_eq!(
+            host.restrictions,
+            RestrictionPolicy::default(),
+            "the window's levels are left where they were"
+        );
+        let held = format!("{:?}", host.held);
+        assert!(
+            held.contains(&format!(
+                "{:?}",
+                Command::Restrict(RestrictionScope::Document(host.departures))
+            )),
+            "{held}"
+        );
+        // INHERIT, the fifth entry under the document scope, takes the departure back.
+        let inherit = Chose { level: None, ..on };
+        assert!(walk_to(&mut host, inherit));
+        host.permissions_key(&Key::Named(NamedKey::Enter));
+        assert!(!host.departures.departs());
+        host.permissions_key(&Key::Named(NamedKey::Escape));
+        host.departures = host
+            .departures
+            .with(Operation::Save, Some(RestrictionLevel::Ask));
+        host.event(viewer_core::Event::Opened {
+            document: viewer_core::DocumentId(0),
+            pages: 1,
+        });
+        assert!(
+            !host.departures.departs(),
+            "a document opens at the window's levels, as the core's `Open` does"
+        );
+    }
+
+    #[test]
+    fn launch_menu_changes_the_policy_without_a_worker() {
+        let mut host = a_host();
         assert!(host.permissions_key(&Key::Character("r".into())));
         assert!(host.permissions.shown);
+        // Down past the two scopes to the machine's acts, the first of which is a submission.
+        while host.permissions.act_level().is_none() {
+            assert!(host.permissions.move_by(1), "the acts follow the scopes");
+        }
+        assert_eq!(host.submissions, viewer_host::Submissions::Ask);
+        for level in viewer_host::Submissions::ALL {
+            assert!(host.permissions_key(&Key::Named(NamedKey::Enter)));
+            assert_eq!(host.submissions, level);
+            host.permissions_key(&Key::Named(NamedKey::ArrowDown));
+        }
         for level in viewer_host::LaunchedDocuments::ALL {
             assert!(host.permissions_key(&Key::Named(NamedKey::Enter)));
             assert_eq!(host.launched_documents, level);
@@ -139,6 +358,11 @@ mod tests {
             "choosing a media level leaves the launch's"
         );
         assert_eq!(host.media_files, viewer_host::MediaFiles::Open);
+        assert_eq!(
+            host.restrictions,
+            RestrictionPolicy::default(),
+            "an act's level leaves the restrictions"
+        );
         host.permissions_key(&Key::Named(NamedKey::Escape));
         assert!(!host.permissions.shown);
     }
