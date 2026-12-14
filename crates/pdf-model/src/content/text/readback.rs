@@ -9,7 +9,7 @@ use super::word_gaps::{
 };
 use crate::content::Interpreter;
 use crate::content::font::Font;
-use crate::content::report::Placed;
+use crate::content::report::{Placed, Presence};
 
 /// What one code contributed to the page's readback.
 ///
@@ -91,13 +91,19 @@ impl Interpreter<'_> {
     /// Nothing about the *drawing* changed — the glyphs were placed where their positions put
     /// them, and what the clause reverses is what a reader extracts or hears — so each piece
     /// keeps the quadrilateral of the glyph that produced it and only their order changes.
+    ///
+    /// One show string lies wholly inside or wholly outside a hidden section, since no
+    /// marked-content operator can open or close inside it, so the presence asked here is every
+    /// piece's.
     pub(super) fn append_reversed(&mut self, pieces: &[String], quads: Vec<[f32; 8]>) {
+        let presence = Presence::of(self.is_hidden());
         for (piece, quad) in pieces.iter().zip(quads).rev() {
             let start = self.text.len();
             self.text.push_str(piece);
             self.text_layer.push(Placed {
                 span: start..self.text.len(),
                 quad,
+                presence,
             });
         }
     }

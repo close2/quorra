@@ -1,6 +1,6 @@
 # 5557 — Text on a layer that is off is in the text layer
 
-Session 2669. Status: **accepted** and **built** (a correction of what two documents said; the code
+Session 2669. Status: **accepted** and **built**; its last paragraph is **superseded by ADR 7125** (a correction of what two documents said; the code
 was already so). Context: ISO 32000-2 §8.11.3.1, §8.11.3.2; review 2321 finding W02; A834's third
 answer; ADRs 0118, 2841. Code: `crates/pdf-model/src/content/text/show.rs`
 (`place_in_text_layer`), `crates/pdf-model/src/content/report.rs` (`Interpretation::text_layer`'s

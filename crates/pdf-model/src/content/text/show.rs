@@ -8,7 +8,7 @@ use pdf_render::{ClipId, Transform};
 
 use crate::content::font::Font;
 use crate::content::overprint::FirstBullet;
-use crate::content::report::{Placed, Unsupported};
+use crate::content::report::{Placed, Presence, Unsupported};
 use crate::content::{GraphicsState, Interpreter};
 
 impl Interpreter<'_> {
@@ -380,7 +380,12 @@ impl Interpreter<'_> {
             show.reversed_quads.push(quad);
         } else {
             let span = start..self.text.len();
-            self.text_layer.push(Placed { span, quad });
+            let presence = Presence::of(self.is_hidden());
+            self.text_layer.push(Placed {
+                span,
+                quad,
+                presence,
+            });
         }
         (transform, glyph_to_user)
     }

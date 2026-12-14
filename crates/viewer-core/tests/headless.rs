@@ -2904,6 +2904,122 @@ fn two_groups_one_locked() -> Vec<u8> {
     assemble(&body)
 }
 
+/// What a drag selects over text on an optional-content layer that is off: nothing of it.
+///
+/// The specification says nothing about selection, so this is ADR 7125's choice, and the reason
+/// for it is §8.11.3.1's — the section's marks are gone from the screen, and a highlight over
+/// blank paper that copies words nobody can see would offer the reader text that is not on the
+/// page. The codes stay in the text layer (ADR 5557, for the redaction), and each says it was
+/// hidden. §9.3.6's rendering mode 3 is the case that must not be caught with it: invisible text
+/// is shown content, the OCR layer under a scan, and it still selects. Switching the layer on
+/// through `Command::SetGroup` makes the section's words selectable like any other.
+#[test]
+fn a_drag_selects_nothing_of_a_layer_that_is_off_and_all_of_it_once_it_is_on() {
+    let mut viewer = Viewer::new(600, 200, 1.0);
+    let events: Vec<Event> = viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: text_beside_a_layer_that_is_off().into(),
+            password: None,
+            fragment: None,
+        })
+        .collect();
+    serve(&mut viewer, &request(&events).clone());
+    let Answer::Geometry(geometry) = viewer.query(Query::PageGeometry(0)) else {
+        panic!("the page on the screen has a geometry");
+    };
+    let device = |x: f32, y: f32| {
+        (
+            geometry.origin.0 + x * geometry.scale,
+            geometry.origin.1 + (geometry.page.height - y) * geometry.scale,
+        )
+    };
+    let drag = |viewer: &mut Viewer, from: (f32, f32), to: (f32, f32)| -> String {
+        for (at, action) in [
+            (device(from.0, from.1), PointerAction::Pressed),
+            (device(to.0, to.1), PointerAction::Dragged),
+            (device(to.0, to.1), PointerAction::Released),
+        ] {
+            viewer
+                .handle(Command::Pointer { at, action })
+                .for_each(drop);
+        }
+        match viewer.query(Query::Selection) {
+            Answer::Selected(selection) => selection.text.into_owned(),
+            _ => String::new(),
+        }
+    };
+
+    // The line: `Left` at x 20, the hidden `Secret` at 200, `Right` at 400, baseline 100.
+    let across = drag(&mut viewer, (10.0, 108.0), (590.0, 108.0));
+    assert!(
+        across.contains("Left") && across.contains("Right"),
+        "the text either side of the hidden section selects: {across:?}"
+    );
+    assert!(
+        !across.contains("Secret"),
+        "and nothing of the section itself: {across:?}"
+    );
+    let over = drag(&mut viewer, (205.0, 108.0), (270.0, 108.0));
+    assert!(
+        !over.contains("Sec") && !over.contains("ret"),
+        "a drag over the hidden word alone selects none of it: {over:?}"
+    );
+    // Mode 3, baseline 40: drawn as nothing, and selected.
+    let invisible = drag(&mut viewer, (10.0, 48.0), (150.0, 48.0));
+    assert!(
+        invisible.contains("Under"),
+        "rendering mode 3's invisible text still selects: {invisible:?}"
+    );
+
+    let Answer::Layers(layers) = viewer.query(Query::Layers) else {
+        panic!("the document states an /Order over its group");
+    };
+    let group = match layers.first() {
+        Some(viewer_core::Layer::Group { group, on, .. }) => {
+            assert!(!on, "the configuration starts the group off");
+            *group
+        }
+        other => panic!("the one entry is a group: {other:?}"),
+    };
+    let events: Vec<Event> = viewer
+        .handle(Command::SetGroup { group, on: true })
+        .collect();
+    if events
+        .iter()
+        .any(|event| matches!(event, Event::NeedsRender(_)))
+    {
+        serve(&mut viewer, &request(&events).clone());
+    }
+    let shown = drag(&mut viewer, (10.0, 108.0), (590.0, 108.0));
+    assert!(
+        shown.contains("Left") && shown.contains("Secret") && shown.contains("Right"),
+        "with the layer on, its words select like any other: {shown:?}"
+    );
+}
+
+/// One line of Helvetica across a 600 by 200 page whose middle word is on a group the default
+/// configuration turns off, and one line of rendering mode 3 below it.
+fn text_beside_a_layer_that_is_off() -> Vec<u8> {
+    let content = "BT /F1 24 Tf 20 100 Td (Left) Tj ET \
+                   /OC /oc1 BDC BT /F1 24 Tf 200 100 Td (Secret) Tj ET EMC \
+                   BT /F1 24 Tf 400 100 Td (Right) Tj ET \
+                   BT /F1 24 Tf 3 Tr 20 40 Td (Under) Tj ET";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] \
+         /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> /Properties << /oc1 5 0 R >> >> >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /OCG /Name (secret) >>\nendobj\n\
+         6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n",
+        content.len()
+    );
+    assemble(&body)
+}
+
 /// §12.5.5's appearances belong to every annotation, not only to a link.
 ///
 /// > An annotation may define as many as three separate appearances:

@@ -11,7 +11,17 @@
 use std::ops::Range;
 
 use pdf_font::shaping;
-use pdf_model::content::Placed;
+use pdf_model::content::{Placed, Presence};
+
+/// Whether a pointer, a highlight, a copy or a search may reach this code.
+///
+/// Only codes ISO 32000-2 §8.11 left on the page. A hidden code is still in the text layer, because
+/// a redaction must reach it (ADR 5557), and what a window offers a pointer is this module's choice:
+/// what the screen does not show, a drag does not select (ADR 7125). Rendering mode 3's invisible
+/// text is shown content and stays reachable.
+fn reachable(entry: &Placed) -> bool {
+    entry.presence == Presence::Shown
+}
 
 /// The text position a point selects.
 ///
@@ -25,7 +35,7 @@ use pdf_model::content::Placed;
 /// bottom of a paragraph means.
 pub(crate) fn position_at(placed: &[Placed], point: (f32, f32)) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
-    for entry in placed {
+    for entry in placed.iter().filter(|entry| reachable(entry)) {
         let distance = distance_to(entry, point);
         if best.is_none_or(|(nearest, _)| distance < nearest) {
             best = Some((distance, position_in(entry, point)));
@@ -43,7 +53,9 @@ pub(crate) fn position_at(placed: &[Placed], point: (f32, f32)) -> Option<usize>
 /// cursor is wanted. A choice, like everything in this module: ISO 32000-2 says where a glyph is
 /// drawn and nothing about a pointer. ADR 2856.
 pub(crate) fn over_text(placed: &[Placed], point: (f32, f32)) -> bool {
-    placed.iter().any(|entry| distance_to(entry, point) <= 0.0)
+    placed
+        .iter()
+        .any(|entry| reachable(entry) && distance_to(entry, point) <= 0.0)
 }
 
 /// Which end of this glyph the point is nearer, as a byte offset into the readback.
@@ -96,7 +108,7 @@ fn distance_to(entry: &Placed, point: (f32, f32)) -> f32 {
 pub(crate) fn quads_for(placed: &[Placed], range: (usize, usize)) -> Vec<[f32; 8]> {
     let (from, to) = (range.0.min(range.1), range.0.max(range.1));
     let mut runs: Vec<[f32; 8]> = Vec::new();
-    for entry in placed {
+    for entry in placed.iter().filter(|entry| reachable(entry)) {
         // A code whose readback is entirely outside the selection contributes nothing. A code
         // that reads back as *nothing* — a glyph no `/ToUnicode`, glyph name or `cmap` could
         // name — has an empty span, and it is included when the selection runs across its
@@ -356,6 +368,12 @@ pub(crate) fn find(text: &str, needle: &str, order: &Order) -> Vec<(usize, usize
                 from = from.saturating_add(1);
                 continue;
             };
+            // A match begins on a character the page shows; the cursor skips the hidden ones
+            // inside it (ADR 7125).
+            if order.hidden.hides(from) {
+                from = from.saturating_add(rest.chars().next().map_or(1, char::len_utf8));
+                continue;
+            }
             let found = matches_at(rest, from, &spelling.characters, order, &mut scratch).filter(
                 |length| spelling.admitted(text, from..from.saturating_add(*length), order),
             );
@@ -515,6 +533,9 @@ enum Stored {
 pub(crate) struct Order {
     /// Ranges of the readback, sorted by where they start, and how each was stored.
     runs: Vec<(Range<usize>, Stored)>,
+    /// The bytes §8.11 hid, which a search compares past rather than against (ADR 7125). Carried
+    /// here because this is the page's evidence a cached readback keeps beside its text.
+    pub(crate) hidden: Hidden,
 }
 
 impl Order {
@@ -530,8 +551,12 @@ impl Order {
         // right-to-left character is at or above U+0590, so its UTF-8 lead byte is at or above
         // 0xD6, and a readback with no such byte has no run to find. One pass over the bytes,
         // which the compiler vectorises, keeps the walk below off the launch path (ADR 1465).
+        let hidden = Hidden::of(text, placed);
         if !text.bytes().any(|byte| byte >= 0xd6) {
-            return Self::default();
+            return Self {
+                runs: Vec::new(),
+                hidden,
+            };
         }
         let mut runs = Vec::new();
         let finish = |run: Run, runs: &mut Vec<(Range<usize>, Stored)>| match run.votes.signum() {
@@ -570,7 +595,7 @@ impl Order {
             finish(run, &mut runs);
         }
         runs.sort_by_key(|(span, _)| span.start);
-        Self { runs }
+        Self { runs, hidden }
     }
 
     /// How the run holding byte `at` was stored, where a run holds it and its glyphs decided.
@@ -585,6 +610,107 @@ impl Order {
         self.runs
             .len()
             .saturating_mul(size_of::<(Range<usize>, Stored)>())
+            .saturating_add(self.hidden.heap_bytes())
+    }
+}
+
+/// The bytes of a readback whose codes ISO 32000-2 §8.11 hid: what a copy leaves out and a search
+/// compares past, as [`reachable`] is what a pointer and a highlight leave out (ADR 7125).
+///
+/// Each range is a run of hidden codes and the whitespace before it, back to the code before the
+/// run. That whitespace is the separator `separate_text` wrote *for* the run's first show string,
+/// so a page reading `before`, a hidden section and `after` copies as `before after`, with the
+/// separator the shown `after` brought, rather than with two. Text between codes that is not
+/// whitespace — a replacement `/ActualText` wrote — is never taken in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Hidden {
+    /// Sorted, disjoint and not touching.
+    ranges: Vec<Range<usize>>,
+}
+
+impl Hidden {
+    /// The hidden bytes of `text`, whose text layer is `placed`.
+    pub(crate) fn of(text: &str, placed: &[Placed]) -> Self {
+        // Almost every page has no hidden code, and this is asked as every page is drawn.
+        if placed.iter().all(reachable) {
+            return Self::default();
+        }
+        // Sorted by where each code's readback begins: §14.8.2.5.3's reversal appends a show
+        // string's codes in the opposite order to their places.
+        let mut codes: Vec<(Range<usize>, bool)> = placed
+            .iter()
+            .map(|entry| (entry.span.clone(), !reachable(entry)))
+            .collect();
+        codes.sort_by_key(|(span, _)| span.start);
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        let mut previous_end = 0;
+        for (span, hidden) in codes {
+            if hidden {
+                let separated = previous_end <= span.start
+                    && text
+                        .get(previous_end..span.start)
+                        .is_some_and(|gap| gap.chars().all(char::is_whitespace));
+                let start = if separated { previous_end } else { span.start };
+                match ranges.last_mut() {
+                    Some(last) if last.end >= start => last.end = last.end.max(span.end),
+                    _ => ranges.push(start..span.end),
+                }
+            }
+            previous_end = previous_end.max(span.end);
+        }
+        ranges.retain(|range| !range.is_empty());
+        Self { ranges }
+    }
+
+    /// Whether byte `at` of the readback is hidden.
+    pub(crate) fn hides(&self, at: usize) -> bool {
+        let after = self.ranges.partition_point(|range| range.start <= at);
+        after
+            .checked_sub(1)
+            .and_then(|index| self.ranges.get(index))
+            .is_some_and(|range| range.contains(&at))
+    }
+
+    /// The pieces of `range` that are not hidden, in order; empty ones left out.
+    pub(crate) fn shown(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let mut pieces = Vec::new();
+        let mut from = range.start;
+        for hidden in &self.ranges {
+            if hidden.end <= from || hidden.start >= range.end {
+                continue;
+            }
+            if hidden.start > from {
+                pieces.push(from..hidden.start);
+            }
+            from = from.max(hidden.end);
+        }
+        if from < range.end {
+            pieces.push(from..range.end);
+        }
+        pieces
+    }
+
+    /// `text`'s bytes `range` without the hidden ones: borrowed where nothing in it is hidden,
+    /// which is every selection on a page with no hidden code.
+    pub(crate) fn text<'t>(&self, text: &'t str, range: Range<usize>) -> std::borrow::Cow<'t, str> {
+        let touched = self
+            .ranges
+            .iter()
+            .any(|hidden| hidden.start < range.end && hidden.end > range.start);
+        if !touched {
+            return std::borrow::Cow::Borrowed(text.get(range).unwrap_or_default());
+        }
+        std::borrow::Cow::Owned(
+            self.shown(range)
+                .into_iter()
+                .filter_map(|piece| text.get(piece))
+                .collect(),
+        )
+    }
+
+    /// The bytes this holds beyond its own size.
+    fn heap_bytes(&self) -> usize {
+        self.ranges.len().saturating_mul(size_of::<Range<usize>>())
     }
 }
 
@@ -798,7 +924,14 @@ impl<'t, 'o, 's> Cursor<'t, 'o, 's> {
     /// The next unit, reading the next character when this one's are all taken.
     fn peek(&mut self) -> Option<char> {
         if self.taken == self.scratch.units.len() {
-            let (at, character) = self.characters.next()?;
+            // A hidden character is compared past, as though the page did not hold it, so a
+            // phrase the screen shows whole is found across a hidden section (ADR 7125).
+            let (at, character) = loop {
+                let (at, character) = self.characters.next()?;
+                if !self.order.hidden.hides(self.offset.saturating_add(at)) {
+                    break (at, character);
+                }
+            };
             self.scratch.units.clear();
             self.taken = 0;
             self.end = at.saturating_add(character.len_utf8());
@@ -895,8 +1028,11 @@ fn lowered(letter: char, spare: &mut Vec<char>, into: &mut Vec<char>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Order, find as find_ordered, logical_copy, quads_for, rejoined};
-    use pdf_model::content::Placed;
+    use super::{
+        Hidden, Order, find as find_ordered, logical_copy, over_text, position_at, quads_for,
+        rejoined,
+    };
+    use pdf_model::content::{Placed, Presence};
 
     /// [`super::find`] over a page whose glyph positions decided nothing.
     fn find(text: &str, needle: &str) -> Vec<(usize, usize)> {
@@ -924,6 +1060,7 @@ mod tests {
                         left,
                         height,
                     ],
+                    presence: Presence::Shown,
                 }
             })
             .collect()
@@ -1115,6 +1252,7 @@ mod tests {
                 Placed {
                     span: at..at.saturating_add(character.len_utf8()),
                     quad: [left, 0.0, left + 10.0, 0.0, left + 10.0, 12.0, left, 12.0],
+                    presence: Presence::Shown,
                 }
             })
             .collect();
@@ -1315,6 +1453,7 @@ mod tests {
                         origin,
                         12.0,
                     ],
+                    presence: Presence::Shown,
                 }
             })
             .collect();
@@ -1348,18 +1487,22 @@ mod tests {
             Placed {
                 span: 0..2,
                 quad: quad(0.0, 100.0),
+                presence: Presence::Shown,
             },
             Placed {
                 span: 2..4,
                 quad: quad(10.0, 100.0),
+                presence: Presence::Shown,
             },
             Placed {
                 span: 5..7,
                 quad: quad(10.0, 80.0),
+                presence: Presence::Shown,
             },
             Placed {
                 span: 7..9,
                 quad: quad(0.0, 80.0),
+                presence: Presence::Shown,
             },
         ];
         let order = Order::of(text, &placed);
@@ -1368,5 +1511,87 @@ mod tests {
         assert_eq!(find_ordered(text, typed, &order), vec![(0, 4)]);
         let other = "\u{628}\u{627}";
         assert_eq!(find_ordered(text, other, &order), vec![(5, 9)]);
+    }
+
+    /// `before hidden after` on one line, one code a character with a box ten units wide, the
+    /// middle word on a layer that is off; the separator before it is the one `separate_text`
+    /// wrote for it.
+    fn hidden_middle() -> (String, Vec<Placed>) {
+        let text = "before hidden after".to_owned();
+        let placed = text
+            .char_indices()
+            .filter(|(_, character)| !character.is_whitespace())
+            .map(|(at, _)| {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "test code: a few dozen glyphs, exact in f32"
+                )]
+                let left = at as f32 * 10.0;
+                Placed {
+                    span: at..at.saturating_add(1),
+                    quad: [left, 0.0, left + 10.0, 0.0, left + 10.0, 12.0, left, 12.0],
+                    presence: if (7..13).contains(&at) {
+                        Presence::HiddenByOptionalContent
+                    } else {
+                        Presence::Shown
+                    },
+                }
+            })
+            .collect();
+        (text, placed)
+    }
+
+    #[test]
+    fn a_hidden_section_is_neither_pointed_at_nor_highlighted_nor_copied() {
+        // ADR 7125's choice: what §8.11 hid, a pointer does not reach. The point over the middle
+        // of `hidden` (byte 10, x 105) is nearest a shown glyph only at a hidden word's edge, so
+        // it lands on the space after `before` or before `after`, never inside the section.
+        let (text, placed) = hidden_middle();
+        let landed = position_at(&placed, (105.0, 6.0)).expect("the page has shown text");
+        assert!(
+            !(7..13).contains(&landed),
+            "a point over the hidden word lands outside it: {landed}"
+        );
+        assert!(!over_text(&placed, (105.0, 6.0)), "and it is not over text");
+        assert!(over_text(&placed, (25.0, 6.0)), "while `before` is");
+        // The whole line dragged: two runs, `before` and `after`, with nothing over the gap.
+        let runs = quads_for(&placed, (0, text.len()));
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert!(
+            runs.iter().all(|run| run[2] <= 60.0 || run[0] >= 140.0),
+            "{runs:?}"
+        );
+        let hidden = Hidden::of(&text, &placed);
+        assert_eq!(hidden.text(&text, 0..text.len()), "before after");
+        assert_eq!(
+            hidden.text(&text, 0..6),
+            "before",
+            "a shown range is borrowed whole"
+        );
+        assert!(matches!(
+            hidden.text(&text, 0..6),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn a_search_finds_nothing_hidden_and_reads_a_phrase_across_a_hidden_section() {
+        let (text, placed) = hidden_middle();
+        let order = Order::of(&text, &placed);
+        assert_eq!(find_ordered(&text, "hidden", &order), Vec::new());
+        assert_eq!(find_ordered(&text, "after", &order), vec![(14, 19)]);
+        // The screen shows `before after`, and so does the search.
+        assert_eq!(find_ordered(&text, "before after", &order), vec![(0, 19)]);
+    }
+
+    #[test]
+    fn rendering_mode_three_is_not_hidden() {
+        // §9.3.6's invisible text is shown content: its presence is `Shown`, whatever it draws.
+        let (text, mut placed) = hidden_middle();
+        for entry in &mut placed {
+            entry.presence = Presence::Shown;
+        }
+        assert_eq!(Hidden::of(&text, &placed), Hidden::default());
+        assert_eq!(quads_for(&placed, (0, text.len())).len(), 1);
     }
 }

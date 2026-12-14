@@ -20,6 +20,10 @@ impl Viewer {
     /// crosses a page boundary has no such slice to be — the bytes are in two readbacks — so it
     /// is the one case that allocates, and [`Selected::text`] says which of the two a host has.
     ///
+    /// **What §8.11 hid is not in the text**, as it is not in the shapes: a drag across a section
+    /// on a layer that is off selects the text either side of it and nothing of it (ADR 7125). A
+    /// page with a hidden code inside the range is the other case that allocates.
+    ///
     /// The pages are joined by a newline. No clause states anything about it: §12.4.2 has no
     /// notion of a document-wide string and the page break is not a character in either page's
     /// readback, so this is a choice, made because a paragraph that ends at the foot of a page
@@ -28,22 +32,15 @@ impl Viewer {
         let spans = open.spans();
         let ((first, range), rest) = spans.split_first()?;
         let mut quads = self.device_quads(open, *first, *range);
-        let head = open
-            .readback(*first)?
-            .text
-            .get(range.0..range.1)
-            .unwrap_or_default();
+        let head = shown_text(open.readback(*first)?, *range);
         if rest.is_empty() {
-            return Some(Selected {
-                text: std::borrow::Cow::Borrowed(head),
-                quads,
-            });
+            return Some(Selected { text: head, quads });
         }
-        let mut text = String::from(head);
+        let mut text = head.into_owned();
         for (page, range) in rest {
             text.push('\n');
             if let Some(readback) = open.readback(*page) {
-                text.push_str(readback.text.get(range.0..range.1).unwrap_or_default());
+                text.push_str(&shown_text(readback, *range));
             }
             quads.extend(self.device_quads(open, *page, *range));
         }
@@ -861,4 +858,13 @@ fn device_box(quad: [f32; 8], origin: (f32, f32), height: f32, magnification: f3
         ];
     }
     bounds
+}
+
+/// A page's readback over `range`, less what ISO 32000-2 §8.11 hid (ADR 7125).
+fn shown_text(
+    readback: &crate::open::Readback,
+    range: (usize, usize),
+) -> std::borrow::Cow<'_, str> {
+    crate::select::Hidden::of(&readback.text, &readback.placed)
+        .text(&readback.text, range.0..range.1)
 }

@@ -31,7 +31,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use pdf_model::content::{Placed, interpret};
+use pdf_model::content::{Placed, Presence, interpret};
 use pdf_model::{Interpretation, Pages};
 use pdf_syntax::Document;
 
@@ -259,6 +259,13 @@ fn invisible_text_is_placed_too() {
         !interpretation.text_layer.is_empty(),
         "so a layer built from what was *drawn* would be empty"
     );
+    assert!(
+        interpretation
+            .text_layer
+            .iter()
+            .all(|placed| placed.presence == Presence::Shown),
+        "and invisible is not hidden: §9.3.6's mode 3 is content the page shows (ADR 7125)"
+    );
     let size = interpretation.display_list.page_size;
     for placed in &interpretation.text_layer {
         let (x, y) = centre(placed);
@@ -293,5 +300,14 @@ fn text_on_a_layer_that_is_off_is_read_back_and_placed_but_not_drawn() {
         interpretation.text_layer.len(),
         "Hidden words".len(),
         "and every code the page showed is placed"
+    );
+    // ADR 7125: each entry says §8.11 hid it, so a window can leave it out of what a pointer
+    // reaches while the redaction still finds it here.
+    assert!(
+        interpretation
+            .text_layer
+            .iter()
+            .all(|placed| placed.presence == Presence::HiddenByOptionalContent),
+        "every hidden code says so"
     );
 }

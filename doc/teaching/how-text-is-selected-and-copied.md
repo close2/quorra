@@ -181,7 +181,10 @@ reads the code back, `place_in_text_layer` builds the text rendering matrix and 
    walk of the content to one entry here per code shown, so a hidden code left out would be one it
    could not remove (ADR 5557; `crates/pdf-model/tests/text_layer.rs` and
    `crates/pdf-transform/tests/redact.rs`'s `text_on_a_layer_that_is_off_is_removed_as_drawn_text_is`
-   pin the two halves).
+   pin the two halves). Each `Placed` also records its `presence`. A hidden code is
+   `Presence::HiddenByOptionalContent`, and a mode 3 code is `Shown`, because §9.3.6's invisible text
+   is content the page shows. Stage 3 reads that field to keep a pointer off what the screen does not
+   show (ADR 7125).
 
    Two kinds of code are read back as nothing. A font refused to metrics only is
    `show.rs::advance_through_a_refused_font`'s: it moves the text matrix by each code's advance and
@@ -360,7 +363,10 @@ drag. No host computes a character.
    `Pressed` sets `Chosen::in_page` with both ends there. A drag still inside a pressed push button
    is that button's press and selects nothing (ADR 1370).
 2. **A point becomes an offset.** `crates/viewer-core/src/select.rs::position_at` finds the nearest
-   glyph by its box (zero inside it), and `position_in` projects the point onto that glyph's
+   glyph by its box (zero inside it). It considers only glyphs that `select.rs::reachable` admits,
+   and that function leaves out a code stage 1 marked hidden by optional content: §8.11.3.1 lets an
+   interactive processor choose to use the current state of the groups, and this window makes that
+   choice (ADR 7125). Then `position_in` projects the point onto that glyph's
    baseline: the left half means the position before the code's range, the right half the position
    after it. The press in the left half of `D` is offset 4, just after `Der `; the drag to the right
    half of `ker`'s `r` is offset 11. Each end is a `Spot` — a page and an offset — so a drag down a
@@ -377,7 +383,11 @@ drag. No host computes a character.
    of a line: two glyphs join where their left edges stand at the same height — the descent corner
    and the ascent corner each agree — and the second begins no further along than the first ends
    plus a line's height. The word is two runs, `Dru` with the `k` and the
-   `-` that read back as `c`, and `ker` on the next line.
+   `-` that read back as `c`, and `ker` on the next line. A hidden code inside the range adds no
+   shape, and its bytes, together with the whitespace written in front of them, are left out of the
+   text by `select.rs::Hidden`. A drag across a section on a layer that is off therefore copies the
+   words on either side of it and none of its own; the find bar compares past those bytes in the
+   same way.
 5. **Each host draws the shapes in its own colour**, in device pixels the core already computed —
    `crates/viewer-ui/src/bin/quorra/overlays.rs::selection_list` as a display list over the page,
    `crates/viewer-gtk/src/host/window.rs` and `crates/viewer-qt/src/host/input.rs::selection` for
@@ -422,7 +432,7 @@ flowchart TD
 `crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`, ADR 0118, ADR 0225,
-ADR 1370 and ADR 2086. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 1370, ADR 2086 and ADR 7125. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will, through `quorra_pointer`.
 
@@ -474,7 +484,10 @@ it is the order the shapes are in — and a person pasting the page wants the se
    asks `logical_range` for each page of `Open::spans`, and
    `crates/viewer-core/src/select.rs::logical_copy` joins the pieces: a line break for a block's
    end, a tab for a cell's, nothing inside a block, with the readback's own whitespace at either
-   side of a boundary giving way to the boundary's. The pages' copies are joined by a line break,
+   side of a boundary giving way to the boundary's. Before the join, each piece is split around the
+   bytes stage 3's `Hidden` leaves out, and the boundary the structure stated stays on the first
+   part, so a section on a layer that is off is left out of this copy as it is left out of the
+   other (ADR 7125). The pages' copies are joined by a line break,
    and one page with no logical range makes the whole selection have none: a copy is in the
    structure's order everywhere or nowhere. No clause states what a clipboard holds, so the
    three characters are a choice, written down there. `Query::LogicalSelection` is the same answer
@@ -545,7 +558,8 @@ become an ask and the page's text on the boundary is a reading, not a copy
    `crates/viewer-host/src/native_window.rs`'s for the toolkits).
 2. **The text is taken before the policy is asked.**
    `crates/viewer-core/src/viewer/editing.rs::copy` takes the selection in both orders at once — page
-   order through `crates/viewer-core/src/select.rs::rejoined`, logical order through stage 4 —
+   order through `crates/viewer-core/src/select.rs::rejoined`, over stage 3's text with what optional
+   content hid already left out, and logical order through stage 4 —
    because under the `ask` level the answer may come after the person has dragged elsewhere, and a
    `yes` must release what they were asked about. Then the standing of `Operation::Extract` decides:
    refused (`Event::Refused`), granted (`Event::Copied`), granted with a warning, or held as

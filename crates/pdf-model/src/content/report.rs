@@ -1244,6 +1244,41 @@ pub struct Placed {
     /// The same space the display list is in, so a consumer that knows what scale a page was
     /// rasterised at knows where these are on the screen.
     pub quad: [f32; 8],
+    /// Whether ISO 32000-2 §8.11 left the code's content on the page.
+    ///
+    /// Every code shown is placed, a hidden one included (ADR 5557: a redaction reads this layer
+    /// by index and must reach text a reader has switched off), so a consumer that offers a
+    /// pointer only what is on the screen tells the two apart here (ADR 7125).
+    pub presence: Presence,
+}
+
+/// Whether a code's content is on the page as far as ISO 32000-2 §8.11's optional content
+/// decides.
+///
+/// §8.11.3.1 hides a section's marks and nothing else, so a hidden code still has a readback and
+/// a place: what it lacks is a mark. Rendering mode 3 is **not** this — §9.3.6's "neither fill
+/// nor stroke" text is content the page shows, which makes no mark and which a person selects
+/// under a scanned page, and it stays [`Presence::Shown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Presence {
+    /// No optional content hides the code: it is drawn under whatever its rendering mode says.
+    #[default]
+    Shown,
+    /// The code was shown inside content §8.11 hides — a marked-content sequence whose `/OC`
+    /// names a group or membership dictionary that is off under the configuration in force.
+    HiddenByOptionalContent,
+}
+
+impl Presence {
+    /// The presence of content interpreted while `hidden` says whether §8.11 hides it.
+    #[must_use]
+    pub fn of(hidden: bool) -> Self {
+        if hidden {
+            Self::HiddenByOptionalContent
+        } else {
+            Self::Shown
+        }
+    }
 }
 
 /// One §14.8.2.2 artifact, and the range of [`Interpretation::text`] it covers.

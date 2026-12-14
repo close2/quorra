@@ -1071,6 +1071,27 @@ impl Viewer {
                 },
                 range.0..range.1,
             )?;
+            // What §8.11 hid leaves the copy as it leaves the page-order one: each piece less its
+            // hidden bytes, the first part keeping the boundary the structure put before it
+            // (ADR 7125).
+            let hidden = crate::select::Hidden::of(&readback.text, &readback.placed);
+            let pieces: Vec<pdf_model::structure::LogicalPiece> =
+                pieces
+                    .into_iter()
+                    .flat_map(|piece| {
+                        let after = piece.after;
+                        hidden.shown(piece.range).into_iter().enumerate().map(
+                            move |(index, range)| pdf_model::structure::LogicalPiece {
+                                range,
+                                after: if index == 0 {
+                                    after
+                                } else {
+                                    pdf_model::structure::Boundary::Flow
+                                },
+                            },
+                        )
+                    })
+                    .collect();
             ordered.push(crate::select::logical_copy(&readback.text, &pieces));
         }
         Some(ordered.join("\n"))
