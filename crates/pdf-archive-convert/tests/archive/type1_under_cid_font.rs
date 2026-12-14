@@ -123,9 +123,13 @@ fn flexed() -> Vec<u8> {
 
 /// The program: `.notdef`, `A`, `acute`, `Aacute` (a `seac` of the two) and `F` (a flex), in that
 /// order, so CIDs 1 to 4 select them under §9.7.4.2's rule; with its `/Length1` and `/Length2`.
+///
+/// It states the entries the Adobe Type 1 Font Format requires of every program — `FontType` 1
+/// (section 2.3), `BlueValues`, `MinFeature` and `password` (sections 5.3 and 5.13) — so a
+/// conversion is not refused on `fonts/type1-programs-follow-their-format` (ADR 7237).
 fn program() -> (Vec<u8>, usize, usize) {
     let mut private = b"dup /Private 8 dict dup begin\n/RD{string currentfile exch readstring pop}\
-        executeonly def\n/ND{noaccess def}executeonly def\n/NP{noaccess put}executeonly def\n"
+        executeonly def\n/ND{noaccess def}executeonly def\n/NP{noaccess put}executeonly def\n/BlueValues [] def\n/MinFeature {16 16} def\n/password 5839 def\n"
         .to_vec();
     let subrs = standard_subrs();
     private.extend_from_slice(format!("/Subrs {} array\n", subrs.len()).as_bytes());
@@ -152,7 +156,7 @@ fn program() -> (Vec<u8>, usize, usize) {
     private
         .extend_from_slice(b"end\nend\nreadonly put\nnoaccess put\nmark currentfile closefile\n");
     let section = encrypt(&[b"\xff\xff\xff\xff".to_vec(), private].concat(), 55665);
-    let mut data = b"%!PS-AdobeFont-1.0: Fixture 001\n/FontName /Fixture def\n\
+    let mut data = b"%!PS-AdobeFont-1.0: Fixture 001\n/FontType 1 def\n/FontName /Fixture def\n\
         /FontMatrix [0.001 0 0 0.001 0 0] readonly def\n/Encoding StandardEncoding def\n\
         currentfile eexec\n"
         .to_vec();

@@ -1101,6 +1101,11 @@ cd fuzz && cargo +nightly fuzz run cff_conformance -- -max_total_time=600 -rss_l
   # verdict is a function of the bytes, at most `MOST_DEPARTURES` listed and the rest counted, and
   # every departure located inside the program. Seeded by `fuzz/seeds.sh` with `cff_write`'s
   # recipe, whose three request bytes this target skips.
+cd fuzz && cargo +nightly fuzz run type1_conformance -- -max_total_time=600 -rss_limit_mb=2048 -timeout=10
+  # The reader that holds a Type 1 program to the Adobe Type 1 Font Format's structure (ADR 7237):
+  # the verdict is a function of the bytes, at most `MOST_DEPARTURES` listed and the rest counted,
+  # and every departure located inside the program. Seeded by `fuzz/seeds.sh` with `type1_write`'s
+  # recipe, whose two request bytes this target reads as the division it judges.
 cd fuzz && cargo +nightly fuzz run type1_write  -- -max_total_time=600 -rss_limit_mb=3072 -timeout=30
   # The writer that grows a simple font's Type 1 program by glyphs for its codes on `.notdef` (ADRs
   # 2620, 2650): the `eexec` section decrypted and written again with `.notdef`'s charstring under

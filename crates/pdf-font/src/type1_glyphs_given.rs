@@ -12,7 +12,8 @@
 //! and encrypting the section again; the header and the trailer are copied — a carriage return
 //! in the white space after `eexec` written as a line feed, for the reason
 //! `Sections::header_written` gives — so `/Length1` and `/Length3` keep their values and
-//! `/Length2` is the new section's length.
+//! `/Length2` is the new section's length. A trailer of white space alone is no fixed-content
+//! portion and is not written, `/Length3` then 0 (ADR 7237).
 //!
 //! **The reading is proved twice before a program is returned** (trap 301): this module's own
 //! scan of the rewritten section must find every entry the program held, byte for byte, and each
@@ -237,7 +238,8 @@ struct Sections<'a> {
 impl<'a> Sections<'a> {
     /// The header, which ends in `eexec` and the white space after it; a binary section, which
     /// the header's PFB segment marker or a hexadecimal section would rule out (section 7.2
-    /// distinguishes the two forms by the first four bytes); and the trailer.
+    /// distinguishes the two forms by the first four bytes); and the trailer, which is empty where
+    /// it holds only white space.
     fn of(data: &'a [u8], length1: usize, length2: usize) -> Result<Self, Type1Error> {
         let end = length1
             .checked_add(length2)
@@ -245,7 +247,16 @@ impl<'a> Sections<'a> {
             .ok_or_else(|| not_written("Length1 and Length2 pass the program's end"))?;
         let header = &data[..length1];
         let encrypted = &data[length1..end];
+        // A trailer of white space alone holds none of the zeros and `cleartomark` section 2.3
+        // puts after the section, so it is no fixed-content portion: written, it would state a
+        // `/Length3` the portion is not (ADR 7237). It is left out, as §9.9 lets a `/Length3` of
+        // 0 say the portion was.
         let trailer = &data[end..];
+        let trailer = if trailer.iter().all(|byte| is_white(*byte)) {
+            &trailer[..0]
+        } else {
+            trailer
+        };
         let stated = header
             .iter()
             .rposition(|byte| !is_white(*byte))

@@ -70,6 +70,25 @@ fn every_len_iv_and_spelling_is_kept_and_the_trailer_with_it() {
 }
 
 #[test]
+fn a_trailer_of_white_space_alone_is_no_fixed_content_portion_and_is_left_out() {
+    // Adobe Type 1 Font Format section 2.3: the fixed-content portion is 512 zeros and
+    // `cleartomark`; a line ending after `/Length2`'s bytes is none of it, and stated as a
+    // `/Length3` of 1 it would claim a portion that is not there (ADR 7237).
+    let shape = Shape {
+        trailer: b"\r",
+        ..PLAIN
+    };
+    let (data, lengths) = program(&[(".notdef", empty(250)), ("A", boxed(700))], &shape);
+    let a = index_of(&Program::parse(&data).expect("reads"), "A");
+    let restated = with_advances(&data, lengths, &BTreeMap::from([(a, 611)])).expect("restated");
+    assert_eq!(restated.lengths[2], 0);
+    assert_eq!(
+        restated.lengths.iter().sum::<usize>(),
+        restated.program.len()
+    );
+}
+
+#[test]
 fn an_sbw_width_is_restated_and_a_charstring_that_opens_otherwise_is_refused() {
     let mut sbw = vec![];
     for value in [10, 0, 500, 0] {

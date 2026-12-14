@@ -18,5 +18,6 @@
 #
 # One identifier a line, sorted, no blank lines. Lines starting with `#` are comments.
 fonts/compact-font-programs-follow-their-format
+fonts/type1-programs-follow-their-format
 metadata/xmp-packets-describe-one-resource
 metadata/xmp-packets-use-only-the-rdf-xmp-presents

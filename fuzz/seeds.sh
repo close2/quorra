@@ -115,6 +115,11 @@ seed() {
     cff_conformance)
         documents | python3 "$here/seed_streams.py" cff_write "$root/$t" -
         ;;
+    # `type1_conformance` reads `type1_write`'s two request bytes as the division it judges, so it
+    # takes that target's seeds: every embedded Type 1 program, one of each shape.
+    type1_conformance)
+        documents | python3 "$here/seed_streams.py" type1_write "$root/$t" -
+        ;;
     # §7.4.7 and §7.4.9: the codestreams of the documents naming either filter, in the framing
     # each target reads, written whole into a scratch directory beside the build output and then
     # the smallest of each shape `seed_codecs.py` states kept.

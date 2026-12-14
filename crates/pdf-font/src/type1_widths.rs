@@ -9,7 +9,8 @@
 //! leading bytes as they were — encrypting the charstring again, writing its new byte count
 //! before its reader token, and encrypting the section again. Nothing else in the program
 //! changes: every other entry is copied byte for byte, and the header and trailer are written as
-//! [`super::with_glyphs_given`] writes them, so `/Length1` and `/Length3` keep their values.
+//! [`super::with_glyphs_given`] writes them, so `/Length1` and `/Length3` keep their values — but
+//! for a trailer of white space alone, which is no fixed-content portion and is left out.
 //!
 //! The width is the only number that moves: section 6.4 makes `sbx` (and `sby`) the side bearing
 //! the outline starts from and `wx` (and `wy`) where the next glyph starts, so an outline drawn

@@ -260,7 +260,10 @@ one is evaluated to its answer. No static pre-scan exists: it would be a second
 charstring interpreter in a crate that reads them through `read-fonts` precisely to have one.
 `crates/pdf-font/src/cff_conformance.rs`, mounted from `cff.rs` as `cff::conformance`, is not on
 this path either: it is the PDF/A validator's reader of a bare CFF's layout against Technical Note
-#5176 (ADR 7173), runs only when a file is judged, and interprets no charstring.
+#5176 (ADR 7173), runs only when a file is judged, and interprets no charstring. Its Type 1
+counterpart, `crates/pdf-font/src/type1_conformance.rs` mounted from `type1.rs` as
+`type1::conformance` (ADR 7237), is off the path the same way: it decrypts a program's portions and
+counts each charstring's random bytes, and runs none of them.
 
 ```mermaid
 flowchart TD

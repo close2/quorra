@@ -165,10 +165,13 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         applies: Applies::Always,
         check: Check::Unchecked(
             "judging a font program against its own format specification is a validator of \
-             sfnt and Type 1 that nothing in this tree is, and of a CFF program's Type 2 \
-             charstrings under Technical Note #5177; doc/adr/6439 says what each would take. A \
-             bare CFF program's structure under Technical Note #5176 is judged by \
-             fonts/compact-font-programs-follow-their-format (doc/adr/7173). `pdf-font` reads \
+             sfnt that nothing in this tree is, and of the charstrings' commands — a CFF \
+             program's Type 2 charstrings under Technical Note #5177 and a Type 1 program's \
+             under the Adobe Type 1 Font Format's chapter 6; doc/adr/6439 says what each would \
+             take. A bare CFF program's structure under Technical Note #5176 is judged by \
+             fonts/compact-font-programs-follow-their-format (doc/adr/7173), and a Type 1 \
+             program's under the Adobe Type 1 Font Format by \
+             fonts/type1-programs-follow-their-format (doc/adr/7237). `pdf-font` reads \
              those formats to draw from them and reports what it could not use, not whether \
              the program is well-formed. The dictionary's \
              widths-array length is checked separately by \
@@ -218,6 +221,17 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
         applies: Applies::Always,
         check: Check::Implemented(compact_font_programs_follow_their_format),
+    },
+    Requirement {
+        id: "fonts/type1-programs-follow-their-format",
+        asks: "Every embedded Type 1 font program shall be written as the Adobe Type 1 Font \
+               Format writes the format — its opening comment, a clear-text portion ending in \
+               eexec, an encrypted portion that decrypts to its Private and CharStrings \
+               dictionaries with the entries the format requires of them, and the zeros and \
+               cleartomark of its fixed-content portion.",
+        clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
+        applies: Applies::Always,
+        check: Check::Implemented(type1_programs_follow_their_format),
     },
     Requirement {
         id: "fonts/font-dictionary-states-its-subtype",
@@ -1109,6 +1123,133 @@ fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &
             );
         }
     }
+}
+
+/// Every embedded Type 1 program whose bytes depart from the structure Adobe Type 1 Font Format
+/// gives the format.
+///
+/// ISO 32000-2 §9.9's Table 124 holds a `/FontFile` program to that specification (and/or Technical
+/// Note #5015, whose additions are entries the judge does not hold either way); ISO 19005-2 section
+/// 6.2.11.2 and ISO 19005-4 section 6.2.10.2 hold a conforming file to it.
+/// [`pdf_font::type1::conformance::judge`] reads the program's three portions and names each
+/// departure with the section it breaks; which rules it holds a program to, and which it does
+/// not, is its module comment and ADR 7237. The population is every program a font descriptor
+/// files under `/FontFile`, drawn or not, whose bytes are a Type 1 program ([`type1_program`]); a
+/// stream that does not decode, or decodes to nothing, is `fonts/font-programs-embedded`'s, and one
+/// in another format under that key is `fonts/font-programs-filed-by-their-format`'s. That row also
+/// reports a program framed in PFB segment headers, an encrypted portion in hexadecimal and
+/// lengths that do not divide the portions, so this one reads the program unframed and divided
+/// where its own structure divides it, and does not repeat them. One finding a program, at its
+/// stream, naming the first departure and how many there are.
+fn type1_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Findings) {
+    let document = exam.document;
+    let mut read = BTreeSet::new();
+    for (_, object) in exam.objects() {
+        let dict = match object {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            _ => continue,
+        };
+        let Some(Object::Reference(at)) = dict.get("FontFile") else {
+            continue;
+        };
+        if !read.insert(*at) {
+            continue;
+        }
+        let Object::Stream(stream) = document.get(*at) else {
+            continue;
+        };
+        let Some(data) = document
+            .decoded_stream_data(&stream)
+            .filter(|data| !data.is_empty())
+        else {
+            continue;
+        };
+        if !type1_program(&data) {
+            continue;
+        }
+        // §9.9's Table 125: a `/Length3` of 0 says the zeros and `cleartomark` were left out, for
+        // the PDF processor to add.
+        let fixed_included = document.get_key(&stream.dict, "Length3").as_integer() != Some(0);
+        let judged = match crate::type1_sections(&data) {
+            Some(sections) if sections.framed => pdf_font::type1::conformance::judge(
+                &sections.program,
+                pdf_font::type1::conformance::Portions {
+                    clear: sections.clear,
+                    encrypted: sections.encrypted,
+                    fixed_included,
+                },
+            ),
+            // Unframed, the program is judged as written, a hexadecimal encrypted portion in its
+            // own form, so that section 7.2's rules of that form are read of the bytes it has.
+            Some(sections) => {
+                let stated = |name: &str| {
+                    document
+                        .get_key(&stream.dict, name)
+                        .as_integer()
+                        .and_then(|length| usize::try_from(length).ok())
+                };
+                // Where the encrypted portion ends is §9.9's `/Length1` and `/Length2` wherever
+                // they divide the program where its portions meet: read off the bytes, its last
+                // ciphertext bytes can be zeros or white space the fixed-content portion's run
+                // would take in. Where they do not, `fonts/font-programs-filed-by-their-format`
+                // says so and the bytes' own division is judged.
+                let encrypted_end = match (stated("Length1"), stated("Length2")) {
+                    (Some(length1), Some(length2))
+                        if !sections.hexadecimal
+                            && sections.stated_by(Some(length1), Some(length2)) =>
+                    {
+                        length1.saturating_add(length2)
+                    }
+                    _ => data.len().saturating_sub(sections.fixed),
+                };
+                pdf_font::type1::conformance::judge(
+                    &data,
+                    pdf_font::type1::conformance::Portions {
+                        clear: sections.clear,
+                        encrypted: encrypted_end.saturating_sub(sections.clear),
+                        fixed_included,
+                    },
+                )
+            }
+            // A program opening as a Type 1 program whose clear text names no `eexec` is the whole
+            // of its clear text, which is the departure.
+            None => pdf_font::type1::conformance::judge(
+                &data,
+                pdf_font::type1::conformance::Portions {
+                    clear: data.len(),
+                    encrypted: 0,
+                    fixed_included,
+                },
+            ),
+        };
+        if let Some(first) = judged.departures.first() {
+            findings.record(
+                Where::object(*at),
+                format!(
+                    "the embedded Type 1 program departs from the structure Adobe Type 1 Font \
+                     Format gives the format in {} place(s); the first: {first}",
+                    judged.count()
+                ),
+            );
+        }
+    }
+}
+
+/// Whether a `/FontFile` program's bytes are a Type 1 program: one that opens with its `%!`
+/// comment, or is framed in PFB segment headers around one (`crate::type1_sections`).
+fn type1_program(data: &[u8]) -> bool {
+    data.starts_with(b"%!") || crate::type1_sections(data).is_some()
+}
+
+/// Whether the stream at `at` decodes to a Type 1 program ([`type1_program`]).
+fn filed_as_type1(document: &Document, at: ObjectId) -> bool {
+    let Object::Stream(stream) = document.get(at) else {
+        return false;
+    };
+    document
+        .decoded_stream_data(&stream)
+        .is_some_and(|data| type1_program(&data))
 }
 
 /// Whether the stream at `at` is a `/FontFile3` program filed as a bare CFF (`Type1C` or
@@ -2169,6 +2310,11 @@ pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Finding
                 // what is left unjudged, and the place says so rather than the whole program.
                 let what = if key == "FontFile3" && filed_as_bare_compact(exam.document, *at) {
                     "a CFF program, whose Type 2 charstrings were judged against no format \
+                     specification"
+                } else if key == "FontFile" && filed_as_type1(exam.document, *at) {
+                    // A Type 1 program's structure is judged by its own row (ADR 7237); its
+                    // charstrings' commands are what is left unjudged.
+                    "a Type 1 program, whose charstrings were judged against no format \
                      specification"
                 } else {
                     "a font program, judged against no format specification of its own"
@@ -4044,7 +4190,8 @@ mod tests {
         non_symbolic_truetype_uses_a_standard_encoding, private_use_codes,
         simple_font_states_its_widths, symbolic_truetype_states_no_encoding, table_124_rows,
         to_unicode_maps_every_shown_code, to_unicode_present, to_unicode_values_are_usable,
-        type3_glyph_procedures_state_their_width, widths_array_covers_character_range,
+        type1_programs_follow_their_format, type3_glyph_procedures_state_their_width,
+        widths_array_covers_character_range,
     };
 
     #[test]
@@ -4460,6 +4607,76 @@ mod tests {
         let departs = findings(&with(2), compact_font_programs_follow_their_format);
         assert_eq!(departs.len(), 1, "{departs:?}");
         assert!(departs[0].contains("major version 2"), "{departs:?}");
+    }
+
+    /// A Type 1 program laid out as Adobe Type 1 Font Format section 2.3's example lays one out, its
+    /// clear text stating `FontType` `font_type`, in hex, with the lengths Table 125 states for it.
+    fn laid_out_type1(font_type: u8) -> (String, usize, usize, usize) {
+        let clear = format!(
+            "%!FontType1-1.1: F 001.000\n11 dict begin\n/FontName /F def\n/PaintType 0 def\n\
+             /FontType {font_type} def\n/FontMatrix [0.001 0 0 0.001 0 0] readonly def\n\
+             /Encoding StandardEncoding def\n/FontBBox {{0 0 1 1}} readonly def\n\
+             currentdict end\ncurrentfile eexec\n"
+        );
+        let mut plain = b"\xa5\x5a\x00\xffdup /Private 6 dict dup begin\n\
+            /RD{string currentfile exch readstring pop}executeonly def\n\
+            /ND{noaccess def}executeonly def\n/NP{noaccess put}executeonly def\n\
+            /BlueValues [] def\n/MinFeature {16 16} def\n/password 5839 def\n\
+            2 index /CharStrings 1 dict dup begin\n/.notdef 5 RD "
+            .to_vec();
+        plain.extend_from_slice(
+            b"\x01\x02\x03\x04\x05 ND\nend\nend\nreadonly put\nnoaccess put\n\
+            dup /FontName get exch definefont pop\nmark currentfile closefile\n",
+        );
+        // Adobe Type 1 Font Format section 7.1's encryption, from section 7.2's eexec key.
+        let mut r: u16 = 55_665;
+        let cipher: Vec<u8> = plain
+            .iter()
+            .map(|&byte| {
+                let cipher = byte ^ r.to_be_bytes()[0];
+                r = u16::from(cipher)
+                    .wrapping_add(r)
+                    .wrapping_mul(52_845)
+                    .wrapping_add(22_719);
+                cipher
+            })
+            .collect();
+        let fixed = format!("{}cleartomark\n", "0".repeat(512));
+        let program = [clear.as_bytes(), &cipher, fixed.as_bytes()].concat();
+        let hex = program.iter().fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+        (hex, clear.len(), cipher.len(), fixed.len())
+    }
+
+    #[test]
+    fn a_type1_program_departing_from_its_format_is_reported_and_one_following_it_is_not() {
+        // Adobe Type 1 Font Format through §9.9's Table 124, at ISO 19005-2 section 6.2.11.2 and
+        // ISO 19005-4 section 6.2.10.2 (ADR 7237); section 2.3 makes FontType 1.
+        let with = |font_type: u8| {
+            let (hex, length1, length2, length3) = laid_out_type1(font_type);
+            let hex = format!("{hex}>");
+            page_with(
+                "BT /F1 12 Tf (hi) Tj ET",
+                &format!(
+                    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /F /FirstChar 104 \
+                     /LastChar 105 /Widths [500 500] /FontDescriptor 6 0 R >>\nendobj\n6 0 obj\n\
+                     << /Type /FontDescriptor /FontName /F /Flags 32 /FontBBox [0 0 1 1] \
+                     /ItalicAngle 0 /Ascent 1 /Descent 0 /CapHeight 1 /StemV 1 /FontFile 7 0 R \
+                     >>\nendobj\n7 0 obj\n<< /Filter /ASCIIHexDecode /Length {} /Length1 {length1} \
+                     /Length2 {length2} /Length3 {length3} >>\nstream\n{hex}\nendstream\nendobj\n",
+                    hex.len()
+                ),
+            )
+        };
+        assert_eq!(
+            findings(&with(1), type1_programs_follow_their_format),
+            Vec::<String>::new()
+        );
+        let departs = findings(&with(3), type1_programs_follow_their_format);
+        assert_eq!(departs.len(), 1, "{departs:?}");
+        assert!(departs[0].contains("FontType is not 1"), "{departs:?}");
     }
 
     #[test]

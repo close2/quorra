@@ -65,6 +65,8 @@ pub use glyphs_given::{
     AdvancesRestated, GlyphsGiven, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, with_advances,
     with_glyphs_given,
 };
+#[path = "type1_conformance.rs"]
+pub mod conformance;
 #[path = "type1_to_cff.rs"]
 mod to_cff;
 pub use to_cff::{MOST_GLYPHS, as_cid_keyed_cff};
