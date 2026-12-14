@@ -1241,7 +1241,12 @@ fn type1_divided<'d>(
             .as_integer()
             .and_then(|length| usize::try_from(length).ok())
     };
-    crate::type1_sections::type1_portions(data, stated("Length1"), stated("Length2"), fixed_included)
+    crate::type1_sections::type1_portions(
+        data,
+        stated("Length1"),
+        stated("Length2"),
+        fixed_included,
+    )
 }
 
 /// Whether a `/FontFile` program's bytes are a Type 1 program: one that opens with its `%!`
