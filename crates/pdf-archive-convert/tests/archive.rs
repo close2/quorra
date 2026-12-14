@@ -1883,6 +1883,7 @@ fn image_interpolation_is_a_loss_and_needs_authorising() {
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -2071,6 +2072,7 @@ fn an_annotation_stating_no_flags_is_made_printable_only_with_authorisation() {
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -2479,6 +2481,7 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -6721,78 +6724,6 @@ fn an_appearance_subdictionary_collapses_to_the_state_the_annotation_selects() {
 }
 
 #[test]
-fn an_appearance_subdictionary_with_no_state_stays_refused() {
-    // The half `doc/pdf-a-mitigations.md` section 6 leaves without an answer: with no `/AS`,
-    // nothing in the file says which state the document is in, and choosing one is the half of
-    // `doc/questions/A48`'s line this converter does not cross.
-    let source = Conforming {
-        page: "/Annots [6 0 R]".to_owned(),
-        objects: vec![
-            "<< /Type /Annot /Subtype /Stamp /Rect [10 10 90 90] /F 4 \
-             /AP << /N << /On 7 0 R >> >> >>"
-                .to_owned(),
-            "<< /Type /XObject /Subtype /Form /BBox [0 0 80 80] /Length 0 >>\nstream\n\nendstream"
-                .to_owned(),
-        ],
-        ..Conforming::default()
-    }
-    .build();
-    let (report, output) = to_part_four(&source);
-    assert!(matches!(
-        decision(&report, "annotations/normal-appearance-shape"),
-        Decision::Refused(Because::NotBuiltYet(_))
-    ));
-    assert!(output.is_none(), "and no file is written");
-}
-
-#[test]
-fn each_shape_the_appearance_requirement_fails_in_is_refused_by_its_own_sentence() {
-    // One sentence per shape, so a census counts what the files hold (trap 252). An `N` naming
-    // object 0 states no normal appearance: §7.3.10 reads a reference to an undefined object as
-    // one to null, and §7.3.7 an entry whose value is null as no entry. The `/D` beside it is
-    // what keeps the dictionary from stating nothing at all, which `doc/adr/2752` takes away
-    // (`button_appearances`). An `/AS` naming a state
-    // the subdictionary does not hold selects nothing, which is not the subdictionary with no
-    // `/AS` at all.
-    for (annotation, says) in [
-        (
-            "<< /Type /Annot /Subtype /Stamp /Rect [10 10 90 90] /F 4 /AP << /N 0 0 R /D 7 0 R >> >>",
-            "states no N entry",
-        ),
-        (
-            "<< /Type /Annot /Subtype /Stamp /Rect [10 10 90 90] /F 4 /AS /Gone \
-             /AP << /N << /On 7 0 R >> >> >>",
-            "names a state the subdictionary does not hold",
-        ),
-        (
-            "<< /Type /Annot /Subtype /Stamp /Rect [10 10 90 90] /F 4 /AP << /N << /On 7 0 R >> >> >>",
-            "states no AS entry",
-        ),
-    ] {
-        let source = Conforming {
-            page: "/Annots [6 0 R]".to_owned(),
-            objects: vec![
-                annotation.to_owned(),
-                "<< /Type /XObject /Subtype /Form /BBox [0 0 80 80] /Length 0 >>\nstream\n\nendstream"
-                    .to_owned(),
-            ],
-            ..Conforming::default()
-        }
-        .build();
-        let (report, output) = to_part_four(&source);
-        assert!(
-            matches!(
-                decision(&report, "annotations/normal-appearance-shape"),
-                Decision::Refused(Because::NotBuiltYet(why)) if why.contains(says)
-            ),
-            "{annotation}: {:?}",
-            decision(&report, "annotations/normal-appearance-shape")
-        );
-        assert!(output.is_none(), "and no file is written");
-    }
-}
-
-#[test]
 fn a_push_buttons_single_stream_becomes_a_subdictionary_its_state_selects() {
     // ISO 19005-2 section 6.3.3 and ISO 19005-4 section 6.3.3 require a button widget's normal
     // appearance to be a subdictionary, and TechNote 0010's A012 reads a push button into that
@@ -7306,6 +7237,7 @@ fn a_signature_widgets_missing_flags_are_answered_by_the_annotation_rule_that_st
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -8658,6 +8590,7 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8740,6 +8673,7 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8824,6 +8758,7 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -8897,6 +8832,7 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -12401,6 +12337,7 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -12791,6 +12728,7 @@ fn an_annotation_that_drew_nothing_refuses_a_preserve_by_name() {
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     };
     let (report, output) = convert(&source, target, authorised);
     let output = output.expect("the authorised loss converts");
@@ -12857,6 +12795,7 @@ fn every_loss() -> Authorisations {
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
+        unselected_appearance: false,
     }
 }
 
@@ -16002,8 +15941,11 @@ fn a_rollover_appearance_goes_only_with_authorisation() {
 fn an_appearance_dictionary_with_nothing_to_fall_back_to_is_refused() {
     // §12.5.5's Table 170 makes the normal appearance the default of both keys the parts forbid,
     // so where the dictionary states no /N the removal falls back to nothing — and this converter
-    // says so rather than leaving an appearance dictionary that describes no appearance.
-    let source = an_annotation_stating("4", "<< /D 7 0 R >>");
+    // says so rather than leaving an appearance dictionary that describes no appearance. The
+    // square's /C gives it a border §12.5.6.8 draws, so the window shows the viewer's own
+    // construction rather than nothing, and the case is not one whose appearance selects nothing
+    // (`archive/unselected_appearance.rs`, ADR 7093).
+    let source = an_annotation_stating("4 /C [1 0 0]", "<< /D 7 0 R >>");
     let target = Target::Four(Flavour::Plain);
     let row = "annotations/appearance-dictionary-holds-only-normal";
     let authorised = Authorisations {
@@ -20091,6 +20033,8 @@ mod no_descendant;
 mod same_kind_substitute;
 #[path = "archive/twin_codes.rs"]
 mod twin_codes;
+#[path = "archive/unselected_appearance.rs"]
+mod unselected_appearance;
 
 #[test]
 fn a_soft_mask_group_stating_no_resources_is_given_its_own_for_the_default() {

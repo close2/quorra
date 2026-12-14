@@ -1378,7 +1378,7 @@ fn met_by_the_normal_again(decided: &mut [Decided], prepared: &Prepared) {
     if !prepared
         .extra_appearance_states
         .as_ref()
-        .is_ok_and(|states| states.only_the_normal_again)
+        .is_ok_and(|states| states.only_the_normal_again && states.unselected.is_empty())
     {
         return;
     }
@@ -2750,8 +2750,14 @@ fn rewrites_wanted(
     // overprint mode a DeviceCMYK mark was painted under, are named there before they go
     // (`doc/adr/2693`), and so is a stream whose ASCII data stops before its marker before it is
     // written as the bytes decoded (`doc/adr/3494`), and a stream whose data decodes only in part
-    // (ADR 3522).
-    let recorded_removal = wanted.contains(&Rewrite::TransferFunctionRemoved)
+    // (ADR 3522). An annotation whose appearance dictionary selected nothing is named there before
+    // its unselected appearances go, wherever a decision carries that loss (ADR 7093).
+    let unselected = conversion.decided.iter().any(|decided| {
+        matches!(decided.decision, Decision::Authorised { losses, .. }
+            if losses.contains(Loss::UnselectedAppearance))
+    });
+    let recorded_removal = unselected
+        || wanted.contains(&Rewrite::TransferFunctionRemoved)
         || wanted.contains(&Rewrite::ParentTreeRebuilt)
         || wanted.contains(&Rewrite::HalftoneNameRemoved)
         || wanted.contains(&Rewrite::OverprintModeZeroed)

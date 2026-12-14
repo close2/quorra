@@ -139,6 +139,13 @@ const NO_PLACE_TO_RECORD_A_PRESS: &str = "taking a halftone's name, or an overpr
      file's own xmpMM:History, and this document's XMP packet will not take that entry - so the \
      statement stays and no file is written (doc/adr/2693)";
 
+/// Why an annotation selecting no appearance was not written drawing nothing though the loss
+/// `unselected-appearance` was authorised.
+const NO_PLACE_TO_RECORD_UNSELECTED: &str = "writing an annotation whose appearance dictionary \
+     selects no stream as one drawing nothing names it and the states that leave the file in this \
+     file's own xmpMM:History, and this document's XMP packet will not take that entry - so the \
+     annotation stays as it is and no file is written (doc/adr/7093)";
+
 /// Why a run was not written as the number this reader draws even though the loss was authorised.
 const NO_PLACE_TO_RECORD_A_RUN: &str = "writing a run as the number this reader draws names \
      each run in this file's own xmpMM:History, and this document's XMP packet will not take that \
@@ -421,6 +428,9 @@ pub(super) struct Prepared {
     /// Whether the file's history can name each halftone whose `HalftoneName` goes
     /// (`doc/adr/2693`).
     pub(super) halftone_names_recorded: Result<(), Because>,
+    /// Whether the file's history can name each annotation whose appearance dictionary selected
+    /// no stream and is written drawing nothing (ADR 7093).
+    pub(super) unselected_recorded: Result<(), Because>,
     /// Whether the file's history can name each graphics state whose overprint mode 1 goes where
     /// that is the loss `overprint-mode` (`doc/adr/2693`).
     pub(super) overprint_modes_recorded: Result<(), Because>,
@@ -1543,6 +1553,11 @@ impl Prepared {
         let halftone_name_history = wanted(Rewrite::HalftoneNameRemoved)
             .then(|| super::halftones::name_history(document, input))
             .flatten();
+        // The annotations written drawing the nothing their appearance dictionary selected are
+        // named in the same history, the loss `unselected-appearance` (ADR 7093).
+        let unselected_history = wanted(Rewrite::NormalAppearanceFromState)
+            .then(|| sites::unselected_history(document, input))
+            .flatten();
         // The table answers the overprint site with the restatement and the decision turns it into
         // the loss where a DeviceCMYK mark was governed, so the site is asked for by the first.
         let overprint_mode_history = survey
@@ -1806,6 +1821,7 @@ impl Prepared {
                 transfers: transfer_history.as_deref(),
                 smoothing: smoothing_history.as_deref(),
                 halftone_names: halftone_name_history.as_deref(),
+                unselected: unselected_history.as_deref(),
                 overprint_modes: overprint_mode_history.as_deref(),
                 default_overprint_modes: default_overprint_history.as_deref(),
                 as_drawn: as_drawn_history.as_deref(),
@@ -1957,6 +1973,10 @@ impl Prepared {
             _ => Ok(()),
         };
         let halftone_names_recorded = press_recorded(halftone_name_history.as_ref());
+        let unselected_recorded = match unselected_history {
+            Some(_) if !recorded_it => Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_UNSELECTED)),
+            _ => Ok(()),
+        };
         let overprint_modes_recorded = press_recorded(overprint_mode_history.as_ref());
         // And for the restated `xmp:ModifyDate`: the entry is where the packet's own former value
         // stays in the file, so a packet that will not take it withdraws the restatement
@@ -2127,6 +2147,7 @@ impl Prepared {
             ended_by_retyping,
             smoothing_recorded,
             halftone_names_recorded,
+            unselected_recorded,
             overprint_modes_recorded,
             as_drawn_recorded,
             type3_widths_recorded,
@@ -2250,9 +2271,13 @@ impl Prepared {
             Rewrite::RenderingIntent => self.owed.rendering_intents.as_ref().err().cloned(),
             Rewrite::BlendModeNormal => self.owed.blend_modes.as_ref().err().cloned(),
             Rewrite::MetadataStreamType => self.owed.untyped_metadata.as_ref().err().cloned(),
-            Rewrite::NormalAppearanceFromState => {
-                self.owed.appearance_states.as_ref().err().cloned()
-            }
+            Rewrite::NormalAppearanceFromState => self
+                .owed
+                .appearance_states
+                .as_ref()
+                .err()
+                .cloned()
+                .or_else(|| self.unselected_recorded.as_ref().err().cloned()),
             Rewrite::OptionalContentOrder => self.owed.orders.as_ref().err().cloned(),
             Rewrite::PageResources => self
                 .owed

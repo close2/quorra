@@ -27,6 +27,7 @@
 //! the preparation, with the reason the refusal carries.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use pdf_archive::survey::Survey;
 use pdf_archive::{Outcome, Part, Target};
@@ -554,6 +555,180 @@ pub(super) struct AppearanceStates {
     /// with the one stream drawing nothing that every state it names is written as, and those
     /// names, in the source's numbering (ADR 3461).
     pub(super) blank: BTreeMap<ObjectId, (ObjectId, Vec<Vec<u8>>)>,
+    /// The annotations whose appearance dictionary selects no stream ([`selects_no_appearance`]),
+    /// each with the one stream drawing nothing its `/AP` is written as, `<< /N s >>`, in the
+    /// source's numbering (Q2328 option c, ADR 7093).
+    pub(super) unselected: BTreeMap<ObjectId, ObjectId>,
+}
+
+/// Why an annotation whose appearance dictionary selects nothing is not written drawing nothing.
+const NO_NUMBER_FOR_THE_UNSELECTED: &str = "this annotation's appearance dictionary selects no \
+     appearance stream, so it is written as one stream drawing nothing, which is what this reader \
+     draws for it, and no unused object number was found to give that stream";
+
+/// Whether an annotation's appearance dictionary selects no stream, so that this reader draws
+/// nothing for it and what a conversion writes for it is that nothing (Q2328 option c, ADR 7093).
+///
+/// ISO 32000-2 §12.5.2's Table 166 gives `/AS` as
+///
+/// > (Required if the appearance dictionary AP contains one or more subdictionaries; PDF 1.2) The
+/// > annotation's appearance state , which selects the applicable appearance stream from an
+/// > appearance subdictionary (see 12.5.5, "Appearance streams").
+///
+/// and §12.5.5's Table 170 gives `/N` as
+///
+/// > (Required) The annotation's normal appearance.
+///
+/// Three shapes break one of the two, and in each `pdf_model::annotation` draws nothing. §12.5.5:
+///
+/// > PDF processors shall also attempt to provide reasonable behaviour (such as displaying
+/// > nothing) if an annotation's AS entry designates an appearance state for which no appearance
+/// > is defined in the appearance dictionary.
+///
+/// - `/N` is a subdictionary and `/AS` names a state it does not hold — that sentence's own case;
+/// - `/N` is a subdictionary and no `/AS` names a state — drawn as the same nothing and reported
+///   as a broken requirement (ADR 3416);
+/// - the dictionary states no `/N` — and then only where the viewer's own construction for the
+///   subtype draws no mark (`pdf_model::appearance::for_annotation`), since that construction is
+///   what the window shows where it draws one, and that case is not this one.
+///
+/// **A button widget is never this case.** ISO 19005 section 6.3.3 requires its `/N` to be a
+/// subdictionary, so `<< /N s >>` would not conform, and its states are its field's value
+/// (§12.7.5.2.3), which ADR 6797 and ADR 3461 answer on their own terms.
+pub(super) fn selects_no_appearance(document: &Document, annotation: &Dictionary) -> bool {
+    if button_widget(document, annotation) {
+        return false;
+    }
+    let appearance = document.get_key(annotation, "AP");
+    let Some(appearance) = appearance.as_dict() else {
+        return false;
+    };
+    // A dictionary stating no entry at all is taken away instead (`doc/adr/2752`).
+    if !pdf_archive::states_an_appearance(document, annotation) {
+        return false;
+    }
+    // §7.3.10 reads a reference to an undefined object as one to null, and §7.3.7 an entry whose
+    // value is null as no entry, so an `N` naming object 0 states none.
+    let normal = appearance
+        .get("N")
+        .map(|normal| document.resolve(normal))
+        .filter(|normal| !matches!(normal, Object::Null));
+    let Some(normal) = normal else {
+        return pdf_model::appearance::for_annotation(document, annotation)
+            .is_none_or(|written| !written.drawn);
+    };
+    // A stream is the one appearance itself, which needs no state to select it (§12.5.5); only a
+    // dictionary that is not a stream is a subdictionary of states.
+    let Object::Dictionary(states) = &normal else {
+        return false;
+    };
+    // §7.3.5 resolves a name by its bytes, so the lookup is byte-exact.
+    document
+        .get_key(annotation, "AS")
+        .as_name()
+        .is_none_or(|state| states.get_by_name(state).is_none())
+}
+
+/// The most annotations [`unselected_history`] names one by one.
+const MOST_UNSELECTED_NAMED: usize = 20;
+
+/// The `xmpMM:History` entry naming each annotation whose appearance dictionary selects no
+/// stream and is written drawing nothing, with what its dictionary held: `None` where there is
+/// none (ADR 7093).
+///
+/// The entry is where the file keeps what the producer wrote after the streams go — the states the
+/// subdictionary named and the `/AS` that selected none of them — as the halftone entry keeps a
+/// halftone's name (`doc/adr/2693`).
+pub(super) fn unselected_history(
+    document: &Document,
+    input: &pdf_archive::Report,
+) -> Option<String> {
+    let (named, _) = objects_named(input, &["annotations/normal-appearance-shape"]).ok()?;
+    let unselected: Vec<(ObjectId, String)> = named
+        .into_iter()
+        .filter_map(|id| {
+            let resolved = document.get(id);
+            let annotation = dictionary_of(&resolved)?;
+            selects_no_appearance(document, annotation)
+                .then(|| (id, held_appearances(document, annotation)))
+        })
+        .collect();
+    if unselected.is_empty() {
+        return None;
+    }
+    let citation = input
+        .failures()
+        .find(|judgement| judgement.id == "annotations/normal-appearance-shape")
+        .map_or("", |judgement| judgement.citation.as_str());
+    let mut out = format!(
+        "{citation}: {} annotation(s) whose appearance dictionary selects no stream written \
+         drawing nothing, the appearances nothing selected removed; loss {}",
+        unselected.len(),
+        super::Loss::UnselectedAppearance.word()
+    );
+    for (index, (id, held)) in unselected.iter().take(MOST_UNSELECTED_NAMED).enumerate() {
+        let lead = if index == 0 { ": " } else { "; " };
+        let _ = write!(
+            out,
+            "{lead}annotation {} {} R ({held})",
+            id.number, id.generation
+        );
+    }
+    if unselected.len() > MOST_UNSELECTED_NAMED {
+        let _ = write!(
+            out,
+            "; and {} more",
+            unselected.len().saturating_sub(MOST_UNSELECTED_NAMED)
+        );
+    }
+    Some(out)
+}
+
+/// What an annotation's appearance dictionary held, in a few words for its history entry: its
+/// subtype, the states its `/N` named, its `/AS`, and its other entries.
+fn held_appearances(document: &Document, annotation: &Dictionary) -> String {
+    let name = |object: &Object| object.as_name().map(Name::escaped);
+    let subtype = name(&document.get_key(annotation, "Subtype")).unwrap_or_default();
+    let mut parts = vec![subtype];
+    let appearance = document.get_key(annotation, "AP");
+    if let Some(appearance) = appearance.as_dict() {
+        if let Some(normal) = appearance.get("N").map(|normal| document.resolve(normal))
+            && let Object::Dictionary(states) = &normal
+        {
+            let names: Vec<String> = states.iter().map(|(state, _)| state.escaped()).collect();
+            parts.push(if names.is_empty() {
+                "N states none".to_owned()
+            } else {
+                format!("N states {}", names.join(" "))
+            });
+        } else {
+            parts.push("no N".to_owned());
+        }
+        let others: Vec<String> = appearance
+            .iter()
+            .filter(|(key, _)| key.as_bytes() != b"N")
+            .map(|(key, _)| key.escaped())
+            .collect();
+        if !others.is_empty() {
+            parts.push(format!("also {}", others.join(" ")));
+        }
+    }
+    parts.push(
+        name(&document.get_key(annotation, "AS"))
+            .map_or_else(|| "no AS".to_owned(), |state| format!("AS {state}")),
+    );
+    parts.join(", ")
+}
+
+/// Whether an annotation is a widget of a button field (§12.7.5.2, `/FT /Btn`, inheritable).
+fn button_widget(document: &Document, annotation: &Dictionary) -> bool {
+    document
+        .get_key(annotation, "Subtype")
+        .as_name()
+        .is_some_and(|subtype| subtype.as_bytes() == b"Widget")
+        && inherited_field_entry(document, annotation, "FT")
+            .as_name()
+            .is_some_and(|kind| kind.as_bytes() == b"Btn")
 }
 
 /// Every annotation whose normal appearance is to be collapsed to the state it selects.
@@ -575,6 +750,18 @@ pub(super) fn appearance_states(
             found.emptied.insert(id);
             continue;
         }
+        // Q2328 option c: the nothing this reader draws for a dictionary selecting no stream is
+        // what is written, at the loss `unselected-appearance` (ADR 7093).
+        if selects_no_appearance(document, annotation) {
+            let stream = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(NO_NUMBER_FOR_THE_UNSELECTED))?;
+            found
+                .written
+                .push((stream, super::prepare::nothing_drawn(document, annotation)));
+            found.unselected.insert(id, stream);
+            continue;
+        }
         let normal = states
             .as_dict()
             .and_then(|appearance| appearance.get("N"))
@@ -583,13 +770,7 @@ pub(super) fn appearance_states(
             // entry whose value is null as no entry, so an `N` naming object 0 states none.
             .filter(|normal| !matches!(document.resolve(normal), Object::Null))
             .ok_or(Because::NotBuiltYet(NO_NORMAL_APPEARANCE))?;
-        let button = document
-            .get_key(annotation, "Subtype")
-            .as_name()
-            .is_some_and(|subtype| subtype.as_bytes() == b"Widget")
-            && inherited_field_entry(document, annotation, "FT")
-                .as_name()
-                .is_some_and(|kind| kind.as_bytes() == b"Btn");
+        let button = button_widget(document, annotation);
         // A subdictionary that defines no stream for any state is drawn as nothing whichever state
         // `/AS` selects, or none, so each state it names is written drawing nothing (ADR 3461).
         if button && let Some(named) = states_naming_no_stream(document, &normal) {

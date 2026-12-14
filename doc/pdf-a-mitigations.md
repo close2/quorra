@@ -2552,10 +2552,20 @@ toggle's single stream stating no state, stay `not-built-yet`
   2319's state (ADR 2751); a check box or a radio button with no caption, which the window draws as
   nothing, is given an `/N` subdictionary of the states its `/AS` and §12.7.5.2.3 name, each drawing
   nothing, where `field-appearances` is granted (ADR 3340), and is not otherwise.
-- **Refused, one sentence per shape** (trap 252): a subdictionary with no `/AS`; an `/AS` naming a
-  state the subdictionary does not hold; an appearance dictionary with other entries and no `N`
-  (Table 170 requires it, and the file states no appearance to move there); a check box's or a radio button's single
-  stream; and, apart from all four, the structural failures — a finding at no object, an object that
+- **An appearance dictionary that selects no stream** — a subdictionary with no `/AS`, an `/AS`
+  naming a state the subdictionary does not hold, or other entries and no `N` where the viewer
+  constructs no mark for the subtype — is drawn by this reader as nothing (§12.5.5's "reasonable
+  behaviour (such as displaying nothing)"), and that nothing is what is written: the annotation
+  keeps its `/Contents`, its popup and its place in a structure tree, its `/AP` becomes `<< /N s >>`
+  with `s` an empty form over its `/Rect`, and the states nothing selected, with a `/D` or `/R`
+  beside a missing `N`, leave the file at the loss `unselected-appearance`, each named in
+  `xmpMM:History` with what its dictionary held (`doc/questions/A2328` option c, ADR 7093). Both
+  shipped profiles grant it, since each promises what the window or the print showed, and both
+  showed nothing. A button widget is not this case: section 6.3.3 keeps its `N` a subdictionary.
+- **Refused, one sentence per shape** (trap 252): an appearance dictionary with other entries and no
+  `N` where the viewer constructs a mark for the subtype (the window shows that construction, and
+  the file states no appearance to move there); a button widget whose dictionary selects no stream;
+  a check box's or a radio button's single stream; and, apart from all three, the structural failures — a finding at no object, an object that
   is no dictionary, an `N` or selected entry that is neither stream nor subdictionary, no unused
   object number for a stream written in place — so the census counts what the files hold.
 - **By target** — none.

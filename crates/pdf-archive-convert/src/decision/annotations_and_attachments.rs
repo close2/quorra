@@ -367,12 +367,15 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         "annotations/appearance-dictionary-present-from-base-standard",
         Conditional::PerDocument(Losses::one(Loss::StandInFace).with(Loss::FieldAppearances)),
     ),
-    // The collapse is a statement where a state's stream is selected, and the loss
+    // The collapse is a statement where a state's stream is selected, the loss
     // `field-appearances` where a button's states name no stream and are written drawing nothing
-    // (ADR 3461).
+    // (ADR 3461), and the loss `unselected-appearance` where the appearance dictionary selects no
+    // stream and is written showing the nothing the window draws (ADR 7093).
     (
         "annotations/normal-appearance-shape",
-        Conditional::PerDocument(Losses::one(Loss::FieldAppearances)),
+        Conditional::PerDocument(
+            Losses::one(Loss::FieldAppearances).with(Loss::UnselectedAppearance),
+        ),
     ),
 ];
 
@@ -405,10 +408,11 @@ pub(super) const SHAPES: &[(&str, &[Shape])] = &[
     // ISO 19005-2 section 6.3.3, ISO 19005-4 section 6.3.3. §12.5.2's Table 166 makes `/AS` what
     // selects the applicable stream, so an appearance subdictionary with one collapses to the
     // stream the file was saved showing; with none, nothing in the file says which state the
-    // producer meant. A push button's single stream becomes a subdictionary holding it alone
-    // (`doc/adr/2319`), a check box's or a radio button's the same under the state the widget
-    // states (ADR 6797), and a button's states naming no stream are each written drawing nothing
-    // (ADR 3461).
+    // producer meant, the window draws nothing, and that nothing is what is written, at the loss
+    // `unselected-appearance` (ADR 7093). A push button's single stream becomes a subdictionary
+    // holding it alone (`doc/adr/2319`), a check box's or a radio button's the same under the
+    // state the widget states (ADR 6797), and a button's states naming no stream are each written
+    // drawing nothing (ADR 3461).
     (
         "annotations/normal-appearance-shape",
         &[
@@ -422,7 +426,7 @@ pub(super) const SHAPES: &[(&str, &[Shape])] = &[
             },
             Shape {
                 name: "no-appearance-state",
-                answered: false,
+                answered: true,
             },
             Shape {
                 name: "states-naming-no-stream",

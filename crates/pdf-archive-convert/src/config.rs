@@ -4132,21 +4132,21 @@ fresh-packet = true
 
     /// A shape qualifier selects the half of a split requirement the converter answers.
     ///
-    /// `doc/rfc/0007` section 5b.2 and `doc/pdf-a-mitigations.md` section 14's first finding: an
-    /// annotation whose normal appearance is a subdictionary of states is given the stream its own
-    /// `/AS` selects, and one stating no `/AS` has no answer, since nothing in the file says which
-    /// state the producer meant. So an operator who answers the first half has not thereby
-    /// answered the other, which is exactly what the qualifier exists to say (ADR 1211).
+    /// `doc/rfc/0007` section 5b.2 and `doc/pdf-a-mitigations.md` section 14's first finding: a
+    /// JPEG 2000 image whose dictionary states its own colour space keeps its samples in that
+    /// space (`doc/adr/1412`), and one whose colour comes from its data has no answer, since the
+    /// space is the codestream's and not one the file states. So an operator who answers the first
+    /// half has not thereby answered the other, which is exactly what the qualifier exists to say
+    /// (ADR 1211).
     ///
-    /// **Asked with `preserve`**, which neither half carries out, so that the two answers differ
-    /// by the thing under test. A `discard` would be carried out at the answered half for a
-    /// reason of its own — that half needs nothing authorised (`doc/adr/1233`) — and both rows
+    /// **Asked with `supply`**, which neither half carries out, so that the two answers differ by
+    /// the thing under test: a `preserve` would be carried out at the answered half, and both rows
     /// would then come back empty, which is an instrument that cannot tell them apart.
     #[test]
     fn a_shape_qualifier_selects_the_half_the_converter_answers() {
         let answered = "\
-[site.\"annotations/normal-appearance-shape\".shape.\"appearance-state\"]
-remedy = \"preserve\"
+[site.\"graphics/jpeg2000-bit-depth\".shape.\"stated-colour-space\"]
+remedy = \"supply\"
 ";
         let config = Configuration::read(answered, TWO_B).expect("a shape qualifier reads");
         assert_eq!(
@@ -4155,13 +4155,13 @@ remedy = \"preserve\"
                 .iter()
                 .map(|row| row.site.as_str())
                 .collect::<Vec<_>>(),
-            vec!["annotations/normal-appearance-shape"],
-            "the answered half's row applies, and is named because no preserve is built there"
+            vec!["graphics/jpeg2000-bit-depth"],
+            "the answered half's row applies, and is named because no supply is built there"
         );
 
         let other = "\
-[site.\"annotations/normal-appearance-shape\".shape.\"no-appearance-state\"]
-remedy = \"preserve\"
+[site.\"graphics/jpeg2000-bit-depth\".shape.\"data-colour-space\"]
+remedy = \"supply\"
 ";
         let config = Configuration::read(other, TWO_B).expect("a shape qualifier reads");
         assert!(

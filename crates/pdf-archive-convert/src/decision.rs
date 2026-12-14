@@ -674,11 +674,22 @@ pub enum Loss {
     /// reader draws every page the same; what is lost is that reader's reading of the keys — which
     /// attached file is the document's source or data, and the attachment's thumbnail.
     AssociatedFileRelationship,
+    /// An annotation whose appearance dictionary selects no stream, written showing the nothing
+    /// this reader draws for it (Q2328 option c, ADR 7093).
+    ///
+    /// ISO 32000-2 §12.5.2's Table 166 makes `/AS` what selects a state from a subdictionary and
+    /// requires it there, and Table 170 requires `/N`; a file that breaks either states no
+    /// appearance, and the window draws nothing. The annotation stays — its `/Contents`, its popup,
+    /// its place in a structure tree — with `/AP << /N s >>`, `s` an empty form over its `/Rect`.
+    /// What is lost is the producer's unselected streams (and, where `/N` was missing, the `/D`
+    /// and `/R` beside it): a person who could have repaired the `/AS` by hand loses the material,
+    /// and a reader that guesses a state shows something the archive no longer can.
+    UnselectedAppearance,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -726,6 +737,7 @@ impl Loss {
         Self::PrintedRendition,
         Self::UnmappedStructureType,
         Self::AssociatedFileRelationship,
+        Self::UnselectedAppearance,
     ];
 
     /// The word a caller authorises it by.
@@ -779,6 +791,7 @@ impl Loss {
             Self::PrintedRendition => "printed-rendition",
             Self::UnmappedStructureType => "unmapped-structure-type",
             Self::AssociatedFileRelationship => "associated-file-relationship",
+            Self::UnselectedAppearance => "unselected-appearance",
         }
     }
 
@@ -1138,6 +1151,15 @@ impl Loss {
                  which attached file is the document's source or data, nor the attachment's \
                  thumbnail"
             }
+            Self::UnselectedAppearance => {
+                "an annotation whose appearance dictionary selects no stream - no AS where N is a \
+                 subdictionary of states, an AS naming a state it does not hold, or no N at all - \
+                 is written drawing the nothing this reader draws for it: its AP becomes one empty \
+                 normal appearance over its Rect, and the streams nothing selected (and a D or R \
+                 beside a missing N) leave the file. The annotation, its Contents and its popup \
+                 stay, and no page changes; what goes is the material a person could have chosen \
+                 a state from by hand"
+            }
         }
     }
 
@@ -1337,6 +1359,8 @@ pub struct Authorisations {
     pub unmapped_structure_type_stated: bool,
     /// Whether [`Loss::AssociatedFileRelationship`] was authorised.
     pub associated_file_relationship: bool,
+    /// Whether [`Loss::UnselectedAppearance`] was authorised.
+    pub unselected_appearance: bool,
 }
 
 impl Authorisations {
@@ -1391,6 +1415,7 @@ impl Authorisations {
             Loss::PrintedRendition => self.printed_rendition,
             Loss::UnmappedStructureType => self.unmapped_structure_type,
             Loss::AssociatedFileRelationship => self.associated_file_relationship,
+            Loss::UnselectedAppearance => self.unselected_appearance,
         }
     }
 
@@ -1452,6 +1477,7 @@ impl Authorisations {
             Loss::PrintedRendition => self.printed_rendition = true,
             Loss::UnmappedStructureType => self.unmapped_structure_type = true,
             Loss::AssociatedFileRelationship => self.associated_file_relationship = true,
+            Loss::UnselectedAppearance => self.unselected_appearance = true,
         }
     }
 }
@@ -2748,9 +2774,10 @@ fn appearance_answer(
 
 /// A rewrite that loses `losses`: authorised where every one of them was, and the question a
 /// person has to answer otherwise.
-/// The collapse's answer: a statement where every collapse selects a producer's stream, and the
-/// loss `field-appearances` where a button's states named none and are written drawing nothing
-/// (ADR 3461).
+/// The collapse's answer: a statement where every collapse selects a producer's stream, the loss
+/// `field-appearances` where a button's states named none and are written drawing nothing
+/// (ADR 3461), and the loss `unselected-appearance` where an appearance dictionary selected no
+/// stream and is written showing the nothing the window draws (ADR 7093).
 fn appearance_state_answer(
     reinterprets: &'static str,
     authorised: Authorisations,
@@ -2761,16 +2788,44 @@ fn appearance_state_answer(
         prepared.obstacle(Rewrite::NormalAppearanceFromState),
     ) {
         (_, Some(because)) => Decision::Refused(because),
-        (Ok(states), None) if !states.blank.is_empty() => losing(
-            Losses::one(Loss::FieldAppearances),
-            Rewrite::NormalAppearanceFromState,
-            authorised,
-        ),
+        (Ok(states), None) if !states.blank.is_empty() || !states.unselected.is_empty() => {
+            let mut losses = Losses::default();
+            if !states.blank.is_empty() {
+                losses = losses.with(Loss::FieldAppearances);
+            }
+            if !states.unselected.is_empty() {
+                losses = losses.with(Loss::UnselectedAppearance);
+            }
+            losing(losses, Rewrite::NormalAppearanceFromState, authorised)
+        }
         (_, None) => Decision::Stated {
             rewrite: Rewrite::NormalAppearanceFromState,
             reinterprets,
         },
     }
+}
+
+/// Section 6.3.3's appearance-dictionary row where some of the dictionaries it names belong to an
+/// annotation whose normal appearance selects nothing (ADR 7093).
+///
+/// Those dictionaries are written `<< /N s >>` whole by the collapse, so their `/D` and `/R` go
+/// at the loss `unselected-appearance` and the reduction never reaches them; the loss
+/// `appearance-states` is the reduction's own, where it reduces a dictionary and what it removes
+/// is not the normal appearance written again (ADR 6103).
+fn extra_states_beside_nothing(authorised: Authorisations, prepared: &Prepared) -> Decision {
+    let rewrite = Rewrite::ExtraAppearanceStatesRemoved;
+    if let Some(because) = prepared.obstacle(rewrite) {
+        return Decision::Refused(because);
+    }
+    let mut losses = Losses::one(Loss::UnselectedAppearance);
+    if prepared
+        .extra_appearance_states
+        .as_ref()
+        .is_ok_and(|states| !states.at.is_empty() && !states.only_the_normal_again)
+    {
+        losses = losses.with(Loss::AppearanceStates);
+    }
+    losing(losses, rewrite, authorised)
 }
 
 pub(super) fn losing(losses: Losses, rewrite: Rewrite, authorised: Authorisations) -> Decision {
@@ -3035,6 +3090,16 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
             if print_marks_nothing(prepared) || print_ignored(prepared) =>
         {
             Decision::Mechanical(Rewrite::AnnotationFlags)
+        }
+        // A rollover or down appearance beside a normal appearance that selects nothing goes with
+        // the empty normal appearance written in its place, at that rewrite's loss (ADR 7093).
+        Answer::Loses(Loss::AppearanceStates, Rewrite::ExtraAppearanceStatesRemoved)
+            if prepared
+                .extra_appearance_states
+                .as_ref()
+                .is_ok_and(|states| !states.unselected.is_empty()) =>
+        {
+            extra_states_beside_nothing(authorised, prepared)
         }
         Answer::Loses(loss, rewrite) => match prepared.obstacle(rewrite) {
             Some(because) => Decision::Refused(because),

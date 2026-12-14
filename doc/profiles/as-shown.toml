@@ -143,6 +143,15 @@ remedy = "preserve"
 remedy = "discard"
 # Rollover and pressed appearances never reached paper and never will reach an archive reader.
 
+[site."annotations/normal-appearance-shape"]
+remedy = "discard"
+# An annotation whose appearance dictionary selects no stream (no /AS where /N keys by state, an
+# /AS naming no state it holds, or no /N at all where the viewer constructs no mark) is drawn as
+# nothing, and nothing is what the window draws. Its /AP is written as one empty normal appearance over
+# its /Rect, and the streams nothing selected leave the file: the loss `unselected-appearance`
+# (doc/questions/A2328, ADR 7093). Its other loss, `field-appearances`, the need-appearances site
+# below takes already.
+
 # ---------------------------------------------------------------------------------------------
 # Behaviour. None of it is drawn on a page at rest.
 # ---------------------------------------------------------------------------------------------
@@ -516,7 +525,6 @@ remedy = "preserve"
 #                                  answer here: the converter names its glyph in the encoding where
 #                                  the file says which it is (ADR 1942)
 #   graphics/jpeg2000-*            answered above: the image is shown as it was (doc/adr/2694)
-#   annotations/normal-appearance-shape   with no /AS, nothing says which state was shown
 #   annotations/printable-and-visible     above
 #
 # And the entries that need no answer at all, because their right answer loses nothing and is

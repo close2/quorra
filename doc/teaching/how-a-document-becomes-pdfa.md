@@ -443,6 +443,9 @@ The remedies come in five shapes, and they differ by what happens to the documen
    boundaries, actions and annotations a target forbids leave by the same route, each in its own
    module (`crates/pdf-archive-convert/src/transfer.rs`,
    `crates/pdf-archive-convert/src/boundaries.rs`, `crates/pdf-archive-convert/src/actions.rs`).
+   An annotation whose appearance dictionary selects no stream, which the window draws as nothing,
+   is written as that nothing: one empty normal appearance over its `/Rect`, its unselected states
+   gone under the loss `unselected-appearance` (`crates/pdf-archive-convert/src/sites.rs`, ADR 7093).
 3. **A fact supplied** — by the operator, never guessed: a font program named with `--font`, a press
    profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied at
    part 4, `as-if-printed` takes the shipped press under the loss `press-assumed`, ADR 2518), a CJK
@@ -522,9 +525,9 @@ flowchart TD
 `crates/pdf-archive-convert/src/boundaries.rs`, `crates/pdf-archive-convert/src/actions.rs`,
 `crates/pdf-archive-convert/src/report.rs`,
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
-`crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
+`crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821 and ADR 6973. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973 and ADR 7093. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

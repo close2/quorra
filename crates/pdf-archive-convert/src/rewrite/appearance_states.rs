@@ -9,8 +9,9 @@ use super::{Rewrite, Rewriter, count};
 impl Rewriter<'_> {
     /// The one appearance stream an annotation's `/AS` selects, written as its `/N` — or a
     /// button's single stream written as a subdictionary holding it alone, with the `/AS` that
-    /// selects it (a push button's `doc/adr/2319`, a check box's or a radio button's ADR 6797), or
-    /// an `/AP` stating no entry at all taken away (`doc/adr/2752`).
+    /// selects it (a push button's `doc/adr/2319`, a check box's or a radio button's ADR 6797), an
+    /// `/AP` selecting no stream written as one drawing nothing (ADR 7093), or an `/AP` stating no
+    /// entry at all taken away (`doc/adr/2752`).
     ///
     /// The `/AP` dictionary is written **direct** whatever the source stated it as, for the
     /// reason [`Rewrite::OutputIntent`]'s array is: the value is the annotation's own and this
@@ -32,6 +33,16 @@ impl Rewriter<'_> {
         // An `/AP` stating no entry describes no appearance, as an absent one does (`doc/adr/2752`).
         if states.emptied.contains(&id) {
             out.remove("AP");
+            count(applied, Rewrite::NormalAppearanceFromState);
+            return true;
+        }
+        // A dictionary selecting no stream is written as the nothing the window draws for it,
+        // `<< /N s >>` alone: the unselected states, and a `/D` or `/R` beside a missing `/N`, go
+        // at the loss `unselected-appearance` (Q2328 option c, ADR 7093).
+        if let Some(stream) = states.unselected.get(&id) {
+            let mut only_normal = Dictionary::new();
+            only_normal.insert(Name::new(&b"N"[..]), Object::Reference(*stream));
+            out.insert(Name::new(&b"AP"[..]), Object::Dictionary(only_normal));
             count(applied, Rewrite::NormalAppearanceFromState);
             return true;
         }

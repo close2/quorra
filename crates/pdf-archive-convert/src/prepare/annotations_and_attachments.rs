@@ -709,6 +709,11 @@ pub(crate) struct ExtraAppearanceStates {
     /// Whether every entry the reduction removes is the normal appearance written again, so that
     /// the reduction loses nothing (ADR 6103).
     pub(crate) only_the_normal_again: bool,
+    /// The annotation objects whose normal appearance selects nothing: the collapse writes their
+    /// `/AP` as one empty normal appearance, and their `/D` and `/R` go with it at the loss
+    /// `unselected-appearance` rather than by this reduction ([`sites::selects_no_appearance`],
+    /// ADR 7093).
+    pub(crate) unselected: BTreeSet<ObjectId>,
 }
 
 /// **A state that draws what the normal appearance draws** (ADR 6103).
@@ -787,7 +792,17 @@ pub(super) fn prepare_extra_appearance_states(
     target: Target,
 ) -> Result<ExtraAppearanceStates, Because> {
     let mut at = BTreeSet::new();
+    let mut unselected = BTreeSet::new();
     for extra in pdf_archive::annotations_with_extra_appearance_states(document, target) {
+        if let Some(annotation) = extra.at
+            && document
+                .get(annotation)
+                .as_dict()
+                .is_some_and(|dict| sites::selects_no_appearance(document, dict))
+        {
+            unselected.insert(annotation);
+            continue;
+        }
         if !extra.normal {
             return Err(Because::NotBuiltYet(NO_NORMAL_APPEARANCE_TO_FALL_BACK_TO));
         }
@@ -804,6 +819,7 @@ pub(super) fn prepare_extra_appearance_states(
     Ok(ExtraAppearanceStates {
         at,
         only_the_normal_again,
+        unselected,
     })
 }
 

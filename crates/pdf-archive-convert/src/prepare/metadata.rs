@@ -2167,6 +2167,9 @@ pub(super) struct Recording<'a> {
     pub(super) smoothing: Option<&'a str>,
     /// Which halftones had their `HalftoneName` taken out, and what each was (`doc/adr/2693`).
     pub(super) halftone_names: Option<&'a str>,
+    /// Which annotations selecting no appearance were written drawing nothing, and the states
+    /// that left the file (ADR 7093).
+    pub(super) unselected: Option<&'a str>,
     /// Which graphics states had overprint mode 1 written 0 where a `DeviceCMYK` mark was painted
     /// under it (`doc/adr/2693`).
     pub(super) overprint_modes: Option<&'a str>,
@@ -2307,7 +2310,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 28] = [
+    let actions: [(&'a str, Option<&'a str>); 29] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2324,6 +2327,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (TRANSFER_REMOVED_ACTION, recording.transfers),
         (SMOOTHING_OFF_ACTION, recording.smoothing),
         (SMOOTHING_OFF_ACTION, recording.halftone_names),
+        (SMOOTHING_OFF_ACTION, recording.unselected),
         (SMOOTHING_OFF_ACTION, recording.overprint_modes),
         (SMOOTHING_OFF_ACTION, recording.default_overprint_modes),
         (SMOOTHING_OFF_ACTION, recording.as_drawn),

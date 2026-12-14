@@ -48,6 +48,7 @@ fn without_the_grant_the_header_names_the_loss_and_nothing_is_written() {
 fn with_the_grant_the_keys_are_kept_and_the_loss_is_stated() {
     let (report, output) = converted(Authorisations {
         associated_file_relationship: true,
+        unselected_appearance: false,
         ..Authorisations::default()
     });
     let output = output.expect("the granted loss writes the file");

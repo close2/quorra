@@ -848,6 +848,16 @@ require `NeedAppearances` to be absent or false (-2 §6.4.1, -4 §6.4.1).
   and is asked for. §12.5.5's Table 170 defaults both to `/N`, so where each is the same object as
   `/N`, or a stream with `/N`'s dictionary and bytes, the reader draws in that state what it drew
   before, and the removal is mechanical.
+- **An appearance dictionary that selects no stream is written drawing nothing** (ADR 7093,
+  `doc/questions/A2328`). That covers a subdictionary with no `/AS` (Table 166 requires one there),
+  an `/AS` naming a state the subdictionary does not hold, and `/D` or `/R` with no `N` (Table 170
+  requires `N`) where the viewer constructs no mark for the subtype. This reader draws nothing for
+  any of them, which §12.5.5 names as the reasonable behaviour, so choosing a state would show a
+  mark no reader showed. The annotation keeps its `/Contents` and popup, its `/AP` becomes one
+  empty `/N` over its `/Rect`, and the producer's unselected streams go at the loss
+  `unselected-appearance`, which both shipped profiles grant. `xmpMM:History` names each
+  annotation and the state names its dictionary held. A button widget is excluded and still
+  refuses, since section 6.3.3 keeps its `/N` a subdictionary.
 
 ### 4.5 Colour space bookkeeping
 
