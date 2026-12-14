@@ -1,5 +1,7 @@
 # 7061 — A turn miss on the five load rows, with `main`'s instruction count, holds no merge
 
+> **Amended by ADR 7397**: `issue14415.pdf` p1's turn and seventh join the list, and a figure below its band holds nothing.
+
 Session 2857. Status: **accepted**. The owner's rule of 2026-12-12: a `turn_path` miss on Type 3 tiling's three
 rows, ISO page 101's step, `issue19802`'s step and Plans does not hold a merge when the gate's child executes the
 instructions `main`'s does; a miss on any other row still holds. Data:

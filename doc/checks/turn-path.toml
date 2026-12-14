@@ -22,9 +22,11 @@
 # `release`, one-minute load averages 1.2 to 2.3, on the tree of ADR 1513. A regression of about a
 # third fires; the doublings ADR 1513 found would each have fired twice over.
 #
-# **A figure out of the bottom fails too.** A page twice as fast is a win to re-band on purpose,
-# with its reason written here, or an instrument that stopped drawing — and the `commands` witness
-# beside each row, which no clock moves, says which.
+# **A figure below the bottom holds nothing** (ADR 7397, the owner's A2358): it is printed `BELOW`
+# and is not a failure at any load, because it names no slowdown. A page twice as fast is a win to
+# re-band on purpose, with its reason written here; an instrument that stopped drawing is the
+# `commands` witness beside each row, which no clock moves and which still fails the run. A band
+# never moves up to hold a figure.
 #
 # **A round that legitimately moves a row moves its band here and says why**, as
 # `fixed-documents.toml` and `launch-path.toml` ask. A cost paid for exactness is a reason; a

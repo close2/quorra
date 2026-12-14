@@ -642,8 +642,9 @@ section_frame() {
 # `TURN_WATCH`, space-separated, each name the start of a document's file name (`22060`), and every
 # figure line of it is kept, inside its band as well as out: a quiet walk's in-band reading of a row
 # that missed before is the evidence a record cites, and the misses-only filter dropped it (ADR 5454).
+# A figure under its band is a `BELOW` line and holds nothing (ADR 7397); it is kept so a record can cite it.
 section_turn() {
-    local filter='^turn path:|figures banded|: OUTSIDE$' watched
+    local filter='^turn path:|figures banded|: OUTSIDE$|: BELOW \(holds nothing' watched
     for watched in ${TURN_WATCH-}; do
         filter="$filter|^  $(printf '%s' "$watched" | sed 's/[][\.*^$+?(){}|/]/\\&/g')[^ ]* p[0-9]+ .*: inside$"
     done

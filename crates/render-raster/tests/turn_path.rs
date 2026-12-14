@@ -61,9 +61,10 @@
 //!   A page that now draws a different list is a different measurement, and the run fails on it
 //!   whatever the clock says, so that a band is never silently held by a page drawing less.
 //!
-//! A figure that falls out of the *bottom* of its band fails too: a page twice as fast is either
-//! a win, which is re-banded on purpose with its reason written beside it, or an instrument that
-//! stopped measuring.
+//! A figure that falls out of the *bottom* of its band is printed `BELOW` and holds nothing (ADR
+//! 7397): it names no slowdown, a band taken at a busier load reads a quicker machine this way, and
+//! an instrument that stopped drawing is the command-count witness's failure, above. A page
+//! twice as fast is a win, re-banded on purpose with its reason written beside it.
 //!
 //! # Running it
 //!
@@ -497,6 +498,27 @@ impl Band {
     fn holds(self, value: f64) -> bool {
         value >= self.low && value <= self.high
     }
+
+    /// Which side of the band a figure is on. Only [`Side::Above`] is a slowdown (ADR 7397).
+    fn side(self, value: f64) -> Side {
+        if value < self.low {
+            Side::Below
+        } else if value > self.high {
+            Side::Above
+        } else {
+            Side::Inside
+        }
+    }
+}
+
+/// Where a figure lies against its band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Inside,
+    /// Quicker than the band's floor: reported, and not a failure.
+    Below,
+    /// Slower than the band's ceiling: the failure.
+    Above,
 }
 
 /// One `[[page]]` of the check file.
@@ -1167,14 +1189,16 @@ impl Tally {
             }
         };
         self.judged = self.judged.saturating_add(1);
-        let verdict = if band.holds(value) {
-            "inside"
-        } else {
-            self.failures.push(format!(
-                "{name} p{page} {figure} {value:.2} ms outside {:.2} .. {:.2}{which}, {clock}",
-                band.low, band.high
-            ));
-            "OUTSIDE"
+        let verdict = match band.side(value) {
+            Side::Inside => "inside",
+            Side::Below => "BELOW (holds nothing, ADR 7397)",
+            Side::Above => {
+                self.failures.push(format!(
+                    "{name} p{page} {figure} {value:.2} ms outside {:.2} .. {:.2}{which}, {clock}",
+                    band.low, band.high
+                ));
+                "OUTSIDE"
+            }
         };
         println!(
             "  {name} p{page} {figure} {value:.2} ms, band {:.2} .. {:.2}{which}, {clock}: {verdict}",
@@ -1405,6 +1429,42 @@ fn a_figure_is_judged_against_the_band_of_its_clock() {
     assert_eq!(chosen(&quick, Some(lowest), Some(900)), Ok(1.1));
     assert_eq!(chosen(&slow, None, None), Ok(1.1));
     assert_eq!(chosen(&slow, Some(lowest), None), Ok(1.1));
+}
+
+/// A figure under its band's floor is not a failure; one over its ceiling is, and one on an edge
+/// is inside (ADR 7397).
+#[test]
+fn only_a_figure_above_its_band_is_a_failure() {
+    let band = Band {
+        low: 6.5,
+        high: 11.0,
+    };
+    assert_eq!(band.side(4.4), Side::Below);
+    assert_eq!(band.side(6.5), Side::Inside);
+    assert_eq!(band.side(11.0), Side::Inside);
+    assert_eq!(band.side(11.01), Side::Above);
+    let mut tally = Tally::default();
+    let (main, none) = (Some(band), None);
+    let fit = |ms: f64| {
+        Some(Figure {
+            ms,
+            clock: Residency::default(),
+        })
+    };
+    tally.figure(
+        ("quick", 1, "step"),
+        (main, none, None),
+        fit(4.4),
+        (None, ""),
+    );
+    assert_eq!((tally.judged, tally.failures.len()), (1, 0));
+    tally.figure(
+        ("slow", 1, "step"),
+        (main, none, None),
+        fit(12.0),
+        (None, ""),
+    );
+    assert_eq!((tally.judged, tally.failures.len()), (2, 1));
 }
 
 /// [`Stages`] is the table's quantity: the budget a window waits for, the readback left out.
