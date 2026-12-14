@@ -14,9 +14,47 @@ use super::Host;
 /// A host with no window, no surface and no worker: everything the password path touches
 /// short of a pipe, which is exactly the part this file added.
 fn a_host() -> Host {
-    // `--cpu`'s shape: a host with no instance thread, which is what a test wants — the
-    // password path under test touches no surface either way.
-    Host::new(PathBuf::from("locked.pdf"), 0, true, false, Instant::now())
+    a_host_at("locked.pdf")
+}
+
+/// A host for `path` in `--cpu`'s shape: no instance thread, so no graphics driver is loaded.
+///
+/// **Every test host is made here or in [`launched`]**, and
+/// [`no_test_host_loads_the_graphics_driver`] holds the file to it. A host without `--cpu` spawns
+/// the thread that creates the instance, which loads the Vulkan loader and its driver; a test
+/// ends long before that thread does, and the process's exit then runs the libraries' destructors
+/// while the thread is still inside `dlopen` — a SIGSEGV on exit, or a hang on the loader's lock
+/// (trap 338).
+fn a_host_at(path: &str) -> Host {
+    let host = Host::new(PathBuf::from(path), 0, true, false, Instant::now());
+    assert!(host.instancing.is_none(), "a test host loads no driver");
+    host
+}
+
+/// A host launched with `words` after `--cpu`, as [`a_host_at`] is made and for its reason.
+fn launched(words: &[String]) -> Result<Host, String> {
+    let words = std::iter::once("--cpu".to_owned()).chain(words.iter().cloned());
+    let arguments = crate::arguments::read(words)?;
+    let host = Host::launched_with(arguments, Instant::now());
+    assert!(host.instancing.is_none(), "a test host loads no driver");
+    Ok(host)
+}
+
+/// No test of this file makes a host that loads the graphics driver: the two helpers above are
+/// the only places one is constructed (trap 338).
+#[test]
+fn no_test_host_loads_the_graphics_driver() {
+    let source = include_str!("tests.rs");
+    for constructor in [
+        concat!("Host::", "new("),
+        concat!("Host::", "launched_with("),
+    ] {
+        assert_eq!(
+            source.matches(constructor).count(),
+            1,
+            "{constructor} is called only in a_host_at or launched"
+        );
+    }
 }
 
 /// §7.6.4.1's event puts the card up instead of ending the document.
@@ -82,13 +120,7 @@ fn escape_declines_the_prompt_without_aborting() {
 /// machine: said in the heading, and the window survives it (trap 5, the flagship's rule).
 #[test]
 fn a_file_gone_before_the_retry_is_said_not_fatal() {
-    let mut host = Host::new(
-        PathBuf::from("tests/does-not-exist-781.pdf"),
-        0,
-        true,
-        false,
-        Instant::now(),
-    );
+    let mut host = a_host_at("tests/does-not-exist-781.pdf");
     host.event(Event::PasswordRequired {
         document: DocumentId(0),
     });
@@ -723,10 +755,8 @@ fn a_launch_takes_each_media_level_and_obeys_it() {
             format!("{}{}", viewer_host::MEDIA_FILES, level.as_str()),
             "document.pdf".to_owned(),
         ];
-        let arguments = crate::arguments::read(words.into_iter())
-            .unwrap_or_else(|refused| panic!("{level:?} refused: {refused}"));
-        assert_eq!(arguments.media_files, level);
-        let mut host = Host::launched_with(arguments, Instant::now());
+        let mut host =
+            launched(&words).unwrap_or_else(|refused| panic!("{level:?} refused: {refused}"));
         assert_eq!(host.media_files, level);
         // `warn` and `open` hand the clip to this machine's player, which a test does not start;
         // the two levels that hand nothing over are the ones whose obeying is seen here.

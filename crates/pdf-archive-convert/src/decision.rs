@@ -22,7 +22,7 @@ mod cause;
 mod colour_and_graphics;
 mod content_stream_fences;
 mod files_and_structure;
-pub(super) use files_and_structure::IMPLEMENTATION_LIMITS;
+pub(super) use files_and_structure::LIMITS_IN_A_CONTENT_STREAM;
 mod fonts;
 mod metadata;
 
@@ -1552,6 +1552,10 @@ pub enum Because {
     /// built yet" about a flag they had just typed would be wrong in the most confusing
     /// direction available. Unlike [`Self::NotBuiltYet`] the answer changes the moment the flag
     /// comes off, and unlike [`Self::NotThisTarget`] no other target helps.
+    ///
+    /// The same kind of *no* where a profile's own key, rather than a site's, has left the answer
+    /// untaken: a source the verb declines for its structure is rebuilt the moment the profile
+    /// takes `recovered-structure` (`doc/adr/2502`, ADR 7294).
     Declined(&'static str),
     /// The caller's configuration answers this requirement with an external program, and the
     /// program has not been run yet.
@@ -2095,9 +2099,10 @@ const SERIALIZER_EMITS: &[&str] = &[
     //
     // **Where the objects are genuinely reachable this does not help**, and nothing would: the
     // count is then a fact about what the document holds, and `doc/adr/0947`'s third stage
-    // refuses the file rather than writing one wearing a claim it has not earned. The nine other
-    // rows of the subclause stay refused with `IMPLEMENTATION_LIMITS`, whose sentence says what
-    // this one no longer needs to — ask for PDF/A-4, which states no implementation limits.
+    // refuses the file rather than writing one wearing a claim it has not earned. The six other
+    // rows that bound the file's objects stay refused with `IMPLEMENTATION_LIMITS`, whose sentence
+    // says what this one no longer needs to — ask for PDF/A-4, which states no implementation
+    // limits.
     "implementation-limits/indirect-object-count",
 ];
 
@@ -2504,6 +2509,14 @@ pub(super) fn decide(
                 Ok(answered) => losses = answered.losses().iter().fold(losses, Losses::with),
                 Err(because) => return Decision::Refused(because.clone()),
             }
+        }
+        // Section 6.1.13's content-stream row is answered by the photographs only where they
+        // took every stream no period answers, and the rest are written as reals; where that
+        // rewrite could not settle, its sentence stands (A1176, ADR 7293).
+        if judgement.id == super::fenced::VALUES
+            && let Err(because) = &prepared.integer_reals
+        {
+            return Decision::Refused(because.clone());
         }
         return losing(
             if runs_written && judgement.id == super::fenced::OPERATORS {

@@ -311,11 +311,13 @@ pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
         Because::TheFence(WILL_NOT_INVENT_STRUCTURE),
     ),
     // Section 5.1 of both parts, at ISO 32000-2 §7.7.3.2's Table 30 `/Kids`: a node stating no
-    // children has no tree for a rewrite to state, and the verb refuses it before stage 1
-    // (`pdf_transform::page_tree`, `doc/adr/2444`); this is the row's own answer for the census.
+    // children has no tree for a rewrite to state, and the verb declines it before stage 1
+    // (`pdf_transform::page_tree`, `doc/adr/2444`) unless the profile takes `recovered-structure`,
+    // which writes the structure this viewer recovered (`doc/adr/2502`). Declined rather than the
+    // fence, because a profile lifts it; this is the row's own answer for the census (ADR 7294).
     (
         "file-structure/page-tree-node-kids-is-an-array",
-        Because::TheFence(A_NODE_WITH_NO_CHILDREN),
+        Because::Declined(A_NODE_WITH_NO_CHILDREN),
     ),
     // The same section through the `/Count` row: a source holding none of the pages its root
     // counts is refused by the verb before anything is rebuilt or decided, under every profile
@@ -390,11 +392,14 @@ const NONE_OF_ITS_PAGES: &str = "the source's page tree root counts one page or 
      file holds none of them, so it holds nothing a reader sees to archive; it is refused by the \
      name of the loss page-not-held under every profile, never written as an archive of no page";
 
-/// Why a page tree node with no `/Kids` array is not rewritten (`doc/adr/2444`).
+/// Why a page tree node with no `/Kids` array is declined unless the profile takes
+/// `recovered-structure` (`doc/adr/2444`, `doc/adr/2502`, ADR 7294).
 const A_NODE_WITH_NO_CHILDREN: &str = "a page tree node here states no Kids array, so the tree \
      names no child beneath it: the pages a reader draws from such a node - none, or the ones a \
-     scan of the file finds - are not the producer's tree, and writing one would be this \
-     converter deciding which pages the document has";
+     scan of the file finds - are not the producer's tree, and the source is declined unless the \
+     profile takes the loss recovered-structure ([profile] recovered-structure = \"discard\" or \
+     \"append-statement\"), which writes the pages this viewer drew under a root of its own and \
+     says so (doc/adr/2502)";
 
 /// `doc/pdf-a-conversion-limits.md` section 5.1's sentence, at the clauses that are the tree.
 const WILL_NOT_INVENT_STRUCTURE: &str = "this converter will not invent a structure tree. \
@@ -433,9 +438,10 @@ pub(crate) const IMPLEMENTATION_LIMITS: &str = "ISO 19005-2 section 6.1.13 sets 
      PDF/A-4";
 
 /// Why a limit a content stream exceeds is refused where no photograph took its page (A1176).
-const LIMITS_IN_A_CONTENT_STREAM: &str = "ISO 19005-2 section 6.1.13 sets a hard limit a content \
+pub(crate) const LIMITS_IN_A_CONTENT_STREAM: &str = "ISO 19005-2 section 6.1.13 sets a hard limit a content \
      stream of this document exceeds — its q and Q nesting, or a number, string or name written \
-     in it — and meeting it inside the stream is an edit to what the page says. A profile \
+     in it — and meeting it inside the stream is an edit to what the page says, except for an \
+     integer where a real may stand, which is written as the real of its value. A profile \
      granting page-as-image photographs every page holding such a stream at PDF/A-2b, which \
      leaves the stream out of the output (doc/questions/A1176); PDF/A-2u and PDF/A-2a keep this \
      refusal, because a photograph's page has no text. ISO 19005-4 states no implementation-limits \

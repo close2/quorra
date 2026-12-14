@@ -204,6 +204,12 @@ pub(super) fn walk(
 }
 
 impl Walked {
+    /// The streams stating a value past one of the row's bounds that no period answers, which only
+    /// a photograph of every page drawing them takes out of the output (`super::fenced`).
+    pub(super) const fn unanswered(&self) -> &BTreeSet<ObjectId> {
+        &self.unanswered
+    }
+
     /// Writes every integer the walk found as the real of its value, leaving out every stream of
     /// `taken_off` — the streams a photograph of each page of `photographed` takes off its page
     /// (`super::hexadecimal::taken_off_by`), whose values the output no longer states.

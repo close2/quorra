@@ -1986,6 +1986,7 @@ fn print_remedy_sites_at(
             || site.takes_a_supplied_fact
             || site.takes_a_fetched_file
             || site.preserves_in_place.is_some()
+            || site.answered_by_profile.is_some()
             || site.conditional.is_some();
         if !built {
             not_built = not_built.saturating_add(1);
@@ -2131,6 +2132,10 @@ fn first_answer(site: &pdf_archive_convert::Site) -> String {
         // `doc/adr/1285`: a site whose one built answer keeps the object where it is.
         None if site.preserves_in_place.is_some() => {
             site.preserves_in_place.map_or_default(str::to_owned)
+        }
+        // ADR 7294: a site only a profile's own key answers names that key.
+        None if site.answered_by_profile.is_some() => {
+            site.answered_by_profile.map_or_default(str::to_owned)
         }
         None if site.departable => {
             "stop; discard/preserve/derive not built yet; departable (doc/rfc/0007 section 4.7)"

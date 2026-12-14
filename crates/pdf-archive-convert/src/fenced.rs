@@ -49,9 +49,9 @@ pub(super) const STRAY_BYTES: &str = "file-structure/hexadecimal-string-holds-on
 /// is neither embedded nor predefined (ISO 19005-2 section 6.2.11.3.3, ISO 19005-4 section
 /// 6.2.10.3.3), and a content stream nesting `q` past ISO 19005-2 section 6.1.13's limit. A limit
 /// an *object* passes is not a page's, and keeps its refusal. A value written in a content stream
-/// past the same subclause's bounds is not here yet: `super::integer_reals` answers its integers
-/// losing nothing, and is prepared after these pages are chosen, so a photograph taken here would
-/// take pages the lossless rewrite keeps (`doc/adr/3996`).
+/// past the same subclause's bounds is [`VALUES`], whose pages are found apart from these, because
+/// `super::integer_reals` answers its integers losing nothing and a page holding only those keeps
+/// its text (ADR 7293).
 pub(super) const ROWS: [&str; 14] = [
     OPERATORS,
     "graphics/inline-image-interpolation-is-off",
@@ -239,7 +239,61 @@ pub(super) fn pages(
             found.pages.entry(page).or_default().insert(BASE_STANDARD);
         }
     }
+    if input.failures().any(|judgement| judgement.id == VALUES) {
+        let reached = annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
+        for page in value_pages(document, survey, reached).unwrap_or_default() {
+            found.pages.entry(page).or_default().insert(VALUES);
+        }
+    }
     found
+}
+
+/// ISO 19005-2 section 6.1.13's row for the values written inside a content stream.
+///
+/// Not among [`ROWS`], because an integer past the part's bound is answered losing nothing where
+/// it is a number's operand (`super::integer_reals`, `doc/adr/3533`): a page is photographed for
+/// this row only where one of its streams states a value no period answers — a real, a string or
+/// a name past its bound, or an integer where a real may not stand — so that a page whose values
+/// the lossless rewrite reaches keeps its text (A1176, ADR 7293).
+pub(super) const VALUES: &str = super::integer_reals::ROW;
+
+/// The pages (zero-based) whose photographs take off every content stream stating a value of
+/// [`VALUES`] that `super::integer_reals` cannot write as a real.
+///
+/// The walk is `super::integer_reals`' own, so the two halves of the row are told apart by one
+/// reading of the streams; the photographs are then known before that rewrite settles, which
+/// leaves out every stream they take (`super::integer_reals::Walked::settle`).
+///
+/// `None`, so the row keeps its refusal, where such a stream is one an annotation's appearance
+/// reaches (a photograph leaves `/Annots`) or is drawn on no page.
+fn value_pages(
+    document: &Document,
+    survey: &Survey,
+    annotations_reach: &BTreeSet<ObjectId>,
+) -> Option<BTreeSet<usize>> {
+    // The sentence is not read: a walk without a survey is the one refusal, and a survey is here.
+    let walked = super::integer_reals::walk(
+        document,
+        Some(survey),
+        super::decision::Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM),
+    )
+    .ok()?;
+    let unanswered = walked.unanswered();
+    if unanswered
+        .iter()
+        .any(|stream| annotations_reach.contains(stream))
+    {
+        return None;
+    }
+    let mut pages = BTreeSet::new();
+    for stream in unanswered {
+        let drawing = pages_drawing(document, &BTreeSet::from([*stream]));
+        if drawing.is_empty() {
+            return None;
+        }
+        pages.extend(drawing);
+    }
+    Some(pages)
 }
 
 /// The holders of every repair this reader made inside a content stream that breaches ISO 19005-2

@@ -38,6 +38,7 @@ fn unbuilt(site: &Site) -> bool {
         || site.takes_a_supplied_fact
         || site.takes_a_fetched_file
         || site.preserves_in_place.is_some()
+        || site.answered_by_profile.is_some()
         || site.conditional.is_some())
 }
 

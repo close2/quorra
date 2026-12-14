@@ -1653,3 +1653,70 @@ fn encrypted_archive_records_exact_source_claim_in_report_and_xmp() {
         "no encryption claim is invented for a clear source"
     );
 }
+
+#[test]
+fn an_intermediate_node_with_no_kids_is_declined_in_the_census_and_rebuilt_under_state_every_loss()
+{
+    // ISO 32000-2 §7.7.3.2's Table 30 makes `/Kids` required of every page tree node. The verb
+    // declines such a source, and `recovered-structure` lifts it (`doc/adr/2502`), so the census
+    // calls the row declined rather than the fence, which no profile lifts (ADR 7294).
+    const ROW: &str = "file-structure/page-tree-node-kids-is-an-array";
+    for target in TARGETS {
+        let standing = pdf_archive_convert::census(target)
+            .find(|(requirement, _)| requirement.id == ROW)
+            .map(|(_, standing)| standing);
+        assert!(
+            matches!(
+                standing,
+                Some(pdf_archive_convert::Standing::Refused(Because::Declined(_)))
+            ),
+            "{target}: {standing:?}"
+        );
+        let site = pdf_archive_convert::sites(target)
+            .into_iter()
+            .find(|site| site.requirement == ROW)
+            .expect("the row is a site");
+        assert!(
+            site.answered_by_profile
+                .is_some_and(|answer| answer.contains("recovered-structure")),
+            "{target}: the listing names the profile key that answers it"
+        );
+    }
+    let source = file(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Pages /Parent 2 0 R /Count 1 >>",
+            "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 300] >>",
+        ],
+        "/Root 1 0 R",
+    );
+    for target in TARGETS {
+        let text = pdf_archive_convert::profiles::named("state-every-loss")
+            .expect("a shipped profile")
+            .text;
+        let mut plan = plan_from(text, target);
+        plan.authorised = pdf_archive_convert::Configuration::read(text, target)
+            .expect("it reads")
+            .authorisations(target);
+        let sinks = MemorySinks::new();
+        let report = pdf_archive_convert::convert(
+            &plan,
+            &[&Source::new(source.clone())],
+            &sinks,
+            &Policy::default(),
+            &Budget::default(),
+        )
+        .unwrap_or_else(|refused| panic!("{target}: {refused}"));
+        assert!(
+            conversion(&report).recovered_structure.is_some(),
+            "{target}: the structure this viewer recovered is what was written"
+        );
+        let output = written(&report, sinks.into_outputs().pop().map(|(_, bytes)| bytes));
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+    }
+}

@@ -2363,3 +2363,16 @@ loops. The rule: a test that counts or reads a thread in `/proc` after joining i
 that thread's own entry to go. Where the test also means to catch a thread the code failed to join,
 it proves the join by an ordering the join alone gives, not by the count (ADR 7101).
 
+
+### 338. A test host that loads the graphics driver races the process's exit
+
+Round 2886: `viewer-ui`'s `quorra-confined` test `a_launch_takes_each_media_level_and_obeys_it` printed
+`ok` and then the test process died with SIGSEGV, one run in six alone and one in three under the gate
+load; a run sampled under `gdb` was hung instead. The test launched four hosts without `--cpu`, and each
+`Host::new` spawns the thread that creates the wgpu instance, which `dlopen`s the Vulkan loader and the
+lvp driver with its LLVM. The test is done in 0.04 s and `exit` runs `_dl_fini` and the libraries'
+destructors while those threads are still inside `dlopen` or LLVM's static initialisers: the main thread
+waited on the loader lock a driver thread held. No `#![forbid(unsafe_code)]` crate can fault there; the
+native code its threads were still running did. The rule: a test host never starts the instance thread.
+Every test host of a window is made through one helper that passes `--cpu` and asserts no instance
+thread, and a test counts the file's constructor calls so that a second construction site fails at once.

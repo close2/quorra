@@ -571,15 +571,19 @@ ISO 19005-2 5.1, ISO 19005-4 5.1 · all six · **built** (`Mechanical`, ADR 2819
 - **Departure** — not needed.
 
 ### `file-structure/page-tree-node-kids-is-an-array`
-ISO 19005-2 5.1, ISO 19005-4 5.1 · all six · today `the-fence` (ADR 2444)
+ISO 19005-2 5.1, ISO 19005-4 5.1 · all six · **built** under the loss `recovered-structure` (ADRs 2444,
+2502, 7294)
 
-- **Mitigation** — **none.** A node that states no `/Kids` array names no child, so the pages a
-  reader draws from it — none, or the ones a scan of the file finds — are not the producer's tree,
-  and writing one would be this converter deciding which pages the document has. The verb refuses
-  such a document by name before it writes anything.
+- **Mitigation** — a node that states no `/Kids` array names no child, so the pages a reader draws
+  from it — none, or the ones a scan of the file finds — are not the producer's tree. The verb
+  declines such a source before it writes anything, and a profile taking `recovered-structure`
+  (`[profile] recovered-structure`, a profile key rather than this site's) has it written as the
+  structure this viewer recovered: the pages it drew under a root of its own, each the producer's.
+  `as-shown`, `as-if-printed`, `no-data-loss` and `state-every-loss` take it; the census calls the
+  row `declined`, and `--remedy-sites` names the key.
 - **By target** — none.
-- **From a configuration** — nothing.
-- **Departure** — **C**: the output would state a page tree no reader can walk.
+- **From a configuration** — `[profile] recovered-structure = "discard"` or `"append-statement"`.
+- **Departure** — not needed.
 
 ### `file-structure/page-tree-root-states-no-parent`
 ### `file-structure/page-tree-kids-name-dictionaries`
@@ -719,8 +723,9 @@ All ten are stated at ISO 19005-2 6.1.13. What each adds beyond the shared answe
 - `implementation-limits/character-identifiers` — nothing. A CID is the font's own numbering.
 - `implementation-limits/graphics-state-nesting` — nothing on the page. The nesting *is* the
   content stream; under `as-if-printed` at 2b the page is photographed (A1176, ADR 3996).
-- `implementation-limits/values-written-in-content-streams` — nothing, by construction: the subject
-  is the content stream.
+- `implementation-limits/values-written-in-content-streams` — an integer where a real may stand is
+  written as the real of its value, losing nothing (ADR 3533); any other value past its bound is the
+  content stream itself, and under `as-if-printed` at 2b its page is photographed (A1176, ADR 7293).
 
 ### The exception: `implementation-limits/indirect-object-count`
 

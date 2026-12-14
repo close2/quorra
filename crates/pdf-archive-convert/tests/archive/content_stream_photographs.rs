@@ -13,6 +13,7 @@ const INLINE_FILTERS: &str = "file-structure/inline-image-filters";
 const INTENT_OPERATOR: &str = "graphics/rendering-intent-operator-names-one-of-four";
 const NESTING: &str = "implementation-limits/graphics-state-nesting";
 const CMAP: &str = "fonts/cmap-embedded-or-predefined";
+const VALUES: &str = "implementation-limits/values-written-in-content-streams";
 
 /// What a shipped profile contributes at `target`, as the command line and a window fold it in.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
@@ -66,6 +67,15 @@ fn an_unknown_intent(target: Target) -> Vec<u8> {
 fn nested_too_deep(target: Target) -> Vec<u8> {
     let mut content = b"q ".repeat(29);
     content.extend(b"Q ".repeat(29));
+    a_page(target, &content, "", Vec::new())
+}
+
+/// ISO 19005-2 section 6.1.13: a line width of 4 × 10^38, a real past the subclause's ±3.403 ×
+/// 10^38, which no period answers (ISO 32000-2 §7.3.3 spells a real without an exponent).
+fn a_real_past_its_bound(target: Target) -> Vec<u8> {
+    let mut content = b"q 4".to_vec();
+    content.extend(b"0".repeat(38));
+    content.extend_from_slice(b".0 w Q");
     a_page(target, &content, "", Vec::new())
 }
 
@@ -198,6 +208,28 @@ fn a_content_stream_nested_too_deep_is_photographed_at_2b_and_refused_at_2u_and_
             &nested_too_deep(target),
             target,
             NESTING,
+            authorised_by("as-if-printed", target),
+        );
+    }
+}
+
+#[test]
+fn a_real_past_its_bound_in_a_content_stream_is_photographed_at_2b_and_refused_at_2u_and_2a() {
+    // Part 4 states no implementation-limits subclause, so the document is PDF/A-4 as it stands.
+    let four = Target::Four(Flavour::Plain);
+    assert!(!fails(&a_real_past_its_bound(four), four, VALUES));
+    let target = Target::Two(Level::B);
+    assert_photographed(
+        &a_real_past_its_bound(target),
+        target,
+        VALUES,
+        authorised_by("as-if-printed", target),
+    );
+    for target in REFUSED_AT {
+        assert_refused(
+            &a_real_past_its_bound(target),
+            target,
+            VALUES,
             authorised_by("as-if-printed", target),
         );
     }

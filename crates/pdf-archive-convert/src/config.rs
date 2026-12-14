@@ -1178,6 +1178,19 @@ const PRESERVABLE_IN_PLACE: [&str; 7] = [
 /// [`PRESERVABLE_IN_PLACE`]'s sites, and [`EMBEDDABLE_CMAP`], where what is kept is the mapping a
 /// name already meant and nothing leaves the page it was on.
 ///
+/// What a profile's own key answers at a site no site key does, as `--remedy-sites` prints it.
+///
+/// ISO 32000-2 §7.7.3.2's Table 30 `/Kids`: the verb declines a source with a page tree node
+/// stating none before any site is asked, and `[profile] recovered-structure` is what lifts it
+/// (`doc/adr/2502`, ADR 7294).
+fn profile_answer(requirement: &str) -> Option<&'static str> {
+    (requirement == "file-structure/page-tree-node-kids-is-an-array").then_some(
+        "rebuilt, with `[profile] recovered-structure = \"discard\"` or `\"append-statement\"` — \
+         no site key: the pages this viewer drew are written under a root of its own, at the loss \
+         recovered-structure, and the report says so (doc/adr/2502)",
+    )
+}
+
 /// The sentence `--remedy-sites` prints beside the site, so an operator reads what the word
 /// buys and what it costs in the listing they configure from.
 #[must_use]
@@ -3703,6 +3716,12 @@ pub struct Site {
     ///
     /// `in_place_preservation`'s sentence, carried so the listing names it (`doc/adr/1285`).
     pub preserves_in_place: Option<&'static str>,
+    /// What a profile's own key, rather than this site's, answers here, where one does.
+    ///
+    /// A source the verb declines for its structure is no site's to answer (`[profile]
+    /// recovered-structure`, `doc/adr/2502`), and a row that only that key lifts would otherwise
+    /// be listed as a remedy not built (ADR 7294).
+    pub answered_by_profile: Option<&'static str>,
     /// What this site's built answer waits on, where the decision table does not settle it.
     ///
     /// `doc/adr/1209`: a `Mechanical` row whose answer depends on the document's own geometry or
@@ -3779,6 +3798,7 @@ pub fn sites(target: Target) -> Vec<Site> {
                 takes_a_page: PRESERVABLE_BY_PAGE.contains(&requirement.id),
                 takes_a_fetched_file: FETCHABLE.contains(&requirement.id),
                 preserves_in_place: in_place_preservation(requirement.id),
+                answered_by_profile: profile_answer(requirement.id),
                 conditional: decision::conditional(requirement.id),
                 shapes: decision::shapes(requirement.id)
                     .iter()

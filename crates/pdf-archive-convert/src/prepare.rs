@@ -1643,7 +1643,8 @@ impl Prepared {
         // write, and its values are not the output's. After every other stream repair for the
         // reason `super::type3_widths` gives: a stream one of them writes keeps the row's refusal
         // rather than being written twice (`doc/adr/3533`).
-        let integer_reals_refused = Because::NotThisTarget(super::decision::IMPLEMENTATION_LIMITS);
+        let integer_reals_refused =
+            Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM);
         let integer_reals = asked(wanted(Rewrite::IntegerWrittenAsReal), || {
             let walked = super::integer_reals::walk(
                 document,
