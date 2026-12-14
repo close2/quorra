@@ -17,3 +17,5 @@
 # standing of every requirement, which is the list to work from.
 #
 # One identifier a line, sorted, no blank lines. Lines starting with `#` are comments.
+metadata/xmp-packets-describe-one-resource
+metadata/xmp-packets-use-only-the-rdf-xmp-presents

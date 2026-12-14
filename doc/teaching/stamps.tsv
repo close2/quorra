@@ -63,7 +63,7 @@ how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/prepare/me
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/profiles.rs	821b75b948656165
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/report.rs	115f15879de51f10
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/settle.rs	babba5271c04c40a
-how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-model/src/xmp.rs	25af765e24c391b6
+how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-model/src/xmp.rs	8c5b69aa9d6d258d
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-transform/src/executor.rs	617805a02b969b0d
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-transform/src/lib.rs	4bc9641e2ccf8c55
 how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform-worker.rs	03b2eb8c94927987
@@ -78,7 +78,7 @@ how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/rew
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/settle.rs	babba5271c04c40a
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/toml.rs	083d64a3673302e0
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive/src/lib.rs	335694845607c9c5
-how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-model/src/xmp.rs	25af765e24c391b6
+how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-model/src/xmp.rs	8c5b69aa9d6d258d
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-transform/src/executor.rs	617805a02b969b0d
 how-a-document-becomes-pdfa.md	The whole walk	crates/quorra-transform/src/bin/quorra-transform.rs	1f8ebc0a8135cbd8
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/form.rs	0c5b675b6f550312
@@ -168,13 +168,13 @@ how-a-form-field-is-filled.md	The whole walk	doc/crate-map.md	5d794658dcde43c4
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/cmap.rs	cd49ae7c3a53d82f
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/composite.rs	41cdf0792678380e
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/glyph_names.rs	02ba9586df4c1250
-how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading.rs	495518a713949902
-how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/codes.rs	b018870446a930f7
+how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading.rs	da7973d66f17ed51
+how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/glyphs.rs	52747b965d7a4694
-how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/opening.rs	5dd36299f873550d
-how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/substitution.rs	21a364cbb03822e4
-how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/name_keyed.rs	a652469e2f36ad0a
+how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/opening.rs	96ee0890d38d2e47
+how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/substitution.rs	317a03d6d07b1086
+how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/name_keyed.rs	df070b9dbcb07e96
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/standard.rs	0e71fc117fb24dcc
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/substitute.rs	4a749be549912432
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/substituted.rs	6fb2dee374aed9a4
@@ -185,12 +185,12 @@ how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/text/show
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/cff.rs	c1d0dc474498030f
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/cff_budget_tests.rs	71fa6c333bb03f68
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/embed/reach.rs	93fa0f95db9f315e
-how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/loading.rs	495518a713949902
+how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/loading.rs	da7973d66f17ed51
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/metrics.rs	8a0db7f855ce80cd
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/substituted.rs	6fb2dee374aed9a4
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/type1.rs	c752b50980ac03a7
-how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading.rs	495518a713949902
+how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading.rs	da7973d66f17ed51
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/repair.rs	e8b280ddca8fa4fa
@@ -199,10 +199,10 @@ how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/font.rs	2
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/run/text_ops.rs	7d62c3bfe846f43b
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/text.rs	ac2135f58ca2641c
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/text/show.rs	5a1e80a0756f1ee4
-how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading.rs	495518a713949902
-how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/advances.rs	ecae8c4e31a80aae
+how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading.rs	da7973d66f17ed51
+how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/advances.rs	9ea50551210edda5
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/glyphs.rs	52747b965d7a4694
-how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/opening.rs	5dd36299f873550d
+how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/opening.rs	96ee0890d38d2e47
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/metrics.rs	8a0db7f855ce80cd
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/standard_metrics.rs	d1b03bbc09d36b29
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-model/src/content/text/placement.rs	b733f6ec74d0247a
@@ -222,8 +222,8 @@ how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/fills.r
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/outlines.rs	fa70c96ea7213b42
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/stroke.rs	fe475a0d71f6f72f
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/cff.rs	c1d0dc474498030f
-how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/advances.rs	ecae8c4e31a80aae
-how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/codes.rs	b018870446a930f7
+how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/advances.rs	9ea50551210edda5
+how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/glyphs.rs	52747b965d7a4694
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/metrics.rs	8a0db7f855ce80cd
@@ -400,8 +400,8 @@ how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/open/deferr
 how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/viewer/navigation.rs	1701ea011a0dbff8
 how-a-signature-is-verified.md	The whole walk	crates/viewer-host/src/report.rs	8c82c1ced662070b
 how-a-signature-is-verified.md	The whole walk	crates/viewer-ui/src/bin/quorra/surface.rs	380ca091504c799a
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-font/src/loading/codes.rs	b018870446a930f7
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-font/src/loading/opening.rs	5dd36299f873550d
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-font/src/loading/opening.rs	96ee0890d38d2e47
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/font.rs	29246870b6c794ad
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/report.rs	7e0bcaebc58bf4af
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run	f44b0d2183055564
@@ -460,7 +460,7 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/src/host.rs	fc28a830
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	3a7bc5d4f8a0479b
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra/typing/clipboard.rs	d7ca23dc79b075dd
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/clipboard.rs	dfed6eb6be4fa586
-how-text-is-selected-and-copied.md	The whole walk	crates/pdf-font/src/loading/codes.rs	b018870446a930f7
+how-text-is-selected-and-copied.md	The whole walk	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/marked.rs	e2fdf9e94e9d0391
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/report.rs	7e0bcaebc58bf4af
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/run.rs	558f928b30804996

@@ -195,7 +195,7 @@ const HELD: [(&str, usize); 156] = [
     ("crates/pdf-archive/src/table/fonts.rs", 3),
     ("crates/pdf-archive/src/table/graphics.rs", 1),
     ("crates/pdf-archive/src/table/interaction.rs", 1),
-    ("crates/pdf-archive/src/table/metadata.rs", 3),
+    ("crates/pdf-archive/src/table/metadata.rs", 2),
     ("crates/pdf-archive/tests/unwitnessed.rs", 2),
     ("crates/pdf-archive/tests/verdict.rs", 1),
     ("crates/pdf-colour/src/colour.rs", 1),

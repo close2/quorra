@@ -76,9 +76,10 @@ impl LoadedFont {
     ///   are not applied, and a code the tables send to glyph 0 outright is declined for the
     ///   same reason `crate::metrics`'s substitute scale declines it — that glyph is what a
     ///   character the program does not have resolves to, so its advance is a statement about
-    ///   absence rather than about this code. **Except a code a Type 1 encoding selects
-    ///   `.notdef` for by name**, the program's own fill among them: that glyph is the one the
-    ///   encoding names, and its width is answered (`Self::named_notdef`, ADR 6678).
+    ///   absence rather than about this code. **Except a code whose encoding selects `.notdef`
+    ///   by name** — a Type 1 program's own fill among them, and in a bare CFF a `/Differences`
+    ///   entry naming it: that glyph is the one the encoding names, and its width is answered
+    ///   (`Self::named_notdef`, ADRs 6678 and 7109).
     ///
     /// A Type 3 font never reaches this method at all — [`Self::load`] refuses one with
     /// [`FontError::Type3`], its glyphs being content streams rather than a program.

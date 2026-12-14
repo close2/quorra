@@ -715,6 +715,10 @@ pub static READ_IN_BOTH: &[Reading] = &[
         finding: "ISO 32000-1:2008's Table 315 states the metadata stream's Type and Subtype as ISO 32000-2 does; 14.3.2's differences are the information dictionary's precedence, and 7.7.3.3's are template pages",
     },
     Reading {
+        row: "metadata/xmp-packets-use-only-the-rdf-xmp-presents",
+        finding: "ISO 32000-1:2008's Table 315 states the metadata stream's Type and Subtype as ISO 32000-2 does; 14.3.2's differences are the information dictionary's precedence, and 7.7.3.3's are template pages",
+    },
+    Reading {
         row: "metadata/xmp-packet-header-attributes",
         finding: "ISO 32000-1:2008's Table 315 states the metadata stream's Type and Subtype as ISO 32000-2 does; 14.3.2's differences are the information dictionary's precedence, and 7.7.3.3's are template pages",
     },

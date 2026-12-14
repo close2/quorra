@@ -19,7 +19,7 @@ use std::sync::Arc;
 use pdf_syntax::{Dictionary, Document};
 
 use crate::glyph_names::{GlyphNames, base_encoding, encoding_names};
-use crate::loading::{CodeTable, FontError};
+use crate::loading::{CodeSet, CodeTable, FontError};
 
 /// A name-keyed program's own statements about its glyphs and its codes.
 #[derive(Debug)]
@@ -109,12 +109,22 @@ impl NameKeyed {
 /// the document asked for. A blank is a visible defect; a wrong letter is an invisible
 /// one. That is not in tension with the rule above: the built-in encoding is the base
 /// *before* `/Differences` renames a code, never a second chance after a name failed.
+///
+/// # Which encoding named each code is returned beside the names
+///
+/// The third value holds the codes whose glyph name the *program's* built-in encoding supplied,
+/// every other named code having been named by the document's `/Encoding`. The two are different
+/// statements: §9.6.5.2's `/Differences` "maps codes to the names of glyph descriptions that exist
+/// in the font program", while a bare CFF's own encoding is a statement about glyphs that never
+/// encodes glyph 0 (Adobe Technical Note #5176, sections 11 and 12), so `.notdef` from the first
+/// selects that glyph by name and `.notdef` from the second spells a code with no glyph (ADR
+/// 7109). Recorded here because it is knowable only while the names are layered.
 pub(crate) fn simple_code_table(
     document: &Document,
     dict: &Dictionary,
     program: &NameKeyed,
     name: &str,
-) -> Result<(CodeTable, GlyphNames), FontError> {
+) -> Result<(CodeTable, GlyphNames, CodeSet), FontError> {
     let NameKeyed {
         by_name,
         builtin,
@@ -148,6 +158,7 @@ pub(crate) fn simple_code_table(
     // nothing, and a font with no `/ToUnicode` has only the name to say what a code means.
     // Taken from the charset rather than from a Latin table, so the name is the program's
     // own statement about the glyph the code just selected.
+    let mut program_named = CodeSet::default();
     for (code, slot) in names.iter_mut().enumerate() {
         if let Some(builtin_name) = builtin_names
             .get(code)
@@ -155,6 +166,10 @@ pub(crate) fn simple_code_table(
             .filter(|_| program_is_base && slot.is_empty())
         {
             *slot = Cow::Owned(builtin_name.to_owned());
+            // not a repair: a position in this reader's 256-slot table, which fits a u32.
+            if let Ok(code) = u32::try_from(code) {
+                program_named.insert(code);
+            }
         }
     }
 
@@ -167,7 +182,7 @@ pub(crate) fn simple_code_table(
         });
     }
 
-    Ok((table, names))
+    Ok((table, names, program_named))
 }
 
 /// ISO 32000-2 §9.6.5.1's Table 112, on a name-keyed program: which encoding is the *base*.
@@ -230,8 +245,39 @@ mod cff_encoding_tests {
 
     /// Resolves the fixture font's codes under the `/Encoding` entries given.
     fn resolve(entries: &str) -> (crate::loading::CodeTable, crate::glyph_names::GlyphNames) {
+        let (table, names, _) = resolve_with_origins(entries);
+        (table, names)
+    }
+
+    /// [`resolve`] with the codes whose name the program's own encoding supplied.
+    fn resolve_with_origins(
+        entries: &str,
+    ) -> (
+        crate::loading::CodeTable,
+        crate::glyph_names::GlyphNames,
+        crate::loading::CodeSet,
+    ) {
         let (document, dict) = font_dictionary(entries);
         simple_code_table(&document, &dict, &fixture(), "F1").expect("the fixture resolves")
+    }
+
+    /// ISO 32000-2 §9.6.5.2: a `/Differences` entry is the document's statement and a code it
+    /// leaves to the base is the program's. With no base named, code 66 renamed `A` is the
+    /// document's and code 65, left to the built-in encoding's `alpha`, is the program's; a
+    /// named base answers every code itself, so none is the program's (ADR 7109).
+    #[test]
+    fn each_name_remembers_which_encoding_gave_it() {
+        let (_, names, program_named) =
+            resolve_with_origins("/Encoding << /Differences [66 /A] >>");
+        assert_eq!(names[66], Cow::Borrowed("A"));
+        assert!(
+            !program_named.contains(66),
+            "a /Differences name is the document's"
+        );
+        assert_eq!(names[65], Cow::Borrowed("alpha"));
+        assert!(program_named.contains(65), "the built-in encoding's name");
+        let (_, _, program_named) = resolve_with_origins("/Encoding /WinAnsiEncoding");
+        assert!((0..256).all(|code| !program_named.contains(code)));
     }
 
     /// With no `/Encoding`, every code is the program's own — which is the uncontested half.
@@ -346,7 +392,7 @@ mod cff_encoding_tests {
     fn the_standard_encodings_name_is_no_encoding_and_is_logged_as_itself() {
         let (own, own_names) = resolve("");
         let (document, dict) = font_dictionary("/Encoding /StandardEncoding");
-        let (table, names) =
+        let (table, names, _) =
             simple_code_table(&document, &dict, &fixture(), "F1").expect("the fixture resolves");
         assert_eq!(table, own);
         assert_eq!(names[65], own_names[65]);

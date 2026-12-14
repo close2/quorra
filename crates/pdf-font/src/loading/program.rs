@@ -2,7 +2,7 @@
 //! its size, its `cmap` subtables, its glyph names and character identifiers, and the glyph a
 //! code reaches in it.
 
-use super::{CodeMapping, LoadedFont, NOTDEF_GLYPH};
+use super::{CodeMapping, GlyphNameOrigin, LoadedFont, NOTDEF_GLYPH};
 use crate::cff::CodeToGlyph;
 use crate::cmap::Code;
 use crate::name_keyed::NameKeyed;
@@ -186,25 +186,39 @@ impl LoadedFont {
         (glyph != NOTDEF_GLYPH).then_some(glyph)
     }
 
-    /// The program's own `.notdef` where the encoding in force selects it **by that name**, in an
-    /// embedded Type 1 program: a slot the program's array leaves to its `.notdef` fill, or a
-    /// `/Differences` entry naming `.notdef` outright.
+    /// The program's own `.notdef` where the encoding in force selects it **by that name**: in an
+    /// embedded Type 1 program, a slot the program's array leaves to its `.notdef` fill or a
+    /// `/Differences` entry naming `.notdef` outright; in a bare CFF, the second alone.
     ///
     /// [`Self::program_glyph`] declines `.notdef` because a code that reaches it by a fallback is
     /// a character the program does not have. A code that *names* it is not: the glyph is the
-    /// one the encoding selects, [`Self::outline`] draws it, and the program states its width in
-    /// its `hsbw`, so ISO 32000-2 §9.6.2.1's Table 109, "\[t]hese widths shall be consistent with
-    /// the actual widths given in the font program", binds it as it binds every other name (ADR
-    /// 6678). A
-    /// name the program lacks, which §9.6.5.2 substitutes `.notdef` for, is still declined, and so
-    /// is every other program format, whose codes reach glyphs by index rather than by name.
+    /// one the encoding selects, [`Self::outline`] draws it, and the program states its width,
+    /// so ISO 32000-2 §9.6.2.1's Table 109, "\[t]hese widths shall be consistent with the actual
+    /// widths given in the font program", binds it as it binds every other name (ADR 6678).
+    ///
+    /// **Which encoding gave the name decides a bare CFF, and only a bare CFF.** §9.6.5.2:
+    ///
+    /// > The Differences array maps codes to the names of glyph descriptions that exist in the
+    /// > font program, regardless of whether those glyphs are referenced by the font's built -in
+    /// > encoding or by the encoding specified in the BaseEncoding entry.
+    ///
+    /// A CFF is the same algorithm's other format (§9.6.2.1's NOTE 1), and Technical Note #5176's
+    /// section 11 makes glyph 0 `.notdef` in every CFF, so a `/Differences` `.notdef` names that
+    /// glyph and is held to its charstring's width. The program's own encoding is the other
+    /// statement: the note's sections 11 and 12 never encode glyph 0, and the `.notdef` its
+    /// predefined tables print at an unassigned code spells a code with no glyph (ADR 7038). A
+    /// Type 1 array, by contrast, holds the *name* `.notdef` in each slot it fills (ADR 6645), so
+    /// there either origin names the glyph (ADR 7109). A name the program lacks, which §9.6.5.2
+    /// substitutes `.notdef` for, is still declined, and so is every format that reaches its
+    /// glyphs by index rather than by name.
     pub(super) fn named_notdef(&self, code: Code) -> Option<u16> {
-        if self.substituted || self.type1.is_none() {
+        if self.substituted || self.selected_glyph_name(code)? != ".notdef" {
             return None;
         }
-        if self.selected_glyph_name(code)? != ".notdef" {
-            return None;
+        match (self.program, self.glyph_name_origin(code)?) {
+            _ if self.type1.is_some() => self.notdef,
+            (Program::BareCff, GlyphNameOrigin::Document) => self.notdef,
+            _ => None,
         }
-        self.notdef
     }
 }

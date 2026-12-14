@@ -45,19 +45,19 @@
 //!   property's value type names one the XMP Specification defines or one the same schema
 //!   defines.
 //!
-//! # The XMP standard, half held, and the five rows that came out of the half
+//! # The XMP standard's serialisation, and the six rows it is split into
 //!
-//! ISO 16684-1:2012 is held as an iTeh preview: real
-//! clause text from its clause 1 to its section 7.2, and nothing after. That is enough for its
-//! conformance clause, its whole data model and the general part of its serialisation, and it
-//! stops exactly where the canonical RDF serialisation begins — sections 7.4 to 7.9. So the one
-//! row that used to stand for the whole of it is now five, and the split is where the preview's
-//! last page is: `metadata/xmp-packets-state-one-rdf-element`,
-//! `metadata/xmp-packets-meet-the-xmp-data-model` and
-//! `metadata/xmp-character-data-only-in-simple-values` are checks, one row names a held sentence
-//! this reader cannot see — the `rdf:about` a description states, whose *serialisation* the
-//! preview stops short of — and `metadata/xmp-packets-meet-the-xmp-serialisation` keeps what the
-//! preview does not reach.
+//! ISO 16684-1:2012 is held as an iTeh preview, clause 1 to section 7.2; the rest of its clause 7
+//! is read in Adobe's *XMP Specification Part 1* (2012), which prints itself as ISO
+//! 16684-1:2011(E) and reads word for word as the preview over their overlap (ADR 7110, which
+//! argues the stand-in section by section). The rows are split by what each needs:
+//! `metadata/xmp-packets-state-one-rdf-element`, `metadata/xmp-packets-meet-the-xmp-data-model`
+//! and `metadata/xmp-character-data-only-in-simple-values` are the sections the preview held;
+//! `metadata/xmp-packets-use-only-the-rdf-xmp-presents` and
+//! `metadata/xmp-packets-describe-one-resource` are what a packet's *spelling* shows of sections
+//! 6.1 and 7.2 to 7.9 without knowing each value's form; and
+//! `metadata/xmp-packets-meet-the-xmp-serialisation` keeps the shapes that do need the form,
+//! which `pdf_model::xmp` decides and does not report as spelled.
 //!
 //! **The character-data row is a check because a reader supplies it rather than a text**:
 //! `pdf_model::xmp` says where each run of character data sits. A reason that names a missing reader decays the way
@@ -137,7 +137,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_model::xmp::{Detail, Name, Property as XmpProperty, RDF, Value, XML, Xmp};
+use pdf_model::xmp::{Detail, Name, Property as XmpProperty, RDF, RdfDeparture, Value, XML, Xmp};
 use pdf_syntax::{Document, Object, ObjectId, Stream};
 
 use crate::Examination;
@@ -193,18 +193,7 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         asks: "All the properties one XMP packet states shall describe a single resource.",
         clauses: Clauses::only_two("6.6.2.1"),
         applies: Applies::Always,
-        check: Check::Unchecked(
-            "two blockers rather than one, and the second is the harder. ISO 16684-1 section \
-             6.1 states the rule in the *data model* — all of one packet's properties describe \
-             one resource — and says nothing about how a serialised packet shows which resource \
-             that is; the subclause that does is section 7.4, which is past the last page of \
-             the preview this project holds. The preview never spells rdf:about at all, so \
-             reading a description's subject out of that attribute would be this crate \
-             supplying the serialisation rule rather than applying it. The reader is the second \
-             blocker and the lesser: `pdf_model::xmp` resolves every property to a name and a \
-             value and keeps no rdf:about, so even a round that held section 7.4 would have to \
-             teach that reader to keep the subject of each description",
-        ),
+        check: Check::Implemented(xmp_packets_describe_one_resource),
     },
     Requirement {
         id: "metadata/xmp-character-data-only-in-simple-values",
@@ -215,23 +204,35 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         check: Check::Implemented(xmp_character_data_only_in_simple_values),
     },
     Requirement {
+        id: "metadata/xmp-packets-use-only-the-rdf-xmp-presents",
+        asks: "An XMP packet shall use only the RDF syntax the XMP standard presents: no other \
+               RDF term, no rdf:parseType but Resource, only descriptions directly in rdf:RDF, \
+               rdf:about only on those, and no xml:lang on a description, a container or \
+               rdf:value.",
+        clauses: Clauses::both("6.6.2.1", "6.7.2.1"),
+        applies: Applies::Always,
+        check: Check::Implemented(xmp_packets_use_only_the_rdf_xmp_presents),
+    },
+    Requirement {
         id: "metadata/xmp-packets-meet-the-xmp-serialisation",
         asks: "Every XMP packet shall use the canonical RDF serialisation the XMP standard \
                defines, and only those equivalent RDF forms it permits.",
         clauses: Clauses::both("6.6.2.1", "6.7.2.1"),
         applies: Applies::Always,
         check: Check::Unchecked(
-            "the canonical usage is ISO 16684-1 sections 7.4 to 7.8 and the equivalent forms it \
-             allows and prohibits are that standard's section 7.9, and the copy this project \
-             holds is a preview that stops after section 7.2 — so which RDF spellings a packet \
-             may use, and which it may not, still cannot be read here — and the same absence is \
-             what stops the RDF half of section 7.1's well-formedness being answered beside the \
-             XML half. What the held sections do state has moved to the four rows beside this \
-             one. **The encoding is not part of \
-             it**: section 7.1 puts the choice between UTF-8, UTF-16 and \
-             UTF-32 beyond that standard's own scope and leaves it to whichever standard embeds \
-             the packet, which for part 4 is ISO 32000-2 §14.3.2 as its Issue #296 corrects it: \
-             a requirement of its own, `metadata/xmp-packets-encoded-as-utf-8` (ADR 6373)",
+            "the text is held — Adobe's XMP Specification Part 1, read as ISO 16684-1's (ADR \
+             7110) — and what is left of it needs a reader rather than a text. Sections 7.5 to \
+             7.9 shape each value by its form: a simple value as text or rdf:resource, a \
+             structure as one nested description, an array as exactly one container of \
+             rdf:li, a general qualifier as rdf:value beside its qualifiers, and section \
+             7.9.2.4's field attributes all or none. `pdf_model::xmp` decides each value's form \
+             and does not report how it was spelled, so none of these can be asked of it yet. \
+             What a spelling shows without the form is `metadata/xmp-packets-use-only-the-rdf-\
+             xmp-presents`'s. **The encoding is not part of it**: section 7.1 puts the choice \
+             between UTF-8, UTF-16 and UTF-32 beyond that standard's own scope and leaves it to \
+             whichever standard embeds the packet, which for part 4 is ISO 32000-2 §14.3.2 as \
+             its Issue #296 corrects it: a requirement of its own, \
+             `metadata/xmp-packets-encoded-as-utf-8` (ADR 6373)",
         ),
     },
     Requirement {
@@ -759,6 +760,105 @@ fn xmp_character_data_only_in_simple_values(exam: &Examination<'_>, findings: &m
                      element{}, and the XMP standard allows it only in a leaf element standing \
                      for a simple value",
                     if times == 1 { "" } else { "s" }
+                ),
+            );
+        }
+    });
+}
+
+/// ISO 19005-2 section 6.6.2.1, ISO 19005-4 section 6.7.2.1.
+///
+/// ISO 16684-1 section 7.2 keeps out of serialised XMP every part of the RDF syntax the standard
+/// does not present, and sections 7.4, 7.5, 7.8, 7.9.2.5 and 7.9.3.3 name the cases a spelling
+/// shows without knowing each value's form: an RDF term outside the presented subset, an
+/// `rdf:parseType` other than `Resource`, a child of `rdf:RDF` other than a description, an
+/// `rdf:about` below the top level, and `xml:lang` on a description, a container or `rdf:value`.
+/// It reaches both parts the way the one-`rdf:RDF` row does: part 2 through *conform*, part 4
+/// through ISO 32000-2 §14.3.2's grammar. The text is Adobe's Part 1, read as ISO 16684-1's and
+/// paraphrased (ADR 7110); [`Xmp::rdf_serialisation`] is the walk, and its module comment says
+/// what it passes over.
+fn xmp_packets_use_only_the_rdf_xmp_presents(exam: &Examination<'_>, findings: &mut Findings) {
+    let document = exam.document;
+    for_each_metadata_stream(exam, |id, stream| {
+        let Some(bytes) = document.decoded_stream_data(stream) else {
+            return;
+        };
+        // A packet that will not parse is `xmp_packets_well_formed`'s finding, not this row's.
+        let Ok(read) = Xmp::rdf_serialisation(&bytes) else {
+            return;
+        };
+        for departure in read.departures {
+            let (named, what) = match departure {
+                RdfDeparture::UnpresentedTerm(term) => {
+                    let said = format!(
+                        "uses {term}, a term of the RDF syntax the XMP standard does not present"
+                    );
+                    (term, said)
+                }
+                RdfDeparture::ParseType(value) => (
+                    "rdf:parseType".to_owned(),
+                    format!(
+                        "states rdf:parseType=\"{value}\", where the XMP standard presents only \
+                         Resource"
+                    ),
+                ),
+                RdfDeparture::TopLevelElement(tag) => {
+                    let said = format!(
+                        "puts <{tag}> directly in rdf:RDF, which the XMP standard gives only \
+                         rdf:Description elements"
+                    );
+                    (tag, said)
+                }
+                RdfDeparture::NestedAbout => (
+                    "rdf:about".to_owned(),
+                    "states rdf:about below the top level, where the XMP standard forbids it"
+                        .to_owned(),
+                ),
+                RdfDeparture::LanguageOn(tag) => {
+                    let said =
+                        format!("puts xml:lang on <{tag}>, which the XMP standard keeps it off");
+                    (tag, said)
+                }
+            };
+            findings.record(
+                Where::object(id).named(named),
+                format!("a metadata stream's packet {what}"),
+            );
+        }
+    });
+}
+
+/// ISO 19005-2 section 6.6.2.1.
+///
+/// ISO 16684-1 section 6.1 has every property of one packet describe one resource, and section
+/// 7.4 is the spelling of that resource: each top-level `rdf:Description` states it as
+/// `rdf:about`, the same URI in all of them or empty in all of them. A packet whose top-level
+/// descriptions name two different non-empty subjects therefore describes two resources. Part 2's
+/// alone, for the reason [`xmp_packets_meet_the_xmp_data_model`] gives: section 6.1 is the data
+/// model, which part 2's *conform* binds and part 4's *well-formed* does not.
+///
+/// A description with no `rdf:about`, or an empty one beside a non-empty one, names no second
+/// subject — section 7.4 recommends a reader take a missing value as empty and accept the mix
+/// while every non-empty value agrees — so neither is reported here (ADR 7110).
+fn xmp_packets_describe_one_resource(exam: &Examination<'_>, findings: &mut Findings) {
+    let document = exam.document;
+    for_each_metadata_stream(exam, |id, stream| {
+        let Some(bytes) = document.decoded_stream_data(stream) else {
+            return;
+        };
+        // A packet that will not parse is `xmp_packets_well_formed`'s finding, not this row's.
+        let Ok(read) = Xmp::rdf_serialisation(&bytes) else {
+            return;
+        };
+        if read.subjects.len() > 1 {
+            findings.record(
+                Where::object(id),
+                format!(
+                    "a metadata stream's packet describes {} resources — its top-level \
+                     descriptions state rdf:about {} — where the XMP standard has one packet \
+                     describe one",
+                    read.subjects.len(),
+                    read.subjects.join(", ")
                 ),
             );
         }
@@ -4394,8 +4494,9 @@ mod tests {
         identification_revision_year, identification_states_no_flavour,
         identifier_kept_where_history_grew, packet_header, predefined_structure_type,
         properties_use_known_schemas, provenance_recorded_action_fields_four, states_attribute,
-        value_type_is_defined, xmp_packet_header_attributes, xmp_packets_meet_the_xmp_data_model,
-        xmp_packets_state_one_rdf_element, xmp_packets_well_formed,
+        value_type_is_defined, xmp_packet_header_attributes, xmp_packets_describe_one_resource,
+        xmp_packets_meet_the_xmp_data_model, xmp_packets_state_one_rdf_element,
+        xmp_packets_use_only_the_rdf_xmp_presents, xmp_packets_well_formed,
     };
     use super::{
         PacketFault, declared_target, extension_container_fields, identification_schema_prefix,
@@ -5027,6 +5128,72 @@ mod tests {
 
         let none = document("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>");
         assert_eq!(found(xmp_packets_state_one_rdf_element, &none), 0);
+    }
+
+    /// ADR 7110: what a spelling shows of ISO 16684-1 clause 7 without each value's form. The
+    /// canonical description departs from nothing; an `rdf:_1` member (section 7.9.3.3), an
+    /// `rdf:parseType="Literal"` (section 7.5), a top-level typed node (sections 7.4 and 7.9.2.5),
+    /// a nested `rdf:about` (section 7.4) and `xml:lang` on a container (section 7.8) are each
+    /// one place.
+    #[test]
+    fn rdf_the_xmp_standard_does_not_present_is_reported() {
+        let rule = xmp_packets_use_only_the_rdf_xmp_presents;
+        let canonical = document(&model_packet(&described(
+            "<dc:format>application/pdf</dc:format>",
+        )));
+        assert_eq!(found(rule, &canonical), 0);
+        for (body, why) in [
+            (
+                "<dc:subject><rdf:Bag><rdf:_1>a</rdf:_1></rdf:Bag></dc:subject>",
+                "rdf:_n",
+            ),
+            (
+                "<dc:rights rdf:parseType=\"Literal\">x</dc:rights>",
+                "a Literal parse type",
+            ),
+            (
+                "<dc:source><rdf:Description rdf:about=\"u\"><dc:x>1</dc:x></rdf:Description>\
+                 </dc:source>",
+                "a nested rdf:about",
+            ),
+            (
+                "<dc:subject><rdf:Bag xml:lang=\"en\"><rdf:li>a</rdf:li></rdf:Bag></dc:subject>",
+                "xml:lang on a container",
+            ),
+        ] {
+            assert_eq!(
+                found(rule, &document(&model_packet(&described(body)))),
+                1,
+                "{why}"
+            );
+        }
+        let typed = document(
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+             xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:Thing/></rdf:RDF>",
+        );
+        assert_eq!(found(rule, &typed), 1, "a top-level typed node");
+    }
+
+    /// ISO 16684-1 section 6.1's single resource, spelled by section 7.4's top-level `rdf:about`:
+    /// two different non-empty subjects in one packet are two resources, at part 2. An empty
+    /// `rdf:about` beside a non-empty one names no second subject.
+    #[test]
+    fn two_subjects_in_one_packet_are_two_resources() {
+        let packet = |abouts: [&str; 2]| {
+            document(&format!(
+                "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+                 xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+                 <rdf:Description rdf:about=\"{}\"><dc:format>a</dc:format></rdf:Description>\
+                 <rdf:Description rdf:about=\"{}\"><dc:source>b</dc:source></rdf:Description>\
+                 </rdf:RDF>",
+                abouts[0], abouts[1]
+            ))
+        };
+        let rule = xmp_packets_describe_one_resource;
+        let two = Target::Two(Level::B);
+        assert_eq!(found_at(rule, &packet(["uuid:a", "uuid:a"]), two), 0);
+        assert_eq!(found_at(rule, &packet(["uuid:a", ""]), two), 0);
+        assert_eq!(found_at(rule, &packet(["uuid:a", "uuid:b"]), two), 1);
     }
 
     /// The Dublin Core schema is `dc`, and the packet's own prefix for it makes no difference.

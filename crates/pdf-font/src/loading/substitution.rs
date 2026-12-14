@@ -289,7 +289,7 @@ impl LoadedFont {
                 let name = self
                     .glyph_names
                     .as_ref()
-                    .and_then(|names| names.get(index))
+                    .and_then(|selected| selected.names.get(index))
                     .map(AsRef::as_ref)
                     .filter(|name| !name.is_empty());
                 match name {

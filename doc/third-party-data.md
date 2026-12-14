@@ -651,8 +651,11 @@ own edition instead (the section above).
 - The three permitted encodings are section 7.1's, which `pdf_model::xmp` cites.
 
 **What it cannot answer.** Which RDF spellings a packet may use and which it may not — that is
-sections 7.4 to 7.9 — so `metadata/xmp-packets-meet-the-xmp-serialisation` stays `Unchecked` with
-that as its reason. A round wanting it needs the full text; the preview will not grow.
+sections 7.4 to 7.9, past its last page. Adobe's Part 1, below, carries them as the same text
+(ADR 7110): what a spelling shows without each value's form is
+`metadata/xmp-packets-use-only-the-rdf-xmp-presents`, and
+`metadata/xmp-packets-meet-the-xmp-serialisation` stays `Unchecked` for want of a reader that reports
+each value's form as spelled, not for want of the text.
 
 ## ISO 19444-1:2019, XFDF — a preview that reaches section 5.7.1
 
@@ -1087,6 +1090,21 @@ ICC.1:2003-09, the sixth Q2310 asked for, was not obtained: the ICC's request pa
 (A2310). **Each is cited by section and paraphrased, never quoted**: none states terms that would let this tree
 reproduce its prose under a modification of the kind a code comment is, and the quotation gate reads a quotation
 mark as ISO 32000-2's. RFC 2315's own notice allows copying it unmodified, which a paraphrase does not need.
+
+## Adobe's XMP Specification Part 1 (April 2012), the stand-in A2310 allowed
+
+Fetched on 2026-12-13, under `doc/questions/A2310` item 2's permission for the free stand-ins, from
+`https://raw.githubusercontent.com/adobe/XMP-Toolkit-SDK/main/docs/XMPSpecificationPart1.pdf`, SHA-256
+`e0056b9d5c29d4d21eda1856cf947b54cee3013944638a9871aed7d67a949090`, 52 pages. It is held outside every checkout
+(`~/scratch/agent/r2863/xmp/`), because a worktree may not write the main checkout's `doc/`; `/doc/*.pdf` would ignore it
+there. **Its notice is Adobe's 2012 copyright with no grant: no part may be reproduced without Adobe's written consent.**
+So, as for the font notes above, it is cited by section and paraphrased, never quoted.
+
+**Why it can stand in for ISO 16684-1**: every page header prints "ISO 16684-1:2011(E)", the clause numbering is ISO's,
+and over the sections the held ISO preview reaches (clause 1 to section 7.2) the two read word for word apart from
+"this document" for "this International Standard". The risk that the 2012 ISO publication changed something after
+section 7.2 is stated in ADR 7110, which argues the use section by section; it is what the paragraph above, *What it
+cannot answer*, now has an answer from.
 
 ## NIST CAVP's one-pass MQV vectors, the known answers for 1-Pass ECMQV
 

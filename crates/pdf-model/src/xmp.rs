@@ -58,6 +58,10 @@
 
 use pdf_syntax::{Dictionary, Document};
 
+mod serialisation;
+
+pub use serialisation::{RdfDeparture, RdfSerialisation};
+
 /// The Dublin Core namespace, which carries `dc:title`, `dc:creator` and `dc:description`.
 pub const DC: &str = "http://purl.org/dc/elements/1.1/";
 /// Adobe's PDF schema: `pdf:Producer`, `pdf:Keywords`, `pdf:Trapped`.

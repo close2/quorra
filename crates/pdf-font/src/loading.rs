@@ -123,6 +123,36 @@ impl CodeSet {
     }
 }
 
+/// The glyph name each code of a simple font selects, and which encoding gave each.
+///
+/// One value rather than two fields because the origin is a fact about the names: a name the
+/// document's `/Encoding` gave and the same name the program's built-in encoding gave select
+/// different things in a bare CFF ([`GlyphNameOrigin`], ADR 7109).
+#[derive(Debug)]
+pub(crate) struct SelectedNames {
+    /// The name per code, empty where the encoding in force names none.
+    pub(crate) names: GlyphNames,
+    /// The codes whose name a name-keyed program's own built-in encoding supplied, which
+    /// `crate::name_keyed::simple_code_table` records because it is knowable only while it layers
+    /// the two encodings; every other named code's name is the document's.
+    pub(crate) program_named: CodeSet,
+}
+
+/// Which encoding gave a simple font's code the glyph name that selected its glyph.
+///
+/// ISO 32000-2 §9.6.5.2 layers two statements: the document's `/Encoding`, which "shall override
+/// a Type 1 font's mapping from character codes to character names", and the program's built-in
+/// encoding, which Table 112 makes the base where the dictionary names none. The same name means
+/// different things from each in a bare CFF, whose own encoding never encodes glyph 0 (Adobe
+/// Technical Note #5176, sections 11 and 12), and the difference is ADR 7109's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GlyphNameOrigin {
+    /// The document's `/Encoding`: a predefined encoding it names, or its `/Differences`.
+    Document,
+    /// The font program's own built-in encoding, reached because the dictionary named no base.
+    Program,
+}
+
 /// The glyph index a font program answers with when it has no glyph for a code.
 ///
 /// Glyph 0 is `.notdef` in every format Table 124 admits, and both of clause 9's selection
@@ -997,7 +1027,7 @@ pub struct LoadedFont {
     /// The fallback for extraction when there is no `/ToUnicode`: a glyph name identifies
     /// a character through the Adobe Glyph List, and it is what actually selected the
     /// glyph, so it describes what was drawn rather than what the producer claimed.
-    glyph_names: Option<GlyphNames>,
+    glyph_names: Option<SelectedNames>,
     /// The glyph names a symbolic `TrueType` font's ignored `/Encoding` gives its codes.
     ///
     /// §9.6.5.4 ignores the entry for such a font, so no name here selected a glyph unless

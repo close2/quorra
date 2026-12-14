@@ -813,6 +813,77 @@ mod type3_tests {
         assert_eq!(disagreed, None);
     }
 
+    /// The compiled-in serif face, a bare CFF, filed as `/FontFile3 /Subtype /Type1C` under a
+    /// `Type1` dictionary whose `/Widths` give code 1 the width `width`, with the further
+    /// dictionary entries `entries`; and glyph 0's charstring width in text space.
+    fn bare_cff_font(width: &str, entries: &str) -> (crate::LoadedFont, f32) {
+        let program = crate::standard::face(crate::substitute::Request {
+            family: crate::substitute::Family::Serif,
+            bold: false,
+            italic: false,
+            standard: true,
+        })
+        .0;
+        let font = format!(
+            "1 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Fixture /FirstChar 1 \
+             /LastChar 1 /Widths [{width}] {entries} /FontDescriptor << /Type /FontDescriptor \
+             /FontName /Fixture /Flags 32 /FontFile3 2 0 R >> >>\nendobj\n"
+        );
+        let mut stream = format!(
+            "2 0 obj\n<< /Subtype /Type1C /Length {} >>\nstream\n",
+            program.len()
+        )
+        .into_bytes();
+        stream.extend_from_slice(program);
+        stream.extend_from_slice(b"\nendstream\nendobj\n");
+        let (document, dict) = document_of(&[font.as_bytes(), &stream]);
+        let loaded = crate::LoadedFont::load(&document, &dict, "F1").expect("the serif face reads");
+        let notdef = crate::cff::advances(program, &[0])
+            .ok()
+            .and_then(|widths| widths.first().copied().flatten())
+            .expect("glyph 0's charstring states a width");
+        let per_em = crate::cff::units_per_em(program).expect("the face states its matrix");
+        (loaded, notdef / per_em)
+    }
+
+    /// ADR 7109: a `/Differences` entry naming `.notdef` in a bare CFF selects glyph 0 by name —
+    /// ISO 32000-2 §9.6.5.2 maps codes "to the names of glyph descriptions that exist in the font
+    /// program", and Technical Note #5176's section 11 makes glyph 0 `.notdef` in every CFF — so
+    /// the program's width for code 1 is glyph 0's charstring width, and section 6.2.11.5 of ISO
+    /// 19005-2 compares the dictionary's width with it. The control is the same code left to the
+    /// program's own encoding, whose `StandardEncoding` assigns code 1 nothing: the note never
+    /// encodes glyph 0, so that code names no glyph and states no width (ADR 7038).
+    #[test]
+    fn a_bare_cffs_differences_notdef_is_held_to_glyph_zeros_width() {
+        let code = crate::Code::single_byte(1);
+        let named = "/Encoding << /Differences [1 /.notdef] >>";
+        let (font, notdef) = bare_cff_font("0", named);
+        assert_eq!(font.selected_glyph_name(code), Some(".notdef"));
+        assert_eq!(
+            font.program_advance(code),
+            Some(notdef),
+            "glyph 0's own width"
+        );
+        let stated = |width: f32| bare_cff_font(&format!("{}", width * 1000.0), named).0;
+        assert_eq!(width_disagreement(&stated(notdef), code), None);
+        assert!(
+            width_disagreement(&stated(notdef + 0.2), code).is_some(),
+            "a /Widths 200 units off glyph 0's is named"
+        );
+        let (own, _) = bare_cff_font("0", "");
+        assert_eq!(
+            own.selected_glyph_name(code),
+            Some(".notdef"),
+            "Appendix B's spelling of an unassigned code, from the program"
+        );
+        assert_eq!(
+            own.program_advance(code),
+            None,
+            "the program's own encoding names no glyph"
+        );
+        assert_eq!(width_disagreement(&own, code), None);
+    }
+
     /// ISO 32000-2 §9.6.4's step a) looks a code up in the font's `/Encoding` as §9.6.5 describes
     /// it, and Table 112 makes `/Differences` amend `/BaseEncoding`: over `WinAnsiEncoding`,
     /// Annex D's table names codes 65 and 68 `A` and `D`, and the array replaces 66 and 67. With

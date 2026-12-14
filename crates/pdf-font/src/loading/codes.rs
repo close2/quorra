@@ -1,7 +1,7 @@
 //! A character code and the text it stands for: splitting a string into codes, ISO 32000-2
 //! §9.10.2's methods for naming a code, the font's `/ToUnicode`, and the inverse (a character's code).
 
-use super::{CodeMapping, LoadedFont, MAX_ADDRESSABLE_CODES, NamingGap};
+use super::{CodeMapping, GlyphNameOrigin, LoadedFont, MAX_ADDRESSABLE_CODES, NamingGap};
 use crate::cmap::{CMap, Code};
 use crate::encoding;
 use crate::post::PostNames;
@@ -83,7 +83,7 @@ impl LoadedFont {
         {
             return true;
         }
-        let Some(names) = self.glyph_names.as_ref() else {
+        let Some(names) = self.glyph_names.as_ref().map(|selected| &selected.names) else {
             return self.text_from_program(code, out);
         };
         let cells = self
@@ -210,9 +210,24 @@ impl LoadedFont {
         // substituted.
         self.glyph_names
             .as_ref()?
+            .names
             .get(usize::try_from(code.value()).ok()?)
             .map(Cow::as_ref)
             .filter(|name| !name.is_empty())
+    }
+
+    /// Which encoding gave [`Self::selected_glyph_name`] its name for a code, where it names one.
+    ///
+    /// The program's only where a name-keyed program's built-in encoding was the base and the
+    /// document's `/Encoding` left the code to it; every other name is the document's (ADR 7109).
+    pub(super) fn glyph_name_origin(&self, code: Code) -> Option<GlyphNameOrigin> {
+        self.selected_glyph_name(code)?;
+        let selected = self.glyph_names.as_ref()?;
+        Some(if selected.program_named.contains(code.value()) {
+            GlyphNameOrigin::Program
+        } else {
+            GlyphNameOrigin::Document
+        })
     }
 
     /// §9.10.2's last resort: the name the *font program* gives the glyph that was drawn.

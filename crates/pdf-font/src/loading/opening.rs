@@ -4,9 +4,9 @@
 //! `LoadedFont::load` in the parent module picks the route; the two readers are here.
 
 use super::{
-    Borrowing, CodeMapping, CodeSet, DEFAULT_CID_WIDTH, FontError, LoadedFont, both_symbol_flags,
-    class_faces, composite_substitute, encoding_name, parsed_program, published_pairs, to_unicode,
-    type1_code_to_glyph, with_readable_font_dicts,
+    Borrowing, CodeMapping, CodeSet, DEFAULT_CID_WIDTH, FontError, LoadedFont, SelectedNames,
+    both_symbol_flags, class_faces, composite_substitute, encoding_name, parsed_program,
+    published_pairs, to_unicode, type1_code_to_glyph, with_readable_font_dicts,
 };
 use crate::cff::CodeToGlyph;
 use crate::composite::{cid_to_glyph, collection_gap, collection_table, composite_cmap};
@@ -78,6 +78,9 @@ impl LoadedFont {
         // Empty unless the route below is a simple sfnt one, which is the only route §9.6.5.4
         // governs.
         let mut reader_chosen = CodeSet::default();
+        // Empty unless the route below is a name-keyed one, whose names are layered from two
+        // encodings (`simple_code_table`).
+        let mut program_named = CodeSet::default();
         // The names a symbolic sfnt font's ignored `/Encoding` states, for the same route only.
         let mut unselected_names = None;
         // Read once: the TrueType route below asks it which character a code stands for, and
@@ -101,8 +104,10 @@ impl LoadedFont {
             (Program::Sfnt, None)
                 if let Some(keyed) = type1_cff_in_opentype(document, dict, &data) =>
             {
-                let (table, resolved) = simple_code_table(document, dict, &keyed, name)?;
+                let (table, resolved, by_program) =
+                    simple_code_table(document, dict, &keyed, name)?;
                 (names, notdef) = (Some(resolved), keyed.by_name.get(".notdef").copied());
+                program_named = by_program;
                 CodeMapping::Named(Box::new(table))
             }
             (Program::Sfnt, None) => {
@@ -127,14 +132,18 @@ impl LoadedFont {
                         encoding: "CID-keyed CFF in a simple font".to_owned(),
                     });
                 };
-                let (table, resolved) = simple_code_table(document, dict, &keyed, name)?;
+                let (table, resolved, by_program) =
+                    simple_code_table(document, dict, &keyed, name)?;
                 (names, notdef) = (Some(resolved), keyed.by_name.get(".notdef").copied());
+                program_named = by_program;
                 CodeMapping::Named(Box::new(table))
             }
             (Program::Type1, None) => {
                 let keyed = type1_code_to_glyph(type1.as_ref(), name)?;
-                let (table, resolved) = simple_code_table(document, dict, &keyed, name)?;
+                let (table, resolved, by_program) =
+                    simple_code_table(document, dict, &keyed, name)?;
                 (names, notdef) = (Some(resolved), keyed.by_name.get(".notdef").copied());
+                program_named = by_program;
                 CodeMapping::Named(Box::new(table))
             }
         };
@@ -174,7 +183,10 @@ impl LoadedFont {
             to_unicode: stated,
             collection: None,
             symbolic_set: requested.and_then(|request| symbolic_set(request.family)),
-            glyph_names: names,
+            glyph_names: names.map(|names| SelectedNames {
+                names,
+                program_named,
+            }),
             unselected_names,
             notdef,
             symbolic_flags_conflict: both_symbol_flags(document, descriptor),
