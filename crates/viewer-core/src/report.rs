@@ -121,6 +121,11 @@ pub(crate) fn describe(item: &Unsupported) -> String {
                  name, which names no colour, so the colour in force was kept (§8.6.8)"
             )
         }
+        // The file's: §8.7.4.5.5 calls a stream of other than whole triangles an error, and the
+        // fault's own sentence names its clause.
+        Unsupported::MalformedMesh { name, fault } => {
+            format!("the mesh shading {name} was drawn as far as its stream's fault: {fault}")
+        }
         Unsupported::MalformedInlineImage { detail } => {
             format!("an inline image was not drawn: {detail} (§8.9.7)")
         }

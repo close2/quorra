@@ -391,6 +391,9 @@ struct Built {
     /// documentation forbids, and every other bound in that module is already reported as
     /// `pdf_model::Unsupported::LimitReached`.
     truncated: Option<&'static str>,
+    /// The fault of the mesh stream's own that stopped its reading part-way; see
+    /// [`Shaded::malformed`]. A property of the object alone, so remembered with it.
+    malformed: Option<crate::mesh::MeshFault>,
     /// §8.7.4.4's subdivision of this mesh stopped short of §10.7.3's tolerance; see
     /// [`Shaded::coarse`].
     coarse: bool,
@@ -414,6 +417,14 @@ pub struct Shaded {
     /// is stopped by a count of triangles and a patch mesh by a count of patches, and the two
     /// are separate numbers counting separate things, so the report says which (ADR 1217).
     pub truncated: Option<&'static str>,
+    /// The fault of the mesh stream's own that stopped its reading part-way, so the geometry is
+    /// the whole triangles or patches before it and none after (ISO 32000-2 §8.7.4.5.5's "an
+    /// error occurs"; [`crate::mesh::MeshFault`]).
+    ///
+    /// `None` where the stream was read to its end or to a bound, and for every shading that is
+    /// not a mesh. A fault at the stream's first triangle leaves no mesh at all, which is
+    /// [`ShadingError::Malformed`] rather than this.
+    pub malformed: Option<crate::mesh::MeshFault>,
     /// A bound in [`crate::mesh`] stopped ISO 32000-2 §8.7.4.4's subdivision of this shading's
     /// mesh with a triangle still outside §10.7.3's tolerance, so somewhere in it the
     /// rasteriser's interpolation between device colours stands in for the clause's
@@ -467,6 +478,7 @@ impl Cache {
                     anti_alias: built.anti_alias,
                 },
                 truncated: built.truncated,
+                malformed: built.malformed,
                 coarse: built.coarse,
                 refused: built.refused.clone(),
             });
@@ -503,6 +515,7 @@ impl Cache {
                 anti_alias: built.anti_alias,
             },
             truncated: built.truncated,
+            malformed: built.malformed,
             coarse: built.coarse,
             refused: built.refused,
         })
@@ -687,6 +700,7 @@ pub fn build(
             anti_alias: built.anti_alias,
         },
         truncated: built.truncated,
+        malformed: built.malformed,
         coarse: built.coarse,
         refused: built.refused,
     })
@@ -766,6 +780,7 @@ fn kind_of(
     }
 
     let mut truncated = None;
+    let mut malformed = None;
     let mut coarse = false;
     let (kind, own) = match kind {
         // Only a type 1 shading has a `/Matrix`, which places its domain rectangle within
@@ -796,6 +811,7 @@ fn kind_of(
                 document, &resolved, &dict, &space, kind, colouring, functions,
             )?;
             truncated = read.truncated;
+            malformed = read.malformed;
             coarse = read.coarse;
             (kind, Transform::IDENTITY)
         }
@@ -816,6 +832,7 @@ fn kind_of(
         background: background_of(document, &dict, &space, colouring),
         anti_alias: filters && anti_alias(document, &dict),
         truncated,
+        malformed,
         coarse,
         refused: refusals.take(),
     })
@@ -1127,20 +1144,23 @@ fn radial(
     })
 }
 
-/// What a bound cost a mesh, beside the mesh: the two flags [`Built`] carries on to the
-/// interpreter, kept apart from the geometry so that neither can be dropped by accident.
+/// What a bound or a fault of the stream cost a mesh, beside the mesh: what [`Built`] carries on
+/// to the interpreter, kept apart from the geometry so that none of it can be dropped by accident.
 #[derive(Debug, Clone, Copy)]
 struct MeshBounds {
     /// The bound that stopped the stream part-way, by name; [`Shaded::truncated`].
     truncated: Option<&'static str>,
+    /// The fault of the stream's own that stopped it part-way; [`Shaded::malformed`].
+    malformed: Option<crate::mesh::MeshFault>,
     /// §8.7.4.4's subdivision stopped short of §10.7.3's tolerance; [`Shaded::coarse`].
     coarse: bool,
 }
 
 /// Reads one of the four mesh types into triangles.
 ///
-/// The second half of the answer is what the two bounds in [`crate::mesh`] did to it, which
-/// travels to the interpreter as [`Shaded::truncated`] and [`Shaded::coarse`].
+/// The second half of the answer is what the two bounds in [`crate::mesh`] and a fault of the
+/// stream's own did to it, which travels to the interpreter as [`Shaded::truncated`],
+/// [`Shaded::coarse`] and [`Shaded::malformed`].
 fn mesh(
     document: &Document,
     object: &Object,
@@ -1166,6 +1186,19 @@ fn mesh(
             detail: format!("the type {kind} mesh stream could not be read"),
         },
     )?;
+    // A fault before the first whole triangle or patch leaves nothing to draw, so the shading is
+    // refused, by the fault's own sentence.
+    if let Some(fault) = read.malformed
+        && read.triangles.is_empty()
+        && read.patches.is_none()
+    {
+        return Err(ShadingError::Malformed {
+            detail: format!(
+                "the type {kind} mesh stream holds no whole triangle or patch before its fault: \
+                 {fault}"
+            ),
+        });
+    }
 
     Ok((
         ShadingKind::Mesh {
@@ -1175,6 +1208,7 @@ fn mesh(
         },
         MeshBounds {
             truncated: read.truncated,
+            malformed: read.malformed,
             coarse: read.coarse,
         },
     ))

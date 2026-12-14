@@ -733,6 +733,12 @@ fn whose_defect(report: &Unsupported) -> Option<(Whose, &'static str)> {
         // so the one condition left is an array whose length is not the colour space's count —
         // Table 77 asks for "[a]n array of colour components appropriate to the colour space",
         // and an array of any other length states no colour there is to paint.
+        // The file's: §8.7.4.5.5 makes a stream of other than whole triangles "an error", and
+        // each `MeshFault` is a sentence of Table 81, 82 or 84 the stream does not meet.
+        Unsupported::MalformedMesh { .. } => (
+            Whose::TheFile,
+            "a mesh stream that is not whole triangles, rows or patches (§8.7.4.5.5)",
+        ),
         Unsupported::ShadingBackground { .. } => (
             Whose::TheFile,
             "a /Background whose length is not its colour space's count (Table 77)",

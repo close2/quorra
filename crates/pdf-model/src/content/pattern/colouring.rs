@@ -141,6 +141,12 @@ impl Interpreter<'_> {
                 limit: "max_mesh_refinement",
             });
         }
+        if let Some(fault) = built.malformed {
+            self.note(Unsupported::MalformedMesh {
+                name: "a shading pattern's shading".to_owned(),
+                fault,
+            });
+        }
         self.note_refused_space(
             &definition.object,
             "a shading pattern's shading",

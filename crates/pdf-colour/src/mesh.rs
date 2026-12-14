@@ -122,10 +122,85 @@ pub const MAX_TRIANGLES: usize = 1 << 18;
 /// limits". ADR 1217.
 pub const MAX_PATCHES: usize = 1 << 14;
 
+/// A mesh stream that is not the whole number of triangles, rows or patches its clause asks for,
+/// by what was met where the reading stopped.
+///
+/// ISO 32000-2 §8.7.4.5.5 states the consequence for a free-form mesh:
+///
+/// > The stream shall provide vertex data for a whole number of triangles with appropriate edge
+/// > flags; otherwise, an error occurs.
+///
+/// The reading keeps what precedes the fault — every triangle or patch before it is whole and
+/// placed where its producer put it — and draws none of what follows, since nothing after a
+/// misread flag or a missing value can be placed. That is a page drawing less than the document
+/// states, so the fault travels to the interpreter beside the mesh and is reported there, as
+/// [`MAX_TRIANGLES`]'s cut is: a mesh whose second half is lost would otherwise read as a finished
+/// picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MeshFault {
+    /// A type 4 edge flag of 3. Table 81: "\[t]he value for the edge flag shall be 0, 1, or 2",
+    /// read from "only the least significant 2 bits in each flag value".
+    EdgeFlagNotAdmitted,
+    /// An edge flag that continues the previous triangle (1 or 2, type 4) or the previous patch
+    /// (1, 2 or 3, types 6 and 7) where there is none: §8.7.4.5.5's continuation is "a single new
+    /// vertex combined with two vertices of the preceding triangle", and §8.7.4.5.7's takes an
+    /// edge "of the previous patch".
+    ContinuationWithNothingToContinue {
+        /// The flag's value, its least significant two bits.
+        flag: u32,
+    },
+    /// A type 4 stream that ends inside a triangle: a flag of 0 is to be followed by at least two
+    /// more vertices (§8.7.4.5.5), or the stream holds data for a vertex it does not finish.
+    PartTriangle,
+    /// A type 5 stream that ends inside a row of the lattice: Table 82's `/VerticesPerRow` is
+    /// "\[t]he number of vertices in each row of the lattice", and the last row holds fewer.
+    PartRow,
+    /// A type 6 or 7 stream that ends inside a patch: Table 84 names the data values each edge
+    /// flag is followed by, and the stream stops before the last of them.
+    PartPatch,
+}
+
+impl std::fmt::Display for MeshFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EdgeFlagNotAdmitted => formatter.write_str(
+                "a type 4 vertex carries edge flag 3, which Table 81 does not admit (§8.7.4.5.5)",
+            ),
+            Self::ContinuationWithNothingToContinue { flag } => write!(
+                formatter,
+                "edge flag {flag} continues a triangle or patch the stream has not given                  (§8.7.4.5.5, §8.7.4.5.7)"
+            ),
+            Self::PartTriangle => formatter.write_str(
+                "the stream ends inside a triangle, where §8.7.4.5.5 asks for a whole number of                  them",
+            ),
+            Self::PartRow => formatter.write_str(
+                "the stream ends inside a row of fewer vertices than /VerticesPerRow (§8.7.4.5.6)",
+            ),
+            Self::PartPatch => formatter.write_str(
+                "the stream ends inside a patch, before the data values Table 84 names                  (§8.7.4.5.7)",
+            ),
+        }
+    }
+}
+
+/// Why one of the readers below stopped where it did.
+///
+/// One answer rather than a flag per cause, because a reading stops once: at the stream's end, at
+/// a bound of this program's, or at a fault of the stream's own.
+enum Stop {
+    /// The stream was read to its end.
+    End,
+    /// The bound of that name stopped the reading with more of the stream to come.
+    Bound(&'static str),
+    /// The stream is malformed here.
+    Fault(MeshFault),
+}
+
 /// Reads a mesh shading's stream into triangles, with the ramp a parametric mesh needs.
 ///
 /// [`Mesh::truncated`] names the bound that stopped the reading with more of the stream to come,
-/// so the caller can say that the page is drawing less than the document states.
+/// and [`Mesh::malformed`] the fault of the stream's own that stopped it, so the caller can say
+/// that the page is drawing less than the document states.
 ///
 /// The ramp is `Some` exactly where the shading states a `/Function`, which is exactly where
 /// the triangles carry [`Corners::Parameters`]: §8.7.4.5.5 interpolates the parameter and
@@ -133,7 +208,9 @@ pub const MAX_PATCHES: usize = 1 << 14;
 /// samples of itself that [`Ramp`] already is for an axial or a radial shading.
 ///
 /// Returns `None` when the stream is unreadable or describes no triangles, which the
-/// caller reports rather than drawing an empty shading.
+/// caller reports rather than drawing an empty shading. A stream whose fault comes before its
+/// first whole triangle or patch is returned empty with [`Mesh::malformed`] set, so the caller's
+/// report can name the fault.
 pub(crate) fn read(
     document: &Document,
     stream: &Stream,
@@ -210,7 +287,7 @@ pub(crate) fn read(
     // The three readings differ only in what a vertex carries, which is what the two clauses
     // make the whole question: the one parametric value the function takes (§8.7.4.5.5), the
     // components of a space the gradient shall be calculated in (§8.7.4.4), or a device colour.
-    let ((triangles, patches, truncated), ramp) = if !functions.is_empty() {
+    let ((triangles, patches, stop), ramp) = if !functions.is_empty() {
         (
             reader.triangles::<f32>(&mut bits, kind, per_row, &mut refinement)?,
             Some(reader.ramp()),
@@ -227,11 +304,17 @@ pub(crate) fn read(
         )
     };
 
-    (!triangles.is_empty() || patches.is_some()).then_some(Mesh {
+    let (truncated, malformed) = match stop {
+        Stop::End => (None, None),
+        Stop::Bound(bound) => (Some(bound), None),
+        Stop::Fault(fault) => (None, Some(fault)),
+    };
+    (!triangles.is_empty() || patches.is_some() || malformed.is_some()).then_some(Mesh {
         triangles,
         patches,
         ramp,
         truncated,
+        malformed,
         coarse: refinement.coarse,
     })
 }
@@ -263,6 +346,9 @@ pub(crate) struct Mesh {
     /// different things and a report naming the one that did not fire is a report about nothing
     /// (ADR 1217).
     pub(crate) truncated: Option<&'static str>,
+    /// The fault of the stream's own that stopped the reading, and `None` where the stream was
+    /// read to its end or to a bound; see [`MeshFault`].
+    pub(crate) malformed: Option<MeshFault>,
     /// [`MAX_REFINEMENT_DEPTH`] or [`REFINED_TRIANGLES`] stopped §8.7.4.4's subdivision with a
     /// triangle still outside §10.7.3's tolerance, so somewhere in this mesh a rasteriser's
     /// linear interpolation between device colours stands in for the clause's interpolation in
@@ -589,15 +675,15 @@ impl MeshReader<'_> {
         kind: i64,
         per_row: usize,
         refinement: &mut Refinement,
-    ) -> Option<(Vec<Triangle>, Option<PatchMesh>, Option<&'static str>)> {
+    ) -> Option<(Vec<Triangle>, Option<PatchMesh>, Stop)> {
         match kind {
             4 => {
-                let (triangles, truncated) = self.free_form::<C>(bits, refinement);
-                Some((triangles, None, truncated.then_some("max_mesh_triangles")))
+                let (triangles, stop) = self.free_form::<C>(bits, refinement);
+                Some((triangles, None, stop))
             }
             5 => {
-                let (triangles, truncated) = self.lattice::<C>(bits, per_row, refinement);
-                Some((triangles, None, truncated.then_some("max_mesh_triangles")))
+                let (triangles, stop) = self.lattice::<C>(bits, per_row, refinement);
+                Some((triangles, None, stop))
             }
             6 | 7 => Some(self.patches::<C>(bits, kind == 7, refinement)),
             _ => None,
@@ -983,34 +1069,40 @@ impl MeshReader<'_> {
 
     /// Type 4: a strip whose edge flags say which two earlier vertices each triangle keeps.
     ///
-    /// The second half of the answer is [`MAX_TRIANGLES`] having stopped the reading with a
-    /// vertex still to come — see [`read`] for what is done with it.
+    /// The second half of the answer is why the reading stopped: the stream's end,
+    /// [`MAX_TRIANGLES`] with a vertex still to come, or a [`MeshFault`] — see [`read`] for what
+    /// is done with it. Every vertex is padded to a whole byte, so a stream of whole triangles
+    /// ends on a vertex's last byte, and any byte after it begins a triangle the stream does not
+    /// finish.
     fn free_form<C: Corner>(
         &self,
         bits: &mut BitReader<'_>,
         refinement: &mut Refinement,
-    ) -> (Vec<Triangle>, bool) {
+    ) -> (Vec<Triangle>, Stop) {
         let mut triangles = Vec::new();
-        let mut truncated = false;
         // The previous two triangles' vertices, in the specification's `va`, `vb`, `vc`.
         let mut previous: Option<[Vertex<C>; 3]> = None;
 
-        while let Some((flag, vertex)) = self.read_vertex(bits, true) {
+        let stop = loop {
+            if bits.remaining() == 0 {
+                break Stop::End;
+            }
+            let Some((flag, vertex)) = self.read_vertex(bits, true) else {
+                break Stop::Fault(MeshFault::PartTriangle);
+            };
             // The bound is tested *after* a vertex has been read rather than before, so that
-            // the flag says a vertex was dropped rather than that the count reached a number:
+            // the stop says a vertex was dropped rather than that the count reached a number:
             // a stream whose last vertex lands exactly on the bound is complete (trap 11).
             if triangles.len() >= MAX_TRIANGLES {
-                truncated = true;
-                break;
+                break Stop::Bound("max_mesh_triangles");
             }
             let corners = match (flag, previous) {
                 // A new triangle needs two more vertices, whose own flags are ignored.
                 (0, _) => {
-                    let Some((_, second)) = self.read_vertex(bits, true) else {
-                        break;
-                    };
-                    let Some((_, third)) = self.read_vertex(bits, true) else {
-                        break;
+                    let (Some((_, second)), Some((_, third))) =
+                        (self.read_vertex(bits, true), self.read_vertex(bits, true))
+                    else {
+                        break Stop::Fault(MeshFault::PartTriangle);
                     };
                     [vertex, second, third]
                 }
@@ -1018,27 +1110,32 @@ impl MeshReader<'_> {
                 // and `vc`. Reversing these produces a mesh with folded triangles.
                 (1, Some([_, b, c])) => [b, c, vertex],
                 (2, Some([a, _, c])) => [a, c, vertex],
-                // A continuation with nothing to continue is malformed.
-                _ => break,
+                (1 | 2, None) => {
+                    break Stop::Fault(MeshFault::ContinuationWithNothingToContinue {
+                        flag: u32::from(flag),
+                    });
+                }
+                // `read_vertex` keeps two bits, so what is left is Table 81's excluded 3.
+                _ => break Stop::Fault(MeshFault::EdgeFlagNotAdmitted),
             };
             C::emit(self, corners.clone(), &mut triangles, refinement);
             previous = Some(corners);
-        }
-        (triangles, truncated)
+        };
+        (triangles, stop)
     }
 
     /// Type 5: rows of a lattice, with triangles between consecutive rows.
     ///
-    /// The second half of the answer is [`MAX_TRIANGLES`] having stopped the reading with a
-    /// whole row still to come — see [`read`] for what is done with it.
+    /// The second half of the answer is why the reading stopped: the stream's end,
+    /// [`MAX_TRIANGLES`] with a whole row still to come, or a row the stream does not finish —
+    /// see [`read`] for what is done with it.
     fn lattice<C: Corner>(
         &self,
         bits: &mut BitReader<'_>,
         per_row: usize,
         refinement: &mut Refinement,
-    ) -> (Vec<Triangle>, bool) {
+    ) -> (Vec<Triangle>, Stop) {
         let mut rows: Vec<Vec<Vertex<C>>> = Vec::new();
-        let mut truncated = false;
         // Table 82's `/VerticesPerRow` is the file's number and the stream's bits are what can
         // carry it: a row is reserved for no more vertices than the bits left could hold, each at
         // least its two coordinates wide, so a width of 2^60 over a few bytes reserves a few
@@ -1047,7 +1144,12 @@ impl MeshReader<'_> {
         let least_vertex_bits = usize::try_from(self.coordinate_bits.saturating_mul(2))
             .unwrap_or(usize::MAX)
             .max(1);
-        loop {
+        let stop = loop {
+            // A vertex is padded to a whole byte here as in type 4, so the stream's end is a
+            // row's end exactly where it holds a whole number of rows.
+            if bits.remaining() == 0 {
+                break Stop::End;
+            }
             let carried = bits.remaining().checked_div(least_vertex_bits).unwrap_or(0);
             let mut row = Vec::with_capacity(per_row.min(carried));
             for _ in 0..per_row {
@@ -1057,16 +1159,15 @@ impl MeshReader<'_> {
                 row.push(vertex);
             }
             if row.len() < per_row {
-                break;
+                break Stop::Fault(MeshFault::PartRow);
             }
-            // Tested with a complete row in hand, for [`free_form`]'s reason: the flag then
+            // Tested with a complete row in hand, for [`free_form`]'s reason: the stop then
             // says a row was dropped rather than that a count was reached.
             if rows.len().saturating_mul(per_row) > MAX_TRIANGLES {
-                truncated = true;
-                break;
+                break Stop::Bound("max_mesh_triangles");
             }
             rows.push(row);
-        }
+        };
 
         let mut triangles = Vec::new();
         for pair in rows.windows(2) {
@@ -1095,7 +1196,7 @@ impl MeshReader<'_> {
                 );
             }
         }
-        (triangles, truncated)
+        (triangles, stop)
     }
 
     /// Types 6 and 7: Bézier patches, as the patches a device draws.
@@ -1106,27 +1207,34 @@ impl MeshReader<'_> {
     /// mesh is painted in this order. `pdf_render::SurfacePatch::tessellate` owns the rule for an
     /// overlap *within* one patch.
     ///
-    /// The third member of the answer is [`MAX_PATCHES`] having stopped the reading with a patch
-    /// still to come — see [`read`] for what is done with it.
+    /// The third member of the answer is why the reading stopped: the stream's end,
+    /// [`MAX_PATCHES`] with a patch still to come, or a [`MeshFault`] — see [`read`] for what is
+    /// done with it. A patch is not padded to a byte (the note below), so the last patch may end
+    /// inside the stream's last byte, and fewer than eight bits left are that byte's padding
+    /// rather than a patch begun.
     fn patches<C: Corner>(
         &self,
         bits: &mut BitReader<'_>,
         tensor: bool,
         refinement: &mut Refinement,
-    ) -> (Vec<Triangle>, Option<PatchMesh>, Option<&'static str>) {
+    ) -> (Vec<Triangle>, Option<PatchMesh>, Stop) {
         let boundary = 12usize;
         let total = if tensor { 16 } else { boundary };
 
         let mut deferred: Vec<SurfacePatch> = Vec::new();
-        let mut truncated = None;
         let mut previous: Option<([Point; 16], [C; 4])> = None;
 
-        while let Some(flag) = bits.read(self.flag_bits) {
-            // Tested with a patch's flag in hand, for [`free_form`]'s reason: the flag then
+        let stop = loop {
+            if bits.remaining() < 8 {
+                break Stop::End;
+            }
+            let Some(flag) = bits.read(self.flag_bits) else {
+                break Stop::Fault(MeshFault::PartPatch);
+            };
+            // Tested with a patch's flag in hand, for [`free_form`]'s reason: the stop then
             // says a patch was dropped rather than that a count was reached.
             if deferred.len() >= MAX_PATCHES {
-                truncated = Some("max_mesh_patches");
-                break;
+                break Stop::Bound("max_mesh_patches");
             }
             let flag = flag & 0b11;
 
@@ -1151,8 +1259,9 @@ impl MeshReader<'_> {
                     corners[1] = second;
                     (points, corners, 4, 2)
                 }
-                // A continuation with no previous patch is malformed.
-                _ => break,
+                (_, None) => {
+                    break Stop::Fault(MeshFault::ContinuationWithNothingToContinue { flag });
+                }
             };
 
             let mut complete = true;
@@ -1164,7 +1273,7 @@ impl MeshReader<'_> {
                 *slot = point;
             }
             if !complete {
-                break;
+                break Stop::Fault(MeshFault::PartPatch);
             }
             for slot in corners.iter_mut().skip(corner_start) {
                 let Some(corner) = C::read(self, bits) else {
@@ -1174,7 +1283,7 @@ impl MeshReader<'_> {
                 *slot = corner;
             }
             if !complete {
-                break;
+                break Stop::Fault(MeshFault::PartPatch);
             }
             // A patch's data is *not* padded to a byte boundary, unlike a vertex's, and that
             // is a reading rather than an omission. §8.7.4.5.5's padding sentence is about a
@@ -1198,7 +1307,7 @@ impl MeshReader<'_> {
                 corners: C::deferred(self, &corners, refinement),
             });
             previous = Some((points, corners));
-        }
+        };
 
         // Every patch travels, so one sequence decides the paint order §8.7.4.5.7 makes the
         // precedence between patches that overlap (ADRs 1217, 2546).
@@ -1206,7 +1315,7 @@ impl MeshReader<'_> {
             patches: deferred.into(),
             smoothness: self.tolerance(),
         });
-        (Vec::new(), patches, truncated)
+        (Vec::new(), patches, stop)
     }
 }
 

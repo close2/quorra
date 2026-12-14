@@ -125,7 +125,7 @@ impl Shading {
     }
 
     /// Whether this shading's own geometry paints nothing at all, which ISO 32000-2 states for
-    /// two degenerate `/Coords`, whatever `/Extend` says.
+    /// two degenerate `/Coords` and implies for a third, whatever `/Extend` says.
     ///
     /// §8.7.4.5.3, Table 79, of an axial shading:
     ///
@@ -137,18 +137,40 @@ impl Shading {
     /// > If one radius is 0 , the corresponding circle shall be treated as a point; if both are
     /// > 0 , nothing shall be painted.
     ///
+    /// The third is a radial shading whose two circles are the same circle, and it is derived
+    /// rather than stated. §8.7.4.5.4 builds the picture from blend circles:
+    ///
+    /// > The appearance of the shading shall be as if an infinite number of such circles are
+    /// > painted in turn, each with an infinitely narrow stroke.
+    ///
+    /// With `c0 = c1` and `r0 = r1` every blend circle, for every `s` and under either
+    /// extension, is that one circle, so the shading is one infinitely narrow ring: an area of
+    /// zero, which covers no point of the page. [`blend_parameter`] finds no `s` for any point
+    /// off the ring for the same reason; a gradient library handed the case draws its own
+    /// convention instead, which is why the answer is asked here.
+    ///
     /// Asked here once so that the three backends answer it alike (trap 2). `/Background` is not
     /// the shading's geometry and is not part of the answer: a caller that paints one decides
     /// that on Table 77's terms.
     #[must_use]
+    #[expect(
+        clippy::float_cmp,
+        reason = "exact equality is the condition: two radii a rounding apart make a family with \
+                  an interior, which `blend_parameter` draws"
+    )]
     pub fn paints_nothing(&self) -> bool {
         match self.kind.as_ref() {
             ShadingKind::Axial { start, end, .. } => start == end,
             ShadingKind::Radial {
+                start,
                 start_radius,
+                end,
                 end_radius,
                 ..
-            } => *start_radius == 0.0 && *end_radius == 0.0,
+            } => {
+                (*start_radius == 0.0 && *end_radius == 0.0)
+                    || (start == end && start_radius == end_radius)
+            }
             _ => false,
         }
     }
@@ -3439,6 +3461,41 @@ mod tests {
                 None,
                 "no circle of the family has an interior"
             );
+        }
+    }
+
+    /// Two identical circles make one blend circle for every `s`, an infinitely narrow ring
+    /// (§8.7.4.5.4), so the shading covers no area under any `/Extend`, and both the exact
+    /// evaluation and [`super::Shading::paints_nothing`] say so. The controls are the same
+    /// circle's neighbours: a second circle one unit away, or one unit larger, is a family with
+    /// an interior.
+    #[test]
+    fn two_identical_circles_paint_nothing_under_every_extension() {
+        let centre = Point { x: 50.0, y: 50.0 };
+        let radial = |end: Point, end_radius: f32, extend: (bool, bool)| super::Shading {
+            kind: Arc::new(super::ShadingKind::Radial {
+                start: centre,
+                start_radius: 20.0,
+                end,
+                end_radius,
+                ramp: step(),
+                extend,
+            }),
+            transform: Transform::IDENTITY,
+            background: None,
+            anti_alias: false,
+        };
+        for extend in [(false, false), (true, false), (false, true), (true, true)] {
+            assert!(radial(centre, 20.0, extend).paints_nothing(), "{extend:?}");
+            for point in [centre, Point { x: 70.0, y: 50.0 }, Point { x: 5.0, y: 5.0 }] {
+                assert_eq!(
+                    blend_parameter(point, centre, 20.0, centre, 20.0, extend),
+                    None,
+                    "{point:?} under {extend:?}"
+                );
+            }
+            assert!(!radial(Point { x: 51.0, y: 50.0 }, 20.0, extend).paints_nothing());
+            assert!(!radial(centre, 21.0, extend).paints_nothing());
         }
     }
 

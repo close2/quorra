@@ -40,6 +40,7 @@ mod kept_lexing;
 mod leftover_operands;
 mod line_dash;
 mod line_parameters;
+mod mesh_stream_faults;
 mod missing_resources;
 mod named_page_geometry_spec_audit;
 mod nested_content_window;

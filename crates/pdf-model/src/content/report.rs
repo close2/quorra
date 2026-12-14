@@ -82,6 +82,24 @@ pub enum Unsupported {
         /// The pattern resource name, and how many components the entry states.
         detail: String,
     },
+    /// A mesh shading's stream is not the whole number of triangles, rows or patches its clause
+    /// asks for, so the mesh is drawn as far as the last whole one before the fault and no
+    /// further.
+    ///
+    /// ISO 32000-2 §8.7.4.5.5: "The stream shall provide vertex data for a whole number of
+    /// triangles with appropriate edge flags; otherwise, an error occurs." What precedes the
+    /// fault is the producer's own geometry, placed where it put it; what follows cannot be
+    /// placed, since a misread flag or a missing value leaves every later vertex without its
+    /// triangle. Drawing the prefix is what a damaged content stream gets for the same reason,
+    /// and saying so is what keeps a mesh that lost its second half from reading as a finished
+    /// picture. A fault before the first whole triangle leaves no mesh at all, which is
+    /// [`Self::Shading`].
+    MalformedMesh {
+        /// The shading's resource name, or which pattern's shading.
+        name: String,
+        /// What the reading met, and where.
+        fault: crate::mesh::MeshFault,
+    },
     /// An operator this interpreter does not implement.
     Operator {
         /// The operator, as written.

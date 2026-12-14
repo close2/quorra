@@ -192,6 +192,13 @@ impl Interpreter<'_> {
                         limit: "max_mesh_refinement",
                     });
                 }
+                // §8.7.4.5.5's error, said where the mesh is drawn as far as its fault.
+                if let Some(fault) = built.malformed {
+                    self.note(Unsupported::MalformedMesh {
+                        name: format!("/{label}"),
+                        fault,
+                    });
+                }
                 self.note_refused_space(&object, &format!("/{label}"), &built.refused);
                 let shading = built.shading;
                 // Table 77's `/Background` "shall be applied only when the shading is used as
