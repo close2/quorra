@@ -247,7 +247,7 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document.rs	3f97
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/file.rs	d34bb1cf89cc8d8b
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/filter.rs	b41ec271f68d7988
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/lexer.rs	c3f6ede32977e4b5
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/object.rs	a0b8084df05524e2
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/object.rs	1171d82e8e4346cb
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/parser.rs	b9eea6594ecab641
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	cc1a08fcc7d47c0e
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	6c83278eb2bf6df5

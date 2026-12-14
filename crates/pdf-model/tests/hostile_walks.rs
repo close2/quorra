@@ -363,3 +363,84 @@ fn a_shared_file_specification_named_by_every_action_of_a_chain_is_read_under_on
     });
     outcome.assert_within_bounds();
 }
+
+/// Table 205's `/N` along a `GoToE`'s `/T` chain (ADR 7205): 255 actions each nesting four `/R /C`
+/// steps, every step naming object 6, one string of a mebibyte that `child_step` decodes into the
+/// path the action keeps — four mebibytes an action. The chain is measured to its end, so four
+/// actions are performed under the allowance's 2^24 bytes and the cut is named; with the chain
+/// uncharged, the child passed its 64 MiB ceiling.
+#[test]
+fn a_target_chain_named_by_every_action_of_a_chain_is_read_under_one_allowance() {
+    let outcome = hostile_shapes::in_a_child(string_bounds(), || {
+        let step = "/R /C /N 6 0 R";
+        let chain = format!(
+            "/S /GoToE /D (d) /T << {step} /T << {step} /T << {step} /T << {step} >> >> >> >>"
+        );
+        let (performed, named) = string_chain(&chain, mebibyte_string(), &chain);
+        assert_eq!(
+            performed, 4,
+            "four chains of four mebibyte names are the allowance"
+        );
+        assert!(named, "the cut is named");
+    });
+    outcome.assert_within_bounds();
+}
+
+/// The identifier a `GoToR`'s Table 203 `/SD` opens with (ADR 7205): 255 actions each naming
+/// object 6, a string of a mebibyte that `remote_go_to` copies into the action. Each action is
+/// also charged its five-byte `/F`, so fifteen fit the allowance's 2^24 bytes and the sixteenth
+/// does not; the cut is named. With the identifier uncharged, the child passed its 64 MiB ceiling.
+#[test]
+fn a_shared_structure_identifier_named_by_every_action_of_a_chain_is_read_under_one_allowance() {
+    let outcome = hostile_shapes::in_a_child(string_bounds(), || {
+        let action = "/S /GoToR /F (a.pdf) /D [0 /Fit] /SD [6 0 R /Fit]";
+        let (performed, named) = string_chain(action, mebibyte_string(), action);
+        assert_eq!(
+            performed, 15,
+            "fifteen identifiers of a mebibyte and their file names are the allowance"
+        );
+        assert!(named, "the cut is named");
+    });
+    outcome.assert_within_bounds();
+}
+
+/// §12.3.2.4's string form, as a `GoTo`'s `/D` (ADR 7205): 255 actions each naming object 6, a
+/// key of a mebibyte that the catalog's name tree holds. The lookup compares the key where it
+/// lies and keeps nothing of it, so the walk charges nothing: every action is performed, no cut
+/// is recorded, and the child stays under its 64 MiB ceiling.
+#[test]
+fn a_destination_named_by_every_action_of_a_chain_is_looked_up_and_not_charged() {
+    let outcome = hostile_shapes::in_a_child(string_bounds(), || {
+        let next = hostile_shapes::references(7, 254);
+        let mut tree = b"<< /Names [".to_vec();
+        tree.extend_from_slice(&mebibyte_string());
+        tree.extend_from_slice(b" [3 0 R /Fit]] >>");
+        let document = document(
+            "/Names << /Dests 8 0 R >>",
+            "/AA << /O 5 0 R >>",
+            vec![
+                format!("<< /S /GoTo /D 6 0 R /Next [{next}] >>").into_bytes(),
+                mebibyte_string(),
+                b"<< /S /GoTo /D 6 0 R >>".to_vec(),
+                tree,
+            ],
+        );
+        let page = document.resolve(&Object::Reference(ObjectId::new(3, 0)));
+        let page = page.as_dict().expect("page one");
+        let actions =
+            pdf_model::action::for_page(&document, page, pdf_model::action::PageTrigger::Open);
+        assert_eq!(actions.len(), 255, "every go-to is performed");
+        assert!(
+            matches!(actions.first(), Some(pdf_model::action::Action::GoTo(_))),
+            "the key names the tree's destination"
+        );
+        assert!(
+            document
+                .cuts()
+                .iter()
+                .all(|cut| cut.bound.name != "model/action-name-bytes"),
+            "no cut is recorded"
+        );
+    });
+    outcome.assert_within_bounds();
+}

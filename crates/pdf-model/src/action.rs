@@ -1698,11 +1698,12 @@ struct Walk {
     /// before it is read ([`stated_entries`]).
     entries: Allowance,
     /// The stored bytes of the strings the actions decode, over the whole flattening (review
-    /// 2497's D07, ADRs 7133 and 7166).
+    /// 2497's D07, ADRs 7133, 7166 and 7205).
     ///
     /// [`Self::entries`] counts a `/Fields` or `/T` array's entries and never measures them, and
     /// one text string of a mebibyte named by every action of a chain — a field name, a URI, a
-    /// thread's title, a file specification — is decoded once per action. The figure is
+    /// thread's title, a file specification, a step of an embedded go-to's target chain, a remote
+    /// go-to's structure identifier — is decoded once per action. The figure is
     /// [`DISPLAYED_TEXT_BYTES`], ADR 4455's bound on the text one host-side read decodes, because
     /// the walk is one such read; each action is charged its strings' stored bytes before it is
     /// read ([`stated_string_bytes`]).
@@ -1814,9 +1815,15 @@ fn stated_entries(document: &Document, dict: &Dictionary) -> u64 {
 /// - The `/F` file specification of `GoToR`, `GoToE`, `Launch`, `Thread`, `ImportData` and
 ///   `SubmitForm`, each read by [`crate::file_spec::FileSpec::parse`], charged
 ///   [`crate::file_spec::FileSpec::stated_bytes`].
+/// - Table 205's strings along a `GoToE`'s `/T` chain ([`target_chain_bytes`]), which
+///   [`child_step`] decodes into the path the action keeps.
+/// - The identifier a `GoToR`'s Table 203 `/SD` opens with, which [`remote_go_to`] copies.
 ///
 /// Nothing for the rest. `Named`'s `/N` is matched against Table 215's four names and no byte of
-/// it is copied, so it decodes nothing to charge (ADR 7166).
+/// it is copied, so it decodes nothing to charge (ADR 7166). A destination named by a string or
+/// a name (§12.3.2.4) is charged nothing for the same reason: a `GoTo` looks the key up in
+/// place, and a `GoToR` or `GoToE` keeps the `/D` object the file holds, shared rather than
+/// copied, for the target document to resolve (ADR 7205).
 fn stated_string_bytes(document: &Document, dict: &Dictionary) -> u64 {
     // not a repair: a length in memory always fits 64 bits; were it not to, the largest charge
     //   refuses it.
@@ -1835,9 +1842,56 @@ fn stated_string_bytes(document: &Document, dict: &Dictionary) -> u64 {
         }
         Some(b"URI") => stored(&document.get_key(dict, "URI")),
         Some(b"Thread") => stored(&entry("D")).saturating_add(file()),
-        Some(b"GoToR" | b"GoToE" | b"Launch" | b"ImportData") => file(),
+        Some(b"GoToE") => target_chain_bytes(document, dict, stored).saturating_add(file()),
+        Some(b"GoToR") => {
+            let structure = document.get_key(dict, "SD");
+            let identifier = structure
+                .as_array()
+                .and_then(|items| items.first())
+                .map_or(0, |first| stored(&document.resolve(first)));
+            identifier.saturating_add(file())
+        }
+        Some(b"Launch" | b"ImportData") => file(),
         _ => 0,
     }
+}
+
+/// The stored bytes of the strings [`embedded_go_to`] decodes along a `/T` chain: each `/R /C`
+/// step's `/N`, or its `/P` and `/A` where it names no `/N`, as [`child_step`] reads them.
+///
+/// The chain is followed exactly as far as [`embedded_go_to`] follows it — at most
+/// [`MAX_TARGET_DEPTH`] steps, and no further than a step whose `/R` it cannot read — so a chain
+/// is charged the steps that are decoded and never the ones that are not. One action can name up
+/// to that many strings, which is why the chain is measured rather than its first step.
+fn target_chain_bytes(
+    document: &Document,
+    dict: &Dictionary,
+    stored: impl Fn(&Object) -> u64,
+) -> u64 {
+    let mut sum: u64 = 0;
+    let mut target = document.get_key(dict, "T").as_dict().cloned();
+    for _ in 0..MAX_TARGET_DEPTH {
+        let Some(step) = target else {
+            break;
+        };
+        let relationship = document.get_key(&step, "R");
+        match relationship.as_name().map(Name::as_bytes) {
+            Some(b"P") => {}
+            Some(b"C") => {
+                let name = document.get_key(&step, "N");
+                let child = if name.as_string().is_some() {
+                    stored(&name)
+                } else {
+                    stored(&document.get_key(&step, "P"))
+                        .saturating_add(stored(&document.get_key(&step, "A")))
+                };
+                sum = sum.saturating_add(child);
+            }
+            _ => break,
+        }
+        target = document.get_key(&step, "T").as_dict().cloned();
+    }
+    sum
 }
 
 /// The direct strings of a `/T` or `/Fields` entry, `stated` itself or the entries of the array it

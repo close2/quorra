@@ -272,10 +272,10 @@ impl Destination {
         let catalog = document.catalog().ok()?;
         let in_dictionary = || {
             let dests = document.get_key(&catalog, "Dests");
-            dests
-                .as_dict()?
-                .get_by_name(&pdf_syntax::Name::new(key.bytes().to_vec()))
-                .cloned()
+            // Borrowed, not copied into a `Name`: one key of any length is asked once per go-to
+            // action a walk reads, and the walk charges nothing for a key it never holds
+            // (ADR 7205).
+            dests.as_dict()?.get_bytes(key.bytes()).cloned()
         };
         let in_tree = || {
             let names = document.get_key(&catalog, "Names");

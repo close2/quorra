@@ -293,6 +293,17 @@ impl Dictionary {
         self.map().get(key)
     }
 
+    /// Looks up a key by a name's decoded bytes, which need not be UTF-8.
+    ///
+    /// [`Self::get`] takes a `&str` because the keys a reader asks for are the standard's own,
+    /// all ASCII; a key a *file* states — §12.3.2.4's catalog `/Dests` is keyed by whatever names
+    /// the document chose — is bytes, and asking for it this way borrows them rather than copying
+    /// them into a [`Name`] first.
+    #[must_use]
+    pub fn get_bytes(&self, key: &[u8]) -> Option<&Object> {
+        self.map().get(key)
+    }
+
     /// Returns the number of entries.
     #[must_use]
     pub fn len(&self) -> usize {
