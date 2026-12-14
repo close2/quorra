@@ -295,55 +295,40 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         read_windows.push((popup, host, depth));
     }
 
-    // Sets and an index rather than a scan of the page's windows per reply: a page of P replies
-    // would otherwise cost P² comparisons, and P is a length the file states (review 2496, B11).
-    let shown: BTreeSet<ObjectId> = read_windows
-        .iter()
-        .map(|(popup, _, _)| popup.annotation)
-        .collect();
-    let mut out: Vec<Popup> = Vec::new();
-    let mut position: BTreeMap<ObjectId, usize> = BTreeMap::new();
-    let mut folded: Vec<(ObjectId, Comment, bool)> = Vec::new();
-    let candidates = read_windows
+    let candidates: Vec<(Popup, Option<ObjectId>, usize, bool)> = read_windows
         .into_iter()
-        .map(|read| (read, true))
-        .chain(folded_only.into_iter().map(|read| (read, false)));
-    for ((popup, host, depth), stands_alone) in candidates {
-        // A reply whose host is not one of this page's shown windows has nothing to be displayed
-        // *together with*, so it keeps its own: the clause forbids showing replies separately
-        // from what they reply to, not showing them at all. A window is never its own host
-        // either, which is what a file whose `/IRT` chain loops back produces — every annotation
-        // in a cycle is its own ancestor, and folding one into itself would lose it.
-        match host.filter(|host| depth > 0 && *host != popup.annotation && shown.contains(host)) {
-            Some(host) => folded.push((
-                host,
-                Comment {
-                    annotation: popup.annotation,
-                    parent: popup.parent,
-                    depth,
-                    title: popup.title,
-                    text: popup.text,
-                    modified: popup.modified,
-                    subject: popup.subject,
-                    created: popup.created,
-                    rich: popup.rich,
-                },
-                popup.open,
-            )),
-            // A reply that states no window has none to keep: it is shown in its thread or not at
-            // all, since displaying it individually is what the clause forbids.
-            None if stands_alone => {
-                // The first window for an annotation is the one a reply folds into.
-                position.entry(popup.annotation).or_insert(out.len());
-                out.push(popup);
-            }
-            None => {}
-        }
-    }
-    // Deepest last, `/Annots` order within a depth — which `sort_by_key` keeps, being stable.
-    folded.sort_by_key(|(_, comment, _)| comment.depth);
-    for (host, comment, open) in folded {
-        let Some(window) = position.get(&host).and_then(|at| out.get_mut(*at)) else {
+        .map(|(popup, host, depth)| (popup, host, depth, true))
+        .chain(
+            folded_only
+                .into_iter()
+                .map(|(popup, host, depth)| (popup, host, depth, false)),
+        )
+        .collect();
+    let identities: Vec<Threaded<ObjectId>> = candidates
+        .iter()
+        .map(|(popup, host, depth, stands_alone)| Threaded {
+            annotation: popup.annotation,
+            host: *host,
+            depth: *depth,
+            stands_alone: *stands_alone,
+        })
+        .collect();
+    let threads = thread(&identities);
+    // Each candidate is placed once at most, so each is taken from its slot once.
+    let mut slots: Vec<Option<Popup>> = candidates
+        .into_iter()
+        .map(|(popup, _, _, _)| Some(popup))
+        .collect();
+    let mut out: Vec<Popup> = threads
+        .windows
+        .iter()
+        .filter_map(|&at| slots.get_mut(at).and_then(Option::take))
+        .collect();
+    for (window, reply, depth) in threads.replies {
+        let (Some(window), Some(popup)) = (
+            out.get_mut(window),
+            slots.get_mut(reply).and_then(Option::take),
+        ) else {
             continue;
         };
         // Table 186's `/Open` of a folded reply opens the thread's window, by
@@ -351,12 +336,94 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         // open and none states one under which it is closed.
         // Each is the file's opinion of the first frame, so a person's or a script's write to the
         // thread's window since stands over both (ADR 1720).
-        if view.popup_opened(host).is_none() {
-            window.open = window.open || open;
+        if view.popup_opened(window.annotation).is_none() {
+            window.open = window.open || popup.open;
         }
-        window.replies.push(comment);
+        window.replies.push(Comment {
+            annotation: popup.annotation,
+            parent: popup.parent,
+            depth,
+            title: popup.title,
+            text: popup.text,
+            modified: popup.modified,
+            subject: popup.subject,
+            created: popup.created,
+            rich: popup.rich,
+        });
     }
     out
+}
+
+/// One window [`popups`] read, by its identities alone: the annotation it shows, the window of its
+/// thread with how many replies up that was found ([`thread_window`]), and whether it may stand as
+/// a window of its own (a reply that states no window may not, [`popupless_reply`]).
+#[derive(Debug, Clone, Copy)]
+struct Threaded<K> {
+    annotation: K,
+    host: Option<K>,
+    depth: usize,
+    stands_alone: bool,
+}
+
+/// What [`thread`] decided: the candidates shown as windows, in order, and each reply folded into
+/// one of them — that window's place in `windows`, the reply's candidate, its depth — deepest last.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Threads {
+    windows: Vec<usize>,
+    replies: Vec<(usize, usize, usize)>,
+}
+
+/// Threads a page's windows (ISO 32000-2 §12.5.6.2, Table 172's `/RT` value `R`), deciding from
+/// their identities alone.
+///
+/// > Interactive PDF processors shall not display replies to an annotation individually but
+/// > together in the form of threaded comments.
+///
+/// **Generic in the key so that its work can be counted** (ADR 7477): every comparison the
+/// threading makes is one of `K`'s, so a key that counts its comparisons counts the threading's
+/// whole cost, and a scan of the page's windows per reply — P² for P replies, review 2496's B11 —
+/// is a count no machine's speed moves. [`popups`] calls it with [`ObjectId`].
+fn thread<K: Ord + Copy>(candidates: &[Threaded<K>]) -> Threads {
+    // Sets and an index rather than a scan of the page's windows per reply: a page of P replies
+    // would otherwise cost P² comparisons, and P is a length the file states (review 2496, B11).
+    let shown: BTreeSet<K> = candidates
+        .iter()
+        .filter(|candidate| candidate.stands_alone)
+        .map(|candidate| candidate.annotation)
+        .collect();
+    let mut threads = Threads::default();
+    let mut position: BTreeMap<K, usize> = BTreeMap::new();
+    let mut folded: Vec<(K, usize, usize)> = Vec::new();
+    for (at, candidate) in candidates.iter().enumerate() {
+        // A reply whose host is not one of this page's shown windows has nothing to be displayed
+        // *together with*, so it keeps its own: the clause forbids showing replies separately
+        // from what they reply to, not showing them at all. A window is never its own host
+        // either, which is what a file whose `/IRT` chain loops back produces — every annotation
+        // in a cycle is its own ancestor, and folding one into itself would lose it.
+        let host = candidate.host.filter(|host| {
+            candidate.depth > 0 && *host != candidate.annotation && shown.contains(host)
+        });
+        match host {
+            Some(host) => folded.push((host, at, candidate.depth)),
+            // A reply that states no window has none to keep: it is shown in its thread or not at
+            // all, since displaying it individually is what the clause forbids.
+            None if candidate.stands_alone => {
+                // The first window for an annotation is the one a reply folds into.
+                position
+                    .entry(candidate.annotation)
+                    .or_insert(threads.windows.len());
+                threads.windows.push(at);
+            }
+            None => {}
+        }
+    }
+    // Deepest last, `/Annots` order within a depth — which `sort_by_key` keeps, being stable.
+    folded.sort_by_key(|&(_, _, depth)| depth);
+    threads.replies = folded
+        .into_iter()
+        .filter_map(|(host, at, depth)| position.get(&host).map(|&window| (window, at, depth)))
+        .collect();
+    threads
 }
 
 /// A markup annotation that replies to another and states no `/Popup` of its own, read as the
@@ -1058,7 +1125,92 @@ fn colour(document: &Document, dict: &Dictionary) -> Option<pdf_render::Color> {
 mod tests {
     use pdf_syntax::Document;
 
-    use super::{popup_of, popups};
+    use std::cell::Cell;
+    use std::cmp::Ordering;
+
+    use super::{Threaded, Threads, popup_of, popups, thread};
+
+    thread_local! {
+        /// How many comparisons of [`Counted`] keys this thread has made.
+        static COMPARED: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// A window's identity that counts every comparison made of it.
+    #[derive(Debug, Clone, Copy)]
+    struct Counted(u32);
+
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            self.cmp(other) == Ordering::Equal
+        }
+    }
+
+    impl Eq for Counted {}
+
+    impl PartialOrd for Counted {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    impl Ord for Counted {
+        fn cmp(&self, other: &Self) -> Ordering {
+            COMPARED.set(COMPARED.get().saturating_add(1));
+            self.0.cmp(&other.0)
+        }
+    }
+
+    /// Review 2496's B11, by identities: `replies` windows, each a reply to the last note, whose
+    /// window is listed last; what threading them cost in comparisons, and what it decided.
+    fn threading_cost(replies: u32) -> (u64, Threads) {
+        let host = Counted(replies);
+        let candidates: Vec<Threaded<Counted>> = (0..replies)
+            .map(|window| Threaded {
+                annotation: Counted(window),
+                host: Some(host),
+                depth: 1,
+                stands_alone: true,
+            })
+            .chain(std::iter::once(Threaded {
+                annotation: host,
+                host: Some(host),
+                depth: 0,
+                stands_alone: true,
+            }))
+            .collect();
+        let before = COMPARED.get();
+        let threads = thread(&candidates);
+        (COMPARED.get().saturating_sub(before), threads)
+    }
+
+    /// Review 2496's B11: a page of replies to one note threads in comparisons linear in the page,
+    /// up to the index's logarithm (ADR 7477). Every window used to look for its thread's window in
+    /// a list of every window, and found it at the end: P² comparisons for P replies, on every
+    /// frame. Four times the replies cost 4.24 times the comparisons through a set and an index
+    /// (425 000 and 1 800 000), and sixteen times through a scan (planted: 156 312 500 and
+    /// 2 500 250 000); eight is the geometric middle. The count is the code's, so no load moves it.
+    #[test]
+    fn a_page_of_replies_to_one_note_threads_in_comparisons_linear_in_the_page() {
+        const FEW: u32 = 12_500;
+        const MANY: u32 = 4 * FEW;
+        let (few, _) = threading_cost(FEW);
+        let (many, threads) = threading_cost(MANY);
+        assert_eq!(
+            threads.windows,
+            vec![MANY as usize],
+            "the note's window alone stands"
+        );
+        assert_eq!(
+            threads.replies.len(),
+            MANY as usize,
+            "every reply is in its thread"
+        );
+        assert!(
+            many < few.saturating_mul(8),
+            "{MANY} replies cost {many} comparisons against {FEW} replies' {few}: P² rather than \
+             linear"
+        );
+    }
 
     /// A one-page document with the annotations the caller spells, as PDF bytes.
     fn document(annotations: &str, objects: &str) -> Document {

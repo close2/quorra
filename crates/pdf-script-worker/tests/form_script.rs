@@ -322,18 +322,21 @@ fn a_form_s_javascript_is_held_to_the_wall_its_host_states() {
     }
 }
 
-/// An activation a run's deadline ends names the deadline (ADR 7390): the worker's first run
-/// builds its realm before it answers, which no 1 ms deadline admits, so the worker is killed,
-/// and the activation's sentence quotes the run's, which says how long the worker was given.
-/// It said "ended on its steps limit" for a run that had spent none, because a run a clock
-/// stops comes back past the steps it was handed.
+/// An activation a run's deadline ends names the deadline (ADR 7390): the worker is killed, and
+/// the activation's sentence quotes the run's, which says how long the worker was given. It said
+/// "ended on its steps limit" for a run that had spent none, because a run a clock stops comes
+/// back past the steps it was handed.
+///
+/// **Nothing but the deadline can end this run, whatever the machine** (ADR 7477). The script is
+/// 10^18 callbacks inside nested `map` calls, which is ADR 1590's named gap: inside one native call
+/// no slice yields, so neither the engine's wall nor its steps are looked at, and every call stays
+/// under its loop, recursion and element limits. So the worker answers nothing until it is killed,
+/// and the deadline need not be shorter than any piece of work to be the bound that ended it.
 #[test]
 fn an_activation_a_run_s_deadline_ends_names_the_deadline() {
-    let template = [
-        field("Units", ""),
-        field("Total", &javascript("Units.rawValue * 2", "")),
-    ]
-    .concat();
+    let endless = "var a = new Array(1000000).fill(0); a.map(function () { return a.map(function \
+                   () { return a.map(function () { return 0; }).length; }).length; }).length";
+    let template = [field("Units", ""), field("Total", &javascript(endless, ""))].concat();
     let document = document(&template, &[("Units", "3"), ("Total", "")]);
     let worker = Arc::new(
         ScriptWorker::with_program(WORKER)

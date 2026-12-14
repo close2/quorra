@@ -5,31 +5,36 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use pdf_sandbox::{SandboxError, in_process, run_here_within};
 
+/// The budget of work that ends by itself: a guard against a run that never answers, which no load
+/// reaches, so that the claim is the answer and not the time it came in (ADRs 5021, 7477).
+const HANG_GUARD: Duration = Duration::from_mins(1);
+
 #[test]
 fn work_run_here_answers_spends_its_budget_or_says_it_ended_without_answering() {
     // Work that finishes answers with its value.
-    assert_eq!(
-        run_here_within(Duration::from_secs(5), None, || 41 + 1).ok(),
-        Some(42)
-    );
+    assert_eq!(run_here_within(HANG_GUARD, None, || 41 + 1).ok(), Some(42));
 
-    // Work that sleeps spends no processor time, so a budget shorter than the sleep does not end
-    // it; the caller's other work is asked for while it waits.
+    // Work that waits answers when what it waits on comes, and the caller's other work is asked for
+    // while it waits. It waits on the caller's first look for other work, so the ask comes before
+    // the answer by construction rather than because a sleep outlasted it (ADR 7477).
+    let (release, released) = mpsc::channel::<()>();
     let mut asked = 0_u32;
     let mut meanwhile = || {
         asked = asked.saturating_add(1);
+        let _ = release.send(());
         false
     };
-    let slept = run_here_within(
-        Duration::from_millis(200),
+    let waited = run_here_within(
+        HANG_GUARD,
         Some(&mut meanwhile as &mut dyn FnMut() -> bool),
-        || std::thread::sleep(Duration::from_millis(50)),
+        move || released.recv().is_ok(),
     );
-    assert!(slept.is_ok(), "{slept:?}");
+    assert_eq!(waited.ok(), Some(true));
     assert!(
         asked >= 1,
         "the waiting caller was asked for its other work"
@@ -69,9 +74,7 @@ fn work_run_here_answers_spends_its_budget_or_says_it_ended_without_answering() 
     }
 
     // Work that panics ends its thread without an answer, and says so.
-    let panicked = run_here_within(Duration::from_secs(5), None, || -> u8 {
-        panic!("a decoder's defect")
-    });
+    let panicked = run_here_within(HANG_GUARD, None, || -> u8 { panic!("a decoder's defect") });
     assert!(
         matches!(panicked, Err(SandboxError::Malformed { .. })),
         "{panicked:?}"

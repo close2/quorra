@@ -2,6 +2,8 @@
 
 Session 2578. Status: **accepted**. ADRs 4325, 4455 to 4462; review 2498's R08; review 2496's B11.
 
+**Amended by ADR 7477 (session 2909): the growth is now counted, as comparisons of a key `popup::thread` is generic in, and no longer timed.**
+
 ## Context
 
 `pdf-model`'s `hostile_host_reads` asserted that `pdf_model::popup::popups` threads a page of 50 000
