@@ -928,6 +928,19 @@ impl Rewriter<'_> {
         let Some(sites) = self.cid_to_gid else {
             return false;
         };
+        // A name other than `Identity` is replaced by the map stream the substitution writes with
+        // the program drawing the nothing the window drew (ADR 7382): counted here, as the row's
+        // answer, and written by the substitution's gains.
+        if sites.refused.contains_key(&id) {
+            if self
+                .substitutes
+                .and_then(|substitutes| substitutes.described.get(&id))
+                .is_some_and(|gains| gains.get("CIDToGIDMap").is_some())
+            {
+                count(applied, Rewrite::CidToGidIdentity);
+            }
+            return false;
+        }
         if sites.at.contains(&id) {
             // A map the substitution writes for this `CIDFont` is the one its new program is
             // reached through (ADRs 2807, 2830), and it names an object only the output holds, so

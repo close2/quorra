@@ -917,7 +917,12 @@ impl Prepared {
             && input
                 .failures()
                 .any(|judgement| judgement.id == super::fenced::RENDERING_INTENT_OPERATOR);
+        // A `CIDFont` whose `/CIDToGIDMap` names something other than `Identity` is written by the
+        // substitution as the nothing the window drew, from the codes its pages show (ADR 7382).
+        let refused_maps =
+            wanted(Rewrite::CidToGidIdentity) && sites::names_a_refused_map(document, input);
         let survey = (SURVEYED.iter().any(|rewrite| wanted(*rewrite))
+            || refused_maps
             || odd_digits
             || runs_drawn
             || operators_drawn
@@ -1329,7 +1334,7 @@ impl Prepared {
             plan,
             document,
             &mut spare,
-            wanted(Rewrite::SubstituteFontProgram),
+            wanted(Rewrite::SubstituteFontProgram) || refused_maps,
             metric_directions(&failed),
             (
                 fonts_survey.as_ref().or(survey.as_ref()),
@@ -1804,9 +1809,15 @@ impl Prepared {
             .and_then(fonts::CmapRestated::history);
         // The two font restatements are prepared before the packet as well, because each states
         // an interpretation the file's own history has to name (`doc/questions/A48`; ADRs 2246,
-        // 3570, 7157).
+        // 3570, 7157). After the substitution, which writes the fonts stating a name other than
+        // `Identity` as the nothing the window drew (ADR 7382).
         let cid_to_gid = asked(wanted(Rewrite::CidToGidIdentity), || {
-            sites::cid_to_gid_maps(document, input, plan.target)
+            sites::cid_to_gid_maps(
+                document,
+                input,
+                plan.target,
+                substitutes.as_ref().map(|written| &written.refused_maps),
+            )
         });
         let cid_to_gid_history = cid_to_gid
             .as_ref()

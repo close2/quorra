@@ -13,8 +13,8 @@ use pdf_syntax::object::ObjectId;
 use pdf_syntax::{Document, Limits};
 
 use super::{
-    Authorisations, Because, Conforming, Decision, LIBERATION_SANS, Level, Rewrite, Target,
-    Verdict, conversion, convert, decision, holds, stream,
+    Authorisations, Because, Conforming, Decision, LIBERATION_SANS, Level, Loss, Losses, Rewrite,
+    Target, Verdict, conversion, convert, decision, holds, stream,
 };
 
 const NOTDEF_SHOWN: &str = "fonts/no-notdef-glyph-shown";
@@ -613,27 +613,47 @@ fn an_invalid_code_under_an_embedded_cmap_is_sent_to_a_fresh_cid_by_its_own_cmap
     }
 }
 
-#[test]
-fn a_string_ending_partway_through_a_code_is_refused_saying_so() {
-    // ISO 32000-2 §9.7.6.3: `(\000$#)` under `Identity-H` is code <0024> and then one byte, `#`,
-    // which begins the two-byte range and is all the string has left. The code is invalid and drawn
-    // as CID 0, and no codespace range of exactly its own bytes could be added without splitting
-    // every code beginning with `#` differently, so the refusal says that (ADR 7232). The
-    // replacement keeps the content stream's length, so no offset moves.
+/// The fixture with its string `<00000024>` replaced by `string`, ten bytes long so that no
+/// offset moves.
+fn a_page_showing(string: [u8; 10]) -> Vec<u8> {
     let mut source = a_page_showing_notdef(Map::Identity, (600, 600));
     let at = source
         .windows(10)
         .position(|window| window == b"<00000024>")
         .expect("the fixture's string");
-    source.splice(at..at + 10, b"(\\000$#)  ".iter().copied());
-    let (_, font) = font_of(&source);
-    let codes = font.decode(b"\x00$#");
-    assert_eq!(codes.len(), 2, "{codes:?}");
-    assert!(
-        codes
-            .last()
-            .is_some_and(|last| !last.in_codespace() && last.length() == 1)
-    );
+    let end = at
+        .checked_add(10)
+        .expect("the string is inside the fixture");
+    source.splice(at..end, string);
+    source
+}
+
+/// `(code value, length)` of each code `font` splits `text` into.
+fn split(font: &LoadedFont, text: &[u8]) -> Vec<(u32, u8)> {
+    font.decode(text)
+        .iter()
+        .map(|code| (code.value(), code.length()))
+        .collect()
+}
+
+#[test]
+fn a_string_ending_partway_through_a_code_is_given_a_code_of_its_own_at_the_loss() {
+    // ISO 32000-2 §9.7.6.3: `(\000$#)` under `Identity-H` is code <0024> and then one byte, `#`,
+    // which begins the two-byte range and is all the string has left, so the code is invalid and
+    // drawn as CID 0, which §9.7.4.2 makes the CIDFont's `.notdef`. No string shows a two-byte code
+    // beginning with `#`, so the encoding is restated with `#` split out of the codespace as a
+    // one-byte range (§9.7.6.2 matches it on the first byte read) and sent to a fresh CID past
+    // every glyph of the program, drawing a copy of `.notdef` at CID 0's width; the codes
+    // `<2300>` to `<23FF>` no longer read as `Identity-H` read them, the loss
+    // `unshown-codes-re-split` (ADR 7381, `doc/questions/A2379`).
+    let source = a_page_showing(*b"(\\000$#)  ");
+    let shown = b"\x00$#";
+    let (_, before) = font_of(&source);
+    assert_eq!(split(&before, shown), [(0x24, 2), (0x23, 1)]);
+    let cut = before.decode(shown)[1];
+    assert!(!cut.in_codespace(), "the last code is cut short");
+    assert_eq!(before.drawn_cid(cut), Some(0));
+    let fresh = u32::from(glyph_count(LIBERATION_SANS));
     for target in [
         Target::Two(Level::B),
         Target::Four(pdf_archive::Flavour::Plain),
@@ -642,7 +662,81 @@ fn a_string_ending_partway_through_a_code_is_refused_saying_so() {
         assert!(
             matches!(
                 decision(&report, NOTDEF_SHOWN),
-                Decision::Refused(Because::NotBuiltYet(why)) if why.contains("ends partway through")
+                Decision::Unauthorised { losses, rewrite: Rewrite::NotdefGlyphGiven }
+                    if losses == Losses::one(Loss::UnshownCodesReSplit)
+            ),
+            "{:?}",
+            decision(&report, NOTDEF_SHOWN)
+        );
+        assert!(output.is_none(), "not without the grant");
+        let granted = Authorisations {
+            unshown_codes_re_split: true,
+            ..Authorisations::default()
+        };
+        let (report, output) = convert(&source, target, granted);
+        let output = output.unwrap_or_else(|| {
+            panic!(
+                "{:?}\n{:?}",
+                conversion(&report).achieved,
+                report.report.refused
+            )
+        });
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let (_, after) = font_of(&output);
+        assert_eq!(
+            split(&after, shown),
+            [(0x24, 2), (0x23, 1)],
+            "split as before"
+        );
+        let now = after.decode(shown)[1];
+        assert!(now.in_codespace(), "the byte is a code of its own");
+        assert_eq!(after.cid(now), Some(fresh), "sent to the fresh CID");
+        assert_eq!(after.drawn_cid(now), Some(fresh), "and drawn by it");
+        assert!(after.glyph_index(now).is_some_and(|glyph| glyph != 0));
+        assert!((after.advance(now) - before.advance(cut)).abs() < 0.001);
+        let letter = after.decode(&[0, 0x24])[0];
+        assert_eq!(
+            (after.cid(letter), after.glyph_index(letter)),
+            (Some(36), Some(36))
+        );
+        // §9.7.6.2: `<2341>`, one code before, is now the code `#` and the start of another.
+        assert_eq!(split(&before, &[0x23, 0x41]), [(0x2341, 2)]);
+        assert_eq!(split(&after, &[0x23, 0x41]).first(), Some(&(0x23, 1)));
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("BT /F1 12 Tf 10 100 Td (\\000$#)   Tj ET"),
+            "the content stream is the producer's bytes"
+        );
+        let packet = String::from_utf8(super::document_packet(&output)).expect("UTF-8");
+        assert!(packet.contains("unshown-codes-re-split"), "{packet}");
+        assert!(packet.contains("&lt;2300&gt; to &lt;23FF&gt;"), "{packet}");
+    }
+}
+
+#[test]
+fn a_cut_short_byte_beginning_a_shown_code_keeps_the_refusal() {
+    // `<002400>` is code <0024> and then the byte 0x00 cut short. Splitting 0x00 out of the
+    // codespace would make <0024> itself the code <00> and the start of another (§9.7.6.2), a
+    // string the page shows split differently, so the refusal stands and says why (ADR 7381).
+    let source = a_page_showing(*b"<002400>  ");
+    let (_, before) = font_of(&source);
+    assert_eq!(split(&before, &[0, 0x24, 0]), [(0x24, 2), (0, 1)]);
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let granted = Authorisations {
+            unshown_codes_re_split: true,
+            ..Authorisations::default()
+        };
+        let (report, output) = convert(&source, target, granted);
+        assert!(
+            matches!(
+                decision(&report, NOTDEF_SHOWN),
+                Decision::Refused(Because::NotBuiltYet(why))
+                    if why.contains("ends partway through")
+                        && why.contains("no string the pages show holds a two-byte code")
             ),
             "{:?}",
             decision(&report, NOTDEF_SHOWN)

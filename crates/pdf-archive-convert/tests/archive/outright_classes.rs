@@ -6,7 +6,9 @@
 //! table gives `Identity` as the default of an *absent* entry only. A name of another spelling is
 //! the producer's statement of neither shape: no edition says it means the identity, this reader
 //! draws nothing through it (`pdf_font::composite` refuses the map), and writing `Identity` over it
-//! would state a mapping neither the file nor its base document supplies.
+//! would state a mapping neither the file nor its base document supplies. What is written instead is
+//! the nothing the window drew, at the loss `refused-map-as-drawn` (`doc/questions/A2370`, ADR
+//! 7382), so with nothing authorised the conversion stops on that loss.
 //!
 //! **A composite font the file does not embed, with no program supplied.** §9.7.4.2 makes a CID
 //! an index into the glyphs of the font that defined it, so no other face's glyphs are the ones
@@ -18,7 +20,7 @@ use super::*;
 const ROW: &str = "fonts/cid-to-gid-map-present";
 
 #[test]
-fn a_stated_name_other_than_identity_is_refused_at_both_parts_and_in_either_edition() {
+fn a_stated_name_other_than_identity_waits_on_its_loss_at_both_parts_and_in_either_edition() {
     for name in ["/identity", "/NoIdentity"] {
         let source = an_embedded_cid_font_stating(
             "%PDF-1.7",
@@ -33,13 +35,14 @@ fn a_stated_name_other_than_identity_is_refused_at_both_parts_and_in_either_edit
                 "{name} fails the row at {target} before anything is converted"
             );
             let (report, output) = convert(&source, target, Authorisations::default());
-            let Decision::Refused(Because::NotBuiltYet(sentence)) = decision(&report, ROW) else {
-                panic!("{name} at {target}: {:?}", decision(&report, ROW));
-            };
-            assert!(
-                sentence.contains("neither a stream nor the name Identity")
-                    && sentence.contains("replacing it would change which glyph"),
-                "{sentence}"
+            assert_eq!(
+                decision(&report, ROW),
+                Decision::Unauthorised {
+                    losses: Losses::one(Loss::RefusedMapAsDrawn),
+                    rewrite: Rewrite::CidToGidIdentity,
+                },
+                "{name} at {target}: the one route is the window's nothing, and its loss was not \
+                 authorised"
             );
             assert!(output.is_none(), "{name} at {target}");
         }

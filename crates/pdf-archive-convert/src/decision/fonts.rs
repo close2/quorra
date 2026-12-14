@@ -215,8 +215,10 @@ pub(super) const REMEDIES: &[Remedy] = &[
     },
     // ISO 19005-2 section 6.2.11.3.2, ISO 19005-4 section 6.2.10.3.2 — an absent entry written
     // as ISO 32000-1's default where that edition describes the file (ADR 2246), and at the loss
-    // `cid-to-gid-map-as-read` where ISO 32000-2 does (ADR 7157); a stated value that is neither
-    // shape is refused by `super::super::sites`, which says why.
+    // `cid-to-gid-map-as-read` where ISO 32000-2 does (ADR 7157); a name other than `Identity`
+    // that the substitution wrote drawing nothing at the loss `refused-map-as-drawn` (ADR 7382);
+    // any other stated value that is neither shape is refused by `super::super::sites`, which
+    // says why.
     Remedy {
         requirement: "fonts/cid-to-gid-map-present",
         answer: Answer::Stated(None, Rewrite::CidToGidIdentity, CID_TO_GID_REINTERPRETS),
@@ -424,10 +426,24 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         ),
     ),
     // An absent entry restates ISO 32000-1's default where that edition describes the file, and
-    // is written as this reader read the silence where ISO 32000-2 does (ADR 7157).
+    // is written as this reader read the silence where ISO 32000-2 does (ADR 7157); a name other
+    // than `Identity` is written as the nothing the window drew (ADR 7382).
     (
         "fonts/cid-to-gid-map-present",
-        Conditional::PerDocument(Losses::one(Loss::CidToGidMapAsRead)),
+        Conditional::PerDocument(
+            Losses::one(Loss::CidToGidMapAsRead).with(Loss::RefusedMapAsDrawn),
+        ),
+    ),
+    // A `.notdef` code a string cut short is given its glyph through an encoding that splits its
+    // byte out of `Identity-H`'s codespace, which reads codes no page shows differently (ADR
+    // 7381); both rows the glyph answers carry the loss.
+    (
+        "fonts/no-notdef-glyph-shown",
+        Conditional::PerDocument(Losses::one(Loss::UnshownCodesReSplit)),
+    ),
+    (
+        "fonts/embedded-programs-define-every-glyph-shown",
+        Conditional::PerDocument(Losses::one(Loss::UnshownCodesReSplit)),
     ),
 ];
 

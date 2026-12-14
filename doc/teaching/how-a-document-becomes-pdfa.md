@@ -280,6 +280,10 @@ recovered (ADR 2502).
    field's value shows is in the subset cut for its `/DR` font (ADR 6629). A font the construction
    writes itself into such a stream, a face of this machine's beside the `/DR` font among them, is
    read there as no font, since no rewrite of the document's objects reaches it (ADR 6686).
+   The substitution is also the construction of a row other than the font row's: a `CIDFont`
+   whose `/CIDToGIDMap` is a name other than `Identity` is written by it as the nothing the window
+   drew, so `fonts/cid-to-gid-map-present` asks for it, and that row's sites are worked out after it
+   from the fonts it wrote, its refusal being the row's (`sites::cid_to_gid_maps`, ADR 7382).
    `crates/pdf-archive-convert/src/remedies.rs::Remedies` does the same for the `derive`,
    `supply` and fetched `preserve` rows, and a row whose program has not run yet is a request
    returned to the caller rather than a process started here.
@@ -405,7 +409,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
-ADR 6973 and ADR 7294.
+ADR 6973, ADR 7294 and ADR 7382.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -451,6 +455,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    An annotation whose appearance dictionary selects no stream, which the window draws as nothing,
    is written as that nothing: one empty normal appearance over its `/Rect`, its unselected states
    gone under the loss `unselected-appearance` (`crates/pdf-archive-convert/src/sites.rs`, ADR 7093).
+   So is a composite font whose `/CIDToGIDMap` is a name other than `Identity`, which the window
+   refuses and draws from its widths alone: its program is replaced by one whose every shown glyph
+   draws no mark, reached by a map stream, under the loss `refused-map-as-drawn`, the producer's
+   value named (`crates/pdf-archive-convert/src/fonts.rs::refused_map`, ADR 7382).
 3. **A fact supplied** — by the operator, never guessed: a font program named with `--font`, a press
    profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied at
    part 4, `as-if-printed` takes the shipped press under the loss `press-assumed`, ADR 2518), a CJK
@@ -497,7 +505,7 @@ take the entry, `unless_recorded` turns the remedy back into a refusal: the perm
 condition are one thing. The font restatements are among them, prepared before the packet so
 that their entries are in it: an absent `/CIDToGIDMap` written `Identity`, whose entry says whether
 the value is ISO 32000-1's default or this reader's reading of Table 115's silence (ADRs 2246, 7157
-and 7197), and a font's maps written as this reader read them (ADRs 3570 and 7197). Stage 3's
+and 7197) and names the value of each one stating a name the window refused (ADR 7382), and a font's maps written as this reader read them (ADRs 3570 and 7197). Stage 3's
 `Rewriter` writes the packet `Prepared` holds wherever a rewrite that records an entry is wanted
 (`wants_metadata`). The report names each action by its own fields and losses; the `Conversion`'s
 `recorded` field repeats three of the entries word for word: the header, the default CMYK and the
@@ -539,7 +547,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-archive-convert/src/font_maps.rs`,
 `crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197 and ADR 7229. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229 and ADR 7382. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

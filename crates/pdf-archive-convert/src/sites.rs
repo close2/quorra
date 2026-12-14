@@ -36,7 +36,7 @@ use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::{Document, Version};
 
-use super::decision::Because;
+use super::decision::{Because, Losses};
 use super::fonts::DirectFonts;
 use super::prepare::Spare;
 use super::signatures::Site;
@@ -1373,6 +1373,30 @@ pub(super) struct CidToGidSites {
     /// default and `Identity` is this reader's reading of the silence rather than a restatement
     /// of the producer's — the loss [`super::Loss::CidToGidMapAsRead`] (ADR 7157).
     pub(super) as_read: bool,
+    /// The `CIDFont`s stating a name other than `Identity` that the substitution wrote drawing the
+    /// nothing the window drew, each with the value the producer stated (a solidus and the name's
+    /// bytes read as UTF-8): their map is the substitution's stream, not `Identity`, and the loss
+    /// is [`super::Loss::RefusedMapAsDrawn`] (ADR 7382).
+    pub(super) refused: BTreeMap<ObjectId, String>,
+}
+
+/// A `/CIDToGIDMap` that is a name other than `Identity`, as the report and the history spell it.
+fn refused_name(map: &Object) -> Option<String> {
+    map.as_name()
+        .filter(|name| name.as_bytes() != b"Identity")
+        .map(|name| format!("/{}", String::from_utf8_lossy(name.as_bytes())))
+}
+
+/// Whether a `CIDFont` `fonts/cid-to-gid-map-present` named states a `/CIDToGIDMap` that is a
+/// name other than `Identity`: the fonts the substitution is asked to write drawing the nothing
+/// the window drew (ADR 7382).
+pub(super) fn names_a_refused_map(document: &Document, input: &pdf_archive::Report) -> bool {
+    objects_named(input, &[CID_TO_GID_MAP_PRESENT]).is_ok_and(|(named, _)| {
+        named.into_iter().any(|id| {
+            dictionary_of(&document.get(id))
+                .is_some_and(|dict| refused_name(&document.get_key(dict, "CIDToGIDMap")).is_some())
+        })
+    })
 }
 
 /// Every embedded Type 2 `CIDFont` that is to be given `/CIDToGIDMap` `/Identity`.
@@ -1402,10 +1426,17 @@ pub(super) struct CidToGidSites {
 /// that is itself written directly inside another object (ADR 2722). The row reports such a font at no
 /// object (ADR 2413); `pdf_archive` lists where each one is, and every finding at no object has to
 /// be one the list places, or the whole requirement is refused rather than half answered.
+///
+/// **A stated name other than `Identity`** — which ISO 32000-2 Table 115 does not admit, and over
+/// which this reader refuses the font and draws its text as nothing — is answered only for a
+/// `CIDFont` in `refused_maps`, the ones the substitution wrote drawing that nothing with a map
+/// stream of its own (ADR 7382, `doc/questions/A2370`); where the substitution was refused, its
+/// refusal is the row's.
 pub(super) fn cid_to_gid_maps(
     document: &Document,
     input: &pdf_archive::Report,
     target: Target,
+    refused_maps: Result<&BTreeSet<ObjectId>, &Because>,
 ) -> Result<CidToGidSites, Because> {
     let described_by_the_first_edition = match target.part() {
         Part::Two => true,
@@ -1432,19 +1463,30 @@ pub(super) fn cid_to_gid_maps(
         }
     }
     let mut at = BTreeSet::new();
+    let mut refused = BTreeMap::new();
     for id in named {
         let resolved = document.get(id);
         let dict =
             dictionary_of(&resolved).ok_or(Because::NotBuiltYet(CID_TO_GID_MAP_NOT_DERIVED))?;
-        if !document.get_key(dict, "CIDToGIDMap").is_null() {
-            return Err(Because::NotBuiltYet(CID_TO_GID_MAP_NOT_DERIVED));
+        let map = document.get_key(dict, "CIDToGIDMap");
+        if map.is_null() {
+            at.insert(id);
+            continue;
         }
-        at.insert(id);
+        let value = refused_name(&map).ok_or(Because::NotBuiltYet(CID_TO_GID_MAP_NOT_DERIVED))?;
+        match refused_maps {
+            Ok(written) if written.contains(&id) => {
+                refused.insert(id, value);
+            }
+            Ok(_) => return Err(Because::NotBuiltYet(CID_TO_GID_MAP_NOT_DERIVED)),
+            Err(because) => return Err(because.clone()),
+        }
     }
     Ok(CidToGidSites {
         at,
         holders,
         as_read: !described_by_the_first_edition,
+        refused,
     })
 }
 
@@ -1461,6 +1503,20 @@ pub(super) fn ids_named<'a>(ids: impl IntoIterator<Item = &'a ObjectId>) -> Stri
 }
 
 impl CidToGidSites {
+    /// The losses the answer costs: `cid-to-gid-map-as-read` where an absent entry is written as
+    /// this reader read the silence (ADR 7157), and `refused-map-as-drawn` where a name other than
+    /// `Identity` was written as the nothing the window drew (ADR 7382).
+    pub(super) fn losses(&self) -> Losses {
+        let mut losses = Losses::default();
+        if self.as_read && !(self.at.is_empty() && self.holders.is_empty()) {
+            losses = losses.with(super::Loss::CidToGidMapAsRead);
+        }
+        if !self.refused.is_empty() {
+            losses = losses.with(super::Loss::RefusedMapAsDrawn);
+        }
+        losses
+    }
+
     /// The `xmpMM:History` parameters recording the `CIDFont`s given `Identity`, naming the
     /// clause and the reading, or `None` where none is.
     ///
@@ -1470,7 +1526,38 @@ impl CidToGidSites {
     /// that withdrew it (ADR 2246), and the identity this reader draws an absence through where
     /// ISO 32000-2 describes the file (ADR 7157). The entry says which, so a later reader can
     /// tell the producer's default from this reader's reading of a silence.
+    ///
+    /// The fonts whose stated name was written as the nothing the window drew are named with the
+    /// producer's value, which is what `doc/questions/A2370` asks the history to keep (ADR 7382).
     pub(super) fn history(&self) -> Option<String> {
+        let absent = self.absent_history();
+        if self.refused.is_empty() {
+            return absent;
+        }
+        let named = self
+            .refused
+            .iter()
+            .take(MOST_NAMED)
+            .map(|(id, value)| format!("{} {} R stating {value}", id.number, id.generation))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let refused = format!(
+            "ISO 19005-2 section 6.2.11.3.2 and ISO 19005-4 section 6.2.10.3.2, with ISO 32000-2 \
+             Table 115, under which a CIDToGIDMap that is a name shall be Identity: embedded Type \
+             2 CIDFonts stating another name, which this reader refused the font over and drew \
+             as nothing at the file's widths, are written with a program drawing that nothing \
+             and a map stream reaching it, at the loss refused-map-as-drawn, the producer's \
+             program and value gone; in the source's object numbering, {} font(s): {named}",
+            self.refused.len()
+        );
+        Some(match absent {
+            Some(absent) => format!("{absent}; {refused}"),
+            None => refused,
+        })
+    }
+
+    /// The history's sentence for the `CIDFont`s stating no entry, or `None` where none is.
+    fn absent_history(&self) -> Option<String> {
         if self.at.is_empty() && self.holders.is_empty() {
             return None;
         }

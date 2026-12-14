@@ -278,6 +278,7 @@ pub(crate) fn substituted_fonts_recorded(fonts: &[fonts::SubstitutedFont]) -> St
             // (`doc/adr/2636`).
             let cut = font
                 .cut_program
+                .as_ref()
                 .map_or_default(|cut| format!("; {}", cut.describe()));
             format!(
                 "{} (resource {}) {} and {} was embedded in its place, {}, taking \

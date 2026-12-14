@@ -71,6 +71,9 @@ pub(crate) struct FreshCid {
     pub(crate) cmap: Object,
     /// The descendant's `/W`, every entry it stated and then the fresh CID at CID 0's width.
     pub(crate) widths: Object,
+    /// The first bytes taken out of `Identity-H`'s two-byte codespace, each a one-byte code of
+    /// its own sent to the fresh CID ([`planned_split`]); empty where none was.
+    pub(crate) re_split: Vec<u8>,
 }
 
 /// The fresh CID the `Type0` fonts `type0s` over the descendant `descendant` (at
@@ -97,7 +100,7 @@ pub(crate) fn planned(
         "FreshCid-{}-{}-H",
         descendant_at.number, descendant_at.generation
     );
-    let cmap = embedded_cmap::cid_cmap_stream(&name, &info, 0, &identity_but_zero(cid))?;
+    let cmap = embedded_cmap::cid_cmap_stream(&name, &info, 0, &identity_but_zero(cid), &[])?;
     let mut widths = entries;
     widths.push(Object::Integer(i64::from(cid)));
     widths.push(Object::Array(vec![zero_width].into()));
@@ -105,6 +108,60 @@ pub(crate) fn planned(
         cid,
         cmap,
         widths: Object::Array(widths.into()),
+        re_split: Vec::new(),
+    })
+}
+
+/// [`planned`] for a `Type0` font whose shown strings end partway through a code: each byte of
+/// `cut`, a string's last byte that began `Identity-H`'s two-byte range with nothing after it, is
+/// taken out of the codespace as a one-byte code of its own sent to the fresh CID, and `<0000>` is
+/// sent there too where `zero_shown` (`doc/adr/7381`, `doc/questions/A2379`).
+///
+/// ISO 32000-2 §9.7.6.3 draws such a code as CID 0, and ADR 3237's range of exactly its bytes
+/// cannot be added beside a longer range its byte begins. Split this way, every two-byte code
+/// beginning with a byte of `cut` — 256 codes for each — no longer reads as it did; the caller
+/// proves that no string a page shows holds one, by splitting every shown string again with both
+/// encodings, and the conversion names the change at the loss `unshown-codes-re-split`.
+///
+/// `None` where `cut` is empty, and wherever [`planned`] is.
+pub(crate) fn planned_split(
+    document: &Document,
+    type0: &Dictionary,
+    (descendant_at, descendant): (ObjectId, &Dictionary),
+    highest_used: u32,
+    (cut, zero_shown): (&[u8], bool),
+) -> Option<FreshCid> {
+    if cut.is_empty() {
+        return None;
+    }
+    let info = embedded_cmap::system_info(document, descendant)?;
+    if !admits(document, type0, &info) {
+        return None;
+    }
+    let (entries, zero_width, highest_stated) = widths_read(document, descendant)?;
+    let cid = u16::try_from(highest_used.max(highest_stated).checked_add(1)?).ok()?;
+    let name = format!(
+        "FreshCid-{}-{}-Split-H",
+        descendant_at.number, descendant_at.generation
+    );
+    let ranges: Vec<(u16, u16, u16)> = if zero_shown {
+        identity_but_zero(cid)
+    } else {
+        identity()
+    }
+    .into_iter()
+    .filter(|(low, _, _)| !cut.iter().any(|byte| u16::from(*byte) == low >> 8))
+    .collect();
+    let sent: Vec<(u8, u16)> = cut.iter().map(|byte| (*byte, cid)).collect();
+    let cmap = embedded_cmap::cid_cmap_stream(&name, &info, 0, &ranges, &sent)?;
+    let mut widths = entries;
+    widths.push(Object::Integer(i64::from(cid)));
+    widths.push(Object::Array(vec![zero_width].into()));
+    Some(FreshCid {
+        cid,
+        cmap,
+        widths: Object::Array(widths.into()),
+        re_split: cut.to_vec(),
     })
 }
 
@@ -189,6 +246,7 @@ pub(crate) fn planned_for_invalid(
         cid,
         cmap,
         widths: Object::Array(widths.into()),
+        re_split: Vec::new(),
     })
 }
 
@@ -279,6 +337,14 @@ fn admits(document: &Document, font: &Dictionary, (registry, ordering, _): &Syst
     let mapped_by_cid =
         registry.as_slice() == b"Adobe" && MAPPED_ORDERINGS.contains(&ordering.as_slice());
     identity && (to_unicode || !mapped_by_cid)
+}
+
+/// The `cidrange` entries of `Identity-H`: one range for each first byte, each code sent to the
+/// CID of its own value (Table 116).
+fn identity() -> Vec<(u16, u16, u16)> {
+    (0..=0xFF_u16)
+        .map(|high| (high << 8, (high << 8) | 0xFF, high << 8))
+        .collect()
 }
 
 /// The `cidrange` entries of `Identity-H` with code `<0000>` sent to `fresh`: one range for each

@@ -50,6 +50,8 @@ fn with_the_grant_the_keys_are_kept_and_the_loss_is_stated() {
         associated_file_relationship: true,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
         ..Authorisations::default()
     });
     let output = output.expect("the granted loss writes the file");

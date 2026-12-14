@@ -2726,6 +2726,14 @@ fn rewrites_wanted(
     }) {
         wanted.insert(Rewrite::SubstituteFontProgram);
     }
+    // A `CIDFont` whose `/CIDToGIDMap` names something other than `Identity` is answered by the
+    // substitution writing the nothing the window drew, so the row's loss asks for it (ADR 7382).
+    if conversion.decided.iter().any(|decided| {
+        matches!(decided.decision, Decision::Authorised { losses, .. }
+            if losses.contains(Loss::RefusedMapAsDrawn))
+    }) {
+        wanted.insert(Rewrite::SubstituteFontProgram);
+    }
     // A departed conversion writes the metadata packet even where no requirement asked for it, so
     // the file carries the departure in its own `xmpMM:History` (`doc/rfc/0007` section 4.7.3) —
     // and, where the identification is deliberately omitted (`A59`), so the packet is stripped of a

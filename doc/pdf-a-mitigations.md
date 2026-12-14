@@ -1875,8 +1875,9 @@ and every part 4 flavour, every page reaching the font is photographed (A1176, A
 ISO 19005-2 6.2.11.3.2, ISO 19005-4 6.2.10.3.2 · all six · **built** (`Stated`) wherever ISO
 32000-1 describes the file — every part 2 target, and part 4 for a file labelled PDF 1.7 or
 earlier (ADR 2246); **built at the loss `cid-to-gid-map-as-read`** for a part 4 file labelled
-2.0, or with no version (ADR 7157); a stated value that is neither shape stays `not-built-yet`
-(`doc/questions/Q2370`)
+2.0, or with no version (ADR 7157); a stated name other than `Identity` **built at the loss
+`refused-map-as-drawn`** (`doc/questions/A2370`, ADR 7382); any other value that is neither shape
+stays `not-built-yet`
 
 - **Mitigation** — **decided by which edition describes the file.** ISO 32000-1's table gives the
   entry `Identity` as its default; ISO 32000-2's Table 115 requires it and gives none (ADR 0955).
@@ -1896,9 +1897,13 @@ earlier (ADR 2246); **built at the loss `cid-to-gid-map-as-read`** for a part 4 
   arm): `Identity` is written as what the window drew, at the loss `cid-to-gid-map-as-read` —
   the producer's silence, which another reader may read otherwise — granted by both shipped
   profiles (ADR 7157; witness `6-2-10-3-2-t01-fail-a` converts under both and passes veraPDF).
-  An entry that is present and neither shape is the producer's statement, refused at every target:
-  this reader draws such a font as nothing (ADR 1094), so writing `Identity` would draw glyphs the
-  window never drew, and what to write instead is `doc/questions/Q2370`'s. A `CIDFont` written directly into its Type 0
+  An entry that is present and neither shape is the producer's statement: this reader refuses the
+  font over it and draws its text as nothing (ADR 1094), so writing `Identity` would draw glyphs the
+  window never drew. Where it is a name, `doc/questions/A2370` writes that nothing instead: the
+  substitution embeds a program whose every shown glyph draws no mark, at the dictionary's widths,
+  reached by a map stream of its own, at the loss `refused-map-as-drawn`, the producer's value named
+  in the report and in `xmpMM:History` — granted by both shipped profiles (ADR 7382; the four
+  witnesses Q2370 lists convert under both, pixel-identical, and pass veraPDF). A `CIDFont` written directly into its Type 0
   font's `/DescendantFonts` is in the row's population and is reported at no object (ADR 2413);
   where it was written does not change what its absent entry said, so the same `Stated` rewrite
   writes the entry into the array's element under the same two conditions (ADR 2432). A direct
@@ -2020,7 +2025,12 @@ ISO 19005-2 6.2.11.4.1 and 6.2.11.8, ISO 19005-4 6.2.10.4.1 and 6.2.10.9 · all 
   drawn as CID 0, is given a codespace range of its own and sent by a `cidchar` to a fresh CID past
   every CID the collection's `-UCS2` CMap maps, the CMap renamed with it (ADR 3237). A code a
   string ends partway through is shorter than every range its bytes begin, so no such range exists
-  for it and it is refused by name, the construction asked in Q2379 (ADR 7232). A CID past 65535
+  for it (ADR 7232). **Under `Identity-H` it is built at the loss `unshown-codes-re-split`**
+  (A2379, ADR 7381): the encoding is restated as an embedded CMap with the cut-short byte split out
+  of the codespace as a one-byte code of its own, sent to a fresh CID drawing what CID 0 drew, only
+  where no string a page shows holds a two-byte code that byte begins; the 256 codes it began no
+  longer read as `Identity-H` read them, and `xmpMM:History` names them. Another encoding, or a byte
+  a shown code begins, keeps the refusal by name. A CID past 65535
   under a CID-keyed CFF program is refused by name too, since a charset holds 16-bit CIDs (ADR
   7231). An `MMType1` instance's CFF or Type 1 program takes the `Type1` route (ADR 7230). One escape is not a remedy but is worth repeating in the report: where the font is **not** embedded, the limits document's
   section 4.9 substitution applies instead, and `--font <base-font>=<path>` supplying the intended

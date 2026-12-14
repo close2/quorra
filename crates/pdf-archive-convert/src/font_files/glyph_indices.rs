@@ -166,7 +166,7 @@ pub(super) fn rekey(
                 descendant.generation,
                 if mode == 0 { "H" } else { "V" }
             );
-            let stream = embedded_cmap::cid_cmap_stream(&name, &info, mode, &ranges(&drawn))
+            let stream = embedded_cmap::cid_cmap_stream(&name, &info, mode, &ranges(&drawn), &[])
                 .ok_or(Because::NotBuiltYet(NOT_ENCODED))?;
             out.written.insert(at, stream);
             by_mode.insert(mode, at);

@@ -1921,6 +1921,8 @@ fn image_interpolation_is_a_loss_and_needs_authorising() {
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -2111,6 +2113,8 @@ fn an_annotation_stating_no_flags_is_made_printable_only_with_authorisation() {
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -2521,6 +2525,8 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -7278,6 +7284,8 @@ fn a_signature_widgets_missing_flags_are_answered_by_the_annotation_rule_that_st
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -8632,6 +8640,8 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8716,6 +8726,8 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -8802,6 +8814,8 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -8877,6 +8891,8 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -12310,6 +12326,10 @@ fn an_annotation_of_a_subtype_the_part_admits_is_not_touched() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the authorisations are written out whole, so a new loss is a decision this test makes"
+)]
 fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
     // ISO 19005-2 section 6.3.1 and ISO 19005-4 section 6.3.1 forbid the subtype and offer
     // nothing to put in its place, so removal is the only rewrite that meets either — and
@@ -12383,6 +12403,8 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -12775,6 +12797,8 @@ fn an_annotation_that_drew_nothing_refuses_a_preserve_by_name() {
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     };
     let (report, output) = convert(&source, target, authorised);
     let output = output.expect("the authorised loss converts");
@@ -12843,6 +12867,8 @@ fn every_loss() -> Authorisations {
         associated_file_relationship: false,
         unselected_appearance: false,
         cid_to_gid_map_as_read: false,
+        unshown_codes_re_split: false,
+        refused_map_as_drawn: false,
     }
 }
 

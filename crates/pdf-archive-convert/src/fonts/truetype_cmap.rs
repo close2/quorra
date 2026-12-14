@@ -161,6 +161,10 @@ pub(crate) struct CmapRestated {
     /// The `/W` each descendant of a font of [`Self::fresh_cids`] states from now on, by
     /// descendant, with the fresh CID at CID 0's width.
     pub(crate) widths: BTreeMap<ObjectId, Object>,
+    /// The first bytes each font of [`Self::fresh_cids`] split out of `Identity-H`'s codespace,
+    /// by font dictionary, empty where none was: the codes those bytes began no longer read as
+    /// they did, the loss `unshown-codes-re-split` (`doc/adr/7381`).
+    pub(crate) re_split: BTreeMap<ObjectId, Vec<u8>>,
     /// Whether every font the [`NOTDEF_ROWS`] name is in [`Self::notdef_given`], which is when
     /// those rows are answered.
     pub(crate) notdef_answered: bool,
@@ -211,10 +215,55 @@ impl CmapRestated {
         let Some(fresh) = self.fresh_cid_sentence() else {
             return glyphs;
         };
+        let fresh = match self.re_split_sentence() {
+            Some(split) => format!("{fresh}; {split}"),
+            None => fresh,
+        };
         Some(match glyphs {
             Some(glyphs) => format!("{glyphs}; {fresh}"),
             None => fresh,
         })
+    }
+
+    /// The sentence the history states for the fonts whose cut-short byte was split out of
+    /// `Identity-H`'s codespace, naming the codes that no longer read as they did, or `None`
+    /// where there is none (`doc/adr/7381`, `doc/questions/A2379`).
+    fn re_split_sentence(&self) -> Option<String> {
+        let split: Vec<_> = self
+            .re_split
+            .iter()
+            .filter(|(_, bytes)| !bytes.is_empty())
+            .collect();
+        if split.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "at the loss unshown-codes-re-split, with ISO 32000-2 section 9.7.6.3: a string \
+             shown in {} Type0 font(s) ends one byte into Identity-H's two-byte range, so that \
+             byte is now a one-byte code of its own sent to the fresh CID, and the two-byte codes \
+             it began, which no page shows, no longer read as Identity-H read them: fonts, in the \
+             source's object numbering, with those codes, {}",
+            split.len(),
+            split
+                .iter()
+                .take(MOST_NAMED)
+                .map(|(id, bytes)| {
+                    let ranges: Vec<String> = bytes
+                        .iter()
+                        .map(|byte| format!("<{byte:02X}00> to <{byte:02X}FF>"))
+                        .collect();
+                    format!("{} {} R {}", id.number, id.generation, ranges.join(" and "))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    }
+
+    /// Whether a font's encoding was restated with a cut-short byte split out of its codespace,
+    /// which the `.notdef` rows' answer names at the loss `unshown-codes-re-split`
+    /// (`doc/adr/7381`).
+    pub(crate) fn re_split_any(&self) -> bool {
+        self.re_split.values().any(|bytes| !bytes.is_empty())
     }
 
     /// The sentence the history states for the fonts whose code of CID 0 was sent to a fresh
@@ -454,6 +503,7 @@ pub(crate) fn restated(
                 .descendants
                 .insert(given.descendant, (given.descriptor, given.map));
             if let Some(fresh) = given.fresh {
+                found.re_split.insert(id, fresh.re_split);
                 found.fresh_cids.insert(id, (fresh.cmap, fresh.cid));
                 found.widths.insert(given.descendant, fresh.widths);
             }

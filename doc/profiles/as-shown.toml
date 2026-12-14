@@ -250,8 +250,25 @@ remedy = "discard"
 # default, and this reader draws the font through the identity mapping all the same. The entry is
 # written Identity, so every glyph draws as it drew; the loss `cid-to-gid-map-as-read`, the
 # producer's silence, which another reader may have read another way (ADR 7157). Where ISO 32000-1
-# describes the file the same write is that edition's default and asks nothing (ADR 2246).
+# describes the file the same write is that edition's default and asks nothing (ADR 2246). A
+# CIDToGIDMap that is a name other than Identity, which this reader refuses the font over and draws
+# as nothing: the program written draws that nothing at the file's widths through a map stream; the
+# loss `refused-map-as-drawn`, the producer's program and value, named in the report (ADR 7382).
 [site."fonts/cid-to-gid-map-present"]
+remedy = "discard"
+
+# A Type0 font under Identity-H whose shown string ends one byte into the two-byte range: ISO
+# 32000-2 9.7.6.3 draws that byte as CID 0, the CIDFont's .notdef. The encoding is restated as an
+# embedded CMap with the byte split out of the codespace as a code of its own, sent to a fresh CID
+# drawing what CID 0 drew at CID 0's width, only where no string a page shows holds a two-byte code
+# beginning with that byte, proved string by string; every mark stays. The loss
+# `unshown-codes-re-split`: the 256 codes the byte began, which no page shows, no longer read as
+# the producer's encoding read them, and xmpMM:History names them (doc/adr/7381,
+# doc/questions/A2379).
+[site."fonts/no-notdef-glyph-shown"]
+remedy = "discard"
+
+[site."fonts/embedded-programs-define-every-glyph-shown"]
 remedy = "discard"
 
 # Stream data a filter decodes only in part — it runs out before the filter's end-of-data, breaks

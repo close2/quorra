@@ -2488,7 +2488,7 @@ impl Conversion {
                         super::fonts::twin_codes_named(&font.twin_codes)
                     );
                 }
-                if let Some(cut) = font.cut_program {
+                if let Some(cut) = &font.cut_program {
                     let _ = write!(out, "; {}", cut.describe());
                 }
                 let _ = writeln!(out);
@@ -2899,18 +2899,20 @@ fn substituted_to_json(font: &SubstitutedFont) -> Value {
             ),
         ));
     }
-    if let Some(cut) = font.cut_program {
-        fields.push((
-            "cut_program".to_owned(),
-            Value::Object(vec![
-                ("key".to_owned(), Value::text(cut.key.to_owned())),
-                (
-                    "damage".to_owned(),
-                    cut.damage
-                        .map_or(Value::Null, |damage| Value::text(format!("{damage:?}"))),
-                ),
-            ]),
-        ));
+    if let Some(cut) = &font.cut_program {
+        let mut held = vec![
+            ("key".to_owned(), Value::text(cut.key.to_owned())),
+            (
+                "damage".to_owned(),
+                cut.damage
+                    .map_or(Value::Null, |damage| Value::text(format!("{damage:?}"))),
+            ),
+        ];
+        // The producer's `/CIDToGIDMap` name, where the program was refused over it (ADR 7382).
+        if let Some(value) = &cut.refused_map {
+            held.push(("refused_map".to_owned(), Value::text(value.clone())));
+        }
+        fields.push(("cut_program".to_owned(), Value::Object(held)));
     }
     Value::Object(fields)
 }

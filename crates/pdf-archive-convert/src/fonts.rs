@@ -230,7 +230,10 @@ pub struct SubstitutedFont {
 /// A font program the file does not hold whole — its decode stops short of the data its filters
 /// describe, or it decodes whole and is not a program in the format it is filed under — dropped
 /// so that a face takes the font's place (`doc/adr/2636`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Also a program this reader refused over the map its `CIDFont` selects glyphs by, which the
+/// window drew as nothing and the conversion writes drawing that nothing (ADR 7382).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutProgram {
     /// The descriptor key the program stood under: `FontFile`, `FontFile2` or `FontFile3`.
     pub key: &'static str,
@@ -244,6 +247,12 @@ pub struct CutProgram {
     /// font then reaches no substitute, which for a composite font is one with neither a
     /// `/ToUnicode` nor a character collection this reader carries (ISO 32000-2 §9.7.4.2).
     pub drawn_as_nothing: bool,
+    /// The `/CIDToGIDMap` the program's Type 2 `CIDFont` states — a solidus, then the name's bytes
+    /// read as UTF-8 — where it is a name other than `Identity` and this reader refused the font
+    /// over it rather than over the program's bytes, drawing none of them: the program decodes
+    /// whole and is a program in its format, and the loss is `refused-map-as-drawn` (ADR 7382,
+    /// `doc/questions/A2370`).
+    pub refused_map: Option<String>,
 }
 
 impl SubstitutedFont {
@@ -264,7 +273,7 @@ impl CutProgram {
     /// What was dropped and why, in one clause, for the report and for the file's own
     /// `xmpMM:History` alike.
     #[must_use]
-    pub fn describe(self) -> String {
+    pub fn describe(&self) -> String {
         let drawn = if self.drawn_as_nothing {
             "this reader drew none of its glyphs, so none of the glyphs the page shows in the \
              program written draws a mark either"
@@ -272,6 +281,15 @@ impl CutProgram {
             "this reader drew the font from a substitute face, as it draws a font that embeds no \
              program, and the face written is that substitute"
         };
+        if let Some(value) = &self.refused_map {
+            return format!(
+                "its CIDFont states the CIDToGIDMap {value}, which ISO 32000-2 Table 115 does not \
+                 admit (if the value is a name, it shall be Identity), and this reader drew none of \
+                 the {} program's glyphs through it; the producer's program was removed at the \
+                 loss refused-map-as-drawn, and {drawn}",
+                self.key
+            );
+        }
         match self.damage {
             Some(damage @ (Damage::Truncated | Damage::Corrupt)) => format!(
                 "its {} stream's data does not decode whole ({damage:?}), so the file held only the \
@@ -765,6 +783,11 @@ pub(super) struct Substitutes {
     /// and the substitution stands only where that restatement is prepared for it
     /// ([`owed_routes_restated`], `doc/adr/6685`).
     pub(super) owed_route: BTreeSet<ObjectId>,
+    /// The Type 2 `CIDFont` objects whose `/CIDToGIDMap` is a name other than `Identity` that
+    /// this substitution wrote drawing the nothing the window drew, each given a map stream of
+    /// its own in place of the producer's name (ADR 7382); `sites::cid_to_gid_maps` answers
+    /// `fonts/cid-to-gid-map-present` for these and no others of their kind.
+    pub(super) refused_maps: BTreeSet<ObjectId>,
 }
 
 /// Why a face whose written route reaches other glyphs than the window drew is not embedded.
@@ -1691,10 +1714,21 @@ fn embed_pass(
             // every route that would embed a face drawing its text (`doc/adr/2830`); one the
             // window drew from a substitute takes the route a font naming no program takes
             // (`doc/adr/2870`).
-            if cut.is_some_and(|cut| cut.drawn_as_nothing) {
-                machine_cid::drawn_as_nothing(document, used, spare, &mut substitutes)?;
+            if let Some(cut) = cut.as_ref().filter(|cut| cut.drawn_as_nothing) {
+                // A program refused over its map is lost for that, not for its bytes (ADR 7382).
+                let loss = if cut.refused_map.is_some() {
+                    Loss::RefusedMapAsDrawn
+                } else {
+                    Loss::UnreadableProgram
+                };
+                machine_cid::drawn_as_nothing(document, used, loss, spare, &mut substitutes)?;
+                if cut.refused_map.is_some()
+                    && let Some(at) = rekeyed::descendant_object(document, &used.dict)
+                {
+                    substitutes.refused_maps.insert(at);
+                }
                 for entry in substitutes.done.iter_mut().skip(before) {
-                    entry.cut_program = cut;
+                    entry.cut_program = Some(cut.clone());
                 }
                 continue;
             }
@@ -1707,7 +1741,7 @@ fn embed_pass(
                 &mut substitutes,
             )?;
             for entry in substitutes.done.iter_mut().skip(before) {
-                entry.cut_program = cut;
+                entry.cut_program.clone_from(&cut);
             }
             continue;
         }
@@ -1761,7 +1795,7 @@ fn embed_pass(
         // Every reading of the font from here on is of the font a cut program leaves: the
         // descriptor's names and the dictionary's widths, and no program (`doc/adr/2636`). The
         // writes go to the font and the descriptor the file holds.
-        let dropped = cut.map(|_| program_dropped(document, used));
+        let dropped = cut.as_ref().map(|_| program_dropped(document, used));
         let reading = dropped.as_ref().unwrap_or(used);
         // **The operator's face first, and only where the operator named one.** ISO 19005-2
         // section 6.2.11.4.1 admits a program that may lawfully be embedded for unlimited
@@ -1776,7 +1810,7 @@ fn embed_pass(
         // A font the window drew as nothing is written drawing nothing, so no face of the machine's
         // is carried for it (`doc/adr/2830`); one it drew from a substitute is the font a file
         // naming no program states, and may carry the face it was drawn from (`doc/adr/2870`).
-        let emptied = cut.is_some_and(|cut| cut.drawn_as_nothing);
+        let emptied = cut.as_ref().is_some_and(|cut| cut.drawn_as_nothing);
         let machine = (embed_machine_face && !emptied).then_some(&font);
         let face = face_for(
             document,
@@ -2955,12 +2989,18 @@ fn cut_program(document: &Document, used: &SelectedFont) -> Shortfall {
         // Bytes that decode whole and are not a program in the format they are filed under are
         // no program either, and this reader draws none of them by the reading that finds them.
         return pdf_archive::program_unparsed(document, &used.dict, &used.name).map_or_else(
-            || as_read::shortfall(document, used, &descriptor),
+            || {
+                refused_map(document, used, &descriptor).map_or_else(
+                    || as_read::shortfall(document, used, &descriptor),
+                    Shortfall::Cut,
+                )
+            },
             |(key, _)| {
                 Shortfall::Cut(CutProgram {
                     key,
                     damage: None,
                     drawn_as_nothing: drawn_as_nothing(document, used),
+                    refused_map: None,
                 })
             },
         );
@@ -2978,8 +3018,56 @@ fn cut_program(document: &Document, used: &SelectedFont) -> Shortfall {
             key,
             damage: Some(damage),
             drawn_as_nothing: drawn_as_nothing(document, used),
+            refused_map: None,
         })
     }
+}
+
+/// The program of a composite font whose Type 2 `CIDFont` states a `/CIDToGIDMap` name other
+/// than `Identity`, where this reader refused the font for it and the window drew it as nothing,
+/// as the program the conversion drops and writes drawing that nothing (ADR 7382).
+///
+/// The map glyph selection reads a CID through is typed by ISO 32000-2 §9.7.4.1's Table 115:
+///
+/// > If the value of CIDToGIDMap is a name, it shall be Identity , indicating that the mapping between CIDs and glyph indices is the identity mapping.
+///
+/// The standard says nothing of what a reader does with any other name. This reader refuses the
+/// font (`pdf_font::composite`), which is no unreadable program (ADR 2870), so the text is drawn
+/// from the dictionary's widths alone (ADR 1094). `doc/questions/A2370` chose that nothing as
+/// what the archive holds: no mapping is chosen for the producer, and the producer's value is
+/// named in the report and the file's own history. `None` for any other font, and where the
+/// window reaches a substitute, which the conversion has no answer for here.
+fn refused_map(
+    document: &Document,
+    used: &SelectedFont,
+    descriptor: &Dictionary,
+) -> Option<CutProgram> {
+    if name_of(document, &used.dict, "Subtype").as_deref() != Some("Type0") {
+        return None;
+    }
+    let descendant = descendant(document, &used.dict)?;
+    if name_of(document, &descendant, "Subtype").as_deref() != Some("CIDFontType2") {
+        return None;
+    }
+    let map = document.get_key(&descendant, "CIDToGIDMap");
+    let stated = map.as_name()?;
+    if stated.as_bytes() == b"Identity" {
+        return None;
+    }
+    let key = ["FontFile2", "FontFile3"]
+        .into_iter()
+        .find(|key| !document.get_key(descriptor, key).is_null())?;
+    if LoadedFont::load(document, &used.dict, &used.name).is_ok()
+        || !drawn_as_nothing(document, used)
+    {
+        return None;
+    }
+    Some(CutProgram {
+        key,
+        damage: None,
+        drawn_as_nothing: true,
+        refused_map: Some(format!("/{}", String::from_utf8_lossy(stated.as_bytes()))),
+    })
 }
 
 /// Whether the window draws a font whose program it refused from its widths alone.

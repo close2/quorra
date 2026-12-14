@@ -185,7 +185,10 @@ fn a_program_cut_mid_stream_is_dropped_and_the_face_the_window_drew_is_written_w
     let substituted = &conversion(&report).substituted;
     assert_eq!(substituted.len(), 1, "{substituted:?}");
     let entry = substituted.first().expect("one entry");
-    let dropped = entry.cut_program.expect("the entry names the cut program");
+    let dropped = entry
+        .cut_program
+        .clone()
+        .expect("the entry names the cut program");
     assert_eq!(dropped.key, "FontFile2");
     assert_eq!(dropped.damage, Some(pdf_syntax::filter::Damage::Truncated));
     assert!(!dropped.drawn_as_nothing);
@@ -276,7 +279,7 @@ fn a_program_cut_inside_its_checksum_is_written_whole_again() {
     written(&report, output);
     let entry = conversion(&report).substituted.first().cloned();
     assert!(
-        entry.and_then(|entry| entry.cut_program).is_some(),
+        entry.and_then(|entry| entry.cut_program.clone()).is_some(),
         "{:?}",
         conversion(&report).substituted
     );
@@ -303,7 +306,7 @@ fn a_program_refused_outright_or_disowned_by_its_checksum_is_substituted() {
         let output = written(&report, output);
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
         let entry = conversion(&report).substituted.first().cloned();
-        let dropped = entry.and_then(|entry| entry.cut_program);
+        let dropped = entry.and_then(|entry| entry.cut_program.clone());
         assert_eq!(dropped.and_then(|cut| cut.damage), Some(damage));
         assert!(draws_the_text_drawn(&source, &output));
         // The file's own history says what the file held: a program removed, never a font that
@@ -370,7 +373,7 @@ fn a_whole_program_that_is_not_one_in_its_format_is_substituted() {
     let output = written(&report, output);
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let entry = conversion(&report).substituted.first().cloned();
-    let dropped = entry.and_then(|entry| entry.cut_program);
+    let dropped = entry.and_then(|entry| entry.cut_program.clone());
     assert_eq!(
         dropped.map(|cut| (cut.key, cut.damage)),
         Some(("FontFile2", None))
@@ -503,7 +506,10 @@ fn a_composite_font_whose_program_is_cut_and_reaches_no_substitute_draws_nothing
         .cloned()
         .expect("the font is substituted");
     assert_eq!(
-        entry.cut_program.map(|cut| (cut.key, cut.drawn_as_nothing)),
+        entry
+            .cut_program
+            .as_ref()
+            .map(|cut| (cut.key, cut.drawn_as_nothing)),
         Some(("FontFile2", true))
     );
     assert_eq!(
@@ -552,7 +558,10 @@ fn a_composite_font_whose_program_is_cut_takes_the_route_of_one_naming_none() {
         .cloned()
         .unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(
-        entry.cut_program.map(|cut| (cut.key, cut.drawn_as_nothing)),
+        entry
+            .cut_program
+            .as_ref()
+            .map(|cut| (cut.key, cut.drawn_as_nothing)),
         Some(("FontFile2", false))
     );
     assert!(entry.empty_cids.is_empty(), "{:?}", entry.empty_cids);

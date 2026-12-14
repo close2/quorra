@@ -1905,7 +1905,9 @@ impl Rewrite {
             Self::CidToGidIdentity => {
                 "an embedded Type 2 CIDFont stating no CIDToGIDMap is given the name Identity, \
                  which ISO 32000-1 gives as that entry's default and which a PDF/A-2 file's own \
-                 base document therefore already applies"
+                 base document therefore already applies; one stating a name other than \
+                 Identity, which this viewer drew as nothing, is given the map stream of a \
+                 program drawing that nothing"
             }
             Self::PacketHeaderAttributes => {
                 "an XMP packet header loses the deprecated bytes or encoding attribute, leaving \

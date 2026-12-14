@@ -696,11 +696,31 @@ pub enum Loss {
     /// instead. Where ISO 32000-1 describes the file the same write is its default restated and
     /// loses nothing (ADR 2246).
     CidToGidMapAsRead,
+    /// A `Type0` font under `Identity-H` whose shown string ends one byte into the two-byte range,
+    /// written with its encoding restated as an embedded `CMap` that splits that byte out of the
+    /// codespace as a code of its own, sent to a fresh CID drawing what CID 0 drew (ADR 7381,
+    /// `doc/questions/A2379`).
+    ///
+    /// Every mark stays the producer's and no string a page shows is split differently, which is
+    /// proved string by string. What is lost is the meaning of the 256 two-byte codes each such
+    /// byte began, which no page shows: they no longer select the CIDs `Identity-H` gave them, so a
+    /// later fill or annotation in the font cannot reach them as the producer's encoding could.
+    UnshownCodesReSplit,
+    /// An embedded Type 2 `CIDFont` whose `/CIDToGIDMap` is a name other than `Identity`, which
+    /// ISO 32000-2 Table 115 does not admit and this reader refuses the font over, written with a
+    /// program whose every glyph the pages show draws the nothing the window drew, at the
+    /// dictionary's widths, and a map stream reaching those glyphs (ADR 7382,
+    /// `doc/questions/A2370`).
+    ///
+    /// No mark changes and no mapping is chosen for the producer. What is lost is the producer's
+    /// program and their value: a reader that took the evident intent behind `/identity` drew
+    /// the text, and the archive no longer can.
+    RefusedMapAsDrawn,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 51] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -750,6 +770,8 @@ impl Loss {
         Self::AssociatedFileRelationship,
         Self::UnselectedAppearance,
         Self::CidToGidMapAsRead,
+        Self::UnshownCodesReSplit,
+        Self::RefusedMapAsDrawn,
     ];
 
     /// The word a caller authorises it by.
@@ -805,6 +827,8 @@ impl Loss {
             Self::AssociatedFileRelationship => "associated-file-relationship",
             Self::UnselectedAppearance => "unselected-appearance",
             Self::CidToGidMapAsRead => "cid-to-gid-map-as-read",
+            Self::UnshownCodesReSplit => "unshown-codes-re-split",
+            Self::RefusedMapAsDrawn => "refused-map-as-drawn",
         }
     }
 
@@ -1182,6 +1206,22 @@ impl Loss {
                  another way or refused; the report names the row, and the file's own \
                  xmpMM:History each font"
             }
+            Self::UnshownCodesReSplit => {
+                "a Type0 font under Identity-H whose shown string ends one byte into a two-byte \
+                 code has its encoding restated as an embedded CMap that makes that byte a code \
+                 of its own, drawing what CID 0 drew at CID 0's width, so every mark stays and no \
+                 shown string is split differently; the 256 two-byte codes the byte began, which \
+                 no page shows, no longer read as the producer's encoding read them, and the \
+                 file's own xmpMM:History names them"
+            }
+            Self::RefusedMapAsDrawn => {
+                "an embedded Type 2 CIDFont whose CIDToGIDMap is a name other than Identity, which \
+                 this viewer refuses the font over and so draws its text as nothing at the file's \
+                 widths, is written with a program drawing that nothing and a map reaching it: no \
+                 mark changes, and the producer's program and value leave the file, so a reader \
+                 that drew the text through the identity no longer can; the report and the file's \
+                 own xmpMM:History name the value"
+            }
         }
     }
 
@@ -1385,6 +1425,10 @@ pub struct Authorisations {
     pub unselected_appearance: bool,
     /// Whether [`Loss::CidToGidMapAsRead`] was authorised.
     pub cid_to_gid_map_as_read: bool,
+    /// Whether [`Loss::UnshownCodesReSplit`] was authorised.
+    pub unshown_codes_re_split: bool,
+    /// Whether [`Loss::RefusedMapAsDrawn`] was authorised.
+    pub refused_map_as_drawn: bool,
 }
 
 impl Authorisations {
@@ -1441,6 +1485,8 @@ impl Authorisations {
             Loss::AssociatedFileRelationship => self.associated_file_relationship,
             Loss::UnselectedAppearance => self.unselected_appearance,
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read,
+            Loss::UnshownCodesReSplit => self.unshown_codes_re_split,
+            Loss::RefusedMapAsDrawn => self.refused_map_as_drawn,
         }
     }
 
@@ -1504,6 +1550,8 @@ impl Authorisations {
             Loss::AssociatedFileRelationship => self.associated_file_relationship = true,
             Loss::UnselectedAppearance => self.unselected_appearance = true,
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read = true,
+            Loss::UnshownCodesReSplit => self.unshown_codes_re_split = true,
+            Loss::RefusedMapAsDrawn => self.refused_map_as_drawn = true,
         }
     }
 }
@@ -3089,18 +3137,18 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         }
         // An absent `/CIDToGIDMap` written `Identity` restates ISO 32000-1's default where that
         // edition describes the file, and is this reader's reading of the silence where ISO
-        // 32000-2 does, at the loss `cid-to-gid-map-as-read` (ADRs 2246, 7157).
+        // 32000-2 does, at the loss `cid-to-gid-map-as-read` (ADRs 2246, 7157). A name other than
+        // `Identity` is answered by the substitution writing the nothing the window drew, at the
+        // loss `refused-map-as-drawn` (ADR 7382).
         Answer::Stated(_, Rewrite::CidToGidIdentity, reinterprets) => {
             match (
                 &prepared.owed.cid_to_gid,
                 prepared.obstacle(Rewrite::CidToGidIdentity),
             ) {
                 (_, Some(because)) => Decision::Refused(because),
-                (Ok(sites), None) if sites.as_read => losing(
-                    Losses::one(Loss::CidToGidMapAsRead),
-                    Rewrite::CidToGidIdentity,
-                    authorised,
-                ),
+                (Ok(sites), None) if !sites.losses().is_empty() => {
+                    losing(sites.losses(), Rewrite::CidToGidIdentity, authorised)
+                }
                 (_, None) => Decision::Stated {
                     rewrite: Rewrite::CidToGidIdentity,
                     reinterprets,
@@ -3202,6 +3250,13 @@ fn narrower_or_stated(
 ) -> Decision {
     match answer_of(inner, authorised, prepared) {
         Decision::Refused(narrower) => match prepared.obstacle(rewrite) {
+            // A `.notdef` code a string cut short is given its glyph by an encoding that reads
+            // codes no page shows differently, at the loss that names them (ADR 7381).
+            None if rewrite == Rewrite::NotdefGlyphGiven
+                && matches!(&prepared.owed.cmap_restated, Ok(restated) if restated.re_split_any()) =>
+            {
+                losing(Losses::one(Loss::UnshownCodesReSplit), rewrite, authorised)
+            }
             None => Decision::Stated {
                 rewrite,
                 reinterprets,

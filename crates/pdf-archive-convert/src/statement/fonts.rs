@@ -91,6 +91,11 @@ const fn line(loss: Loss) -> Option<&'static str> {
              reached, so this viewer drew its text as nothing, and the program written draws that \
              nothing at the widths the file states"
         }
+        Loss::RefusedMapAsDrawn => {
+            "the font named its glyphs through a CIDToGIDMap the standard does not admit, so this \
+             viewer drew its text as nothing, and the program written draws that nothing at the \
+             widths the file states"
+        }
         _ => return None,
     })
 }

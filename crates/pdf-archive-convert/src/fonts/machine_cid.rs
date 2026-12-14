@@ -139,7 +139,9 @@ pub(super) fn embed(
 /// `.notdef` of the face this program ships for the descendant: a `glyf` program under a
 /// `CIDFontType2`, reached by a `/CIDToGIDMap` stream (§9.7.4.2), proved by [`proved`] to draw no
 /// outline and the window's metrics for every code the pages show. The `CMap`, `/CIDSystemInfo`
-/// and `/ToUnicode` are the producer's, untouched. The loss is `unreadable-program`.
+/// and `/ToUnicode` are the producer's, untouched. The loss is `unreadable-program`, or
+/// `refused-map-as-drawn` where the window refused the font over a `/CIDToGIDMap` name other than
+/// `Identity` (ADR 7382), which the map stream written here takes the place of.
 ///
 /// # Errors
 ///
@@ -148,6 +150,7 @@ pub(super) fn embed(
 pub(super) fn drawn_as_nothing(
     document: &Document,
     used: &SelectedFont,
+    loss: Loss,
     spare: &mut Spare,
     substitutes: &mut Substitutes,
 ) -> Result<(), Because> {
@@ -169,7 +172,7 @@ pub(super) fn drawn_as_nothing(
         document,
         (used, &descendant),
         (&font, program),
-        (Losses::one(Loss::UnreadableProgram), face),
+        (Losses::one(loss), face),
         spare,
         substitutes,
     )

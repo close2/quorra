@@ -85,17 +85,23 @@ pub(crate) const CID_0_SHOWN: &str = "this file shows CID 0 of a CIDFontType2 fo
 /// drawn as CID 0. ADR 3237's construction gives an invalid code a codespace range of exactly its
 /// own bytes, which leaves every other code split as before only because the range is as long as
 /// the ones its bytes began. A cut-short code is shorter than each of those, so a range holding it
-/// would split every other code beginning with its bytes differently (ADR 7232,
-/// `doc/questions/Q2379`).
+/// would split every other code beginning with its bytes differently (ADR 7232). Under
+/// `Identity-H` the byte is split out of the codespace instead, where no string shown holds a code
+/// it begins, at the loss `unshown-codes-re-split` ([`fresh_cid::planned_split`], ADR 7381,
+/// `doc/questions/A2379`); this is the sentence where that does not hold.
 pub(crate) const CODE_CUT_SHORT: &str = "this file shows a string that ends partway \
      through a character code of a Type0 font: ISO 32000-2 section 9.7.6.3 takes the codespace \
      range the code's first bytes begin, the string holds fewer bytes than that range's codes, \
      and the code is drawn as CID 0, the CIDFont's .notdef character, which ISO 19005-2 section \
      6.2.11.8 and ISO 19005-4 section 6.2.10.9 forbid a text-showing operator to reference. This \
-     conversion sends an invalid code to a fresh CID by giving it a codespace range of exactly \
-     its own bytes (doc/adr/3237), and a code cut short is shorter than every range its first \
-     bytes begin, so a range holding it would change how every other code beginning with those \
-     bytes is read; doc/questions/Q2379 asks whether a restated encoding may do that";
+     conversion sends such a code to a fresh CID given the glyph CID 0 drew by restating the \
+     font's Encoding as an embedded CMap with the code's byte split out of the codespace as a \
+     code of its own, at the loss unshown-codes-re-split; it does that only where the Encoding \
+     is Identity-H, no string the pages show holds a two-byte code beginning with that byte, \
+     the font has a ToUnicode CMap or a character collection ISO 32000-2 section 9.10.2 does not \
+     read by CID, a 16-bit CID is left past every CID the font uses, and the font loads again \
+     with every shown string split as before and every code drawing what it drew: one of those \
+     does not hold here";
 
 /// Whether a string in `shown` ends partway through a code of the `Type0` font `dict`
 /// ([`CODE_CUT_SHORT`]): its last code is invalid, and the same string with one more byte would
@@ -201,6 +207,9 @@ pub(crate) struct FreshWritten {
     pub(crate) cmap: ObjectId,
     /// The descendant's `/W` from now on, with the fresh CID at CID 0's width.
     pub(crate) widths: Object,
+    /// The first bytes the embedded `CMap` split out of `Identity-H`'s codespace, each now a code
+    /// of its own (`doc/adr/7381`); empty where none was.
+    pub(crate) re_split: Vec<u8>,
 }
 
 /// Whether a font dictionary is a `Type0` font whose one descendant is a `CIDFontType2` with an
@@ -424,6 +433,19 @@ fn fresh_planned(
         .collect();
     let plan = if invalid.is_empty() {
         fresh_cid::planned(document, &[dict], (descendant_id, descendant), highest_used)?
+    } else if let Some(cut) = cut_bytes(document, dict, codes, &invalid) {
+        // Under `Identity-H` a code no range matched is one a string cut short; its byte is split
+        // out of the codespace only where no code shown begins with it (`doc/adr/7381`).
+        let zero_shown = codes
+            .values()
+            .any(|code| code.in_codespace() && own_cid(before, *code) == Some(0));
+        fresh_cid::planned_split(
+            document,
+            dict,
+            (descendant_id, descendant),
+            highest_used,
+            (&cut, zero_shown),
+        )?
     } else if invalid.len()
         == codes
             .values()
@@ -447,6 +469,40 @@ fn fresh_planned(
         None => before.glyph_index(*zero)?,
     };
     Some((plan, glyph))
+}
+
+/// The first bytes of the codes in `invalid`, where the `Type0` font `dict`'s `/Encoding` is the
+/// name `Identity-H` and each is one byte long: under `Identity-H`'s one two-byte range (Table
+/// 116) such a code is a string's last byte with nothing after it, cut short (`doc/adr/7232`).
+///
+/// `None` where `invalid` is empty, the encoding is another, a code of `invalid` is longer, or a
+/// code shown in `codes` is a two-byte code beginning with one of those bytes: splitting the byte
+/// out would read that code differently, so ISO 32000-2 §9.7.6.2 would split a string a page
+/// shows another way (`doc/questions/A2379`).
+fn cut_bytes(
+    document: &Document,
+    dict: &Dictionary,
+    codes: &BTreeMap<(u32, u8), Code>,
+    invalid: &[Code],
+) -> Option<Vec<u8>> {
+    let encoding = document.get_key(dict, "Encoding");
+    if invalid.is_empty() || encoding.as_name()?.as_bytes() != b"Identity-H" {
+        return None;
+    }
+    let cut: BTreeSet<u8> = invalid
+        .iter()
+        .map(|code| {
+            (code.length() == 1)
+                .then(|| u8::try_from(code.value()).ok())
+                .flatten()
+        })
+        .collect::<Option<_>>()?;
+    let begins_a_shown_code = codes.values().any(|code| {
+        code.in_codespace()
+            && code.length() == 2
+            && u8::try_from(code.value() >> 8).is_ok_and(|first| cut.contains(&first))
+    });
+    (!begins_a_shown_code).then(|| cut.into_iter().collect())
 }
 
 /// The map stream [`given`] writes, with `mapped` sent to their glyphs ([`map_restated`]), and the
@@ -543,6 +599,7 @@ fn objects_written(
                 cid: plan.cid,
                 cmap: cmap_id,
                 widths: plan.widths,
+                re_split: plan.re_split,
             })
         }
         None => None,

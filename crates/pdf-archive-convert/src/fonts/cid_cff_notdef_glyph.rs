@@ -322,6 +322,7 @@ pub(crate) fn given(
                 cid: plan.cid,
                 cmap: cmap_id,
                 widths: plan.widths,
+                re_split: plan.re_split,
             })
         }
         None => None,
