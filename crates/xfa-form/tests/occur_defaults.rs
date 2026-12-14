@@ -6,8 +6,10 @@
 //! instances); page 338's prose says the nameless subform around `DeliveryInstructions`, whose
 //! `occur` states `min="0"` alone, a default maximum of one. ADR 3917 takes the majority,
 //! so that subform's maximum is 0 and the optional section page 338 describes is never copied
-//! into the Form DOM. These tests hold that outcome, so a change of reading is a visible test
-//! change; ADR 7190 records what the two readings change and what they do not.
+//! into the Form DOM. Under page 338's maximum of one, greedy matching (pages 346–347) makes the
+//! section for its field's match and the instructions bind. These tests hold both outcomes, so a
+//! change of reading is a visible test change; ADR 7190 records the reading and ADR 7261 what the
+//! merge's greedy matching made of it.
 
 #![expect(
     clippy::expect_used,
@@ -63,18 +65,9 @@ fn merged(template: &str, data: &str) -> (FormDom, String) {
     (form, outline)
 }
 
-/// Whether the merge declined to make an instance of a nameless subform for its contents'
-/// indirect matches (pages 346–347), the one construction that could bring the section in.
-fn declined_the_section(form: &FormDom) -> bool {
-    form.declined()
-        .iter()
-        .any(|d| d.container == "subform" && d.reason.contains("indirect matches"))
-}
-
 /// Page 338's `<occur min="0"/>` under ADR 3917's reading: `max` takes `min`'s 0 (page 786), so
 /// the section is never instantiated and its field never binds the instructions the data holds,
-/// though page 338 calls it optional with a maximum of one. Nothing is declined: under this
-/// reading there is no further instance to make. The rest of the order merges.
+/// though page 338 calls it optional with a maximum of one. The rest of the order merges.
 #[test]
 fn page_338s_optional_section_under_the_majority_reading() {
     let (form, outline) = merged(&example_9_4("<occur min=\"0\"/>"), ORDER);
@@ -82,18 +75,25 @@ fn page_338s_optional_section_under_the_majority_reading() {
         !outline.contains("DeliveryInstructions"),
         "no instance of the section, so no field:\n{outline}"
     );
-    assert!(!declined_the_section(&form), "{:?}", form.declined());
+    assert_eq!(form.declined(), &[]);
     assert!(outline.contains("Detail[0] (Direct)"), "{outline}");
     assert!(outline.contains("Total[0] = \"2\""), "{outline}");
 }
 
 /// The same template with page 338's stated maximum written out, `<occur min="0" max="1"/>`.
-/// The section is transparent to binding (page 193), so past its minimum of 0 an instance could
-/// come only from its field's indirect match, which this merge declines out loud. The Form DOM
-/// is therefore the same under both readings; what they change is whether that decline is owed.
+/// The section is transparent to binding (page 193), so past its minimum of 0 greedy matching
+/// (pages 346–347) makes an instance for its field's direct match in the order's place, and the
+/// instructions bind: this is where the two readings part. A second `Detail` is tried the same
+/// way and not kept, the data holding no further line item.
 #[test]
-fn page_338s_section_with_its_maximum_written_is_declined_not_made() {
+fn page_338s_section_with_its_maximum_written_binds_the_instructions() {
     let (form, outline) = merged(&example_9_4("<occur min=\"0\" max=\"1\"/>"), ORDER);
-    assert!(!outline.contains("DeliveryInstructions"), "{outline}");
-    assert!(declined_the_section(&form), "{:?}", form.declined());
+    assert!(
+        outline.contains(
+            "subform[0]\n      DeliveryInstructions[0] = \"Leave at the back door\" (Direct)"
+        ),
+        "{outline}"
+    );
+    assert_eq!(outline.matches("Detail[").count(), 1, "{outline}");
+    assert_eq!(form.declined(), &[]);
 }

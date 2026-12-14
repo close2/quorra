@@ -11,6 +11,12 @@
 //!   repeatable container; a merge with data makes `min`, then one more for each further match
 //!   while fewer than `max` are made, each instance bound and its contents merged before the
 //!   next is sought;
+//! - **greedy matching** (pages 346–349): past the minimum an instance is made for its contents'
+//!   matches too — the container's own name matching nothing, a field inside it matching data by
+//!   an ancestor match, or a transparent container's contents matching in its parent's place —
+//!   and kept only where something inside it bound data no other node holds. A global's data
+//!   (page 348) and an explicit reference's already bound node (page 349) drag nothing in, and a
+//!   container whose own explicit reference finds nothing unbound is not made at all (page 349);
 //! - **a container bound by name** (pages 181–185): a subform to a data group and a field to a
 //!   data value of its name, same-named ones paired in document order, a data node bound once
 //!   (page 200); the direct match first and then the ancestor match, nearer scopes before
@@ -56,7 +62,9 @@
 //! **Budgets** (principle 3). A template's nesting is bounded by `xml::MAX_DEPTH` and its
 //! elements by `xml::MAX_ELEMENTS`, but `occur` multiplies: nested `initial` counts compound
 //! (page 340), so [`MAX_FORM_NODES`] bounds the instances made, and the walk keeps its own stack
-//! rather than the call stack.
+//! rather than the call stack. A trial instance greedy matching makes and then discards counts
+//! against the same bound, so the work a merge does is bounded and not only what it keeps; and a
+//! trial kept has bound a data node, so a run of them ends with the data.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -67,7 +75,7 @@ use super::template::{Bind, Class, Presence, Relation, Template};
 use super::xml::{self, Tree};
 use crate::PacketError;
 
-/// The most Form DOM nodes one merge makes.
+/// The most Form DOM nodes one merge makes, counting those it makes on trial and discards.
 ///
 /// XFA 3.3 states no limit, so this is a resource bound rather than a reading (principle 3):
 /// the largest template `doc/todo/78` section 1 sampled, a government form, holds some thousands
@@ -413,6 +421,9 @@ struct Data<'a> {
     record: usize,
     /// The data nodes a binding by name or by reference has taken (page 200).
     consumed: Vec<bool>,
+    /// Every node `consumed` has marked, in the order taken, so that a trial instance's bindings
+    /// can be counted and taken back.
+    taken: Vec<usize>,
     /// Each data group's children by name, built when a group is first searched.
     by_name: HashMap<usize, HashMap<&'a str, Vec<usize>>>,
 }
@@ -430,6 +441,7 @@ impl<'a> Data<'a> {
             root,
             record,
             consumed: vec![false; tree.elements.len()],
+            taken: Vec::new(),
             by_name: HashMap::new(),
         })
     }
@@ -457,8 +469,20 @@ impl<'a> Data<'a> {
     }
 
     fn consume(&mut self, node: usize) {
-        if let Some(flag) = self.consumed.get_mut(node) {
+        if let Some(flag) = self.consumed.get_mut(node)
+            && !*flag
+        {
             *flag = true;
+            self.taken.push(node);
+        }
+    }
+
+    /// Frees every node taken after the first `kept`.
+    fn give_back(&mut self, kept: usize) {
+        for node in self.taken.drain(kept..) {
+            if let Some(flag) = self.consumed.get_mut(node) {
+                *flag = false;
+            }
         }
     }
 
@@ -511,6 +535,30 @@ enum Task {
         container: usize,
         made: u32,
     },
+    /// Settle the trial instance made at `mark`, whose contents are now merged: keep it and seek
+    /// the next if they bound data, or take it back.
+    Trial {
+        parent: usize,
+        container: usize,
+        made: u32,
+        mark: Mark,
+    },
+}
+
+/// What the merge held before a trial instance was made, for taking it back.
+#[derive(Clone, Copy)]
+struct Mark {
+    nodes: usize,
+    declined: usize,
+    taken: usize,
+}
+
+/// An instance [`Merge::instance`] made.
+enum Made {
+    /// Owed by `min` or bound to data of its own; its contents are merged next.
+    Owed(usize),
+    /// Made on trial for its contents' matches (pages 346–347).
+    Trial(usize, Mark),
 }
 
 struct Merge<'t, 'd> {
@@ -518,6 +566,9 @@ struct Merge<'t, 'd> {
     data: Option<Data<'d>>,
     nodes: Vec<FormNode>,
     declined: Vec<Declined>,
+    /// Every node made, the discarded trial instances among them, which [`MAX_FORM_NODES`]
+    /// bounds.
+    made_ever: usize,
 }
 
 impl<'t, 'd> Merge<'t, 'd> {
@@ -527,6 +578,7 @@ impl<'t, 'd> Merge<'t, 'd> {
             data,
             nodes: Vec::new(),
             declined: Vec::new(),
+            made_ever: 0,
         }
     }
 
@@ -567,14 +619,40 @@ impl<'t, 'd> Merge<'t, 'd> {
                     parent,
                     container,
                     made,
-                } => {
-                    if let Some(made_node) = self.instance(parent, container, made)? {
+                } => match self.instance(parent, container, made)? {
+                    Some(Made::Owed(made_node)) => {
                         stack.push(Task::Instances {
                             parent,
                             container,
                             made: made.saturating_add(1),
                         });
                         stack.push(self.children_task(made_node));
+                    }
+                    Some(Made::Trial(made_node, mark)) => {
+                        stack.push(Task::Trial {
+                            parent,
+                            container,
+                            made,
+                            mark,
+                        });
+                        stack.push(self.children_task(made_node));
+                    }
+                    None => {}
+                },
+                Task::Trial {
+                    parent,
+                    container,
+                    made,
+                    mark,
+                } => {
+                    if self.taken() > mark.taken {
+                        stack.push(Task::Instances {
+                            parent,
+                            container,
+                            made: made.saturating_add(1),
+                        });
+                    } else {
+                        self.take_back(parent, mark);
                     }
                 }
             }
@@ -674,14 +752,14 @@ impl<'t, 'd> Merge<'t, 'd> {
         order
     }
 
-    /// Makes the next instance of `container` under `parent`, the `made`-th, if one is owed;
-    /// answers the node made.
+    /// Makes the next instance of `container` under `parent`, the `made`-th, if one is owed or
+    /// may be tried; answers the node made and which of the two it is.
     fn instance(
         &mut self,
         parent: usize,
         container: usize,
         made: u32,
-    ) -> Result<Option<usize>, MergeError> {
+    ) -> Result<Option<Made>, MergeError> {
         let Some(c) = self.template.get(container) else {
             return Ok(None);
         };
@@ -700,7 +778,7 @@ impl<'t, 'd> Merge<'t, 'd> {
             let (data, matched) = self.find(parent, container, true);
             return self
                 .make(container, Some(parent), 0, data, matched)
-                .map(Some);
+                .map(|at| Some(Made::Owed(at)));
         }
         let occur = c.occur;
         if self.data.is_none() {
@@ -710,7 +788,7 @@ impl<'t, 'd> Merge<'t, 'd> {
             }
             return self
                 .make(container, Some(parent), made, None, None)
-                .map(Some);
+                .map(|at| Some(Made::Owed(at)));
         }
         if occur.max.is_some_and(|max| made >= max) && made >= occur.min {
             return Ok(None);
@@ -720,32 +798,42 @@ impl<'t, 'd> Merge<'t, 'd> {
         if made < occur.min || data.is_some() {
             return self
                 .make(container, Some(parent), made, data, matched)
-                .map(Some);
+                .map(|at| Some(Made::Owed(at)));
         }
-        if occur.varies() && self.indirect_only(parent, container) {
-            self.decline(
-                container,
-                "an instance made for its contents' indirect matches (pages 346–347) is not \
-                 made; it has its minimum and its direct matches",
-            );
+        // Page 349: a container whose explicit reference names only bound data is not dragged
+        // in, so its contents' matches are not sought.
+        if matches!(c.bind, Bind::DataRef(_)) {
+            return Ok(None);
         }
-        Ok(None)
+        // Pages 346–347's greedy matching: the full permitted number of instances is matched to
+        // the data, an instance's contents' matches included, and whether they match is known
+        // only once they are merged; `Task::Trial` settles it.
+        let mark = Mark {
+            nodes: self.nodes.len(),
+            declined: self.declined.len(),
+            taken: self.taken(),
+        };
+        self.make(container, Some(parent), made, None, None)
+            .map(|at| Some(Made::Trial(at, mark)))
     }
 
-    /// Whether more instances of `container` under `parent` could come only from its contents'
-    /// matches: it is transparent to binding, or an instance already made found no data of its
-    /// own — the shape of pages 341–344's examples, whose instances the data's values decide.
-    fn indirect_only(&self, parent: usize, container: usize) -> bool {
-        self.template
-            .get(container)
-            .is_some_and(super::template::Container::transparent_to_binding)
-            || self.nodes.get(parent).is_some_and(|p| {
-                p.children.iter().any(|&child| {
-                    self.nodes
-                        .get(child)
-                        .is_some_and(|n| n.template == container && n.data.is_none())
-                })
-            })
+    /// How many data nodes the merge has taken so far.
+    fn taken(&self) -> usize {
+        self.data.as_ref().map_or(0, |data| data.taken.len())
+    }
+
+    /// Takes back the trial instance made under `parent` at `mark`, with everything its contents
+    /// made, declined and bound. It is the last node made under `parent`, and every node made
+    /// after it is inside it.
+    fn take_back(&mut self, parent: usize, mark: Mark) {
+        self.nodes.truncate(mark.nodes);
+        if let Some(p) = self.nodes.get_mut(parent) {
+            p.children.retain(|&child| child < mark.nodes);
+        }
+        self.declined.truncate(mark.declined);
+        if let Some(data) = self.data.as_mut() {
+            data.give_back(mark.taken);
+        }
     }
 
     /// The data `container`'s next instance under `parent` binds, and how; `may_share` lets an
@@ -958,9 +1046,10 @@ impl<'t, 'd> Merge<'t, 'd> {
         data: Option<usize>,
         matched: Option<Matched>,
     ) -> Result<usize, MergeError> {
-        if self.nodes.len() >= MAX_FORM_NODES {
+        if self.made_ever >= MAX_FORM_NODES {
             return Err(MergeError::TooLarge);
         }
+        self.made_ever = self.made_ever.saturating_add(1);
         let at = self.nodes.len();
         let presence = self.template.get(container).map_or_default(|c| c.presence);
         // A data group's content is its children, which their own form nodes hold.
@@ -1141,29 +1230,98 @@ mod tests {
         );
     }
 
-    /// Pages 341–342, Example 9.6: flat data whose values decide how many `spouse` and
-    /// `employer` instances there are is the indirect match this slice does not follow, and the
-    /// merge says so rather than guessing.
+    /// Pages 341–342, Example 9.6 and its figure: eight flat `empName` values fill three
+    /// `employer` instances under each of two `spouse` instances by greedy matching (page 346),
+    /// every `employer` past the first and the second `spouse` made for their fields' ancestor
+    /// matches; the last two values are left unbound, no `empName` field being left for them.
     #[test]
-    fn example_9_6_indirect_instances_are_declined_out_loud() {
-        let values: String = ["FraudCo", "Scrooge PLC", "Smash! Shipping", "FlyByNightCo"]
-            .iter()
-            .fold(String::new(), |mut out, v| {
-                let _ = write!(out, "<empName>{v}</empName>");
-                out
-            });
-        let (form, _) = merged(
+    fn example_9_6_greedy_matching_fills_both_spouses() {
+        let values: String = [
+            "FraudCo",
+            "Scrooge PLC",
+            "Smash! Shipping",
+            "FlyByNightCo",
+            "Scams Unlimited",
+            "Incompetent Inc.",
+            "Shaky Bank",
+            "Bozo Labs",
+        ]
+        .iter()
+        .fold(String::new(), |mut out, v| {
+            let _ = write!(out, "<empName>{v}</empName>");
+            out
+        });
+        let (form, outline) = merged(
             "<subform name=\"jointFiling\"><subform name=\"spouse\"><occur max=\"2\"/>\
              <subform name=\"employer\"><occur max=\"3\"/><field name=\"empName\"/>\
              </subform></subform></subform>",
             Some(&format!("<jointFiling>{values}</jointFiling>")),
         );
-        let declined: Vec<&str> = form
-            .declined()
-            .iter()
-            .map(|d| d.container.as_str())
-            .collect();
-        assert!(declined.contains(&"employer"), "{declined:?}");
+        assert_eq!(
+            outline,
+            "jointFiling[0] (Record)\n  spouse[0]\n    employer[0]\n      \
+             empName[0] = \"FraudCo\" (Ancestor)\n    employer[1]\n      \
+             empName[0] = \"Scrooge PLC\" (Ancestor)\n    employer[2]\n      \
+             empName[0] = \"Smash! Shipping\" (Ancestor)\n  spouse[1]\n    employer[0]\n      \
+             empName[0] = \"FlyByNightCo\" (Ancestor)\n    employer[1]\n      \
+             empName[0] = \"Scams Unlimited\" (Ancestor)\n    employer[2]\n      \
+             empName[0] = \"Incompetent Inc.\" (Ancestor)\n"
+        );
+        assert_eq!(form.declined(), &[]);
+    }
+
+    /// Pages 346–347, Example 9.9 and its figure: a second `sponsor` is made for its `last`
+    /// field's ancestor match to the applicant's name, so the applicant's own `last` is left
+    /// unbound — the result page 347 calls surprising, and states. A trial instance whose
+    /// contents find nothing is not kept: there is no third `sponsor`.
+    #[test]
+    fn example_9_9_greedy_matching_devours_the_applicants_name() {
+        let (form, outline) = merged(
+            "<subform name=\"application\"><subform name=\"sponsor\"><occur max=\"7\"/>\
+             <field name=\"last\"/></subform><field name=\"last\"/></subform>",
+            Some(
+                "<application><last>Abbot</last><sponsor><last>Costello</last></sponsor></application>",
+            ),
+        );
+        assert_eq!(
+            outline,
+            "application[0] (Record)\n  sponsor[0] (Direct)\n    last[0] = \"Costello\" (Direct)\n  \
+             sponsor[1]\n    last[0] = \"Abbot\" (Ancestor)\n  last[0]\n"
+        );
+        assert_eq!(form.declined(), &[]);
+    }
+
+    /// Page 348: a global plays a passive role, and the binding process does not drag in a
+    /// subform because a field inside it matches a global. The one instance `min` owes binds it;
+    /// no further instance is made for it.
+    #[test]
+    fn a_global_drags_in_no_instance() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><subform name=\"s\"><occur max=\"5\"/>\
+             <field name=\"g\"><bind match=\"global\"/></field></subform></subform>",
+            Some("<r><x>1</x></r><g>shared</g>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  s[0]\n    g[0] = \"shared\" (Global)\n"
+        );
+    }
+
+    /// Pages 346–347 with page 193: a nameless subform is transparent, so past its minimum an
+    /// instance of it is made for its fields' direct matches in its parent's place, and the data
+    /// left decides how many.
+    #[test]
+    fn a_transparent_subform_is_made_for_its_contents_matches() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><subform><occur min=\"0\" max=\"-1\"/>\
+             <field name=\"a\"/></subform></subform>",
+            Some("<r><a>1</a><a>2</a></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  subform[0]\n    a[0] = \"1\" (Direct)\n  subform[1]\n    \
+             a[0] = \"2\" (Direct)\n"
+        );
     }
 
     /// Page 357, Example 9.17: `<occur min="3"/>` makes three instances, `max` and `initial`
@@ -1497,6 +1655,28 @@ mod tests {
         let template = Template::read(&tree, 0);
         assert_eq!(
             FormDom::merge(&template, None, &MergeOptions::default()).map(|f| f.len()),
+            Err(MergeError::TooLarge)
+        );
+    }
+
+    /// The same budget counts a trial instance greedy matching makes and then discards: here
+    /// the one trial of `s` would hold 600 × 600 instances its `min` counts owe and bind nothing,
+    /// and the merge stops rather than build them to find that out.
+    #[test]
+    fn a_discarded_trial_counts_against_the_budget() {
+        let tree = parse(
+            b"<template><subform name=\"r\"><subform name=\"s\"><occur min=\"0\" max=\"1\"/>\
+              <subform name=\"t\"><occur min=\"600\"/><subform name=\"u\"><occur min=\"600\"/>\
+              </subform></subform></subform></subform></template>",
+        )
+        .expect("XML");
+        let template = Template::read(&tree, 0);
+        let text = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+                    <xfa:data><r><x>1</x></r></xfa:data></xfa:datasets>";
+        let data = parse(text.as_bytes()).expect("XML");
+        let datasets = Datasets::new(text.to_owned(), data, 0);
+        assert_eq!(
+            FormDom::merge(&template, Some(&datasets), &MergeOptions::default()).map(|f| f.len()),
             Err(MergeError::TooLarge)
         );
     }
