@@ -8,7 +8,7 @@ use pdf_syntax::{Dictionary, Name, Object};
 use crate::content::marked::Marked;
 
 use crate::content::reader::Operator;
-use crate::content::report::{ArtifactSource, ArtifactSpan, MarkedSpan, Unsupported};
+use crate::content::report::{ArtifactSource, ArtifactSpan, MarkedSpan, Presence, Unsupported};
 
 use crate::content::Interpreter;
 
@@ -151,6 +151,7 @@ impl Interpreter<'_> {
         self.open_marking(mcid);
         marked.push(Marked {
             hides,
+            presence: Presence::of(hides || self.is_hidden()),
             starts_at: self.text.len(),
             mcid,
             // §14.9.4's replacement text, which belongs to *extraction* and not to
@@ -296,6 +297,7 @@ impl Interpreter<'_> {
                     range: section.starts_at..self.text.len(),
                     drawn: closed.drawn,
                     enclosed_a_refusal: closed.enclosed_a_refusal,
+                    presence: section.presence,
                 });
             }
             // §14.13.5's files belong to the graphics objects the section enclosed,

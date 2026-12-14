@@ -273,7 +273,7 @@ impl Viewer {
             return Some((Vec::new(), BTreeSet::new()));
         };
         let index = on_screen.page;
-        let mut gathered =
+        let gathered =
             crate::accessibility::nodes(&open.document, page, readback.language.as_deref());
         let named: BTreeSet<ObjectId> = gathered
             .iter()
@@ -305,6 +305,7 @@ impl Viewer {
             values: &referenced.values,
             glyphs: &referenced.glyphs,
         };
+        let mut gathered = crate::accessibility::withhold_hidden(gathered, &page);
         // Where each element's children stand among its own content items, collected before the
         // elements are consumed: a child is finished on its own, and its parent needs the answer.
         for at in 0..gathered.len() {

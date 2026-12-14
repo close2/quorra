@@ -25,6 +25,7 @@ fn an_object_gives_up_the_bytes_its_sequences_cover() {
         range,
         drawn: None,
         enclosed_a_refusal: false,
+        presence: crate::content::Presence::Shown,
     };
     assert_eq!(outside_sequences(10..30, &[]), vec![10..30]);
     assert_eq!(

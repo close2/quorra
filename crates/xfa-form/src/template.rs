@@ -1524,6 +1524,30 @@ mod tests {
         assert!(set.dynamic().is_some());
     }
 
+    /// Page 338's Example 9.4 writes `<occur min="0"/>` on the nameless subform around
+    /// `DeliveryInstructions` and calls it optional with a default maximum of one. Page 786 gives
+    /// an absent `max` the `min`'s value, and ADR 3917 takes that: the subform
+    /// reads `max` 0, so it does not vary and makes no template dynamic, where page 338's sentence
+    /// would make it vary between 0 and 1 (ADR 7190).
+    #[test]
+    fn page_338s_optional_section_reads_a_maximum_of_its_minimum() {
+        let t = template(
+            "<template><subform name=\"PO\"><subform layout=\"tb\">\
+             <subform layout=\"position\"><occur min=\"0\"/>\
+             <field name=\"DeliveryInstructions\"/></subform></subform></subform></template>",
+        );
+        let section = t.get(2).expect("the section is read");
+        assert_eq!(
+            section.occur,
+            super::Occur {
+                min: 0,
+                max: Some(0),
+                initial: 0,
+            }
+        );
+        assert_eq!(t.dynamic(), None);
+    }
+
     /// Page 786's defaults for a page container: an absent `min` is 0, and an absent `max` with
     /// it is -1, no limit; page 298 gives a page container with no `occur` the same. A stated
     /// `min` is still what an absent `max` takes, as page 786 says `max` "defaults to the value of

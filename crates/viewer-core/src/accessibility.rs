@@ -69,7 +69,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_model::accessibility::Described;
-use pdf_model::content::{MarkedSpan, ObjectItem, ObjectSpan};
+use pdf_model::content::{MarkedSpan, ObjectItem, ObjectSpan, Presence};
 use pdf_model::structure::{
     Artifact, BlockProgression, Category, CellPlacement, Child, HeaderScope, InlineStatements,
     ListEntry, Nonstandard, StandardType, TableStack, TextAlign, TextDecoration, TextPosition,
@@ -1132,23 +1132,28 @@ fn gather(
     // The bound, read before the pruning throws away the only evidence that it was reached.
     let bounded = out.len() >= MAX_NODES;
     Gathering {
-        nodes: prune(out),
+        nodes: prune(out, |entry| !entry.items.is_empty() || entry.on_page),
         reached,
         bounded,
     }
 }
 
-/// Drops the elements that have nothing on this page, and repairs the parent links.
+/// Drops the elements `keep` refuses, and repairs the parent links.
 ///
-/// An element is kept when it names a content item on this page or something below it does —
-/// which is what `items` and `on_page` already record, because both are pushed up the chain to
-/// every ancestor as the walk meets them. Order is preserved, so the answer stays parent-first
-/// and a parent index stays lower than its child's.
-fn prune(gathered: Vec<(Option<usize>, Gathered)>) -> Vec<(Option<usize>, Gathered)> {
+/// The walk keeps an element that names a content item on this page or has something below it
+/// that does — which is what `items` and `on_page` already record, because both are pushed up the
+/// chain to every ancestor as the walk meets them — and [`withhold_hidden`] keeps one whose
+/// content optional content has not wholly hidden. Both answers hold of an element's ancestors
+/// whenever they hold of it, so an ancestor of a kept element is kept. Order is preserved, so
+/// the answer stays parent-first and a parent index stays lower than its child's.
+fn prune(
+    gathered: Vec<(Option<usize>, Gathered)>,
+    keep: impl Fn(&Gathered) -> bool,
+) -> Vec<(Option<usize>, Gathered)> {
     let mut moved: Vec<Option<usize>> = vec![None; gathered.len()];
     let mut out: Vec<(Option<usize>, Gathered)> = Vec::new();
     for (index, (parent, mut entry)) in gathered.into_iter().enumerate() {
-        if entry.items.is_empty() && !entry.on_page {
+        if !keep(&entry) {
             continue;
         }
         // §14.8.4.8.3's search only ever walks *out* to a header, so its new index is already
@@ -1179,6 +1184,43 @@ fn prune(gathered: Vec<(Option<usize>, Gathered)>) -> Vec<(Option<usize>, Gather
         out.push((above, entry));
     }
     out
+}
+
+/// Leaves out the elements whose content ISO 32000-2 §8.11 hides entirely (ADR 7189).
+///
+/// A screen reader reads what optional content shows (ADR 7149), and an element nothing of which
+/// is shown has nothing for it to read: its `/T` or `/Alt` would name content a sighted reader of
+/// the same window is not given. §8.11.3.1 lets an interactive processor "choose whether to use
+/// the document's current state of optional content groups" for its features, and §14.8.2.4's
+/// `shall` is about what tagged PDF's *content* is, which the readback still holds.
+///
+/// **Wholly hidden is stated, never inferred.** An element is withheld when every content item
+/// it encloses, its descendants' included, is a marked-content sequence the interpretation
+/// recorded on this page and every recording is [`pdf_model::content::Presence::HiddenByOptionalContent`].
+/// An object reference keeps it, because the interpretation records no presence for an object
+/// (a hidden one is not recorded at all, and absence says nothing); so does a sequence this page
+/// did not record, and an element with no content item. A sequence that opened shown and hides
+/// part of itself is shown, and `spoken` already leaves its hidden bytes out.
+pub(crate) fn withhold_hidden(
+    gathered: Vec<(Option<usize>, Gathered)>,
+    page: &Readback<'_>,
+) -> Vec<(Option<usize>, Gathered)> {
+    prune(gathered, |entry| !wholly_hidden(&entry.items, page.marked))
+}
+
+/// Whether optional content hides every one of `items`, by [`withhold_hidden`]'s rule.
+fn wholly_hidden(items: &[ContentItem], marked: &[MarkedSpan]) -> bool {
+    !items.is_empty()
+        && items.iter().all(|item| match item {
+            ContentItem::Sequence(sequence) => {
+                let spans = sequence.of(marked);
+                !spans.is_empty()
+                    && spans
+                        .iter()
+                        .all(|span| span.presence == Presence::HiddenByOptionalContent)
+            }
+            ContentItem::Object(_) => false,
+        })
 }
 
 /// What §14.9 says one element's span of the readback should be spoken as.

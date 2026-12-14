@@ -1625,6 +1625,15 @@ pub struct MarkedSpan {
     /// sequence has a rectangle and this flag both; that is a true statement about the sequence
     /// and a consumer that wants the narrower one asks for [`Self::drawn`] as well. ADR 0573.
     pub enclosed_a_refusal: bool,
+    /// Whether §8.11's optional content hid the sequence as a whole: it opened inside a section
+    /// whose `/OC` is off under the configuration in force, so every code and mark it encloses is
+    /// hidden with it (§8.11.3.1).
+    ///
+    /// **Only the whole is stated.** A sequence that opened shown and holds a hidden section
+    /// inside it is [`Presence::Shown`], and its codes say which of them are hidden
+    /// ([`Placed::presence`]). What a screen reader leaves out of the structure on this answer is
+    /// ADR 7189's.
+    pub presence: Presence,
 }
 
 impl Interpretation {

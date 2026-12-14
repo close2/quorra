@@ -256,12 +256,12 @@ how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	b49cc
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	5d5dacb220d416dd
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	bd80e4d5aafe7362
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	00062edcd4d2668b
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	b6a8a095578ad22a
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	6c83278eb2bf6df5
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour.rs	5dd26223f2ee4365
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour_marks.rs	18ea85f76f08e942
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/font.rs	29246870b6c794ad
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/marked.rs	e2fdf9e94e9d0391
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/path.rs	ed23fa3966d9ccbf
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/pattern.rs	b37e535f8ae8eb28
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/reader.rs	3c7a98255ba3105f
@@ -403,22 +403,22 @@ how-a-signature-is-verified.md	The whole walk	crates/viewer-ui/src/bin/quorra/su
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-font/src/loading/opening.rs	96ee0890d38d2e47
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/font.rs	29246870b6c794ad
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/report.rs	7e0bcaebc58bf4af
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run	f44b0d2183055564
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/report.rs	8e2da79092cc3bb0
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run	2a0af6229623478f
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run.rs	558f928b30804996
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/text	5789c3821f595ad8
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/tests/text_layer.rs	86270dbe611c8fe5
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	0936ee5f7f5ad9ed
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	8019eb1f7f0cbc51
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/accessibility.rs	383b38ba2042cab6
-how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/marked.rs	e2fdf9e94e9d0391
-how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/report.rs	7e0bcaebc58bf4af
-how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run	f44b0d2183055564
+how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
+how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/report.rs	8e2da79092cc3bb0
+how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run	2a0af6229623478f
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run.rs	558f928b30804996
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/text/readback.rs	84669b18bf981740
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/structure.rs	e50d7dccf187c596
 how-text-is-selected-and-copied.md	Stage 2	crates/viewer-core/src/open.rs	e99cb04cdb595998
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	35b42b59cf30a249
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	475bd4f0406fb27f
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open.rs	e99cb04cdb595998
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open/interpretation.rs	2e8141b8c61ae1f4
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	875603d06ac390a6
@@ -435,7 +435,7 @@ how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/overl
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/sidebar.rs	5a303f0c0129ed66
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/window.rs	f522b5b4fa53edfc
 how-text-is-selected-and-copied.md	Stage 3	doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md	103df9ac3d1b994b
-how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/content/report.rs	7e0bcaebc58bf4af
+how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/content/report.rs	8e2da79092cc3bb0
 how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/structure.rs	e50d7dccf187c596
 how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/structure/logical.rs	5177bbabcbf640ba
 how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/open/interpretation.rs	2e8141b8c61ae1f4
@@ -462,8 +462,8 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confi
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra/typing/clipboard.rs	d7ca23dc79b075dd
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/clipboard.rs	dfed6eb6be4fa586
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
-how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/marked.rs	e2fdf9e94e9d0391
-how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/report.rs	7e0bcaebc58bf4af
+how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
+how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/report.rs	8e2da79092cc3bb0
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/run.rs	558f928b30804996
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/text	5789c3821f595ad8
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/structure.rs	e50d7dccf187c596

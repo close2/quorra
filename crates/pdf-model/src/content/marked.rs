@@ -30,6 +30,10 @@ pub(super) type Replacement = (String, Vec<(usize, String)>);
 pub(super) struct Marked {
     /// Whether this section's optional content is turned off.
     pub(super) hides: bool,
+    /// Whether everything the section encloses is hidden: it [`Self::hides`], or it opened inside
+    /// a section that does. Read only where the section states an `/MCID`, for
+    /// [`super::report::MarkedSpan::presence`].
+    pub(super) presence: super::report::Presence,
     /// Where in the readback this section's text began, for the two rules that need its extent.
     pub(super) starts_at: usize,
     /// §14.9.4's `/ActualText`, which replaces what the section reads back.

@@ -3009,19 +3009,7 @@ fn a_drag_selects_nothing_of_a_layer_that_is_off_and_all_of_it_once_it_is_on() {
 /// section like any other text.
 #[test]
 fn a_screen_reader_reads_nothing_of_a_layer_that_is_off_and_all_of_it_once_it_is_on() {
-    let open = |bytes: Vec<u8>| {
-        let mut viewer = Viewer::new(600, 200, 1.0);
-        let events: Vec<Event> = viewer
-            .handle(Command::Open {
-                id: DOCUMENT,
-                bytes: bytes.into(),
-                password: None,
-                fragment: None,
-            })
-            .collect();
-        serve(&mut viewer, &request(&events).clone());
-        viewer
-    };
+    let open = open_600_by_200;
     let read = |viewer: &Viewer| -> (String, Vec<String>) {
         let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
             panic!("the query always answers");
@@ -3040,29 +3028,7 @@ fn a_screen_reader_reads_nothing_of_a_layer_that_is_off_and_all_of_it_once_it_is
         }
         (names, lines)
     };
-    let switch_on = |viewer: &mut Viewer| {
-        let Answer::Layers(layers) = viewer.query(Query::Layers) else {
-            panic!("the document states an /Order over its group");
-        };
-        let Some(viewer_core::Layer::Group {
-            group, on: false, ..
-        }) = layers.first()
-        else {
-            panic!("the one entry is a group the configuration starts off: {layers:?}");
-        };
-        let events: Vec<Event> = viewer
-            .handle(Command::SetGroup {
-                group: *group,
-                on: true,
-            })
-            .collect();
-        if events
-            .iter()
-            .any(|event| matches!(event, Event::NeedsRender(_)))
-        {
-            serve(viewer, &request(&events).clone());
-        }
-    };
+    let switch_on = switch_the_one_group_on;
 
     // Untagged: the page's drawn text is what a screen reader moves a caret through.
     let mut untagged = open(text_beside_a_layer_that_is_off());
@@ -3102,6 +3068,138 @@ fn a_screen_reader_reads_nothing_of_a_layer_that_is_off_and_all_of_it_once_it_is
         names.contains("hush"),
         "with the layer on, the section's /Alt is spoken: {names:?}"
     );
+}
+
+/// A 600 by 200 viewer with `bytes` open and its first page served.
+fn open_600_by_200(bytes: Vec<u8>) -> Viewer {
+    let mut viewer = Viewer::new(600, 200, 1.0);
+    let events: Vec<Event> = viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .collect();
+    serve(&mut viewer, &request(&events).clone());
+    viewer
+}
+
+/// Turns on, through `Command::SetGroup`, the one group a document's `/Order` lists and its
+/// default configuration starts off, and serves the page it draws again.
+fn switch_the_one_group_on(viewer: &mut Viewer) {
+    let Answer::Layers(layers) = viewer.query(Query::Layers) else {
+        panic!("the document states an /Order over its group");
+    };
+    let Some(viewer_core::Layer::Group {
+        group, on: false, ..
+    }) = layers.first()
+    else {
+        panic!("the one entry is a group the configuration starts off: {layers:?}");
+    };
+    let events: Vec<Event> = viewer
+        .handle(Command::SetGroup {
+            group: *group,
+            on: true,
+        })
+        .collect();
+    if events
+        .iter()
+        .any(|event| matches!(event, Event::NeedsRender(_)))
+    {
+        serve(viewer, &request(&events).clone());
+    }
+}
+
+/// A structure element optional content hides entirely is not in the accessibility tree, and
+/// turning its layer on brings it back (ADR 7189).
+///
+/// §8.11.3.1 lets an interactive processor "choose whether to use the document's current state of
+/// optional content groups" for its other features, and ADR 7149 reads the current state for a
+/// screen reader; an element nothing of which is shown would otherwise be announced by its `/T` or
+/// `/Alt` over content a sighted reader is not given. A `Figure` with no text, a titled `Sect` and
+/// the `P` inside it are withheld together; a `P` that opened shown and hides one word stays, named
+/// by its shown word, as ADR 7149 already had it.
+#[test]
+fn a_structure_element_a_layer_hides_entirely_is_left_out_until_the_layer_is_on() {
+    let nodes = |viewer: &Viewer| -> Vec<(Option<usize>, String, String)> {
+        let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("the query always answers");
+        };
+        pages
+            .iter()
+            .flat_map(|page| page.nodes.iter())
+            // Trimmed: a name read from the readback starts with the line break before its line.
+            .map(|node| (node.parent, node.role.clone(), node.name.trim().to_owned()))
+            .collect()
+    };
+    let mut viewer = open_600_by_200(a_section_whose_parts_a_layer_hides());
+    let off = nodes(&viewer);
+    let names: Vec<&str> = off.iter().map(|(_, _, name)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Chapter", "Shown", "Half"],
+        "the outer Sect, its shown P and the partly hidden P: {off:?}"
+    );
+    assert_eq!(
+        off.iter().map(|(parent, _, _)| *parent).collect::<Vec<_>>(),
+        [None, Some(0), Some(0)],
+        "both kept paragraphs hang from the section: {off:?}"
+    );
+    switch_the_one_group_on(&mut viewer);
+    let on = nodes(&viewer);
+    let names: Vec<&str> = on
+        .iter()
+        .take(5)
+        .map(|(_, _, name)| name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Chapter", "Shown", "A hidden map", "Hidden part", "Secret"],
+        "with the layer on, every element is back: {on:?}"
+    );
+    assert!(
+        on.get(5)
+            .is_some_and(|(_, _, name)| name.contains("Half") && name.contains("Gone")),
+        "and the partly hidden P reads whole: {on:?}"
+    );
+}
+
+/// A tagged page: a `Sect` titled `Chapter` holding a `P` of `Shown`; a `Figure` with `/Alt (A
+/// hidden map)` whose sequence fills a rectangle inside a section on a group the default
+/// configuration turns off; a `Sect` titled `Hidden part` whose `P` of `Secret` is inside such a
+/// section; and a `P` whose sequence opens shown with `Half` and holds `Gone` inside one.
+fn a_section_whose_parts_a_layer_hides() -> Vec<u8> {
+    let content = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 150 Td (Shown) Tj ET EMC \
+                   /OC /oc1 BDC /Figure <</MCID 1>> BDC 0 0 1 rg 300 120 80 60 re f EMC EMC \
+                   /OC /oc1 BDC /P <</MCID 2>> BDC BT /F1 24 Tf 20 100 Td (Secret) Tj ET EMC EMC \
+                   /P <</MCID 3>> BDC BT /F1 24 Tf 20 50 Td (Half) Tj ET \
+                   /OC /oc1 BDC BT /F1 24 Tf 120 50 Td (Gone) Tj ET EMC EMC";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R \
+         /MarkInfo << /Marked true >> /OCProperties << /OCGs [5 0 R] \
+         /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> /Properties << /oc1 5 0 R >> >> \
+         /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /OCG /Name (parts) >>\nendobj\n\
+         6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n\
+         7 0 obj\n<< /Type /StructTreeRoot /K [8 0 R] >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /Sect /T (Chapter) /P 7 0 R /Pg 3 0 R \
+         /K [9 0 R 10 0 R 11 0 R 13 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R /K [0] >>\nendobj\n\
+         10 0 obj\n<< /Type /StructElem /S /Figure /Alt (A hidden map) /P 8 0 R /Pg 3 0 R \
+         /K [1] >>\nendobj\n\
+         11 0 obj\n<< /Type /StructElem /S /Sect /T (Hidden part) /P 8 0 R /Pg 3 0 R \
+         /K [12 0 R] >>\nendobj\n\
+         12 0 obj\n<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K [2] >>\nendobj\n\
+         13 0 obj\n<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R /K [3] >>\nendobj\n",
+        content.len()
+    );
+    assemble(&body)
 }
 
 /// A tagged page of one `P` whose single marked-content sequence holds `Left`, then a section on

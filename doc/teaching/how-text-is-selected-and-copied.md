@@ -282,7 +282,9 @@ taken from a reading that asked (ADR 3285).
    1971; ADR 1100 the second).
 5. **The ranges the structure will need are recorded after the replacements**, so that they name
    the text as it now stands: a `MarkedSpan` for each sequence with an `/MCID` — the identifier, the
-   stream, and its range of the readback (`Interpretation::marked`); an `ArtifactSpan` for each
+   stream, its range of the readback, and its `presence`, hidden where the sequence opened inside a
+   section whose layer is off, which stage 3's accessibility tree reads (`Interpretation::marked`;
+   ADR 7189); an `ArtifactSpan` for each
    `/Artifact` (`Interpretation::artifacts`, nothing removed from the text: §14.8.2.2 leaves that to
    the consumer); a `Described` span for §14.9.3's and §14.9.5's substitutions, which are what a
    page is *spoken* as and change nothing a person copies. An annotation's appearance reads back
@@ -331,7 +333,7 @@ flowchart TD
 `crates/pdf-model/src/content/marked.rs`, `crates/pdf-model/src/content/text/readback.rs`,
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-model/src/accessibility.rs`,
 `crates/pdf-model/src/structure.rs`, `crates/viewer-core/src/open.rs`, ADR 0060, ADR 1100,
-ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285 and ADR 3625. Redraw it when a replacement stops being applied to the readback during
+ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625 and ADR 7189. Redraw it when a replacement stops being applied to the readback during
 interpretation, when the line-end rule changes, when the soft hyphen starts being removed before a
 copy asks, when §14.9's entries stop being read from the element an `/MCID` names, or when a span
 is recorded before the replacements rather than after them.
@@ -406,7 +408,11 @@ line is `Der Druc` (ADR 2086). A screen reader reads what the screen shows, as a
 `lines_for` leaves out a code `reachable` refuses, `device_lines` writes the space between two shown
 glyphs from the readback less `Hidden`'s bytes, and the tree's element names leave those bytes out
 too (`crates/viewer-core/src/accessibility.rs::spoken`). A section on a layer that is off is
-therefore neither a caret position nor a word spoken, which §8.11.3.1 permits (ADR 7149).
+therefore neither a caret position nor a word spoken, which §8.11.3.1 permits (ADR 7149). And an
+element every sequence of which stage 2 recorded as hidden is not in the tree at all, its
+descendants with it, so its `/T` or `/Alt` is not announced over content nobody is shown
+(`crates/viewer-core/src/accessibility.rs::withhold_hidden`, ADR 7189); turning the layer on brings
+it back.
 
 ```mermaid
 flowchart TD
@@ -436,8 +442,8 @@ flowchart TD
 `crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
-`crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125 and
-ADR 7149. Redraw it when a host starts computing positions itself, when a selection stops being two
+`crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
+ADR 7149 and ADR 7189. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will, through `quorra_pointer`.
 
