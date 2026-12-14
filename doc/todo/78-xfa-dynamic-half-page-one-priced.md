@@ -185,14 +185,14 @@ past the minimum for their contents' indirect matches, page 346's greedy matchin
 `occur` are a reading (ADR 3917). No script runs (ADR 3919).
 
 **The second round**, what the first declines out loud or leaves out:
-- data nodes created by the merge: a `dataRef` naming an absent node, with its ancestors and `[*]`'s
-  next instance (page 199), and attributes matched as data values (step 3, page 202), planned in ADR 7350;
+- **built (ADR 7437)**: data nodes created by the merge, a `dataRef` naming an absent node with its
+  ancestors and `[*]`'s next instance (page 199), and attributes matched as data values (step 3, page 202);
 - several records under `xfa:data`, each bound in turn (page 182's current record), and a global's
   index matched to the record's (page 247).
 
 **The third round**:
 - re-normalisation (step 4, pages 203–210), and the `datasets` writer's appends made to agree with
-  it;
+  it and with the merge's made nodes and attribute bindings (ADR 7437);
 - `matchTemplate` mode (page 172), the data description (chapter 5), relational data (page 988);
 - the instance manager `_name` and its `occur` copy (page 354), which the script object model reads;
 - bind to properties, `setProperty` and `bindItems` (step 5, pages 210–213), and the template's

@@ -26,7 +26,13 @@
 //!   nothing, their contents binding in their parent's place;
 //! - **`bind`'s four values** (pages 176 and 199–200, page 349 for dynamic forms): `once`,
 //!   `none`, `global` (a data value outside the record, which several fields may share) and
-//!   `dataRef` (a SOM expression naming the data, which may name a node already bound);
+//!   `dataRef` (a SOM expression naming the data, which may name a node already bound, and
+//!   which makes the node it names, with its absent ancestors, where it matches nothing: page
+//!   199);
+//! - **attributes matched** (page 202's step 3): once the walk is done, a field or exclusion
+//!   group still unbound binds an attribute of a data value named as it is — the data loader
+//!   makes each attribute in the document range a data value (pages 126 and 134–135), and every
+//!   earlier step ignores them (page 181);
 //! - **a `subformSet`'s relation** (pages 349–353): `ordered` as a nameless subform, `choice` the
 //!   member whose data comes first, `unordered` the members that match data first, in data
 //!   order;
@@ -66,12 +72,12 @@
 //! against the same bound, so the work a merge does is bounded and not only what it keeps; and a
 //! trial kept has bound a data node, so a run of them ends with the data.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use super::config::Config;
 use super::datasets::Datasets;
-use super::template::{Bind, Class, Presence, Relation, Template};
+use super::template::{Bind, Class, Container, Presence, Relation, Template};
 use super::xml::{self, Tree};
 use crate::PacketError;
 
@@ -175,8 +181,12 @@ pub enum Matched {
     Sibling,
     /// A `global` field's data value, outside the record (page 176).
     Global,
-    /// A `dataRef`'s data (page 199).
+    /// A `dataRef`'s data (page 199): a node the data holds, or one the merge made where the
+    /// reference matched nothing.
     Explicit,
+    /// An attribute of a data value named as the field or exclusion group, matched once every
+    /// earlier step left the node unbound (page 202's step 3).
+    Attribute,
 }
 
 /// A construction the merge reached and does not follow, with the container it was reached at.
@@ -199,8 +209,9 @@ pub(crate) struct FormNode {
     pub(crate) children: Vec<usize>,
     /// Which instance of its container it is among its siblings, from 0.
     pub(crate) instance: u32,
-    /// The data element it binds, an index into the `datasets` packet's tree.
-    pub(crate) data: Option<usize>,
+    /// The data node it binds: an element of the `datasets` packet, a node the merge made, or
+    /// an attribute (ADR 7437).
+    pub(crate) data: Option<DataNode>,
     /// How it found that data.
     pub(crate) matched: Option<Matched>,
     /// Its `presence`, the template's (page 68).
@@ -418,20 +429,92 @@ impl FormDom {
     }
 }
 
-/// The data the merge reads: the `datasets` tree, its record, and which nodes are bound.
+/// A node of the Data DOM, as the merge names it (ADR 7437).
+///
+/// The `datasets` packet's elements are not the whole Data DOM the merge binds: the data loader
+/// makes a data value of each attribute (pages 126–127 and 202), and an explicit data reference
+/// that matches nothing makes the node it names (page 199). Each form node's data is one of the
+/// three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum DataNode {
+    /// An element of the `datasets` packet, by its index in the packet's tree.
+    Element(usize),
+    /// A node the merge made for an explicit data reference, by its index in [`Data::created`].
+    Created(usize),
+    /// An attribute of an element, loaded as a data value whose `contentType` is `metadata`
+    /// (page 202): the element's index and the attribute's position among its attributes.
+    Attribute {
+        /// The element whose start tag states it.
+        element: usize,
+        /// Its position among that element's attributes.
+        at: usize,
+    },
+}
+
+/// A data node the merge made where an explicit data reference matched nothing (page 199).
+#[derive(Debug, Clone)]
+struct Created {
+    /// The data group it was made under.
+    parent: DataNode,
+    /// The name the reference's step gave it.
+    name: String,
+    /// Whether it is a data group rather than a data value.
+    group: bool,
+}
+
+/// What a data node gives the form node bound to it (page 180).
+enum Content {
+    /// A data group, whose content is its children, which their own form nodes hold.
+    Group,
+    /// A data value's text.
+    Text(String),
+    /// A data value made with default properties (page 199), which does not fill the field.
+    Unfilled,
+}
+
+/// The namespaces whose attributes page 134's document range excludes, besides the `xml` and
+/// `xmlns` prefixes: the two XDP package namespaces, XML Schema's instance namespace (its `nil`
+/// is read as the data value's null state instead) and the XFA data namespace (whose
+/// `dataNode` the loader reads at load time).
+const OUTSIDE_THE_DOCUMENT_RANGE: [&str; 4] = [
+    "http://www.xfa.com/schema/xfa-package/",
+    "http://www.xfa.org/schema/xfa-package/",
+    "http://www.w3.org/2001/XMLSchema-instance",
+    "http://www.xfa.org/schema/xfa-data/1.0/",
+];
+
+/// The data the merge reads: the `datasets` tree, its record, the nodes the merge made, and
+/// which nodes are bound.
 struct Data<'a> {
     tree: &'a Tree,
     /// `xfa:data`.
     root: usize,
     /// The record, the first data group under `xfa:data` (page 182).
     record: usize,
-    /// The data nodes a binding by name or by reference has taken (page 200).
+    /// Each element's parent, for the namespace an attribute's prefix names.
+    parents: Vec<Option<usize>>,
+    /// The packet's elements a binding by name or by reference has taken (page 200), by index.
+    ///
+    /// Kept apart from `consumed_other`, the one set every kind of node would fit, because the
+    /// elements are nearly every node a merge binds and a flag by index is what each name match
+    /// reads: one set of all three doubled the merge alone on the largest form `doc/todo/78`
+    /// section 1 holds (ADR 7437).
     consumed: Vec<bool>,
+    /// The made nodes and attributes a binding has taken.
+    consumed_other: HashSet<DataNode>,
     /// Every node `consumed` has marked, in the order taken, so that a trial instance's bindings
     /// can be counted and taken back.
-    taken: Vec<usize>,
+    taken: Vec<DataNode>,
+    /// The nodes explicit data references made, in the order made (page 199).
+    created: Vec<Created>,
     /// Each data group's children by name, built when a group is first searched.
     by_name: HashMap<usize, HashMap<&'a str, Vec<usize>>>,
+    /// The loaded attributes of each data group's data values by name, in document order,
+    /// built when page 202's step 3 first searches the group. Step 3 searches each unbound
+    /// field's scopes, and a form leaves thousands unbound: walking every value's attributes for
+    /// each made it the larger part of the merge on the largest form `doc/todo/78` section 1
+    /// holds (ADR 7437).
+    by_attribute: HashMap<usize, HashMap<&'a str, Vec<DataNode>>>,
 }
 
 impl<'a> Data<'a> {
@@ -441,66 +524,220 @@ impl<'a> Data<'a> {
             .children
             .iter()
             .copied()
-            .find(|&child| is_group(tree, child))?;
+            .find(|&child| element_is_group(tree, child))?;
         Some(Self {
             tree,
             root,
             record,
+            parents: tree.parents(),
             consumed: vec![false; tree.elements.len()],
+            consumed_other: HashSet::new(),
             taken: Vec::new(),
+            created: Vec::new(),
             by_name: HashMap::new(),
+            by_attribute: HashMap::new(),
         })
     }
 
-    /// The first child of `group` named `name` and of the kind wanted, not yet consumed.
-    fn unconsumed(&mut self, group: usize, name: &str, want_group: bool) -> Option<usize> {
-        let tree = self.tree;
-        let children = self.by_name.entry(group).or_insert_with(|| {
-            let mut map: HashMap<&'a str, Vec<usize>> = HashMap::new();
-            if let Some(element) = tree.get(group) {
-                for &child in &element.children {
-                    if let Some(c) = tree.get(child) {
-                        map.entry(c.local.as_str()).or_default().push(child);
+    /// Whether `node` is a data group rather than a data value. An attribute is always a value.
+    fn is_group(&self, node: DataNode) -> bool {
+        match node {
+            DataNode::Element(at) => element_is_group(self.tree, at),
+            DataNode::Created(at) => self.created.get(at).is_some_and(|c| c.group),
+            DataNode::Attribute { .. } => false,
+        }
+    }
+
+    /// The node's name: an element's local name, a created node's step, an attribute's local
+    /// name.
+    fn name(&self, node: DataNode) -> Option<&str> {
+        match node {
+            DataNode::Element(at) => self.tree.get(at).map(|e| e.local.as_str()),
+            DataNode::Created(at) => self.created.get(at).map(|c| c.name.as_str()),
+            DataNode::Attribute { element, at } => self
+                .tree
+                .get(element)?
+                .attributes
+                .get(at)
+                .map(|(name, _)| name.as_str()),
+        }
+    }
+
+    /// What `node` gives the form node bound to it.
+    fn content(&self, node: DataNode) -> Content {
+        if self.is_group(node) {
+            return Content::Group;
+        }
+        match node {
+            DataNode::Element(at) => self
+                .tree
+                .get(at)
+                .map_or(Content::Unfilled, |e| Content::Text(e.text.clone())),
+            DataNode::Created(_) => Content::Unfilled,
+            DataNode::Attribute { element, at } => self
+                .tree
+                .get(element)
+                .and_then(|e| e.attributes.get(at))
+                .map_or(Content::Unfilled, |(_, value)| Content::Text(value.clone())),
+        }
+    }
+
+    /// The child data groups and data values of `node`, in Data DOM order: its elements, then
+    /// the nodes the merge made under it. Its attributes are not among them: every step before
+    /// page 202's ignores them (page 181).
+    fn children(&self, node: DataNode) -> Vec<DataNode> {
+        let mut children: Vec<DataNode> = match node {
+            DataNode::Element(at) => self
+                .tree
+                .get(at)
+                .map_or_default(|e| e.children.iter().copied().map(DataNode::Element).collect()),
+            DataNode::Created(_) | DataNode::Attribute { .. } => Vec::new(),
+        };
+        children.extend(self.created_under(node));
+        children
+    }
+
+    /// The nodes the merge made under `node`, in the order made.
+    fn created_under(&self, node: DataNode) -> impl Iterator<Item = DataNode> + '_ {
+        self.created
+            .iter()
+            .enumerate()
+            .filter(move |(_, c)| c.parent == node)
+            .map(|(at, _)| DataNode::Created(at))
+    }
+
+    /// The attributes of the element at `element` that the data loader makes data values of:
+    /// every one but those page 134's document range excludes — a namespace declaration, an
+    /// `xml:` attribute, and an attribute of a namespace [`OUTSIDE_THE_DOCUMENT_RANGE`] names.
+    /// An unprefixed attribute is in no namespace (Namespaces in XML 1.0 section 6.2), so only
+    /// a prefixed one is looked up; one whose prefix nothing declares names no namespace the
+    /// range could be decided by, and is not loaded.
+    fn attributes(&self, element: usize) -> impl Iterator<Item = DataNode> + '_ {
+        let count = self.tree.get(element).map_or(0, |e| e.attributes.len());
+        (0..count).filter_map(move |at| {
+            let node = DataNode::Attribute { element, at };
+            let loaded = match self.tree.attribute_prefix(element, at) {
+                None => self.name(node) != Some("xmlns"),
+                Some("xml" | "xmlns") => false,
+                Some(prefix) => self
+                    .tree
+                    .namespace(element, prefix, &self.parents)
+                    .is_some_and(|name| !OUTSIDE_THE_DOCUMENT_RANGE.contains(&name)),
+            };
+            loaded.then_some(node)
+        })
+    }
+
+    /// The first loaded attribute named `name` of a data value that is a child of `group`, not
+    /// yet consumed: what page 202's step 3 binds. A made group holds no element, so no
+    /// attribute.
+    fn free_attribute(&mut self, group: DataNode, name: &str) -> Option<DataNode> {
+        let DataNode::Element(group) = group else {
+            return None;
+        };
+        if !self.by_attribute.contains_key(&group) {
+            let tree = self.tree;
+            let mut map: HashMap<&'a str, Vec<DataNode>> = HashMap::new();
+            let values = tree.get(group).map_or_default(|g| g.children.as_slice());
+            for &value in values.iter().filter(|&&v| !element_is_group(tree, v)) {
+                for attribute in self.attributes(value) {
+                    let DataNode::Attribute { element, at } = attribute else {
+                        continue;
+                    };
+                    if let Some((named, _)) = tree.get(element).and_then(|e| e.attributes.get(at)) {
+                        map.entry(named.as_str()).or_default().push(attribute);
                     }
                 }
             }
-            map
-        });
-        children.get(name)?.iter().copied().find(|&child| {
-            // not a repair: an index outside the data tree names no node, so it is never free
-            //   to bind.
-            !self.consumed.get(child).copied().unwrap_or(true)
-                && is_group(tree, child) == want_group
+            self.by_attribute.insert(group, map);
+        }
+        let named = self.by_attribute.get(&group)?.get(name)?;
+        named
+            .iter()
+            .copied()
+            .find(|&attribute| !self.is_consumed(attribute))
+    }
+
+    /// The first child of `group` named `name` and of the kind wanted, not yet consumed.
+    fn unconsumed(&mut self, group: DataNode, name: &str, want_group: bool) -> Option<DataNode> {
+        if let DataNode::Element(group) = group {
+            let tree = self.tree;
+            let children = self.by_name.entry(group).or_insert_with(|| {
+                let mut map: HashMap<&'a str, Vec<usize>> = HashMap::new();
+                if let Some(element) = tree.get(group) {
+                    for &child in &element.children {
+                        if let Some(c) = tree.get(child) {
+                            map.entry(c.local.as_str()).or_default().push(child);
+                        }
+                    }
+                }
+                map
+            });
+            let consumed = &self.consumed;
+            let found = children.get(name).and_then(|named| {
+                named.iter().copied().find(|&child| {
+                    // not a repair: an index outside the data tree names no node, so it is never
+                    //   free to bind.
+                    !consumed.get(child).copied().unwrap_or(true)
+                        && element_is_group(tree, child) == want_group
+                })
+            });
+            if let Some(found) = found {
+                return Some(DataNode::Element(found));
+            }
+        }
+        self.created_under(group).find(|&child| {
+            !self.is_consumed(child)
+                && self.is_group(child) == want_group
+                && self.name(child) == Some(name)
         })
     }
 
-    fn consume(&mut self, node: usize) {
-        if let Some(flag) = self.consumed.get_mut(node)
-            && !*flag
-        {
-            *flag = true;
+    fn consume(&mut self, node: DataNode) {
+        let newly = match node {
+            DataNode::Element(at) => self
+                .consumed
+                .get_mut(at)
+                .is_some_and(|flag| !std::mem::replace(flag, true)),
+            DataNode::Created(_) | DataNode::Attribute { .. } => self.consumed_other.insert(node),
+        };
+        if newly {
             self.taken.push(node);
         }
     }
 
-    /// Frees every node taken after the first `kept`.
-    fn give_back(&mut self, kept: usize) {
+    /// Frees every node taken after the first `kept`, and forgets every node made after the
+    /// first `created`.
+    fn give_back(&mut self, kept: usize, created: usize) {
         for node in self.taken.drain(kept..) {
-            if let Some(flag) = self.consumed.get_mut(node) {
-                *flag = false;
+            match node {
+                DataNode::Element(at) => {
+                    if let Some(flag) = self.consumed.get_mut(at) {
+                        *flag = false;
+                    }
+                }
+                DataNode::Created(_) | DataNode::Attribute { .. } => {
+                    self.consumed_other.remove(&node);
+                }
             }
         }
+        self.created.truncate(created);
     }
 
-    fn is_consumed(&self, node: usize) -> bool {
-        // not a repair: an index outside the data tree names no node, so it counts as taken.
-        self.consumed.get(node).copied().unwrap_or(true)
+    fn is_consumed(&self, node: DataNode) -> bool {
+        match node {
+            // not a repair: an index outside the data tree names no node, so it counts as taken.
+            DataNode::Element(at) => self.consumed.get(at).copied().unwrap_or(true),
+            DataNode::Created(_) | DataNode::Attribute { .. } => {
+                self.consumed_other.contains(&node)
+            }
+        }
     }
 
     /// A global field's data value: the first data value of its name under `xfa:data` and
     /// outside the record: page 176's global data is a data value inside no record and no lower
     /// in the hierarchy than a record.
-    fn global(&self, name: &str) -> Option<usize> {
+    fn global(&self, name: &str) -> Option<DataNode> {
         self.tree
             .get(self.root)?
             .children
@@ -508,15 +745,58 @@ impl<'a> Data<'a> {
             .copied()
             .filter(|&child| child != self.record)
             .find(|&child| {
-                self.tree.get(child).is_some_and(|c| c.local == name) && !is_group(self.tree, child)
+                self.tree.get(child).is_some_and(|c| c.local == name)
+                    && !element_is_group(self.tree, child)
             })
+            .map(DataNode::Element)
+    }
+
+    /// The nodes under `node` named `name`, in Data DOM order: its attributes first where
+    /// `with_attributes` (page 181), then its children.
+    fn named(&self, node: DataNode, name: &str, with_attributes: bool) -> Vec<DataNode> {
+        let mut named: Vec<DataNode> = match node {
+            DataNode::Element(element) if with_attributes => self
+                .attributes(element)
+                .filter(|&attribute| self.name(attribute) == Some(name))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let DataNode::Element(element) = node {
+            let children = self
+                .tree
+                .get(element)
+                .map_or_default(|e| e.children.as_slice());
+            named.extend(
+                children
+                    .iter()
+                    .copied()
+                    .filter(|&child| self.tree.get(child).is_some_and(|c| c.local == name))
+                    .map(DataNode::Element),
+            );
+        }
+        named.extend(
+            self.created_under(node)
+                .filter(|&child| self.name(child) == Some(name)),
+        );
+        named
+    }
+
+    /// Makes a data node under `parent` (page 199), with default properties.
+    fn create(&mut self, parent: DataNode, name: &str, group: bool) -> DataNode {
+        let at = self.created.len();
+        self.created.push(Created {
+            parent,
+            name: name.to_owned(),
+            group,
+        });
+        DataNode::Created(at)
     }
 }
 
 /// Whether a data element loads as a data group rather than a data value: an element holding
 /// elements and no character data, unless `xfa:dataNode` says otherwise (chapter 4 pages 137–
 /// 138 and 150). An empty element and one with mixed content are data values.
-fn is_group(tree: &Tree, at: usize) -> bool {
+fn element_is_group(tree: &Tree, at: usize) -> bool {
     let Some(element) = tree.get(at) else {
         return false;
     };
@@ -526,6 +806,55 @@ fn is_group(tree: &Tree, at: usize) -> bool {
         _ => !element.children.is_empty() && element.text.trim().is_empty(),
     }
 }
+
+/// Whether a container binds a data group rather than a data value: a subform or a subform set
+/// does, a field a data value — save a multiple-selection choice list, which binds a data group
+/// of its values (page 198) — and an exclusion group a data value (page 196).
+fn binds_a_group(c: &Container) -> bool {
+    match c.class {
+        Class::Subform | Class::SubformSet => true,
+        Class::Field => {
+            matches!(&c.ui, Some((ui, Some(open))) if ui == "choiceList" && open == "multiSelect")
+        }
+        _ => false,
+    }
+}
+
+/// A `dataRef`'s SOM expression, read: the node it starts from and its steps.
+struct Reference<'r> {
+    start: DataNode,
+    steps: Vec<(&'r str, Index)>,
+}
+
+/// Which of the nodes a step of a data reference names it takes.
+#[derive(Debug, Clone, Copy)]
+enum Index {
+    /// No index: the first, as `[0]`.
+    First,
+    /// `[n]`: the `n`-th, from 0.
+    At(usize),
+    /// `[*]`: every one.
+    Every,
+}
+
+/// A `dataRef` in SOM grammar the merge does not follow (page 199).
+const OUTSIDE_THE_GRAMMAR: &str = "a data reference in SOM grammar this merge does not follow \
+                                   (`..`, a class, or a step with no name; page 199)";
+
+/// A `dataRef` rooted outside `xfa.datasets.data`.
+const OUTSIDE_THE_DATA: &str = "a data reference to a node outside `xfa.datasets.data`, which \
+                                is the only dataset this merge reads (page 199)";
+
+/// A `dataRef` matching nothing whose `[n]` lies past the next instance.
+const PAST_THE_NEXT_INSTANCE: &str = "a data reference matching nothing whose `[n]` lies past \
+                                      the next instance: page 199 makes the node it names and \
+                                      its absent ancestors, and says nothing of the instances \
+                                      before it";
+
+/// A `dataRef` matching nothing whose path runs through a data value.
+const THROUGH_A_DATA_VALUE: &str = "a data reference matching nothing whose path runs through \
+                                    a data value: the ancestors page 199 makes are data groups, \
+                                    and a data value is not one";
 
 /// One step of the walk, kept on an explicit stack in Form DOM order.
 enum Task {
@@ -557,6 +886,7 @@ struct Mark {
     nodes: usize,
     declined: usize,
     taken: usize,
+    created: usize,
 }
 
 /// An instance [`Merge::instance`] made.
@@ -602,7 +932,10 @@ impl<'t, 'd> Merge<'t, 'd> {
             .ok_or(MergeError::NoRoot)?;
         // Page 340: the root subform occurs once, and it binds the record whatever the two are
         // named (page 182).
-        let record = self.data.as_ref().map(|data| data.record);
+        let record = self
+            .data
+            .as_ref()
+            .map(|data| DataNode::Element(data.record));
         let at = self.make(root, None, 0, record, record.map(|_| Matched::Record))?;
         let mut stack = vec![self.children_task(at)];
         while let Some(task) = stack.pop() {
@@ -651,7 +984,7 @@ impl<'t, 'd> Merge<'t, 'd> {
                     made,
                     mark,
                 } => {
-                    if self.taken() > mark.taken {
+                    if self.took_existing_data(mark) {
                         stack.push(Task::Instances {
                             parent,
                             container,
@@ -663,6 +996,7 @@ impl<'t, 'd> Merge<'t, 'd> {
                 }
             }
         }
+        self.match_attributes();
         let unrun_initializers = self
             .nodes
             .iter()
@@ -712,16 +1046,15 @@ impl<'t, 'd> Merge<'t, 'd> {
             return members.first().copied();
         };
         let data = self.data.as_ref()?;
-        let children = data.tree.get(scope)?.children.clone();
-        children.into_iter().find_map(|child| {
-            if data.is_consumed(child) || !is_group(data.tree, child) {
+        data.children(scope).into_iter().find_map(|child| {
+            if data.is_consumed(child) || !data.is_group(child) {
                 return None;
             }
-            let name = &data.tree.get(child)?.local;
+            let name = data.name(child)?;
             members.iter().copied().find(|&member| {
                 self.template
                     .get(member)
-                    .is_some_and(|m| m.name.as_deref() == Some(name.as_str()))
+                    .is_some_and(|m| m.name.as_deref() == Some(name))
             })
         })
     }
@@ -735,15 +1068,11 @@ impl<'t, 'd> Merge<'t, 'd> {
         let Some(data) = self.data.as_ref() else {
             return members;
         };
-        let Some(children) = data.tree.get(scope).map(|g| g.children.clone()) else {
-            return members;
-        };
+        let children = data.children(scope);
         let position = |member: usize| {
             let name = self.template.get(member)?.name.as_deref()?;
             children.iter().position(|&child| {
-                !data.is_consumed(child)
-                    && is_group(data.tree, child)
-                    && data.tree.get(child).is_some_and(|c| c.local == name)
+                !data.is_consumed(child) && data.is_group(child) && data.name(child) == Some(name)
             })
         };
         let mut matched: Vec<(usize, usize)> = members
@@ -818,6 +1147,7 @@ impl<'t, 'd> Merge<'t, 'd> {
             nodes: self.nodes.len(),
             declined: self.declined.len(),
             taken: self.taken(),
+            created: self.data.as_ref().map_or(0, |data| data.created.len()),
         };
         self.make(container, Some(parent), made, None, None)
             .map(|at| Some(Made::Trial(at, mark)))
@@ -826,6 +1156,18 @@ impl<'t, 'd> Merge<'t, 'd> {
     /// How many data nodes the merge has taken so far.
     fn taken(&self) -> usize {
         self.data.as_ref().map_or(0, |data| data.taken.len())
+    }
+
+    /// Whether the trial instance made at `mark` took a data node the data held, which keeps
+    /// it (pages 346–347). A node an explicit reference made inside it is not data that
+    /// dragged it in: counting one would make a trial of a container whose contents create
+    /// their data kept every time, and its next trial too, until `max`.
+    fn took_existing_data(&self, mark: Mark) -> bool {
+        self.data.as_ref().is_some_and(|data| {
+            data.taken
+                .get(mark.taken..)
+                .is_some_and(|taken| taken.iter().any(|n| !matches!(n, DataNode::Created(_))))
+        })
     }
 
     /// Takes back the trial instance made under `parent` at `mark`, with everything its contents
@@ -838,51 +1180,56 @@ impl<'t, 'd> Merge<'t, 'd> {
         }
         self.declined.truncate(mark.declined);
         if let Some(data) = self.data.as_mut() {
-            data.give_back(mark.taken);
+            data.give_back(mark.taken, mark.created);
         }
     }
 
     /// The data `container`'s next instance under `parent` binds, and how; `may_share` lets an
-    /// explicit reference take a node already bound (page 200), which past the minimum page 349
-    /// forbids.
+    /// explicit reference take a node already bound (page 200), or make the node it names
+    /// (page 199), neither of which past the minimum page 349 allows.
     fn find(
         &mut self,
         parent: usize,
         container: usize,
         may_share: bool,
-    ) -> (Option<usize>, Option<Matched>) {
+    ) -> (Option<DataNode>, Option<Matched>) {
         let Some(c) = self.template.get(container) else {
             return (None, None);
         };
         if self.data.is_none() || matches!(c.class, Class::PageSet | Class::PageArea) {
             return (None, None);
         }
-        // Page 196: where a named exclusion group takes its data in the short format, the
-        // group's own fields stay unbound.
-        if self.nodes.get(parent).is_some_and(|p| {
-            p.data.is_some()
-                && self
-                    .template
-                    .get(p.template)
-                    .is_some_and(|t| t.class == Class::ExclGroup)
-        }) {
-            return (None, None);
-        }
-        if self.in_page_set(parent) {
+        if self.in_short_format_group(parent) || self.in_page_set(parent) {
             return (None, None);
         }
         if let Bind::DataRef(reference) = &c.bind {
             let reference = reference.clone();
+            let want_group = binds_a_group(c);
             return match self.resolve(parent, &reference) {
                 Ok(found) => {
-                    let data = self.data.as_mut();
-                    let pick = data.and_then(|data| {
+                    let pick = self.data.as_ref().and_then(|data| {
                         found
                             .iter()
                             .copied()
                             .find(|&n| !data.is_consumed(n))
                             .or_else(|| may_share.then(|| found.first().copied()).flatten())
                     });
+                    // Page 199: a reference matching nothing makes the node it names, with the
+                    // ancestors it names that are absent. Past the minimum page 349 drags an
+                    // instance in only for data no other node holds, and a node made for it is
+                    // not data the document held, so none is made there.
+                    let pick = match pick {
+                        None if found.is_empty() && may_share => {
+                            match self.create(parent, &reference, want_group) {
+                                Ok(made) => made,
+                                Err(reason) => {
+                                    self.decline(container, reason);
+                                    None
+                                }
+                            }
+                        }
+                        pick => pick,
+                    };
                     if let (Some(at), Some(data)) = (pick, self.data.as_mut()) {
                         data.consume(at);
                     }
@@ -900,14 +1247,7 @@ impl<'t, 'd> Merge<'t, 'd> {
         let Some(name) = c.name.clone() else {
             return (None, None);
         };
-        let want_group = match c.class {
-            Class::Subform | Class::SubformSet => true,
-            // Page 198: a multiple-selection choice list binds a data group of its values.
-            Class::Field => {
-                matches!(&c.ui, Some((ui, Some(open))) if ui == "choiceList" && open == "multiSelect")
-            }
-            _ => false,
-        };
+        let want_group = binds_a_group(c);
         let global = c.bind == Bind::Global && c.class == Class::Field;
         let scopes = self.scopes(parent);
         let direct = self.direct_scope(parent);
@@ -939,14 +1279,85 @@ impl<'t, 'd> Merge<'t, 'd> {
         (None, None)
     }
 
+    /// Whether `parent` is a named exclusion group that took its data in the short format,
+    /// whose own fields page 196 leaves unbound.
+    fn in_short_format_group(&self, parent: usize) -> bool {
+        self.nodes.get(parent).is_some_and(|p| {
+            p.data.is_some()
+                && self
+                    .template
+                    .get(p.template)
+                    .is_some_and(|t| t.class == Class::ExclGroup)
+        })
+    }
+
+    /// Page 202's step 3, run once the walk is done: each field or exclusion group still unbound
+    /// whose binding is the ordinary one is matched against the attributes of data values named
+    /// as it is — never a data group's attribute, and never one a binding already took, an
+    /// explicit reference's among them.
+    ///
+    /// Page 202 does not say which data values' attributes are searched. They are those of the
+    /// data values in the scopes its direct match searched, nearest first (page 185's order),
+    /// each value's attributes in document order: the reading that matches Example 4.64, where
+    /// the `apt` field and the `street` value carrying `apt` sit under the one subform and data
+    /// group, and that never reaches data a direct, ancestor or sibling match could not
+    /// (ADR 7437).
+    fn match_attributes(&mut self) {
+        if self.data.is_none() {
+            return;
+        }
+        let template = self.template;
+        for node in 0..self.nodes.len() {
+            let Some(n) = self.nodes.get(node) else {
+                continue;
+            };
+            let (Some(parent), None) = (n.parent, n.data) else {
+                continue;
+            };
+            let Some(c) = template.get(n.template) else {
+                continue;
+            };
+            let ordinary = matches!(c.class, Class::Field | Class::ExclGroup)
+                && c.bind == Bind::Once
+                && !c.transparent_to_binding()
+                && !binds_a_group(c);
+            let Some(name) = c.name.as_deref().filter(|_| ordinary) else {
+                continue;
+            };
+            if self.in_short_format_group(parent) || self.in_page_set(parent) {
+                continue;
+            }
+            let scopes = self.scopes(parent);
+            let Some(data) = self.data.as_mut() else {
+                return;
+            };
+            let Some(found) = scopes
+                .into_iter()
+                .find_map(|scope| data.free_attribute(scope, name))
+            else {
+                continue;
+            };
+            data.consume(found);
+            let value = match data.content(found) {
+                Content::Text(text) => Some(text),
+                Content::Group | Content::Unfilled => None,
+            };
+            if let Some(n) = self.nodes.get_mut(node) {
+                n.data = Some(found);
+                n.matched = Some(Matched::Attribute);
+                n.value = value;
+            }
+        }
+    }
+
     /// The data groups bound by `node` and its ancestors, nearest first: the scopes page 185's
     /// direct, ancestor and sibling matches search, in that order.
-    fn scopes(&self, node: usize) -> Vec<usize> {
+    fn scopes(&self, node: usize) -> Vec<DataNode> {
         let mut scopes = Vec::new();
         let mut at = Some(node);
         while let Some(n) = at.and_then(|at| self.nodes.get(at)) {
             if let Some(data) = n.data
-                && self.data.as_ref().is_some_and(|d| is_group(d.tree, data))
+                && self.data.as_ref().is_some_and(|d| d.is_group(data))
             {
                 scopes.push(data);
             }
@@ -958,13 +1369,13 @@ impl<'t, 'd> Merge<'t, 'd> {
     /// The data group of a direct match under `node`: the one its nearest ancestor that takes
     /// part in binding is bound to, if it is bound; transparent nodes are looked through (page
     /// 193).
-    fn direct_scope(&self, node: usize) -> Option<usize> {
+    fn direct_scope(&self, node: usize) -> Option<DataNode> {
         let mut at = Some(node);
         while let Some(n) = at.and_then(|at| self.nodes.get(at)) {
             let transparent = self
                 .template
                 .get(n.template)
-                .is_some_and(super::template::Container::transparent_to_binding);
+                .is_some_and(Container::transparent_to_binding);
             if !transparent {
                 return n.data;
             }
@@ -990,60 +1401,91 @@ impl<'t, 'd> Merge<'t, 'd> {
         false
     }
 
-    /// The data nodes a `dataRef`'s SOM expression names (pages 177 and 199–200): `$data.` from
-    /// `xfa:data`, `$record.` from the record, `$.` or a bare name from the data group in
-    /// scope; each step a name with `[n]` or `[*]`. A `[*]` names every match.
-    fn resolve(&self, parent: usize, reference: &str) -> Result<Vec<usize>, &'static str> {
-        let refused = "a data reference in SOM grammar this merge does not follow (`..`, a \
-                       class, or a step with no name; page 199)";
+    /// A `dataRef`'s SOM expression read (pages 177 and 199–200): the node it starts from —
+    /// `xfa:data` for `$data.` or its long forms `xfa.datasets.data.` and `!data.` (page 125),
+    /// the record for `$record.`, the data group in scope for `$.` or a bare name — and its
+    /// steps, each a name with `[n]` or `[*]`. `None` where it starts from nothing: no data, or
+    /// no data group in scope.
+    fn reference<'r>(
+        &self,
+        parent: usize,
+        reference: &'r str,
+    ) -> Result<Option<Reference<'r>>, &'static str> {
         let Some(data) = self.data.as_ref() else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let reference = reference.trim();
-        let (start, rest) = if let Some(rest) = reference.strip_prefix("$data.") {
-            (Some(data.root), rest)
+        let (start, rest) = if let Some(rest) = reference
+            .strip_prefix("$data.")
+            .or_else(|| reference.strip_prefix("xfa.datasets.data."))
+            .or_else(|| reference.strip_prefix("!data."))
+        {
+            (Some(DataNode::Element(data.root)), rest)
         } else if let Some(rest) = reference.strip_prefix("$record.") {
-            (Some(data.record), rest)
+            (Some(DataNode::Element(data.record)), rest)
         } else if let Some(rest) = reference.strip_prefix("$.") {
             (self.scopes(parent).first().copied(), rest)
         } else if reference.starts_with('$') || reference.is_empty() {
-            return Err(refused);
+            return Err(OUTSIDE_THE_GRAMMAR);
+        } else if reference.starts_with("xfa.") || reference.starts_with('!') {
+            // A first term `xfa` or a first character `!` qualifies an expression, `!` standing
+            // for `xfa.datasets.` and `$data` for `xfa.datasets.data` (pages 114 and 125): one
+            // that is not `xfa.datasets.data.` names a node outside the data this merge reads,
+            // which a relative reading would make under the scope.
+            return Err(OUTSIDE_THE_DATA);
         } else {
             (self.scopes(parent).first().copied(), reference)
         };
         let Some(start) = start else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         if rest.contains("..") {
-            return Err(refused);
+            return Err(OUTSIDE_THE_GRAMMAR);
         }
-        let mut at = vec![start];
+        let mut steps = Vec::new();
         for step in rest.split('.') {
             let (name, index) = match step.split_once('[') {
-                Some((name, index)) => (name, Some(index.strip_suffix(']').ok_or(refused)?.trim())),
-                None => (step, None),
+                Some((name, index)) => (
+                    name,
+                    match index.strip_suffix(']').ok_or(OUTSIDE_THE_GRAMMAR)?.trim() {
+                        "*" => Index::Every,
+                        // An index that is not a whole number is outside the grammar named.
+                        index => Index::At(index.parse().map_err(|_| OUTSIDE_THE_GRAMMAR)?),
+                    },
+                ),
+                None => (step, Index::First),
             };
-            if name.is_empty() || name.starts_with('#') {
-                return Err(refused);
+            // A step names a node by its XML name, which starts with a letter or `_`: anything
+            // else (`#` for a class, an empty step, a `$` or `!` inside) is grammar not followed.
+            if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                return Err(OUTSIDE_THE_GRAMMAR);
             }
+            steps.push((name, index));
+        }
+        Ok(Some(Reference { start, steps }))
+    }
+
+    /// The data nodes a `dataRef`'s SOM expression names (pages 177 and 199–200), read by
+    /// [`Self::reference`]. A `[*]` names every match. The last step names an attribute as well
+    /// as a data group or value: an attribute is a data value of the Data DOM, ahead of the
+    /// element's children in document order (page 181), and page 202 has explicit references
+    /// bind attributes. An earlier step names no attribute, which holds no node.
+    fn resolve(&self, parent: usize, reference: &str) -> Result<Vec<DataNode>, &'static str> {
+        let (Some(Reference { start, steps }), Some(data)) =
+            (self.reference(parent, reference)?, &self.data)
+        else {
+            return Ok(Vec::new());
+        };
+        let mut at = vec![start];
+        for (step, &(name, index)) in steps.iter().enumerate() {
+            let last = step.saturating_add(1) == steps.len();
             let mut next = Vec::new();
             for &node in &at {
-                let named = data
-                    .tree
-                    .get(node)
-                    .map_or_default(|n| n.children.as_slice())
-                    .iter()
-                    .copied()
-                    .filter(|&child| data.tree.get(child).is_some_and(|c| c.local == name));
+                let named = data.named(node, name, last);
                 match index {
-                    Some("*") => next.extend(named),
-                    Some(index) => {
-                        // An index that is not a whole number is outside the grammar `refused`
-                        // names.
-                        let index: usize = index.parse().map_err(|_| refused)?;
-                        next.extend(named.skip(index).take(1));
-                    }
-                    None => next.extend(named.take(1)),
+                    Index::Every => next.extend(named),
+                    Index::At(index) => next.extend(named.get(index)),
+                    Index::First => next.extend(named.first()),
                 }
             }
             at = next;
@@ -1051,12 +1493,60 @@ impl<'t, 'd> Merge<'t, 'd> {
         Ok(at)
     }
 
+    /// Makes the data node a `dataRef` that matched nothing names, with every ancestor it names
+    /// that is absent (page 199), and answers it. Each step that names a node that exists is
+    /// followed to it; from the first that does not, each step makes a data group, and the last
+    /// makes the node the container binds — a data group for a subform or a multiple-selection
+    /// list, a data value for a field or an exclusion group. A `[*]` makes one more instance of
+    /// what it names, which where it names nothing is index 0, as page 199 substitutes. A node
+    /// made is consumed like any other (page 200), and [`Self::resolve`] finds it, so a second
+    /// reference to the same absent path binds the node the first made.
+    fn create(
+        &mut self,
+        parent: usize,
+        reference: &str,
+        want_group: bool,
+    ) -> Result<Option<DataNode>, &'static str> {
+        let Some(Reference { start, steps }) = self.reference(parent, reference)? else {
+            return Ok(None);
+        };
+        let Some(data) = self.data.as_mut() else {
+            return Ok(None);
+        };
+        let mut at = start;
+        let mut making = false;
+        for (step, &(name, index)) in steps.iter().enumerate() {
+            let last = step.saturating_add(1) == steps.len();
+            if !making {
+                let named = data.named(at, name, false);
+                let existing = match index {
+                    Index::First => named.first().copied(),
+                    Index::At(index) => named.get(index).copied(),
+                    Index::Every => None,
+                };
+                if let Some(existing) = existing {
+                    at = existing;
+                    continue;
+                }
+                if matches!(index, Index::At(index) if index > named.len()) {
+                    return Err(PAST_THE_NEXT_INSTANCE);
+                }
+                if !data.is_group(at) {
+                    return Err(THROUGH_A_DATA_VALUE);
+                }
+                making = true;
+            }
+            at = data.create(at, name, !last || want_group);
+        }
+        Ok(making.then_some(at))
+    }
+
     fn make(
         &mut self,
         container: usize,
         parent: Option<usize>,
         instance: u32,
-        data: Option<usize>,
+        data: Option<DataNode>,
         matched: Option<Matched>,
     ) -> Result<usize, MergeError> {
         if self.made_ever >= MAX_FORM_NODES {
@@ -1065,14 +1555,15 @@ impl<'t, 'd> Merge<'t, 'd> {
         self.made_ever = self.made_ever.saturating_add(1);
         let at = self.nodes.len();
         let presence = self.template.get(container).map_or_default(|c| c.presence);
-        // A data group's content is its children, which their own form nodes hold.
-        let value = match data {
-            Some(at) => self.data.as_ref().and_then(|data| {
-                (!is_group(data.tree, at)).then(|| data.tree.get(at).map(|e| e.text.clone()))?
-            }),
+        let content = data.and_then(|node| self.data.as_ref().map(|d| d.content(node)));
+        let value = match content {
+            // A data group's content is its children, which their own form nodes hold.
+            Some(Content::Group) => None,
+            Some(Content::Text(text)) => Some(text),
             // Page 182: a field the data does not fill is initialised with the template's
-            // default, in an empty merge (page 172) as in one with data.
-            None => self
+            // default, in an empty merge (page 172) as in one with data; a data value page 199
+            // made with default properties does not fill it.
+            Some(Content::Unfilled) | None => self
                 .template
                 .get(container)
                 .filter(|c| c.class == Class::Field)
@@ -1116,7 +1607,7 @@ mod tests {
 
     use std::fmt::Write as _;
 
-    use super::{FormDom, MergeError, MergeMode, MergeOptions};
+    use super::{DataNode, FormDom, MergeError, MergeMode, MergeOptions};
     use crate::datasets::Datasets;
     use crate::template::Template;
     use crate::xml::parse;
@@ -1581,6 +2072,233 @@ mod tests {
             outline,
             "r[0] (Record)\n  x[0] = \"1\" (Direct)\n  y[0] = \"1\" (Explicit)\n  \
              z[0] = \"b\" (Explicit)\n"
+        );
+    }
+
+    /// The data node each named form node binds, in Form DOM order, for a test that compares
+    /// two bindings' identity rather than their values.
+    fn data_of(form: &FormDom, template: &str, names: &[&str]) -> Vec<Option<DataNode>> {
+        let tree = parse(format!("<template>{template}</template>").as_bytes()).expect("XML");
+        let template = Template::read(&tree, 0);
+        names
+            .iter()
+            .map(|name| {
+                form.nodes()
+                    .iter()
+                    .find(|node| {
+                        template
+                            .get(node.template)
+                            .is_some_and(|c| c.name.as_deref() == Some(*name))
+                    })
+                    .and_then(|node| node.data)
+            })
+            .collect()
+    }
+
+    /// Page 199: a reference matching nothing makes the node it names with default properties,
+    /// and the ancestors it names that are absent, "so that the referenced data node can link
+    /// into the Data DOM at the specified location": a later reference to an ancestor finds the
+    /// group made for it. The value made does not fill the field, which keeps its default
+    /// (page 182).
+    #[test]
+    fn page_199_an_absent_path_is_made_with_its_ancestors() {
+        const MADE: &str = "<subform name=\"r\"><field name=\"y\">\
+             <bind match=\"dataRef\" ref=\"$record.a.b.c\"/><value><text>d</text></value></field>\
+             <subform name=\"s\"><bind match=\"dataRef\" ref=\"$record.a.b\"/></subform>\
+             </subform>";
+        let (form, outline) = merged(MADE, Some("<r><x>1</x></r>"));
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  y[0] = \"d\" (Explicit)\n  s[0] (Explicit)\n"
+        );
+        // `a` is made first, then `b` under it, then the value `c` that `y` binds; `s` binds `b`.
+        assert_eq!(
+            data_of(&form, MADE, &["y", "s"]),
+            [Some(DataNode::Created(2)), Some(DataNode::Created(1))]
+        );
+        assert_eq!(form.declined(), []);
+    }
+
+    /// Page 199 with page 200: a node made for a reference is found by the next reference to
+    /// the same path, which binds it as well, since an explicit reference may bind a node already
+    /// bound; nothing is made twice.
+    #[test]
+    fn page_199_a_second_reference_binds_the_node_the_first_made() {
+        const TWICE: &str = "<subform name=\"r\">\
+             <field name=\"y\"><bind match=\"dataRef\" ref=\"$record.g.v\"/></field>\
+             <field name=\"z\"><bind match=\"dataRef\" ref=\"$record.g.v\"/></field></subform>";
+        let (form, outline) = merged(TWICE, Some("<r><x>1</x></r>"));
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  y[0] (Explicit)\n  z[0] (Explicit)\n"
+        );
+        assert_eq!(
+            data_of(&form, TWICE, &["y", "z"]),
+            [Some(DataNode::Created(1)), Some(DataNode::Created(1))]
+        );
+    }
+
+    /// Page 199: a `[*]` "adds one more instance of the object matching the `*`" — here a second
+    /// `item`, the one there is holding no `m` — and "if the `*` does not match any node then
+    /// the value 0 is substituted": `list[*]` with no `list` makes `list[0]`, which `list[0]`
+    /// then names.
+    #[test]
+    fn page_199_a_star_makes_the_next_instance_or_index_0() {
+        const STARS: &str = "<subform name=\"r\">\
+             <field name=\"y\"><bind match=\"dataRef\" ref=\"$record.item[*].m\"/></field>\
+             <field name=\"y1\"><bind match=\"dataRef\" ref=\"$record.item[1].m\"/></field>\
+             <field name=\"z\"><bind match=\"dataRef\" ref=\"$record.list[*].v\"/></field>\
+             <field name=\"z0\"><bind match=\"dataRef\" ref=\"$record.list[0].v\"/></field>\
+             </subform>";
+        let (form, _) = merged(STARS, Some("<r><item><n>1</n></item></r>"));
+        let [y, y1, z, z0] = data_of(&form, STARS, &["y", "y1", "z", "z0"])[..] else {
+            panic!("four fields");
+        };
+        // `item[1]` and its `m` are the first two nodes made; `list[0]` and its `v` the next two.
+        assert_eq!(
+            (y, y1),
+            (Some(DataNode::Created(1)), Some(DataNode::Created(1)))
+        );
+        assert_eq!(
+            (z, z0),
+            (Some(DataNode::Created(3)), Some(DataNode::Created(3)))
+        );
+    }
+
+    /// Page 199 against pages 346–349: a trial instance is kept only for data the document held
+    /// no other node of. A node its contents' reference made is not that, so the trial is taken
+    /// back with the node it made, and the later reference to the same path makes it afresh.
+    #[test]
+    fn a_trial_taken_back_takes_its_made_nodes_with_it() {
+        const TRIED: &str = "<subform name=\"r\">\
+             <subform name=\"s\"><occur min=\"0\" max=\"3\"/>\
+             <field name=\"f\"><bind match=\"dataRef\" ref=\"$record.made\"/></field></subform>\
+             <field name=\"w\"><bind match=\"dataRef\" ref=\"$record.made\"/></field></subform>";
+        let (form, outline) = merged(TRIED, Some("<r><x>1</x></r>"));
+        assert_eq!(outline, "r[0] (Record)\n  w[0] (Explicit)\n");
+        assert_eq!(data_of(&form, TRIED, &["w"]), [Some(DataNode::Created(0))]);
+    }
+
+    /// Page 349 with page 199: past the minimum, a container is dragged in only by data no other
+    /// node holds. The `min` instance's reference makes `g[0]`; the next finds it bound and makes
+    /// nothing, so one instance stands.
+    #[test]
+    fn past_the_minimum_a_reference_makes_nothing() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><subform name=\"s\"><occur min=\"1\" max=\"3\"/>\
+             <bind match=\"dataRef\" ref=\"$record.g[*]\"/></subform></subform>",
+            Some("<r><x>1</x></r>"),
+        );
+        assert_eq!(outline, "r[0] (Record)\n  s[0] (Explicit)\n");
+    }
+
+    /// Page 199 makes absent ancestors, which are data groups; a path through a data value, or to
+    /// an index past the next instance, names a place no node it makes can stand, and the merge
+    /// says it did not follow either.
+    #[test]
+    fn a_path_no_made_node_can_stand_on_is_declined() {
+        let (form, outline) = merged(
+            "<subform name=\"r\">\
+             <field name=\"y\"><bind match=\"dataRef\" ref=\"$record.x.v\"/></field>\
+             <field name=\"z\"><bind match=\"dataRef\" ref=\"$record.g[2]\"/></field></subform>",
+            Some("<r><x>1</x></r>"),
+        );
+        assert_eq!(outline, "r[0] (Record)\n  y[0]\n  z[0]\n");
+        assert_eq!(form.declined().len(), 2);
+    }
+
+    /// Pages 114 and 125: `xfa.datasets.data.` and `!data.` are `$data.` written long, and any
+    /// other qualified start names a node outside the data the merge reads, so nothing is made
+    /// for it under the scope a relative reading would put it in.
+    #[test]
+    fn a_reference_outside_the_data_makes_nothing() {
+        let (form, outline) = merged(
+            "<subform name=\"r\">\
+             <field name=\"a\"><bind match=\"dataRef\" ref=\"xfa.datasets.data.r.x\"/></field>\
+             <field name=\"b\"><bind match=\"dataRef\" ref=\"!data.r.x\"/></field>\
+             <field name=\"c\"><bind match=\"dataRef\" ref=\"xfa.datasets.LOV.v\"/></field>\
+             <field name=\"d\"><bind match=\"dataRef\" ref=\"!LOV.v\"/></field></subform>",
+            Some("<r><x>1</x></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  a[0] = \"1\" (Explicit)\n  b[0] = \"1\" (Explicit)\n  c[0]\n  d[0]\n"
+        );
+        assert_eq!(form.declined().len(), 2);
+    }
+
+    /// Pages 202–203, Example 4.64: no step before the third matches the `apt` field, the data
+    /// holding no `apt` element; step 3 finds the `apt` attribute of the `street` data value and
+    /// binds it.
+    #[test]
+    fn example_4_64_binds_an_attribute_of_a_data_value() {
+        let (form, outline) = merged(
+            "<subform name=\"registration\"><field name=\"first\"/><field name=\"last\"/>\
+             <field name=\"apt\"/><field name=\"street\"/><field name=\"city\"/>\
+             <field name=\"country\"/><field name=\"postalcode\"/></subform>",
+            Some(
+                "<registration><first>Jack</first><last>Spratt</last>\
+                 <street apt=\"2\">99 Candlestick Lane</street><city>London</city>\
+                 <country>UK</country><postalcode>SW1</postalcode></registration>",
+            ),
+        );
+        assert!(outline.contains("  apt[0] = \"2\" (Attribute)\n"));
+        assert!(outline.contains("  street[0] = \"99 Candlestick Lane\" (Direct)\n"));
+        assert_eq!(form.bound(), 8);
+    }
+
+    /// Page 202: step 3 "ignores attributes of data groups; only attributes of data values are
+    /// processed"; and page 181: every earlier step ignores attributes, so a data group's `last`
+    /// attribute does not take the `last` field from the `last` element (Example 4.51).
+    #[test]
+    fn a_data_groups_attribute_is_never_matched() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><subform name=\"member\"><field name=\"last\"/>\
+             <field name=\"first\"/><field name=\"apt\"/></subform></subform>",
+            Some(
+                "<r><member last=\"x\" apt=\"2\"><first>Jack</first><last>Spratt</last>\
+                 </member></r>",
+            ),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  member[0] (Direct)\n    last[0] = \"Spratt\" (Direct)\n    \
+             first[0] = \"Jack\" (Direct)\n    apt[0]\n"
+        );
+    }
+
+    /// Page 202: "attributes that are already bound via explicit data references are excluded".
+    /// The reference's last step names the attribute, a data value of the Data DOM.
+    #[test]
+    fn an_attribute_an_explicit_reference_bound_is_not_matched_again() {
+        let (_, outline) = merged(
+            "<subform name=\"r\">\
+             <field name=\"held\"><bind match=\"dataRef\" ref=\"$record.street.apt\"/></field>\
+             <field name=\"apt\"/></subform>",
+            Some("<r><street apt=\"2\">99</street></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  held[0] = \"2\" (Explicit)\n  apt[0]\n"
+        );
+    }
+
+    /// Pages 134–135: the document range excludes the XFA data namespace's attributes, `xml:`
+    /// attributes and namespace declarations, so none is a data value step 3 can match; an
+    /// attribute of any other namespace is loaded, under its local name (page 202).
+    #[test]
+    fn only_attributes_in_the_document_range_are_matched() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><field name=\"dataNode\"/><field name=\"lang\"/>\
+             <field name=\"q\"/><field name=\"apt\"/></subform>",
+            Some(
+                "<r><street xfa:dataNode=\"dataValue\" xml:lang=\"en\" xmlns:q=\"urn:q\" \
+                 q:apt=\"3\">99</street></r>",
+            ),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  dataNode[0]\n  lang[0]\n  q[0]\n  apt[0] = \"3\" (Attribute)\n"
         );
     }
 

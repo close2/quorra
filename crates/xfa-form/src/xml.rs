@@ -264,6 +264,12 @@ pub struct Tree {
     /// Whether a reference no entity defines was kept as the characters it is written in
     /// ([`unescape_noting`]), for the reader holding the document to log (ADR 3795).
     pub kept_reference: bool,
+    /// The prefix of every attribute that is spelled with one, as its element's index, its
+    /// position among that element's attributes and the prefix, in document order. Kept here
+    /// rather than on each element because almost no attribute has one, and an element's size is
+    /// a template read's memory (ADR 4107); what reads it is the data loader's document range,
+    /// which a namespace decides (XFA 3.3 pages 134–135, ADR 7437).
+    pub(crate) prefixed: Vec<(usize, usize, Name)>,
 }
 
 impl Tree {
@@ -271,6 +277,57 @@ impl Tree {
     #[must_use]
     pub fn get(&self, index: usize) -> Option<&Element> {
         self.elements.get(index)
+    }
+
+    /// The prefix the attribute at position `at` of element `element` is spelled with, if any.
+    #[must_use]
+    pub(crate) fn attribute_prefix(&self, element: usize, at: usize) -> Option<&str> {
+        // not a repair: an attribute missing from the list was spelled without a prefix, which is
+        //   the answer `None` gives; nothing is put in place of a value.
+        let found = self
+            .prefixed
+            .binary_search_by(|(e, a, _)| (*e, *a).cmp(&(element, at)))
+            .ok()?;
+        self.prefixed.get(found).map(|(_, _, prefix)| &**prefix)
+    }
+
+    /// The namespace name `prefix` is bound to at the element `element`: the nearest declaration
+    /// on it or an ancestor (Namespaces in XML 1.0 section 6.1). `parents` is each element's
+    /// parent, by index.
+    #[must_use]
+    pub(crate) fn namespace(
+        &self,
+        element: usize,
+        prefix: &str,
+        parents: &[Option<usize>],
+    ) -> Option<&str> {
+        let mut at = Some(element);
+        while let Some(index) = at {
+            let declared = self
+                .get(index)?
+                .declarations
+                .iter()
+                .find(|(declared, _)| declared.as_str() == prefix);
+            if let Some((_, name)) = declared {
+                return Some(name);
+            }
+            at = parents.get(index).copied().flatten();
+        }
+        None
+    }
+
+    /// Each element's parent, by index; `None` for the root.
+    #[must_use]
+    pub(crate) fn parents(&self) -> Vec<Option<usize>> {
+        let mut parents = vec![None; self.elements.len()];
+        for (index, element) in self.elements.iter().enumerate() {
+            for &child in &element.children {
+                if let Some(slot) = parents.get_mut(child) {
+                    *slot = Some(index);
+                }
+            }
+        }
+        parents
     }
 
     /// The first child of `parent` with this local name.
@@ -357,7 +414,7 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
     // where the template's average is under two: 3.0 MiB of `xfa_dhl_shipment`'s template read
     // where 1.2 are used (ADR 4107).
     let mut attributes: Vec<(Name, String)> = Vec::new();
-    let mut spelled: Vec<(&str, &str)> = Vec::new(); // the tag's names, for `unique`
+    let mut tag = Tag::default();
     for token in tokens::Tokens::from_root(text, root) {
         let token = token.map_err(|error| XmlError::Malformed(error.to_string()))?;
         match token {
@@ -395,15 +452,13 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
                 if let Some(declared) = declared(prefix, local) {
                     element.declarations.push((declared, expanded.clone()));
                 }
-                unique(&mut spelled, prefix, local)?;
+                unique(&mut tag.spelled, prefix, local)?;
                 attributes.push((names.get(local), expanded));
             }
             Token::Open { span } => {
-                let element = open
-                    .last()
-                    .and_then(|&index| elements.get_mut(index))
-                    .ok_or_else(unbalanced)?;
-                element.attributes = moved(&mut attributes, &mut spelled);
+                let index = *open.last().ok_or_else(unbalanced)?;
+                let element = elements.get_mut(index).ok_or_else(unbalanced)?;
+                element.attributes = tag.moved(index, &mut attributes, &mut names);
                 if let Some(from) = content_from.last_mut() {
                     *from = span.end;
                 }
@@ -413,7 +468,7 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
                 let index = open.pop().ok_or_else(unbalanced)?;
                 content_from.pop();
                 let element = elements.get_mut(index).ok_or_else(unbalanced)?;
-                element.attributes = moved(&mut attributes, &mut spelled);
+                element.attributes = tag.moved(index, &mut attributes, &mut names);
                 element.end = span.end;
                 element.start_end = span;
             }
@@ -454,6 +509,7 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
     Ok(Tree {
         elements,
         kept_reference,
+        prefixed: tag.prefixed,
     })
 }
 
@@ -481,17 +537,36 @@ fn mismatched(qualified: &Name, prefix: &str, local: &str) -> XmlError {
     XmlError::Malformed(format!("<{qualified}> is closed by </{closing}>"))
 }
 
-/// Everything in `scratch`, moved into a list of its own allocated at their number; `scratch`
-/// keeps its capacity for the next start tag (ADR 4107), and `spelled`, the names [`unique`]
-/// compares with, is emptied for it.
-fn moved(
-    scratch: &mut Vec<(Name, String)>,
-    spelled: &mut Vec<(&str, &str)>,
-) -> Vec<(Name, String)> {
-    spelled.clear();
-    let mut kept = Vec::with_capacity(scratch.len());
-    kept.append(scratch);
-    kept
+/// The names of the start tag being read, and the prefixes of every tag's attributes so far.
+#[derive(Default)]
+struct Tag<'text> {
+    /// Each attribute's prefix and local name as spelled, which [`unique`] compares with.
+    spelled: Vec<(&'text str, &'text str)>,
+    /// What becomes [`Tree::prefixed`].
+    prefixed: Vec<(usize, usize, Name)>,
+}
+
+impl<'text> Tag<'text> {
+    /// Everything in `scratch`, moved into a list of its own allocated at their number, for the
+    /// element at `index`; `scratch` keeps its capacity for the next start tag (ADR 4107), the
+    /// prefix of each attribute spelled with one is noted, and the names are emptied for the
+    /// next tag.
+    fn moved(
+        &mut self,
+        index: usize,
+        scratch: &mut Vec<(Name, String)>,
+        names: &mut Names<'text>,
+    ) -> Vec<(Name, String)> {
+        for (at, &(prefix, _)) in self.spelled.iter().enumerate() {
+            if !prefix.is_empty() {
+                self.prefixed.push((index, at, names.get(prefix)));
+            }
+        }
+        self.spelled.clear();
+        let mut kept = Vec::with_capacity(scratch.len());
+        kept.append(scratch);
+        kept
+    }
 }
 
 /// The prefix an attribute declares a namespace for — empty for `xmlns` itself, the default — or
@@ -714,6 +789,26 @@ pub(crate) fn is_name(name: &str) -> bool {
 mod tests {
     use super::{XmlError, escape, parse};
     use std::sync::Arc;
+
+    /// An attribute's prefix is kept beside the tree, and resolves through the nearest
+    /// declaration of it on the element or an ancestor (Namespaces in XML 1.0 section 6.1).
+    #[test]
+    fn an_attributes_prefix_resolves_to_its_namespace() {
+        let tree = parse(
+            b"<a xmlns:q=\"urn:outer\"><b plain=\"1\" q:x=\"2\"/>\
+                           <c xmlns:q=\"urn:inner\" q:y=\"3\"/></a>",
+        )
+        .expect("XML");
+        let parents = tree.parents();
+        assert_eq!(tree.attribute_prefix(1, 0), None);
+        assert_eq!(tree.attribute_prefix(1, 1), Some("q"));
+        assert_eq!(tree.namespace(1, "q", &parents), Some("urn:outer"));
+        // `c`'s own declaration is its attribute 0, prefixed `xmlns`; its `q:y` is attribute 1.
+        assert_eq!(tree.attribute_prefix(2, 0), Some("xmlns"));
+        assert_eq!(tree.attribute_prefix(2, 1), Some("q"));
+        assert_eq!(tree.namespace(2, "q", &parents), Some("urn:inner"));
+        assert_eq!(tree.namespace(1, "undeclared", &parents), None);
+    }
 
     /// A start tag's end and an element's content are the ranges a splice needs, and an
     /// empty-element tag has no content range.

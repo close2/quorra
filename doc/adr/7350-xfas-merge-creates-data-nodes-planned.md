@@ -1,5 +1,7 @@
 # 7350 — XFA's merge creates data nodes: the construction planned
 
+**Amended 2026-12-14: built by ADR 7437**, which departs from this plan in one place (an exclusion group's made node is a data value, page 196).
+
 Session 2893. Status: **deferred** (the construction planned below; reopened by the round that takes `doc/todo/78`
 section 4a's second round, which owns `merge.rs` with this as its subject). Context: XFA 3.3 chapter 4, "Explicit
 Data References" (page 199) and "Match Attributes (Step 3)" (page 202); ADRs 3917, 7261, 7285.
