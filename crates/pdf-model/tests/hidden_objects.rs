@@ -128,11 +128,16 @@ fn hidden(bytes: Vec<u8>) -> BTreeSet<u32> {
 
 /// The three ways a tagged page skips an object whole are each stated: a form drawn inside a
 /// hidden section (§8.11.3.1), a form whose own `/OC` is off (Table 93), and an annotation whose
-/// `/OC` is off (§8.11.3.3).
+/// `/OC` is off (§8.11.3.3), with the appearance stream it would have drawn.
 #[test]
 fn a_form_inside_a_hidden_section_a_hidden_form_and_a_hidden_annotation_are_stated() {
     let after = "/OC /oc1 BDC /Fm1 Do EMC q 1 0 0 1 300 100 cm /Fm2 Do Q";
-    assert_eq!(hidden(page_of(after, true)), BTreeSet::from([13, 14, 15]));
+    // The annotation's appearance stream (object 16) with it: nothing of the annotation was drawn,
+    // and a marked-content reference's `/Stm` may name the stream (ADR 7349).
+    assert_eq!(
+        hidden(page_of(after, true)),
+        BTreeSet::from([13, 14, 15, 16])
+    );
 }
 
 /// A form drawn once shown and once hidden was shown, and what it drew is in `marked`: it is not
@@ -141,8 +146,8 @@ fn a_form_inside_a_hidden_section_a_hidden_form_and_a_hidden_annotation_are_stat
 fn a_form_the_page_also_draws_shown_is_not_hidden() {
     let shown_first = "/Fm1 Do /OC /oc1 BDC /Fm1 Do EMC";
     let shown_last = "/OC /oc1 BDC /Fm1 Do EMC /Fm1 Do";
-    assert_eq!(hidden(page_of(shown_first, true)), BTreeSet::from([15]));
-    assert_eq!(hidden(page_of(shown_last, true)), BTreeSet::from([15]));
+    assert_eq!(hidden(page_of(shown_first, true)), BTreeSet::from([15, 16]));
+    assert_eq!(hidden(page_of(shown_last, true)), BTreeSet::from([15, 16]));
 }
 
 /// The record exists for the structure tree, so a page whose document does not claim §14.8's rules
@@ -310,5 +315,114 @@ fn a_reading_that_draws_first_leaves_the_walk_and_says_so() {
     assert!(drawn.structure_deferred, "the walk was left, and said so");
     let numbers: BTreeSet<u32> = drawn.hidden_objects.iter().map(|id| id.number).collect();
     assert_eq!(numbers, BTreeSet::from([8]));
+    assert!(drawn.hidden_identifiers.is_empty());
+}
+
+/// One tagged page with two `Square` annotations a group the default configuration turns off
+/// hides, each drawing nothing on the page itself: object 8 states `/OC` and its normal appearance
+/// is object 9, whose sequence carries `/MCID 2` and which invokes the form `/Inner` (object 10,
+/// `/MCID 0`); object 11 states no `/OC`, and its normal appearance, object 12, states it instead and
+/// invokes the form `/Other` (object 13, `/MCID 1`). `/Inner` is also in the page's resources, so
+/// `content` may draw it.
+fn annotated_page(content: &str, marked: bool) -> Vec<u8> {
+    let appearance = "/P <</MCID 2>> BDC 0 0 1 rg 0 0 50 50 re f EMC /Inner Do";
+    let inner = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 100 Td (Inner) Tj ET EMC";
+    let other_appearance = "/Other Do";
+    let other = "/P <</MCID 1>> BDC BT /F1 24 Tf 20 50 Td (Other) Tj ET EMC";
+    let mark_info = if marked {
+        "/MarkInfo << /Marked true >>"
+    } else {
+        ""
+    };
+    let form = |extra: &str, body: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] {extra} /Length {} >>\n\
+             stream\n{body}\nendstream",
+            body.len()
+        )
+    };
+    let objects = [
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R {mark_info} \
+             /OCProperties << /OCGs [5 0 R] /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>"
+        ),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> /XObject << /Inner 10 0 R >> >> \
+         /Annots [8 0 R 11 0 R] /StructParents 0 >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /OCG /Name (parts) >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_owned(),
+        "<< /Type /StructTreeRoot /K [] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Square /Rect [500 20 560 80] /OC 5 0 R /P 3 0 R \
+         /AP << /N 9 0 R >> >>"
+            .to_owned(),
+        form(
+            "/Resources << /Font << /F1 6 0 R >> /XObject << /Inner 10 0 R >> >>",
+            appearance,
+        ),
+        form("/Resources << /Font << /F1 6 0 R >> >>", inner),
+        "<< /Type /Annot /Subtype /Square /Rect [400 20 460 80] /P 3 0 R /AP << /N 12 0 R >> >>"
+            .to_owned(),
+        form(
+            "/OC 5 0 R /Resources << /XObject << /Other 13 0 R >> >>",
+            other_appearance,
+        ),
+        form("/Resources << /Font << /F1 6 0 R >> >>", other),
+    ];
+    assemble(&objects)
+}
+
+/// What a hidden annotation's appearance stream invokes is stated hidden, and the identifiers it
+/// and those forms carry are stated by form, whichever route hid it: §8.11.3.3's `/OC` on the
+/// annotation, or Table 93's on the appearance stream, which §12.5.5 makes a form. §14.7.5.3 names
+/// an `XObject` "directly or indirectly referenced by a page description or an annotation" as a
+/// content item, so a structure element may name either form (ADR 7349). Nothing is reported.
+#[test]
+fn what_a_hidden_appearance_stream_invokes_is_stated_hidden_whichever_route_hid_it() {
+    let page = interpreted(annotated_page("", true));
+    let numbers: BTreeSet<u32> = page.hidden_objects.iter().map(|id| id.number).collect();
+    assert_eq!(numbers, BTreeSet::from([8, 9, 10, 11, 12, 13]));
+    assert_eq!(
+        identifiers(&page),
+        [(9, vec![2]), (10, vec![0]), (13, vec![1])]
+    );
+    assert_eq!(page.unsupported, Vec::new());
+    assert!(page.marked.is_empty(), "nothing it holds was interpreted");
+}
+
+/// A form a hidden appearance stream invokes that the page draws was shown, so neither record
+/// states it.
+#[test]
+fn a_form_a_hidden_appearance_invokes_that_the_page_draws_is_not_hidden() {
+    let page = interpreted(annotated_page("/Inner Do", true));
+    let numbers: BTreeSet<u32> = page.hidden_objects.iter().map(|id| id.number).collect();
+    assert_eq!(numbers, BTreeSet::from([8, 9, 11, 12, 13]));
+    assert_eq!(identifiers(&page), [(9, vec![2]), (13, vec![1])]);
+}
+
+/// The appearance walk is the skipped-form walk's, so it keeps its conditions: an untagged page
+/// reads nothing, and a reading that draws first leaves it and says so (ADR 3285). Which appearance
+/// a hidden annotation would have drawn is part of what that reading leaves; the annotation itself
+/// and an appearance stream whose own `/OC` is off are still stated.
+#[test]
+fn a_hidden_appearance_is_read_only_where_the_structure_asks() {
+    let untagged = interpreted(annotated_page("", false));
+    assert!(untagged.hidden_objects.is_empty());
+    assert!(untagged.hidden_identifiers.is_empty());
+    let document = Document::open(annotated_page("", true)).expect("the fixture opens");
+    let pages = Pages::new(&document);
+    let page = pages.get(0).expect("the page exists");
+    let mut drawing = pdf_model::view::ViewState::of(&document);
+    assert!(drawing.set_structure_deferred(true));
+    let drawn = pdf_model::content::interpret_with(&document, &page, &drawing);
+    assert!(drawn.structure_deferred, "the walk was left, and said so");
+    let numbers: BTreeSet<u32> = drawn.hidden_objects.iter().map(|id| id.number).collect();
+    assert_eq!(numbers, BTreeSet::from([8, 11, 12]));
     assert!(drawn.hidden_identifiers.is_empty());
 }

@@ -3275,6 +3275,91 @@ fn what_a_layer_hides_two_forms_down_or_without_a_stm_is_left_out_until_the_laye
     );
 }
 
+/// What a hidden annotation's appearance stream invokes leaves the accessibility tree too, and
+/// comes back with the layer (ADR 7349).
+///
+/// §12.5.5 makes an appearance stream a form `XObject`, so Table 93 skips one whose own `/OC` is off
+/// "as if there were no Do operator to invoke it", and §8.11.3.3 makes an annotation whose group is
+/// off not visible at all; either way what the appearance invokes is not drawn through it. Its
+/// bytes still name the forms it invokes (§7.8.3), and §14.7.5.3 lets a structure element name an
+/// `XObject` "directly or indirectly referenced by a page description or an annotation", so an
+/// element whose Table 357 `/Stm` names such a form is withheld by either route.
+#[test]
+fn what_a_hidden_appearance_invokes_is_left_out_until_the_layer_is_on() {
+    let names = |viewer: &Viewer| -> Vec<String> {
+        let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("the query always answers");
+        };
+        pages
+            .iter()
+            .flat_map(|page| page.nodes.iter())
+            .map(|node| node.name.trim().to_owned())
+            .collect()
+    };
+    let mut viewer = open_600_by_200(forms_a_hidden_appearance_invokes());
+    assert_eq!(
+        names(&viewer),
+        ["Chapter", "Shown"],
+        "both forms the hidden appearances invoke are withheld"
+    );
+    switch_the_one_group_on(&mut viewer);
+    assert_eq!(
+        names(&viewer),
+        ["Chapter", "Shown", "Inner", "Other"],
+        "with the layer on, both are back"
+    );
+}
+
+/// A tagged page: a `Sect` titled `Chapter` holding a `P` of `Shown` on the page; a `Square`
+/// annotation whose `/OC` names a group the default configuration turns off, its appearance
+/// invoking the form `/Inner` (a sequence of `Inner`); a `Square` annotation stating no `/OC`, whose
+/// appearance stream names that group and invokes the form `/Other` (a sequence of `Other`); and a
+/// `P` naming each of those sequences by `/Stm`.
+fn forms_a_hidden_appearance_invokes() -> Vec<u8> {
+    let content = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 150 Td (Shown) Tj ET EMC";
+    let inner = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 100 Td (Inner) Tj ET EMC";
+    let other = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 50 Td (Other) Tj ET EMC";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R \
+         /MarkInfo << /Marked true >> /OCProperties << /OCGs [5 0 R] \
+         /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> >> /Annots [12 0 R 14 0 R] \
+         /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /OCG /Name (parts) >>\nendobj\n\
+         6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n\
+         7 0 obj\n<< /Type /StructTreeRoot /K [8 0 R] >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /Sect /T (Chapter) /P 7 0 R /Pg 3 0 R \
+         /K [9 0 R 10 0 R 11 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R /K [0] >>\nendobj\n\
+         10 0 obj\n<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R \
+         /K << /Type /MCR /Stm 16 0 R /MCID 0 >> >>\nendobj\n\
+         11 0 obj\n<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R \
+         /K << /Type /MCR /Stm 17 0 R /MCID 0 >> >>\nendobj\n\
+         12 0 obj\n<< /Type /Annot /Subtype /Square /Rect [0 0 600 200] /OC 5 0 R /P 3 0 R \
+         /AP << /N 13 0 R >> >>\nendobj\n\
+         13 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] \
+         /Resources << /XObject << /Inner 16 0 R >> >> /Length 9 >>\n\
+         stream\n/Inner Do\nendstream\nendobj\n\
+         14 0 obj\n<< /Type /Annot /Subtype /Square /Rect [0 0 600 200] /P 3 0 R \
+         /AP << /N 15 0 R >> >>\nendobj\n\
+         15 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] /OC 5 0 R \
+         /Resources << /XObject << /Other 17 0 R >> >> /Length 9 >>\n\
+         stream\n/Other Do\nendstream\nendobj\n\
+         16 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] \
+         /Resources << /Font << /F1 6 0 R >> >> /Length {} >>\nstream\n{inner}\nendstream\nendobj\n\
+         17 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] \
+         /Resources << /Font << /F1 6 0 R >> >> /Length {} >>\nstream\n{other}\nendstream\nendobj\n",
+        content.len(),
+        inner.len(),
+        other.len()
+    );
+    assemble(&body)
+}
+
 /// A tagged page: a `Sect` titled `Chapter` holding a `P` of `Shown` on the page; the form `/Outer`
 /// drawn inside a section on a group the default configuration turns off, holding a sequence of
 /// `Bare` (`/MCID 5`) and invoking the form `/Inner`, which holds a sequence of `Deep`; a `P` whose

@@ -187,7 +187,8 @@ impl Interpreter<'_> {
     /// (§8.11.3.3) was asked before this, and both must show. A constructed appearance is no
     /// stream the file wrote and states none. The annotation and its stream are both recorded,
     /// because an object reference names the one and a marked-content reference's `/Stm` the
-    /// other (§14.7.5.2, §14.7.5.3).
+    /// other (§14.7.5.2, §14.7.5.3); a skipped stream is read for what it would have named, as a
+    /// skipped form is (ADR 7286, ADR 7349).
     fn appearance_skipped(
         &mut self,
         appearance: &crate::annotation::Appearance,
@@ -203,7 +204,30 @@ impl Interpreter<'_> {
         let presence = Presence::of(skipped);
         self.note_met_object(id, presence);
         self.note_met_object(appearance.source, presence);
+        if skipped && let crate::annotation::Content::Stored(stream) = &appearance.content {
+            self.walk_skipped_appearance(appearance.source, stream);
+        }
         skipped
+    }
+
+    /// What [`crate::annotation::decide`] is told of the page and the output an annotation is
+    /// drawn onto.
+    pub(super) fn annotation_geometry(&self, page: &Page) -> crate::annotation::ViewGeometry {
+        crate::annotation::ViewGeometry {
+            rotate: page.rotate,
+            // ISO 32000-2 §12.5.3's NoZoom keeps a size "on the screen" against "the
+            // magnification level at which the page itself is displayed"; a printed sheet is
+            // drawn at the job's scale and no screen's magnification reaches it (ADR 2813).
+            magnification: if self.view.purpose() == crate::optional_content::Purpose::Print {
+                None
+            } else {
+                self.view.magnification()
+            },
+            // §12.5.6.22's media, for a watermark stating Table 193's `/FixedPrint`: "When
+            // displaying a watermark annotation on-screen, interactive PDF processors shall
+            // use the dimensions of the media box".
+            media_box: page.media_box,
+        }
     }
 
     /// [`Self::draw_annotation`]'s body.
@@ -236,6 +260,7 @@ impl Interpreter<'_> {
             && !self.shows_optional_content(&oc)
         {
             self.note_met_object(id, Presence::HiddenByOptionalContent);
+            self.walk_hidden_annotation(dict, id, page);
             return;
         }
         // §12.6.4.11: a hide action "hides or shows one or more annotations on the screen
@@ -285,21 +310,7 @@ impl Interpreter<'_> {
             self.document,
             dict,
             view,
-            crate::annotation::ViewGeometry {
-                rotate: page.rotate,
-                // ISO 32000-2 §12.5.3's NoZoom keeps a size "on the screen" against "the
-                // magnification level at which the page itself is displayed"; a printed sheet is
-                // drawn at the job's scale and no screen's magnification reaches it (ADR 2813).
-                magnification: if self.view.purpose() == crate::optional_content::Purpose::Print {
-                    None
-                } else {
-                    self.view.magnification()
-                },
-                // §12.5.6.22's media, for a watermark stating Table 193's `/FixedPrint`: "When
-                // displaying a watermark annotation on-screen, interactive PDF processors shall
-                // use the dimensions of the media box".
-                media_box: page.media_box,
-            },
+            self.annotation_geometry(page),
             &self.layout_fonts,
         ) {
             crate::annotation::Decision::Nothing => {}

@@ -186,7 +186,7 @@ past the minimum for their contents' indirect matches, page 346's greedy matchin
 
 **The second round**, what the first declines out loud or leaves out:
 - data nodes created by the merge: a `dataRef` naming an absent node, with its ancestors and `[*]`'s
-  next instance (page 199), and attributes matched as data values (step 3, page 202);
+  next instance (page 199), and attributes matched as data values (step 3, page 202), planned in ADR 7350;
 - several records under `xfa:data`, each bound in turn (page 182's current record), and a global's
   index matched to the record's (page 247).
 

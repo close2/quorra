@@ -93,3 +93,6 @@ narrowed construction predicts.
   element reads** (ADR 3285): a reading wanted for its marks first — page one at launch, a page on the screen — leaves it
   and sets `structure_deferred`, and the reading the structure asks for walks. `launch_path` and `turn_path` therefore
   pay nothing; a text or accessibility query on such a page pays the walk once.
+
+**Amended (session 2893).** The appearance stream's case is built: ADR 7349 enters the same walk from both hidden
+appearance routes.
