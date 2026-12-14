@@ -844,7 +844,7 @@ pub fn decode_reported(
     match filter {
         b"FlateDecode" | b"Fl" => flate(data, limits),
         b"LZWDecode" | b"LZW" => lzw(data, early_change(parms)?, limits),
-        b"ASCIIHexDecode" | b"AHx" => Ok(ascii_hex(data)),
+        b"ASCIIHexDecode" | b"AHx" => ascii_hex(data, limits),
         b"ASCII85Decode" | b"A85" => ascii85(data, limits),
         b"RunLengthDecode" | b"RL" => run_length(data, limits),
         // Not a compression filter: it names the crypt filter the stream is encrypted under,
@@ -854,7 +854,7 @@ pub fn decode_reported(
         // nothing defines left the stream `decryption_failed` there, encrypted document or not
         // (ADR 3283), so what reaches this stage is plaintext and passes through.
         // not a repair: ISO 32000-2 §7.4.10, the Crypt filter names a decryption already applied.
-        b"Crypt" => Ok(Decoded::whole(data)),
+        b"Crypt" => crypt(data, limits),
         _ => Err(FilterRefusal::Unsupported),
     }
 }
@@ -3185,13 +3185,14 @@ fn finish(out: &[u8], damage: Option<Damage>, limits: Limits) -> Result<Decoded,
 /// `ascii_hex_reports_a_digit_written_over_and_the_pairs_after_it_are_out_of_step` pin both
 /// halves.
 ///
-/// **The one filter here that takes no [`Limits`], and the reason is the clause's arithmetic
-/// rather than an omission.** One byte comes out for every two that go in, so this is a 2:1
-/// contraction and no file can inflate through it; the raw bytes are already bounded by
-/// `max_stream_len` where the parser reads them (`Parser::parse_stream_data`), which is what makes
-/// that bound "raw or decoded" rather than only the second. `Document::pumping` states the
-/// same ratio for the road not taken.
-fn ascii_hex(data: &[u8]) -> Decoded {
+/// **Held to [`Limits::max_stream_len`] like every other stage, although no file can inflate
+/// through it.** One byte comes out for every two that go in, so as the first stage of a chain
+/// its output is under half of raw bytes the parser already bounded. A later stage's input is
+/// not raw bytes: it is the stage before it's output, and [`ChainBudget::decode_stage`] runs a
+/// stage under what the chain's earlier stages left, which a 2:1 contraction of a stage that
+/// spent most of the budget passes. A stage that checks nothing is a stage the chain's budget
+/// charges without refusing (ADR 7165, after ADR 7134).
+fn ascii_hex(data: &[u8], limits: Limits) -> Result<Decoded, FilterRefusal> {
     let mut out = Vec::new();
     let mut pending: Option<u8> = None;
     let mut foreign = false;
@@ -3218,6 +3219,11 @@ fn ascii_hex(data: &[u8]) -> Decoded {
             Some(high) => out.push(high.saturating_mul(16).saturating_add(value)),
             None => pending = Some(value),
         }
+        if out.len() > limits.max_stream_len {
+            return Err(FilterRefusal::TooLarge {
+                limit: limits.max_stream_len,
+            });
+        }
     }
     // A repair, recorded by the document as syntax/stream-data-damaged (ADR 3477).
     if !reached_eod {
@@ -3225,19 +3231,45 @@ fn ascii_hex(data: &[u8]) -> Decoded {
         // for every other filter with a marker (ADR 3281). The odd-digit rule is stated "[i]f
         // the filter encounters the EOD marker", so a digit left without its pair here is the
         // half of a byte the cut took, and it is not padded into one.
-        return Decoded::damaged(out, Damage::Truncated);
+        return Ok(Decoded::damaged(out, Damage::Truncated));
     }
     // "If the filter encounters the EOD marker after reading an odd number of hexadecimal
     // digits, it shall behave as if a 0 (zero) followed the last digit."
     // not a repair: ISO 32000-2 §7.4.2, an odd digit before EOD behaves as if a 0 followed it.
     if let Some(high) = pending {
         out.push(high.saturating_mul(16));
+        if out.len() > limits.max_stream_len {
+            return Err(FilterRefusal::TooLarge {
+                limit: limits.max_stream_len,
+            });
+        }
     }
-    if foreign {
+    Ok(if foreign {
         Decoded::damaged(out, Damage::ForeignCharacter)
     } else {
         Decoded::whole(out)
+    })
+}
+
+/// Passes a `/Crypt` stage's bytes through, ISO 32000-2 §7.4.10, held to
+/// [`Limits::max_stream_len`].
+///
+/// > The Crypt filter shall be the first filter in the Filter array entry.
+///
+/// The decryption ran when the object was read ([`decode_reported`] says why), so the stage's
+/// output is its input, and as the first stage that input is the raw bytes. **It is still a stage,
+/// and a stage answers to the bound it is given**: the raw bytes were bounded where the parser read
+/// them, but a caller may run the chain under less
+/// than the document's whole bound — the decoded-stream memo does, to learn whether a decode
+/// outgrows what it would keep — and a stage that passes more than it was given through without a
+/// refusal is a stage that bound never reaches (ADR 7165).
+fn crypt(data: &[u8], limits: Limits) -> Result<Decoded, FilterRefusal> {
+    if data.len() > limits.max_stream_len {
+        return Err(FilterRefusal::TooLarge {
+            limit: limits.max_stream_len,
+        });
     }
+    Ok(Decoded::whole(data))
 }
 
 /// Decodes `ASCII85Decode`, ISO 32000-2 §7.4.3.

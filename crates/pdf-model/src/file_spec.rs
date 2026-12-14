@@ -209,6 +209,46 @@ impl FileSpec {
         }
     }
 
+    /// The stored bytes of the strings [`Self::parse`] copies out of `object`: the whole string of
+    /// the string form, and of the dictionary form the strings [`Self::from_dictionary`] reads —
+    /// Table 43's `/F` or the first platform key standing in for it, `/UF`, `/Desc` and `/ID`'s
+    /// two. Nothing for anything else, which `parse` declines. An action walk charges this before
+    /// it reads a file specification an action names, so that one specification named by every
+    /// action of a chain is decoded under the walk's one allowance (ADR 7166).
+    #[must_use]
+    pub fn stated_bytes(document: &Document, object: &Object) -> u64 {
+        // not a repair: a length in memory always fits 64 bits; were it not to, the largest
+        //   charge refuses it.
+        let length = |bytes: &[u8]| u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        match document.resolve(object) {
+            Object::String(bytes) => length(&bytes),
+            Object::Dictionary(dict) => {
+                let string = |key: &str| match document.get_key(&dict, key) {
+                    Object::String(bytes) => Some(length(&bytes)),
+                    _ => None,
+                };
+                // The same order `from_dictionary` reads them in: `/F`, else the first platform key.
+                let name =
+                    string("F").or_else(|| ["DOS", "Mac", "Unix"].into_iter().find_map(&string));
+                let id = document.get_key(&dict, "ID").as_array().and_then(|items| {
+                    match (items.first(), items.get(1)) {
+                        (Some(Object::String(first)), Some(Object::String(second))) => {
+                            Some(length(first).saturating_add(length(second)))
+                        }
+                        _ => None,
+                    }
+                });
+                // A string the dictionary does not hold is one `from_dictionary` copies nothing of,
+                // so it adds nothing to the sum.
+                [name, string("UF"), string("Desc"), id]
+                    .into_iter()
+                    .flatten()
+                    .fold(0, u64::saturating_add)
+            }
+            _ => 0,
+        }
+    }
+
     /// Reads Table 43.
     #[must_use]
     pub fn from_dictionary(document: &Document, dict: &Dictionary) -> Self {

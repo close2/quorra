@@ -261,3 +261,105 @@ fn a_shared_field_name_named_by_every_action_of_a_chain_is_read_under_one_allowa
     });
     outcome.assert_within_bounds();
 }
+
+/// A page-open chain of 255 actions under the walk's string allowance (ADR 7166): action 5 is
+/// `first` and names the chain's other 254 occurrences, each of action 7, `repeated`; object 6 is
+/// `shared`. Answers how many actions the walk performs and whether the allowance's cut is named,
+/// read in a child under a 64 MiB counted ceiling.
+fn string_chain(first: &str, shared: Vec<u8>, repeated: &str) -> (usize, bool) {
+    let next = hostile_shapes::references(7, 254);
+    let document = document(
+        "",
+        "/AA << /O 5 0 R >>",
+        vec![
+            format!("<< {first} /Next [{next}] >>").into_bytes(),
+            shared,
+            format!("<< {repeated} >>").into_bytes(),
+        ],
+    );
+    let page = document.resolve(&Object::Reference(ObjectId::new(3, 0)));
+    let page = page.as_dict().expect("page one");
+    let actions =
+        pdf_model::action::for_page(&document, page, pdf_model::action::PageTrigger::Open);
+    let named = document
+        .cuts()
+        .iter()
+        .any(|cut| cut.bound.name == "model/action-name-bytes");
+    (actions.len(), named)
+}
+
+/// A string of a mebibyte, written as a PDF literal string.
+fn mebibyte_string() -> Vec<u8> {
+    let mut string = b"(".to_vec();
+    string.extend(std::iter::repeat_n(b'a', 1 << 20));
+    string.push(b')');
+    string
+}
+
+/// The bounds every string chain below is read under.
+fn string_bounds() -> Bounds {
+    Bounds::new(Duration::from_secs(20), 64 << 20).counted_by(
+        crate::counting_allocator::count_from_here,
+        crate::counting_allocator::peak,
+    )
+}
+
+/// Table 210's `/URI` (ADR 7166, after ADR 7133): 255 `URI` actions each naming object 6, one
+/// string of a mebibyte, which `uri` reads through the reference and copies once per action.
+/// Sixteen are performed under the allowance's 2^24 bytes and the cut is named; with the URI
+/// uncharged, the child passed its 64 MiB ceiling.
+#[test]
+fn a_shared_uri_named_by_every_action_of_a_chain_is_read_under_one_allowance() {
+    let outcome = hostile_shapes::in_a_child(string_bounds(), || {
+        let (performed, named) = string_chain(
+            "/S /URI /URI 6 0 R",
+            mebibyte_string(),
+            "/S /URI /URI 6 0 R",
+        );
+        assert_eq!(
+            performed, 16,
+            "sixteen URIs of a mebibyte are the allowance"
+        );
+        assert!(named, "the cut is named");
+    });
+    outcome.assert_within_bounds();
+}
+
+/// Table 209's `/D` as a thread's title: one `Thread` action with a direct title of a mebibyte,
+/// performed by each of the chain's 254 occurrences of it, each decoding the title again. Object 6
+/// is unused. Sixteen are performed and the cut is named.
+#[test]
+fn a_thread_title_read_by_every_occurrence_of_one_action_is_read_under_one_allowance() {
+    let outcome = hostile_shapes::in_a_child(string_bounds(), || {
+        let mut title = b"/S /Thread /D ".to_vec();
+        title.extend_from_slice(&mebibyte_string());
+        let title = String::from_utf8(title).expect("ASCII");
+        let (performed, named) = string_chain("/S /Thread /D 0", b"null".to_vec(), &title);
+        assert_eq!(
+            performed, 17,
+            "the first action's index and sixteen titles of a mebibyte"
+        );
+        assert!(named, "the cut is named");
+    });
+    outcome.assert_within_bounds();
+}
+
+/// §7.11.1's string form, as the `/F` of a `GoToR` (Table 205): 255 actions each naming object 6,
+/// one file specification string of a mebibyte that `FileSpec::parse` copies once per action.
+/// Sixteen are performed and the cut is named.
+#[test]
+fn a_shared_file_specification_named_by_every_action_of_a_chain_is_read_under_one_allowance() {
+    let outcome = hostile_shapes::in_a_child(string_bounds(), || {
+        let (performed, named) = string_chain(
+            "/S /GoToR /F 6 0 R /D [0 /Fit]",
+            mebibyte_string(),
+            "/S /GoToR /F 6 0 R /D [0 /Fit]",
+        );
+        assert_eq!(
+            performed, 16,
+            "sixteen file specifications of a mebibyte are the allowance"
+        );
+        assert!(named, "the cut is named");
+    });
+    outcome.assert_within_bounds();
+}

@@ -1665,7 +1665,7 @@ pub fn read(document: &Document, entry: &Object) -> Vec<Action> {
         path: BTreeSet::new(),
         visits: 0,
         entries: Allowance::new(&crate::repair::ACTION_ARRAY_ENTRIES, WALK_ENTRIES),
-        name_bytes: Allowance::new(&crate::repair::ACTION_NAME_BYTES, DISPLAYED_TEXT_BYTES),
+        string_bytes: Allowance::new(&crate::repair::ACTION_NAME_BYTES, DISPLAYED_TEXT_BYTES),
         cut: false,
     };
     walk.push(document, entry);
@@ -1697,16 +1697,17 @@ struct Walk {
     /// the walk, so the walk holds the allowance, and each action's array is charged its length
     /// before it is read ([`stated_entries`]).
     entries: Allowance,
-    /// The stored bytes of the field names the actions decode, over the whole flattening (review
-    /// 2497's D07, ADR 7133).
+    /// The stored bytes of the strings the actions decode, over the whole flattening (review
+    /// 2497's D07, ADRs 7133 and 7166).
     ///
     /// [`Self::entries`] counts a `/Fields` or `/T` array's entries and never measures them, and
-    /// one text string of a mebibyte in an array named by every action of a chain is decoded once
-    /// per action. The figure is [`DISPLAYED_TEXT_BYTES`], ADR 4455's bound on the text one
-    /// host-side read decodes, because the walk is one such read; each action is charged its
-    /// names' stored bytes before it is read ([`stated_name_bytes`]).
-    name_bytes: Allowance,
-    /// Whether [`Self::entries`] or [`Self::name_bytes`] refused a charge, which ends the walk
+    /// one text string of a mebibyte named by every action of a chain — a field name, a URI, a
+    /// thread's title, a file specification — is decoded once per action. The figure is
+    /// [`DISPLAYED_TEXT_BYTES`], ADR 4455's bound on the text one host-side read decodes, because
+    /// the walk is one such read; each action is charged its strings' stored bytes before it is
+    /// read ([`stated_string_bytes`]).
+    string_bytes: Allowance,
+    /// Whether [`Self::entries`] or [`Self::string_bytes`] refused a charge, which ends the walk
     /// where it is.
     cut: bool,
 }
@@ -1741,14 +1742,14 @@ impl Walk {
             // allowance cannot carry is not performed in part: changing half the groups a
             // `SetOCGState` names, or resetting half the fields, is no action the file stated.
             let at = entered.map_or(Site::WholeFile, Site::Object);
-            // The entries first, so that the array `stated_name_bytes` counts through is one the
-            // entries allowance has carried.
+            // The entries first, so that the array `stated_string_bytes` counts through is one
+            // the entries allowance has carried.
             let charged = self
                 .entries
                 .charge(stated_entries(document, dict), at)
                 .and_then(|()| {
-                    self.name_bytes
-                        .charge(stated_name_bytes(document, dict), at)
+                    self.string_bytes
+                        .charge(stated_string_bytes(document, dict), at)
                 });
             if let Err(cut) = charged {
                 document.record_cut(cut);
@@ -1802,16 +1803,21 @@ fn stated_entries(document: &Document, dict: &Dictionary) -> u64 {
         .map_or(0, |items| u64::try_from(items.len()).unwrap_or(u64::MAX))
 }
 
-/// The stored bytes of the field names [`one`] will decode out of `dict`: the direct text strings
-/// of Table 214's `/T`, which [`hide`] reads as field names, and of the `/Fields` of Tables 239 and
-/// 241, which [`field_targets`] reads as field names; nothing for the rest. A reference in either
-/// is an identity those readers keep without decoding, so it is charged nothing here.
-fn stated_name_bytes(document: &Document, dict: &Dictionary) -> u64 {
-    let key = match document.get_key(dict, "S").as_name().map(Name::as_bytes) {
-        Some(b"Hide") => "T",
-        Some(b"ResetForm" | b"SubmitForm") => "Fields",
-        _ => return 0,
-    };
+/// The stored bytes of the strings [`one`] will decode out of `dict`, by the action `/S` names.
+///
+/// - Table 214's `/T` ([`hide`]) and the `/Fields` of Tables 239 and 241 ([`field_targets`]): the
+///   direct text strings, which those readers decode as field names. A reference in either is an
+///   identity they keep without decoding, so it is charged nothing.
+/// - Table 210's `/URI` ([`uri`]), which is read through a reference.
+/// - Table 209's `/D` when it is a thread's title ([`thread`]); a reference there is the thread
+///   itself, kept undecoded.
+/// - The `/F` file specification of `GoToR`, `GoToE`, `Launch`, `Thread`, `ImportData` and
+///   `SubmitForm`, each read by [`crate::file_spec::FileSpec::parse`], charged
+///   [`crate::file_spec::FileSpec::stated_bytes`].
+///
+/// Nothing for the rest. `Named`'s `/N` is matched against Table 215's four names and no byte of
+/// it is copied, so it decodes nothing to charge (ADR 7166).
+fn stated_string_bytes(document: &Document, dict: &Dictionary) -> u64 {
     // not a repair: a length in memory always fits 64 bits; were it not to, the largest charge
     //   refuses it.
     let stored = |item: &Object| match item {
@@ -1819,12 +1825,29 @@ fn stated_name_bytes(document: &Document, dict: &Dictionary) -> u64 {
         _ => 0,
     };
     // not a repair: an absent entry is carried as null, no value is substituted.
-    let stated = dict.get(key).cloned().unwrap_or(Object::Null);
-    match document.resolve(&stated) {
+    let entry = |key: &str| dict.get(key).cloned().unwrap_or(Object::Null);
+    let file = || crate::file_spec::FileSpec::stated_bytes(document, &entry("F"));
+    match document.get_key(dict, "S").as_name().map(Name::as_bytes) {
+        Some(b"Hide") => field_name_bytes(document, &entry("T"), stored),
+        Some(b"ResetForm") => field_name_bytes(document, &entry("Fields"), stored),
+        Some(b"SubmitForm") => {
+            field_name_bytes(document, &entry("Fields"), stored).saturating_add(file())
+        }
+        Some(b"URI") => stored(&document.get_key(dict, "URI")),
+        Some(b"Thread") => stored(&entry("D")).saturating_add(file()),
+        Some(b"GoToR" | b"GoToE" | b"Launch" | b"ImportData") => file(),
+        _ => 0,
+    }
+}
+
+/// The direct strings of a `/T` or `/Fields` entry, `stated` itself or the entries of the array it
+/// resolves to, each measured by `stored`.
+fn field_name_bytes(document: &Document, stated: &Object, stored: impl Fn(&Object) -> u64) -> u64 {
+    match document.resolve(stated) {
         Object::Array(items) => items
             .iter()
             .fold(0, |sum: u64, item| sum.saturating_add(stored(item))),
-        _ => stored(&stated),
+        _ => stored(stated),
     }
 }
 

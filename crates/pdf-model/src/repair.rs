@@ -459,12 +459,14 @@ pdf_syntax::bound_classes! {
     ACTION_ARRAY_ENTRIES = "model/action-array-entries",
         "array entries read into actions, per flattening of one action and its /Next tree",
         "the action whose arrays would pass the allowance, and every action after it, is not performed";
-    /// Stored bytes of the field names the actions of one `/Next` tree decode: the text strings
-    /// of Table 214's `/T` and of the `/Fields` of Tables 239 and 241 (review 2497, D07; ADR 7133).
+    /// Stored bytes of the strings the actions of one `/Next` tree decode: the field names of
+    /// Table 214's `/T` and of the `/Fields` of Tables 239 and 241, Table 210's `/URI`, Table 209's
+    /// thread title and the file specifications the actions name (review 2497, D07; ADRs 7133 and
+    /// 7166). The name is the bound's published identity and predates the wider charge.
     ACTION_NAME_BYTES = "model/action-name-bytes",
-        "stored bytes of field names read into actions, per flattening of one action and its /Next \
-         tree",
-        "the action whose field names would pass the allowance, and every action after it, is not \
+        "stored bytes of the strings read into actions (field names, URIs, thread titles, file \
+         specifications), per flattening of one action and its /Next tree",
+        "the action whose strings would pass the allowance, and every action after it, is not \
          performed";
     /// Objects entered reading one configuration's §8.11.4.3 `/Order` (review 2491, Q05).
     OPTIONAL_CONTENT_ORDER_ENTRIES = "model/optional-content-order-entries",
