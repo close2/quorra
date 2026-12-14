@@ -378,6 +378,148 @@ fn other_widgets(
     }
 }
 
+/// The text values the removal takes from the fields whose widgets it removed: each text string
+/// a removed widget or a field above it states as `/V` or `/DV` (Table 226), a trimmed line each,
+/// for the search of what restates them ([`survivors`], [`restating_scripts`]; 2324-D10).
+///
+/// A name — a button's on state — is not taken: every kept widget's `/AP` names it as well, so a
+/// script naming it restates nothing the file does not already keep.
+pub(super) fn removed_values(document: &Document, removed: &HashSet<ObjectId>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut ordered: Vec<ObjectId> = removed.iter().copied().collect();
+    ordered.sort_by_key(|id| id.number);
+    for widget in ordered {
+        let mut at = Some(widget);
+        let mut depth = 0;
+        while let Some(id) = at
+            && depth < MAX_DEPTH
+        {
+            depth = depth.saturating_add(1);
+            let Some(dict) = document.get(id).as_dict().cloned() else {
+                break;
+            };
+            if id != widget
+                || document
+                    .get_key(&dict, "Subtype")
+                    .as_name()
+                    .is_some_and(|name| name.as_bytes() == b"Widget")
+            {
+                for key in ["V", "DV"] {
+                    let value = document.get_key(&dict, key);
+                    let strings: Vec<&[u8]> = match &value {
+                        Object::String(bytes) => vec![bytes.as_ref()],
+                        Object::Array(items) => items
+                            .iter()
+                            .filter_map(|item| match item {
+                                Object::String(bytes) => Some(bytes.as_ref()),
+                                _ => None,
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    for bytes in strings {
+                        out.extend(
+                            pdf_syntax::text_string(bytes)
+                                .lines()
+                                .map(str::trim)
+                                .filter(|line| line.chars().any(char::is_alphanumeric))
+                                .map(str::to_owned),
+                        );
+                    }
+                }
+            } else {
+                break;
+            }
+            at = dict.get("Parent").and_then(Object::as_reference);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Each script the output would carry that spells one of `values`, the values of the fields the
+/// removal emptied: one phrase each, naming the action by its path from the catalog.
+///
+/// A script is the `/JS` of §12.6.4.17's JavaScript action and of §12.6.4.14's rendition action,
+/// a text string or a stream, wherever the catalog reaches it — a field's `/AA` calculation or
+/// format, a document-level script in the `/JavaScript` name tree, an `/OpenAction`. A reader
+/// that runs it writes the value back into the field whose `/V` the removal took, so the trace is
+/// not a copy outside the region left for the reader to judge but the field's value restored, and
+/// the redaction refuses rather than writing it (2324-D10). An annotation the removal takes is
+/// not read: it is written as the null object, its actions with it.
+pub(super) fn restating_scripts(
+    document: &Document,
+    root: ObjectId,
+    removed: &HashSet<ObjectId>,
+    values: &[String],
+) -> Vec<String> {
+    if values.is_empty() {
+        return Vec::new();
+    }
+    let start = Path {
+        text: String::new(),
+        draws: false,
+    };
+    let mut queue: VecDeque<(Object, Path, usize)> = VecDeque::new();
+    queue.push_back((Object::Reference(root), start, 0));
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut out = Vec::new();
+    while let Some((object, path, depth)) = queue.pop_front() {
+        if depth >= MAX_DEPTH {
+            continue;
+        }
+        let next = depth.saturating_add(1);
+        let dict = match object {
+            Object::Reference(id) => {
+                if removed.contains(&id) || !seen.insert(id) {
+                    continue;
+                }
+                queue.push_back((document.get(id), path, 0));
+                continue;
+            }
+            Object::Array(items) => {
+                for item in items.iter() {
+                    queue.push_back((item.clone(), path.element(), next));
+                }
+                continue;
+            }
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => stream.dict.clone(),
+            _ => continue,
+        };
+        if script_holds(document, &dict, values) {
+            let place = if path.text.is_empty() {
+                "the catalog"
+            } else {
+                &path.text
+            };
+            out.push(format!("the script at {place}"));
+        }
+        for (key, value) in dict.iter() {
+            let key = String::from_utf8_lossy(key.as_bytes());
+            queue.push_back((value.clone(), path.key(&key), next));
+        }
+    }
+    out
+}
+
+/// Whether `dict`'s `/JS`, as a text string or a stream's decoded data, spells one of `values`.
+fn script_holds(document: &Document, dict: &Dictionary, values: &[String]) -> bool {
+    let spells = |bytes: &[u8]| {
+        readings(bytes)
+            .iter()
+            .any(|text| values.iter().any(|value| holds(text, value)))
+    };
+    match document.get_key(dict, "JS") {
+        Object::String(bytes) => spells(&bytes),
+        Object::Stream(stream) => document
+            .decoded_stream_data(&stream)
+            .is_some_and(|data| spells(&data)),
+        _ => false,
+    }
+}
+
 /// A field's `/FT`, inherited from its ancestors where it states none (Table 226).
 fn field_type(document: &Document, field: ObjectId) -> Option<Vec<u8>> {
     let mut at = Some(field);

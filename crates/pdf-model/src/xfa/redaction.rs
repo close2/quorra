@@ -38,6 +38,16 @@
 //! region binds as well (emptying it would break §K.2's rule for that field), and a `form` packet
 //! holding a field of the name that its path does not reach. Leaving the value would answer
 //! neither clause, so an uncertain splice is never written.
+//!
+//! **A value the packets restate goes with the resource as well** (2324-D10). A template's
+//! `script` — an `initialize` or `calculate` event's `this.rawValue = "…"` — runs when a reader that
+//! runs scripts opens the form and writes the value back into the field the splice emptied, and a
+//! `caption` or an `assist` (its tool tip, its spoken text) shows it beside the field. Each is
+//! read, in the template and the `form` packet, for every removed value — the text of each place
+//! emptied and the field's own `/V` and `/DV` — and one that holds a value sends the resource
+//! whole, which takes the script with it and says so. A choice list's `items` is not read: it
+//! lists the options the field offers, as the `/Opt` the redaction keeps does, and says nothing of
+//! which one was chosen.
 
 use std::ops::Range;
 
@@ -142,6 +152,20 @@ pub enum Unclearable {
         /// The kept field's qualified name.
         other: String,
     },
+    /// A script, caption or assist of a packet restates a removed value, so a reader that runs or
+    /// shows it would put the value back (2324-D10).
+    #[error(
+        "an element {element} of its {packet} packet restates the value of field {field}, which a \
+         reader running its scripts would write back and a reader showing it would show"
+    )]
+    Restated {
+        /// The removed field's qualified name.
+        field: String,
+        /// The element's local name: `script`, `caption` or `assist`.
+        element: &'static str,
+        /// The packet that holds it: `template` or `form`.
+        packet: &'static str,
+    },
     /// A kept field binds its data by a rule this reader does not follow, so whether it shows the
     /// emptied value cannot be told.
     #[error(
@@ -173,6 +197,16 @@ struct Packet {
     text: String,
     tree: xml::Tree,
 }
+
+/// A removed field and the values the redaction takes from it, each a line of text, for the
+/// search of what restates them.
+struct Removed {
+    field: String,
+    values: Vec<String>,
+}
+
+/// Each stream's splices, in the order the streams were first reached.
+type ByStream = Vec<(ObjectId, Splices)>;
 
 /// The ranges of one stream's text to empty, and the phrases naming them.
 #[derive(Default)]
@@ -214,14 +248,18 @@ pub fn redacted(document: &Document, fields: &[String]) -> Option<Redacted> {
         Ok(packets) => packets,
         Err(reason) => return whole(reason),
     };
-    match splices(
+    let (by_stream, removed) = match splices(
         document,
         &resource,
         &template_packet,
         form_packet.as_ref(),
         fields,
     ) {
-        Ok(by_stream) => Some(Redacted::Spliced(rewritten(
+        Ok(found) => found,
+        Err(reason) => return whole(reason),
+    };
+    match restating(&template_packet, form_packet.as_ref(), &removed) {
+        Ok(()) => Some(Redacted::Spliced(rewritten(
             &resource,
             &template_packet,
             form_packet.as_ref(),
@@ -329,14 +367,15 @@ fn repeated<N: AsRef<str>>(names: impl Iterator<Item = N>) -> Result<(), Unclear
     Ok(())
 }
 
-/// Every range to empty, by stream, for the values of `fields` in the three places.
+/// Every range to empty, by stream, for the values of `fields` in the three places, and each
+/// field with the values it loses.
 fn splices(
     document: &Document,
     resource: &Resource,
     template_packet: &Packet,
     form_packet: Option<&(Packet, usize)>,
     fields: &[String],
-) -> Result<Vec<(ObjectId, Splices)>, Unclearable> {
+) -> Result<(ByStream, Vec<Removed>), Unclearable> {
     let template = &resource.template;
     let datasets = &resource.datasets;
     let form_template = form_packet.map(|(packet, root)| {
@@ -347,14 +386,20 @@ fn splices(
     });
     let mut by_stream: Vec<(ObjectId, Splices)> = Vec::new();
     let mut emptied_data: Vec<usize> = Vec::new();
+    let table = crate::view::widgets_by_field_name(document);
+    let mut removed: Vec<Removed> = Vec::new();
     for field in fields {
         let target = template
             .resolve(field)
             .ok_or_else(|| Unclearable::NoSuchField {
                 field: field.clone(),
             })?;
+        let mut values = table
+            .get(field)
+            .map_or_default(|widgets| stated_values(document, widgets));
 
         let ranges = value_ranges(&template_packet.tree, template, target);
+        values.extend(ranges_text(&template_packet.text, &ranges));
         if !ranges.is_empty() {
             let splices = splices_of(&mut by_stream, template_packet.stream);
             splices.ranges.extend(ranges);
@@ -373,6 +418,7 @@ fn splices(
             && let Some(range) = datasets.tree().get(element).and_then(content)
         {
             emptied_data.push(element);
+            values.extend(ranges_text(datasets.text(), std::slice::from_ref(&range)));
             let splices = splices_of(&mut by_stream, resource.datasets_stream);
             splices.ranges.push(range);
             splices
@@ -390,6 +436,7 @@ fn splices(
                 }
                 None => Vec::new(),
             };
+            values.extend(ranges_text(&packet.text, &ranges));
             if !ranges.is_empty() {
                 let splices = splices_of(&mut by_stream, packet.stream);
                 splices.ranges.extend(ranges);
@@ -398,9 +445,138 @@ fn splices(
                     .push(format!("the form packet's value of field {field}"));
             }
         }
+        values.sort();
+        values.dedup();
+        removed.push(Removed {
+            field: field.clone(),
+            values,
+        });
     }
     shared_elsewhere(document, template, datasets, fields, &emptied_data)?;
-    Ok(by_stream)
+    Ok((by_stream, removed))
+}
+
+/// The text strings a field states as its value and its default (Table 226's `/V` and `/DV`), on
+/// each widget and each field above it, a line each.
+///
+/// A name — a button's state — is not taken: it names an appearance state every kept widget's
+/// `/AP` names as well, so a script naming it restates nothing the file does not keep.
+fn stated_values(document: &Document, widgets: &[ObjectId]) -> Vec<String> {
+    let mut out = Vec::new();
+    for &widget in widgets {
+        let mut at = Some(widget);
+        let mut depth = 0usize;
+        while let Some(id) = at
+            && depth < crate::forms_data::MAX_FIELD_DEPTH
+        {
+            depth = depth.saturating_add(1);
+            let Some(dict) = document.get(id).as_dict().cloned() else {
+                break;
+            };
+            for key in ["V", "DV"] {
+                match document.get_key(&dict, key) {
+                    Object::String(bytes) => out.extend(lines(&pdf_syntax::text_string(&bytes))),
+                    Object::Array(items) => {
+                        for item in items.iter() {
+                            if let Object::String(bytes) = document.resolve(item) {
+                                out.extend(lines(&pdf_syntax::text_string(&bytes)));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            at = dict.get("Parent").and_then(Object::as_reference);
+        }
+    }
+    out
+}
+
+/// The text of each of `ranges` of `text`, XML's references expanded, a line each.
+fn ranges_text(text: &str, ranges: &[Range<usize>]) -> Vec<String> {
+    let mut out = Vec::new();
+    for range in ranges {
+        let mut expanded = String::new();
+        // not a repair: the range is the parser's own, on character boundaries of `text`; a
+        // reference left unexpanded is kept as written, which is what is searched for.
+        let _ = xml::unescape_noting(text.get(range.clone()).unwrap_or_default(), &mut expanded);
+        out.extend(lines(&expanded));
+    }
+    out
+}
+
+/// Each line of `text`, trimmed, that holds a letter or a digit: a value of spaces or punctuation
+/// alone would be found in every script.
+fn lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.chars().any(char::is_alphanumeric))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The elements read for a restated value: XFA 3.3's `script`, which an event or a calculation
+/// runs, and the `caption` and `assist` that show text beside a field.
+const RESTATING: [&str; 3] = ["script", "caption", "assist"];
+
+/// Refuses a splice that leaves a removed value in a script, a caption or an assist of the
+/// template or the `form` packet (2324-D10): a reader running the script writes the value back
+/// into the field the splice emptied, and one showing the caption shows it.
+fn restating(
+    template_packet: &Packet,
+    form_packet: Option<&(Packet, usize)>,
+    removed: &[Removed],
+) -> Result<(), Unclearable> {
+    let packets = std::iter::once(("template", &template_packet.tree))
+        .chain(form_packet.map(|(packet, _)| ("form", &packet.tree)));
+    for (packet, tree) in packets {
+        for element in &tree.elements {
+            let Some(&name) = RESTATING
+                .iter()
+                .find(|name| element.local.as_str() == **name)
+            else {
+                continue;
+            };
+            let said = subtree_text(tree, element);
+            for entry in removed {
+                if entry.values.iter().any(|value| holds(&said, value)) {
+                    return Err(Unclearable::Restated {
+                        field: entry.field.clone(),
+                        element: name,
+                        packet,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The character data of `element` and of every element below it, each part on a line of its
+/// own.
+fn subtree_text(tree: &xml::Tree, element: &xml::Element) -> String {
+    let mut out = String::new();
+    let mut pending = vec![element];
+    while let Some(at) = pending.pop() {
+        out.push_str(&at.text);
+        out.push('\n');
+        pending.extend(at.children.iter().filter_map(|&child| tree.get(child)));
+    }
+    out
+}
+
+/// Whether `text` holds `value` as words of its own, letter case aside: a value is restated
+/// where a script spells it, not where it is the middle of a longer word.
+fn holds(text: &str, value: &str) -> bool {
+    let text = text.to_lowercase();
+    let value = value.to_lowercase();
+    text.match_indices(value.as_str()).any(|(at, _)| {
+        let before = text.get(..at).and_then(|head| head.chars().next_back());
+        let after = text
+            .get(at.saturating_add(value.len())..)
+            .and_then(|tail| tail.chars().next());
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
 }
 
 /// The splices of `stream`, added where it has none yet.
@@ -641,6 +817,72 @@ mod tests {
     }
 
     /// The fixture itself splices: one `datasets` packet, the field's data value emptied.
+    /// The template of [`TEMPLATE`] with `inside` written into field `F`.
+    fn template_with(inside: &str) -> String {
+        format!(
+            "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">\
+             <subform name=\"form1\"><field name=\"F\"><ui><textEdit/></ui>{inside}</field>\
+             </subform></template>"
+        )
+    }
+
+    /// An initialize event that assigns the removed value writes it back into the field the
+    /// splice emptied when a reader that runs scripts opens the form, so the resource goes whole
+    /// and the script with it (2324-D10).
+    #[test]
+    fn a_script_restating_the_value_sends_the_resource_whole() {
+        let template = template_with(
+            "<event activity=\"initialize\"><script contentType=\"application/x-javascript\">\
+             this.rawValue = \"SECRETX\";</script></event>",
+        );
+        let data = datasets("SECRETX");
+        let document = hybrid("[(template) 5 0 R (datasets) 6 0 R]", &[&template, &data]);
+        let answer = redacting_f(&document);
+        assert!(
+            matches!(
+                &answer,
+                Some(Redacted::Whole(super::Unclearable::Restated {
+                    element: "script",
+                    packet: "template",
+                    ..
+                }))
+            ),
+            "{answer:?}"
+        );
+    }
+
+    /// A caption that spells the removed value shows it beside the field (2324-D10); letter case
+    /// does not hide it.
+    #[test]
+    fn a_caption_restating_the_value_sends_the_resource_whole() {
+        let template =
+            template_with("<caption><value><text>Code: secretx</text></value></caption>");
+        let data = datasets("SECRETX");
+        let document = hybrid("[(template) 5 0 R (datasets) 6 0 R]", &[&template, &data]);
+        assert!(matches!(
+            redacting_f(&document),
+            Some(Redacted::Whole(super::Unclearable::Restated {
+                element: "caption",
+                ..
+            }))
+        ));
+    }
+
+    /// A script that does not spell the value, or spells it only inside a longer word, restates
+    /// nothing, and the splice stands.
+    #[test]
+    fn a_script_not_restating_the_value_leaves_the_splice() {
+        let template = template_with(
+            "<calculate><script>this.rawValue = SECRETXY.rawValue;</script></calculate>",
+        );
+        let data = datasets("SECRETX");
+        let document = hybrid("[(template) 5 0 R (datasets) 6 0 R]", &[&template, &data]);
+        assert!(matches!(
+            redacting_f(&document),
+            Some(Redacted::Spliced(streams)) if !streams.is_empty()
+        ));
+    }
+
     #[test]
     fn one_datasets_packet_is_spliced() {
         let first = datasets("secret");

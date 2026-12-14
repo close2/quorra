@@ -550,6 +550,85 @@ fn an_xfa_resource_whose_places_cannot_be_found_goes_whole() {
     );
 }
 
+/// An XFA template whose initialize event assigns the removed field's value writes it back when a
+/// reader that runs scripts opens the form, though the splice emptied every place the value is
+/// bound (§12.5.6.23's "remove all traces"; 2324-D10): `/XFA` goes whole, the script with it, and
+/// the departure names the script without quoting the value.
+#[test]
+fn an_xfa_script_that_restates_the_value_goes_with_the_resource() {
+    let mut objects = fixture_objects("name");
+    // Object 29: the template, its field given an initialize event that assigns the `/V`.
+    objects[28] = stream(
+        "",
+        &format!(
+            "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\"><subform>\
+             <field name=\"name\"><ui><textEdit/></ui><event activity=\"initialize\"><script \
+             contentType=\"application/x-javascript\">this.rawValue = \"field-v {SECRET}\";\
+             </script></event></field></subform></template>"
+        ),
+    );
+    let (report, out) = redact(assemble(&objects, "/Info 27 0 R"));
+    assert!(xfa_packets(&out).is_none(), "the /XFA entry is carried");
+    let found = hits(&out);
+    assert!(
+        !found
+            .iter()
+            .any(|hit| hit.contains("field-v") || hit.contains("xfa-")),
+        "the output still holds {found:#?}"
+    );
+    let named = report.departures.iter().find(|departure| {
+        departure.detail.contains("/XFA not written") && departure.detail.contains("script")
+    });
+    let named = named.unwrap_or_else(|| panic!("no departure names the script: {report:#?}"));
+    assert!(!named.detail.contains(SECRET), "{}", named.detail);
+}
+
+/// An interactive form calculation script of another field that assigns the removed field's value writes
+/// it back into the field when a reader runs it (§12.7.5.3's calculation order; 2324-D10), so the
+/// redaction is refused before anything is written, the script named by its path.
+#[test]
+fn an_acroform_script_that_restates_the_value_refuses_the_redaction() {
+    let mut objects = fixture_objects("name");
+    objects[0] = objects[0].replace("/Fields [20 0 R]", "/Fields [20 0 R 33 0 R]");
+    objects[2] = objects[2].replace("22 0 R]", "22 0 R 33 0 R]");
+    assert!(objects[0].contains("33 0 R") && objects[2].contains("33 0 R"));
+    // 33: a field outside the region whose /AA /C calculates the removed one's value.
+    objects.push(
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (total) /Rect [160 160 190 190] /P 3 0 R \
+         /AA << /C << /S /JavaScript /JS 34 0 R >> >> >>"
+            .to_owned(),
+    );
+    // 34
+    objects.push(stream(
+        "",
+        &format!("this.getField(\"name\").value = \"field-v {SECRET}\";"),
+    ));
+    let sinks = MemorySinks::new();
+    let refused = apply(
+        &Plan::Redact(RedactPlan {
+            source: 0,
+            names: "out.pdf".parse().expect("a pattern"),
+            image_samples: None,
+            on_refusal: pdf_transform::redact::OnRefusal::WriteNothing,
+        }),
+        &[Source::new(assemble(&objects, "/Info 27 0 R"))],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    );
+    match refused {
+        Err(pdf_transform::Refusal::Assembly(detail)) => {
+            assert!(
+                detail.contains("§12.5.6.23") && detail.contains("/AA /C"),
+                "the refusal names the clause and the script: {detail}"
+            );
+            assert!(!detail.contains(SECRET), "{detail}");
+        }
+        other => panic!("the redaction is refused: {other:?}"),
+    }
+    assert!(sinks.into_outputs().is_empty(), "nothing is written");
+}
+
 /// §14.7.2 Table 355 lets a structure element's `/K` hold a kid written directly as a dictionary,
 /// which has no object of its own; the element marking the removed sequence is written that way
 /// inside the document element here, and is restated inside it. It states an `/ID`, so the

@@ -4067,7 +4067,21 @@ fn write_document(
     // goes whole (`xfa`, ADR 3789). Where it goes whole from an interactive form dictionary the
     // catalog states directly, or the catalog asks for pages generated from it, the catalog is
     // restated without them.
-    let xfa = xfa::reach(document, &removed_annotations(applied));
+    // §12.5.6.23: a script that spells a removed field's value writes it back when a reader
+    // runs it, so a redaction that would carry one is refused before anything is written
+    // (`traces::restating_scripts`, 2324-D10).
+    let gone = removed_annotations(applied);
+    let values = traces::removed_values(document, &gone);
+    let scripts = traces::restating_scripts(document, root, &gone, &values);
+    if !scripts.is_empty() {
+        return Err(Refusal::Assembly(format!(
+            "§12.5.6.23: a script spells the value of a field whose widget the removal took, \
+             and a reader that runs it would write the value back ({}); the redaction is \
+             refused rather than carrying it",
+            scripts.join(", ")
+        )));
+    }
+    let xfa = xfa::reach(document, &gone);
     let needs_rendering = xfa.is_whole() && catalog.get("NeedsRendering").is_some();
     let direct_form =
         xfa.is_whole() && matches!(catalog.get("AcroForm"), Some(Object::Dictionary(_)));
@@ -4279,7 +4293,7 @@ fn write_document(
             .map_err(|error| Refusal::Assembly(error.to_string()))?;
     }
 
-    let mut survivors = look_outside(&assembly, document, root, applied, &replaced);
+    let mut survivors = look_outside(&assembly, document, root, (applied, &values), &replaced);
     survivors.extend(kept_appearances);
 
     let version = document
@@ -4352,14 +4366,20 @@ fn write_document(
 
 /// Diligence (§12.5.6.23) as the duty to look: every object the output carries unchanged is read
 /// for the text the removal took, and each place that holds it is answered (`traces`).
+///
+/// The text is each page's removed runs and the values of the fields whose widgets the removal
+/// took (2324-D10).
 fn look_outside(
     assembly: &Assembly<'_>,
     document: &Document,
     root: ObjectId,
-    applied: &[AppliedPage],
+    (applied, values): (&[AppliedPage], &[String]),
     replaced: &HashSet<ObjectId>,
 ) -> Vec<String> {
-    let runs: Vec<String> = applied.iter().flat_map(|page| page.runs.clone()).collect();
+    let mut runs: Vec<String> = applied.iter().flat_map(|page| page.runs.clone()).collect();
+    runs.extend(values.iter().cloned());
+    runs.sort();
+    runs.dedup();
     let unchanged = |id: ObjectId| assembly.copied(0, id).is_some() && !replaced.contains(&id);
     traces::survivors(document, root, &unchanged, &runs)
 }

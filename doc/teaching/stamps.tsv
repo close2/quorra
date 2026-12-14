@@ -239,7 +239,11 @@ how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-render/src/display_l
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-cpu/src/lib.rs	2ecc9456d2e693d0
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-gpu/src/lib.rs	dd04aa41f1fd6f61
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-raster/src/lib.rs	68717567ae094139
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image.rs	1788d0103688b088
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image.rs	42771aa7c1cadf29
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/ccitt.rs	8841c8369c8841c6
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/dct.rs	a47fd0cb36e59c5a
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/jbig2.rs	c19a9a8d58d1dcdc
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/jpx.rs	be51179ad2b39d77
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-sandbox/src/lib.rs	b7ca55d77c71cc46
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/crypt.rs	ab1463cdb5530a8c
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document	918412ff6aabc64b
@@ -409,7 +413,7 @@ how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run	6b6e
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run.rs	558f928b30804996
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/text	5789c3821f595ad8
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/tests/text_layer.rs	86270dbe611c8fe5
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	0936ee5f7f5ad9ed
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	61011e6002b3bd30
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	8019eb1f7f0cbc51
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/accessibility.rs	383b38ba2042cab6
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/marked.rs	e671b608a12936a2

@@ -6,16 +6,16 @@
 //!
 //! # Where the samples come from
 //!
-//! Three routes, and which one a stream takes is decided by the codec left on the end of
+//! Two routes, and which one a stream takes is decided by the codec left on the end of
 //! its filter chain:
 //!
 //! - No codec: the bytes *are* samples, and `unpack` reads them at the declared depth.
-//! - `DCTDecode`: [`pdf_sandbox::jpeg`], in this process under the sandbox's budget until
-//!   `doc/questions/Q1614` is answered (ADRs 4283, 4306).
-//! - `JBIG2Decode` and `JPXDecode`: [`pdf_sandbox`], which by default decodes them in a
-//!   confined worker process. The samples come back in the form the filter is defined to
-//!   deliver — packed bits for JBIG2, eight-bit components for JPEG 2000 — and everything
-//!   after that is the same code every other image goes through.
+//! - `DCTDecode`, `JBIG2Decode`, `JPXDecode` and `CCITTFaxDecode`: [`pdf_sandbox::decode`],
+//!   which by default decodes them in a confined worker process ([`pdf_sandbox::Isolation`];
+//!   ADR 4910 moved the JPEG decoder there, `doc/questions/A1614`). The samples come back in the
+//!   form the filter is defined to deliver — packed bits for JBIG2 and fax, a component's own
+//!   precision for JPEG 2000, a JPEG frame through shared memory — and everything after that is
+//!   the same code every other image goes through.
 //!
 //! # Two things about the JPEG 2000 route that are easy to get backwards
 //!

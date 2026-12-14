@@ -124,12 +124,18 @@ The steps for an object, in the order a reader takes them:
 4. **Decrypt and decode.** An object is decrypted as it is loaded (`Document::decrypt_object`, in
    `crates/pdf-syntax/src/document/encryption.rs`, over `crates/pdf-syntax/src/crypt.rs`, §7.6),
    and `Document::decoded_stream_data` (`crates/pdf-syntax/src/document/decoding.rs`) then runs a
-   stream's filter chain, `crates/pdf-syntax/src/filter.rs` (§7.4). The chain stops at the four
-   image codecs — `DCTDecode`, `JPXDecode`, `JBIG2Decode` and `CCITTFaxDecode` — which belong to
-   the image pipeline, `crates/pdf-model/src/image.rs`. That pipeline hands them to
-   `crates/pdf-sandbox`, which decodes all four in confined worker processes under the sandbox's
-   budgets (`CLAUDE.md` principle 3, ADR 4910); a JPEG frame comes back through shared memory, of
-   which the parent copies only what the page can show (ADR 6941).
+   stream's filter chain, `crates/pdf-syntax/src/filter.rs` (§7.4). That chain decodes the five
+   general filters (§7.4.10's `Crypt` stage is `decoding.rs`'s, ahead of them) and answers `None`
+   for the four image codecs — `DCTDecode`, `JPXDecode`, `JBIG2Decode` and `CCITTFaxDecode` —
+   which are not stage 1's at all: they belong to the image
+   pipeline, `crates/pdf-model/src/image.rs`, which stage 3 reaches when a page draws an image.
+   Each has a file of its own (`crates/pdf-model/src/image/dct.rs`,
+   `crates/pdf-model/src/image/jpx.rs`, `crates/pdf-model/src/image/jbig2.rs`,
+   `crates/pdf-model/src/image/ccitt.rs`), and each asks `pdf_sandbox::decode` for its samples. `crates/pdf-sandbox` decodes all four in
+   confined worker processes under the sandbox's budgets by default (`CLAUDE.md` principle 3, ADR
+   4910); a process that sets `pdf_sandbox::Isolation::InProcess`, for documents whose origin its
+   reader trusts, decodes them in place under a deadline on the wait instead. A JPEG frame comes
+   back through shared memory, of which the parent copies only what the page can show (ADR 6941).
 5. **Resolve.** `crates/pdf-syntax/src/document.rs::Document` ties the above together;
    `Document::resolve` (`crates/pdf-syntax/src/document/objects.rs`) turns a reference into the
    object it names, and compressed objects (§7.5.7) are read through their object stream
@@ -148,7 +154,7 @@ flowchart LR
     CRYPT["decrypted as it is loaded<br/>pdf-syntax/src/document/encryption.rs, crypt.rs<br/>clause 7.6"]
     DOC["Document::resolve<br/>pdf-syntax/src/document/objects.rs"]
     FILT["a stream's filters<br/>pdf-syntax/src/document/decoding.rs, filter.rs<br/>clause 7.4"]
-    IMG["the four image codecs<br/>pdf-model/src/image.rs, pdf-sandbox"]
+    IMG["the four image codecs, at stage 3<br/>pdf-model/src/image.rs, pdf-sandbox"]
 
     BYTES --> XREF
     XREF -->|"a damaged table"| REC
@@ -158,14 +164,16 @@ flowchart LR
     OBJ --> CRYPT
     CRYPT --> DOC
     DOC -->|"decoded_stream_data"| FILT
-    FILT -->|"DCT, JPX, JBIG2, CCITT"| IMG
+    FILT -.->|"DCT, JPX, JBIG2, CCITT: None here; stage 3's image pipeline"| IMG
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-syntax/src/file.rs`, `crates/pdf-syntax/src/xref.rs`,
 `crates/pdf-syntax/src/lexer.rs`, `crates/pdf-syntax/src/parser.rs`, `crates/pdf-syntax/src/object.rs`,
 `crates/pdf-syntax/src/crypt.rs`, `crates/pdf-syntax/src/filter.rs`,
 `crates/pdf-syntax/src/document.rs` with `crates/pdf-syntax/src/document/`,
-`crates/pdf-model/src/image.rs`,
+`crates/pdf-model/src/image.rs`, `crates/pdf-model/src/image/dct.rs`,
+`crates/pdf-model/src/image/jpx.rs`, `crates/pdf-model/src/image/jbig2.rs`,
+`crates/pdf-model/src/image/ccitt.rs`,
 `crates/pdf-sandbox/src/lib.rs`, ADR 0148, ADR 0395 and ADR 4018. Redraw it when
 the open path changes order (a lazy phase moves, ADR 0890 and ADR 1543 are the two that moved work
 off the launch path), when a recovery stops being bounded, or when decryption moves relative to
@@ -587,13 +595,17 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    `Raster` (pixels the viewer keeps), `Presented` (the host drew on its own surface),
    `Listed` (the host took the list and holds the page itself, per page) or `Failed`, which is
    reported and never swallowed.
-4. **The windows answer differently.** The GTK and Qt hosts draw on the graphics device and read
-   the pixels back (`viewer_device::renderer::ReadBack`, brought up by
-   `crates/viewer-gtk/src/host/drawing.rs` and `crates/viewer-qt/src/host/drawing.rs`), or, given
-   `--cpu`, with the processor on a thread of their own (`crates/viewer-host/src/drawing.rs`,
-   `CpuRasterizer`); either way they answer `Rendered::Raster`, except for a page zoomed past its
-   window, which they draw as the window shows it and answer `Rendered::Listed`
-   (`crates/viewer-host/src/oversize.rs`, ADR 1892).
+4. **The windows answer differently.** The GTK and Qt hosts draw on the graphics device by
+   default: `device_lane` in `crates/viewer-gtk/src/host/drawing.rs` and
+   `crates/viewer-qt/src/host/drawing.rs` brings up `viewer_device::renderer::ReadBack` on a
+   thread of its own, and `draw_on_the_device` makes it the window's `PageLane`
+   (`crates/viewer-host/src/drawing.rs`, ADR 2070), which draws each page there and reads the
+   pixels back. The lane hands a page back to the processor — `CpuRasterizer`, on the window's
+   drawing thread — where the device refuses it, where the processor is predicted the faster lane
+   (ADR 1831, said in the title), or where no device came up; given `--cpu`, the window holds no
+   lane and the processor draws every page. Either lane's page is answered by the same code, as
+   `Rendered::Raster`, except for a page zoomed past its window, which is drawn as the window
+   shows it and answered `Rendered::Listed` (`crates/viewer-host/src/oversize.rs`, ADR 1892).
    `quorra` (`crates/viewer-ui/src/bin/quorra.rs`) keeps the list and draws it with
    `QuorraWindowRenderer` onto its swapchain, on a render thread that owns the device, while the
    event thread owns the surface and presents on the display's clock. That device renderer is a
@@ -666,7 +678,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1855, ADR 1892, ADR 1986 and ADR 3285. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986 and ADR 3285. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 
