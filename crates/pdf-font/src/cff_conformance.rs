@@ -564,6 +564,7 @@ const OP_SYNTHETIC_BASE: u16 = ESC | 0x14;
 const OP_ROS: u16 = ESC | 0x1e;
 const OP_FD_ARRAY: u16 = super::OP_FD_ARRAY;
 const OP_FD_SELECT: u16 = super::OP_FD_SELECT;
+const OP_CHARSTRING_TYPE: u16 = ESC | 0x06;
 
 /// Tables 9 and 10: the operators of a Top DICT, which a Font DICT shares (section 18 has each
 /// Font DICT state `Private`, and Table 10 gives `FontName` to it).
@@ -794,6 +795,144 @@ pub fn judge(data: &[u8]) -> Judged {
         );
     }
     judged
+}
+
+/// What the charstrings of one font need from the layout, read as [`judge`] reads it.
+///
+/// [`charstrings`] interprets every glyph, and a glyph's charstring calls into the Global Subr
+/// INDEX and into the Local Subr INDEX of the Private DICT that governs it — the font's own, or in
+/// a CID-keyed font the one its Font DICT locates, which `FDSelect` names per glyph (Technical
+/// Note #5176 sections 16 and 19). A `seac`-form `endchar` names its components by
+/// `StandardEncoding` code, so the charset's names are kept as well.
+pub(super) struct Located {
+    /// Each glyph's charstring, as a byte range of the program.
+    pub(super) charstrings: Vec<Range<usize>>,
+    /// Each Font DICT's Local Subr INDEX, one entry for a font not CID-keyed; `None` where its
+    /// Private DICT locates none.
+    pub(super) local_subrs: Vec<Option<Vec<Range<usize>>>>,
+    /// The Font DICT each glyph's charstring is read under, in a CID-keyed font.
+    pub(super) font_dict_of: Option<Vec<u8>>,
+    /// Each name's glyph, where the charset is one this module resolves.
+    pub(super) names: Option<HashMap<u16, usize>>,
+    /// The Top DICT's `CharstringType` (Table 9: 2 where absent).
+    pub(super) charstring_type: i64,
+}
+
+/// A program's Global Subr INDEX, as object ranges, and each Top DICT's [`Located`].
+pub(super) type Fonts = (Vec<Range<usize>>, Vec<Option<Located>>);
+
+/// The Global Subr INDEX and each font's [`Located`], where the layout lets every one be found.
+///
+/// `None` where the INDEXes before the fonts cannot be read. A font whose `CharStrings` INDEX, or
+/// whose `FDSelect` or Font DICT INDEX in a CID-keyed font, cannot be read is left out: what was
+/// not found is [`judge`]'s departure, and a glyph's subroutines are not guessed at. A synthetic
+/// font has no charstrings of its own (section 17).
+pub(super) fn locate(data: &[u8]) -> Option<Fonts> {
+    // The layout's own departures are `judge`'s to report; these readers only find structures.
+    let mut ignored = Judged::default();
+    let ignored = &mut ignored;
+    let after_header = header(data, ignored)?;
+    let names = index(data, after_header, Structure::NameIndex, ignored)?;
+    let tops = index(data, names.end, Structure::TopDictIndex, ignored)?;
+    let strings = index(data, tops.end, Structure::StringIndex, ignored)?;
+    let global = index(data, strings.end, Structure::GlobalSubrIndex, ignored)?;
+    let program = Program {
+        data,
+        strings: Some(strings.items.len()),
+    };
+    let fonts = tops
+        .items
+        .iter()
+        .map(|range| {
+            let top = dict(data, range.clone(), DictKind::Top, ignored);
+            located(&program, &top, ignored)
+        })
+        .collect();
+    Some((global.items, fonts))
+}
+
+/// One font's [`Located`], or `None` where its charstrings or the subroutines they are read under
+/// cannot all be found.
+fn located(program: &Program<'_>, top: &Dict, ignored: &mut Judged) -> Option<Located> {
+    let data = program.data;
+    if top.find(OP_SYNTHETIC_BASE).is_some() {
+        return None;
+    }
+    let charstrings = top
+        .integer(OP_CHARSTRINGS)
+        .and_then(|at| program.reads(at))
+        .and_then(|at| index(data, at, Structure::CharStringsIndex, ignored))?
+        .items;
+    let local = |range: Range<usize>, ignored: &mut Judged| -> Option<Vec<Range<usize>>> {
+        let private = dict(data, range.clone(), DictKind::Private, ignored);
+        let at = private
+            .integer(OP_SUBRS)
+            // not a repair: a negative Subrs offset locates nothing, and `judge` reports it.
+            .and_then(|offset| usize::try_from(offset).ok())
+            .and_then(|offset| range.start.checked_add(offset))
+            .filter(|at| *at < data.len())?;
+        Some(index(data, at, Structure::LocalSubrIndex, ignored)?.items)
+    };
+    let cid_keyed = top.find(OP_ROS).is_some();
+    let (local_subrs, font_dict_of) = if cid_keyed {
+        let fd_array = top.integer(OP_FD_ARRAY).and_then(|at| program.reads(at))?;
+        let font_dicts = index(data, fd_array, Structure::FontDictIndex, ignored)?;
+        let mut local_subrs = Vec::with_capacity(font_dicts.items.len());
+        for range in font_dicts.items {
+            let font_dict = dict(data, range, DictKind::Font, ignored);
+            let private = font_dict
+                .private()
+                .filter(|range| range.end <= data.len())?;
+            local_subrs.push(local(private, ignored));
+        }
+        let fd_select = top.integer(OP_FD_SELECT).and_then(|at| program.reads(at))?;
+        let font_dict_of = font_dict_per_glyph(data, fd_select, charstrings.len())?;
+        (local_subrs, Some(font_dict_of))
+    } else {
+        // not a repair: a font whose Private DICT cannot be found has no Local Subr INDEX to call,
+        // so a `callsubr` in it is the departure the interpreter names.
+        let private = top.private().filter(|range| range.end <= data.len());
+        (vec![private.and_then(|range| local(range, ignored))], None)
+    };
+    let names = (!cid_keyed)
+        .then(|| charset(program, top, false, charstrings.len(), ignored))
+        .flatten();
+    Some(Located {
+        charstrings,
+        local_subrs,
+        font_dict_of,
+        names,
+        // not a repair: Table 9's default where the Top DICT is silent.
+        charstring_type: top.integer(OP_CHARSTRING_TYPE).unwrap_or(2),
+    })
+}
+
+/// Section 19: the Font DICT `FDSelect` names for each glyph, or `None` where it cannot be read
+/// whole; an index past the Font DICT INDEX is left for the interpreter to find no Private DICT
+/// under.
+fn font_dict_per_glyph(data: &[u8], at: usize, glyphs: usize) -> Option<Vec<u8>> {
+    match *data.get(at)? {
+        0 => Some(
+            data.get(at.checked_add(1)?..at.checked_add(1)?.checked_add(glyphs)?)?
+                .to_vec(),
+        ),
+        3 => {
+            let ranges = usize::from(card16(data, at.checked_add(1)?)?);
+            let mut of = vec![None; glyphs];
+            let mut cursor = at.checked_add(3)?;
+            for _ in 0..ranges {
+                let first = usize::from(card16(data, cursor)?);
+                let font_dict = *data.get(cursor.checked_add(2)?)?;
+                let next = usize::from(card16(data, cursor.checked_add(3)?)?);
+                for slot in of.get_mut(first..next.min(glyphs)).into_iter().flatten() {
+                    *slot = Some(font_dict);
+                }
+                cursor = cursor.checked_add(3)?;
+            }
+            of.into_iter().collect()
+        }
+        _ => None,
+    }
 }
 
 /// Section 6. Returns where the Name INDEX begins, or `None` where nothing after the header is
@@ -1570,6 +1709,9 @@ fn card16(data: &[u8], at: usize) -> Option<u16> {
         .and_then(|bytes| <[u8; 2]>::try_from(bytes).ok())
         .map(u16::from_be_bytes)
 }
+
+#[path = "cff_conformance/charstrings.rs"]
+pub mod charstrings;
 
 #[cfg(test)]
 #[path = "cff_conformance_tests.rs"]

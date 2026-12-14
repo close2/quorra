@@ -165,11 +165,12 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         applies: Applies::Always,
         check: Check::Unchecked(
             "judging a font program against its own format specification is a validator of \
-             sfnt that nothing in this tree is, and of the charstrings' commands — a CFF \
-             program's Type 2 charstrings under Technical Note #5177 and a Type 1 program's \
+             sfnt that nothing in this tree is, and of a Type 1 program's charstring commands \
              under the Adobe Type 1 Font Format's chapter 6; doc/adr/6439 says what each would \
-             take. A bare CFF program's structure under Technical Note #5176 is judged by \
-             fonts/compact-font-programs-follow-their-format (doc/adr/7173), and a Type 1 \
+             take. A bare CFF program's structure under Technical Note #5176, and its Type 2 \
+             charstrings under Technical Note #5177 within a budget, are judged by \
+             fonts/compact-font-programs-follow-their-format (doc/adr/7173, doc/adr/7317), \
+             which leaves a program past the budget unjudged here, and a Type 1 \
              program's under the Adobe Type 1 Font Format by \
              fonts/type1-programs-follow-their-format (doc/adr/7237). `pdf-font` reads \
              those formats to draw from them and reports what it could not use, not whether \
@@ -216,8 +217,9 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         id: "fonts/compact-font-programs-follow-their-format",
         asks: "Every embedded bare Compact Font Format program shall be laid out as Adobe \
                Technical Note #5176 lays the format out — its header, INDEXes, DICTs and their \
-               operands, charset, encoding and FDSelect — and hold exactly one font, as the base \
-               standard requires of an embedded CFF.",
+               operands, charset, encoding and FDSelect — with Type 2 charstrings written as \
+               Technical Note #5177 writes them, and hold exactly one font, as the base standard \
+               requires of an embedded CFF.",
         clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
         applies: Applies::Always,
         check: Check::Implemented(compact_font_programs_follow_their_format),
@@ -1068,20 +1070,26 @@ fn compact_font_reals_state_a_number(exam: &Examination<'_>, findings: &mut Find
 }
 
 /// Every embedded bare CFF program whose bytes depart from the layout Adobe Technical Note #5176
-/// gives the format, or that holds more than one font.
+/// gives the format or whose Type 2 charstrings depart from Technical Note #5177, or that holds more
+/// than one font.
 ///
 /// ISO 32000-2 §9.9's Table 124 holds a `/FontFile3` of `/Subtype` `Type1C` or `CIDFontType0C` to
 /// the note, and §9.9 requires an embedded CFF file to consist of exactly one font or `CIDFont`;
 /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 hold a conforming file to both.
 /// [`pdf_font::cff::conformance::judge`] reads the whole layout and names each departure with the
 /// section it breaks; which of the note's rules it holds a program to, and which it does not, is
-/// its module comment and ADR 7173. The population is every program a font descriptor files under
+/// its module comment and ADR 7173. Section 14 of #5176 hands the `CharStrings` INDEX's objects to
+/// #5177, and [`pdf_font::cff::conformance::charstrings::judge`] runs every glyph to its end within
+/// a budget (ADR 7317); a program past the budget, or whose charstrings the layout does not let
+/// be found, is not refused here for its charstrings but named by
+/// `fonts/font-programs-conform-to-their-own-specifications`' unjudged population. The population is every program a font descriptor files under
 /// `/FontFile3` with one of the two names, drawn or not: the part's sentence is about every font
 /// program in the file. A stream that does not decode, or decodes to nothing, is
 /// `fonts/font-programs-embedded`'s, and a
 /// program `/OpenType` wraps is an sfnt whose `CFF ` table this row does not reach. A real that
 /// states no digit is `fonts/compact-font-reals-state-a-number`'s and is not repeated here. One
-/// finding a program, at its stream, naming the first departure and how many there are.
+/// finding a program, at its stream, naming the first departure and how many there are, the
+/// layout's before the charstrings'.
 fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     let mut read = BTreeSet::new();
@@ -1119,6 +1127,18 @@ fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &
                     "the embedded CFF program departs from the layout Adobe Technical Note \
                      #5176 gives the format in {} place(s); the first: {first}",
                     judged.count()
+                ),
+            );
+            continue;
+        }
+        let charstrings = pdf_font::cff::conformance::charstrings::judge(&data);
+        if let Some(first) = charstrings.departures.first() {
+            findings.record(
+                Where::object(*at),
+                format!(
+                    "the embedded CFF program's Type 2 charstrings depart from Adobe Technical \
+                     Note #5177 in {} place(s); the first: {first}",
+                    charstrings.count()
                 ),
             );
         }
@@ -2293,7 +2313,9 @@ pub fn table_124_rows(dictionary: &str, program: &[u8]) -> Option<Vec<Table124Ro
 
 /// The objects `fonts/font-programs-conform-to-their-own-specifications` would judge and does not:
 /// every stream a font descriptor files under one of Table 124's three program keys, whether or
-/// not any page draws with it, because the row's sentence is about every program in the file.
+/// not any page draws with it, because the row's sentence is about every program in the file —
+/// but a bare CFF program whose Type 2 charstrings were run whole, which
+/// `fonts/compact-font-programs-follow-their-format` judged in full (ADR 7317).
 ///
 /// One place a program, named by the key it is filed under. Read by [`crate::unjudged::unjudged`], which
 /// says why a row that judges nothing still names what it did not judge (ADR 5637).
@@ -2306,11 +2328,14 @@ pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Finding
         };
         for key in ["FontFile", "FontFile2", "FontFile3"] {
             if let Some(Object::Reference(at)) = dict.get(key) {
-                // A bare CFF's layout is judged by its own row (ADR 7173); its charstrings are
-                // what is left unjudged, and the place says so rather than the whole program.
+                // A bare CFF's layout and its charstrings are judged by their own row (ADR 7173,
+                // ADR 7317); only a program whose charstrings that row could not run whole is
+                // left unjudged, and the place says why rather than naming the whole program.
                 let what = if key == "FontFile3" && filed_as_bare_compact(exam.document, *at) {
-                    "a CFF program, whose Type 2 charstrings were judged against no format \
-                     specification"
+                    match compact_charstrings_unjudged(exam.document, *at) {
+                        Some(why) => why,
+                        None => continue,
+                    }
                 } else if key == "FontFile" && filed_as_type1(exam.document, *at) {
                     // A Type 1 program's structure is judged by its own row (ADR 7237); its
                     // charstrings' commands are what is left unjudged.
@@ -2322,6 +2347,35 @@ pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Finding
                 findings.record(Where::object(*at).named(key), what);
             }
         }
+    }
+}
+
+/// Why a bare CFF program's Type 2 charstrings were not judged whole, or `None` where they were.
+///
+/// A stream that does not decode, or decodes to nothing, holds no program: that is
+/// `fonts/font-programs-embedded`'s finding, not a charstring left unjudged.
+fn compact_charstrings_unjudged(document: &Document, at: ObjectId) -> Option<&'static str> {
+    use pdf_font::cff::conformance::charstrings::{Reach, judge};
+    let Object::Stream(stream) = document.get(at) else {
+        return None;
+    };
+    let data = document
+        .decoded_stream_data(&stream)
+        .filter(|data| !data.is_empty())?;
+    match judge(&data).reach {
+        Reach::Whole { .. } => None,
+        Reach::PastBudget { .. } => Some(
+            "a CFF program, whose Type 2 charstrings ran past the judging budget before every \
+             glyph was run (doc/adr/7317)",
+        ),
+        Reach::NotLocated => Some(
+            "a CFF program, whose Type 2 charstrings its layout does not let be found, and so \
+             were judged against no format specification",
+        ),
+        Reach::NotType2(_) => Some(
+            "a CFF program whose CharstringType is not 2, whose charstrings were judged against \
+             no format specification",
+        ),
     }
 }
 
@@ -4187,7 +4241,7 @@ mod tests {
         encoding_cmap_maps_codes_to_cids, font_dictionary_states_type_font, font_programs_embedded,
         font_programs_filed_by_their_format, glyph_procedure_width, is_private_use,
         no_notdef_glyph_shown, non_symbolic_truetype_differences_are_listed_names,
-        non_symbolic_truetype_uses_a_standard_encoding, private_use_codes,
+        non_symbolic_truetype_uses_a_standard_encoding, private_use_codes, programs_not_judged,
         simple_font_states_its_widths, symbolic_truetype_states_no_encoding, table_124_rows,
         to_unicode_maps_every_shown_code, to_unicode_present, to_unicode_values_are_usable,
         type1_programs_follow_their_format, type3_glyph_procedures_state_their_width,
@@ -4579,6 +4633,49 @@ mod tests {
             let _ = write!(hex, "{byte:02x}");
             hex
         })
+    }
+
+    /// A page drawing with a font whose `/FontFile3` `Type1C` program is `hex`.
+    fn page_with_cff(hex: &str) -> Document {
+        let hex = format!("{hex}>");
+        page_with(
+            "BT /F1 12 Tf (hi) Tj ET",
+            &format!(
+                "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /F /FirstChar 104 \
+                 /LastChar 105 /Widths [500 500] /FontDescriptor 6 0 R >>\nendobj\n6 0 obj\n\
+                 << /Type /FontDescriptor /FontName /F /Flags 32 /FontBBox [0 0 1 1] \
+                 /ItalicAngle 0 /Ascent 1 /Descent 0 /CapHeight 1 /StemV 1 /FontFile3 7 0 R \
+                 >>\nendobj\n7 0 obj\n<< /Subtype /Type1C /Filter /ASCIIHexDecode /Length {} \
+                 >>\nstream\n{hex}\nendstream\nendobj\n",
+                hex.len()
+            ),
+        )
+    }
+
+    #[test]
+    fn a_cff_program_whose_charstrings_depart_is_reported_and_one_run_whole_is_not_unjudged() {
+        // Technical Note #5177 through #5176 section 14, at ISO 19005-2 section 6.2.11.2 and
+        // ISO 19005-4 section 6.2.10.2 (ADR 7317): glyph 0's `endchar` (0e) made a `return` (0b)
+        // runs `return` outside any subroutine, section 4.7.
+        let laid_out = laid_out_cff(1);
+        let departing = format!("{}0b", laid_out.strip_suffix("0e").unwrap_or(&laid_out));
+        let departs = findings(
+            &page_with_cff(&departing),
+            compact_font_programs_follow_their_format,
+        );
+        assert_eq!(departs.len(), 1, "{departs:?}");
+        assert!(
+            departs[0].contains("Technical Note #5177 section 4.7"),
+            "{departs:?}"
+        );
+        // Run whole, the program is judged in full and leaves the umbrella row's unjudged
+        // population; the departing one was run whole too.
+        for hex in [laid_out, departing] {
+            assert_eq!(
+                findings(&page_with_cff(&hex), programs_not_judged),
+                Vec::<String>::new()
+            );
+        }
     }
 
     #[test]

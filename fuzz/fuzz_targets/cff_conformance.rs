@@ -13,11 +13,22 @@
 //!   is the list and the ones past it.
 //! - **A departure is somewhere in the program**: every departure's byte is inside the program or
 //!   at its end, where a structure the program runs out before is located.
+//!
+//! The same program's Type 2 charstrings are then run under Technical Note #5177 (ADR 7317),
+//! which follows every subroutine call a glyph makes, so a few bytes can ask for a great deal of
+//! work. Under a budget of a hundred thousand numbers and operators, so an input stays fast, the
+//! same three properties hold, and one more: **the work stays inside the budget**, and a judgement
+//! that stopped short says so.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use pdf_font::cff::conformance::charstrings::{Reach, judge_within};
 use pdf_font::cff::conformance::{MOST_DEPARTURES, judge};
+
+/// The charstring run's budget here: enough for any small font, small enough to keep an input
+/// fast.
+const FUZZ_BUDGET: u64 = 100_000;
 
 fuzz_target!(|data: &[u8]| {
     let Some(program) = data.get(3..) else {
@@ -35,6 +46,26 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(judged.departures.len(), MOST_DEPARTURES);
     }
     for departure in &judged.departures {
+        assert!(
+            departure.at <= program.len(),
+            "{departure} is past the program's {} bytes",
+            program.len()
+        );
+    }
+
+    let charstrings = judge_within(program, FUZZ_BUDGET);
+    assert_eq!(
+        charstrings,
+        judge_within(program, FUZZ_BUDGET),
+        "the charstrings' verdict is a function of the bytes"
+    );
+    assert!(charstrings.departures.len() <= MOST_DEPARTURES);
+    assert!(charstrings.work <= FUZZ_BUDGET, "the work stays inside the budget");
+    if let Reach::PastBudget { judged, glyphs } = charstrings.reach {
+        assert_eq!(charstrings.work, FUZZ_BUDGET);
+        assert!(judged < glyphs, "a judgement past the budget stopped short");
+    }
+    for departure in &charstrings.departures {
         assert!(
             departure.at <= program.len(),
             "{departure} is past the program's {} bytes",

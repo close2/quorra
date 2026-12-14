@@ -43,7 +43,7 @@ pub(crate) fn name_keyed_with(charstrings: &[&[u8]], private: &[u8]) -> Vec<u8> 
     reason = "a fixture builder over a font of a few glyphs: every quantity is a few hundred, and \
               a wrong table is what the assertions exist to catch"
 )]
-fn name_keyed_with_subroutines(
+pub(crate) fn name_keyed_with_subroutines(
     charstrings: &[&[u8]],
     global_subrs: &[&[u8]],
     private: &[u8],

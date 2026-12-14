@@ -345,6 +345,11 @@ const READ: &[(&str, &str, &str)] = &[
         "length: charstrings.len() + cids.len() (cff_cids_given.rs:310)",
     ),
     (
+        "pdf-font/src/cff_conformance.rs",
+        "glyphs",
+        "bounded: the CharStrings INDEX's item count, a Card16 (cff_conformance.rs's `located`): at most 65 535 by type",
+    ),
+    (
         "pdf-font/src/cff_reals.rs",
         "count",
         "bounded: CFF INDEX count is a u16 (cff_reals.rs:271): at most 65 535 by type",
