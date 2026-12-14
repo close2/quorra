@@ -16,10 +16,10 @@ use crate::content::MAX_OPERANDS;
 /// is dealt with in there and never named again — the closure holds `pending` and the array
 /// depth, so the object goes straight into the list the operator will read it from.
 ///
-/// `SCAN` names the caller — `false` for the interpreter's loop, `true` for the markless scan
-/// (`super::super::markless`) — and changes nothing the function does. It is there so that each
-/// caller gets a copy of its own, the reader's `with_operand` included, and the loop's copy keeps
-/// the one caller it was compiled for: shared, the compiler stopped inlining it into the loop, and
+/// `SCAN` names the caller — `false` for the interpreter's loop, `true` for the scans of a form's
+/// bytes (`super::super::markless`, `super::super::skipped`) — and changes nothing the function
+/// does. It is there so that each caller gets a copy of its own, the reader's `with_operand`
+/// included, and the loop's copy keeps the one caller it was compiled for: shared, the compiler stopped inlining it into the loop, and
 /// a call and a returned [`Step`] per token cost 63.6 thousand more instructions interpreting page
 /// one of `PDF20_AN001-BPC.pdf` and put the launch gate's first frame past its band on two
 /// documents (ADR 4078; ADR 1861 is the same lesson in the lexer).

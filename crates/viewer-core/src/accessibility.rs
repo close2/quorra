@@ -854,9 +854,41 @@ pub(crate) struct Sequence {
 }
 
 impl Sequence {
-    /// The interpreted spans this content item names, by §14.7.5.2's rule and its one recovery.
-    fn of(self, marked: &[MarkedSpan]) -> Vec<&MarkedSpan> {
-        pdf_model::content::named_sequences(marked, self.mcid, self.stream)
+    /// The interpreted spans this content item names, by §14.7.5.2's rule and its one recovery,
+    /// with the forms §8.11 skipped counted among that recovery's candidates (ADR 7286).
+    ///
+    /// [`pdf_model::content::named_sequences`] answers a `/K` that states no `/Stm` for a sequence
+    /// outside the page's own stream only where one stream carries the identifier. A skipped form
+    /// whose `BDC`s carry it is a stream that does, though nothing of it was interpreted, so where
+    /// the recovery found one interpreted stream and a skipped form carries the identifier too,
+    /// there are two candidates and the answer is none, as it is for two interpreted ones.
+    fn of<'a>(self, page: &Readback<'a>) -> Vec<&'a MarkedSpan> {
+        let spans = pdf_model::content::named_sequences(page.marked, self.mcid, self.stream);
+        let recovered = self.stream.is_none()
+            && spans
+                .first()
+                .is_some_and(|span| !span.stream.named_by(None));
+        if recovered && self.skipped_forms_carrying(page) > 0 {
+            return Vec::new();
+        }
+        spans
+    }
+
+    /// How many of the forms §8.11 skipped carry this identifier in a `BDC` of their own.
+    fn skipped_forms_carrying(self, page: &Readback<'_>) -> usize {
+        page.hidden_identifiers
+            .values()
+            .filter(|identifiers| identifiers.contains(&self.mcid))
+            .count()
+    }
+
+    /// Whether the one stream §14.7.5.2's recovery could mean is a form §8.11 skipped: the `/K`
+    /// states no `/Stm`, no interpreted stream carries the identifier, and exactly one skipped
+    /// form does (ADR 7286).
+    fn only_in_a_skipped_form(self, page: &Readback<'_>) -> bool {
+        self.stream.is_none()
+            && !page.marked.iter().any(|span| span.mcid == self.mcid)
+            && self.skipped_forms_carrying(page) == 1
     }
 }
 
@@ -892,21 +924,27 @@ impl ContentItem {
     /// - A sequence whose Table 357 `/Stm` names a form or an appearance stream §8.11 skipped
     ///   every time the page met it is hidden though never interpreted: Table 93 skips such a
     ///   form "as if there were no Do operator to invoke it", so nothing it holds was shown.
+    ///   A form nested inside a skipped one is among them: the page reads the skipped form's bytes
+    ///   for what its `Do`s name, and Table 93 hid all of it (ADR 7286).
+    /// - A sequence whose `/K` states no `/Stm`, breaking §14.7.5.2's `shall`, is hidden where the
+    ///   one stream that carries its identifier is a skipped form: the same one-stream condition
+    ///   [`pdf_model::content::named_sequences`] recovers by, over the skipped forms as well.
     /// - An object reference (§14.7.5.3) is hidden where its annotation or `XObject` is one of
     ///   those skipped objects.
     ///
     /// An item the page did not meet is not hidden, because absence is not evidence: its content
-    /// may be on another page, or in a form nested inside a skipped one, which was never reached.
+    /// may be on another page.
     fn hidden_on(self, page: &Readback<'_>) -> bool {
         match self {
             Self::Sequence(sequence) => {
                 if sequence
                     .stream
                     .is_some_and(|stream| page.hidden_objects.contains(&stream))
+                    || sequence.only_in_a_skipped_form(page)
                 {
                     return true;
                 }
-                let spans = sequence.of(page.marked);
+                let spans = sequence.of(page);
                 !spans.is_empty()
                     && spans
                         .iter()
@@ -924,7 +962,7 @@ impl ContentItem {
     fn drawn(self, page: &Readback<'_>) -> Vec<Drawn> {
         match self {
             Self::Sequence(sequence) => sequence
-                .of(page.marked)
+                .of(page)
                 .into_iter()
                 .map(|span| Drawn {
                     range: span.range.clone(),
@@ -1914,6 +1952,9 @@ pub(crate) struct Readback<'a> {
     pub(crate) objects: &'a [ObjectSpan],
     /// The objects §8.11 hid every time this page met them, which [`withhold_hidden`] reads.
     pub(crate) hidden_objects: &'a BTreeSet<ObjectId>,
+    /// The identifiers each of those that is a form carries, which [`ContentItem::hidden_on`]
+    /// reads for a sequence whose `/K` states no `/Stm` (ADR 7286).
+    pub(crate) hidden_identifiers: &'a BTreeMap<ObjectId, BTreeSet<i64>>,
     /// §14.9's substitutions the interpreter recorded inside those sequences.
     pub(crate) described: &'a [Described],
     /// The bytes of [`Self::text`] whose codes §8.11 hid, which no element speaks (ADR 7149).

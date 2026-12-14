@@ -3240,6 +3240,82 @@ fn what_a_layer_hides_in_a_form_or_behind_an_object_reference_is_left_out_until_
     );
 }
 
+/// What a layer hides two forms down, and a sequence in a skipped form whose `/K` states no
+/// `/Stm`, leave the accessibility tree too, and come back with the layer (ADR 7286).
+///
+/// Table 93 skips the whole of a form drawn inside a hidden section, so what it invokes is not
+/// drawn through it; its bytes still name the form it invokes (§7.8.3) and the identifiers its
+/// sequences carry (§14.6.2), and §14.7.5.3 lets a structure element name a form "directly or
+/// indirectly referenced by a page description". An element whose Table 357 `/Stm` names the inner
+/// form, and one whose bare `/MCID` breaks §14.7.5.2's `shall` where the one stream carrying it is
+/// the skipped form, are both withheld.
+#[test]
+fn what_a_layer_hides_two_forms_down_or_without_a_stm_is_left_out_until_the_layer_is_on() {
+    let names = |viewer: &Viewer| -> Vec<String> {
+        let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("the query always answers");
+        };
+        pages
+            .iter()
+            .flat_map(|page| page.nodes.iter())
+            .map(|node| node.name.trim().to_owned())
+            .collect()
+    };
+    let mut viewer = open_600_by_200(sequences_a_skipped_form_holds());
+    assert_eq!(
+        names(&viewer),
+        ["Chapter", "Shown"],
+        "the inner form's sequence and the bare identifier are withheld"
+    );
+    switch_the_one_group_on(&mut viewer);
+    assert_eq!(
+        names(&viewer),
+        ["Chapter", "Shown", "Deep", "Bare"],
+        "with the layer on, both are back"
+    );
+}
+
+/// A tagged page: a `Sect` titled `Chapter` holding a `P` of `Shown` on the page; the form `/Outer`
+/// drawn inside a section on a group the default configuration turns off, holding a sequence of
+/// `Bare` (`/MCID 5`) and invoking the form `/Inner`, which holds a sequence of `Deep`; a `P` whose
+/// marked-content reference names that sequence by `/Stm` (titled `Two down`), and a `P` whose `/K`
+/// is the bare `5` (titled `No Stm`).
+fn sequences_a_skipped_form_holds() -> Vec<u8> {
+    let content = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 150 Td (Shown) Tj ET EMC \
+                   /OC /oc1 BDC /Outer Do EMC";
+    let outer = "/P <</MCID 5>> BDC BT /F1 24 Tf 20 50 Td (Bare) Tj ET EMC /Inner Do";
+    let inner = "/P <</MCID 0>> BDC BT /F1 24 Tf 20 100 Td (Deep) Tj ET EMC";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R \
+         /MarkInfo << /Marked true >> /OCProperties << /OCGs [5 0 R] \
+         /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> /Properties << /oc1 5 0 R >> \
+         /XObject << /Outer 12 0 R >> >> /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /OCG /Name (parts) >>\nendobj\n\
+         6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n\
+         7 0 obj\n<< /Type /StructTreeRoot /K [8 0 R] >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /Sect /T (Chapter) /P 7 0 R /Pg 3 0 R \
+         /K [9 0 R 10 0 R 11 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R /K [0] >>\nendobj\n\
+         10 0 obj\n<< /Type /StructElem /S /P /T (Two down) /P 8 0 R /Pg 3 0 R \
+         /K << /Type /MCR /Stm 13 0 R /MCID 0 >> >>\nendobj\n\
+         11 0 obj\n<< /Type /StructElem /S /P /T (No Stm) /P 8 0 R /Pg 3 0 R /K [5] >>\nendobj\n\
+         12 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] \
+         /Resources << /Font << /F1 6 0 R >> /XObject << /Inner 13 0 R >> >> /Length {} >>\n\
+         stream\n{outer}\nendstream\nendobj\n\
+         13 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] \
+         /Resources << /Font << /F1 6 0 R >> >> /Length {} >>\nstream\n{inner}\nendstream\nendobj\n",
+        content.len(),
+        outer.len(),
+        inner.len()
+    );
+    assemble(&body)
+}
+
 /// A tagged page: a `Sect` titled `Chapter` holding a `P` of `Shown` on the page; a `P` titled
 /// `Inside a form` whose marked-content reference names a sequence of `Inner` inside the form
 /// `/Fm1`, drawn inside a section on a group the default configuration turns off; a `Figure` with

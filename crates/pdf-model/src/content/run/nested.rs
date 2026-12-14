@@ -68,7 +68,7 @@ impl Interpreter<'_> {
     /// is refused *by name* rather than read short: the data goes the resource route, whole,
     /// as an image always has, and a bounded reader that stopped looking has said something
     /// different from a file that states no `EI`.
-    pub(super) fn inline_image(
+    pub(in crate::content) fn inline_image(
         &mut self,
         reader: &mut ContentReader<'_>,
         resources: &Dictionary,

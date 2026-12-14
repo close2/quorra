@@ -1026,14 +1026,16 @@ pub struct Interpretation {
     /// text-to-speech engine gets. [`Self::speech`] combines the two.
     pub described: Vec<crate::accessibility::Described>,
     /// Whether this reading's readback is provisional: a marked-content sequence named a §14.7
-    /// structure element whose §14.9 statements were left unread, because the state it ran under
-    /// asked for its marks first ([`crate::view::ViewState::set_structure_deferred`]).
+    /// structure element whose §14.9 statements were left unread, or a form §8.11 skipped was left
+    /// unread for what it names, because the state it ran under asked for its marks first
+    /// ([`crate::view::ViewState::set_structure_deferred`]).
     ///
     /// Where it is true, [`Self::text`], [`Self::text_layer`], [`Self::described`],
     /// [`Self::artifacts`], [`Self::marked`], [`Self::objects`] and [`Self::language`] are what
     /// the page reads back *without* §14.9.4's `/ActualText` and §14.9.2–§14.9.5's descriptions
-    /// from its elements, and the page interpreted again with the setting off is the readback.
-    /// Always false where the setting is off (ADR 3285).
+    /// from its elements, [`Self::hidden_objects`] and [`Self::hidden_identifiers`] say nothing of
+    /// what a skipped form would have invoked, and the page interpreted again with the setting off
+    /// is the readback. Always false where the setting is off (ADR 3285, ADR 7286).
     pub structure_deferred: bool,
     /// §14.8.2.2's artifact spans over [`Self::text`], in the order they closed.
     ///
@@ -1105,10 +1107,21 @@ pub struct Interpretation {
     /// page showed it, and what it drew is in the other two lists. Empty, as [`Self::objects`] is,
     /// on a document whose `/MarkInfo` does not state `/Marked true`.
     ///
-    /// **What it cannot say**: a form nested inside one of these was never reached, so a sequence
-    /// whose `/Stm` names the inner form is not stated hidden; nor is one whose `/K` breaks
-    /// §14.7.5.2 by stating no `/Stm` for a sequence that lives in a form.
+    /// A form nested inside a skipped form is here too: the skipped form's bytes are read for the
+    /// objects its `Do`s name through its own resources (§7.8.3), which draws nothing, and Table 93
+    /// hid the whole of what it would have invoked (ADR 7286).
     pub hidden_objects: std::collections::BTreeSet<ObjectId>,
+    /// The §14.7.5.2 identifiers each form in [`Self::hidden_objects`] carries in its `BDC`s, by
+    /// form, for a structure element whose `/K` breaks §14.7.5.2 by stating no `/Stm` for a
+    /// sequence that lives in a form (ADR 7286).
+    ///
+    /// [`named_sequences`] recovers from that broken `shall` only where one stream carries the
+    /// identifier, and a skipped form is a stream too: counted here, it is a candidate beside the
+    /// interpreted ones, so one candidate is still a reading and two still answer nothing. Kept
+    /// apart from [`Self::marked`] because nothing in these forms was interpreted, and every reader
+    /// of that list reads it as what was. A form that marks nothing is not listed. Empty, as
+    /// [`Self::hidden_objects`] is, on a document whose `/MarkInfo` does not state `/Marked true`.
+    pub hidden_identifiers: std::collections::BTreeMap<ObjectId, std::collections::BTreeSet<i64>>,
     /// §14.13.5's associated files, each with the range of [`Self::text`] its section covered.
     ///
     /// One entry per file per `/AF`-tagged marked-content sequence. The clause's own example is

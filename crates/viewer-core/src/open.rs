@@ -1076,6 +1076,9 @@ pub(crate) struct Readback {
     /// The objects §8.11 hid every time the page met them (`Interpretation::hidden_objects`),
     /// which §14.9's tree reads to leave out what nothing of is shown (ADR 7213).
     pub(crate) hidden_objects: std::collections::BTreeSet<ObjectId>,
+    /// The identifiers each of those forms carries (`Interpretation::hidden_identifiers`), for an
+    /// element whose `/K` states no `/Stm` (ADR 7286).
+    pub(crate) hidden_identifiers: BTreeMap<ObjectId, std::collections::BTreeSet<i64>>,
     /// §14.9's `/Alt`, `/E` and `/Lang` spans, kept beside them for the same reason.
     pub(crate) described: Vec<pdf_model::accessibility::Described>,
     /// The catalog's `/Lang`, which §14.9.2.3 makes the document-wide default.
@@ -1092,6 +1095,7 @@ impl Readback {
             artifacts: std::mem::take(&mut interpretation.artifacts),
             objects: std::mem::take(&mut interpretation.objects),
             hidden_objects: std::mem::take(&mut interpretation.hidden_objects),
+            hidden_identifiers: std::mem::take(&mut interpretation.hidden_identifiers),
             described: std::mem::take(&mut interpretation.described),
             language: interpretation.language.take(),
         }

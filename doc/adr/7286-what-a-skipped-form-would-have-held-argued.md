@@ -1,7 +1,7 @@
 # 7286 — What a skipped form would have held: the argument decided, the construction narrowed
 
-Session 2885. Status: **deferred**: the argument ADR 7262 asked for is decided here (build), and the construction is
-narrowed so that nothing `pdf-archive` reads changes; it is not built in this session. Supersedes ADR 7262's construction
+Session 2885. Status: **accepted** (built in session 2888; see *As built*): the argument ADR 7262 asked for is decided
+here (build), and the construction is narrowed so that nothing `pdf-archive` reads changes. Supersedes ADR 7262's construction
 and its first two reasons for waiting; replaces ADR 7213 §3's argument. Context: ISO 32000-2 §7.8.3, §8.10.1,
 §8.11.3.1, Table 93, §14.7.5.2 (Table 357), §14.7.5.3; ADRs 7189, 7213, 7262. Code it would touch:
 `crates/pdf-model/src/content/xobject.rs` (`draw_xobject`'s two hidden branches), `crates/pdf-model/src/content/report.rs`
@@ -63,3 +63,33 @@ tree; new spans there would change what those checks read. Neither case needs it
 
 As ADR 7262 lists them, and one more: `pdf-archive`'s outcomes over the corpus are unchanged by the build, which the
 narrowed construction predicts.
+
+## As built (session 2888)
+
+- **Case one.** `crates/pdf-model/src/content/skipped.rs::walk_skipped_form`, entered from `draw_xobject`'s two hidden
+  branches on a page whose structure tree is kept. It decodes the skipped form with `NestedContent::of` and lexes it with
+  the interpreter's own `next_step`, stepping over an inline image with the interpreter's own `inline_image`; looks a
+  `Do` operand up with `resource_entry_unrecorded` (no ledger entry, no stream role told to the document); meets each
+  object so named hidden; and reads each form among them in turn, once a page, no deeper than `MAX_FORM_DEPTH`. The
+  decode's refusals, the lexer's repairs and an inline image's faults stay on a reader that is dropped. A form already
+  met shown is not read: the page's own reading of it met what it invokes.
+- **Case two.** The same walk keeps the identifiers each read form's `BDC`s carry (inline, or through `/Properties`).
+  `MetObjects` holds them beside the presences, a divided page's pieces absorb into it, and `finished` states them as
+  `Interpretation::hidden_identifiers`, for the forms in `hidden_objects` only. `viewer-core`'s `Sequence` reads them:
+  `only_in_a_skipped_form` makes a sequence with no `/Stm` hidden where no interpreted stream carries its identifier and
+  exactly one skipped form does, and `Sequence::of` answers nothing where the recovery found an interpreted stream and a
+  skipped form carries the identifier too — point 4's "two candidates still answer nothing", which reaches the element's
+  text as well as its withholding.
+- **Not walked.** A form no indirect reference names: §7.3.8.1 makes every stream indirect, and only a referenced form
+  can be a content item's `/Stm` or be held in the visited set. And an annotation's appearance stream skipped by §8.11.3.3
+  or by its own `/OC`: `appearance_skipped` states it hidden, but a form it invokes is not read, so an element naming
+  that form keeps its place. This ADR's two cases are about `Do`; the appearance stream's is left, and is the same walk
+  entered from `appearance_skipped`.
+- **Cost, measured** (`crates/pdf-model/examples/skipped_form_cost.rs`, least of five interpretations a page, two runs each
+  of this source and of its base, release). Of the corpus's 1 682 files, 199 have a structure tree and their 5 937 tagged
+  pages hold 2 that skip an object whole; every other page takes the path it took before. `pdf20-utf8-test.pdf` page 1:
+  0.82 / 0.55 ms before, 0.90 / 0.84 ms after. `ISO_32000-2_sponsored_EC3.pdf` page 269, whose skipped form invokes one
+  more: 6.82 / 4.46 ms before, 11.64 / 8.20 ms after — about 4 ms for its walk. So the walk is **deferred like §14.9's
+  element reads** (ADR 3285): a reading wanted for its marks first — page one at launch, a page on the screen — leaves it
+  and sets `structure_deferred`, and the reading the structure asks for walks. `launch_path` and `turn_path` therefore
+  pay nothing; a text or accessibility query on such a page pays the walk once.

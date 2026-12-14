@@ -7,6 +7,12 @@
 //! only statement the page makes about it — what a structure element whose content is there
 //! needs, by §14.7.5.2's `/Stm` or §14.7.5.3's `/Obj`, to be told apart from one whose content is
 //! on another page (ADR 7213).
+//!
+//! A skipped form's own bytes still say what it would have invoked and marked: a `Do` operand is a
+//! name its resources resolve (§7.8.3), and a `BDC`'s `/MCID` is in its property list (§14.6.2).
+//! §14.7.5.3 lets a structure element name a form "directly or indirectly referenced by a page
+//! description", so the forms a skipped form reaches are stated hidden too, and the identifiers
+//! they carry are stated beside them (ADR 7286).
 
 #![expect(
     clippy::expect_used,
@@ -83,9 +89,14 @@ fn page_of(content_after: &str, marked: bool) -> Vec<u8> {
             square.len()
         ),
     ];
+    assemble(&objects)
+}
+
+/// A file of `objects`, numbered from 1, with its cross-reference table and trailer.
+fn assemble(objects: &[String]) -> Vec<u8> {
     let mut pdf = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
-    for (number, object) in (1..).zip(&objects) {
+    for (number, object) in (1..).zip(objects) {
         offsets.push(pdf.len());
         write!(pdf, "{number} 0 obj\n{object}\nendobj\n").expect("String write");
     }
@@ -140,4 +151,164 @@ fn a_form_the_page_also_draws_shown_is_not_hidden() {
 fn an_untagged_page_states_nothing() {
     let after = "/OC /oc1 BDC /Fm1 Do EMC q 1 0 0 1 300 100 cm /Fm2 Do Q";
     assert_eq!(hidden(page_of(after, false)), BTreeSet::new());
+}
+
+/// One tagged page whose content is `content`, and four objects it may skip: `/Outer` (object 8, no
+/// `/OC`) and `/Guarded` (object 13, `/OC` naming the group the default configuration turns off),
+/// each invoking the form `/Deep` (object 9). `/Outer` also holds an inline image whose eight bytes
+/// of data spell `/Trap Do` — `/Trap` (object 12) is in its resources and nothing else names it —
+/// then `/MCID 3` inline and `/MCID 4` through `/Properties`, the image `/Img` (object 10) and a
+/// name its resources do not define. `/Deep` carries `/MCID 7`.
+fn nested_page(content: &str, marked: bool) -> Vec<u8> {
+    let outer = "BI /W 8 /H 1 /CS /G /BPC 8 ID /Trap Do EI \
+                 /P <</MCID 3>> BDC /Deep Do EMC /Span /mc BDC /Img Do EMC /Nothing Do";
+    let deep = "/P <</MCID 7>> BDC BT /F1 24 Tf 20 100 Td (Deep) Tj ET EMC";
+    let guarded = "/Deep Do";
+    let mark_info = if marked {
+        "/MarkInfo << /Marked true >>"
+    } else {
+        ""
+    };
+    let form = |extra: &str, body: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 600 200] {extra} /Length {} >>\n\
+             stream\n{body}\nendstream",
+            body.len()
+        )
+    };
+    let objects = [
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R {mark_info} \
+             /OCProperties << /OCGs [5 0 R] /D << /Order [5 0 R] /OFF [5 0 R] >> >> >>"
+        ),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 6 0 R >> /Properties << /oc1 5 0 R >> \
+         /XObject << /Outer 8 0 R /Deep 9 0 R /Guarded 13 0 R >> >> /StructParents 0 >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /OCG /Name (parts) >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_owned(),
+        "<< /Type /StructTreeRoot /K [] >>".to_owned(),
+        form(
+            "/Resources << /Font << /F1 6 0 R >> /Properties << /mc 11 0 R >> \
+             /XObject << /Deep 9 0 R /Img 10 0 R /Trap 12 0 R >> >>",
+            outer,
+        ),
+        form("/Resources << /Font << /F1 6 0 R >> >>", deep),
+        "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Length 1 >>\nstream\n\u{0}\nendstream"
+            .to_owned(),
+        "<< /MCID 4 >>".to_owned(),
+        form("/Resources << >>", "0 0 10 10 re f"),
+        form(
+            "/OC 5 0 R /Resources << /XObject << /Deep 9 0 R >> >>",
+            guarded,
+        ),
+    ];
+    assemble(&objects)
+}
+
+/// The page's interpretation of `bytes`.
+fn interpreted(bytes: Vec<u8>) -> pdf_model::Interpretation {
+    let document = Document::open(bytes).expect("the fixture opens");
+    let pages = Pages::new(&document);
+    let page = pages.get(0).expect("the page exists");
+    interpret(&document, &page)
+}
+
+/// The page's `hidden_identifiers`, by object number.
+fn identifiers(interpretation: &pdf_model::Interpretation) -> Vec<(u32, Vec<i64>)> {
+    interpretation
+        .hidden_identifiers
+        .iter()
+        .map(|(form, identifiers)| (form.number, identifiers.iter().copied().collect()))
+        .collect()
+}
+
+/// A form a skipped form invokes, and the image it invokes, are stated hidden: Table 93 skips the
+/// whole of a form whose `/OC` is off, and §8.11.3.1 a `Do` inside a hidden section, so nothing
+/// either would have invoked was drawn through it (ADR 7286). Both of the skipping routes are
+/// read. The inline image's data is stepped over as the interpreter steps over it, so the `/Trap
+/// Do` its samples spell is not met.
+#[test]
+fn what_a_skipped_form_invokes_is_stated_hidden_whichever_route_skipped_it() {
+    let in_a_section = interpreted(nested_page("/OC /oc1 BDC /Outer Do EMC", true));
+    let numbers: BTreeSet<u32> = in_a_section
+        .hidden_objects
+        .iter()
+        .map(|id| id.number)
+        .collect();
+    assert_eq!(numbers, BTreeSet::from([8, 9, 10]));
+    let guarded = interpreted(nested_page("/Guarded Do", true));
+    let numbers: BTreeSet<u32> = guarded.hidden_objects.iter().map(|id| id.number).collect();
+    assert_eq!(numbers, BTreeSet::from([9, 13]));
+}
+
+/// The identifiers a skipped form's `BDC`s carry are stated by form, inline and through
+/// `/Properties` alike (§14.6.2), for each form the walk reached; a form that marks none is not
+/// listed (ADR 7286).
+#[test]
+fn a_skipped_forms_identifiers_are_stated_by_form() {
+    let page = interpreted(nested_page("/OC /oc1 BDC /Outer Do EMC", true));
+    assert_eq!(identifiers(&page), [(8, vec![3, 4]), (9, vec![7])]);
+}
+
+/// A form the page draws elsewhere was shown, and what it holds is in `marked`, so neither record
+/// states it — whichever came first.
+#[test]
+fn a_form_a_skipped_form_invokes_that_the_page_also_draws_is_not_hidden() {
+    for content in [
+        "/OC /oc1 BDC /Outer Do EMC /Deep Do",
+        "/Deep Do /OC /oc1 BDC /Outer Do EMC",
+    ] {
+        let page = interpreted(nested_page(content, true));
+        let numbers: BTreeSet<u32> = page.hidden_objects.iter().map(|id| id.number).collect();
+        assert_eq!(numbers, BTreeSet::from([8, 10]), "{content}");
+        assert_eq!(identifiers(&page), [(8, vec![3, 4])], "{content}");
+        assert!(
+            page.marked.iter().any(|span| span.mcid == 7),
+            "the shown form's sequence was interpreted: {content}"
+        );
+    }
+}
+
+/// Reading a skipped form draws nothing and says nothing: the name its resources do not define is
+/// not reported, because Table 93 skipped the `Do` that would have looked it up.
+#[test]
+fn a_skipped_form_is_read_without_a_report() {
+    let page = interpreted(nested_page("/OC /oc1 BDC /Outer Do EMC", true));
+    assert_eq!(page.unsupported, Vec::new());
+    assert_eq!(page.repaired, Vec::<&pdf_syntax::RepairClass>::new());
+    assert!(page.marked.is_empty(), "nothing it holds was interpreted");
+}
+
+/// An untagged page does not read a skipped form: the records exist for the structure tree.
+#[test]
+fn an_untagged_page_reads_no_skipped_form() {
+    let page = interpreted(nested_page("/OC /oc1 BDC /Outer Do EMC", false));
+    assert!(page.hidden_objects.is_empty());
+    assert!(page.hidden_identifiers.is_empty());
+}
+
+/// A reading wanted for its marks first leaves the walk, as it leaves §14.9's element reads, and
+/// says it did, so the readback is taken from a reading that asks (ADR 3285): the page drawn first
+/// at launch and at a turn pays nothing for it. The skipped form itself is still stated.
+#[test]
+fn a_reading_that_draws_first_leaves_the_walk_and_says_so() {
+    let document =
+        Document::open(nested_page("/OC /oc1 BDC /Outer Do EMC", true)).expect("the fixture opens");
+    let pages = Pages::new(&document);
+    let page = pages.get(0).expect("the page exists");
+    let mut drawing = pdf_model::view::ViewState::of(&document);
+    assert!(drawing.set_structure_deferred(true));
+    let drawn = pdf_model::content::interpret_with(&document, &page, &drawing);
+    assert!(drawn.structure_deferred, "the walk was left, and said so");
+    let numbers: BTreeSet<u32> = drawn.hidden_objects.iter().map(|id| id.number).collect();
+    assert_eq!(numbers, BTreeSet::from([8]));
+    assert!(drawn.hidden_identifiers.is_empty());
 }

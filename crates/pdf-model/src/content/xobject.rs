@@ -72,6 +72,7 @@ impl Interpreter<'_> {
             && !self.shows_optional_content(oc)
         {
             self.note_met_object(named, Presence::HiddenByOptionalContent);
+            self.walk_skipped_form(named, &stream);
             // §8.9.5.4 step a), as Errata Collection 3 amends it: "[i]f the base image contains
             // an OC entry that specifies that the content is not visible, then nothing shall be
             // shown." Terminal — the `/Alternates` are **not** examined, because steps c) and d)
@@ -82,6 +83,7 @@ impl Interpreter<'_> {
         }
         if self.is_hidden() {
             self.note_met_object(named, Presence::HiddenByOptionalContent);
+            self.walk_skipped_form(named, &stream);
             return;
         }
 
@@ -142,14 +144,7 @@ impl Interpreter<'_> {
 
     /// Adds one meeting with `object` to what the page met: shown once is shown.
     pub(super) fn meet_object(&mut self, object: pdf_syntax::ObjectId, presence: Presence) {
-        self.met_objects
-            .entry(object)
-            .and_modify(|met| {
-                if presence == Presence::Shown {
-                    *met = Presence::Shown;
-                }
-            })
-            .or_insert(presence);
+        self.met_objects.meet(object, presence);
     }
 
     /// Draws a form or image `XObject` that [`Self::draw_xobject`] found, and found visible.

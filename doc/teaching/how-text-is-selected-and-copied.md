@@ -294,7 +294,11 @@ taken from a reading that asked (ADR 3285).
    A form, image or annotation §8.11 skipped whole — its own `/OC` off, or its `Do` inside a hidden
    section — is never interpreted, so none of those spans can speak for it; the page names it
    instead, in `Interpretation::hidden_objects`, where it was hidden every time the page met it
-   (ADR 7213).
+   (ADR 7213). A skipped form's bytes are still read, by
+   `crates/pdf-model/src/content/skipped.rs::walk_skipped_form`, for what they *name* and nothing
+   else: the forms and images its `Do`s invoke through its own resources join `hidden_objects`,
+   and the `/MCID`s its `BDC`s carry are kept by form in `Interpretation::hidden_identifiers` —
+   beside `marked`, never in it, because nothing in that form was interpreted (ADR 7286).
 
 The example's page reads back, in page content order, as
 
@@ -321,7 +325,7 @@ flowchart TD
     REPL["the replacement written, every code spanning all of it<br/>pdf-model/src/content/text/readback.rs::push_replacement<br/>ADR 1515"]
     SHY["U+00AD stays in the readback<br/>clause 14.8.2.3"]
     SPANS["MarkedSpan, ArtifactSpan, ObjectSpan, Described<br/>pdf-model/src/content/report.rs, pdf-model/src/accessibility.rs<br/>clause 14.7.5.2, 14.8.2.2, ADR 1970"]
-    KEPT["Interpreted's Readback: text, placed, marked, artifacts, objects, hidden_objects, described<br/>settled once the structure is asked<br/>viewer-core/src/open.rs, ADR 3285"]
+    KEPT["Interpreted's Readback: text, placed, marked, artifacts, objects, hidden_objects, hidden_identifiers, described<br/>settled once the structure is asked<br/>viewer-core/src/open.rs, ADR 3285"]
 
     BDC --> OPEN
     OPEN --> EMC
@@ -337,7 +341,7 @@ flowchart TD
 `crates/pdf-model/src/content/marked.rs`, `crates/pdf-model/src/content/text/readback.rs`,
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-model/src/accessibility.rs`,
 `crates/pdf-model/src/structure.rs`, `crates/viewer-core/src/open.rs`, ADR 0060, ADR 1100,
-ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189 and ADR 7213. Redraw it when a replacement stops being applied to the readback during
+ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213 and ADR 7286. Redraw it when a replacement stops being applied to the readback during
 interpretation, when the line-end rule changes, when the soft hyphen starts being removed before a
 copy asks, when §14.9's entries stop being read from the element an `/MCID` names, or when a span
 is recorded before the replacements rather than after them.
@@ -414,10 +418,12 @@ glyphs from the readback less `Hidden`'s bytes, and the tree's element names lea
 too (`crates/viewer-core/src/accessibility.rs::spoken`). A section on a layer that is off is
 therefore neither a caret position nor a word spoken, which §8.11.3.1 permits (ADR 7149). And an
 element every content item of which stage 2 stated hidden — a sequence recorded hidden, a sequence
-in a form the page skipped, or an object reference to a form, image or annotation it skipped — is
-not in the tree at all, its descendants with it, so its `/T` or `/Alt` is not announced over content
-nobody is shown (`crates/viewer-core/src/accessibility.rs::withhold_hidden`, ADRs 7189 and 7213);
-turning the layer on brings it back.
+in a form the page skipped or in a form a skipped form invokes, a sequence whose `/K` states no
+`/Stm` where the one stream carrying its identifier is a skipped form, or an object reference to a
+form, image or annotation it skipped — is not in the tree at all, its descendants with it, so its
+`/T` or `/Alt` is not announced over content nobody is shown
+(`crates/viewer-core/src/accessibility.rs::withhold_hidden`, ADRs 7189, 7213 and 7286); turning the
+layer on brings it back.
 
 ```mermaid
 flowchart TD
@@ -448,7 +454,7 @@ flowchart TD
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
 `crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
-ADR 7149, ADR 7189 and ADR 7213. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 7149, ADR 7189, ADR 7213 and ADR 7286. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will, through `quorra_pointer`.
 

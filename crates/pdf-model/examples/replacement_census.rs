@@ -158,6 +158,7 @@ fn differences(replaced: &Interpretation, whole: &Interpretation) -> Vec<&'stati
         marked,
         objects,
         hidden_objects,
+        hidden_identifiers,
         associated_files,
         measured_xobjects,
         language,
@@ -223,6 +224,10 @@ fn differences(replaced: &Interpretation, whole: &Interpretation) -> Vec<&'stati
     differs(
         hidden_objects == &whole.hidden_objects,
         "§8.11's hidden objects",
+    );
+    differs(
+        hidden_identifiers == &whole.hidden_identifiers,
+        "a skipped form's identifiers",
     );
     differs(
         format!("{associated_files:?}") == format!("{:?}", whole.associated_files),

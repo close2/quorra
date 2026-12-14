@@ -146,7 +146,7 @@ impl Interpreter<'_> {
     }
 
     /// [`Interpreter::resource_entry`] before the ledger hears of it.
-    fn resource_entry_unrecorded(
+    pub(super) fn resource_entry_unrecorded(
         &self,
         resources: &Dictionary,
         category: &str,

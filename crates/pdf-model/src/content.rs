@@ -66,6 +66,7 @@ mod report;
 mod resident;
 mod resources;
 mod run;
+mod skipped;
 pub mod survey;
 mod text;
 mod transparency;
@@ -1786,7 +1787,7 @@ impl<'a> Interpreter<'a> {
                 .then(|| crate::structure::Tree::of(document))
                 .flatten(),
             object_items: Vec::new(),
-            met_objects: BTreeMap::new(),
+            met_objects: skipped::MetObjects::default(),
             stream_structures: BTreeMap::new(),
             output_intent,
             grey,
@@ -2244,7 +2245,7 @@ struct Checkpoint {
     object_items: Vec<ObjectSpan>,
     /// Every object a content item can name that this page met, and whether it was ever shown;
     /// [`Interpretation::hidden_objects`] is what was not.
-    met_objects: BTreeMap<ObjectId, Presence>,
+    met_objects: skipped::MetObjects,
     /// Marked-content sequences a malformed content stream left open, which the annotation pass
     /// would otherwise close on a stack that had not been opened.
     marking: Vec<marked::OpenSequence>,
@@ -2761,18 +2762,25 @@ fn settle_finished_list(
     }
 }
 
+/// §14.9.2.3's default for everything in the file, and the only one of §14.9's entries with a
+/// document-wide statement: read once per page rather than per section — and not at all for a page
+/// with nothing to say, which is the whole reason a document's language is wanted: it is the
+/// language of the text, and there is none.
+fn page_language(
+    document: &Document,
+    text: &str,
+    described: &[crate::accessibility::Described],
+) -> Option<String> {
+    let has_text = !text.is_empty() || !described.is_empty();
+    has_text
+        .then(|| crate::structure::document_language(document))
+        .flatten()
+}
+
 /// Turns the interpreter's accumulated state into what a caller reads.
 ///
 /// Split out because it is bookkeeping rather than interpretation, and because `interpret_with`
 /// is held to a hundred lines.
-/// The objects of [`Interpretation::hidden_objects`]: met on the page, and never shown there.
-fn hidden_every_time(met: &BTreeMap<ObjectId, Presence>) -> BTreeSet<ObjectId> {
-    met.iter()
-        .filter(|(_, presence)| **presence == Presence::HiddenByOptionalContent)
-        .map(|(object, _)| *object)
-        .collect()
-}
-
 fn finished(document: &Document, mut interpreter: Interpreter<'_>) -> Interpretation {
     interpreter.settle_list_charge();
     // The bound is asked every `CHECK_EVERY` operators and the presses join it at admission only,
@@ -2811,15 +2819,7 @@ fn finished(document: &Document, mut interpreter: Interpreter<'_>) -> Interpreta
         });
     }
     unsupported.sort_unstable();
-
-    // §14.9.2.3's default for everything in the file, and the only one of §14.9's entries with
-    // a document-wide statement. Read once per page rather than per section — and not at all
-    // for a page with nothing to say, which is the whole reason a document's language is
-    // wanted: it is the language of the text, and there is none.
-    let has_text = !interpreter.text.is_empty() || !interpreter.described.is_empty();
-    let language = has_text
-        .then(|| crate::structure::document_language(document))
-        .flatten();
+    let language = page_language(document, &interpreter.text, &interpreter.described);
 
     let mut list = interpreter.list;
     settle_finished_list(
@@ -2856,6 +2856,7 @@ fn finished(document: &Document, mut interpreter: Interpreter<'_>) -> Interpreta
         )
     });
 
+    let (hidden_objects, hidden_identifiers) = interpreter.met_objects.hidden();
     Interpretation {
         display_list: list,
         // §12.5.3's `NoZoom` annotations, and §8.7.3.1's lattice: the two things that make this
@@ -2893,7 +2894,8 @@ fn finished(document: &Document, mut interpreter: Interpreter<'_>) -> Interpreta
         artifacts,
         marked: interpreter.marked,
         objects: interpreter.object_items,
-        hidden_objects: hidden_every_time(&interpreter.met_objects),
+        hidden_objects,
+        hidden_identifiers,
         inferred_separators: interpreter.inferred_separators,
         associated_files: interpreter.associated,
         measured_xobjects: interpreter.measured_xobjects,
@@ -3422,7 +3424,7 @@ struct Interpreter<'a> {
     object_items: Vec<ObjectSpan>,
     /// Every object a content item can name that this page met, and whether it was ever shown;
     /// [`Interpretation::hidden_objects`] is what was not.
-    met_objects: BTreeMap<ObjectId, Presence>,
+    met_objects: skipped::MetObjects,
     /// The structure tree, for a document that claims §14.8's rules apply to it.
     ///
     /// `Some` only where the catalog's `/MarkInfo` states `/Marked true` — §14.8.1 makes that "a
