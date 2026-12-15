@@ -512,10 +512,17 @@ fn stated_character(subtables: &Subtables<'_>, stated: &ToUnicode, code: u32) ->
 /// is what reaches the ones the subclause does not name. The private-use variant is where
 /// symbolic `TrueType` fonts conventionally put their glyphs.
 fn as_character(subtables: &Subtables<'_>, code: u32) -> Option<u16> {
-    let cmap = subtables.all.as_ref()?;
+    in_turn(subtables.all.as_ref()?, code).and_then(narrow_glyph)
+}
+
+/// [`as_character`]'s reading of `cmap`: `code` as a character, then 0xF000 more, each asked of
+/// every subtable in the order the records list them.
+///
+/// The one reading in this tree that takes the records' order as meaning, so
+/// `sfnt_conformance::with_format_followed` asks it too before sorting them (ADR 7622).
+pub(crate) fn in_turn(cmap: &Cmap<'_>, code: u32) -> Option<GlyphId> {
     cmap.map_codepoint(code)
         .or_else(|| cmap.map_codepoint(0xF000_u32.saturating_add(code)))
-        .and_then(narrow_glyph)
 }
 
 /// Narrows a glyph identifier to the `u16` a simple font's tables hold.

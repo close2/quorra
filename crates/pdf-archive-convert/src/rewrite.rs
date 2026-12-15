@@ -1903,8 +1903,9 @@ impl Rewrite {
                 "an embedded TrueType or OpenType program whose font directory departed from the \
                  one the TrueType Reference Manual and the OpenType specification derive from its \
                  tables (search fields, record order, four-byte alignment, zero padding, \
-                 checksums) states that directory, every table's bytes copied unchanged, so every \
-                 glyph it draws is unchanged"
+                 checksums) states that directory, every table's bytes copied unchanged but for a \
+                 composite glyph's reserved flag bit 4, cleared, and the cmap table's encoding \
+                 records, sorted by platform and encoding, so every glyph it draws is unchanged"
             }
             Self::FontSubtypeStated => {
                 "a font dictionary that stated no Subtype, or one no font dictionary table names, \

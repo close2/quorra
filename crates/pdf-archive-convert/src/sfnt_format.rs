@@ -16,12 +16,19 @@
 //! - **What is written at the object is judged**: the metrics route's program with its advances
 //!   restated where it restates one, else the refiling's face, else the embedding's, else the
 //!   source's. The metrics route's copies, written at numbers of their own for a font whose
-//!   descriptor another font shares, are judged too: each carries its source's directory.
+//!   descriptor another font shares, are judged too: each carries its source's directory. So are
+//!   the programs a TrueType font's restated `cmap` is written into (`super::fonts`'
+//!   `CmapRestated`): each is its source's program with a `cmap` of this conversion's, and keeps
+//!   every other table's bytes, a departure inside one included.
 //! - **What `pdf_font::sfnt_conformance::with_format_followed` restates** — the search fields,
 //!   records out of tag order, a table off its four-byte boundary, padding that is not zero, each
 //!   table's checksum and `checkSumAdjustment` — is written: every table's bytes copied unchanged
 //!   under a directory laid out again, so no glyph, no metric and no mapping changes. Neither
-//!   invents a mark: each field states a value both texts derive from the tables.
+//!   invents a mark: each field states a value both texts derive from the tables. With them, two
+//!   values inside a table no reader reads: a composite's flag bit 4, which both `glyf` pages have
+//!   set to zero, cleared and every other bit of the outline kept (ADR 7621); and `cmap`'s encoding
+//!   records sorted by platform and encoding, each subtable kept, where no code's glyph asked of
+//!   the subtables in turn changes (ADR 7622).
 //! - **Every other departure is refused by name**, with the page that states the rule: what such a
 //!   program states — a glyph description, a `cmap` segment, a `head` field, a table the bytes do
 //!   not hold, a table named twice, a `CFF ` table departing from its notes — is the producer's,
@@ -33,7 +40,7 @@ use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
 use super::decision::{Because, Cause};
 use super::font_files::Refiled;
-use super::fonts::{Metrics, Substitutes};
+use super::fonts::{CmapRestated, Metrics, Substitutes};
 
 /// The requirement this module answers, by the identifier the validator reports it under.
 pub(super) const ROW: &str = "fonts/sfnt-programs-follow-their-format";
@@ -43,9 +50,11 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      format the TrueType Reference Manual and the OpenType specification give it, which ISO \
      32000-2 section 9.9's Table 124 and ISO 19005-2 section 6.2.11.2 (ISO 19005-4 section \
      6.2.10.2) require it to follow. This conversion restates such a program only where every \
-     table keeps its bytes: the font directory laid out again, its search fields derived, its \
-     records in tag order, each table on a four-byte boundary padded with zeros, and every \
-     checksum and checkSumAdjustment summed. This program departs otherwise, at the place the \
+     table keeps its bytes but for values no reader draws by: the font directory laid out again, \
+     its search fields derived, its records in tag order, each table on a four-byte boundary \
+     padded with zeros, every checksum and checkSumAdjustment summed, a composite glyph's \
+     reserved flag bit 4 cleared, and the cmap table's encoding records sorted where no glyph a \
+     code reaches changes. This program departs otherwise, at the place the \
      cause names, and the value it states there is the producer's, so choosing another would be \
      this converter's decision rather than its producer's";
 
@@ -76,6 +85,7 @@ pub(super) fn followed(
     refiled: Option<&Refiled>,
     substitutes: Option<&Substitutes>,
     metrics: Option<&Metrics>,
+    cmaps: Option<&CmapRestated>,
 ) -> Result<Followed, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
@@ -106,7 +116,21 @@ pub(super) fn followed(
         }
     }
     // not a repair: no metrics route ran, so it wrote no copies.
-    for (id, stream) in metrics.map_or_default(copies) {
+    let mut added: BTreeMap<ObjectId, &Object> = metrics.map_or_default(|metrics| {
+        metrics
+            .written
+            .iter()
+            .map(|(id, object)| (*id, object))
+            .collect()
+    });
+    // not a repair: no `cmap` was restated, so no program was written with one.
+    added.extend(cmaps.map_or_default(|cmaps| {
+        cmaps
+            .written()
+            .map(|(id, object)| (*id, object))
+            .collect::<Vec<_>>()
+    }));
+    for (id, stream) in copies(&added) {
         if let Some(restated) = restated(document, stream)? {
             followed.programs.insert(id, restated);
         }
@@ -125,11 +149,12 @@ fn filed_otherwise(refiled: &Refiled, id: ObjectId) -> bool {
     })
 }
 
-/// The sfnt programs the metrics route writes at numbers of their own: each stream a descriptor
-/// it writes names under `/FontFile2`, or under `/FontFile3` with the `/Subtype` `OpenType`.
-fn copies(metrics: &Metrics) -> Vec<(ObjectId, &Stream)> {
+/// The sfnt programs the metrics route and the `cmap` restatement write at numbers of their own:
+/// each stream a descriptor among `added` names under `/FontFile2`, or under `/FontFile3` with the
+/// `/Subtype` `OpenType`.
+fn copies<'a>(added: &BTreeMap<ObjectId, &'a Object>) -> Vec<(ObjectId, &'a Stream)> {
     let mut copies = Vec::new();
-    for object in metrics.written.values() {
+    for object in added.values() {
         let Object::Dictionary(descriptor) = object else {
             continue;
         };
@@ -137,7 +162,7 @@ fn copies(metrics: &Metrics) -> Vec<(ObjectId, &Stream)> {
             let Some(program) = descriptor.get(key).and_then(Object::as_reference) else {
                 continue;
             };
-            if let Some(Object::Stream(stream)) = metrics.written.get(&program)
+            if let Some(Object::Stream(stream)) = added.get(&program).copied()
                 && (key == "FontFile2" || states_open_type(stream))
             {
                 copies.push((program, stream.as_ref()));

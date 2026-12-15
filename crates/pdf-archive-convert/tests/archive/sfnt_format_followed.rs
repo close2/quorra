@@ -1,6 +1,8 @@
 //! A TrueType program that departs from the sfnt format only in its font directory is written with
 //! the directory both texts derive from its tables, every table's bytes kept, and one that departs
-//! inside a table is refused by its departure (`doc/adr/7557`).
+//! inside a table is refused by its departure (`doc/adr/7557`); but for a composite's flag bit 4,
+//! cleared (`doc/adr/7621`), and `cmap`'s record order, sorted where no glyph a code reaches
+//! changes (`doc/adr/7622`).
 //!
 //! ISO 32000-2 §9.9's Table 124 holds a `/FontFile2` program to the TrueType Reference Manual, and
 //! ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 hold the file to it. The Manual's
@@ -12,6 +14,10 @@
 use pdf_font::{Code, LoadedFont};
 use pdf_syntax::object::ObjectId;
 use pdf_syntax::{Document, Limits, Object};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::prelude::{LocationRef, Size};
+use skrifa::raw::TableProvider;
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use super::{
     Authorisations, Conforming, Decision, LIBERATION_SANS, LIBERATION_SANS_ADVANCES, Level,
@@ -179,8 +185,9 @@ fn drawn(font: &LoadedFont) -> Vec<(Option<String>, Option<f32>)> {
 }
 
 /// Converts `source` to both parts, asserting the row is answered by the restatement, the output
-/// conforms and its program holds the source's tables byte for byte and draws as it did.
-fn converted(source: &[u8]) {
+/// conforms and its program holds `expected`'s tables byte for byte and draws as the source's did,
+/// every glyph of it.
+fn converted(source: &[u8], expected: &[u8]) {
     let failed: Vec<&str> = holds(source, Target::Two(Level::B))
         .failures()
         .map(|failed| failed.id)
@@ -209,7 +216,7 @@ fn converted(source: &[u8]) {
         assert!(pdf_font::sfnt_conformance::judge(&after).conforms());
         assert_eq!(
             tables(&after),
-            tables(&before),
+            tables(expected),
             "every table keeps its bytes"
         );
         assert_eq!(
@@ -218,7 +225,54 @@ fn converted(source: &[u8]) {
             "Table 125's Length1 is the program's length"
         );
         assert_eq!(drawn(&written), drawn(&font));
+        assert_eq!(outlines(&after), outlines(&before), "every glyph's outline");
     }
+}
+
+/// Records a glyph's outline as the commands drawn.
+#[derive(Default)]
+struct Commands(Vec<String>);
+
+impl OutlinePen for Commands {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.push(format!("M{x} {y}"));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.push(format!("L{x} {y}"));
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        self.0.push(format!("Q{cx0} {cy0} {x} {y}"));
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        self.0.push(format!("C{cx0} {cy0} {cx1} {cy1} {x} {y}"));
+    }
+
+    fn close(&mut self) {
+        self.0.push("Z".to_owned());
+    }
+}
+
+/// Every glyph of `program`, unhinted at its own units, as the commands its outline draws.
+fn outlines(program: &[u8]) -> Vec<Vec<String>> {
+    let font = FontRef::new(program).expect("an sfnt");
+    let glyphs = font.outline_glyphs();
+    (0..font.maxp().expect("maxp").num_glyphs())
+        .map(|glyph| {
+            let mut commands = Commands::default();
+            if let Some(outline) = glyphs.get(GlyphId::new(u32::from(glyph))) {
+                outline
+                    .draw(
+                        DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+                        &mut commands,
+                    )
+                    .expect("the glyph draws");
+            }
+            commands.0
+        })
+        .collect()
 }
 
 #[test]
@@ -229,12 +283,124 @@ fn the_shipped_face_follows_both_texts() {
 
 #[test]
 fn checksums_left_at_zero_are_summed_and_every_table_keeps_its_bytes() {
-    converted(&a_page(&unsummed()));
+    converted(&a_page(&unsummed()), &unsummed());
 }
 
 #[test]
 fn records_out_of_tag_order_are_written_in_it() {
-    converted(&a_page(&unsorted()));
+    converted(&a_page(&unsorted()), &unsorted());
+}
+
+/// The big-endian word at `at` of `bytes`.
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    u16::from_be_bytes([
+        *bytes.get(at).expect("a field"),
+        *bytes.get(at.saturating_add(1)).expect("a field"),
+    ])
+}
+
+/// Where Liberation Sans's table `tag` starts.
+fn table_at(tag: [u8; 4]) -> usize {
+    records(LIBERATION_SANS)
+        .into_iter()
+        .find(|(t, ..)| *t == tag)
+        .map(|(_, _, offset, _)| offset)
+        .expect("the face has the table")
+}
+
+/// Liberation Sans with bit 4 set in the first component flag word of its first composite glyph,
+/// as one of ADR 7429's 37 programs states it.
+pub(super) fn with_component_bit_4() -> Vec<u8> {
+    let (head, loca, glyf) = (table_at(*b"head"), table_at(*b"loca"), table_at(*b"glyf"));
+    let long = u16_at(LIBERATION_SANS, head.saturating_add(50)) == 1;
+    let start = |glyph: usize| -> usize {
+        if long {
+            let at = loca.saturating_add(glyph.saturating_mul(4));
+            (usize::from(u16_at(LIBERATION_SANS, at)) << 16)
+                | usize::from(u16_at(LIBERATION_SANS, at.saturating_add(2)))
+        } else {
+            usize::from(u16_at(
+                LIBERATION_SANS,
+                loca.saturating_add(glyph.saturating_mul(2)),
+            ))
+            .saturating_mul(2)
+        }
+    };
+    let glyphs = usize::from(u16_at(
+        LIBERATION_SANS,
+        table_at(*b"maxp").saturating_add(4),
+    ));
+    let composite = (0..glyphs)
+        .map(|glyph| glyf.saturating_add(start(glyph)))
+        .find(|&at| u16_at(LIBERATION_SANS, at) == 0xFFFF)
+        .expect("the face has a composite glyph");
+    let mut program = LIBERATION_SANS.to_vec();
+    // The first component's flag word is the description's byte 10, its bit 4 in the low byte.
+    let low = program
+        .get_mut(composite.saturating_add(11))
+        .expect("the flag word");
+    *low |= 0x10;
+    program
+}
+
+/// Both `glyf` pages have component flag bit 4 set to zero and give it no meaning: cleared, every
+/// other byte of the face kept and every glyph drawn as before.
+#[test]
+fn a_component_flag_with_bit_4_set_is_cleared_and_every_glyph_draws_as_before() {
+    converted(&a_page(&with_component_bit_4()), LIBERATION_SANS);
+}
+
+/// Liberation Sans with two of its `cmap` encoding records exchanged.
+fn records_exchanged(one: usize, other: usize) -> Vec<u8> {
+    let cmap = table_at(*b"cmap");
+    let record = |index: usize| {
+        let at = cmap
+            .saturating_add(4)
+            .saturating_add(index.saturating_mul(8));
+        at..at.saturating_add(8)
+    };
+    let mut program = LIBERATION_SANS.to_vec();
+    let first = program.get(record(one)).expect("a record").to_vec();
+    let second = program.get(record(other)).expect("a record").to_vec();
+    program
+        .get_mut(record(one))
+        .expect("a record")
+        .copy_from_slice(&second);
+    program
+        .get_mut(record(other))
+        .expect("a record")
+        .copy_from_slice(&first);
+    program
+}
+
+/// Liberation Sans lists (0, 3), (1, 0) and (3, 1), the first and last naming one format 4
+/// subtable. With those two exchanged the records are out of the order both `cmap` pages give
+/// them, and sorted the face is the shipped one again: the shared subtable is the first asked in
+/// turn either way, so no code reaches another glyph.
+#[test]
+fn cmap_records_out_of_order_are_sorted_and_every_glyph_draws_as_before() {
+    converted(&a_page(&records_exchanged(0, 2)), LIBERATION_SANS);
+}
+
+/// With (1, 0) listed first, a code asked of every subtable in turn reaches the Mac Roman
+/// subtable before the Unicode one, and sorted it would reach the Unicode one first: code 0xC4 is
+/// `ƒ` to one and `Ä` to the other. The order is kept as the program's, and the file refused by
+/// the code.
+#[test]
+fn cmap_records_whose_sort_changes_a_glyph_asked_in_turn_are_refused() {
+    let (report, output) = convert(
+        &a_page(&records_exchanged(0, 1)),
+        Target::Two(Level::B),
+        Authorisations::default(),
+    );
+    assert!(output.is_none(), "refused");
+    let Decision::Refused(because) = decision(&report, ROW) else {
+        panic!("{:?}", decision(&report, ROW));
+    };
+    let cause = because
+        .cause()
+        .map_or_else(String::new, ToString::to_string);
+    assert!(cause.contains("would change the glyph code"), "{cause}");
 }
 
 #[test]

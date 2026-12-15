@@ -1,13 +1,16 @@
 //! One program per departure kind the directory's restatement takes, each restated to the program
 //! [`super::tests::program`] builds to both texts, and one per kind it refuses, with the refusal
-//! that names it.
+//! that names it; then the two values inside a table restated with the directory, composite flag
+//! bit 4 (ADR 7621) and `cmap`'s record order (ADR 7622).
 
 #![allow(
     clippy::arithmetic_side_effects,
     reason = "a fixture's sizes are a few hundred bytes, written here"
 )]
 
-use super::tests::{assembled, be16, faults, head, program, put, tables};
+use super::tests::{
+    assembled, be16, cmap, composite_of, faults, head, outlines, program, put, tables,
+};
 use super::{Fault, GlyphFault, NotFollowed, judge, with_format_followed};
 use crate::sfnt::checksummed;
 
@@ -170,5 +173,207 @@ fn a_cff_table_departing_from_its_note_is_refused() {
         matches!(refused, Err(NotFollowed::CompactLayout(_))),
         "{refused:?} {:?}",
         faults(&font)
+    );
+}
+
+/// `tables` with `glyf` and `loca` holding `composite` as the third glyph.
+fn with_composite(composite: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    let (glyf, loca) = outlines(composite);
+    tables()
+        .into_iter()
+        .map(|(tag, body)| match &tag {
+            b"glyf" => (tag, glyf.clone()),
+            b"loca" => (tag, loca.clone()),
+            _ => (tag, body),
+        })
+        .collect()
+}
+
+/// The table `tag` of `font`, as its record gives it.
+fn table(font: &[u8], tag: [u8; 4]) -> Vec<u8> {
+    super::followed::tables_of(font)
+        .and_then(|tables| tables.get(&tag).map(|bytes| bytes.to_vec()))
+        .expect("the table is in the program")
+}
+
+/// The composite fixture with bit 4 set in its one flag word.
+fn composite_with_bit_4() -> Vec<u8> {
+    let mut composite = composite_of(0);
+    put(&mut composite, 10, &be16(0x0013));
+    composite
+}
+
+/// The Manual's `glyf` page calls component flag bit 4 obsolete and OpenType's reserves it, both
+/// saying to set it to zero: the bit is cleared and the program is the one written to both texts.
+#[test]
+fn a_component_flag_with_bit_4_set_is_cleared() {
+    let set = program(&with_composite(&composite_with_bit_4()), |_| {});
+    assert_eq!(
+        faults(&set),
+        [Fault::Glyph {
+            glyph: 2,
+            what: GlyphFault::ComponentFlagReserved,
+        }]
+    );
+    assert_eq!(restated(&set), conforming());
+}
+
+/// The outline is the producer's: `glyf` is the same byte for byte but for the one flag word's
+/// bit, and every other table is the same.
+#[test]
+fn clearing_bit_4_keeps_every_other_bit_of_the_outline() {
+    let set = program(&with_composite(&composite_with_bit_4()), |_| {});
+    let cleared = restated(&set);
+    let (before, after) = (table(&set, *b"glyf"), table(&cleared, *b"glyf"));
+    assert_eq!(before.len(), after.len());
+    let differing: Vec<(usize, u8, u8)> = before
+        .iter()
+        .zip(&after)
+        .enumerate()
+        .filter(|(_, (was, is))| was != is)
+        .map(|(at, (&was, &is))| (at, was, is))
+        .collect();
+    // The composite starts at byte 30 of `glyf` (the triangle's 30 bytes), its flag word at 10 of
+    // its own, so the word's low byte is `glyf`'s byte 41.
+    assert_eq!(differing, [(41, 0x13, 0x03)]);
+    for tag in [*b"cmap", *b"hhea", *b"hmtx", *b"loca", *b"maxp"] {
+        assert_eq!(table(&set, tag), table(&cleared, tag));
+    }
+}
+
+/// Bit 4 cleared does not hide a departure the same glyph has besides: a component past the glyph
+/// count is still refused by name, found when the restatement is judged again.
+#[test]
+fn bit_4_cleared_leaves_the_glyphs_other_departures_refused() {
+    let mut composite = composite_of(9);
+    put(&mut composite, 10, &be16(0x0013));
+    let refused = with_format_followed(&program(&with_composite(&composite), |_| {}));
+    assert!(
+        matches!(
+            &refused,
+            Err(NotFollowed::Departs(departure)) if departure.fault == Fault::Glyph {
+                glyph: 2,
+                what: GlyphFault::ComponentGlyph(9),
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// A format 4 subtable mapping `A` to `glyph`, the fixture's `cmap` subtable with its `idDelta`
+/// moved.
+fn subtable_mapping_a_to(glyph: u16) -> Vec<u8> {
+    let mut subtable = cmap().get(12..).expect("the fixture's subtable").to_vec();
+    // `idDelta[0]`, at the subtable's byte 24, for the segment holding only `A`.
+    put(&mut subtable, 24, &be16(glyph.wrapping_sub(0x41)));
+    subtable
+}
+
+/// A `cmap` of `records`, each a platform, an encoding and the index into `subtables` of the one
+/// it names, the subtables laid out after the records in the order given.
+fn cmap_of(records: &[(u16, u16, usize)], subtables: &[Vec<u8>]) -> Vec<u8> {
+    let mut cmap = Vec::new();
+    cmap.extend(be16(0));
+    cmap.extend(be16(u16::try_from(records.len()).expect("small")));
+    let mut at = 4 + records.len() * 8;
+    let mut offsets = Vec::new();
+    for subtable in subtables {
+        offsets.push(at);
+        at += subtable.len();
+    }
+    for &(platform, encoding, index) in records {
+        cmap.extend(be16(platform));
+        cmap.extend(be16(encoding));
+        let offset = *offsets
+            .get(index)
+            .expect("a fixture's record names a subtable");
+        cmap.extend(u32::try_from(offset).expect("small").to_be_bytes());
+    }
+    for subtable in subtables {
+        cmap.extend(subtable);
+    }
+    cmap
+}
+
+/// The conforming tables with `cmap` replaced.
+fn with_cmap(cmap: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    tables()
+        .into_iter()
+        .map(|(tag, body)| {
+            if &tag == b"cmap" {
+                (tag, cmap.to_vec())
+            } else {
+                (tag, body)
+            }
+        })
+        .collect()
+}
+
+/// Both `cmap` pages sort the records by platform and then encoding: two out of order are sorted,
+/// each keeping its offset, and the subtables keep their bytes and their places.
+#[test]
+fn two_records_out_of_order_are_sorted() {
+    let subtables = [subtable_mapping_a_to(0), subtable_mapping_a_to(0)];
+    let unsorted = program(
+        &with_cmap(&cmap_of(&[(3, 1, 0), (0, 3, 1)], &subtables)),
+        |_| {},
+    );
+    assert_eq!(faults(&unsorted), [Fault::CmapOrder]);
+    let sorted = restated(&unsorted);
+    // The records moved, each with its offset; nothing after them did.
+    assert_eq!(
+        table(&sorted, *b"cmap"),
+        cmap_of(&[(0, 3, 1), (3, 1, 0)], &subtables)
+    );
+}
+
+/// A subtable two records share is left where it is, under both records, sorted.
+#[test]
+fn a_subtable_two_records_share_stays_shared() {
+    let subtables = [subtable_mapping_a_to(0)];
+    let unsorted = program(
+        &with_cmap(&cmap_of(&[(3, 1, 0), (0, 3, 0)], &subtables)),
+        |_| {},
+    );
+    assert_eq!(faults(&unsorted), [Fault::CmapOrder]);
+    assert_eq!(
+        table(&restated(&unsorted), *b"cmap"),
+        cmap_of(&[(0, 3, 0), (3, 1, 0)], &subtables)
+    );
+}
+
+/// Two records naming the same platform and encoding keep the order the producer gave them, so a
+/// reader that takes the first of a pair takes the one it took before.
+#[test]
+fn records_naming_the_same_pair_keep_their_order() {
+    let subtables = [
+        subtable_mapping_a_to(0),
+        subtable_mapping_a_to(0),
+        subtable_mapping_a_to(0),
+    ];
+    let unsorted = program(
+        &with_cmap(&cmap_of(&[(3, 1, 2), (0, 3, 0), (3, 1, 1)], &subtables)),
+        |_| {},
+    );
+    assert_eq!(faults(&unsorted), [Fault::CmapOrder]);
+    assert_eq!(
+        table(&restated(&unsorted), *b"cmap"),
+        cmap_of(&[(0, 3, 0), (3, 1, 2), (3, 1, 1)], &subtables)
+    );
+}
+
+/// Where the subtables map a code to different glyphs, the code table's last tier, which asks them
+/// in the records' order, would draw another glyph once they are sorted: refused, naming the code.
+#[test]
+fn a_sort_that_changes_a_glyph_asked_in_turn_is_refused() {
+    let subtables = [subtable_mapping_a_to(0), subtable_mapping_a_to(2)];
+    let unsorted = program(
+        &with_cmap(&cmap_of(&[(3, 1, 0), (0, 3, 1)], &subtables)),
+        |_| {},
+    );
+    assert_eq!(faults(&unsorted), [Fault::CmapOrder]);
+    assert_eq!(
+        with_format_followed(&unsorted),
+        Err(NotFollowed::CmapOrderDraws(0x41))
     );
 }

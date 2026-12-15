@@ -224,6 +224,50 @@ fn a_difference_naming_no_glyph_in_the_list_is_restated_in_the_program() {
     );
 }
 
+/// The program the `cmap` restatement writes is its source's with a `cmap` of the conversion's,
+/// so a departure inside another table comes with it: a composite's flag bit 4, which the sfnt
+/// format's answer clears in the program as written, not in the source (`doc/adr/7621`).
+#[test]
+fn a_restated_programs_reserved_component_bit_is_cleared_too() {
+    let source = a_page_in_a_truetype_font(
+        "32",
+        &format!(
+            "/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 \
+             /{NAME_OUTSIDE_THE_LIST}] >>"
+        ),
+        &super::sfnt_format_followed::with_component_bit_4(),
+        (65, 66),
+    );
+    let before = glyphs_of(&source);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    assert!(matches!(
+        decision(&report, DIFFERENCES),
+        Decision::Stated {
+            rewrite: Rewrite::TrueTypeCmapRestated,
+            ..
+        }
+    ));
+    assert_eq!(
+        decision(&report, "fonts/sfnt-programs-follow-their-format"),
+        Decision::Mechanical(Rewrite::SfntFontFormatFollowed)
+    );
+    let output = output.unwrap_or_else(|| {
+        panic!(
+            "{:?}\n{:?}",
+            conversion(&report).achieved,
+            report.report.refused
+        )
+    });
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert_eq!(
+        glyphs_of(&output),
+        before,
+        "every code reaches the glyph it reached"
+    );
+    assert_eq!(cmap_records(&output), vec![(1, 0), (3, 0)]);
+}
+
 #[test]
 fn the_content_stream_is_the_producers_bytes() {
     let source = a_font_naming_a_glyph_outside_the_list();

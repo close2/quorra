@@ -2547,8 +2547,9 @@ impl Prepared {
     }
 
     /// The objects the conversion adds, in the source's numbering, for `super::rewrite::enter` to find.
-    /// Writes each program the embedding or the metrics route added, restated to follow its
-    /// format's specification, over the one they wrote (ADRs 7277 and 7325).
+    /// Writes each program the embedding, the metrics route or the `cmap` restatement added,
+    /// restated to follow its format's specification, over the one they wrote (ADRs 7277, 7325
+    /// and 7621).
     fn write_followed_programs_over(&self, out: &mut BTreeMap<ObjectId, Object>) {
         let followed = [
             self.owed
@@ -2677,7 +2678,6 @@ impl Prepared {
                 out.insert(*id, object.clone());
             }
         }
-        self.write_followed_programs_over(&mut out);
         if let Ok(states) = &self.owed.appearance_states {
             for (id, object) in &states.written {
                 out.insert(*id, object.clone());
@@ -2706,6 +2706,9 @@ impl Prepared {
         for (id, object) in self.owed.written() {
             out.insert(*id, object.clone());
         }
+        // Last, because each followed program is made from what the routes above write at its
+        // number, the owed `cmap` restatement's programs included (ADR 7621).
+        self.write_followed_programs_over(&mut out);
         out
     }
 }
@@ -3066,6 +3069,7 @@ impl Owed {
                 owed.font_files.as_ref().ok(),
                 substitutes,
                 metrics,
+                owed.cmap_restated.as_ref().ok(),
             )
         });
         owed

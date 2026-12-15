@@ -491,6 +491,18 @@ pub fn judge(data: &[u8]) -> Judged {
 /// [`judge`] under another budget, so a test can reach it.
 #[must_use]
 pub fn judge_within(data: &[u8], budget: u64) -> Judged {
+    read_within(data, budget).judged
+}
+
+/// [`judge`], and where in `glyf` each component's flag word with bit 4 set starts: the places
+/// [`with_format_followed`] clears that bit (ADR 7621).
+fn judged_with_reserved_components(data: &[u8]) -> (Judged, Vec<usize>) {
+    let reading = read_within(data, BUDGET);
+    (reading.judged, reading.reserved_components)
+}
+
+/// One program read whole within `budget`.
+fn read_within(data: &[u8], budget: u64) -> Reading<'_> {
     let mut reading = Reading {
         data,
         budget,
@@ -503,12 +515,14 @@ pub fn judge_within(data: &[u8], budget: u64) -> Judged {
         },
         tables: BTreeMap::new(),
         records: Vec::new(),
+        glyph_at: 0,
+        reserved_components: Vec::new(),
     };
     reading.read();
     if reading.judged.work > budget {
         reading.judged.reach = Reach::PastBudget;
     }
-    reading.judged
+    reading
 }
 
 /// One program's reading: the bytes, the tables its directory places inside them, and the verdict.
@@ -520,6 +534,10 @@ struct Reading<'d> {
     tables: BTreeMap<[u8; 4], Range<usize>>,
     /// The directory's records, read before their checksums are summed.
     records: Vec<Record>,
+    /// Where in `glyf` the glyph description being read starts.
+    glyph_at: usize,
+    /// Where in `glyf` each component flag word with bit 4 set starts.
+    reserved_components: Vec<usize>,
 }
 
 /// The glyph count `maxp` states.
@@ -1237,6 +1255,7 @@ impl<'d> Reading<'d> {
             }
             // not a repair: the range is inside `glyf`, as the two checks above made sure.
             let description = glyf.get(previous..next).unwrap_or_default();
+            self.glyph_at = previous;
             match self.glyph(description, count) {
                 Ok(components) if components.is_empty() => {}
                 Ok(components) => {
@@ -1339,6 +1358,7 @@ impl<'d> Reading<'d> {
             let component = be16(description, sum(at, 2)).ok_or(GlyphFault::Cut)?;
             if flags & RESERVED != 0 {
                 fault.get_or_insert(GlyphFault::ComponentFlagReserved);
+                self.reserved_components.push(sum(self.glyph_at, at));
             }
             if component >= glyphs {
                 fault.get_or_insert(GlyphFault::ComponentGlyph(component));
