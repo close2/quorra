@@ -86,7 +86,7 @@ how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/form.rs	0c5b675b6f550
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/inheritance.rs	904d393a66f4fc85
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/view/field_name.rs	b5deaa75fb17f4bb
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/view/field_tree.rs	b3a98073c9c98a35
-how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/view/fields.rs	d91d7f22858f2668
+how-a-form-field-is-filled.md	Stage 1	crates/pdf-model/src/view/fields.rs	dbbc91f583c5e915
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-syntax/src/document.rs	3f9755cbbac3506e
 how-a-form-field-is-filled.md	Stage 1	crates/pdf-syntax/src/document/objects.rs	7af932a50a8593a1
 how-a-form-field-is-filled.md	Stage 1	crates/viewer-core/src/query.rs	fa0ab982f98bc487
@@ -108,10 +108,10 @@ how-a-form-field-is-filled.md	Stage 2	doc/rfc/0010-a-windows-native-host-in-dotn
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/restriction.rs	e8a868f87c89a789
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view.rs	42d4138d52829d9d
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/annotations.rs	3c8307191cb89a7f
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/fields.rs	d91d7f22858f2668
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts.rs	26278b0081afc718
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts/calculation.rs	38cbe1426a25c185
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts/commit.rs	e28ba23021335a5b
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/fields.rs	dbbc91f583c5e915
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts.rs	8f4f4ed218fa7425
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts/calculation.rs	6d638b9459bb99fd
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts/commit.rs	a5823177a1f41807
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/command.rs	181a00b0e6965538
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open.rs	3a6e599cc7e88db6
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open/edits.rs	27f5e52b9260e96f
@@ -121,13 +121,14 @@ how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/pointer.rs	9
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/signed_revision.rs	4b9337d44d579d2c
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/aform/mod.rs	570a01abcc40a811
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/aform/site.rs	ea3678888503ab8b
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/fields.rs	d91d7f22858f2668
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts.rs	26278b0081afc718
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/calculation.rs	38cbe1426a25c185
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/commit.rs	e28ba23021335a5b
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/fields.rs	dbbc91f583c5e915
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts.rs	8f4f4ed218fa7425
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/calculation.rs	6d638b9459bb99fd
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/commit.rs	a5823177a1f41807
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/keystroke.rs	546d1905d1200d29
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-script-worker/src/client.rs	8bb0ed6823cc47ef
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-script-worker/src/worker.rs	09616d97e006bc12
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-script/src/engine/bridge.rs	43e25bd4f14a13dd
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-script/src/engine/mod.rs	3bf53220f1d3a4e3
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-script/src/lib.rs	cc8926806fd917e6
 how-a-form-field-is-filled.md	Stage 4	crates/viewer-confined/src/window_runners.rs	6cf473d4391ec55d
@@ -159,8 +160,8 @@ how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/appearance.rs	
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/form.rs	0c5b675b6f550312
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/variable_text.rs	2b09aaec55213059
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/field_tree.rs	b3a98073c9c98a35
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/fields.rs	d91d7f22858f2668
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/scripts.rs	26278b0081afc718
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/fields.rs	dbbc91f583c5e915
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/scripts.rs	8f4f4ed218fa7425
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/writing.rs	79cec74856dcfb4e
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-syntax/src/write.rs	26347368f749981d
 how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/command.rs	181a00b0e6965538

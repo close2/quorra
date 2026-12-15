@@ -16,11 +16,10 @@
 //! keystrokes, then a keystroke with `willCommit` set, then validate, then calculate, then format.
 //! So a host's whole value per keystroke is `/K` in its typing form ([`ViewState::set_field`]),
 //! and the commit is its own call ([`ViewState::commit_field`]), which runs `/K`'s commit form, then
-//! `/V`, then every `/CO` entry, then `/F` on every field a runner formats. A one-call `/C` is also
-//! run after every keystroke — a calculation of the library's is a function of other fields'
-//! values, so running it early shows a total the commit would show anyway — and a script's `/C` is
-//! run at the commit alone, where the reference puts it, because a script may do more than compute
-//! (ADR 1603).
+//! `/V`, then every `/CO` entry, then `/F` on every field a runner formats. Every `/C`, one call of
+//! the library or a script, runs at that change and not at a keystroke: Table 199 words `/C` and
+//! `/V` alike, "when that of another field changes" and "when the field's value is changed", and
+//! `/V` is the commit's, so a form's two kinds of calculation move together (ADRs 1603, 7654).
 //!
 //! **A script that is not one call goes to a runner where a host has supplied one** — RFC 0008
 //! section 6.3's policy hook, one place a host supplies ([`ViewState::run_scripts_with`]) and absent
@@ -51,7 +50,8 @@ use crate::forms_data::Import;
 /// Most entries of Table 224's `/CO` one recalculation walks.
 ///
 /// The array is the document's, so its length is too; a form with more calculated fields than this
-/// is not one any producer writes, and the walk is per keystroke.
+/// is not one any producer writes, and the walk runs at every value change. A longer array is cut
+/// here and the cut said (ADR 7655).
 const MAX_CALCULATIONS: usize = 4096;
 
 /// Most distinct sentences [`ViewState::script_reports`] keeps.
@@ -887,26 +887,45 @@ fn changed_keys<K: Ord + Clone, V: PartialEq>(
     }
 }
 
+/// Table 224's `/CO` as a walk reads it.
+#[derive(Debug)]
+enum CalculationOrder {
+    /// The document has no interactive form dictionary, so no field calculates.
+    NoForm,
+    /// The form dictionary states no `/CO` array: how it stands, said in a sentence's words.
+    Missing(&'static str),
+    /// The fields the array references, in order, the first [`MAX_CALCULATIONS`] of them.
+    Listed {
+        /// The references walked.
+        entries: Vec<ObjectId>,
+        /// How many references the array states, the walked ones included.
+        stated: usize,
+    },
+}
+
 /// Table 224's `/CO`, as the fields it references, in order.
 ///
 /// "An array of indirect references to field dictionaries with calculation actions" — so an entry
 /// that is not a reference names no field dictionary and is passed over.
-fn calculation_order(document: &Document) -> Vec<ObjectId> {
+fn calculation_order(document: &Document) -> CalculationOrder {
     let Ok(catalog) = document.catalog() else {
-        return Vec::new();
+        return CalculationOrder::NoForm;
     };
     let form = document.get_key(&catalog, "AcroForm");
     let Some(form) = form.as_dict() else {
-        return Vec::new();
+        return CalculationOrder::NoForm;
     };
-    let Object::Array(entries) = document.get_key(form, "CO") else {
-        return Vec::new();
-    };
-    entries
-        .iter()
-        .filter_map(Object::as_reference)
-        .take(MAX_CALCULATIONS)
-        .collect()
+    match document.get_key(form, "CO") {
+        Object::Array(entries) => {
+            let references = entries.iter().filter_map(Object::as_reference);
+            CalculationOrder::Listed {
+                stated: references.clone().count(),
+                entries: references.take(MAX_CALCULATIONS).collect(),
+            }
+        }
+        Object::Null => CalculationOrder::Missing("states no /CO"),
+        _ => CalculationOrder::Missing("states a /CO that is not an array"),
+    }
 }
 
 /// Table 221's `/JS` of the ECMAScript action a field states for `trigger`, as text.

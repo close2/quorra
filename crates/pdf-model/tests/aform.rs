@@ -912,8 +912,11 @@ fn the_calculation_order_is_walked_once_per_change() {
         ],
     );
     let mut view = ViewState::of(&document);
+    // A calculation follows a committed value (ADR 7654).
     view.set_field(&document, "Line.1", &Entered::Text("10".to_owned()));
+    assert_eq!(view.commit_field(&document, "Line.1"), Committed::Accepted);
     view.set_field(&document, "Line.2", &Entered::Text("2.5".to_owned()));
+    assert_eq!(view.commit_field(&document, "Line.2"), Committed::Accepted);
     let value =
         |view: &ViewState, name: &str| view.field_value(&document, name).map(|shown| shown.text);
     assert_eq!(

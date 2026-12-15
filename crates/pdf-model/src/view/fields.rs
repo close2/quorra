@@ -113,7 +113,7 @@ impl ViewState {
         self.append_templates(document, data, &table, &mut outcome);
         self.place_annotations(document, data, &mut outcome);
         // An import changes values, and Table 224's `/CO` recalculates on any change.
-        self.recalculate(document, &widgets_by_field_name(document));
+        self.recalculate_scripts(document, &widgets_by_field_name(document), "");
         outcome
     }
 
@@ -529,9 +529,12 @@ impl ViewState {
             self.edited.insert(*widget, entry);
             applied = applied.saturating_add(1);
         }
-        // Table 224's `/CO` orders the recalculation "when the value of any field changes".
-        if applied > 0 {
-            self.recalculate(document, &table);
+        // Table 224's `/CO` orders the recalculation "when the value of any field changes". Typed
+        // text and a pick in a list are held for the commit, which is that change and calculates
+        // (ADR 7654); a clear or a button's state is whole when it is made, with no commit to
+        // follow, so it calculates here, with itself as `event.source`.
+        if applied > 0 && matches!(value, Entered::Cleared | Entered::Selected(_)) {
+            self.recalculate_scripts(document, &table, name);
         }
         applied
     }
@@ -807,7 +810,7 @@ impl ViewState {
             self.edited.remove(widget);
         }
         self.uncommitted.retain(|key, _| !key.eq_text(name));
-        self.recalculate(document, &table);
+        self.recalculate_scripts(document, &table, name);
         widgets.len()
     }
 

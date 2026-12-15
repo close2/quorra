@@ -171,6 +171,7 @@ fn a_calculated_value_outside_its_range_is_not_taken() {
     let document = summed("/V << /S /JavaScript /JS (AFRange_Validate\\(true, 0, true, 100\\)) >>");
     let mut view = ViewState::of(&document);
     view.set_field(&document, "A", &Entered::Text("40".to_owned()));
+    assert_eq!(view.commit_field(&document, "A"), Committed::Accepted);
     assert_eq!(shown(&view, &document, "Total"), "40");
     view.set_field(&document, "A", &Entered::Text("250".to_owned()));
     assert_eq!(view.commit_field(&document, "A"), Committed::Accepted);
@@ -201,8 +202,10 @@ fn a_validate_script_judges_the_calculated_value() {
         (!refuses, None)
     });
     view.set_field(&document, "A", &Entered::Text("7".to_owned()));
+    assert_eq!(view.commit_field(&document, "A"), Committed::Accepted);
     assert_eq!(shown(&view, &document, "Total"), "7");
     view.set_field(&document, "A", &Entered::Text("250".to_owned()));
+    assert_eq!(view.commit_field(&document, "A"), Committed::Accepted);
     assert_eq!(shown(&view, &document, "Total"), "7");
     let validated: Vec<String> = handed_at(&runner, ScriptSite::Field(Trigger::Validate))
         .into_iter()

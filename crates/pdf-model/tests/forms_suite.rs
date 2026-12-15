@@ -18,6 +18,7 @@
 mod aform;
 mod appearance_state_precedence_spec_audit;
 mod calculated_and_typed_events;
+mod calculation_order;
 mod canonical_dates;
 mod choice_locality_spec_audit;
 mod default_appearance_fallback;

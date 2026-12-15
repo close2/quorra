@@ -15,7 +15,7 @@
 use std::fmt::Write as _;
 
 use pdf_model::forms_data::FormsData;
-use pdf_model::view::{Entered, ViewState};
+use pdf_model::view::{Committed, Entered, ViewState};
 use pdf_syntax::{Document, ObjectId};
 
 /// A one-page document whose objects are given from 4 on, with an interactive form dictionary
@@ -157,8 +157,11 @@ fn a_calculated_value_is_cut_to_max_len() {
         ],
     );
     let mut view = ViewState::of(&document);
+    // A calculation follows a committed value (ADR 7654).
     view.set_field(&document, "Line.1", &Entered::Text("10".to_owned()));
+    assert_eq!(view.commit_field(&document, "Line.1"), Committed::Accepted);
     view.set_field(&document, "Line.2", &Entered::Text("2.5".to_owned()));
+    assert_eq!(view.commit_field(&document, "Line.2"), Committed::Accepted);
     assert_eq!(
         view.field_value(&document, "Total")
             .map(|shown| shown.text)

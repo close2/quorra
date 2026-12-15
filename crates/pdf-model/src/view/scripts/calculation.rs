@@ -1,8 +1,8 @@
 //! Calculation-order walks and the values and formatting they update.
 
 use super::{
-    Displayed, Document, Entry, Instant, Object, ObjectId, ScriptEvent, ScriptSite, Site, Trigger,
-    ViewState, calculation_order, site, supplied_script,
+    CalculationOrder, Displayed, Document, Entry, Instant, Object, ObjectId, ScriptEvent,
+    ScriptSite, Site, Trigger, ViewState, calculation_order, site, supplied_script,
 };
 
 impl ViewState {
@@ -21,7 +21,15 @@ impl ViewState {
         self.refresh_formatted(document, &table);
     }
 
-    /// Walks Table 224's `/CO` after a keystroke, running each entry's one-call `/C`.
+    /// Walks Table 224's `/CO` once a field's value has changed — at a commit, at a whole entry a
+    /// person makes with no commit to follow, at a reset, an import, or a script that asked: each
+    /// entry's one-call `/C` and each script's `/C` through the runner, at the same point, with
+    /// `event.source` the field that changed (ADRs 1603, 7654).
+    ///
+    /// Table 199 performs `/C` "when that of another field changes" and `/V` "when the field's
+    /// value is changed": one phrase, and the change it names is the commit, where `/V` runs. A
+    /// character typed is `/K`'s moment and changes no value yet, so typing calculates nothing, of
+    /// either kind (ADR 7654).
     ///
     /// In the array's order and once — "the calculation order in which their values will be
     /// recalculated" — so a calculation that changes a field earlier in the array does not restart
@@ -29,51 +37,34 @@ impl ViewState {
     /// the array states (ADR 1579). A calculated value is the document changing its own value,
     /// like §12.7.6.3's reset, so Table 227's `ReadOnly` — a bar on the *user* — does not stop it.
     /// A field being typed into is left alone: what a person is typing is not overwritten under
-    /// them. A script's `/C` is the commit's ([`Self::recalculate_scripts`]); with no runner it is
-    /// reported here as Tier 0 reports it.
-    pub(in crate::view) fn recalculate(
-        &mut self,
-        document: &Document,
-        table: &crate::view::FieldTable,
-    ) {
-        self.walk_calculations(document, table, None);
-    }
-
-    /// Walks Table 224's `/CO` after a commit, a reset or a script that asked: each entry's
-    /// one-call `/C` as [`Self::recalculate`] runs it, and each script's `/C` through the runner
-    /// with `event.source` the field that changed (ADR 1603).
+    /// them.
     ///
     /// The script's `event.value` is the value the field takes and `event.rc` set false leaves the
     /// field's value as it was. Every sentence a script's run owes is reported with the entry's
     /// position in the order, so a calculation stopped by its budget names where in the chain it
-    /// was; the walk as a whole is held to [`Self::sequence_budget`].
+    /// was; the walk as a whole is held to [`Self::sequence_budget`]. An order cut at
+    /// [`super::MAX_CALCULATIONS`] says so, and so does a form whose fields calculate with no `/CO`
+    /// to order them (ADR 7655).
     pub(in crate::view) fn recalculate_scripts(
         &mut self,
         document: &Document,
         table: &crate::view::FieldTable,
         source: impl crate::view::FieldAddress,
     ) {
-        self.walk_calculations(document, table, Some(&source.addressed()));
-    }
-
-    /// The walk itself: `source` is `None` after a keystroke and the changed field after a commit.
-    fn walk_calculations(
-        &mut self,
-        document: &Document,
-        table: &crate::view::FieldTable,
-        source: Option<&crate::view::QualifiedName>,
-    ) {
         // Adobe's "Doc properties" page: while `calculate` is false, no calculation is performed
         // for the document — `calculateNow` among them (ADR 1724).
         if self.scripting.calculations_off {
             return;
         }
-        let order = calculation_order(document);
+        let source = source.addressed();
+        let Some(order) = self.order_to_walk(document, table) else {
+            return;
+        };
         let count = order.len();
         let started = Instant::now();
         for (index, field) in order.into_iter().enumerate() {
             let position = index.saturating_add(1);
-            if source.is_some() && started.elapsed() > self.sequence_budget {
+            if started.elapsed() > self.sequence_budget {
                 self.report_stop(format!(
                     "the calculation order was stopped at entry {position} of {count}: the walk \
                      ran longer than its budget of {} ms, and the entries from there on were not \
@@ -95,62 +86,51 @@ impl ViewState {
                 );
             match site::of_field(document, &dictionary, Trigger::Calculate) {
                 Site::Absent => {}
-                Site::NotRun(sentence) => match source {
-                    // A script's calculation runs at the commit; typing leaves it to that.
-                    None if self.runner.0.is_some() => {}
-                    None => self.report(format!("{name}: {sentence}")),
-                    Some(source) => {
-                        if widgets.iter().any(|widget| self.is_editing(*widget)) {
-                            continue;
-                        }
-                        // `event.source` is the changed field's name as text, made for a field
-                        // whose calculation runs (ADR 4933).
-                        let source = source.to_string();
-                        // not a repair: a field stating no value reads to a script as the empty
-                        //   text, the value it holds before anything is entered (Table 226's
-                        //   `/V` is optional).
-                        let value = widgets
-                            .first()
-                            .and_then(|widget| self.text_of(document, *widget))
-                            .unwrap_or_default();
-                        let script = supplied_script(document, &dictionary, Trigger::Calculate);
-                        let ran = script.as_deref().and_then(|script| {
-                            self.run_event(
-                                document,
-                                table,
-                                ScriptEvent {
-                                    script,
-                                    value: &value,
-                                    source: &source,
-                                    ..ScriptEvent::at(ScriptSite::Field(Trigger::Calculate), &name)
-                                },
-                            )
-                        });
-                        match ran {
-                            None => self.report(format!("{name}: {sentence}")),
-                            Some((result, _)) => {
-                                self.report_each(
-                                    &format!(
-                                        "{name} (entry {position} of {count} in the calculation \
+                Site::NotRun(sentence) => {
+                    if widgets.iter().any(|widget| self.is_editing(*widget)) {
+                        continue;
+                    }
+                    // `event.source` is the changed field's name as text, made for a field
+                    // whose calculation runs (ADR 4933).
+                    let source = source.to_string();
+                    // not a repair: a field stating no value reads to a script as the empty
+                    //   text, the value it holds before anything is entered (Table 226's
+                    //   `/V` is optional).
+                    let value = widgets
+                        .first()
+                        .and_then(|widget| self.text_of(document, *widget))
+                        .unwrap_or_default();
+                    let script = supplied_script(document, &dictionary, Trigger::Calculate);
+                    let ran = script.as_deref().and_then(|script| {
+                        self.run_event(
+                            document,
+                            table,
+                            ScriptEvent {
+                                script,
+                                value: &value,
+                                source: &source,
+                                ..ScriptEvent::at(ScriptSite::Field(Trigger::Calculate), &name)
+                            },
+                        )
+                    });
+                    match ran {
+                        None => self.report(format!("{name}: {sentence}")),
+                        Some((result, _)) => {
+                            self.report_each(
+                                &format!(
+                                    "{name} (entry {position} of {count} in the calculation \
                                          order)"
-                                    ),
-                                    result.report,
-                                );
-                                if result.rc
-                                    && let Some(calculated) = result.value
-                                {
-                                    self.set_calculated(
-                                        document,
-                                        table,
-                                        &name,
-                                        &widgets,
-                                        &calculated,
-                                    );
-                                }
+                                ),
+                                result.report,
+                            );
+                            if result.rc
+                                && let Some(calculated) = result.value
+                            {
+                                self.set_calculated(document, table, &name, &widgets, &calculated);
                             }
                         }
                     }
-                },
+                }
                 Site::Library(call) => {
                     let result = {
                         let mut values =
@@ -167,6 +147,83 @@ impl ViewState {
                 }
             }
         }
+    }
+
+    /// The entries of Table 224's `/CO` a walk takes, each sentence the order owes said first: the
+    /// cut at [`super::MAX_CALCULATIONS`], or the missing array (ADR 7655). `None` where no field
+    /// is to be recalculated.
+    fn order_to_walk(
+        &mut self,
+        document: &Document,
+        table: &crate::view::FieldTable,
+    ) -> Option<Vec<ObjectId>> {
+        let (entries, stated) = match calculation_order(document) {
+            CalculationOrder::NoForm => return None,
+            CalculationOrder::Missing(how) => {
+                self.report_unordered(document, table, how);
+                return None;
+            }
+            CalculationOrder::Listed { entries, stated } => (entries, stated),
+        };
+        let walked = entries.len();
+        if stated > walked {
+            self.report_stop(format!(
+                "the calculation order lists {stated} fields, and a walk takes its first \
+                 {walked}: the fields from entry {} on were not recalculated (ADR 7655)",
+                walked.saturating_add(1)
+            ));
+        }
+        Some(entries)
+    }
+
+    /// Says that the fields stating Table 199's `/C` were not recalculated because the form
+    /// dictionary orders none of them (ADR 7655); a form none of whose fields calculates owes no
+    /// sentence.
+    ///
+    /// Table 224 makes `/CO` "(Required if any fields in the document have additional- actions
+    /// dictionaries containing a C entry …)", and Table 199's `/C` hands the order to it: "The
+    /// order in which the document's fields are recalculated shall be defined by the CO entry".
+    /// With no array there is no order and no list of the fields that calculate, so none does, as
+    /// a field a present `/CO` omits does not; choosing an order the producer did not write would
+    /// compute a chain's values in an order of this program's. The sentence names the first few
+    /// fields, so a reader whose totals do not move is told why.
+    fn report_unordered(
+        &mut self,
+        document: &Document,
+        table: &crate::view::FieldTable,
+        how: &str,
+    ) {
+        /// Most fields the sentence names; the rest are counted.
+        const NAMED: usize = 4;
+        let calculating: Vec<String> = table
+            .iter()
+            .filter(|(_, widgets)| {
+                widgets.first().is_some_and(|widget| {
+                    document.get(*widget).as_dict().is_some_and(|dictionary| {
+                        site::terminal_action(document, dictionary, "C").is_some()
+                    })
+                })
+            })
+            .map(|(name, _)| name.to_string())
+            .collect();
+        if calculating.is_empty() {
+            return;
+        }
+        let mut named = calculating
+            .iter()
+            .take(NAMED)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = calculating.len().saturating_sub(NAMED);
+        if more > 0 {
+            named = format!("{named} and {more} more");
+        }
+        self.report(format!(
+            "{named}: the field states a calculate action, and the interactive form dictionary \
+             {how}, which Table 224 requires of such a form to order the calculations; with no \
+             order stated, no field was recalculated (ADR 7655)"
+        ));
     }
 
     /// Runs every format script the runner runs whose field's value has changed since it last ran,
@@ -272,8 +329,8 @@ impl ViewState {
         listed: &str,
     ) -> Vec<String> {
         // The table is ordered by name, so the field itself is one lookup and its descendants one
-        // contiguous run — a calculation is walked per keystroke, and a scan of the whole table per
-        // listed name is quadratic in the form's size.
+        // contiguous run — a calculation is walked at every value change, and a scan of the whole
+        // table per listed name is quadratic in the form's size.
         table
             .get(listed)
             .into_iter()

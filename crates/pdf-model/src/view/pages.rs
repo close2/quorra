@@ -295,7 +295,7 @@ impl ViewState {
         // A template's fields change values as an import's do, and Table 224's `/CO` recalculates
         // on any change, so a supply that set one recalculates as `import_fields` does.
         if valued {
-            self.recalculate(document, &widgets);
+            self.recalculate_scripts(document, &widgets, "");
         }
         outcome
     }

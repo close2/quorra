@@ -128,7 +128,7 @@ const WHOLE_FIGURES: Figures = Figures {
     population: "the census population",
     threw: 9_315,
     unparsed: 8,
-    runs: 21_162,
+    runs: 21_166,
 };
 
 /// The figures over the documents Tier 0's held file names, which
@@ -137,7 +137,7 @@ const HELD_ONLY_FIGURES: Figures = Figures {
     population: "the held documents",
     threw: 9_315,
     unparsed: 8,
-    runs: 21_162,
+    runs: 21_166,
 };
 
 /// Most runs that may finish having been refused a call: none, since a write to `this.pageNum` —

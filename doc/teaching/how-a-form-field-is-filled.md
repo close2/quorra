@@ -295,11 +295,13 @@ and where is it kept?
    §12.7.5.3's "no further text shall be accepted" binds, which is why a host sends whole values.
    The encoded value is then cut to Table 232's `/MaxLen` characters, or to the `charLimit` a
    script set on the widget, before any widget takes it (`fields.rs::held_to_max_len`, ADR 2816,
-   ADR 2980). And every applied edit is followed by one walk of Table 224's `/CO`, each entry's
-   one-call `/C` run once in the array's order, leaving alone the field being typed into
-   (`crates/pdf-model/src/view/scripts/calculation.rs::recalculate`, ADR 1579): a calculated total
-   follows each keystroke once the total's own `/V` takes it (`set_calculated`, ADR 7590), and a
-   script's own `/C` waits for the commit (stage 4).
+   ADR 2980). Typed text is held for its commit and calculates nothing yet: Table 199 runs `/C`
+   "when that of another field changes", the same words as `/V`'s, and that change is the commit
+   (stage 4, ADR 7654). A clear or a button's state is whole when it is made, so that edit is
+   followed at once by one walk of Table 224's `/CO`, each entry's `/C` — one call of the library
+   or a script — run once in the array's order
+   (`crates/pdf-model/src/view/scripts/calculation.rs::recalculate_scripts`, ADR 1579), a calculated
+   value standing once the field's own `/V` takes it (`set_calculated`, ADR 7590).
 
 The view state, `crates/pdf-model/src/view.rs::ViewState`, holds four statements about a value — the
 file's `/V`, a reset's `/DV`, an import's value and a person's edit — and the latest wins
@@ -317,7 +319,7 @@ committed first (`crates/viewer-core/src/viewer/pointer.rs::raise`, ADR 1592). T
 `Event::Dirty` and, where a script refused, `Event::Reported`. **Escape is a third command**:
 `Command::CancelField` reaches `editing.rs::cancel_field`, and `Open::abandon_field` logs
 `Done::AbandonField`, which puts back what the field showed before the typing began; no commit
-script runs (ADR 2756).
+script runs (ADR 2756), and nothing is recalculated, since the typing calculated nothing (ADR 7654).
 
 ```mermaid
 sequenceDiagram
@@ -351,7 +353,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007 and ADR 7590. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590 and ADR 7654. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 
@@ -373,9 +375,10 @@ this tree follows it as evidence, not as the specification: each keystroke runs 
 form, inside `set_field`, *before* any widget takes the value, handed the edit between the field's
 text and the new one — `event.change` the characters inserted, `selStart` and `selEnd` the range
 they replace (`crates/pdf-model/src/view/scripts.rs::Typed`, ADR 7591); the commit runs `/K` in its
-commit form, then `/V` (validate), then Table 224's `/CO` calculation order with each script's
-`/C`, each calculated value judged by its own field's `/V` before it stands (ADR 7590), then `/F`
-(format) wherever a runner formats (`crates/pdf-model/src/view/scripts/commit.rs` and
+commit form, then `/V` (validate), then Table 224's `/CO` calculation order with each entry's
+`/C`, one call or script alike (ADR 7654), each calculated value judged by its own field's `/V`
+before it stands (ADR 7590), then `/F` (format) wherever a runner formats
+(`crates/pdf-model/src/view/scripts/commit.rs` and
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 1579 and ADR 1603). A refusal leaves the
 field as it was before the typing began, and the sentence reaches the person.
 
@@ -390,10 +393,12 @@ field as it was before the typing began, and the sentence reaches the person.
   `crates/pdf-script-worker/src/client.rs::ScriptWorker`, which starts a confined process on the
   first trigger and never at open (ADR 1608 and ADR 1609); in it `crates/pdf-script` evaluates the
   script with the Boa engine under a budget, and one realm per document keeps what the document's
-  scripts defined (ADR 1602). A script's `app.alert` comes back as a question, held in the worker,
-  which `quorra` puts on its card and the toolkits in a dialogue (ADR 1627). A script a budget
-  stopped changes nothing; one that throws keeps what it did before the throw, its `event.rc`
-  included, because the language undoes nothing a throw leaves behind
+  scripts defined (ADR 1602). Its `event.value` is the field's text at every event, while
+  `Field.value` reads a number where the text is one — the choice producers' own scripts show
+  (`crates/pdf-script/src/engine/bridge.rs::begin`, ADR 7653). A script's `app.alert` comes back as
+  a question, held in the worker, which `quorra` puts on its card and the toolkits in a dialogue
+  (ADR 1627). A script a budget stopped changes nothing; one that throws keeps what it did before
+  the throw, its `event.rc` included, because the language undoes nothing a throw leaves behind
   (`crates/pdf-script/src/engine/mod.rs::run`, ADR 7589).
 - **A worker can be lost, and the next trigger replaces it** (ADR 1609). The engine's budgets stop
   every script they can see, and what they cannot see the host bounds from outside: a run that has
@@ -455,11 +460,11 @@ flowchart TD
 `crates/pdf-model/src/view/scripts/keystroke.rs`, `crates/pdf-model/src/view/fields.rs`,
 `crates/pdf-model/src/aform/site.rs`, `crates/pdf-model/src/aform/mod.rs`,
 `crates/pdf-script/src/lib.rs`, `crates/pdf-script/src/engine/mod.rs`,
-`crates/pdf-script-worker/src/client.rs`, `crates/pdf-script-worker/src/worker.rs`,
+`crates/pdf-script/src/engine/bridge.rs`, `crates/pdf-script-worker/src/client.rs`, `crates/pdf-script-worker/src/worker.rs`,
 `crates/viewer-host/src/policy.rs`, `crates/viewer-confined/src/window_runners.rs`,
 `doc/rfc/0008-a-script-is-a-document-acting-on-its-reader.md`, ADR 1579, ADR 1591, ADR 1602,
 ADR 1603, ADR 1608, ADR 1609, ADR 1616, ADR 1627, ADR 1904, ADR 5382, ADR 5397, ADR 5501,
-ADR 7253, ADR 7589, ADR 7590 and ADR 7591.
+ADR 7253, ADR 7589, ADR 7590, ADR 7591, ADR 7653 and ADR 7654.
 Redraw it when the order of the commit's triggers changes, when a third tier appears, when the
 worker stops being a process of its own, when a lost worker's realm is rebuilt from anything but the
 fields and the document-level scripts, or when the default level changes.

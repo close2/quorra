@@ -36,15 +36,14 @@ impl ViewState {
     ///
     /// A host calls it where a person presses Escape in a field, which XFA 3.3 page 402 names as
     /// the example of a value "not committed" (ADR 2756). Nothing is committed, so neither the
-    /// keystroke's commit form nor the field's validation runs; the one-call calculations a
-    /// keystroke ran are run again over the value put back, as a refused commit's are.
+    /// keystroke's commit form nor the field's validation runs, and nothing was calculated from
+    /// the typing (ADR 7654), so nothing is calculated again.
     pub fn abandon_typing(&mut self, document: &Document, name: impl FieldAddress) -> bool {
         let Some(before) = self.uncommitted.remove(&name.addressed()) else {
             return false;
         };
         let table = crate::view::widgets_by_field_name(document);
         self.revert(before);
-        self.recalculate(document, &table);
         self.refresh_formatted(document, &table);
         true
     }
@@ -236,7 +235,7 @@ impl ViewState {
         sentence: String,
     ) -> Committed {
         self.revert(before);
-        self.recalculate(document, table);
+        self.recalculate_scripts(document, table, "");
         self.refresh_formatted(document, table);
         Committed::Refused(sentence)
     }

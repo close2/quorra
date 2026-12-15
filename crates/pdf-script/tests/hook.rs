@@ -768,6 +768,39 @@ mod engine {
         assert_eq!(value(&view, &document, "Double"), "14");
     }
 
+    /// Review 2336's S07: a one-call total read by a script field. Typing moves neither; the
+    /// commit moves both, in the order, the script reading the total the walk just wrote
+    /// (Table 199's `/C` "when that of another field changes", ADR 7654).
+    #[test]
+    fn a_one_call_total_and_the_script_reading_it_move_together_at_the_commit() {
+        let document = document(
+            "/AcroForm << /Fields [4 0 R 5 0 R 6 0 R] /CO [5 0 R 6 0 R] >>",
+            "",
+            &[4, 5, 6],
+            &[
+                text_field("A", "", ""),
+                text_field(
+                    "Total",
+                    "/C << /S /JavaScript /JS (AFSimple_Calculate\\('SUM', ['A']\\)) >>",
+                    "",
+                ),
+                text_field(
+                    "Double",
+                    "/C << /S /JavaScript /JS (event.value = \
+                     this.getField\\('Total'\\).value * 2;) >>",
+                    "",
+                ),
+            ],
+        );
+        let mut view = engine_view(&document);
+        assert!(view.set_field(&document, "A", &Entered::Text("5".to_owned())) > 0);
+        assert_eq!(value(&view, &document, "Total"), "");
+        assert_eq!(value(&view, &document, "Double"), "");
+        assert_eq!(view.commit_field(&document, "A"), Committed::Accepted);
+        assert_eq!(value(&view, &document, "Total"), "5");
+        assert_eq!(value(&view, &document, "Double"), "10");
+    }
+
     #[test]
     fn a_runaway_calculation_is_stopped_with_its_place_in_the_order_named() {
         let document = calculated("while \\(true\\) {}");
