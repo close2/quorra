@@ -58,12 +58,22 @@
 //! description (pages 199 and 988) — so no node a `consumeData` walk would bind can stand for it,
 //! and the merge refuses the form by name ([`MergeError::MergeMode`]) rather than build one
 //! (ADR 7181). The config packet's extended mapping rules this program does not carry out (pages
-//! 508–509, [`crate::config::Config::unfollowed`]) — a record element, a start node or a range
-//! among them, each of which changes which data group is the record (page 531) — are recorded in
+//! 508–509, [`crate::config::Config::unfollowed`]) — a start node among them — are recorded in
 //! [`FormDom::declined`] under the name `config`, the merge going ahead over the data as loaded
-//! without them. Several data groups under `xfa:data` with no such rule are not several records:
-//! page 531 has the data loader take the first data group as the one record by default, the
-//! others supplying data only where something reaches outside the record.
+//! without them.
+//!
+//! **Records** ([`crate::config::Records`], ADR 7501). The config's `record` element nominates the
+//! data groups that are records, by level or by element type (pages 531–532), and its `range`
+//! the record numbers processed (page 530); with neither, page 136 has the data loader take the
+//! first data group as the one record, the others supplying data only where something reaches
+//! outside it. Page 243's cycle merges each processed record in turn, in document order, each
+//! into a new Form DOM: the root subform binds the record (page 182), `$record` names it
+//! (page 92), and the walk and page 202's step 3 run over it. The data is loaded all at once,
+//! page 903's default, so every record and every global is resident throughout. The Form DOMs
+//! are held in one [`FormDom`], each its own root ([`FormDom::roots`]). A `global` field the
+//! record cannot fill binds a data value no deeper than a record and inside none, the data
+//! read as flat, and of several such the one whose index is the record's number (pages 176 and
+//! 246–247).
 //!
 //! **Budgets** (principle 3). A template's nesting is bounded by `xml::MAX_DEPTH` and its
 //! elements by `xml::MAX_ELEMENTS`, but `occur` multiplies: nested `initial` counts compound
@@ -75,7 +85,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use super::config::Config;
+use super::config::{Config, RecordRule, Records};
 use super::datasets::Datasets;
 use super::template::{Bind, Class, Container, Presence, Relation, Template};
 use super::xml::{self, Tree};
@@ -161,6 +171,9 @@ pub struct MergeOptions {
     /// The sentence naming the config packet's extended mapping rules this program does not carry
     /// out, where it states any ([`crate::config::Config::unfollowed`]).
     pub unfollowed: Option<String>,
+    /// Which data groups are records and which are processed, as the config packet states them
+    /// ([`crate::config::Config::records`]; pages 530–531).
+    pub records: Records,
 }
 
 /// How a form node found its data.
@@ -241,10 +254,12 @@ pub struct NodeView<'a> {
     pub value: Option<&'a str>,
 }
 
-/// The Form DOM a merge built.
+/// The Form DOM a merge built: one for each record merged, in record order (page 243).
 #[derive(Debug, Clone)]
 pub struct FormDom {
     nodes: Vec<FormNode>,
+    /// Each record's Form DOM root, in record order; the one root of an empty merge.
+    roots: Vec<usize>,
     empty: bool,
     declined: Vec<Declined>,
     unrun_initializers: usize,
@@ -267,14 +282,30 @@ impl FormDom {
         if options.mode != MergeMode::ConsumeData {
             return Err(MergeError::MergeMode(options.mode.as_str().to_owned()));
         }
-        let data = datasets.and_then(|datasets| Data::new(datasets.tree(), datasets.data()?));
-        let mut merge = Merge::new(template, data);
+        let data = datasets
+            .and_then(|datasets| Data::new(datasets.tree(), datasets.data()?, &options.records));
+        let mut declined = Vec::new();
         if let Some(unfollowed) = &options.unfollowed {
-            merge.declined.push(Declined {
+            declined.push(Declined {
                 container: "config".to_owned(),
                 reason: unfollowed.clone(),
             });
         }
+        // Page 530: a record whose number the range does not list is not processed. A range
+        // listing none of the data's records leaves nothing to merge with, which is an empty
+        // merge, said out loud.
+        let data = data.filter(|data| {
+            let any = !data.processed.is_empty();
+            if !any {
+                declined.push(Declined {
+                    container: "config".to_owned(),
+                    reason: NO_RECORD_IN_RANGE.to_owned(),
+                });
+            }
+            any
+        });
+        let mut merge = Merge::new(template, data);
+        merge.declined = declined;
         merge.run()
     }
 
@@ -304,9 +335,11 @@ impl FormDom {
             .ok_or(PacketError::Missing("template"))?;
         // not a repair: the reading's repair classes are dropped because no document holds these
         //   bytes to record them at; `pdf_model::xfa::merged` records them where one does.
+        let config = Config::read(&tree);
         let options = MergeOptions {
             mode: MergeMode::read(&tree, template),
-            unfollowed: Config::read(&tree).unfollowed(),
+            unfollowed: config.unfollowed(),
+            records: config.records().clone(),
         };
         let (template, _) = Template::read_noting(&tree, template);
         let datasets = tree.first("datasets");
@@ -317,6 +350,13 @@ impl FormDom {
             Datasets::new(text, tree, at)
         });
         Self::merge(&template, datasets.as_ref(), &options)
+    }
+
+    /// Each record's Form DOM root, in record order (page 243): one for a merge of one record or
+    /// an empty merge. The layout processor lays out the first.
+    #[must_use]
+    pub fn roots(&self) -> &[usize] {
+        &self.roots
     }
 
     /// The Form DOM's nodes, the root first, which the layout processor walks.
@@ -380,18 +420,13 @@ impl FormDom {
 
     /// The Form DOM as text, one line a node in Form DOM order, indented two spaces a level:
     /// its name (its class where it has none) and instance, the value its data gave it, how it
-    /// was bound, and a `presence` other than `visible`. What a test compares against XFA 3.3's
-    /// figures, and what a census dumps.
+    /// was bound, and a `presence` other than `visible`; each record's Form DOM in record
+    /// order. What a test compares against XFA 3.3's figures, and what a census dumps.
     #[must_use]
     pub fn outline(&self, template: &Template) -> String {
         let mut out = String::new();
-        let mut pending: Vec<(usize, usize)> = self
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.parent.is_none())
-            .map(|(at, _)| (at, 0))
-            .collect();
+        // A stack: the last root pushed is the first written, so the roots go on in reverse.
+        let mut pending: Vec<(usize, usize)> = self.roots.iter().rev().map(|&at| (at, 0)).collect();
         while let Some((at, depth)) = pending.pop() {
             let Some(node) = self.nodes.get(at) else {
                 continue;
@@ -483,14 +518,25 @@ const OUTSIDE_THE_DOCUMENT_RANGE: [&str; 4] = [
     "http://www.xfa.org/schema/xfa-data/1.0/",
 ];
 
-/// The data the merge reads: the `datasets` tree, its record, the nodes the merge made, and
+/// The data the merge reads: the `datasets` tree, its records, the nodes the merge made, and
 /// which nodes are bound.
 struct Data<'a> {
     tree: &'a Tree,
     /// `xfa:data`.
     root: usize,
-    /// The record, the first data group under `xfa:data` (page 182).
+    /// Every record, in document order, a record's number its position (pages 136 and 531).
+    records: Vec<usize>,
+    /// The numbers of the records processed, in document order (page 530).
+    processed: Vec<usize>,
+    /// How many levels below `xfa:data` the records are; global data is no deeper (page 176).
+    record_depth: usize,
+    /// The current record's number.
+    number: usize,
+    /// The current record (page 182).
     record: usize,
+    /// Each global data value by name, in document order, built when a global field first
+    /// seeks one.
+    globals: Option<HashMap<&'a str, Vec<usize>>>,
     /// Each element's parent, for the namespace an attribute's prefix names.
     parents: Vec<Option<usize>>,
     /// The packet's elements a binding by name or by reference has taken (page 200), by index.
@@ -518,17 +564,21 @@ struct Data<'a> {
 }
 
 impl<'a> Data<'a> {
-    fn new(tree: &'a Tree, root: usize) -> Option<Self> {
-        let record = tree
-            .get(root)?
-            .children
-            .iter()
-            .copied()
-            .find(|&child| element_is_group(tree, child))?;
+    fn new(tree: &'a Tree, root: usize, stated: &Records) -> Option<Self> {
+        let (records, record_depth) = find_records(tree, root, &stated.rule);
+        let record = *records.first()?;
+        let processed = (0..records.len())
+            .filter(|&number| stated.processes(number))
+            .collect();
         Some(Self {
             tree,
             root,
+            records,
+            processed,
+            record_depth,
+            number: 0,
             record,
+            globals: None,
             parents: tree.parents(),
             consumed: vec![false; tree.elements.len()],
             consumed_other: HashSet::new(),
@@ -734,21 +784,51 @@ impl<'a> Data<'a> {
         }
     }
 
-    /// A global field's data value: the first data value of its name under `xfa:data` and
-    /// outside the record: page 176's global data is a data value inside no record and no lower
-    /// in the hierarchy than a record.
-    fn global(&self, name: &str) -> Option<DataNode> {
-        self.tree
-            .get(self.root)?
-            .children
-            .iter()
-            .copied()
-            .filter(|&child| child != self.record)
-            .find(|&child| {
-                self.tree.get(child).is_some_and(|c| c.local == name)
-                    && !element_is_group(self.tree, child)
-            })
-            .map(DataNode::Element)
+    /// Makes the record numbered `number` the current one, for a new Form DOM (page 243): the
+    /// bindings the last Form DOM held are let go, and the nodes the merge made stay, being the
+    /// Data DOM's.
+    fn enter(&mut self, number: usize) {
+        if let Some(&record) = self.records.get(number) {
+            self.number = number;
+            self.record = record;
+        }
+        let made = self.created.len();
+        self.give_back(0, made);
+    }
+
+    /// The record `offset` records after the current one, before it where negative: what
+    /// `$record[n]` names (page 247).
+    fn adjacent(&self, offset: isize) -> Option<usize> {
+        let number = self.number.checked_add_signed(offset)?;
+        self.records.get(number).copied()
+    }
+
+    /// A global field's data value (pages 176 and 246–247): a data value of its name inside no
+    /// record and no deeper than a record, found as though the Data DOM were flat. Where there
+    /// are several, they are siblings, and the one whose index is the current record's number
+    /// binds, none where the list is shorter. A global data value's attributes bind nothing
+    /// (page 247), so none is sought.
+    fn global(&mut self, name: &str) -> Option<DataNode> {
+        if self.globals.is_none() {
+            let tree = self.tree;
+            let mut globals: HashMap<&'a str, Vec<usize>> = HashMap::new();
+            // A data value no deeper than a record is inside none: a record's content is deeper.
+            for (at, depth) in descendants(tree, self.root, self.record_depth) {
+                if depth > 0
+                    && !element_is_group(tree, at)
+                    && let Some(element) = tree.get(at)
+                {
+                    globals.entry(element.local.as_str()).or_default().push(at);
+                }
+            }
+            self.globals = Some(globals);
+        }
+        let named = self.globals.as_ref()?.get(name)?;
+        let at = match named.as_slice() {
+            [only] => *only,
+            several => *several.get(self.number)?,
+        };
+        Some(DataNode::Element(at))
     }
 
     /// The nodes under `node` named `name`, in Data DOM order: its attributes first where
@@ -790,6 +870,81 @@ impl<'a> Data<'a> {
             group,
         });
         DataNode::Created(at)
+    }
+}
+
+/// The elements under `root` no more than `max_depth` levels below it, `root` at level 0, each
+/// with its level, in document order. The walk keeps its own stack: a data tree's depth is
+/// bounded by `xml::MAX_DEPTH`, and the call stack is not where that bound should be spent.
+fn descendants(tree: &Tree, root: usize, max_depth: usize) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let mut pending = vec![(root, 0_usize)];
+    while let Some((at, depth)) = pending.pop() {
+        found.push((at, depth));
+        if depth < max_depth
+            && let Some(element) = tree.get(at)
+        {
+            pending.extend(
+                element
+                    .children
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, depth.saturating_add(1))),
+            );
+        }
+    }
+    found
+}
+
+/// The records of the data under `root`, `xfa:data` and the start node, in document order, and
+/// how many levels below it they stand (pages 136 and 531–532). Only data groups are records: a
+/// data value of the right name or level is not one (page 532).
+fn find_records(tree: &Tree, root: usize, rule: &RecordRule) -> (Vec<usize>, usize) {
+    match rule {
+        // Page 136: the first, outermost data group in the document range.
+        RecordRule::First => {
+            let first = tree.get(root).and_then(|element| {
+                element
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&child| element_is_group(tree, child))
+            });
+            (first.into_iter().collect(), 1)
+        }
+        // Page 531: every data group at the level, the start node being level 0.
+        RecordRule::Level(level) => {
+            // not a repair: a level past `usize` is a depth no tree reaches, so it holds no
+            //   record, as page 531's level past the data's depth does.
+            let level = usize::try_from(*level).unwrap_or(usize::MAX);
+            let records = descendants(tree, root, level)
+                .into_iter()
+                .filter(|&(at, depth)| depth == level && element_is_group(tree, at))
+                .map(|(at, _)| at)
+                .collect();
+            (records, level)
+        }
+        // Pages 531–532: the first data group beneath the start node with the local name, in
+        // document order, then every data group of that name at its depth.
+        RecordRule::Named(name) => {
+            let named: Vec<(usize, usize)> = descendants(tree, root, usize::MAX)
+                .into_iter()
+                .filter(|&(at, depth)| {
+                    depth > 0
+                        && element_is_group(tree, at)
+                        && tree.get(at).is_some_and(|e| e.local == *name)
+                })
+                .collect();
+            let Some(&(_, level)) = named.first() else {
+                return (Vec::new(), 0);
+            };
+            let records = named
+                .into_iter()
+                .filter(|&(_, depth)| depth == level)
+                .map(|(at, _)| at)
+                .collect();
+            (records, level)
+        }
     }
 }
 
@@ -852,6 +1007,18 @@ const PAST_THE_NEXT_INSTANCE: &str = "a data reference matching nothing whose `[
                                       before it";
 
 /// A `dataRef` matching nothing whose path runs through a data value.
+const NO_SUCH_RECORD: &str = "a $record[n] naming a record before the first or after the last \
+                              (XFA 3.3 page 247), under which no node can be made";
+
+const NO_RECORD_IN_RANGE: &str = "its XFA config packet's range lists none of the data's records \
+                                  (XFA 3.3 page 530), so no record is processed and the merge \
+                                  is empty";
+
+const LATER_RECORDS_NOT_LAID_OUT: &str = "the records after the first are each merged into a \
+                                          Form DOM of its own, which the layout does not lay \
+                                          out: page 243's cycle lays each out in turn, and page \
+                                          531 starts each on a new page";
+
 const THROUGH_A_DATA_VALUE: &str = "a data reference matching nothing whose path runs through \
                                     a data value: the ancestors page 199 makes are data groups, \
                                     and a data value is not one";
@@ -930,12 +1097,73 @@ impl<'t, 'd> Merge<'t, 'd> {
                     .is_some_and(|c| c.class == Class::Subform)
             })
             .ok_or(MergeError::NoRoot)?;
-        // Page 340: the root subform occurs once, and it binds the record whatever the two are
-        // named (page 182).
+        // Page 243's cycle: each record processed, in document order, into a new Form DOM; an
+        // empty merge is one Form DOM bound to nothing.
+        let numbers: Vec<Option<usize>> = self.data.as_ref().map_or_else(
+            || vec![None],
+            |d| d.processed.iter().copied().map(Some).collect(),
+        );
+        let mut roots = Vec::new();
+        for number in numbers {
+            let nodes = self.nodes.len();
+            let declined = self.declined.len();
+            if let (Some(number), Some(data)) = (number, self.data.as_mut()) {
+                data.enter(number);
+            }
+            let created = self.data.as_ref().map_or(0, |data| data.created.len());
+            match self.pass(root) {
+                Ok(at) => roots.push(at),
+                // Page one is the first record's, so a budget spent by later records leaves it
+                // standing and names the records not merged (principle 3).
+                Err(MergeError::TooLarge) if !roots.is_empty() => {
+                    self.nodes.truncate(nodes);
+                    self.declined.truncate(declined);
+                    if let Some(data) = self.data.as_mut() {
+                        data.give_back(0, created);
+                    }
+                    // not a repair: only a merge with data makes more than one pass, and each of
+                    //   its passes has a record number.
+                    let reason = format!(
+                        "the records from number {} on are not merged: the Form DOMs before them \
+                         reach the bound of {MAX_FORM_NODES} form nodes",
+                        number.unwrap_or_default()
+                    );
+                    self.decline(root, &reason);
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if roots.len() > 1 {
+            self.decline(root, LATER_RECORDS_NOT_LAID_OUT);
+        }
+        let unrun_initializers = self
+            .nodes
+            .iter()
+            .filter(|node| {
+                self.template
+                    .get(node.template)
+                    .is_some_and(|c| c.events.iter().any(|event| event.activity == "initialize"))
+            })
+            .count();
+        Ok(FormDom {
+            nodes: self.nodes,
+            roots,
+            empty: self.data.is_none(),
+            declined: self.declined,
+            unrun_initializers,
+        })
+    }
+
+    /// One record's Form DOM (page 243): the root subform bound to the current record whatever
+    /// the two are named (pages 182 and 340), its contents merged, then page 202's step 3 over
+    /// the nodes it made. Answers the root.
+    fn pass(&mut self, root: usize) -> Result<usize, MergeError> {
         let record = self
             .data
             .as_ref()
             .map(|data| DataNode::Element(data.record));
+        let first = self.nodes.len();
         let at = self.make(root, None, 0, record, record.map(|_| Matched::Record))?;
         let mut stack = vec![self.children_task(at)];
         while let Some(task) = stack.pop() {
@@ -996,22 +1224,8 @@ impl<'t, 'd> Merge<'t, 'd> {
                 }
             }
         }
-        self.match_attributes();
-        let unrun_initializers = self
-            .nodes
-            .iter()
-            .filter(|node| {
-                self.template
-                    .get(node.template)
-                    .is_some_and(|c| c.events.iter().any(|event| event.activity == "initialize"))
-            })
-            .count();
-        Ok(FormDom {
-            nodes: self.nodes,
-            empty: self.data.is_none(),
-            declined: self.declined,
-            unrun_initializers,
-        })
+        self.match_attributes(first);
+        Ok(at)
     }
 
     /// The task that merges `node`'s template children, in the order its relation gives them.
@@ -1272,7 +1486,7 @@ impl<'t, 'd> Merge<'t, 'd> {
                 return (Some(at), Some(how));
             }
         }
-        if global && let Some(at) = self.data.as_ref().and_then(|data| data.global(&name)) {
+        if global && let Some(at) = self.data.as_mut().and_then(|data| data.global(&name)) {
             // A global data value may bind many fields, so it is not consumed (page 176).
             return (Some(at), Some(Matched::Global));
         }
@@ -1302,12 +1516,12 @@ impl<'t, 'd> Merge<'t, 'd> {
     /// the `apt` field and the `street` value carrying `apt` sit under the one subform and data
     /// group, and that never reaches data a direct, ancestor or sibling match could not
     /// (ADR 7437).
-    fn match_attributes(&mut self) {
+    fn match_attributes(&mut self, from: usize) {
         if self.data.is_none() {
             return;
         }
         let template = self.template;
-        for node in 0..self.nodes.len() {
+        for node in from..self.nodes.len() {
             let Some(n) = self.nodes.get(node) else {
                 continue;
             };
@@ -1403,8 +1617,9 @@ impl<'t, 'd> Merge<'t, 'd> {
 
     /// A `dataRef`'s SOM expression read (pages 177 and 199–200): the node it starts from —
     /// `xfa:data` for `$data.` or its long forms `xfa.datasets.data.` and `!data.` (page 125),
-    /// the record for `$record.`, the data group in scope for `$.` or a bare name — and its
-    /// steps, each a name with `[n]` or `[*]`. `None` where it starts from nothing: no data, or
+    /// the current record for `$record.` and an adjacent one for `$record[n].` (page 247), the
+    /// data group in scope for `$.` or a bare name — and its steps, each a name with `[n]` or
+    /// `[*]`. `None` where it starts from nothing: no data, or
     /// no data group in scope.
     fn reference<'r>(
         &self,
@@ -1423,6 +1638,12 @@ impl<'t, 'd> Merge<'t, 'd> {
             (Some(DataNode::Element(data.root)), rest)
         } else if let Some(rest) = reference.strip_prefix("$record.") {
             (Some(DataNode::Element(data.record)), rest)
+        } else if let Some(rest) = reference.strip_prefix("$record[") {
+            // Page 247: `$record[-1]` names the previous record, `$record[+1]` the next.
+            let (offset, rest) = rest.split_once("].").ok_or(OUTSIDE_THE_GRAMMAR)?;
+            let offset: isize = offset.trim().parse().map_err(|_| OUTSIDE_THE_GRAMMAR)?;
+            let record = data.adjacent(offset).ok_or(NO_SUCH_RECORD)?;
+            (Some(DataNode::Element(record)), rest)
         } else if let Some(rest) = reference.strip_prefix("$.") {
             (self.scopes(parent).first().copied(), rest)
         } else if reference.starts_with('$') || reference.is_empty() {
@@ -1607,7 +1828,8 @@ mod tests {
 
     use std::fmt::Write as _;
 
-    use super::{DataNode, FormDom, MergeError, MergeMode, MergeOptions};
+    use super::{DataNode, FormDom, MAX_FORM_NODES, MergeError, MergeMode, MergeOptions};
+    use crate::config::{RecordRule, Records};
     use crate::datasets::Datasets;
     use crate::template::Template;
     use crate::xml::parse;
@@ -1615,6 +1837,15 @@ mod tests {
     /// Merges `template` (the inside of a `template` element) with `data` (the inside of
     /// `xfa:data`), or with no `datasets` packet where `data` is `None`; answers the outline.
     fn merged(template: &str, data: Option<&str>) -> (FormDom, String) {
+        merged_records(template, data, Records::default())
+    }
+
+    /// [`merged`], with the records a config packet states (pages 530–531).
+    fn merged_records(template: &str, data: Option<&str>, records: Records) -> (FormDom, String) {
+        let options = MergeOptions {
+            records,
+            ..MergeOptions::default()
+        };
         let tree = parse(format!("<template>{template}</template>").as_bytes()).expect("XML");
         let template = Template::read(&tree, 0);
         let datasets = data.map(|data| {
@@ -1625,10 +1856,13 @@ mod tests {
             let tree = parse(text.as_bytes()).expect("XML");
             Datasets::new(text, tree, 0)
         });
-        let form =
-            FormDom::merge(&template, datasets.as_ref(), &MergeOptions::default()).expect("merges");
+        let form = FormDom::merge(&template, datasets.as_ref(), &options).expect("merges");
         let outline = form.outline(&template);
         (form, outline)
+    }
+
+    fn rule(rule: RecordRule) -> Records {
+        Records { rule, range: None }
     }
 
     const MEMBERS: &str = "<subform name=\"Members\"><field name=\"Date\"/>\
@@ -2535,22 +2769,222 @@ mod tests {
         );
     }
 
-    /// Page 531: a config `record` element nominates the data groups that are records, which
-    /// changes which group the root subform binds (page 182); this merge does not carry the rule
-    /// out, so it records it under `config` and merges the data as loaded.
+    /// Page 531: a config `record` element nominates the data groups that are records, and the
+    /// merge binds each in turn (page 243), read from the XDP's own config packet. The layout of
+    /// the records after the first is named, the one thing declined.
     #[test]
-    fn a_config_that_nominates_records_is_declined() {
+    fn a_config_that_nominates_records_is_followed() {
         let form = FormDom::from_xdp(
             b"<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><config><present><common><data>\
               <record>section</record></data></common></present></config><template>\
-              <subform name=\"root\"><field name=\"x\"/></subform></template></xdp:xdp>",
+              <subform name=\"root\"><field name=\"x\"/></subform></template>\
+              <xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data>\
+              <doc><section><x>1</x></section><section><x>2</x></section></doc>\
+              </xfa:data></xfa:datasets></xdp:xdp>",
         )
         .expect("merges");
+        assert_eq!(form.roots().len(), 2);
         let [declined] = form.declined() else {
             panic!("{:?}", form.declined());
         };
-        assert_eq!(declined.container, "config");
-        assert!(declined.reason.contains("record"), "{}", declined.reason);
+        assert_eq!(declined.container, "root");
+        assert!(declined.reason.contains("page 243"), "{}", declined.reason);
+    }
+
+    const ROLL: &str = "<subform name=\"r\"><field name=\"Number\"/>\
+         <field name=\"Total\"><bind match=\"global\"/></field>\
+         <field name=\"First\"/></subform>";
+
+    /// Pages 243 and 246, Example 6.25: with `record` set to `Member`, each `Member` is merged
+    /// in turn into a Form DOM of its own, the root subform bound to it (page 182), and the
+    /// `Total` outside every record binds the global field of each. Nothing a record holds is
+    /// bound by another record's Form DOM.
+    #[test]
+    fn example_6_25_each_record_is_merged_in_turn() {
+        let (form, outline) = merged_records(
+            ROLL,
+            Some(
+                "<Members><Total>3</Total>\
+                 <Member><Number>1</Number><First>John</First></Member>\
+                 <Member><Number>2</Number><First>Mary</First></Member>\
+                 <Member><Number>3</Number></Member></Members>",
+            ),
+            rule(RecordRule::Named("Member".to_owned())),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  Number[0] = \"1\" (Direct)\n  Total[0] = \"3\" (Global)\n  \
+             First[0] = \"John\" (Direct)\n\
+             r[0] (Record)\n  Number[0] = \"2\" (Direct)\n  Total[0] = \"3\" (Global)\n  \
+             First[0] = \"Mary\" (Direct)\n\
+             r[0] (Record)\n  Number[0] = \"3\" (Direct)\n  Total[0] = \"3\" (Global)\n  \
+             First[0]\n"
+        );
+        assert_eq!(form.roots().len(), 3);
+        assert!(!form.is_empty_merge());
+    }
+
+    /// Page 244, Example 6.23: `record` set to the level 2 makes every data group two levels
+    /// below the start node a record, `Member` and `Associate` alike; the `Date` data value is
+    /// no record (page 244), and, no deeper than one, is global data (page 176).
+    #[test]
+    fn example_6_23_a_level_makes_every_group_there_a_record() {
+        let data = "<Members><Date>01/01/04</Date>\
+                    <Member><First>John</First></Member>\
+                    <Associate><First>Mary</First></Associate>\
+                    <Member><First>Betty</First></Member></Members>";
+        let template = "<subform name=\"m\"><field name=\"First\"/>\
+                        <field name=\"Date\"><bind match=\"global\"/></field></subform>";
+        let (_, outline) = merged_records(template, Some(data), rule(RecordRule::Level(2)));
+        let firsts: Vec<&str> = outline
+            .lines()
+            .filter(|line| line.contains("First"))
+            .collect();
+        assert_eq!(
+            firsts,
+            [
+                "  First[0] = \"John\" (Direct)",
+                "  First[0] = \"Mary\" (Direct)",
+                "  First[0] = \"Betty\" (Direct)"
+            ]
+        );
+        assert_eq!(
+            outline.matches("Date[0] = \"01/01/04\" (Global)").count(),
+            3
+        );
+        // Page 245: `record` set to `Member` leaves the associate member unprocessed.
+        let (form, outline) = merged_records(
+            template,
+            Some(data),
+            rule(RecordRule::Named("Member".to_owned())),
+        );
+        assert_eq!(form.roots().len(), 2);
+        assert!(!outline.contains("Mary"), "{outline}");
+    }
+
+    /// Page 532, Example 15.30: an element type makes records of data groups that are not
+    /// siblings, all at the depth of the first; one of that name at another depth is no record,
+    /// and neither is a data value of that name (page 532).
+    #[test]
+    fn example_15_30_records_by_element_type_need_not_be_siblings() {
+        let (form, outline) = merged_records(
+            "<subform name=\"r\"><field name=\"ISBN\"/></subform>",
+            Some(
+                "<order><item><book><ISBN>1</ISBN></book></item><book>shallow</book>\
+                 <item><book><ISBN>2</ISBN></book></item>\
+                 <deep><er><book><ISBN>3</ISBN></book></er></deep></order>",
+            ),
+            rule(RecordRule::Named("book".to_owned())),
+        );
+        assert_eq!(form.roots().len(), 2);
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  ISBN[0] = \"1\" (Direct)\nr[0] (Record)\n  ISBN[0] = \"2\" (Direct)\n"
+        );
+    }
+
+    /// Pages 530–531: a `range` processes only the records it lists, in document order whatever
+    /// order it lists them in; one listing no record of the data leaves the merge empty, said.
+    #[test]
+    fn page_530_a_range_processes_only_the_records_it_lists() {
+        let data = "<d><s><x>0</x></s><s><x>1</x></s><s><x>2</x></s></d>";
+        let template = "<subform name=\"r\"><field name=\"x\"/></subform>";
+        let (_, outline) = merged_records(
+            template,
+            Some(data),
+            Records {
+                rule: RecordRule::Level(2),
+                range: Some(vec![(2, 2), (0, 0)]),
+            },
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  x[0] = \"0\" (Direct)\nr[0] (Record)\n  x[0] = \"2\" (Direct)\n"
+        );
+        let (form, _) = merged_records(
+            template,
+            Some(data),
+            Records {
+                rule: RecordRule::Level(2),
+                range: Some(vec![(5, 9)]),
+            },
+        );
+        assert!(form.is_empty_merge());
+        assert!(form.declined()[0].reason.contains("page 530"));
+    }
+
+    /// Page 247: of several global data values of a field's name, the one whose index is the
+    /// current record's number binds, the data read as flat whatever the values' depths, and a
+    /// record past the end of the list leaves the field unbound. A value deeper than the records
+    /// is no global data (page 176).
+    #[test]
+    fn page_247_a_global_binds_the_value_of_the_records_index() {
+        let (_, outline) = merged_records(
+            "<subform name=\"r\"><field name=\"g\"><bind match=\"global\"/></field>\
+             <field name=\"h\"><bind match=\"global\"/></field></subform>",
+            Some(
+                "<d><g>first</g><t><g>second</g><u><h>deep</h></u></t>\
+                 <w><s><x/></s><s><x/></s><s><x/></s></w></d>",
+            ),
+            rule(RecordRule::Named("s".to_owned())),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  g[0] = \"first\" (Global)\n  h[0]\n\
+             r[0] (Record)\n  g[0] = \"second\" (Global)\n  h[0]\n\
+             r[0] (Record)\n  g[0]\n  h[0]\n"
+        );
+    }
+
+    /// Page 247: `$record` names the current record during each record's merge, `$record[-1]`
+    /// the one before and `$record[+1]` the one after; a record the data does not hold is
+    /// declined by name rather than made.
+    #[test]
+    fn page_247_record_references_follow_the_current_record() {
+        let (form, outline) = merged_records(
+            "<subform name=\"r\"><field name=\"a\"><bind match=\"dataRef\" ref=\"$record.x\"/>\
+             </field><field name=\"b\"><bind match=\"dataRef\" ref=\"$record[-1].x\"/></field>\
+             <field name=\"c\"><bind match=\"dataRef\" ref=\"$record[+1].x\"/></field>\
+             </subform>",
+            Some("<d><s><x>0</x></s><s><x>1</x></s></d>"),
+            rule(RecordRule::Level(2)),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  a[0] = \"0\" (Explicit)\n  b[0]\n  c[0] = \"1\" (Explicit)\n\
+             r[0] (Record)\n  a[0] = \"1\" (Explicit)\n  b[0] = \"0\" (Explicit)\n  c[0]\n"
+        );
+        let reasons: Vec<&str> = form.declined().iter().map(|d| d.reason.as_str()).collect();
+        assert!(
+            reasons.iter().any(|r| r.contains("$record[n]")),
+            "{reasons:?}"
+        );
+    }
+
+    /// Principle 3: records whose Form DOMs would pass [`MAX_FORM_NODES`] after the first are
+    /// not merged, and named, so the first record's Form DOM — page one's — still stands.
+    #[test]
+    fn records_past_the_budget_are_named_and_the_first_stands() {
+        let records = "<m><x>1</x></m>".repeat(200);
+        let (form, _) = merged_records(
+            "<subform name=\"r\"><subform name=\"s\"><occur min=\"1000\" max=\"1000\"/>\
+             <field name=\"x\"/></subform></subform>",
+            Some(&format!("<d>{records}</d>")),
+            rule(RecordRule::Named("m".to_owned())),
+        );
+        assert!(
+            (1..200).contains(&form.roots().len()),
+            "{}",
+            form.roots().len()
+        );
+        assert!(form.len() <= MAX_FORM_NODES);
+        assert!(
+            form.declined()
+                .iter()
+                .any(|d| d.reason.contains("are not merged")),
+            "{:?}",
+            form.declined()
+        );
     }
 
     /// Page 531: with no `record` element the data loader takes the first data group as the one

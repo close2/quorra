@@ -187,8 +187,10 @@ past the minimum for their contents' indirect matches, page 346's greedy matchin
 **The second round**, what the first declines out loud or leaves out:
 - **built (ADR 7437)**: data nodes created by the merge, a `dataRef` naming an absent node with its
   ancestors and `[*]`'s next instance (page 199), and attributes matched as data values (step 3, page 202);
-- several records under `xfa:data`, each bound in turn (page 182's current record), and a global's
-  index matched to the record's (page 247).
+- **built (ADR 7501)**: the config's `record` and `range` (pages 530–532), each record merged in turn
+  into a Form DOM of its own (page 243) with `$record` and its neighbours, and a global's index
+  matched to the record's (page 247). The layout lays out the first; laying out the others on new
+  pages (page 531) belongs to section 4b, and `forwardOnly`'s window (page 903) stays declined.
 
 **The third round**:
 - re-normalisation (step 4, pages 203–210), and the `datasets` writer's appends made to agree with

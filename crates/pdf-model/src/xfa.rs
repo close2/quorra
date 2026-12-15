@@ -501,9 +501,11 @@ fn merged_stream(
         .or_else(|| tree.first("template"))
         .ok_or(PacketError::Missing("template"))?;
     // XFA 3.3 page 172's `mergeMode` and the config's extended mapping rules (ADR 7181).
+    let config = Config::read(&tree);
     let options = MergeOptions {
         mode: MergeMode::read(&tree, template),
-        unfollowed: Config::read(&tree).unfollowed(),
+        unfollowed: config.unfollowed(),
+        records: config.records().clone(),
     };
     let template = read_template(document, id, &tree, template);
     let datasets = tree
@@ -566,11 +568,11 @@ fn merged_packets(
             })
             .ok()
     });
+    let read = config.as_ref().map(Config::read);
     let options = MergeOptions {
         mode,
-        unfollowed: config
-            .as_ref()
-            .and_then(|tree| Config::read(tree).unfollowed()),
+        unfollowed: read.as_ref().and_then(Config::unfollowed),
+        records: read.map_or_default(|read| read.records().clone()),
     };
     let form = FormDom::merge(&template, datasets.as_ref(), &options)?;
     let locales = locales.then(|| Resource::locales(document, named("localeSet"), config.as_ref()));
@@ -921,10 +923,11 @@ mod tests {
     }
 
     /// XFA 3.3 page 531: a config packet's `record` element nominates the data groups that are
-    /// records, which the merge does not carry out, so the Form DOM it builds over the data as
-    /// loaded records the rule under `config` (ADR 7181).
+    /// records, read from either form of the resource and followed (ADR 7501): the root subform
+    /// binds the record `S` whatever the two are named (page 182), `A` finds nothing in it, and
+    /// `B` binds by an ancestor match (page 185).
     #[test]
-    fn a_config_that_nominates_records_is_declined() {
+    fn a_config_that_nominates_records_is_followed() {
         use super::merged;
         let config = "<config xmlns=\"http://www.xfa.org/schema/xci/3.1/\"><present><common>\
                       <data><record>S</record></data></common></present></config>";
@@ -946,12 +949,9 @@ mod tests {
         ]);
         for document in [as_packets, as_stream] {
             let form = merged(&document).expect("a resource").expect("merges");
-            assert_eq!(form.bound(), 4);
-            let [declined] = form.declined() else {
-                panic!("{:?}", form.declined());
-            };
-            assert_eq!(declined.container, "config");
-            assert!(declined.reason.contains("record"), "{}", declined.reason);
+            assert_eq!(form.bound(), 2);
+            assert_eq!(form.roots().len(), 1);
+            assert_eq!(form.declined(), &[]);
         }
     }
 

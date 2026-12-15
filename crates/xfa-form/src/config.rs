@@ -16,6 +16,8 @@
 //!   Page 1340's note has the Acrobat family look under `acrobat` and fall back to `present`, and
 //!   this crate does the same, for a host that presents the form as the Acrobat family does.
 //! - **Page 386's `validationMessaging`**: how the messages of a validation are presented.
+//! - **Pages 530–532's `record` and `range`** (sequences 12 and 13): which data groups are the
+//!   records the merge binds in turn, and which of them it processes ([`Records`], ADR 7501).
 //!
 //! **Every `common` element's `data` is read.** XFA 3.3 places `common` under each application's
 //! element (`present`, `acrobat`, …) and says nothing of which one's `data` a reader takes; a rule
@@ -40,6 +42,47 @@ pub enum Messaging {
     None,
 }
 
+/// Which data groups are records: page 531's `record` element.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RecordRule {
+    /// No `record` element: the data loader takes the first, outermost data group in the
+    /// document range as the one record (page 136).
+    #[default]
+    First,
+    /// A node level: every data group that many levels below the start node, which is level 0.
+    Level(u32),
+    /// An element type: the first data group, in document order, whose local name it is, and
+    /// every later data group of that name at the same depth (pages 531–532).
+    Named(String),
+}
+
+/// What a form's `config` packet states about records: which data groups are records (page 531)
+/// and which of them are processed (page 530).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Records {
+    /// Which data groups are records.
+    pub rule: RecordRule,
+    /// `range`'s record numbers and number ranges, each inclusive and smallest first; `None`
+    /// where the packet states no non-empty `range`, so that every record is processed.
+    pub range: Option<Vec<(u64, u64)>>,
+}
+
+impl Records {
+    /// Whether the record numbered `number`, the first in the document numbered 0, is processed
+    /// (page 530).
+    #[must_use]
+    pub fn processes(&self, number: usize) -> bool {
+        let Ok(number) = u64::try_from(number) else {
+            return false;
+        };
+        self.range.as_ref().is_none_or(|range| {
+            range
+                .iter()
+                .any(|&(low, high)| (low..=high).contains(&number))
+        })
+    }
+}
+
 /// What a form's `config` packet states about its data and its validations.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -49,6 +92,12 @@ pub struct Config {
     /// The extended mapping rules the `data` elements state that this program does not carry
     /// out, by element name (pages 508–509).
     unfollowed: Vec<String>,
+    /// Each `record` element's rule, in document order, and each `range` element's list (pages
+    /// 530–531); [`Config::read`] reduces them to [`Config::records`].
+    record_rules: Vec<RecordRule>,
+    ranges: Vec<Vec<(u64, u64)>>,
+    /// What [`Config::records`] answers.
+    records: Records,
     /// Whether validations run before a form is saved to a file (page 1340's `preSave`).
     validates_on_save: bool,
     /// Whether validations run before a submit (page 1340's `preSubmit`, the default).
@@ -68,6 +117,9 @@ impl Default for Config {
         Self {
             pictures: Vec::new(),
             unfollowed: Vec::new(),
+            record_rules: Vec::new(),
+            ranges: Vec::new(),
+            records: Records::default(),
             validates_on_save: false,
             validates_on_submit: true,
             validates_on_print: false,
@@ -116,6 +168,7 @@ impl Config {
         let lists = |activity: &str| {
             validate.is_some_and(|element| element.text.split_whitespace().any(|a| a == activity))
         };
+        config.settle_records();
         config.validates_on_save = lists("preSave");
         config.validates_on_print = lists("prePrint");
         // Page 1340 makes validating before a submit alone the default, and an element supplied
@@ -141,10 +194,29 @@ impl Config {
                 continue;
             };
             match rule.local.as_str() {
-                // Sequences 1, 2, 3, 12 and 13 of page 509's table: the start node, the excluded
-                // namespaces, attributes as data values, the record elements and the record range.
-                "startNode" | "excludeNS" | "attributes" | "record" | "range" => {
+                // Sequences 1, 2 and 3 of page 509's table: the start node, the excluded
+                // namespaces and attributes as data values.
+                "startNode" | "excludeNS" | "attributes" => {
                     self.unfollowed.push(rule.local.to_string());
+                }
+                // Sequences 12 and 13, pages 530–531: a node level or an element type, and
+                // record numbers and ranges of them, comma-separated. An empty element states
+                // neither, and leaves page 136's one record and every record processed.
+                "record" | "range" if rule.text.trim().is_empty() => {}
+                "record" => match record_rule(rule.text.trim()) {
+                    Some(stated) => self.record_rules.push(stated),
+                    None => self.unfollowed.push("record".to_owned()),
+                },
+                "range" => match record_range(rule.text.trim()) {
+                    Some(stated) => self.ranges.push(stated),
+                    None => self.unfollowed.push("range".to_owned()),
+                },
+                // Page 903: `forwardOnly` loads a sliding window of records rather than the data
+                // all at once, and page 247 has the window decide which global data value and
+                // which adjacent record is loaded when a field is bound.
+                "incrementalLoad" if rule.text.trim() == "forwardOnly" => {
+                    self.unfollowed
+                        .push("incrementalLoad's forwardOnly".to_owned());
                 }
                 // Page 545's XSLT pre- and postprocessing; page 898 makes an empty `uri` mean
                 // the processing is not done.
@@ -177,12 +249,43 @@ impl Config {
                         }
                     }
                 }
-                // `adjustData`, `incrementalLoad`, `window` and `uri` govern when and from where
-                // data is loaded and how it is re-normalised after a merge, not how an element
-                // of it maps, so none of them changes the node a field binds.
+                // `adjustData`, `incrementalLoad`'s default `none`, `window` (read only while
+                // loading incrementally, page 903) and `uri` govern when and from where data is
+                // loaded and how it is re-normalised after a merge, not how an element of it
+                // maps, so none of them changes the node a field binds.
                 _ => {}
             }
         }
+    }
+
+    /// Reduces the `record` and `range` elements every `common`'s `data` states to one rule
+    /// each. Two that differ are named as a rule not followed, as two pictures for one element
+    /// are ([`Config::bind_picture`]): nothing in XFA 3.3 orders the `common` elements.
+    fn settle_records(&mut self) {
+        let mut rules = std::mem::take(&mut self.record_rules).into_iter();
+        if let Some(first) = rules.next() {
+            if rules.all(|other| other == first) {
+                self.records.rule = first;
+            } else {
+                self.unfollowed
+                    .push("record, stated differently twice".to_owned());
+            }
+        }
+        let mut ranges = std::mem::take(&mut self.ranges).into_iter();
+        if let Some(first) = ranges.next() {
+            if ranges.all(|other| other == first) {
+                self.records.range = Some(first);
+            } else {
+                self.unfollowed
+                    .push("range, stated differently twice".to_owned());
+            }
+        }
+    }
+
+    /// Which data groups are records and which are processed (pages 530–531).
+    #[must_use]
+    pub fn records(&self) -> &Records {
+        &self.records
     }
 
     /// The sentence naming the extended mapping rules this program does not carry out, where
@@ -260,9 +363,46 @@ impl Config {
     }
 }
 
+/// A `record` element's content (page 531): a node level, an integer, or an element type, a
+/// name. `None` for content that is neither, which is named as a rule not followed.
+fn record_rule(text: &str) -> Option<RecordRule> {
+    if let Ok(level) = text.parse::<u32>() {
+        return Some(RecordRule::Level(level));
+    }
+    let name_like = text.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        && !text.contains(|c: char| c.is_whitespace() || c == '<' || c == '>');
+    name_like.then(|| RecordRule::Named(text.to_owned()))
+}
+
+/// A `range` element's non-empty content (pages 530–531): comma-separated record numbers and
+/// ranges of them, a range two numbers joined by a hyphen in either order. `None` for content
+/// that is not such a list.
+fn record_range(text: &str) -> Option<Vec<(u64, u64)>> {
+    let number = |part: &str| {
+        let part = part.trim();
+        // Page 530's numbers are base ten digits; `parse` would also take a sign.
+        // not a repair: a number past `u64` is no record number this program holds, and the
+        //   range it stands in is named as not followed.
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse::<u64>().ok())
+            .flatten()
+    };
+    let mut list = Vec::new();
+    for item in text.split(',') {
+        let (low, high) = if let Some((a, b)) = item.split_once('-') {
+            (number(a)?, number(b)?)
+        } else {
+            let n = number(item)?;
+            (n, n)
+        };
+        list.push((low.min(high), low.max(high)));
+    }
+    Some(list)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Config, Messaging};
+    use super::{Config, Messaging, RecordRule, Records};
     use crate::xml::parse;
 
     fn config(text: &str) -> Config {
@@ -379,5 +519,49 @@ mod tests {
             "{said}"
         );
         assert!(read.bind_picture("a").is_err());
+    }
+
+    /// Pages 530–531: a `record` element is a node level or an element type, and a `range` a
+    /// list of record numbers and ranges in either order; both are followed, not named.
+    #[test]
+    fn record_and_range_are_read() {
+        let read = config(
+            "<config><present><common><data><record>2</record><range>5, 3-1,9-9</range>\
+             </data></common></present></config>",
+        );
+        assert_eq!(read.unfollowed(), None);
+        assert_eq!(read.records().rule, RecordRule::Level(2));
+        assert_eq!(read.records().range, Some(vec![(5, 5), (1, 3), (9, 9)]));
+        assert!(read.records().processes(2) && !read.records().processes(4));
+        let named = config(
+            "<config><present><common><data><record>Member</record><range/>\
+                            </data></common></present></config>",
+        );
+        assert_eq!(named.records().rule, RecordRule::Named("Member".to_owned()));
+        assert!(
+            named.records().processes(1_000_000),
+            "an empty range is no list"
+        );
+    }
+
+    /// Content that is neither page 531's level nor its element type, a range that is not page
+    /// 530's list, two `common`s stating different records, and page 903's `forwardOnly` window
+    /// are each named rather than guessed past.
+    #[test]
+    fn a_record_rule_not_followed_is_named() {
+        let read = config(
+            "<config><present><common><data><record>-1</record><range>1-x</range>\
+             <incrementalLoad>forwardOnly</incrementalLoad></data></common></present>\
+             <acrobat><common><data><record>a</record></data></common></acrobat>\
+             <pdf><common><data><record>b</record></data></common></pdf></config>",
+        );
+        let said = read.unfollowed().expect("rules are stated");
+        assert!(
+            said.contains(
+                "record, range, incrementalLoad's forwardOnly, record, stated differently twice"
+            ),
+            "{said}"
+        );
+        assert_eq!(read.records(), &Records::default());
     }
 }
