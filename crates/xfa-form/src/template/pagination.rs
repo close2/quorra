@@ -1,8 +1,10 @@
 //! What the template says about pages: where an object may be split and what it is kept with
 //! (`keep`, XFA 3.3 pages 291–292 and 311–314), where it breaks to a new content area or page
 //! (`breakBefore`, `breakAfter` and the deprecated `break`, pages 269–270, 360–363 and 632–636),
-//! and how a page set chooses its pages (`relation`, `pagePosition`, `oddOrEven` and
-//! `blankOrNotBlank`, pages 295–310). The layout processor ([`crate::layout`]) reads it.
+//! the leaders and trailers it lays down around a break, its content or an overflow (`bookend`
+//! and `overflow`, pages 314–326, 625 and 791), and how a page set chooses its pages
+//! (`relation`, `pagePosition`, `oddOrEven` and `blankOrNotBlank`, pages 295–310). The layout
+//! processor ([`crate::layout`]) reads it.
 
 use crate::xml::{Element, Tree};
 
@@ -78,8 +80,10 @@ pub struct Break {
     pub target: Option<String>,
     /// Its `startNew` (page 634).
     pub start_new: bool,
-    /// Whether it names a leader or a trailer (pages 314–316).
-    pub leader_or_trailer: bool,
+    /// Its `leader`, where it states a non-blank one: laid down before the transition (page 315).
+    pub leader: Option<String>,
+    /// Its `trailer`, where it states a non-blank one: laid down after it (page 315).
+    pub trailer: Option<String>,
     /// Whether it holds a non-blank script, which decides at layout time whether it is taken
     /// (page 363).
     pub scripted: bool,
@@ -104,8 +108,8 @@ impl Break {
             to: Self::of(element.attribute("targetType"))?,
             target: stated(element, "target"),
             start_new: element.attribute("startNew").map(str::trim) == Some("1"),
-            leader_or_trailer: stated(element, "leader").is_some()
-                || stated(element, "trailer").is_some(),
+            leader: stated(element, "leader"),
+            trailer: stated(element, "trailer"),
             scripted: tree
                 .child(at, "script")
                 .and_then(|script| tree.get(script))
@@ -178,9 +182,12 @@ pub struct Paging {
     pub before: Option<Break>,
     /// Its `breakAfter`, or its `break`'s `after`, where one forces a transition.
     pub after: Option<Break>,
-    /// Whether it names an overflow or bookend leader or trailer, or an overflow target (pages
-    /// 317–326 and 634).
-    pub leaders: bool,
+    /// Its `bookend`'s leader and trailer (pages 317–318 and 625).
+    pub bookend: Leaders,
+    /// Its `overflow`'s leader and trailer lists (pages 318–325 and 791).
+    pub overflow: Leaders,
+    /// Whether its `overflow` names a `target`, the next layout container (page 791).
+    pub overflow_target: bool,
     /// A page set's `relation` (page 295).
     pub pagination: Pagination,
     /// A page area's `pagePosition` (page 302).
@@ -239,7 +246,8 @@ impl Paging {
                             to,
                             target: stated(property, target),
                             start_new: property.attribute("startNew").map(str::trim) == Some("1"),
-                            leader_or_trailer: false,
+                            leader: None,
+                            trailer: None,
                             scripted: false,
                         })
                     };
@@ -248,26 +256,65 @@ impl Paging {
                         .take()
                         .or_else(|| side("before", "beforeTarget"));
                     paging.after = paging.after.take().or_else(|| side("after", "afterTarget"));
-                    paging.leaders |= [
-                        "bookendLeader",
-                        "bookendTrailer",
-                        "overflowLeader",
-                        "overflowTrailer",
-                        "overflowTarget",
-                    ]
-                    .iter()
-                    .any(|name| stated(property, name).is_some());
+                    // Pages 625 and 791: `bookend` and `overflow` replace these attributes, so
+                    // an element of the new form, read in either order, is not overridden.
+                    paging.bookend.fill(
+                        asserted(property, "bookendLeader"),
+                        asserted(property, "bookendTrailer"),
+                    );
+                    paging.overflow.fill(
+                        asserted(property, "overflowLeader"),
+                        asserted(property, "overflowTrailer"),
+                    );
+                    paging.overflow_target |= stated(property, "overflowTarget").is_some();
                 }
-                "overflow" | "bookend" => {
-                    paging.leaders |= ["leader", "trailer", "target"]
-                        .iter()
-                        .any(|name| stated(property, name).is_some());
+                "bookend" => {
+                    paging.bookend = Leaders::default();
+                    paging
+                        .bookend
+                        .fill(asserted(property, "leader"), asserted(property, "trailer"));
+                }
+                "overflow" => {
+                    paging.overflow = Leaders::default();
+                    paging
+                        .overflow
+                        .fill(asserted(property, "leader"), asserted(property, "trailer"));
+                    paging.overflow_target = stated(property, "target").is_some();
                 }
                 _ => {}
             }
         }
         paging
     }
+}
+
+/// A `bookend`'s or an `overflow`'s leader and trailer, each as the template asserts it: `None`
+/// where it is not stated, which an overflow leader or trailer inherits (page 325), and a blank
+/// value where it is stated empty, which lays nothing down and stops that inheritance (pages 325
+/// and 791). An overflow's value is a list of targets separated by spaces (page 322).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Leaders {
+    /// The leader, laid down first.
+    pub leader: Option<String>,
+    /// The trailer, laid down last.
+    pub trailer: Option<String>,
+}
+
+impl Leaders {
+    /// Takes `leader` and `trailer` where this states neither already.
+    fn fill(&mut self, leader: Option<String>, trailer: Option<String>) {
+        if self.leader.is_none() {
+            self.leader = leader;
+        }
+        if self.trailer.is_none() {
+            self.trailer = trailer;
+        }
+    }
+}
+
+/// An attribute's value, trimmed, wherever it is stated, blank or not.
+fn asserted(element: &Element, name: &str) -> Option<String> {
+    element.attribute(name).map(|value| value.trim().to_owned())
 }
 
 /// An attribute's value where it states a non-blank one.

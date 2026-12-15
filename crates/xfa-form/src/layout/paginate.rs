@@ -1,5 +1,5 @@
 //! Pagination: a flowing root subform poured into content areas and pages (XFA 3.3 pages
-//! 288–314, ADR 7613).
+//! 288–326, ADRs 7613 and 7637).
 //!
 //! The root subform is laid out once, into a *galley* as tall as its content, by the rules the
 //! rest of this module places a page with. Page 280 places a flowed member below the one before,
@@ -17,8 +17,18 @@
 //! The content areas are taken in document order within a page area (page 294), then pages by
 //! the page set's strategy (pages 295–310): `orderedOccurrence` by each page area's and the page
 //! set's `occur` (pages 296–302), `simplexPaginated` and `duplexPaginated` by each page area's
-//! `pagePosition`, `oddOrEven` and `blankOrNotBlank` (pages 302–308). Breaks (pages 269–270 and
-//! 360–363) are cuts made where the subform that states them begins or ends.
+//! `pagePosition`, `oddOrEven` and `blankOrNotBlank` (pages 302–308). A page set nested in an
+//! ordered one is a member of it, entered for each of its own occurrences and left for its
+//! parent's next member when they are spent (pages 309–310); one nested in a qualified one is
+//! entered only by a break, which terminates the page set it leaves (pages 310–311). Breaks
+//! (pages 269–270 and 360–363) are cuts made where the subform that states them begins or ends.
+//!
+//! Leaders and trailers (pages 314–326) sit at the edges of the galley's stretches. A break's
+//! leader ends the stretch before it and its trailer begins the next (page 315); an overflow's
+//! trailer ends the stretch a cut through a subform closes, with its height reserved before the
+//! cut is chosen, and its leader begins the next (pages 318–320); a bookend's are the subform's
+//! own first and last content, laid out in the galley (pages 317–318). Each is laid down at the
+//! left of the subform it belongs to, which grows to hold it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -185,24 +195,55 @@ impl Galley {
     }
 }
 
-/// A page area of the page set, as pagination reads it.
+/// A page area of the page set tree, as pagination reads it.
 #[derive(Debug, Clone)]
 struct Area {
     /// Its Form DOM node, whose members are the page's background.
     form: usize,
     /// Its template container.
     template: usize,
+    /// The page set it is a member of, by its index in [`Pager::sets`].
+    set: usize,
     /// Its content areas: each one's index and its rectangle on the page.
     contents: Vec<(usize, Rect, Option<String>)>,
     min: u32,
     /// Its occurrence limit; `None` for no limit.
     max: Option<u32>,
-    /// Its instances in the page set's current instance (pages 298–302).
+    /// Its instances in its page set's current instance (pages 298–302).
     count: u32,
     id: Option<String>,
     position: PagePosition,
     parity: Parity,
     blank: Blank,
+}
+
+/// A member of a page set, in document order: a page area or a page set nested in it (page 309).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Area(usize),
+    Set(usize),
+}
+
+/// A page set of the tree the root subform's first page set heads (pages 295–311).
+#[derive(Debug, Clone)]
+struct Set {
+    /// Its parent page set; `None` for the root's.
+    parent: Option<usize>,
+    members: Vec<Entry>,
+    strategy: Pagination,
+    min: u32,
+    /// Its occurrence limit; `None` for no limit.
+    max: Option<u32>,
+    /// Its instances begun within its parent's current instance (pages 298–302 and 309).
+    count: u32,
+    /// The ordered strategy's place among its members.
+    index: usize,
+    /// Whether its current instance has laid down a page: one that has not is not begun again,
+    /// which would lay down nothing for ever.
+    yielded: bool,
+    /// How many pages were laid down before its current instance began, which `first` and
+    /// `only` count from (pages 302 and 308).
+    began: usize,
 }
 
 /// A page laid down: its page area.
@@ -218,33 +259,97 @@ struct Slot {
     content: usize,
 }
 
-/// A stretch of the galley poured into one content area: from `top` to `bottom`.
+/// A stretch of the galley poured into one content area: from `top` to `bottom`, starting `at`
+/// below the content area's top, after the leader or trailer `start` and before `end` (pages
+/// 314–326).
 #[derive(Debug, Clone, Copy)]
 struct Band {
     slot: Slot,
     top: f64,
     bottom: f64,
+    at: f64,
+    start: Option<Piece>,
+    end: Option<Piece>,
+    /// Whether it ends at a break rather than where the content area is full.
+    broke: bool,
 }
 
-/// A break the galley states: where, what, and whose.
+impl Band {
+    /// A band of `slot` from `top` to `bottom`, with nothing laid down before or after it.
+    fn plain(slot: Slot, top: f64, bottom: f64) -> Self {
+        Self {
+            slot,
+            top,
+            bottom,
+            at: 0.0,
+            start: None,
+            end: None,
+            broke: false,
+        }
+    }
+
+    /// How far down its content area it reaches.
+    fn depth(&self) -> f64 {
+        self.at + self.start.map_or(0.0, |piece| piece.height) + (self.bottom - self.top)
+    }
+}
+
+/// A leader or trailer laid down at a band's top or bottom: its instance's Form DOM index, the
+/// galley node it is laid down in (`None` for the content area itself), and its height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Piece {
+    form: usize,
+    holder: Option<usize>,
+    height: f64,
+}
+
+/// A break the galley states: where, what, whose, and its leader and trailer (pages 314–316).
 struct Event {
     y: f64,
     rule: Break,
     form: usize,
     before: bool,
+    leader: Option<Piece>,
+    trailer: Option<Piece>,
 }
 
-/// The pages of one page set, chosen as content needs them (pages 294–310).
+/// Where the galley's pour is: the content area, the height of the galley it has reached, how
+/// far down the content area that is laid down, the leader or trailer it begins with, and what
+/// the overflows had spent when the page it is on began, for that page's termination.
+struct Pour {
+    slot: Slot,
+    top: f64,
+    at: f64,
+    start: Option<Piece>,
+    began: (usize, BTreeMap<(usize, usize), u32>),
+}
+
+impl Pour {
+    /// Notes what the overflows have spent where the pour has moved to a new page.
+    fn mark(&mut self, overflow: &Overflow) {
+        if self.began.0 != self.slot.sheet {
+            self.began = (self.slot.sheet, overflow.spent.clone());
+        }
+    }
+}
+
+/// What laying a leader or trailer down on a page reads: the galley's nodes, where each of the
+/// band's was copied to, the content area's node and left edge, and the band's shift across.
+struct Edge<'a> {
+    nodes: &'a [Node],
+    moved: &'a BTreeMap<usize, usize>,
+    area: usize,
+    x: f64,
+    shift: f64,
+}
+
+/// The pages of the page set tree, chosen as content needs them (pages 294–311).
 #[derive(Debug, Clone)]
 struct Pager {
-    strategy: Pagination,
+    sets: Vec<Set>,
+    /// The page set the layout is in.
+    active: usize,
     areas: Vec<Area>,
-    set_min: u32,
-    set_max: Option<u32>,
-    /// The ordered strategy's place: the page set's instances begun, and the page area it is in
-    /// (pages 298–302).
-    sets: u32,
-    index: usize,
     /// Page areas of no content area chosen in a row by a qualified strategy.
     boilerplate: usize,
     sheets: Vec<Sheet>,
@@ -254,6 +359,13 @@ struct Pager {
 }
 
 impl Pager {
+    /// The strategy of the page set the layout is in.
+    fn strategy(&self) -> Pagination {
+        self.sets
+            .get(self.active)
+            .map_or(Pagination::Ordered, |set| set.strategy)
+    }
+
     /// The height of the content area `slot`.
     fn height(&self, slot: Slot) -> f64 {
         self.contents(slot.sheet)
@@ -299,7 +411,7 @@ impl Pager {
 
     /// Lays down the next page by the page set's strategy; `blank` for a filler page.
     fn next_page(&mut self, blank: bool) -> Option<usize> {
-        let area = match self.strategy {
+        let area = match self.strategy() {
             Pagination::Ordered => self.ordered(),
             Pagination::Simplex | Pagination::Duplex => self.qualified(blank),
         }?;
@@ -312,58 +424,165 @@ impl Pager {
         self.sheets.len().saturating_sub(1)
     }
 
-    /// Pages 298–300: the current page area while its maximum allows another instance, else the
-    /// next page area, else a new instance of the page set while its own maximum allows.
+    /// Pages 298–300 and 309: the current page area while its maximum allows another instance,
+    /// else the next member of the page set — a page set nested in it entered while its own
+    /// maximum allows, for each of its instances in turn — else a new instance of the page set
+    /// while its maximum allows, else the parent page set's next member.
     fn ordered(&mut self) -> Option<usize> {
-        let mut renewed = false;
-        loop {
-            if let Some(area) = self.areas.get_mut(self.index) {
-                if area.max.is_none_or(|max| area.count < max) {
-                    area.count = area.count.saturating_add(1);
-                    return Some(self.index);
+        // Each step moves a place forward, enters a page set or leaves one, and a page set is
+        // begun again only after its instance laid down a page, so the walk ends; it is bounded
+        // all the same, by the tree's size.
+        let bound = self
+            .areas
+            .len()
+            .saturating_add(self.sets.len())
+            .saturating_mul(4)
+            .saturating_add(4);
+        for _ in 0..bound {
+            let at = self.active;
+            let set = self.sets.get(at)?;
+            match set.members.get(set.index).copied() {
+                Some(Entry::Area(area)) => {
+                    let it = self.areas.get_mut(area)?;
+                    if it.max.is_none_or(|max| it.count < max) {
+                        it.count = it.count.saturating_add(1);
+                        self.yielded(at);
+                        return Some(area);
+                    }
+                    self.step(at);
                 }
-                self.index = self.index.saturating_add(1);
-                continue;
+                Some(Entry::Set(child)) => {
+                    let room = self
+                        .sets
+                        .get(child)
+                        .is_some_and(|it| it.max.is_none_or(|max| it.count < max));
+                    if room {
+                        self.renew(child);
+                        self.active = child;
+                    } else {
+                        self.step(at);
+                    }
+                }
+                None => {
+                    let room = set.yielded && set.max.is_none_or(|max| set.count < max);
+                    if room {
+                        self.renew(at);
+                    } else {
+                        let parent = set.parent?;
+                        self.active = parent;
+                        self.step(parent);
+                    }
+                }
             }
-            // Every page area of this instance is used up. A new instance that yields no page
-            // would be renewed for ever, so one renewal without a page ends it.
-            if renewed || self.set_max.is_some_and(|max| self.sets >= max) {
-                return None;
-            }
-            renewed = true;
-            self.renew();
         }
+        None
     }
 
-    /// Begins a new instance of the page set (page 299).
-    fn renew(&mut self) {
-        self.sets = self.sets.saturating_add(1);
-        self.index = 0;
-        self.areas.iter_mut().for_each(|area| area.count = 0);
-    }
-
-    /// Page 301: each page area from `from` to before `to` laid down as often as its minimum
-    /// asks beyond what it has, with no content.
-    fn pad(&mut self, from: usize, to: usize) {
-        for at in from..to.min(self.areas.len()) {
-            let Some(area) = self.areas.get_mut(at) else {
-                continue;
+    /// Marks the page set `at` and the page sets it lies in as having laid down a page.
+    fn yielded(&mut self, at: usize) {
+        let mut next = Some(at);
+        for _ in 0..self.sets.len() {
+            let Some(set) = next.and_then(|at| self.sets.get_mut(at)) else {
+                return;
             };
-            let missing = area.min.saturating_sub(area.count);
-            area.count = area.count.max(area.min);
-            for _ in 0..missing {
-                self.lay(at);
+            set.yielded = true;
+            next = set.parent;
+        }
+    }
+
+    /// Moves the page set `at`'s place to its next member.
+    fn step(&mut self, at: usize) {
+        if let Some(set) = self.sets.get_mut(at) {
+            set.index = set.index.saturating_add(1);
+        }
+    }
+
+    /// Begins a new instance of the page set `at` (pages 299 and 309): its page areas and the
+    /// page sets nested in it begin again.
+    fn renew(&mut self, at: usize) {
+        let began = self.sheets.len();
+        let Some(set) = self.sets.get_mut(at) else {
+            return;
+        };
+        set.count = set.count.saturating_add(1);
+        set.index = 0;
+        set.yielded = false;
+        set.began = began;
+        let members = set.members.clone();
+        for member in members {
+            match member {
+                Entry::Area(area) => {
+                    if let Some(it) = self.areas.get_mut(area) {
+                        it.count = 0;
+                    }
+                }
+                Entry::Set(child) => {
+                    if let Some(it) = self.sets.get_mut(child) {
+                        it.count = 0;
+                        it.index = 0;
+                    }
+                }
             }
         }
     }
 
-    /// Pages 302–304: the first page area in document order whose qualifications match the
-    /// layout state — first page of the set or not, odd or even surface, filler page or not.
-    /// `last` and `only` are left to termination (page 306).
+    /// Page 301: each member of the page set `at` from `from` to before `to` laid down as often
+    /// as its minimum asks beyond what it has, with no content — a page area its pages, a page
+    /// set nested in it its instances, each filled the same way.
+    fn pad(&mut self, at: usize, from: usize, to: usize) {
+        let members = self.sets.get(at).map_or_default(|set| set.members.clone());
+        // not a repair: a range past the members pads nothing; `pad`'s callers pass places among them.
+        for member in members.get(from..to.min(members.len())).unwrap_or_default() {
+            match *member {
+                Entry::Area(area) => {
+                    let Some(it) = self.areas.get_mut(area) else {
+                        continue;
+                    };
+                    let missing = it.min.saturating_sub(it.count);
+                    it.count = it.count.max(it.min);
+                    for _ in 0..missing {
+                        self.lay(area);
+                    }
+                }
+                Entry::Set(child) => {
+                    while self.sets.get(child).is_some_and(|it| {
+                        it.count < it.min && it.max.is_none_or(|max| it.count < max)
+                    }) {
+                        self.renew(child);
+                        self.pad(child, 0, usize::MAX);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Page 301 when the page set `at` is left: the members after its place filled to their
+    /// minimums, then further instances while its own minimum asks for them.
+    fn close(&mut self, at: usize) {
+        let index = self.sets.get(at).map_or(0, |set| set.index);
+        self.pad(at, index, usize::MAX);
+        while self
+            .sets
+            .get(at)
+            .is_some_and(|it| it.count < it.min && it.max.is_none_or(|max| it.count < max))
+        {
+            self.renew(at);
+            self.pad(at, 0, usize::MAX);
+        }
+    }
+
+    /// Pages 302–304: the first page area of the page set the layout is in, in document order,
+    /// whose qualifications match the layout state — first page of the set or not, odd or even
+    /// surface, filler page or not. `last` and `only` are left to termination (page 306); a page
+    /// set nested in it is entered only by a break (page 310).
     fn qualified(&mut self, blank: bool) -> Option<usize> {
-        let first = self.sheets.is_empty();
+        let first = self
+            .sets
+            .get(self.active)
+            .is_some_and(|set| set.began == self.sheets.len());
         // Page 303: simplex is always a front surface; the surface count starts at one.
-        let odd = self.strategy == Pagination::Simplex || self.sheets.len().is_multiple_of(2);
+        let odd = self.strategy() == Pagination::Simplex || self.sheets.len().is_multiple_of(2);
+        let active = self.active;
         let found = self.areas.iter().position(|area| {
             let position = match area.position {
                 PagePosition::Any => true,
@@ -381,7 +600,7 @@ impl Pager {
                 Blank::Blank => blank,
                 Blank::NotBlank => !blank,
             };
-            position && parity && filler
+            area.set == active && position && parity && filler
         });
         let Some(found) = found else {
             self.declined.push(
@@ -409,11 +628,75 @@ impl Pager {
         Some(found)
     }
 
-    /// A new page of the page area `area`, as a break to it asks (page 360): by the ordered
-    /// strategy forward through the page set, padding what it passes to its minimum, or in a new
-    /// instance of the set; by a qualified one, the page area itself (page 310).
+    /// The page sets from the root's down to `at`, `at` last.
+    fn path(&self, at: usize) -> Vec<usize> {
+        let mut path = Vec::new();
+        let mut next = Some(at);
+        for _ in 0..self.sets.len() {
+            let Some(here) = next else {
+                break;
+            };
+            path.push(here);
+            next = self.sets.get(here).and_then(|set| set.parent);
+        }
+        path.reverse();
+        path
+    }
+
+    /// Moves the layout into the page set `to` for a break (page 310): the page sets it leaves
+    /// terminated — an ordered one's minimums met (page 301), a qualified one's last page left
+    /// to the caller — and each it enters begun, an ordered one within its maximum. `None`
+    /// where a page set to be entered has no instance left.
+    fn enter(&mut self, to: usize) -> Option<()> {
+        if to == self.active {
+            return Some(());
+        }
+        let target = self.path(to);
+        let mut here = self.active;
+        while !target.contains(&here) {
+            if self.strategy() == Pagination::Ordered {
+                self.close(here);
+            }
+            here = self.sets.get(here).and_then(|set| set.parent)?;
+            self.active = here;
+        }
+        let below: Vec<usize> = target
+            .iter()
+            .copied()
+            .skip_while(|&set| set != here)
+            .skip(1)
+            .collect();
+        for child in below {
+            let parent = self.active;
+            let ordered = self.sets.get(child)?.strategy == Pagination::Ordered;
+            if let Some(set) = self.sets.get_mut(parent)
+                && let Some(entry) = set.members.iter().position(|m| *m == Entry::Set(child))
+            {
+                set.index = entry;
+            }
+            let it = self.sets.get(child)?;
+            if ordered && it.max.is_some_and(|max| it.count >= max) {
+                return None;
+            }
+            self.renew(child);
+            self.active = child;
+        }
+        if self.strategy() != Pagination::Ordered
+            && let Some(set) = self.sets.get_mut(to)
+        {
+            set.began = self.sheets.len();
+        }
+        Some(())
+    }
+
+    /// A new page of the page area `area`, as a break to it asks (pages 310 and 360): its page
+    /// set entered where the layout is in another, then by the ordered strategy forward through
+    /// the page set, padding what it passes to its minimum, or in a new instance of the set; by
+    /// a qualified one, the page area itself (page 310).
     fn page_of(&mut self, area: usize) -> Option<usize> {
-        if self.strategy != Pagination::Ordered {
+        let set = self.areas.get(area)?.set;
+        self.enter(set)?;
+        if self.strategy() != Pagination::Ordered {
             if self
                 .areas
                 .get(area)
@@ -428,44 +711,59 @@ impl Pager {
             return Some(self.lay(area));
         }
         let (max, count) = self.areas.get(area).map(|it| (it.max, it.count))?;
-        let ahead = area > self.index || (area == self.index && max.is_none_or(|max| count < max));
+        let (index, at, set_max, set_count) = self.sets.get(set).map(|it| {
+            let at = it.members.iter().position(|m| *m == Entry::Area(area));
+            (it.index, at, it.max, it.count)
+        })?;
+        let at = at?;
+        let ahead = at > index || (at == index && max.is_none_or(|max| count < max));
         if !ahead {
-            self.pad(self.index, self.areas.len());
-            if self.set_max.is_some_and(|max| self.sets >= max) {
+            self.pad(set, index, usize::MAX);
+            if set_max.is_some_and(|max| set_count >= max) {
                 return None;
             }
-            self.renew();
+            self.renew(set);
         }
-        self.pad(self.index, area);
-        self.index = area;
+        let index = self.sets.get(set).map_or(0, |it| it.index);
+        self.pad(set, index, at);
+        if let Some(it) = self.sets.get_mut(set) {
+            it.index = at;
+        }
         let it = self.areas.get_mut(area)?;
         if max.is_some_and(|max| it.count >= max) {
             return None;
         }
         it.count = it.count.saturating_add(1);
+        self.yielded(set);
         Some(self.lay(area))
     }
 
-    /// Page 301: the ordered strategy's minimums met once content runs out — the page areas
-    /// left in this instance of the set, then further instances while the set's own minimum
-    /// asks for them.
+    /// Page 301: the ordered strategy's minimums met once content runs out — in the page set
+    /// the layout is in and each it lies in, the members after its place, then further
+    /// instances while the set's own minimum asks for them.
     fn finish_ordered(&mut self) {
-        self.pad(self.index, self.areas.len());
-        while self.sets < self.set_min {
-            self.renew();
-            self.pad(0, self.areas.len());
+        let mut at = self.active;
+        for _ in 0..self.sets.len() {
+            self.close(at);
+            let Some(parent) = self.sets.get(at).and_then(|set| set.parent) else {
+                return;
+            };
+            self.step(parent);
+            at = parent;
         }
     }
 
-    /// The page area and content area a break's target names, by `#` and an XML ID (page 360).
-    fn target(&mut self, rule: &Break) -> Option<(usize, Option<usize>)> {
-        let target = rule.target.as_deref()?;
+    /// The page area and content area a break's target names, by `#` and an XML ID (page 360),
+    /// or what is said where it names none.
+    fn find_target(&self, rule: &Break) -> Result<Option<(usize, Option<usize>)>, &'static str> {
+        let Some(target) = rule.target.as_deref() else {
+            return Ok(None);
+        };
         let Some(id) = target.strip_prefix('#') else {
-            self.declined.push(
-                "names its break target by a SOM expression (page 360), which this layout does \
-                 not evaluate; the next content area or page is taken",
+            return Err(
+                "names its break target by a SOM expression (page 360), which this \
+                        layout does not evaluate; the next content area or page is taken",
             );
-            return None;
         };
         let found = self.areas.iter().enumerate().find_map(|(at, area)| {
             if rule.to == BreakTo::PageArea && area.id.as_deref() == Some(id) {
@@ -479,13 +777,34 @@ impl Pager {
                 .filter(|_| rule.to == BreakTo::ContentArea)
                 .map(|content| (at, Some(content)))
         });
-        if found.is_none() {
-            self.warned.push(
-                "names a break target that is no page area or content area of its type (page \
-                 361); the next content area or page is taken",
-            );
+        match found {
+            Some(found) => Ok(Some(found)),
+            None => Err(
+                "names a break target that is no page area or content area of its type \
+                         (page 361); the next content area or page is taken",
+            ),
         }
-        found
+    }
+
+    /// [`Self::find_target`], what it says recorded: a SOM target declined, a missing one warned.
+    fn target(&mut self, rule: &Break) -> Option<(usize, Option<usize>)> {
+        match self.find_target(rule) {
+            Ok(found) => found,
+            Err(what) if rule.target.as_deref().is_some_and(|t| !t.starts_with('#')) => {
+                self.declined.push(what);
+                None
+            }
+            Err(what) => {
+                self.warned.push(what);
+                None
+            }
+        }
+    }
+
+    /// Whether `rule` takes the layout out of the page set it is in (page 310).
+    fn leaves_set(&self, rule: &Break) -> bool {
+        matches!(self.find_target(rule), Ok(Some((area, _)))
+            if self.areas.get(area).is_some_and(|it| it.set != self.active))
     }
 
     /// Where `rule` sends the layout from `slot` (`None` before the first page): pages 269–270,
@@ -544,6 +863,158 @@ impl Pager {
     }
 }
 
+/// The most times the space reserved for an overflow trailer moves a cut up before the cut is
+/// taken: each move is to a lower cut, below which the trailer that cut needs is laid down, and
+/// a template that keeps finding a taller one ends here rather than never.
+const RESERVATIONS: usize = 16;
+
+/// The leaders and trailers laid out once, apart, by their instance roots' Form DOM index.
+type Pieces = BTreeMap<usize, Vec<Node>>;
+
+/// How tall the leader or trailer `form` is.
+fn piece_height(pieces: &Pieces, form: usize) -> f64 {
+    pieces
+        .get(&form)
+        .and_then(|nodes| nodes.first())
+        .map_or(0.0, |root| root.extent.h)
+}
+
+/// A leader or trailer of an overflow list: its instance root, its template container, its
+/// maximum occurrence and its height (pages 320–322).
+#[derive(Debug, Clone, Copy)]
+struct Target {
+    form: usize,
+    template: usize,
+    max: Option<u32>,
+    height: f64,
+}
+
+/// An overflow leader or trailer chosen: the subform whose list it is, the subform it is laid
+/// down in, and the target.
+type Chosen = (usize, usize, Target);
+
+/// The galley's overflow leaders and trailers (pages 318–325): what each subform asserts, and
+/// what each asserting subform has spent of each leader or trailer subform.
+#[derive(Debug, Clone, Default)]
+struct Overflow {
+    /// Beside each galley node, whether it is a subform.
+    subform: Vec<bool>,
+    /// Beside each galley node, its overflow leaders and trailers: `None` where it asserts none,
+    /// which inherits, and an empty list where it asserts an empty one, which stops that.
+    leaders: Vec<Option<Vec<Target>>>,
+    trailers: Vec<Option<Vec<Target>>>,
+    /// Occurrences spent, by asserting galley node and leader or trailer template container:
+    /// leader and trailer together (page 322).
+    spent: BTreeMap<(usize, usize), u32>,
+}
+
+impl Overflow {
+    /// The innermost subform the cut at `y` crosses, which overflows there (page 320).
+    fn overflowing(&self, galley: &Galley, y: f64) -> Option<usize> {
+        let crosses = |at: usize| {
+            galley.nodes.get(at).is_some_and(|node| {
+                // not a repair: `galley` gives every node its reach.
+                let reach = galley.reach.get(at).copied().unwrap_or_default();
+                node.extent.y < y - EPSILON && reach > y + EPSILON
+            })
+        };
+        let mut at = galley.root.filter(|&root| crosses(root))?;
+        let mut found = None;
+        for _ in 0..galley.nodes.len() {
+            // not a repair: `overflow` gives every galley node its flag.
+            if self.subform.get(at).copied().unwrap_or_default() {
+                found = Some(at);
+            }
+            let next = galley
+                .children
+                .get(at)
+                .and_then(|members| members.iter().copied().find(|&m| crosses(m)));
+            match next {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        found
+    }
+
+    /// Pages 320 and 322–325: the leader or trailer the subform `subform` lays down next — the
+    /// first of its own list whose maximum is not spent, else the same of what it inherits, a
+    /// level at a time; none where an empty list stops the inheritance.
+    fn next(&self, galley: &Galley, subform: usize, trailer: bool) -> Option<(usize, Target)> {
+        let lists = if trailer {
+            &self.trailers
+        } else {
+            &self.leaders
+        };
+        let mut at = Some(subform);
+        for _ in 0..galley.nodes.len() {
+            let here = at?;
+            if let Some(list) = lists.get(here).and_then(Option::as_ref) {
+                if list.is_empty() {
+                    return None;
+                }
+                let open = list.iter().find(|target| {
+                    // not a repair: a leader or trailer not yet laid down has spent none.
+                    let spent = self
+                        .spent
+                        .get(&(here, target.template))
+                        .copied()
+                        .unwrap_or_default();
+                    target.max.is_none_or(|max| spent < max)
+                });
+                if let Some(&target) = open {
+                    return Some((here, target));
+                }
+            }
+            at = galley.nodes.get(here).and_then(|node| node.parent);
+        }
+        None
+    }
+
+    /// The overflow leader or trailer for a cut at `y`: the next of the subform overflowing
+    /// there.
+    fn at(&self, galley: &Galley, y: f64, trailer: bool) -> Option<Chosen> {
+        let subform = self.overflowing(galley, y)?;
+        self.next(galley, subform, trailer)
+            .map(|(asserting, target)| (asserting, subform, target))
+    }
+
+    /// Spends one occurrence of `chosen`, and gives it as a piece to lay down.
+    fn spend(&mut self, chosen: Option<Chosen>) -> Option<Piece> {
+        let (asserting, subform, target) = chosen?;
+        let spent = self.spent.entry((asserting, target.template)).or_default();
+        *spent = spent.saturating_add(1);
+        Some(Piece {
+            form: target.form,
+            holder: Some(subform),
+            height: target.height,
+        })
+    }
+
+    /// Page 320: the cut at or above `floor` with room below it for the trailer of the subform
+    /// it overflows, and that trailer. The space is reserved in advance, so a cut that needs a
+    /// trailer is moved up until the trailer fits under it, which can make an overflow that
+    /// would not otherwise have happened (Example 8.40).
+    fn cut(
+        &self,
+        galley: &Galley,
+        root: usize,
+        floor: f64,
+        same_page: bool,
+    ) -> (f64, Option<Chosen>) {
+        let mut cut = galley.cut(root, floor, same_page);
+        for _ in 0..RESERVATIONS {
+            let chosen = self.at(galley, cut, true);
+            let height = chosen.map_or(0.0, |(_, _, target)| target.height);
+            if cut + height <= floor + EPSILON {
+                return (cut, chosen);
+            }
+            cut = galley.cut(root, floor - height, same_page);
+        }
+        (cut, self.at(galley, cut, true))
+    }
+}
+
 impl Run<'_> {
     /// Page 288's start and pages 294–310's pagination: the root subform laid out into its
     /// first page set's content areas, page after page.
@@ -566,107 +1037,162 @@ impl Run<'_> {
                 self.decline(form, "holds no contentArea, where page 288 places content");
             }
             pager.sheets.push(Sheet { area: 0 });
-            return self.lay_pages(&pager, None, &[]);
+            return self.lay_pages(&pager, None, &[], &Pieces::new());
         }
         let galley = self.galley(root)?;
-        let bands = self.bands(&galley, &mut pager, root);
+        let mut pieces = Pieces::new();
+        let mut overflow = self.overflow(&galley, &mut pieces)?;
+        let events = self.events(&galley, &mut pieces)?;
+        let bands = self.bands(&galley, &mut pager, root, events, &mut overflow);
         for what in std::mem::take(&mut pager.warned) {
             self.note(root, what, true);
         }
         for what in std::mem::take(&mut pager.declined) {
             self.note(root, what, false);
         }
-        self.lay_pages(&pager, Some(&galley), &bands)
+        self.lay_pages(&pager, Some(&galley), &bands, &pieces)
     }
 
-    /// The page set `set`'s page areas as pagination reads them; `None` where it has none.
-    fn pager(&mut self, set: usize) -> Option<Pager> {
+    /// The page set `root` and those nested in it (page 309) as pagination reads them; `None`
+    /// where they hold no page area.
+    fn pager(&mut self, root: usize) -> Option<Pager> {
         let template = self.template;
-        let set_container = self.form.get(set).and_then(|n| template.get(n.template))?;
-        let children: Vec<usize> = self.form_children(set).collect();
+        let mut sets: Vec<Set> = Vec::new();
         let mut areas = Vec::new();
-        for child in children {
-            match self.class_of(child) {
-                Some(Class::PageArea) => {}
-                Some(Class::PageSet) => {
-                    self.decline(
-                        child,
-                        "nests a page set in a page set (pages 309–311), which this layout \
-                         does not enter",
-                    );
-                    continue;
+        // Each page set with its parent, read breadth first: a page set's index is its place in
+        // the queue, so a nested one's is known when its parent's entries are made.
+        let mut queue = vec![(root, None::<usize>)];
+        while let Some(&(form, parent)) = queue.get(sets.len()) {
+            let set_container = self.node(form).and_then(|n| template.get(n.template))?;
+            let strategy = set_container.paging.pagination;
+            let at = sets.len();
+            let mut members = Vec::new();
+            let mut nested = Vec::new();
+            let children: Vec<usize> = self.form_children(form).collect();
+            for child in children {
+                match self.class_of(child) {
+                    Some(Class::PageArea) => {}
+                    Some(Class::PageSet) => {
+                        let ordered = |p: Pagination| p == Pagination::Ordered;
+                        let own = self
+                            .node(child)
+                            .and_then(|n| template.get(n.template))
+                            .map(|c| c.paging.pagination);
+                        if own.is_some_and(|own| ordered(own) != ordered(strategy)) {
+                            self.decline(
+                                child,
+                                "nests a qualified page set in an ordered one or the reverse, \
+                                 which page 310 forbids; it is not entered",
+                            );
+                        } else {
+                            nested.push(child);
+                        }
+                        continue;
+                    }
+                    _ => continue,
                 }
-                _ => continue,
+                let Some(area) = self.page_area(child, at) else {
+                    continue;
+                };
+                members.push(Entry::Area(areas.len()));
+                areas.push(area);
             }
-            let Some(at) = self.form.get(child).map(|node| node.template) else {
-                continue;
-            };
-            let Some(container) = template.get(at) else {
-                continue;
-            };
-            let contents: Vec<_> = container
-                .members
-                .iter()
-                .filter_map(|member| match member {
-                    Member::ContentArea(index) => template.content_area(*index).map(|area| {
-                        let model = &area.box_model;
-                        // not a repair: `ContentArea::read` has put page 265's inferred size in
-                        //   every absent one, so these defaults are never taken.
-                        let rect = Rect {
-                            x: model.x,
-                            y: model.y,
-                            w: model.w.unwrap_or_default(),
-                            h: model.h.unwrap_or_default(),
-                        };
-                        (*index, rect, area.id.clone())
-                    }),
-                    _ => None,
-                })
-                .collect();
-            let mut max = container.occur.max;
-            if contents.is_empty() && max.is_none() {
-                // Page 298: a page of pure boilerplate may not repeat without limit; the
-                // recommended course is a warning and a maximum of one.
-                self.layout.warned.push(Remark {
-                    object: super::label(container),
-                    what: "is a page area of no content area with no occurrence limit, which \
-                           page 298 forbids; it is laid down once",
-                });
+            // The nested page sets take the next indices, in document order: their entries are
+            // placed among the page areas where their nodes lie.
+            let first_nested = queue.len();
+            for (k, &child) in nested.iter().enumerate() {
+                let entry = Entry::Set(first_nested.saturating_add(k));
+                let place = self
+                    .form_children(form)
+                    .take_while(|&c| c != child)
+                    .filter(|&c| matches!(self.class_of(c), Some(Class::PageArea)))
+                    .count()
+                    .saturating_add(k);
+                let place = place.min(members.len());
+                members.insert(place, entry);
+            }
+            let pure = members.iter().all(|m| match *m {
+                Entry::Area(a) => areas.get(a).is_none_or(|it: &Area| it.contents.is_empty()),
+                Entry::Set(_) => false,
+            });
+            let mut max = set_container.occur.max;
+            if max.is_none() && pure {
                 max = Some(1);
             }
-            areas.push(Area {
-                form: child,
-                template: at,
-                contents,
-                min: container.occur.min,
-                count: 0,
+            sets.push(Set {
+                parent,
+                members,
+                strategy,
+                min: set_container.occur.min,
                 max,
-                id: container.paging.id.clone(),
-                position: container.paging.position,
-                parity: container.paging.parity,
-                blank: container.paging.blank,
+                count: u32::from(parent.is_none()),
+                index: 0,
+                yielded: false,
+                began: 0,
             });
+            queue.extend(nested.iter().map(|&child| (child, Some(at))));
         }
         if areas.is_empty() {
             return None;
         }
-        let mut set_max = set_container.occur.max;
-        if set_max.is_none() && areas.iter().all(|area| area.contents.is_empty()) {
-            set_max = Some(1);
-        }
-        // Page 296: a qualified strategy ignores the occurrences, which only `ordered` reads.
-        let strategy = set_container.paging.pagination;
         Some(Pager {
-            strategy,
+            sets,
+            active: 0,
             areas,
-            set_min: set_container.occur.min,
-            set_max,
-            sets: 1,
-            index: 0,
             boilerplate: 0,
             sheets: Vec::new(),
             warned: Vec::new(),
             declined: Vec::new(),
+        })
+    }
+
+    /// The page area `child` of the page set `set`, as pagination reads it.
+    fn page_area(&mut self, child: usize, set: usize) -> Option<Area> {
+        let template = self.template;
+        let at = self.node(child).map(|node| node.template)?;
+        let container = template.get(at)?;
+        let contents: Vec<_> = container
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                Member::ContentArea(index) => template.content_area(*index).map(|area| {
+                    let model = &area.box_model;
+                    // not a repair: `ContentArea::read` has put page 265's inferred size in
+                    //   every absent one, so these defaults are never taken.
+                    let rect = Rect {
+                        x: model.x,
+                        y: model.y,
+                        w: model.w.unwrap_or_default(),
+                        h: model.h.unwrap_or_default(),
+                    };
+                    (*index, rect, area.id.clone())
+                }),
+                _ => None,
+            })
+            .collect();
+        let mut max = container.occur.max;
+        if contents.is_empty() && max.is_none() {
+            // Page 298: a page of pure boilerplate may not repeat without limit; the
+            // recommended course is a warning and a maximum of one.
+            self.layout.warned.push(Remark {
+                object: super::label(container),
+                what: "is a page area of no content area with no occurrence limit, which \
+                       page 298 forbids; it is laid down once",
+            });
+            max = Some(1);
+        }
+        Some(Area {
+            form: child,
+            template: at,
+            set,
+            contents,
+            min: container.occur.min,
+            count: 0,
+            max,
+            id: container.paging.id.clone(),
+            position: container.paging.position,
+            parity: container.paging.parity,
+            blank: container.paging.blank,
         })
     }
 
@@ -742,7 +1268,7 @@ impl Run<'_> {
     /// flows, `root` for the root subform.
     fn rule(&self, node: &Node, in_flow: bool, root: bool) -> Rule {
         match node.source {
-            Source::Container { template: at, .. } => {
+            Source::Container { template: at, .. } | Source::Laid(at) => {
                 let Some(container) = self.template.get(at) else {
                     return Rule::default();
                 };
@@ -804,14 +1330,89 @@ impl Run<'_> {
         }
     }
 
+    /// The galley's overflow leaders and trailers, each laid out once into `pieces`: what each
+    /// subform of the galley asserts (pages 318–325).
+    fn overflow(&mut self, galley: &Galley, pieces: &mut Pieces) -> Result<Overflow, LayoutError> {
+        let mut overflow = Overflow {
+            subform: vec![false; galley.nodes.len()],
+            leaders: vec![None; galley.nodes.len()],
+            trailers: vec![None; galley.nodes.len()],
+            spent: BTreeMap::new(),
+        };
+        for (at, node) in galley.nodes.iter().enumerate() {
+            let Source::Container { template: t, form } = node.source else {
+                continue;
+            };
+            let Some(container) = self.template.get(t) else {
+                continue;
+            };
+            if container.class != Class::Subform {
+                continue;
+            }
+            if let Some(flag) = overflow.subform.get_mut(at) {
+                *flag = true;
+            }
+            let lists = [
+                container.paging.overflow.leader.clone(),
+                container.paging.overflow.trailer.clone(),
+            ];
+            for (k, spec) in lists.into_iter().enumerate() {
+                let Some(spec) = spec else {
+                    continue;
+                };
+                let mut list = Vec::new();
+                // Page 322: a list of targets, each separated by a single space.
+                for target in spec.split(' ').filter(|target| !target.is_empty()) {
+                    let Some(piece) = self.piece_of(form, target) else {
+                        continue;
+                    };
+                    let height = self.piece(pieces, piece)?;
+                    let Some(template) = self.node(piece).map(|n| n.template) else {
+                        continue;
+                    };
+                    let max = self
+                        .template
+                        .get(template)
+                        .filter(|leader| leader.occur.stated)
+                        .and_then(|leader| leader.occur.max);
+                    list.push(Target {
+                        form: piece,
+                        template,
+                        max,
+                        height,
+                    });
+                }
+                let lists = if k == 0 {
+                    &mut overflow.leaders
+                } else {
+                    &mut overflow.trailers
+                };
+                if let Some(slot) = lists.get_mut(at) {
+                    *slot = Some(list);
+                }
+            }
+        }
+        Ok(overflow)
+    }
+
+    /// The leader or trailer instance `piece` laid out into `pieces` where it is not yet, and
+    /// its height.
+    fn piece(&mut self, pieces: &mut Pieces, piece: usize) -> Result<f64, LayoutError> {
+        if let std::collections::btree_map::Entry::Vacant(vacant) = pieces.entry(piece) {
+            vacant.insert(self.lay_piece(piece)?);
+        }
+        Ok(piece_height(pieces, piece))
+    }
+
     /// The breaks the galley states, in the order the layout reaches them: a subform's before
-    /// break where it begins and its after break where it ends (page 269). A break is taken
-    /// where every container it lies in flows top to bottom from the root; one stated inside a
-    /// positioned or tiled container is declined by name.
-    fn events(&mut self, galley: &Galley) -> Vec<Event> {
+    /// break where it begins and its after break where it ends (page 269), each with its leader
+    /// and trailer laid out into `pieces` (pages 314–316). A break is taken where every container
+    /// it lies in flows top to bottom from the root; one stated inside a positioned or tiled
+    /// container is declined by name.
+    fn events(&mut self, galley: &Galley, pieces: &mut Pieces) -> Result<Vec<Event>, LayoutError> {
         let mut events = Vec::new();
         let Some(root) = galley.root else {
-            return events;
+            return Ok(events);
         };
         // An explicit stack of (node, whether it is being left, whether breaks are taken in it).
         let mut stack = vec![(root, false, true)];
@@ -840,13 +1441,22 @@ impl Run<'_> {
                              this layout does not run; the break is taken",
                         );
                     }
-                    if rule.leader_or_trailer {
-                        self.decline(
-                            form,
-                            "names a break leader or trailer (pages 314–316), which this \
-                             layout does not place",
-                        );
-                    }
+                    let mut piece = |spec: Option<&String>| -> Result<_, LayoutError> {
+                        let Some(piece) = spec.and_then(|spec| self.piece_of(form, spec)) else {
+                            return Ok(None);
+                        };
+                        let height = self.piece(pieces, piece)?;
+                        // The stand-in content area is no holder: a piece of the root's own
+                        // break lies in the content area.
+                        let holder = node.parent.filter(|&parent| parent != 0);
+                        Ok(Some(Piece {
+                            form: piece,
+                            holder,
+                            height,
+                        }))
+                    };
+                    let leader = piece(rule.leader.as_ref())?;
+                    let trailer = piece(rule.trailer.as_ref())?;
                     events.push(Event {
                         y: if leaving {
                             node.extent.bottom()
@@ -856,6 +1466,8 @@ impl Run<'_> {
                         rule: rule.clone(),
                         form,
                         before: !leaving,
+                        leader,
+                        trailer,
                     });
                 } else {
                     self.decline(
@@ -880,11 +1492,19 @@ impl Run<'_> {
                 stack.push((member, false, chained && flows_down));
             }
         }
-        events
+        Ok(events)
     }
 
-    /// The galley's stretches, each in the content area it is poured into (pages 290–310).
-    fn bands(&mut self, galley: &Galley, pager: &mut Pager, root: usize) -> Vec<Band> {
+    /// The galley's stretches, each in the content area it is poured into (pages 290–310), with
+    /// the leaders and trailers of breaks and overflows laid down at their edges (pages 314–326).
+    fn bands(
+        &mut self,
+        galley: &Galley,
+        pager: &mut Pager,
+        root: usize,
+        events: Vec<Event>,
+        overflow: &mut Overflow,
+    ) -> Vec<Band> {
         let mut bands = Vec::new();
         let flowing = galley
             .root
@@ -896,46 +1516,43 @@ impl Run<'_> {
             .copied()
             .unwrap_or_default()
             .max(0.0);
-        let mut events = if flowing {
-            self.events(galley)
-        } else {
-            Vec::new()
-        };
+        let mut events = if flowing { events } else { Vec::new() };
         let slot = self.start(pager, root, &mut events);
-        let Some(mut slot) = slot else {
+        let Some(slot) = slot else {
             return bands;
         };
         if !flowing {
             // Page 290: only a flowing layout defers or splits; a positioned root is placed on
             // its first content area whatever its height.
-            bands.push(Band {
-                slot,
-                top: 0.0,
-                bottom: end,
-            });
+            bands.push(Band::plain(slot, 0.0, end));
             return bands;
         }
         let Some(groot) = galley.root else {
             return bands;
         };
-        let mut top = 0.0;
+        let mut pour = Pour {
+            slot,
+            top: 0.0,
+            at: 0.0,
+            start: None,
+            began: (slot.sheet, overflow.spent.clone()),
+        };
         let mut events = events.into_iter().peekable();
         loop {
-            let floor = top + pager.height(slot);
+            pour.mark(overflow);
+            let Pour {
+                slot,
+                top,
+                at,
+                start,
+                ..
+            } = pour;
+            let space = pager.height(slot) - at - start.map_or(0.0, |piece| piece.height);
+            let floor = top + space;
             if let Some(event) = events.next_if(|event| event.y <= floor + EPSILON) {
-                let y = event.y.max(top);
-                let Some(next) = pager.break_to(Some(slot), &event.rule) else {
+                if !Self::take_break(galley, pager, &mut bands, overflow, &mut pour, &event) {
                     self.exhausted(root, pager);
                     return bands;
-                };
-                if next != slot {
-                    bands.push(Band {
-                        slot,
-                        top,
-                        bottom: y,
-                    });
-                    top = y;
-                    slot = next;
                 }
                 continue;
             }
@@ -944,49 +1561,169 @@ impl Run<'_> {
                     slot,
                     top,
                     bottom: end,
+                    at,
+                    start,
+                    end: None,
+                    broke: false,
                 });
                 break;
             }
-            let mut cut = galley.cut(groot, floor, pager.has_next_content(slot));
-            if cut <= top + EPSILON {
-                cut = Self::overriding(galley, pager, slot, top, end);
-                if let Some(event) = events.peek() {
-                    cut = cut.min(event.y.max(top));
-                }
-            }
-            bands.push(Band {
-                slot,
-                top,
-                bottom: cut,
-            });
-            top = cut;
-            if top >= end - EPSILON && events.peek().is_none() {
+            let next_break = events.peek().map(|event| event.y);
+            Self::pour_out(
+                galley,
+                pager,
+                &mut bands,
+                overflow,
+                &mut pour,
+                (space, end, next_break),
+            );
+            pour.at = 0.0;
+            if pour.top >= end - EPSILON && events.peek().is_none() {
                 break;
             }
             let Some(next) = pager.next_slot(slot) else {
                 self.exhausted(root, pager);
                 return bands;
             };
-            slot = next;
+            pour.slot = next;
         }
-        match pager.strategy {
+        match pager.strategy() {
             Pagination::Ordered => pager.finish_ordered(),
             Pagination::Simplex | Pagination::Duplex => {
-                Self::terminate(galley, groot, pager, &mut bands, end);
+                pour.mark(overflow);
+                Self::terminate(
+                    galley,
+                    groot,
+                    pager,
+                    &mut bands,
+                    end,
+                    overflow,
+                    &pour.began.1,
+                );
             }
         }
         bands
     }
 
+    /// Pours the galley into the content area `pour` is in, which is too short for the rest
+    /// of it (pages 290–295 and 318–325): the cut with room for its overflow trailer, else the
+    /// boundary overridden — never past the next break — and the next content area's overflow
+    /// leader chosen. `space` is what the content area has left, `end` the galley's end.
+    fn pour_out(
+        galley: &Galley,
+        pager: &Pager,
+        bands: &mut Vec<Band>,
+        overflow: &mut Overflow,
+        pour: &mut Pour,
+        (space, end, next_break): (f64, f64, Option<f64>),
+    ) {
+        let Some(groot) = galley.root else {
+            return;
+        };
+        let Pour {
+            slot,
+            top,
+            at,
+            start,
+            ..
+        } = *pour;
+        let floor = top + space;
+        let same = pager.has_next_content(slot);
+        let (mut cut, mut trailer) = overflow.cut(galley, groot, floor, same);
+        if cut <= top + EPSILON {
+            cut = Self::overriding(galley, pager, slot, top, end, space);
+            if let Some(y) = next_break {
+                cut = cut.min(y.max(top));
+            }
+            trailer = overflow.at(galley, cut, true);
+        }
+        if cut <= top + EPSILON {
+            // Nothing of this content area's share is laid down: what it began with is
+            // carried to the next, so that it is not laid down twice.
+            bands.push(Band {
+                at,
+                ..Band::plain(slot, top, top)
+            });
+        } else {
+            let end_piece = overflow.spend(trailer);
+            bands.push(Band {
+                slot,
+                top,
+                bottom: cut,
+                at,
+                start,
+                end: end_piece,
+                broke: false,
+            });
+            pour.top = cut;
+            pour.start = overflow.spend(overflow.at(galley, cut, false));
+        }
+    }
+
+    /// Takes the break `event` where `pour` is (pages 269–270, 310 and 314–316): the band so
+    /// far ended at it with the break's leader, a qualified page set it leaves terminated, and
+    /// the pour moved where it goes, to begin with the break's trailer; `false` where the page
+    /// sets have no page left for it.
+    fn take_break(
+        galley: &Galley,
+        pager: &mut Pager,
+        bands: &mut Vec<Band>,
+        overflow: &Overflow,
+        pour: &mut Pour,
+        event: &Event,
+    ) -> bool {
+        let Some(groot) = galley.root else {
+            return false;
+        };
+        let y = event.y.max(pour.top);
+        let band = Band {
+            slot: pour.slot,
+            top: pour.top,
+            bottom: y,
+            at: pour.at,
+            start: pour.start,
+            end: event.leader,
+            broke: true,
+        };
+        // Page 310: a qualified page set left by a break is terminated first.
+        let leaves = pager.strategy() != Pagination::Ordered && pager.leaves_set(&event.rule);
+        if leaves {
+            bands.push(band);
+            Self::terminate(galley, groot, pager, bands, y, overflow, &pour.began.1);
+        }
+        let Some(next) = pager.break_to(Some(pour.slot), &event.rule) else {
+            return false;
+        };
+        // Page 315: the leader where the break is, the trailer where it goes, even where it
+        // goes nowhere.
+        let pieces = event.leader.is_some() || event.trailer.is_some();
+        let moves = next != pour.slot;
+        if !leaves && (moves || pieces) {
+            let depth = band.depth() + event.leader.map_or(0.0, |piece| piece.height);
+            pour.at = if moves { 0.0 } else { depth };
+            bands.push(band);
+        } else if leaves {
+            pour.at = 0.0;
+        }
+        if leaves || moves || pieces {
+            pour.top = y;
+            pour.slot = next;
+            pour.start = event.trailer;
+        }
+        true
+    }
+
     /// Page 296's start: the page the root subform's before break names, else its first subform
-    /// child's, which that break is then satisfied by; else the first page.
+    /// child's, which that break is then satisfied by; else the first page. A start break that
+    /// names a leader is not satisfied by the start: page 315 lays its leader down in the layout
+    /// region before the break, so the layout starts on page 288's first content area and takes
+    /// that break as any other.
     fn start(&self, pager: &mut Pager, root: usize, events: &mut Vec<Event>) -> Option<Slot> {
         let first_child = self
             .form_children(root)
             .find(|&child| self.class_of(child) == Some(Class::Subform));
         let starts = |form: usize| {
-            self.form
-                .get(form)
+            self.node(form)
                 .and_then(|node| self.template.get(node.template))
                 .and_then(|container| container.paging.before.clone())
         };
@@ -995,6 +1732,9 @@ impl Run<'_> {
             Some(rule) => (Some(rule), Some(root)),
             None => (first_child.and_then(starts), first_child),
         };
+        if start.as_ref().is_some_and(|rule| rule.leader.is_some()) {
+            return pager.next_content_page();
+        }
         if let Some(chose) = chose {
             events.retain(|event| !(event.before && event.form == chose));
         }
@@ -1004,10 +1744,17 @@ impl Run<'_> {
         }
     }
 
-    /// Page 295: where nothing fits the empty content area at `top`, the next content area is
-    /// left to take it if it would; otherwise the boundaries are overridden and the lowest cut
-    /// below `top` is taken, the object running past the content area.
-    fn overriding(galley: &Galley, pager: &Pager, slot: Slot, top: f64, end: f64) -> f64 {
+    /// Page 295: where nothing fits the `space` left in the content area at `top`, the next
+    /// content area is left to take it if it would; otherwise the boundaries are overridden and
+    /// the lowest cut below `top` is taken, the object running past the content area.
+    fn overriding(
+        galley: &Galley,
+        pager: &Pager,
+        slot: Slot,
+        top: f64,
+        end: f64,
+        space: f64,
+    ) -> f64 {
         let Some(root) = galley.root else {
             return end;
         };
@@ -1023,7 +1770,7 @@ impl Run<'_> {
         // The cut is monotonic in the height it may reach, so the lowest that makes progress
         // is found by halving: sixty-four halvings reach the resolution of a double.
         let same = pager.has_next_content(slot);
-        let (mut low, mut high) = (top + pager.height(slot), end);
+        let (mut low, mut high) = (top + space, end);
         for _ in 0..64 {
             let middle = low + (high - low) / 2.0;
             if galley.cut(root, middle, same) > top + EPSILON {
@@ -1044,7 +1791,7 @@ impl Run<'_> {
         for what in std::mem::take(&mut pager.declined) {
             self.note(root, what, false);
         }
-        if pager.strategy == Pagination::Ordered {
+        if pager.strategy() == Pagination::Ordered {
             self.note(
                 root,
                 "has more content than its page set's occurrences hold; page 300 keeps the pages \
@@ -1054,27 +1801,75 @@ impl Run<'_> {
         }
     }
 
-    /// Pages 306–308's termination: the last page laid out again on the page area qualified
-    /// `only` where it is the set's only page, else `last`. It replaces the page where the
-    /// content fits; otherwise a `last` page is laid down blank after it.
-    fn terminate(galley: &Galley, root: usize, pager: &mut Pager, bands: &mut Vec<Band>, end: f64) {
+    /// Pages 306–308's termination of the page set the layout is in, its content ending at
+    /// `end`: the last page laid out again on its page area qualified `only` where it is the
+    /// set's only page, else `last`. It replaces the page where the content fits; otherwise a
+    /// `last` page is laid down blank after it. `spent` is what the overflows had spent when the
+    /// last page began, which its new layout spends again. A page broken within itself is not
+    /// laid out again: its breaks are not the new page area's.
+    fn terminate(
+        galley: &Galley,
+        root: usize,
+        pager: &mut Pager,
+        bands: &mut Vec<Band>,
+        end: f64,
+        overflow: &Overflow,
+        spent: &BTreeMap<(usize, usize), u32>,
+    ) {
         let Some(last) = pager.sheets.len().checked_sub(1) else {
             return;
         };
+        let active = pager.active;
+        let began = pager.sets.get(active).map_or(0, |set| set.began);
         let current = pager.sheets.get(last).map_or(0, |sheet| sheet.area);
         let find = |position| {
             pager
                 .areas
                 .iter()
-                .position(|area| area.position == position)
+                .position(|area| area.set == active && area.position == position)
         };
-        let top = bands
+        let on_last: Vec<Band> = bands
             .iter()
-            .find(|band| band.slot.sheet == last)
-            .map_or(end, |band| band.top);
-        let only = find(PagePosition::Only).filter(|_| pager.sheets.len() == 1);
+            .filter(|band| band.slot.sheet == last)
+            .copied()
+            .collect();
+        let first = on_last.first().copied();
+        let closing = on_last.last().and_then(|band| band.end);
+        let broken = on_last
+            .iter()
+            .rev()
+            .skip(1)
+            .any(|band| band.broke || band.at > EPSILON)
+            || on_last.last().is_some_and(|band| band.at > EPSILON);
+        let mut overflow = overflow.clone();
+        overflow.spent.clone_from(spent);
+        let redo = |area: usize, pager: &Pager| {
+            if broken {
+                return None;
+            }
+            let (top, start) = first.map_or((end, None), |band| (band.top, band.start));
+            Self::fit(
+                galley,
+                root,
+                pager,
+                &mut overflow.clone(),
+                area,
+                last,
+                (top, start),
+                end,
+            )
+            .map(|mut redone| {
+                if let Some(band) = redone.last_mut() {
+                    band.end = closing;
+                    band.broke = on_last.last().is_some_and(|band| band.broke);
+                }
+                redone
+            })
+        };
+        let only =
+            find(PagePosition::Only).filter(|_| pager.sheets.len().saturating_sub(began) == 1);
         if let Some(only) = only
-            && let Some(redone) = Self::fit(galley, root, pager, only, last, top, end)
+            && let Some(redone) = redo(only, pager)
         {
             bands.retain(|band| band.slot.sheet != last);
             bands.extend(redone);
@@ -1091,9 +1886,7 @@ impl Run<'_> {
         };
         let matches = was.contents.len() == new.contents.len()
             && !matches!(was.position, PagePosition::First | PagePosition::Last);
-        let redone = matches
-            .then(|| Self::fit(galley, root, pager, final_area, last, top, end))
-            .flatten();
+        let redone = matches.then(|| redo(final_area, pager)).flatten();
         if let Some(redone) = redone {
             bands.retain(|band| band.slot.sheet != last);
             bands.extend(redone);
@@ -1106,51 +1899,61 @@ impl Run<'_> {
     }
 
     /// The galley from `top` to `end` poured into the content areas of the page area `area` as
-    /// the page `sheet`, where it fits without overriding a boundary.
+    /// the page `sheet`, after the piece `start`, where it fits without overriding a boundary;
+    /// overflow leaders and trailers laid down and spent from `overflow` as the pour goes.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the pour's state, each read once; a struct would name them no better"
+    )]
     fn fit(
         galley: &Galley,
         root: usize,
         pager: &Pager,
+        overflow: &mut Overflow,
         area: usize,
         sheet: usize,
-        mut top: f64,
+        (mut top, mut start): (f64, Option<Piece>),
         end: f64,
     ) -> Option<Vec<Band>> {
         let contents = &pager.areas.get(area)?.contents;
         let mut bands = Vec::new();
         for (content, (_, rect, _)) in contents.iter().enumerate() {
             let slot = Slot { sheet, content };
-            let floor = top + rect.h;
+            let floor = top + rect.h - start.map_or(0.0, |piece| piece.height);
             if end <= floor + EPSILON {
                 bands.push(Band {
-                    slot,
-                    top,
-                    bottom: end,
+                    start,
+                    ..Band::plain(slot, top, end)
                 });
                 return Some(bands);
             }
-            let cut = galley.cut(root, floor, content.saturating_add(1) < contents.len());
+            let same = content.saturating_add(1) < contents.len();
+            let (cut, trailer) = overflow.cut(galley, root, floor, same);
             if cut <= top + EPSILON {
                 return None;
             }
+            let end_piece = overflow.spend(trailer);
             bands.push(Band {
-                slot,
-                top,
-                bottom: cut,
+                start,
+                end: end_piece,
+                ..Band::plain(slot, top, cut)
             });
             top = cut;
+            start = overflow.spend(overflow.at(galley, cut, false));
         }
         None
     }
 
     /// Lays out each page `pager` laid down: the page area and its background (page 288), then
     /// each content area and the galley's stretch poured into it, each node moved from the
-    /// galley to the page and cut to its stretch.
+    /// galley to the page and cut to its stretch, with the leaders and trailers of its edges
+    /// (pages 314–326).
     fn lay_pages(
         &mut self,
         pager: &Pager,
         galley: Option<&Galley>,
         bands: &[Band],
+        pieces: &Pieces,
     ) -> Result<(), LayoutError> {
         let empty = Vec::new();
         let nodes = galley.map_or(&empty, |galley| &galley.nodes);
@@ -1163,41 +1966,9 @@ impl Run<'_> {
             let Some(area) = pager.areas.get(sheet.area) else {
                 continue;
             };
-            let Some(container) = self.template.get(area.template) else {
+            let Some((page, mut placed)) = self.page(area, &mut said)? else {
                 continue;
             };
-            // Pages 780–781: the page is the size of the page area's `medium`. A medium that
-            // states no size names its stock only as a key into an XDC file, which no resource
-            // carries, so the page keeps no size and says so rather than taking one from a file
-            // it does not hold.
-            if container.medium.is_none() && said.insert(area.template) {
-                self.decline(
-                    area.form,
-                    "states no medium size; page 781 keys its stock to an XDC file",
-                );
-            }
-            let sheet_rect = container.medium.map_or_default(|medium| Rect {
-                x: 0.0,
-                y: 0.0,
-                w: medium.width,
-                h: medium.height,
-            });
-            let page = self.push(Node {
-                source: Source::PageArea(area.template),
-                parent: None,
-                extent: sheet_rect,
-                content: sheet_rect,
-                visible: true,
-                text: Vec::new(),
-            })?;
-            // Page 288: the page area's own content is the page's background, placed ahead of
-            // every other content of the page.
-            self.lay_members(area.form, page)?;
-            let mut placed = std::mem::take(&mut self.nodes);
-            self.reach.clear();
-            self.flowing.clear();
-            self.flows.clear();
-            super::absolute(&mut placed);
             for (content, &(at, rect, _)) in area.contents.iter().enumerate() {
                 if !std::mem::take(&mut first_area) {
                     self.charge()?;
@@ -1221,7 +1992,8 @@ impl Run<'_> {
                     }
                     // not a repair: `bounds` gives every band its bounds.
                     let (lower, upper) = bounds.get(k).copied().unwrap_or_default();
-                    let shift = (rect.x, rect.y - if k == 0 { 0.0 } else { band.top });
+                    let lead = band.start.map_or(0.0, |piece| piece.height);
+                    let shift = (rect.x, rect.y + band.at + lead - band.top);
                     let mut moved = BTreeMap::new();
                     for &galley_at in in_band.get(k).into_iter().flatten() {
                         let Some(node) = nodes.get(galley_at) else {
@@ -1238,7 +2010,23 @@ impl Run<'_> {
                             Some(parent) => moved.get(&parent).copied(),
                         };
                         moved.insert(galley_at, placed.len());
-                        placed.push(cut_to(node, parent, (lower, upper), shift));
+                        let mut node = cut_to(node, parent, (lower, upper), shift);
+                        node.source = self.exposed(node.source);
+                        placed.push(node);
+                    }
+                    let edge = Edge {
+                        nodes,
+                        moved: &moved,
+                        area: area_at,
+                        x: rect.x,
+                        shift: shift.0,
+                    };
+                    if let Some(piece) = band.start {
+                        self.lay_down(&mut placed, pieces, piece, &edge, rect.y + band.at)?;
+                    }
+                    if let Some(piece) = band.end {
+                        let y = rect.y + band.at + lead + (band.bottom - band.top);
+                        self.lay_down(&mut placed, pieces, piece, &edge, y)?;
                     }
                 }
             }
@@ -1247,11 +2035,112 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// The page of the page area `area`, its background laid out (pages 288 and 780–781), with
+    /// the page area's node among its nodes; `None`
+    /// where its template container is missing. `said` holds the page areas whose missing medium
+    /// was declined already.
+    fn page(
+        &mut self,
+        area: &Area,
+        said: &mut BTreeSet<usize>,
+    ) -> Result<Option<(usize, Vec<Node>)>, LayoutError> {
+        let Some(container) = self.template.get(area.template) else {
+            return Ok(None);
+        };
+        // Pages 780–781: the page is the size of the page area's `medium`. A medium that
+        // states no size names its stock only as a key into an XDC file, which no resource
+        // carries, so the page keeps no size and says so rather than taking one from a file
+        // it does not hold.
+        if container.medium.is_none() && said.insert(area.template) {
+            self.decline(
+                area.form,
+                "states no medium size; page 781 keys its stock to an XDC file",
+            );
+        }
+        let sheet_rect = container.medium.map_or_default(|medium| Rect {
+            x: 0.0,
+            y: 0.0,
+            w: medium.width,
+            h: medium.height,
+        });
+        let page = self.push(Node {
+            source: Source::PageArea(area.template),
+            parent: None,
+            extent: sheet_rect,
+            content: sheet_rect,
+            visible: true,
+            text: Vec::new(),
+        })?;
+        // Page 288: the page area's own content is the page's background, placed ahead of
+        // every other content of the page.
+        self.lay_members(area.form, page)?;
+        let mut placed = std::mem::take(&mut self.nodes);
+        self.reach.clear();
+        self.flowing.clear();
+        self.flows.clear();
+        super::absolute(&mut placed);
+        Ok(Some((page, placed)))
+    }
+
+    /// Lays the leader or trailer `piece` down at `y` on the page `placed`, at the left of its
+    /// holder's content region — a member of a flow placed at its left edge (page 280) — and
+    /// grows the holder's fragment and each it lies in to hold it (pages 315 and 320).
+    fn lay_down(
+        &mut self,
+        placed: &mut Vec<Node>,
+        pieces: &Pieces,
+        piece: Piece,
+        edge: &Edge<'_>,
+        y: f64,
+    ) -> Result<(), LayoutError> {
+        let Some(laid) = pieces.get(&piece.form) else {
+            return Ok(());
+        };
+        let holder = piece.holder.and_then(|at| edge.moved.get(&at).copied());
+        let x = piece
+            .holder
+            .and_then(|at| edge.nodes.get(at))
+            .map_or(edge.x, |node| node.content.x + edge.shift);
+        let base = placed.len();
+        for node in laid {
+            self.charge()?;
+            let mut node = node.clone();
+            // not a repair: page 315 lays a piece with no holder in the content area.
+            let parent = holder.unwrap_or(edge.area);
+            node.parent = Some(node.parent.map_or(parent, |p| base.saturating_add(p)));
+            node.extent.x += x;
+            node.extent.y += y;
+            node.content.x += x;
+            node.content.y += y;
+            for run in &mut node.text {
+                run.x += x;
+                run.baseline += y;
+            }
+            node.source = self.exposed(node.source);
+            placed.push(node);
+        }
+        let (top, bottom) = (y, y + piece.height);
+        let mut chain = piece.holder;
+        for _ in 0..edge.nodes.len() {
+            let Some(at) = chain.filter(|&at| at != 0) else {
+                break;
+            };
+            if let Some(node) = edge.moved.get(&at).and_then(|&k| placed.get_mut(k)) {
+                for rect in [&mut node.extent, &mut node.content] {
+                    let (from, to) = (rect.y.min(top), rect.bottom().max(bottom));
+                    rect.y = from;
+                    rect.h = to - from;
+                }
+            }
+            chain = edge.nodes.get(at).and_then(|node| node.parent);
+        }
+        Ok(())
+    }
+
     /// Says `what` of the Form DOM node `form`: a warning where `warned`, else a decline.
-    fn note(&mut self, form: usize, what: &'static str, warned: bool) {
+    pub(super) fn note(&mut self, form: usize, what: &'static str, warned: bool) {
         let object = self
-            .form
-            .get(form)
+            .node(form)
             .and_then(|node| self.template.get(node.template))
             .map_or_else(|| "?".to_owned(), super::label);
         let remark = Remark { object, what };

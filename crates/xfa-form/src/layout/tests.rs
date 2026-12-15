@@ -13,6 +13,8 @@ use crate::template::{Font, Template};
 use crate::xml::parse;
 
 mod flowed;
+mod leaders;
+mod page_sets;
 mod paginated;
 
 /// Points in an inch and in a centimetre (page 37).

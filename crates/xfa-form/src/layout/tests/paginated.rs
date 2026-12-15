@@ -6,7 +6,7 @@
 use super::{IN, Layout, Node, Source, Template, laid_xdp, near};
 
 /// A page area named `name` stating `attributes`, of a letter-sized medium, holding `contents`.
-fn area(name: &str, attributes: &str, contents: &str) -> String {
+pub(super) fn area(name: &str, attributes: &str, contents: &str) -> String {
     format!(
         "<pageArea name=\"{name}\" {attributes}><medium short=\"8.5in\" long=\"11in\"/>{contents}\
          </pageArea>"
@@ -14,31 +14,31 @@ fn area(name: &str, attributes: &str, contents: &str) -> String {
 }
 
 /// A content area at the page's top left, `h` tall.
-fn content(h: &str) -> String {
+pub(super) fn content(h: &str) -> String {
     format!("<contentArea w=\"8in\" h=\"{h}\"/>")
 }
 
 /// A draw of a fixed size and no content, which page 292 keeps intact.
-fn block(name: &str, h: &str) -> String {
+pub(super) fn block(name: &str, h: &str) -> String {
     format!("<draw name=\"{name}\" w=\"1in\" h=\"{h}\"/>")
 }
 
 /// A subform named `name` holding `body`, after `attributes` and the properties `inside`.
-fn subform(name: &str, attributes: &str, inside: &str) -> String {
+pub(super) fn subform(name: &str, attributes: &str, inside: &str) -> String {
     format!("<subform name=\"{name}\" layout=\"tb\" {attributes}>{inside}</subform>")
 }
 
 /// A `tb` root subform holding the page set `set` and `body`.
-fn paged(set: &str, body: &str) -> (Template, Layout) {
+pub(super) fn paged(set: &str, body: &str) -> (Template, Layout) {
     laid_xdp(&format!(
         "<template><subform name=\"R\" layout=\"tb\">{set}{body}</subform></template>"
     ))
 }
 
 /// The name of a node's template object.
-fn name_of<'t>(template: &'t Template, node: &Node) -> Option<&'t str> {
+pub(super) fn name_of<'t>(template: &'t Template, node: &Node) -> Option<&'t str> {
     match node.source {
-        Source::Container { template: at, .. } | Source::PageArea(at) => {
+        Source::Container { template: at, .. } | Source::PageArea(at) | Source::Laid(at) => {
             template.get(at).and_then(|c| c.name.as_deref())
         }
         Source::Draw(at) => template.draw(at).and_then(|d| d.name.as_deref()),
@@ -47,7 +47,7 @@ fn name_of<'t>(template: &'t Template, node: &Node) -> Option<&'t str> {
 }
 
 /// Each page's page area, by name.
-fn page_areas<'t>(template: &'t Template, layout: &Layout) -> Vec<&'t str> {
+pub(super) fn page_areas<'t>(template: &'t Template, layout: &Layout) -> Vec<&'t str> {
     layout
         .pages
         .iter()
@@ -61,7 +61,12 @@ fn page_areas<'t>(template: &'t Template, layout: &Layout) -> Vec<&'t str> {
 }
 
 /// The nodes named `name` on the page `page`.
-fn on<'l>(template: &Template, layout: &'l Layout, page: usize, name: &str) -> Vec<&'l Node> {
+pub(super) fn on<'l>(
+    template: &Template,
+    layout: &'l Layout,
+    page: usize,
+    name: &str,
+) -> Vec<&'l Node> {
     layout.pages[page]
         .nodes
         .iter()
@@ -70,14 +75,19 @@ fn on<'l>(template: &Template, layout: &'l Layout, page: usize, name: &str) -> V
 }
 
 /// The one node named `name` on the page `page`.
-fn one<'l>(template: &Template, layout: &'l Layout, page: usize, name: &str) -> &'l Node {
+pub(super) fn one<'l>(
+    template: &Template,
+    layout: &'l Layout,
+    page: usize,
+    name: &str,
+) -> &'l Node {
     let found = on(template, layout, page, name);
     assert_eq!(found.len(), 1, "{name} is on page {page} once");
     found[0]
 }
 
 /// A field of `lines` lines of text, each one character.
-fn lines(name: &str, lines: usize, inside: &str) -> String {
+pub(super) fn lines(name: &str, lines: usize, inside: &str) -> String {
     let text: Vec<String> = (0..lines).map(|n| (n % 10).to_string()).collect();
     format!(
         "<field name=\"{name}\" w=\"2in\" {inside}><ui><textEdit multiLine=\"1\"/></ui><value>\
@@ -465,15 +475,11 @@ fn a_container_splits_where_all_its_members_agree() {
 }
 
 /// What pagination does not place yet is said by name: a break target named by a SOM expression
-/// (page 360), a break decided by a script (page 363), an overflow leader (page 318) and a page
-/// set nested in a page set (page 309).
+/// (page 360), a break decided by a script (page 363), a leader named by a SOM expression (page
+/// 322) and an overflow target (page 791); a leader that does not exist is warned of (page 323).
 #[test]
 fn what_pagination_does_not_place_is_declined_by_name() {
-    let set = format!(
-        "<pageSet>{}<pageSet name=\"N\">{}</pageSet></pageSet>",
-        area("X", "", &content("10in")),
-        area("Y", "", &content("10in")),
-    );
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
     let body = [
         subform("A", "", &block("A1", "1in")),
         subform(
@@ -486,12 +492,15 @@ fn what_pagination_does_not_place_is_declined_by_name() {
             "",
             "<breakBefore targetType=\"contentArea\"><script>true</script></breakBefore>",
         ),
-        subform("U", "", "<overflow leader=\"#lead\"/>"),
+        subform("U", "", "<overflow leader=\"lead\" trailer=\"#nowhere\"/>"),
+        subform("W", "", "<overflow target=\"#elsewhere\"/>"),
     ]
     .concat();
     let (_, layout) = paged(&set, &body);
     let declined: Vec<&str> = layout.declined.iter().map(|r| r.object.as_str()).collect();
-    for name in ["R", "T", "U", "N"] {
+    for name in ["R", "T", "U", "W"] {
         assert!(declined.contains(&name), "{name}: {declined:?}");
     }
+    let warned: Vec<&str> = layout.warned.iter().map(|r| r.object.as_str()).collect();
+    assert!(warned.contains(&"U"), "{warned:?}");
 }

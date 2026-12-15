@@ -31,7 +31,7 @@ pub use geometry::{
     Member, Para, Placement, Strategy, VAlign, measurement,
 };
 pub use pagination::{
-    Blank, Break, BreakTo, Keep, Keeping, PagePosition, Pagination, Paging, Parity,
+    Blank, Break, BreakTo, Keep, Keeping, Leaders, PagePosition, Pagination, Paging, Parity,
 };
 pub use prototype::Unfollowed;
 
@@ -136,6 +136,9 @@ pub(crate) struct Occur {
     pub(crate) max: Option<u32>,
     /// How many an empty merge makes (page 339).
     pub(crate) initial: u32,
+    /// Whether the container states an `occur` element: a leader or trailer subform that does
+    /// not is laid down without limit (page 326's Example 8.46).
+    pub(crate) stated: bool,
 }
 
 impl Occur {
@@ -147,12 +150,14 @@ impl Occur {
                 min: 0,
                 max: None,
                 initial: 0,
+                stated: false,
             }
         } else {
             Self {
                 min: 1,
                 max: Some(1),
                 initial: 1,
+                stated: false,
             }
         }
     }
@@ -190,7 +195,12 @@ impl Occur {
             None => absent.max,
         };
         let initial = bound("initial").map_or(min, saturate);
-        Self { min, max, initial }
+        Self {
+            min,
+            max,
+            initial,
+            stated: true,
+        }
     }
 
     /// Whether the bounds differ or are unbounded, page 333's dynamic subform.
@@ -727,7 +737,12 @@ impl Container {
 /// A template's containers.
 #[derive(Debug, Clone)]
 pub struct Template {
+    /// The form's containers, then those of its `proto` elements from [`Self::body`] on.
     containers: Vec<Container>,
+    /// How many of `containers` are the form's: a `proto`'s content takes no part in the form
+    /// except where something refers to it (page 225), so it is read after them, out of every
+    /// walk of the form, for a layout's leaders and trailers (page 322).
+    body: usize,
     draws: Vec<Draw>,
     content_areas: Vec<ContentArea>,
     roots: Vec<usize>,
@@ -789,6 +804,7 @@ impl Template {
         let mut noted = Vec::new();
         let mut template = Self {
             containers: Vec::new(),
+            body: 0,
             draws: Vec::new(),
             content_areas: Vec::new(),
             roots: Vec::new(),
@@ -798,8 +814,32 @@ impl Template {
             prototyped: resolved.followed,
             merge_mode: MergeMode::read(tree, root),
         };
+        let mut protos = Vec::new();
+        template.read_elements(tree, &[root], &mut protos, false, &mut noted);
+        template.body = template.containers.len();
+        // A `proto` inside a `proto` is met as its holder is read, and read after it.
+        let mut next = 0;
+        while let Some(&proto) = protos.get(next) {
+            next = next.saturating_add(1);
+            template.read_elements(tree, &[proto], &mut protos, true, &mut noted);
+        }
+        (template, noted)
+    }
+
+    /// Reads the containers and members under each element of `holders`, in document order. A
+    /// `proto` met is put on `protos` rather than read; `in_proto` reads a `proto`'s own content,
+    /// whose top-level containers are no roots of the form.
+    fn read_elements(
+        &mut self,
+        tree: &Tree,
+        holders: &[usize],
+        protos: &mut Vec<usize>,
+        in_proto: bool,
+        noted: &mut Vec<Noted>,
+    ) {
+        let template = self;
         let mut pending: Vec<(usize, Option<usize>)> = Vec::new();
-        if let Some(element) = tree.get(root) {
+        for element in holders.iter().rev().filter_map(|&at| tree.get(at)) {
             pending.extend(element.children.iter().rev().map(|&child| (child, None)));
         }
         // An explicit stack in document order, so a hostile template's depth costs a vector and
@@ -808,8 +848,12 @@ impl Template {
             let Some(element) = tree.get(index) else {
                 continue;
             };
+            if element.local == "proto" {
+                protos.push(index);
+                continue;
+            }
             let Some(class) = Class::of(&element.local) else {
-                template.read_member(tree, index, element, parent, &mut noted);
+                template.read_member(tree, index, element, parent, noted);
                 continue;
             };
             let at = template.containers.len();
@@ -844,17 +888,17 @@ impl Template {
                 parent,
                 children: Vec::new(),
                 element: index,
-                box_model: BoxModel::read(tree, index, element, &mut noted),
-                font: Font::read(tree, index, &mut noted),
-                para: Para::read(tree, index, &mut noted),
+                box_model: BoxModel::read(tree, index, element, noted),
+                font: Font::read(tree, index, noted),
+                para: Para::read(tree, index, noted),
                 caption: if matches!(class, Class::Field | Class::ExclGroup) {
-                    Caption::read(tree, index, &mut noted)
+                    Caption::read(tree, index, noted)
                 } else {
                     None
                 },
                 check_button: None,
                 medium: if class == Class::PageArea {
-                    Medium::read(tree, index, &mut noted)
+                    Medium::read(tree, index, noted)
                 } else {
                     None
                 },
@@ -863,13 +907,14 @@ impl Template {
                 set_properties: Vec::new(),
                 bind_items: None,
             };
-            read_properties(&mut container, tree, element, &mut noted);
+            read_properties(&mut container, tree, element, noted);
             match parent.and_then(|parent| template.containers.get_mut(parent)) {
                 Some(parent) => {
                     parent.children.push(at);
                     parent.members.push(Member::Container(at));
                 }
-                None => template.roots.push(at),
+                None if !in_proto => template.roots.push(at),
+                None => {}
             }
             template.containers.push(container);
             pending.extend(
@@ -880,7 +925,6 @@ impl Template {
                     .map(|&child| (child, Some(at))),
             );
         }
-        (template, noted)
     }
 
     /// Reads the element at `index` into its container's members where it is a `draw`, or a
@@ -954,10 +998,37 @@ impl Template {
         &self.roots
     }
 
-    /// How many containers the template holds.
+    /// How many containers the form holds, from index zero: those of a `proto` lie past them,
+    /// reached only by [`Self::subform_by_id`].
     #[must_use]
     pub fn container_count(&self) -> usize {
+        self.body
+    }
+
+    /// How many containers the template holds, those of its `proto` elements among them.
+    pub(crate) fn every_container(&self) -> usize {
         self.containers.len()
+    }
+
+    /// The subform whose `id` is `id`, the form's first and then a `proto`'s, which a leader's or
+    /// a trailer's `#` target names (pages 314–326): `None` where no container has that `id`, and
+    /// `Err` with the class of the container that has it where that is no subform.
+    ///
+    /// # Errors
+    ///
+    /// The container with that `id` is no subform (page 323).
+    pub fn subform_by_id(&self, id: &str) -> Result<Option<usize>, Class> {
+        let Some(at) = self
+            .containers
+            .iter()
+            .position(|c| c.paging.id.as_deref() == Some(id))
+        else {
+            return Ok(None);
+        };
+        match self.containers.get(at).map(|c| c.class) {
+            Some(Class::Subform) | None => Ok(Some(at)),
+            Some(class) => Err(class),
+        }
     }
 
     /// The container at an index this template handed out.
@@ -995,11 +1066,12 @@ impl Template {
     /// unbounded (ADR 7150).
     #[must_use]
     pub fn dynamic(&self) -> Option<&'static str> {
-        if self.containers.iter().any(|c| c.class == Class::SubformSet) {
+        // not a repair: `body` counts containers already read, so the range is never past them.
+        let form = self.containers.get(..self.body).unwrap_or_default();
+        if form.iter().any(|c| c.class == Class::SubformSet) {
             return Some("its template holds a subformSet");
         }
-        if self
-            .containers
+        if form
             .iter()
             .any(|c| c.class == Class::Subform && c.occur.varies())
         {
@@ -1157,7 +1229,7 @@ impl Template {
     /// are read in).
     #[must_use]
     pub fn calculating(&self) -> Vec<usize> {
-        (0..self.containers.len())
+        (0..self.body)
             .filter(|&at| self.get(at).is_some_and(|c| c.calculation.is_some()))
             .collect()
     }
@@ -1644,6 +1716,7 @@ mod tests {
                 min: 0,
                 max: Some(0),
                 initial: 0,
+                stated: true,
             }
         );
         assert_eq!(t.dynamic(), None);
@@ -1665,9 +1738,17 @@ mod tests {
             min: 0,
             max: None,
             initial: 0,
+            stated: false,
         };
         assert_eq!(occur(1), unlimited, "the pageSet, with no occur");
-        assert_eq!(occur(2), unlimited, "the pageArea with an empty occur");
+        assert_eq!(
+            occur(2),
+            super::Occur {
+                stated: true,
+                ..unlimited
+            },
+            "the pageArea with an empty occur"
+        );
         assert_eq!(occur(3), unlimited, "the pageArea with no occur");
         assert_eq!(
             occur(4),
@@ -1675,6 +1756,7 @@ mod tests {
                 min: 2,
                 max: Some(2),
                 initial: 2,
+                stated: true,
             },
             "the pageArea whose occur states min alone"
         );
@@ -1684,6 +1766,7 @@ mod tests {
                 min: 1,
                 max: Some(1),
                 initial: 1,
+                stated: true,
             },
             "the subform with an empty occur"
         );

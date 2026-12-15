@@ -50,15 +50,20 @@
 //! - **pagination** — a flowing root subform poured into its first page set's content areas in
 //!   document order and onto pages by the set's strategy, split where page 291's rules and page
 //!   294's consensus allow, moved whole where they do not, kept by `keep`, and broken by
-//!   `breakBefore`, `breakAfter` and `break` (pages 269–270 and 290–314); the `paginate` module
-//!   says each rule with its page.
+//!   `breakBefore`, `breakAfter` and `break` (pages 269–270 and 290–314), page sets nested in it
+//!   entered by their occurrences or a break (pages 309–311); the `paginate` module says each rule
+//!   with its page;
+//! - **leaders and trailers** — a break's around the break, a bookend's around a subform's content
+//!   and an overflow's around each split, with their occurrence counts, their inheritance and the
+//!   space an overflow trailer reserves (pages 314–326); the `leaders` module says how they are
+//!   made.
 //!
 //! **What it does not place yet is said, never guessed.** A table and its rows (page 327) have
 //! their members declined by name; content flowed past a container's bounded height is placed
-//! and declined, because page 280 splits it into the next content area (page 290); leaders and
-//! trailers (pages 314–326), a nested page set (page 309), a break inside a positioned or tiled
-//! container, a break target named by a SOM expression and a break decided by a script are
-//! declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
+//! and declined, because page 280 splits it into the next content area (page 290); a break
+//! inside a positioned or tiled container, a break target or a leader named by a SOM expression,
+//! a subform set as a leader, an overflow target and a break decided by a script are declined by
+//! name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
 //! layout does not read — an image, a barcode, a signature, a password, rich text — an inline
 //! caption, `radix` alignment, a tab's stops, and a broken line holding a character whose own
@@ -177,6 +182,9 @@ pub enum Source {
     },
     /// A `draw`, by its index in [`Template::draw`]'s list.
     Draw(usize),
+    /// A container of a leader or trailer the layout laid down itself (XFA 3.3 pages 314–326),
+    /// by its template index: no node of the Form DOM carries it.
+    Laid(usize),
 }
 
 /// One line of text placed on the page, or one text layout unit of a line `justify` or
@@ -276,9 +284,13 @@ fn lay_out_counting(
     metrics: &dyn TextMetrics,
     budget: usize,
 ) -> Result<(Layout, usize), LayoutError> {
+    let instances = leaders::instances(template, form.nodes().len());
     let mut run = Run {
         template,
         form: form.nodes(),
+        laid: &instances.nodes,
+        laid_roots: instances.roots.clone(),
+        laying: Vec::new(),
         dom: form,
         locales,
         metrics,
@@ -374,6 +386,13 @@ struct Run<'a> {
     flowing: BTreeMap<usize, (Flow, Vec<usize>)>,
     /// Each node that flows its content, kept after it closes, for pagination's cuts.
     flows: BTreeMap<usize, Flow>,
+    /// The layout's own instances of its leaders and trailers, numbered after `form`'s nodes
+    /// (the `leaders` module).
+    laid: &'a [FormNode],
+    /// Each leader or trailer subform's instance root, by its template index.
+    laid_roots: BTreeMap<usize, usize>,
+    /// The leader and trailer instances being laid out, one inside another.
+    laying: Vec<usize>,
 }
 
 /// A flowing layout this module places (pages 280–282).
@@ -433,7 +452,7 @@ impl Run<'_> {
         // so that each template member finds its instances without a look at every child.
         let mut instances: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for child in self.form_children(form) {
-            if let Some(node) = self.form.get(child) {
+            if let Some(node) = self.node(child) {
                 instances.entry(node.template).or_default().push(child);
             }
         }
@@ -462,7 +481,7 @@ impl Run<'_> {
     /// Lays out the Form DOM node `form`, a container, inside the layout node `parent`.
     fn lay_container(&mut self, form: usize, parent: usize) -> Result<(), LayoutError> {
         let template = self.template;
-        let Some(node) = self.form.get(form) else {
+        let Some(node) = self.node(form) else {
             return Ok(());
         };
         let Some(container) = template.get(node.template) else {
@@ -534,13 +553,16 @@ impl Run<'_> {
         let Some(at) = self.open(&object, parent)? else {
             return Ok(());
         };
-        if container.paging.leaders {
+        if container.paging.overflow_target {
             self.decline(
                 form,
-                "names an overflow or bookend leader or trailer (pages 317–326), which this \
-                 layout does not place",
+                "names an overflow target (page 791), the next layout container, which this \
+                 layout does not take; the next content area is",
             );
         }
+        // Pages 317–318: a subform's bookend leader is its first content and its trailer its
+        // last; the root's bracket the document.
+        let bookend = (container.class == Class::Subform).then(|| container.paging.bookend.clone());
         // Page 268: an area always lays out positioned. Pages 268 and 280 make an exclusion group
         // transparent to layout strategy, taking its parent's; the grammar still lists a `layout`
         // for it (page 714), and one it states is its own (ADR 7605).
@@ -552,12 +574,17 @@ impl Run<'_> {
             _ => Flow::of(&container.box_model.strategy),
         };
         match flow {
-            Ok(Some(flow)) => {
-                self.flowing.insert(at, (flow, Vec::new()));
-                self.flows.insert(at, flow);
+            Ok(flow) => {
+                if let Some(flow) = flow {
+                    self.flowing.insert(at, (flow, Vec::new()));
+                    self.flows.insert(at, flow);
+                }
+                // not a repair: page 625 gives only a subform a bookend; any other has none.
+                let bookend = bookend.unwrap_or_default();
+                self.lay_bookend(form, bookend.leader.as_deref(), at)?;
                 self.lay_members(form, at)?;
+                self.lay_bookend(form, bookend.trailer.as_deref(), at)?;
             }
-            Ok(None) => self.lay_members(form, at)?,
             Err(what) => self.decline(form, what),
         }
         self.close(&object, at);
@@ -993,7 +1020,9 @@ impl Run<'_> {
                 continue;
             };
             let model = match source {
-                Source::Container { template: at, .. } => template.get(at).map(|c| &c.box_model),
+                Source::Container { template: at, .. } | Source::Laid(at) => {
+                    template.get(at).map(|c| &c.box_model)
+                }
                 Source::Draw(at) => template.draw(at).map(|draw| &draw.box_model),
                 Source::PageArea(_) | Source::ContentArea(_) => None,
             };
@@ -1053,7 +1082,9 @@ impl Run<'_> {
     /// Declines `what` of the node copied from `source`, by its name.
     fn remark_on(&mut self, source: Source, what: &'static str) {
         let object = match source {
-            Source::Container { template: at, .. } => self.template.get(at).map(label),
+            Source::Container { template: at, .. } | Source::Laid(at) => {
+                self.template.get(at).map(label)
+            }
             Source::Draw(at) => self.template.draw(at).map(|draw| {
                 // not a repair: a remark's label for a nameless draw is its class.
                 draw.name.clone().unwrap_or_else(|| "draw".to_owned())
@@ -1385,8 +1416,7 @@ impl Run<'_> {
 
     /// The Form DOM children of `form`, in order.
     fn form_children(&self, form: usize) -> impl Iterator<Item = usize> + '_ {
-        self.form
-            .get(form)
+        self.node(form)
             .map_or_default(|node| node.children.as_slice())
             .iter()
             .copied()
@@ -1394,7 +1424,7 @@ impl Run<'_> {
 
     /// The template class of the Form DOM node `form`.
     fn class_of(&self, form: usize) -> Option<Class> {
-        let node = self.form.get(form)?;
+        let node = self.node(form)?;
         self.template.get(node.template).map(|c| c.class)
     }
 
@@ -1582,6 +1612,7 @@ fn label(container: &Container) -> String {
         .unwrap_or_else(|| container.class.name().to_owned())
 }
 
+mod leaders;
 mod paginate;
 
 #[cfg(test)]

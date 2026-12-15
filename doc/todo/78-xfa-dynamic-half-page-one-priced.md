@@ -258,13 +258,21 @@ area overriding the boundary (295); `orderedOccurrence` by `occur`, minimums and
 termination's `last` and `only` (302–308); `breakBefore`, `breakAfter` and `break` to a content area,
 a page area, an odd or an even page, by `#` target and `startNew`, a filler page between, the start
 from the first break (269–270, 296, 305, 360–362); `keep`'s `intact`, `next` and `previous` (291–292,
-311–314). Leaders and trailers (314–326), a nested page set (309), a break in a positioned or tiled
-container, a SOM target and a scripted break are declined by name.
+311–314). A break in a positioned or tiled container, a SOM target and a scripted break are
+declined by name.
+
+**Built (ADR 7637)**, leaders, trailers and nested page sets: the layout's own instances of the
+subforms a `#` target names, a `proto`'s among them (pages 322 and 339); a break's leader before the
+break and trailer after it (314–316); bookends as a subform's first and last content (317–318);
+overflow leaders and trailers at each cut, the trailer's space reserved first (318–320), lists spent
+to each `occur` maximum per asserting subform, inherited and stopped by an empty assertion (320–325);
+an ordered page set nested in an ordered one by its occurrences, a qualified one entered by a break
+that terminates the set left (309–311). A SOM leader, a subform set as leader, an overflow target and
+a qualified set in an ordered one are declined by name; a missing leader is warned (323).
 
 **The next slices, in order**:
-1. **Leaders, trailers and tables**: break, bookend and overflow leaders and trailers with their
-   occurrence counts and space reservation (pages 314–326), nested page sets (309–311), and tables
-   and rows (327–332).
+1. **Tables**: tables and rows (pages 327–332); then `orphans` and `widows` (291) and adhesion
+   through a subform set (357).
 2. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
    construction not drawn declined by name, which is what lets ADR 4294's switch be wired.
 3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
