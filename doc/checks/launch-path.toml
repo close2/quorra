@@ -564,7 +564,8 @@ read_calls = 28 .. 32
 # Moved for ADRs 4413 and 4414 (C1, shared values): 9595.6 to 9595.7 thousand in four children of
 # `98c538fe7` with round 2518 on 2026-12-04, this file's rule.
 # Moved for ADR 7486: 8698.7 thousand in one child of `round-2910` built by Rust 1.100.0 on 2026-12-15, this file's rule (ADR 7485).
-open_kinstructions = 8611 .. 8786
+# Moved for ADR 7703: 8566.3 thousand in one child of `round-2937` built by Rust 1.100.0 on 2026-12-15, this file's rule (ADR 7701).
+open_kinstructions = 8480 .. 8652
 # What the program's sequence to page one's render request executes in this program's own object
 # (ADR 2944): the open, page one interpreted, and the first `Resize` at `quorra`'s 800 x 1000 window
 # less the panel its `/PageMode` opens (300 pixels), rayon's pool at one thread. 41201.8 to 41204.2
@@ -622,7 +623,9 @@ read_calls = 25 .. 29
 # (ADR 7485).
 # Moved for ADR 7526: 21046.0 thousand in one child of `round-2915` built by Rust 1.100.0 on 2026-12-15, this file's rule —
 # the predictor unfilters each row where it lands and `Up` copies none (ADR 7525).
-open_kinstructions = 20835 .. 21257
+# Moved for ADR 7703: 18690.4 thousand in one child of `round-2937` built by Rust 1.100.0 on 2026-12-15, this file's rule —
+# the predictor walks the rows and the output in step and takes `Up` inline (ADR 7701).
+open_kinstructions = 18503 .. 18878
 # What the program's sequence to page one's render request executes in this program's own object
 # (ADR 2944): the open, page one interpreted, and the first `Resize` at `quorra`'s 800 x 1000 window
 # less the panel its `/PageMode` opens (300 pixels), rayon's pool at one thread. 159060.5 to
@@ -639,7 +642,8 @@ open_kinstructions = 20835 .. 21257
 # Moved for ADR 7486: 91654.2 thousand in one child of `round-2910` built by Rust 1.100.0 on 2026-12-15, this file's rule, the open's share above and page one's
 # lookups a record each (ADR 7485).
 # Moved for ADR 7526: 89406.9 thousand in one child of `round-2915` built by Rust 1.100.0 on 2026-12-15, this file's rule, the open's share above (ADR 7525).
-frame_kinstructions = 88512 .. 90302
+# Moved for ADR 7703: 87048.5 thousand in one child of `round-2937` built by Rust 1.100.0 on 2026-12-15, this file's rule, the open's share above (ADR 7701).
+frame_kinstructions = 86178 .. 87919
 script_first_run_kinstructions = none
 why = "the other end of that claim at two hundred times its pages — 1023 of them and 19 MB, the document every launch measurement in doc/performance.md is taken on. Its open reads one cross-reference record for each object page one asks for (ADR 7485), so what still grows with the file is the inflate and the predictor of its cross-reference stream, which no lookup can skip; its time to first page is inside the five-page document's band, which is the claim holding of the launch, because the graphics device is longer than either"
 
@@ -707,7 +711,9 @@ open_kinstructions = 1474 .. 1505
 # and `zune_jpeg`'s functions are 17542.5 thousand of the 17523.1 (ADR 4911).
 # Moved for ADR 6765: 44334.4 to 44336.6 thousand in the same six runs, this file's rule; the two
 # trees differ by 2.0 thousand at most, inside each one's own spread, at 1522 commands either way.
-frame_kinstructions = 43891 .. 44780
+# Moved for ADR 7703: 42796.6 thousand in one child of `round-2937` built by Rust 1.100.0 on 2026-12-15, this file's rule — its
+# page one's predicted streams walk their rows in step with the output (ADR 7701).
+frame_kinstructions = 42368 .. 43225
 script_first_run_kinstructions = none
 why = "the launch path's expensive case, and the one the other three rows cannot see: this page names a font it does not embed, so drawing it walks the machine's font directories (ADR 0870) — 23 files opened under share/fonts and 47 more directory listings than a document whose fonts are its own, and the row whose page one costs the most to interpret, 20 ms of the device's 23. `CLAUDE.md` principle 2's first bullet says `[n]o system font enumeration` flat, and this row is where that sentence meets the clock"
 

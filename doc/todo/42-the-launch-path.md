@@ -260,8 +260,12 @@ one its number falls in, newest section first; the whole chain is filed only whe
 every number is asked. ADR 7414 argued it and set the measurement first; ADR 7485 has the split and
 the result, and ADR 7486 the launch band. **What is left is the decode**: the inflate and §7.4.4.4's
 predictor, which a lookup cannot skip. ADR 7525 took the predictor's copies (the row buffers it
-unfiltered through, one `memcpy` pair and one `memset` a row); what remains of the predictor is the
-loop's own cost, a measurement `callgrind_open` prints, and the inflate is the library's.
+unfiltered through, one `memcpy` pair and one `memset` a row) and ADR 7701 its loop's bookkeeping
+(the rows and the output walked in step, `Up` inline). The inflate is the library's, and ADR 7702
+measured whether a lookup could stop it early: page one's records sit at the end of the stream in 28
+of the 33 stream-table documents in `doc/`, so it would not. **The next measurement is the hybrid
+file's**: ITU-T H.264 opens in 222.8 M instructions, about 174 M of it in `read_section` outside the
+`/XRefStm`'s decode, where its classic table of 114 685 entries is read (ADR 7702).
 
 **The floor this paragraph quoted was four hundred and eighty rounds old, and its *ranking* was
 what had rotted** — the total having been re-taken in the meantime and the composition not. It read

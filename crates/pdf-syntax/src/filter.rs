@@ -524,10 +524,9 @@ pub fn apply_predictor(
     // row.** No row buffer is copied into and out of, and nothing is zeroed per row: a
     // cross-reference stream has one *six-byte* row per object — ISO 32000-2 has 101 318 — so
     // any call a row makes is a call per object, on the launch path. The row-by-row copy
-    // through two scratch buffers cost two `memcpy` calls and a `memset` per row: **25.26 M instructions
-    // per `Document::open` of that file before, 19.00 M after — 24.8 %** (`callgrind_open`, ADR 7525).
-    // What it costs in readability is that `Up` is written differently from the other three: it
-    // is the one that never needs the row copied first.
+    // through two scratch buffers cost two `memcpy` calls and a `memset` per row (ADR 7525). What
+    // it costs in readability is that `Up` is written differently from the other three: it is
+    // the one that never needs the row copied first.
     //
     // **Only the first row's "row above" is a buffer of its own**, the zeros §7.4.4.4 gives a
     // row with nothing above it, and it is sized to what the data can fill, not to what
@@ -537,51 +536,73 @@ pub fn apply_predictor(
     // no buffer needs more than `min(row_len, data.len())` (ADR 0795).
     let zero_row = vec![0u8; row_len.min(data.len())];
     let mut above: &[u8] = &zero_row;
-    let mut unwritten: &mut [u8] = &mut out;
-
-    for chunk in data.chunks(stride) {
+    // **Every whole row is one chunk of the data and one row of the output, both exactly as
+    // long as the stride and the row say**, so the loop walks the two in step and never asks
+    // where a row ends. A cross-reference stream's rows are six bytes, so what a row costs
+    // outside its bytes is most of what the predictor costs. The loop that sliced each row out
+    // of the rest of the output, capped it to `/Columns` and matched the tag in place spent 80
+    // instructions a row; walking the two in step and taking `Up` before the other types,
+    // inline, with the row above cut to the row's length, spends 55: **19.00 M instructions per
+    // `Document::open` of ISO 32000-2 before, 16.19 M after — 14.8 %** (`callgrind_open`, ADR
+    // 7701). What it costs in readability is that `Up` is asked twice, here and in
+    // [`unfilter_row`]: here is the one place it is cheaper inline than called.
+    let mut rows = data.chunks_exact(stride);
+    let mut landing = out.chunks_exact_mut(row_len);
+    for (chunk, current) in rows.by_ref().zip(landing.by_ref()) {
         let (&tag, row) = chunk.split_first()?;
-        let copy = row.len().min(row_len);
-        let row = row.get(..copy)?;
-        let (current, after) = std::mem::take(&mut unwritten).split_at_mut_checked(copy)?;
-        unwritten = after;
-        let up = above.get(..copy)?;
-
-        // **The row's filter selects a loop; it is not re-tested per byte.** §7.4.4.4 makes
-        // the tag a property of the *row*, so testing it per byte asks a question whose
-        // answer cannot change — and it also forced every filter to pay for `left` and
-        // `up_left`, which types 0 and 2 never read. A cross-reference stream is the case
-        // that cares: `/Predictor 12` is type 2 on every row, and type 2 is a `zip` of three
-        // slices — the row, the row above and where the sum goes — with no copy before it
-        // and nothing else in it. ADR 0667 has the measurement of the hoisted tag.
-        //
-        // **An empty row validates no tag, exactly as the per-byte form did**: `data.chunks`
-        // can yield a final chunk of one byte, whose row is empty, and the loop that would
-        // have rejected an undefined tag never ran. That is a statement about malformed
-        // input, so it is preserved rather than tidied.
-        match (tag, copy) {
-            (_, 0) => {}
-            (0, _) => current.copy_from_slice(row),
-            (2, _) => unfilter_up(current, row, up),
-            (1 | 3 | 4, _) => {
-                // The three filters that read the byte `bpp` to the left read it from the
-                // output, which is where the row is first copied.
-                current.copy_from_slice(row);
-                match tag {
-                    1 => unfilter_sub(current, bpp),
-                    3 => unfilter_average(current, up, bpp),
-                    _ => unfilter_paeth(current, up, bpp),
-                }
-            }
-            // An undefined row filter cannot be reversed; guessing would corrupt every
-            // subsequent row too, since rows depend on their predecessor.
-            _ => return None,
+        if tag == 2 {
+            unfilter_up(current, row, above);
+        } else {
+            unfilter_row(tag, current, row, above, bpp)?;
         }
-
         above = current;
+    }
+    // A last chunk shorter than the stride is a short row, unfiltered by the same definitions
+    // against the part of the row above that it covers.
+    //
+    // **An empty row validates no tag**: a final chunk of one byte is a tag with no row, and
+    // the loop that would have rejected an undefined tag has no byte to run over. That is a
+    // statement about malformed input, so it is preserved rather than tidied.
+    if let Some((&tag, row)) = rows.remainder().split_first()
+        && !row.is_empty()
+    {
+        unfilter_row(
+            tag,
+            landing.into_remainder(),
+            row,
+            above.get(..row.len())?,
+            bpp,
+        )?;
     }
 
     Some(Arc::from(out.as_slice()))
+}
+
+/// Reverses one row of §7.4.4.4's PNG predictors into `current`, by the filter type its tag
+/// byte names; `None` for a tag Table 10 does not define.
+///
+/// **The row's filter selects a loop; it is not re-tested per byte.** §7.4.4.4 makes the tag a
+/// property of the *row*, so testing it per byte asks a question whose answer cannot change,
+/// and it forced every filter to pay for `left` and `up_left`, which types 0 and 2 never read.
+/// ADR 0667 has the measurement of the hoisted tag. The three filters that read the byte `bpp`
+/// to the left read it from the output, which is where the row is first copied.
+fn unfilter_row(tag: u8, current: &mut [u8], row: &[u8], above: &[u8], bpp: usize) -> Option<()> {
+    match tag {
+        0 => current.copy_from_slice(row),
+        2 => unfilter_up(current, row, above),
+        1 | 3 | 4 => {
+            current.copy_from_slice(row);
+            match tag {
+                1 => unfilter_sub(current, bpp),
+                3 => unfilter_average(current, above, bpp),
+                _ => unfilter_paeth(current, above, bpp),
+            }
+        }
+        // An undefined row filter cannot be reversed; guessing would corrupt every
+        // subsequent row too, since rows depend on their predecessor.
+        _ => return None,
+    }
+    Some(())
 }
 
 /// Reverses §7.4.4.4's PNG filter type 1, `Sub`: a byte is a delta from the byte `bpp`
@@ -605,7 +626,16 @@ fn unfilter_sub(row: &mut [u8], bpp: usize) {
 /// the byte loop: with no left neighbour to fetch and no tag to re-test, the whole filter is
 /// a walk of three slices in step, and it is the one filter that writes the sum straight from
 /// the row into the output rather than into a copy of the row.
+///
+/// Both callers pass three slices of one length. Cutting the two inputs to the output's length
+/// says so to the compiler, which then drops the per-iteration test of the shorter slice: 0.33 M
+/// of ISO 32000-2's open, 16.53 M without the cut against 16.19 M with it (ADR 7701).
+#[inline]
 fn unfilter_up(output: &mut [u8], row: &[u8], above: &[u8]) {
+    let length = output.len();
+    let (Some(row), Some(above)) = (row.get(..length), above.get(..length)) else {
+        return;
+    };
     for ((value, &delta), &up) in output.iter_mut().zip(row).zip(above) {
         *value = delta.wrapping_add(up);
     }
