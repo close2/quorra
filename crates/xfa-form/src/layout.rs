@@ -83,8 +83,8 @@
 //! by a SOM expression, a subform set as a leader, an overflow target and a break decided by a
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
-//! layout does not read — a barcode, a signature, a password, rich text — an inline caption of
-//! more than one line or before a content that is not text, `radix` alignment, a tab's stops, and
+//! layout does not read — a signature, rich text — an inline caption before a
+//! content that is not text, `radix` alignment, a tab's stops, and
 //! a broken line holding a character whose own UAX #14 break opportunities page 56's white-space
 //! breaking does not take. A choice list displayed open (page 653) is placed closed and said to
 //! be; a check box with no `items` has no on value to read (page 759) and is said to be.
@@ -98,12 +98,14 @@
 
 use std::collections::BTreeMap;
 
+pub use barcode::{BarcodeRefusal, PlacedBarcode};
+
 use crate::locale::LocaleSet;
 use crate::merge::{BoundItems, FormDom, FormNode, Property};
 use crate::template::{
     Border, BoxModel, Caption, Class, Container, Draw, Figure, Fixed, Font, HAlign, ImageContent,
     Margin, Mark, Member, Para, Placement, Presence, Rgb, Shape, Strategy, Template, VAlign,
-    measurement,
+    Widget, measurement,
 };
 
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
@@ -252,6 +254,9 @@ pub struct Node {
     /// The image it shows, where it shows one (pages 750–751): a `draw`'s `image`, or an
     /// `imageEdit` field's value.
     pub image: Option<PlacedImage>,
+    /// The barcode it shows, where its `ui` is a `barcode` (XFA 3.3 chapter 12): its symbol's
+    /// bars, or why they are not drawn.
+    pub barcode: Option<PlacedBarcode>,
 }
 
 impl Node {
@@ -271,6 +276,9 @@ impl Node {
         }
         if let Some(image) = &mut self.image {
             shift(&mut image.region);
+        }
+        if let Some(Ok(bars)) = self.barcode.as_mut().map(|barcode| barcode.symbol.as_mut()) {
+            bars.iter_mut().for_each(shift);
         }
         for run in &mut self.text {
             run.x += dx;
@@ -462,6 +470,8 @@ enum Content {
     Text(String),
     /// A box of a fixed size and no text: a check box's or a radio button's (page 1512).
     Box(f64, f64),
+    /// A barcode's symbol and legend (chapter 12), sized once its widget's region is known.
+    Barcode(Box<barcode::Plan>),
     /// Nothing of its own: an empty object, a button (page 1512), or a content declined by name.
     Nothing,
 }
@@ -789,7 +799,17 @@ impl Run<'_> {
         let mut text = Vec::new();
         let mut tags = Vec::new();
         let mut paragraph = 0;
-        let content = block.map(|block| self.set(block, usable, object.font, para));
+        // Page 643: an inline caption's lines before its last stand above the content.
+        let lead = caption
+            .as_ref()
+            .filter(|caption| caption.placement == Placement::Inline)
+            .map_or(0.0, |caption| caption.lead);
+        let below = Rect {
+            y: usable.y + lead,
+            h: (usable.h - lead).max(0.0),
+            ..usable
+        };
+        let content = block.map(|block| self.set(block, below, object.font, para));
         if let Some(caption) = caption
             && let Some(block) = caption.block
             && caption.drawn
@@ -797,17 +817,25 @@ impl Run<'_> {
             let inline = caption.placement == Placement::Inline;
             let region = inset(if inline { usable } else { caption_region }, caption.margin);
             let mut set = self.set(block, region, caption.font, caption.para);
-            // Page 643: an inline caption ends where the content's first line begins, and lies on
-            // that line's baseline.
+            // Page 643: an inline caption ends where the content's first line begins, and its
+            // last line lies on that line's baseline, its earlier lines above it as set.
             if inline && let Some((first, _)) = content.as_ref().and_then(|set| set.first()) {
-                let start = first.x - caption.natural.0 + caption.margin.left;
+                let start = first.x - caption.last + caption.margin.left;
+                let last_baseline = set
+                    .iter()
+                    .map(|(run, _)| run.baseline)
+                    .fold(f64::NEG_INFINITY, f64::max);
                 let left = set
                     .iter()
+                    .filter(|(run, _)| run.baseline >= last_baseline)
                     .map(|(run, _)| run.x)
                     .fold(f64::INFINITY, f64::min);
+                let drop = first.baseline - last_baseline;
                 for (run, _) in &mut set {
-                    run.x += start - left;
-                    run.baseline = first.baseline;
+                    if run.baseline >= last_baseline {
+                        run.x += start - left;
+                    }
+                    run.baseline += drop;
                 }
             }
             paragraph = tag(&mut tags, &set, caption.para, paragraph);
@@ -821,6 +849,35 @@ impl Run<'_> {
             self.paragraphs.insert(at, tags);
         }
         text
+    }
+
+    /// The natural size of `object`'s own content (Appendix B, pages 1511–1517): its text's
+    /// `block`, its box, or its barcode's symbol and legend.
+    fn content_size(&self, object: &Object<'_>, block: Option<&Block>) -> (f64, f64) {
+        match (&object.content, block) {
+            (Content::Box(w, h), _) => (*w, *h),
+            (Content::Barcode(plan), _) => plan.natural(self.metrics.line(object.font)),
+            (_, Some(block)) => (block.width, block.height),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// `object`'s barcode placed in `inside`, the region its widget's margin leaves, its legend
+    /// added to `text`; `None` where its content is not a barcode.
+    fn barcode(
+        &self,
+        object: &Object<'_>,
+        inside: Rect,
+        text: &mut Vec<TextRun>,
+    ) -> Option<PlacedBarcode> {
+        let Content::Barcode(plan) = &object.content else {
+            return None;
+        };
+        let line = self.metrics.line(object.font);
+        let advance = |legend: &str| self.metrics.advance(object.font, legend);
+        let (placed, legend) = plan.place(inside, object.font, line, advance);
+        text.extend(legend);
+        Some(placed)
     }
 
     /// A field's widget and the image it shows; neither for any other container.
@@ -853,42 +910,7 @@ impl Run<'_> {
         if ui == Some("button") {
             return None;
         }
-        let widget = container.widget.clone()?;
-        let border = widget.border.filter(|border| border.visible);
-        // Page 54: a text widget whose `margin` states no inset, inside a border, takes twice the
-        // border's thickness on each side, and the font's descent besides on top; every other
-        // widget, and a text widget without a border, takes zero.
-        let text_widget = matches!(
-            ui,
-            Some(
-                "textEdit"
-                    | "numericEdit"
-                    | "dateTimeEdit"
-                    | "choiceList"
-                    | "passwordEdit"
-                    | "signature"
-            )
-        );
-        let margin = match &border {
-            Some(border)
-                if widget.margin_unstated && text_widget && !border.outline.edges.is_empty() =>
-            {
-                let twice = |side: usize| {
-                    border
-                        .outline
-                        .edge(side)
-                        .filter(|edge| edge.pen.visible)
-                        .map_or(0.0, |edge| 2.0 * edge.pen.thickness)
-                };
-                Margin {
-                    top: twice(0) + self.metrics.line(font).descent,
-                    right: twice(1),
-                    bottom: twice(2),
-                    left: twice(3),
-                }
-            }
-            _ => widget.margin,
-        };
+        let (border, margin) = self.framing(container.widget.clone()?, ui, font);
         let check = match (ui, container.check_button) {
             (Some("checkButton"), Some(button)) => {
                 // Page 759: the first `items` value is the on value, the state asserted.
@@ -927,6 +949,87 @@ impl Run<'_> {
         })
     }
 
+    /// A widget's border, where it shows one, and its margin with page 54's default resolved for
+    /// the widget `ui` names.
+    fn framing(&self, widget: Widget, ui: Option<&str>, font: &Font) -> (Option<Border>, Margin) {
+        let border = widget.border.filter(|border| border.visible);
+        // Page 54: a text widget whose `margin` states no inset, inside a border, takes twice the
+        // border's thickness on each side, and the font's descent besides on top; every other
+        // widget, and a text widget without a border, takes zero.
+        let text_widget = matches!(
+            ui,
+            Some(
+                "textEdit"
+                    | "numericEdit"
+                    | "dateTimeEdit"
+                    | "choiceList"
+                    | "passwordEdit"
+                    | "signature"
+            )
+        );
+        let margin = match &border {
+            Some(border)
+                if widget.margin_unstated && text_widget && !border.outline.edges.is_empty() =>
+            {
+                let twice = |side: usize| {
+                    border
+                        .outline
+                        .edge(side)
+                        .filter(|edge| edge.pen.visible)
+                        .map_or(0.0, |edge| 2.0 * edge.pen.thickness)
+                };
+                Margin {
+                    top: twice(0) + self.metrics.line(font).descent,
+                    right: twice(1),
+                    bottom: twice(2),
+                    left: twice(3),
+                }
+            }
+            _ => widget.margin,
+        };
+        (border, margin)
+    }
+
+    /// A `draw`'s `ui` (page 877), which only controls how its fixed content is presented: a
+    /// text widget frames it and a `barcode` draws it as a symbol, each in the widget's own border
+    /// and margin (page 54). Any other widget is declined by name and its content set as text.
+    fn draw_ui(
+        &mut self,
+        draw: &Draw,
+        name: &str,
+        font: &Font,
+        content: Content,
+    ) -> (Content, Option<WidgetPlan>) {
+        let ui = draw.ui.as_deref();
+        let content = match (ui, content) {
+            (None, content) => return (content, None),
+            (Some("textEdit" | "numericEdit" | "dateTimeEdit" | "barcode"), Content::Nothing) => {
+                Content::Nothing
+            }
+            (Some("textEdit" | "numericEdit" | "dateTimeEdit"), content) => content,
+            (Some("barcode"), Content::Text(value)) => match &draw.barcode {
+                Some(barcode) => Content::Barcode(Box::new(barcode::Plan::new(barcode, &value))),
+                None => Content::Text(value),
+            },
+            (Some(_), content) => {
+                self.layout.declined.push(Remark {
+                    object: name.to_owned(),
+                    what: "is a draw whose ui is neither a text widget nor a barcode (page 877),                            whose widget this layout does not draw for a draw; its value is set                            as text",
+                });
+                return (content, None);
+            }
+        };
+        let plan = draw.widget.clone().map(|widget| {
+            let (border, margin) = self.framing(widget, ui, font);
+            WidgetPlan {
+                border,
+                margin,
+                check: None,
+            }
+        });
+        (content, plan)
+    }
+
     /// What a field's content is by its `ui` (Appendix B, pages 1512–1517): the button's size
     /// for a check box or radio button, nothing for a button, and otherwise its value displayed
     /// as text — the display item of a choice list, through the output picture where it states
@@ -953,18 +1056,31 @@ impl Run<'_> {
             // this layout does — the image keeps no size of its own here, and `aspect` maps it to
             // whatever region the field has.
             Some("button" | "imageEdit") => return Content::Nothing,
-            Some("barcode") => declined(
-                "holds a barcode, whose size page 1512 sets by its symbology, which this layout \
-                 does not read yet",
-            ),
+            Some("barcode") => {
+                // Page 182: a field with no value shows nothing; a symbol of no data is not drawn.
+                return match (&container.barcode, value.filter(|value| !value.is_empty())) {
+                    (Some(barcode), Some(value)) => {
+                        Content::Barcode(Box::new(barcode::Plan::new(barcode, value)))
+                    }
+                    _ => Content::Nothing,
+                };
+            }
             Some("signature") => declined(
                 "holds a signature, whose content page 1517 leaves to the implementation and this \
                  layout does not lay out",
             ),
-            Some("passwordEdit") => declined(
-                "holds a password, whose size page 1516 leaves to the implementation and whose \
-                 value is never shown, so it is not laid out",
-            ),
+            // Page 805: a password is shown as its `passwordChar`, once for each character of its
+            // value, which is never shown itself.
+            Some("passwordEdit") => {
+                // not a repair: the template read a `passwordEdit`, whose character it stated or
+                //   page 805 defaults.
+                let echo = container.password_char.unwrap_or('*');
+                return value
+                    .filter(|value| !value.is_empty())
+                    .map_or(Content::Nothing, |value| {
+                        Content::Text(value.chars().map(|_| echo).collect())
+                    });
+            }
             None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList")
                 if container.rich =>
             {
@@ -1088,6 +1204,7 @@ impl Run<'_> {
                 what,
             });
         }
+        let (content, widget) = self.draw_ui(draw, &name, &font, content);
         let object = Object {
             source: Source::Draw(index),
             name,
@@ -1101,7 +1218,7 @@ impl Run<'_> {
             grows,
             margined: true,
             wraps: true,
-            widget: None,
+            widget,
             image: matches!(draw.content, Fixed::Image)
                 .then(|| draw.image.clone())
                 .flatten(),
@@ -1146,6 +1263,7 @@ impl Run<'_> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            barcode: None,
         })?;
         if let table::Next::Allotted(cell) = cell {
             self.aligning.cells.insert(at, cell);
@@ -1199,15 +1317,10 @@ impl Run<'_> {
         let para = &first_line(object.para, caption.as_ref());
         let block = match &object.content {
             Content::Text(text) => self.measure(object, text, object.font, para, limit),
-            Content::Box(..) | Content::Nothing => None,
+            Content::Box(..) | Content::Barcode(_) | Content::Nothing => None,
         };
         // Pages 53–54: a widget's natural size is its content's and its own margins.
-        let (content_w, content_h) = match (&object.content, &block) {
-            (Content::Box(w, h), _) => (*w, *h),
-            (_, Some(block)) => (block.width, block.height),
-            _ => (0.0, 0.0),
-        };
-        let (content_w, content_h) = margined((content_w, content_h), inner);
+        let (content_w, content_h) = margined(self.content_size(object, block.as_ref()), inner);
         // Page 279: a flowing container's members lie in its usable region, its content region
         // less a caption beside it.
         let beside = caption
@@ -1256,7 +1369,8 @@ impl Run<'_> {
         };
         let inside = inset(usable, inner);
         let (widget, image) = framed(object, (usable, inside), para);
-        let text = self.set_all(at, (caption, caption_region), (object, block, inside), para);
+        let mut text = self.set_all(at, (caption, caption_region), (object, block, inside), para);
+        let barcode = self.barcode(object, inside, &mut text);
         // Members were placed relative to this node's content region; they move with it in
         // `finish_page`, which adds each parent's content origin to its children.
         let parent = self.nodes.get_mut(at).and_then(|node| {
@@ -1265,6 +1379,7 @@ impl Run<'_> {
             node.text = text;
             node.widget = widget;
             node.image = image;
+            node.barcode = barcode;
             node.parent
         });
         if let Some((right, bottom)) = parent.and_then(|parent| self.reach.get_mut(parent)) {
@@ -1701,20 +1816,26 @@ impl Run<'_> {
                 None
             }
         };
-        if inline && block.as_ref().is_some_and(|block| block.lines.len() > 1) {
-            self.layout.declined.push(Remark {
-                object: object.name.clone(),
-                what: "places inline (page 643) a caption of more than one line, whose later \
-                       lines this layout does not interleave with the content's",
-            });
-            return None;
-        }
         let margin = caption.margin;
         let (text_w, text_h) = block.as_ref().map_or((0.0, 0.0), |b| (b.width, b.height));
         let natural = (
             text_w + margin.left + margin.right,
             text_h + margin.top + margin.bottom,
         );
+        // Page 643: an inline caption comes before the text content, so a caption of more than one
+        // line ends on the content's first line: its earlier lines stand above that line, `lead`
+        // tall, and the content's first line begins where its last line ends, `last` in.
+        let (lead, last) = match &block {
+            Some(block) if inline => (
+                block.height - block.line_height,
+                block.lines.last().map_or(0.0, |line| line.advance)
+                    + caption.para.margin_left
+                    + caption.para.margin_right
+                    + margin.left
+                    + margin.right,
+            ),
+            _ => (0.0, natural.0),
+        };
         let across = matches!(caption.placement, Placement::Left | Placement::Right);
         // Page 644: `reserve` is the region's width beside the content or its height above or
         // below it; where it is absent the region is just large enough for the caption.
@@ -1734,6 +1855,8 @@ impl Run<'_> {
             across,
             size,
             natural,
+            lead,
+            last,
             block,
             font: &caption.font,
             para: &caption.para,
@@ -1860,6 +1983,12 @@ struct Captioned<'a> {
     size: f64,
     /// Its own natural width and height, its margins included.
     natural: (f64, f64),
+    /// Inline: the height of its lines before its last, which stand above the content's first
+    /// line; zero for every other placement.
+    lead: f64,
+    /// Inline: the width of its last line, its margins included, by which the content's first
+    /// line is indented; its natural width for every other placement.
+    last: f64,
     block: Option<Block>,
     font: &'a Font,
     para: &'a Para,
@@ -1938,7 +2067,7 @@ fn captioned((content_w, content_h): (f64, f64), caption: Option<&Captioned<'_>>
     match caption {
         Some(caption) if caption.placement == Placement::Inline => (
             content_w.max(caption.natural.0),
-            content_h.max(caption.natural.1),
+            (content_h + caption.lead).max(caption.natural.1),
         ),
         Some(caption) if caption.across => {
             (content_w + caption.size, content_h.max(caption.natural.1))
@@ -1969,7 +2098,7 @@ fn shown_image(container: &Container, value: Option<&str>) -> Option<ImageConten
 fn first_line(para: &Para, caption: Option<&Captioned<'_>>) -> Para {
     match caption {
         Some(caption) if caption.placement == Placement::Inline => Para {
-            text_indent: para.text_indent + caption.natural.0,
+            text_indent: para.text_indent + caption.last,
             ..para.clone()
         },
         _ => para.clone(),
@@ -2104,6 +2233,7 @@ fn label(container: &Container) -> String {
         .unwrap_or_else(|| container.class.name().to_owned())
 }
 
+mod barcode;
 mod leaders;
 mod paginate;
 mod table;

@@ -753,6 +753,13 @@ pub struct Draw {
     pub image: Option<super::ImageContent>,
     /// Its `keep` (pages 291–292 and 311–312).
     pub keep: super::Keep,
+    /// The element its `ui` holds, where it has one: page 877 lets a `draw` hold a `ui`, which
+    /// then only controls how its content is presented.
+    pub ui: Option<String>,
+    /// Its `ui`'s widget's own border and margin (page 54), where its `ui` holds a widget.
+    pub widget: Option<super::Widget>,
+    /// Its `ui`'s `barcode`, where it holds one (pages 611–622).
+    pub barcode: Option<super::Barcode>,
     /// Its `setProperty` children, in document order (XFA 3.3 page 211), which the merge's step
     /// 5 reads for each Form DOM node the draw is placed in.
     pub(crate) set_properties: Vec<super::SetProperty>,
@@ -761,7 +768,20 @@ pub struct Draw {
 impl Draw {
     /// Reads the `draw` element at `at`.
     pub(crate) fn read(tree: &Tree, at: usize, element: &Element, noted: &mut Vec<Noted>) -> Self {
+        let ui = tree.child(at, "ui");
+        let kind = ui.and_then(|ui| tree.get(ui)).and_then(|ui| {
+            ui.children
+                .iter()
+                .filter_map(|&kind| tree.get(kind))
+                .find(|kind| kind.local != "extras" && kind.local != "picture")
+        });
         Self {
+            ui: kind.map(|kind| kind.local.to_string()),
+            widget: ui.and_then(|ui| super::Widget::of_ui(tree, ui, noted)),
+            barcode: ui
+                .and_then(|ui| tree.child(ui, "barcode"))
+                .and_then(|barcode| tree.get(barcode))
+                .map(|barcode| super::Barcode::of(barcode, noted)),
             name: element
                 .attribute("name")
                 .filter(|name| !name.is_empty())

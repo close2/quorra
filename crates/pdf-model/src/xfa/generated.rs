@@ -20,8 +20,9 @@
 //!   and filled in the font's colour (page 734), an sRGB triple drawn as `DeviceRGB` draws one;
 //! - a field's **widget** draws its own border about the region it fills, inside the field's, and
 //!   a check box its outline and its mark (pages 38, 54 and 650–651); an **image** is decoded and
-//!   drawn where its `aspect` maps it, or refused by name in [`Unpainted`] (pages 750–751) — the
-//!   `drawing` module says how;
+//!   drawn where its `aspect` maps it, or refused by name in [`Unpainted`] (pages 750–751), and a
+//!   **barcode**'s symbol is filled where the layout placed its bars, or its refusal is said in
+//!   [`Unpainted`] by name (chapter 12) — the `drawing` module says how;
 //! - an object that is not visible (`invisible`, page 732) is placed and not drawn.
 //!
 //! **Nothing on the launch path calls this.** A `/NeedsRendering` document shows the page its
@@ -65,12 +66,14 @@ pub struct Undrawn {
     pub refusal: String,
 }
 
-/// An image the conversion did not draw (XFA 3.3 pages 750–751), and why.
+/// An image or a barcode the conversion did not draw (XFA 3.3 pages 750–751 and chapter 12), and
+/// why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unpainted {
     /// The node that holds it.
     pub source: layout::Source,
-    /// Why: an external `href` never fetched, a kind not decoded, or the decoder's words.
+    /// Why: an external `href` never fetched, a kind not decoded, the decoder's words, or a
+    /// barcode's refusal.
     pub refusal: String,
 }
 
@@ -84,7 +87,7 @@ pub struct Converted {
     /// The fonts runs were drawn in that `/AcroForm /DR` did not supply, each once, with what stood
     /// in.
     pub unsupplied: Vec<Unsupplied>,
-    /// The images not drawn, each with why.
+    /// The images and barcodes not drawn, each with why.
     pub unpainted: Vec<Unpainted>,
 }
 

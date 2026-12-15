@@ -12,6 +12,7 @@ use crate::merge::FormDom;
 use crate::template::{Font, Template};
 use crate::xml::parse;
 
+mod barcodes;
 mod flowed;
 mod leaders;
 mod page_sets;
@@ -827,21 +828,45 @@ fn an_inline_caption_precedes_the_content_on_its_first_line() {
     assert!(near(caption.baseline, value.baseline));
 }
 
-/// Page 643: an inline caption before a content that is not text, or of more than one line, is
-/// declined by name.
+/// Page 643: an inline caption before a content that is not text is declined by name.
 #[test]
 fn an_inline_caption_that_cannot_precede_text_is_declined() {
     let (_, layout) = laid_with(
         "",
         "<field name=\"C\"><ui><checkButton/></ui><caption placement=\"inline\"><value>\
-         <text>Yes</text></value></caption></field>\
-         <field name=\"M\"><caption placement=\"inline\"><value><text>a&#10;b</text>\
-         </value></caption></field>",
+         <text>Yes</text></value></caption></field>",
         "",
     );
-    for name in ["C", "M"] {
-        assert!(layout.declined.iter().any(|remark| remark.object == name));
-    }
+    assert!(layout.declined.iter().any(|remark| remark.object == "C"));
+}
+
+/// Page 643: an inline caption comes before the text content, so one of two lines ends on the
+/// content's first line — its first line above, its last on the content's baseline and the
+/// content's first line beginning where it ends — and the field is as tall as both lines.
+#[test]
+fn an_inline_caption_of_two_lines_ends_on_the_content_s_first_line() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"M\" x=\"0\" y=\"0\"><font size=\"10pt\"/><caption \
+         placement=\"inline\"><font size=\"10pt\"/><value><text>Name&#10;No</text></value>\
+         </caption></field>",
+        "<A><M>abc</M></A>",
+    );
+    assert!(layout.declined.iter().all(|remark| remark.object != "M"));
+    let field = named(&template, &layout, "M");
+    // "Name" is 20 wide, "No" 10 and "abc" 15, each line 10 tall in the test's metrics.
+    sized(field, 25.0, 20.0);
+    let runs: Vec<(&str, f64, f64)> = field
+        .text
+        .iter()
+        .map(|run| (run.text.as_str(), run.x, run.baseline))
+        .collect();
+    assert_eq!(runs.len(), 3);
+    let (name, no, value) = (runs[0], runs[1], runs[2]);
+    assert_eq!((name.0, no.0, value.0), ("Name", "No", "abc"));
+    assert!(near(name.1, 0.0) && near(name.2, 8.0));
+    assert!(near(no.1, 0.0) && near(no.2, 18.0));
+    assert!(near(value.1, 10.0) && near(value.2, 18.0));
 }
 
 /// Appendix B (page 1515): a button field's natural size is its caption and margins — the
@@ -1058,4 +1083,51 @@ fn example_4_71_a_choice_list_displays_the_bound_items_label() {
         named(&template, &layout, "CardName").text[0].text,
         "Mastercard"
     );
+}
+
+/// Page 877: a `draw`'s `ui` controls how its content is presented. A text widget frames it in
+/// its own border, and page 54 gives such a widget whose `margin` states no inset twice the
+/// border's thickness on each side and the font's descent besides on top; a widget a draw's fixed
+/// value is not drawn in is declined by name, and the value set as text.
+#[test]
+fn a_draw_s_text_widget_frames_its_value_and_another_widget_is_declined() {
+    let (template, layout) = laid(
+        "<draw name=\"T\" w=\"2in\" h=\"1in\"><ui><textEdit><border><edge thickness=\"1pt\"/>\
+         </border><margin/></textEdit></ui><font size=\"10pt\"/><value><text>abc</text></value>\
+         </draw><draw name=\"C\" y=\"2in\"><ui><checkButton/></ui><value><text>1</text></value>\
+         </draw>",
+    );
+    let framed = named(&template, &layout, "T");
+    let widget = framed.widget.as_ref().expect("a widget frame");
+    assert!(widget.border.is_some());
+    assert!(near(widget.region.w, 144.0) && near(widget.region.h, 72.0));
+    let value = framed.text.first().expect("its value");
+    assert!(near(value.x, 2.0), "{}", value.x);
+    // Its top margin: two points of border and the font's descent, 2; the line's baseline 8 below.
+    assert!(near(value.baseline, 2.0 + 2.0 + 8.0), "{}", value.baseline);
+    assert!(layout.declined.iter().all(|remark| remark.object != "T"));
+    assert!(layout.declined.iter().any(|remark| remark.object == "C"));
+    assert!(named(&template, &layout, "C").widget.is_none());
+}
+
+/// Page 805: a password field shows its `passwordChar` in place of each character of its value,
+/// an asterisk where it states none; the value itself is never set.
+#[test]
+fn a_password_is_shown_as_its_echo_character() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"P\"><ui><passwordEdit/></ui></field>\
+         <field name=\"Q\" y=\"1in\"><ui><passwordEdit passwordChar=\"#\"/></ui></field>",
+        "<A><P>secret</P><Q>abc</Q></A>",
+    );
+    assert!(layout.declined.iter().all(|remark| remark.object != "P"));
+    let shown = |name| {
+        named(&template, &layout, name)
+            .text
+            .iter()
+            .map(|run| run.text.clone())
+            .collect::<String>()
+    };
+    assert_eq!(shown("P"), "******");
+    assert_eq!(shown("Q"), "###");
 }

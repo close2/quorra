@@ -213,6 +213,7 @@ impl<'a> Run<'a> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            barcode: None,
         })?;
         self.laying.push(piece);
         let laid = self.lay_container(piece, stand_in);

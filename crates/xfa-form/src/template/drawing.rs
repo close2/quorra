@@ -25,7 +25,9 @@
 
 use crate::xml::{Element, Tree};
 
+mod barcode;
 mod widget;
+pub use barcode::{Barcode, DataPrep, TextLocation};
 pub(crate) use widget::check_face;
 pub use widget::{Aspect, ImageContent, Mark, Shape, Transfer, Widget};
 

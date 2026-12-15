@@ -1224,6 +1224,7 @@ impl Run<'_> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            barcode: None,
         })?;
         self.lay_container(root, stand_in)?;
         let mut nodes = std::mem::take(&mut self.nodes);
@@ -2028,6 +2029,7 @@ impl Run<'_> {
                     cut: Cut::default(),
                     widget: None,
                     image: None,
+                    barcode: None,
                 });
                 let slot = Slot {
                     sheet: index,
@@ -2122,6 +2124,7 @@ impl Run<'_> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            barcode: None,
         })?;
         // Page 288: the page area's own content is the page's background, placed ahead of
         // every other content of the page.
@@ -2280,6 +2283,15 @@ fn cut_to(
         image: node.image.clone().map(|mut image| {
             image.region = moved(image.region, shift);
             image
+        }),
+        // Page 291: nor does a barcode.
+        barcode: node.barcode.clone().map(|mut barcode| {
+            if let Ok(bars) = &mut barcode.symbol {
+                for bar in bars {
+                    *bar = moved(*bar, shift);
+                }
+            }
+            barcode
         }),
         // A piece's own cut, and a cut an earlier copy of it already carried.
         cut: Cut {

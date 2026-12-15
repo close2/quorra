@@ -7,7 +7,9 @@ use pdf_render::ImageSource;
 use pdf_render::{
     Color, Command, DisplayList, LineCap, Paint, PathCommand, Point, ShadingKind, Size,
 };
-use xfa_form::layout::{CheckBox, Cut, Node, PlacedImage, Rect, Source, WidgetFrame};
+use xfa_form::layout::{
+    BarcodeRefusal, CheckBox, Cut, Node, PlacedBarcode, PlacedImage, Rect, Source, WidgetFrame,
+};
 use xfa_form::template::{
     Aspect, Border, Corner, Edge, Figure, Fill, Hand, Hatch, ImageContent, Mark, Outline, Pen,
     Shade, Shape, Slope, Stroke, Toward,
@@ -38,6 +40,7 @@ fn drawn(border: Option<Border>, figure: Option<Figure>, cut: Cut) -> DisplayLis
         cut,
         widget: None,
         image: None,
+        barcode: None,
     };
     super::node(&mut list, &node, HEIGHT).expect("drawn");
     list
@@ -542,6 +545,7 @@ fn field(widget: Option<WidgetFrame>, image: Option<PlacedImage>) -> (DisplayLis
         cut: Cut::default(),
         widget,
         image,
+        barcode: None,
     };
     let refused = super::node(&mut list, &node, HEIGHT).expect("drawn");
     (list, refused)
@@ -718,4 +722,87 @@ fn an_external_or_undecoded_image_is_refused_by_name() {
     gif.content.content_type = Some("image/gif".to_owned());
     let (_, refused) = field(None, Some(gif));
     assert!(refused.is_some_and(|why| why.contains("image/gif")));
+}
+
+fn barcode(symbol: Result<Vec<Rect>, BarcodeRefusal>) -> (DisplayList, Option<String>) {
+    let mut list = DisplayList::new(Size::new(100.0, 100.0));
+    let node = Node {
+        source: Source::Draw(0),
+        parent: Some(0),
+        extent: region(),
+        content: region(),
+        visible: true,
+        text: Vec::new(),
+        border: None,
+        figure: None,
+        cut: Cut::default(),
+        widget: None,
+        image: None,
+        barcode: Some(PlacedBarcode {
+            symbol,
+            colour: [0, 0, 255],
+        }),
+    };
+    let refused = super::node(&mut list, &node, HEIGHT).expect("drawn");
+    (list, refused)
+}
+
+/// XFA 3.3 chapter 12: a barcode's bars, placed by the layout, are filled in one path of one
+/// closed rectangle each, in the colour the layout gave them; turned into user space on a page
+/// 100 points tall.
+#[test]
+fn a_barcode_s_bars_are_filled_where_the_layout_placed_them() {
+    let bars = vec![
+        Rect {
+            x: 10.0,
+            y: 20.0,
+            w: 1.0,
+            h: 30.0,
+        },
+        Rect {
+            x: 13.0,
+            y: 20.0,
+            w: 3.0,
+            h: 30.0,
+        },
+    ];
+    let (list, refused) = barcode(Ok(bars));
+    assert_eq!(refused, None);
+    let fills: Vec<_> = list
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            Command::Fill {
+                path,
+                transform,
+                paint,
+                ..
+            } => Some((path, transform, paint)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fills.len(), 1);
+    let (path, transform, paint) = fills[0];
+    assert!(matches!(paint, Paint::Solid(colour) if *colour == super::colour([0, 0, 255])));
+    let closes = path
+        .commands()
+        .iter()
+        .filter(|command| matches!(command, PathCommand::Close))
+        .count();
+    assert_eq!(closes, 2);
+    let first = path.commands().iter().find_map(|command| match command {
+        PathCommand::MoveTo(at) => Some(transform.apply(*at)),
+        _ => None,
+    });
+    assert_eq!(first, Some(Point::new(10.0, 80.0)));
+}
+
+/// Page 419 leaves an unsupported type to the application; this one draws nothing and says
+/// why by name.
+#[test]
+fn a_refused_barcode_draws_nothing_and_says_why() {
+    let refusal = BarcodeRefusal::Undefined("ourOwn".to_owned());
+    let (list, refused) = barcode(Err(refusal.clone()));
+    assert_eq!(list.commands().len(), 0);
+    assert_eq!(refused, Some(refusal.to_string()));
 }

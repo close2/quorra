@@ -29,7 +29,7 @@
 //!   cap the edge's (pages 687 and 769);
 //! - a **widget's border** is a border about the region the widget fills, drawn after the field's
 //!   and before the value (pages 38 and 54); a **check box** is the `check` module's, an
-//!   **image** the `picture` module's;
+//!   **image** the `picture` module's, and a **barcode**'s bars the `barcode` module's;
 //! - a **rectangle** is a border's outline on the content region, with no margin and no break
 //!   (page 824);
 //! - an **arc** follows the ellipse the content region bounds, counterclockwise from
@@ -77,6 +77,7 @@ use xfa_form::template::{
 
 use super::narrow;
 
+mod barcode;
 mod check;
 mod picture;
 
@@ -94,9 +95,9 @@ const HATCH_WIDTH: f64 = 0.5;
 /// bound.
 const MAX_HATCH_LINES: f64 = 4096.0;
 
-/// Draws `node`'s border, its widget's border and check box, its image and its figure into
-/// `list`, on a page `height` points tall, and returns why its image was not drawn where it was
-/// not.
+/// Draws `node`'s border, its widget's border and check box, its image, its barcode and its
+/// figure into `list`, on a page `height` points tall, and returns why its image or its barcode
+/// was not drawn where it was not.
 ///
 /// # Errors
 ///
@@ -123,10 +124,18 @@ pub(super) fn node(
             painter.check_box(check)?;
         }
     }
-    let refused = node
+    let mut refused = node
         .image
         .as_ref()
         .and_then(|image| painter.image(image, height).err());
+    // Chapter 12: a barcode's symbol is its widget's content, drawn on top of the widget's
+    // border; a symbol not drawn is said by name.
+    if let Some(barcode) = &node.barcode {
+        match &barcode.symbol {
+            Ok(bars) => painter.bars(bars, barcode.colour),
+            Err(refusal) => refused = Some(refusal.to_string()),
+        }
+    }
     match &node.figure {
         None => {}
         Some(Figure::Line { slope, hand, edge }) => painter.line(node.content, *slope, *hand, edge),

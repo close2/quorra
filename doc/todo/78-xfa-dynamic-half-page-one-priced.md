@@ -166,9 +166,10 @@ past the first content area, one or two rounds.
 - **Barcodes.** The three a census of the fetched forms found are built in `crates/xfa-barcode`, where the
   drawing piece above finds them: Code 39 with its check character and extended set, Data Matrix ECC 200 and
   PDF417 with Compact PDF417 (ADRs 2877, 2900, 2901; A857 had the texts not held derived from open source).
-  What the drawing piece still owes them: serialising the field's value by `charEncoding` (page 611) and
-  `dataPrep` (page 614), choosing PDF417's column count from the field's width (page 438), and drawing the
-  modules and the legend. `pdf417macro`, QR Code and the other identifiers are refused by name.
+  The drawing piece draws them (ADR 7741): the value serialised by `charEncoding` (page 611) and
+  `dataPrep` (page 614), PDF417's column count chosen from the field's width (page 438), and the modules
+  and a linear symbol's legend placed by the `barcode` reference. `pdf417macro`, QR Code and the other
+  identifiers are refused by name.
 - **Resource budgets.** A layout loop — an overflow leader that never fits, a `keep` chain longer
   than a content area — needs a budget, and the fuzzer a new target.
 
@@ -302,10 +303,22 @@ never fetched, and it, a `package` encoding, a CMYK JPEG and every other kind ar
 Where a check box lies, its outline and marks, and an image's corner and `actual` resolution are
 documented choices (ADRs 7717, 7718).
 
+**Built (ADRs 7741, 7742)**, barcodes, a `draw`'s `ui`, a multi-line inline caption and a password: a
+`barcode` field's value serialised by `charEncoding` — UTF-8, UTF-16, UCS-2 and ISO-8859-1, the rest
+refused by name — and `dataPrep` (pages 424, 611–614), encoded by `xfa-barcode` and placed in its
+widget as rectangles: Code 39's narrow bar from `moduleWidth`, `dataLength` or the widget's width
+within page 440's limits, its bars from `moduleHeight` or the widget's height, its legend by
+`textLocation` (pages 430–436, 615–616, 622); Data Matrix's square modules and PDF417's matrix by
+`dataRowCount`, `dataColumnCount`, `rowColumnRatio`, `truncate` and the widget's width (pages 437–443).
+A `draw`'s `ui` frames its value in a text widget or draws it as a barcode, any other widget declined
+by name (page 877); an `inline` caption of several lines ends on the content's first line (page 643);
+a password shows its `passwordChar` for each character (page 805). A symbol's corner and colour,
+UTF-16's byte order, `none`'s encoding, a two-dimensional symbol's legend and PDF417's row height are
+documented choices (ADR 7741).
+
 **The next slices, in order**:
-1. **Drawing**: barcodes (`xfa-barcode`, page 612's symbologies), a `draw`'s `ui`, an inline
-   caption of more than one line — each construction not drawn declined by name, which is what lets
-   ADR 4294's switch be wired.
+1. **Drawing**: a `signature` widget — each construction not drawn declined by name, which is what
+   lets ADR 4294's switch be wired.
 2. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 

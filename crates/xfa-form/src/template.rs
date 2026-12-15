@@ -27,8 +27,8 @@ mod pagination;
 mod prototype;
 
 pub use drawing::{
-    Aspect, Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, ImageContent, Mark, Outline, Pen,
-    Rgb, Shade, Shape, Slope, Stroke, Toward, Transfer, Widget,
+    Aspect, Barcode, Border, Cap, Corner, DataPrep, Edge, Figure, Fill, Hand, Hatch, ImageContent,
+    Mark, Outline, Pen, Rgb, Shade, Shape, Slope, Stroke, TextLocation, Toward, Transfer, Widget,
 };
 pub use event::{Content, Execute, Submit};
 pub use geometry::{
@@ -631,6 +631,11 @@ pub struct Container {
     pub check_button: Option<CheckButton>,
     /// Its `ui`'s widget's own border and margin (page 54), where its `ui` holds a widget.
     pub widget: Option<Widget>,
+    /// Its `ui`'s `barcode`, where it holds one (pages 611–622).
+    pub barcode: Option<Barcode>,
+    /// Its `ui`'s `passwordEdit`'s `passwordChar`, where its `ui` holds one: the character shown
+    /// in place of each of its value's (page 805), `*` where it states none.
+    pub password_char: Option<char>,
     /// The `image` its `value` holds, where it holds one (pages 750–751): an `imageEdit` field's
     /// default, whose attributes say how the field's image value is read and placed.
     pub image: Option<ImageContent>,
@@ -908,6 +913,8 @@ impl Template {
                 },
                 check_button: None,
                 widget: None,
+                barcode: None,
+                password_char: None,
                 image: None,
                 medium: if class == Class::PageArea {
                     Medium::read(tree, index, noted)
@@ -1360,6 +1367,10 @@ fn read_ui(
         .child(at, "checkButton")
         .map(|button| CheckButton::read(tree, button, noted));
     container.widget = Widget::of_ui(tree, at, noted);
+    container.barcode = tree
+        .child(at, "barcode")
+        .and_then(|barcode| tree.get(barcode))
+        .map(|barcode| Barcode::of(barcode, noted));
     let Some(kind) = ui
         .children
         .iter()
@@ -1368,6 +1379,14 @@ fn read_ui(
     else {
         return;
     };
+    // Page 805: the character echoed for each of a password's, an asterisk by default; the
+    // first character of what is written, the property being "a single character".
+    // not a repair: page 805 states the default.
+    container.password_char = (kind.local == "passwordEdit").then(|| {
+        kind.attribute("passwordChar")
+            .and_then(|written| written.chars().next())
+            .unwrap_or('*')
+    });
     container.ui = Some((
         kind.local.to_string(),
         kind.attribute("open").map(str::to_owned),

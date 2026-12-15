@@ -11,9 +11,15 @@ repository.workspace = true
 # PDF type, so that another viewer can take the layout without this program's PDF reader, and
 # `tools/conformance/tests/xfa_form_boundary.rs` fails on the day one comes back (ADR 4277).
 [dependencies]
+# Page 614's `dataPrep="flateCompress"`: a barcode's data compressed by RFC 1951 before it is
+# encoded. The crate was already linked wherever this one is, through `pdf-syntax`.
+flate2.workspace = true
 thiserror.workspace = true
 # The packets' prolog, read by the tokenizer XMP and XFDF already use (ADR 0186, ADR 4211).
 xmlparser.workspace = true
+# The symbologies a `barcode` widget types, encoded from public sources (ADR 2877: "a crate the
+# layout calls"); it names no PDF type either.
+xfa-barcode.workspace = true
 
 [lints]
 workspace = true

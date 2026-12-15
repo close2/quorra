@@ -3543,7 +3543,9 @@ version = "0.1.0"
 name = "xfa-form"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "thiserror",
+ "xfa-barcode",
  "xmlparser",
 ]
 

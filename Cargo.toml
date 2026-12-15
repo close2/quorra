@@ -24,6 +24,7 @@ pdf-pki = { path = "crates/pdf-pki", version = "0.1.0" }
 pdf-spec = { path = "crates/pdf-spec", version = "0.1.0" }
 pdf-syntax = { path = "crates/pdf-syntax", version = "0.1.0" }
 pdf-model = { path = "crates/pdf-model", version = "0.1.0" }
+xfa-barcode = { path = "crates/xfa-barcode", version = "0.1.0" }
 xfa-form = { path = "crates/xfa-form", version = "0.1.0" }
 pdf-signature = { path = "crates/pdf-signature", version = "0.1.0" }
 pdf-archive = { path = "crates/pdf-archive", version = "0.1.0" }
