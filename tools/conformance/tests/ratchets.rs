@@ -29,7 +29,7 @@
 //! named three more with bounds in them — `pdf-model`'s `dates` and `xmp` gates, carrying five
 //! ratchets between them that nobody had looked at.
 //!
-//! # The two rules, and what they cannot see
+//! # The three rules, and what they cannot see
 //!
 //! 1. **A named bound is a `gate_ratchet` argument and nothing else.** An integer `const` in a gate
 //!    file whose name is `MAX_…`, `MIN_…`, `…_FLOOR` or `…_CEILING` may appear in code only inside
@@ -37,8 +37,14 @@
 //!    A bare `assert!(count <= MAX_…)` is what hid both defects, and it is what this rejects.
 //! 2. **A gate file does not write its own `floor` or `ceiling`.** Two of them did, each printing
 //!    nothing, and one held twenty-eight bounds. A helper per file is a rule per file.
+//! 3. **A bound never moves against its direction unargued.** `gate_ratchet::ceiling` holds a
+//!    bound equal to *today's* population, so one commit that adds a violation and raises the bound
+//!    by one passes it. Every named integer bound in a Rust file changed since the commit this tree
+//!    was written against is compared with its value there, in every file and not only the gates:
+//!    a ceiling that rose or a floor that fell cites, on the ten lines above it, an ADR the base did
+//!    not cite there (ADR 7734).
 //!
-//! What neither rule sees is a bound whose name says nothing — a `const THRESHOLD: usize = 40`
+//! What the first two rules do not see is a bound whose name says nothing — a `const THRESHOLD: usize = 40`
 //! compared by hand. That is stated rather than papered over: the naming convention is the handle,
 //! and a round adding a bound under another name is outside this instrument. Rule 2 narrows it,
 //! because the call-site family is where such a bound would most naturally be asserted.
@@ -453,4 +459,187 @@ fn the_scan_names_each_defect_it_looks_for() {
     // And the word match is a word match: a longer name that contains a bound's name is not it.
     assert!(mentions("        MAX_LOCKED,", "MAX_LOCKED"));
     assert!(!mentions("    MAX_LOCKED_EXTRA,", "MAX_LOCKED"));
+}
+
+/// Whether a bound's name makes it a ceiling (`MAX_…`, `…_CEILING`) rather than a floor.
+fn is_ceiling(name: &str) -> bool {
+    name.starts_with("MAX_") || name.ends_with("_CEILING")
+}
+
+/// Every named integer bound `text` declares, as its name, its value and its line's index.
+fn bounds(text: &str) -> Vec<(String, u128, usize)> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let name = integer_constant(line).filter(|name| names_a_bound(name))?;
+            let value = line
+                .split_once('=')?
+                .1
+                .trim()
+                .trim_end_matches(';')
+                .replace('_', "")
+                .parse()
+                .ok()?;
+            Some((name.to_owned(), value, index))
+        })
+        .collect()
+}
+
+/// The ADR numbers cited on the ten lines above `index` — the window `// not a ratchet:` is
+/// looked for in, and where a bound's reason is written.
+fn adrs_above(text: &str, index: usize) -> BTreeSet<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut cited = BTreeSet::new();
+    for line in lines
+        .get(index.saturating_sub(10)..index)
+        .unwrap_or_default()
+    {
+        for (at, marker) in line.match_indices("ADR ") {
+            let digits: String = line
+                .get(at.saturating_add(marker.len())..)
+                .unwrap_or_default()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if !digits.is_empty() {
+                cited.insert(digits);
+            }
+        }
+    }
+    cited
+}
+
+/// The bounds of one file that moved against their direction between `base` and `now` — a ceiling
+/// that rose, a floor that fell — with no ADR cited above the constant that the base did not cite
+/// there already (2346-Q09). A bound held equal to today's population by `gate_ratchet` admits one
+/// commit that adds a violation and raises the bound with it; this compares the bound with the
+/// commit it was written against instead, and a deliberate rise names the argument for it.
+fn moved_against_their_direction(shown: &str, base: &str, now: &str) -> Vec<String> {
+    let before: std::collections::BTreeMap<String, (u128, usize)> = bounds(base)
+        .into_iter()
+        .map(|(name, value, index)| (name, (value, index)))
+        .collect();
+    bounds(now)
+        .into_iter()
+        .filter_map(|(name, value, index)| {
+            let (was, was_at) = *before.get(&name)?;
+            let loosened = if is_ceiling(&name) {
+                value > was
+            } else {
+                value < was
+            };
+            let argued = adrs_above(now, index)
+                .difference(&adrs_above(base, was_at))
+                .next()
+                .is_some();
+            (loosened && !argued).then(|| {
+                format!(
+                    "{shown}:{}: {name} moved {was} → {value}, against its direction, with no new \
+                     ADR cited above it",
+                    index.saturating_add(1)
+                )
+            })
+        })
+        .collect()
+}
+
+/// Runs `git` in the repository, returning its standard output where it succeeded.
+fn git(arguments: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .current_dir(repository_root())
+        .args(arguments)
+        .output()
+        .expect("git runs");
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The commit this tree's bounds are compared with: where it left `main`, or — on `main` itself,
+/// and in CI's checkout of a pull request, whose first parent is the branch it merges into —
+/// `HEAD`'s first parent. A round's uncommitted edit is then compared with `main`'s previous
+/// commit, which covers both.
+fn comparison_base() -> String {
+    let head = git(&["rev-parse", "HEAD"]).expect("the tree is a git checkout");
+    let merge_base = ["main", "origin/main"]
+        .into_iter()
+        .find_map(|branch| git(&["merge-base", "HEAD", branch]));
+    match merge_base {
+        Some(base) if base.trim() != head.trim() => base.trim().to_owned(),
+        _ => git(&["rev-parse", "HEAD^"])
+            .map(|parent| parent.trim().to_owned())
+            .expect(
+                "HEAD has no parent here — a shallow checkout of depth one, which this check \
+                 cannot compare with anything; CI's checkout asks for `fetch-depth: 2`",
+            ),
+    }
+}
+
+/// **A bound never moves against its direction unargued** (2346-Q09, ADR 7734): every named
+/// integer bound in a Rust file this tree changed since [`comparison_base`] is compared with its
+/// value there, and a ceiling that rose or a floor that fell names an ADR its base did not.
+#[test]
+fn no_bound_moved_against_its_direction_since_the_base_without_an_adr() {
+    let base = comparison_base();
+    let changed = git(&["diff", "--name-only", &base, "--", "*.rs"]).expect("git diff runs");
+    let mut found = Vec::new();
+    let mut compared = 0_usize;
+    for path in changed.lines() {
+        let (Some(before), Ok(now)) = (
+            git(&["show", &format!("{base}:{path}")]),
+            std::fs::read_to_string(repository_root().join(path)),
+        ) else {
+            continue;
+        };
+        compared = compared.saturating_add(1);
+        found.extend(moved_against_their_direction(path, &before, &now));
+    }
+    println!(
+        "ratchets: {compared} changed file(s) compared with {}",
+        base.get(..12).unwrap_or(&base)
+    );
+    assert!(
+        found.is_empty(),
+        "a bound moved against its direction with no argument: raising a ceiling or lowering a \
+         floor in the commit that moved the population is the move a ratchet exists to stop. \
+         Restore it, or cite the ADR that argues the move on the lines above it:\n  {}",
+        found.join("\n  ")
+    );
+}
+
+/// Trap 13: the comparison above, planted both ways — a ceiling raised and a floor lowered are
+/// named, a ceiling lowered and a floor raised are not, and a rise that cites an ADR the base did
+/// not is admitted while one citing only the base's own ADR is not.
+#[test]
+fn a_bound_moved_against_its_direction_is_named_and_an_argued_one_is_not() {
+    let base = "// ADR 1075.\nconst MAX_BARE: usize = 10;\nconst MIN_SEEN: usize = 5;\n\
+                const MAX_FALLING: usize = 10;\nconst SEEN_FLOOR: u32 = 1_000;\n";
+    let now = "// ADR 1075.\nconst MAX_BARE: usize = 11;\nconst MIN_SEEN: usize = 4;\n\
+               const MAX_FALLING: usize = 9;\nconst SEEN_FLOOR: u32 = 1_001;\n";
+    let named = moved_against_their_direction("t.rs", base, now);
+    assert_eq!(
+        named.len(),
+        2,
+        "the raised ceiling and the lowered floor, and only those: {named:?}"
+    );
+    assert!(
+        named
+            .iter()
+            .any(|line| line.contains("MAX_BARE moved 10 → 11"))
+    );
+    assert!(
+        named
+            .iter()
+            .any(|line| line.contains("MIN_SEEN moved 5 → 4"))
+    );
+    let argued = "// ADR 1075.\n// Raised by ADR 7734's argument.\nconst MAX_BARE: usize = 11;\n";
+    assert!(
+        moved_against_their_direction("t.rs", base, argued).is_empty(),
+        "a rise citing a new ADR is argued"
+    );
+    assert_eq!(
+        adrs_above(argued, 2),
+        BTreeSet::from(["1075".to_owned(), "7734".to_owned()])
+    );
 }

@@ -328,13 +328,175 @@ fn the_builds_that_ship_the_worker_select_its_package_alone() {
     }
     let workflow = read(".github/workflows/ci.yml");
     for line in [
-        r#"alone="pdf-sandbox-worker:pdf-sandbox""#,
-        r#"[ "$binary" = "${alone%%:*}" ] && continue"#,
-        r#"cargo build --release -p "${alone#*:}" --bin "${alone%%:*}""#,
+        r#"alone="pdf-sandbox-worker:pdf-sandbox pdf-media-worker:pdf-media-worker""#,
+        r#"for entry in $alone $featured; do [ "$binary" = "${entry%%:*}" ] && continue 2; done"#,
+        r#"cargo build --release -p "${entry#*:}" --bin "${entry%%:*}""#,
     ] {
         assert!(
             workflow.contains(line),
             "CI's release build no longer builds the worker alone: `{line}` is gone"
         );
     }
+}
+
+/// The words between the quotes of the `name="…"` assignment `text` holds.
+fn assignment<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix(&format!("{name}=\"")))
+        .and_then(|rest| rest.split_once('"'))
+        .map_or_default(|(words, _)| words.split_whitespace().collect())
+}
+
+/// **Every program shipped behind a feature, and the media worker, is built selecting its own
+/// package** (2364-D04, ADRs 1616, 1714, 7735): `cargo build --bin <name> --features <pkg>/<f>`
+/// with no `-p` selects every member, so the script worker — which runs a document's scripts —
+/// and the sound helper would be built with every feature the windows' graph turns on. Both
+/// builds that ship them, `tools/batch.sh install` and CI's snapshot, name the package, and both
+/// carry the same two lists. The census prints what a whole-workspace build would add to the
+/// script worker's own resolution, which is the reason for the `-p` rather than a defect.
+#[test]
+fn the_featured_programs_and_the_media_worker_are_built_from_their_own_package() {
+    let read = |path: &str| {
+        std::fs::read_to_string(repository_root().join(path)).expect("the file is in the tree")
+    };
+    let batch = read("tools/batch.sh");
+    let workflow = read(".github/workflows/ci.yml");
+    let featured = assignment(&batch, "install_featured");
+    assert!(
+        featured.contains(&"pdf-script-worker:pdf-script-worker/engine")
+            && featured.contains(&"quorra-sound:quorra-sound/device"),
+        "tools/batch.sh's install_featured no longer names the script worker and the sound \
+         helper: {featured:?}"
+    );
+    assert_eq!(
+        featured,
+        assignment(&workflow, "featured"),
+        "CI's release build and tools/batch.sh build different featured programs"
+    );
+    assert_eq!(
+        assignment(&batch, "install_alone"),
+        assignment(&workflow, "alone"),
+        "CI's release build and tools/batch.sh build different workers alone"
+    );
+    assert!(
+        assignment(&batch, "install_alone").contains(&"pdf-media-worker:pdf-media-worker"),
+        "the media worker, which decodes a document's sounds and clips, is not built alone"
+    );
+    let line =
+        r#"cargo build --release -p "${features%%/*}" --bin "${entry%%:*}" --features "$features""#;
+    for (file, text) in [
+        ("tools/batch.sh", &batch),
+        (".github/workflows/ci.yml", &workflow),
+    ] {
+        assert!(
+            text.contains(line),
+            "{file} no longer builds a featured program from its own package: `{line}` is gone"
+        );
+        assert!(
+            !text.contains(r#"cargo build --release --bin "${entry%%:*}" --features"#),
+            "{file} builds a featured program with no `-p`, which selects every member"
+        );
+    }
+
+    let manifest = read("crates/pdf-script-worker/Cargo.toml");
+    let roots = unconditional_dependencies(&manifest);
+    let own = decoder_units(
+        &tree(
+            &["-p", "pdf-script-worker", "--features", "engine"],
+            "depth",
+            false,
+        ),
+        &roots,
+    );
+    assert!(
+        own.keys().any(|package| package.starts_with("pdf-script ")),
+        "the walk from {roots:?} did not reach the script engine's crate: the population is not \
+         the script worker's"
+    );
+    for line in inherited(
+        &own,
+        &tree(
+            &["--workspace", "--features", "pdf-script-worker/engine"],
+            "none",
+            true,
+        ),
+    ) {
+        println!("a whole-workspace build of the script worker would add: {line}");
+    }
+}
+
+/// **What a snapshot ships is what `tools/batch.sh install` builds, less each target's named
+/// exceptions** (2364-D05, ADR 7735). CI's per-target `bins` lists and the install's lists were two
+/// lists nothing held together, and the snapshot came to ship none of the script worker, the media
+/// worker, the sound helper or `quorra-draw`, so a published window could only say its helper was
+/// not found. Each exception is a program the target cannot build or a platform's own, with the
+/// reason `ci.yml` gives beside its matrix entry.
+#[test]
+fn every_snapshot_target_ships_what_the_install_builds_less_its_named_exceptions() {
+    let read = |path: &str| {
+        std::fs::read_to_string(repository_root().join(path)).expect("the file is in the tree")
+    };
+    let batch = read("tools/batch.sh");
+    let workflow = read(".github/workflows/ci.yml");
+    let installed: BTreeSet<&str> = assignment(&batch, "install_binaries")
+        .into_iter()
+        .chain(
+            assignment(&batch, "install_featured")
+                .into_iter()
+                .filter_map(|entry| entry.split(':').next()),
+        )
+        .collect();
+    // The platform's own: `quorra-print`, its worker and `quorrafs-projected` speak Windows' print
+    // system and Projected File System (ADRs 5197, 5477); the toolkit hosts and the FUSE mount
+    // bind Linux's development files; `quorra-transform-worker` is the transform suite's
+    // confinement off Windows.
+    let windows_only = ["quorra-print", "quorra-print-worker", "quorrafs-projected"];
+    let linux_only = ["quorra-gtk", "quorra-qt", "quorrafs"];
+    let exceptions: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
+        ("x86_64-unknown-linux-gnu", windows_only.to_vec()),
+        (
+            "aarch64-apple-darwin",
+            windows_only.iter().chain(&linux_only).copied().collect(),
+        ),
+        (
+            "x86_64-pc-windows-msvc",
+            linux_only
+                .iter()
+                .copied()
+                .chain(["quorra-transform-worker"])
+                .collect(),
+        ),
+    ]);
+    let mut target = None;
+    let mut seen = BTreeSet::new();
+    for line in workflow.lines() {
+        let line = line.trim();
+        if let Some(named) = line.strip_prefix("target: ") {
+            target = Some(named.trim());
+        } else if let Some(bins) = line.strip_prefix("bins: ") {
+            let target = target
+                .take()
+                .expect("a matrix entry names its target before its bins");
+            let shipped: BTreeSet<&str> = bins.split_whitespace().collect();
+            let excepted = exceptions.get(target).unwrap_or_else(|| {
+                panic!("ci.yml ships a target this check does not know: {target}")
+            });
+            let expected: BTreeSet<&str> = installed
+                .iter()
+                .copied()
+                .filter(|name| !excepted.contains(name))
+                .collect();
+            assert_eq!(
+                shipped, expected,
+                "{target}'s snapshot ships a list other than the install's less its named \
+                 exceptions {excepted:?}"
+            );
+            seen.insert(target);
+        }
+    }
+    assert_eq!(
+        seen.len(),
+        exceptions.len(),
+        "ci.yml's snapshot matrix no longer names every target this check holds: {seen:?}"
+    );
 }

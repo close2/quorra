@@ -1143,6 +1143,7 @@ pub fn check(
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut previous: Option<&ClauseNumber> = None;
+    let mut classifier = TestClassifier::new(root);
 
     for row in &ledger.rows {
         if !index.contains(&row.clause) {
@@ -1179,7 +1180,7 @@ pub fn check(
 
         problems.extend(check_evidence(row));
         for site in row.code.iter().chain(row.test.iter()) {
-            if let Some(why) = missing_site(root, site, row.test.contains(site)) {
+            if let Some(why) = missing_site(&mut classifier, site, row.test.contains(site)) {
                 problems.push(Problem::MissingSite {
                     clause: row.clause.clone(),
                     site: site.clone(),
@@ -1803,14 +1804,17 @@ fn names_an_adr(note: &str) -> bool {
 /// Why a named site cannot be found, or `None` if it can.
 ///
 /// A test site may name a function — `crates/pdf-model/tests/corpus.rs::draws_page_one` — and
-/// then the function has to be in the file. A row naming a test that was renamed away is a
-/// row claiming evidence that no longer exists.
-fn missing_site(root: &Path, site: &str, is_test: bool) -> Option<String> {
+/// then the function has to be *a test* in the file: a definition outside a comment, carrying a
+/// test attribute, so that a test target runs it. A row naming a test that was renamed away,
+/// commented out, or left as a plain function no harness calls is a row claiming evidence that no
+/// longer exists. A function of a program — under `src/bin/` or `examples/` — is a census rather
+/// than a test, and is found as a definition alone ([`TestKind::Census`]).
+fn missing_site(classifier: &mut TestClassifier, site: &str, is_test: bool) -> Option<String> {
     let (path, function) = match site.split_once("::") {
         Some((path, function)) => (path, Some(function)),
         None => (site, None),
     };
-    let full = root.join(path);
+    let full = classifier.root.join(path);
     if !full.is_file() {
         return Some(format!("no such file (looked in {})", full.display()));
     }
@@ -1818,15 +1822,21 @@ fn missing_site(root: &Path, site: &str, is_test: bool) -> Option<String> {
     if !is_test {
         return Some("only a `test` site may name a function".to_owned());
     }
-    let text = match std::fs::read_to_string(&full) {
-        Ok(text) => text,
-        Err(error) => return Some(format!("cannot be read: {error}")),
-    };
-    if text.contains(&format!("fn {function}(")) {
-        None
-    } else {
-        Some(format!("holds no `fn {function}`"))
+    match classifier.definition(path, function) {
+        Err(error) => Some(format!("cannot be read: {error}")),
+        Ok(None) => Some(format!("holds no `fn {function}` outside a comment")),
+        Ok(Some(TestKind::Census)) if !is_program(path) => Some(format!(
+            "`fn {function}` carries no test attribute (`#[test]` or a harness's `#[…::test]`), so \
+             no test target runs it"
+        )),
+        Ok(Some(_)) => None,
     }
+}
+
+/// Whether `path` is a program's source rather than a test target's: its functions are a census.
+fn is_program(path: &str) -> bool {
+    let path = format!("/{path}");
+    path.contains("/src/bin/") || path.contains("/examples/")
 }
 
 /// What kind of evidence one `test =` entry names.
@@ -1846,11 +1856,12 @@ pub enum TestKind {
     CorpusWitness,
     /// A test marked `#[ignore]`: a walk or a census run on request, behind the heavy-walk lock.
     Walk,
-    /// A function of a program rather than a test — under `src/bin/` or `examples/`.
+    /// A function of a program rather than a test — under `src/bin/` or `examples/`. Elsewhere a
+    /// function with no test attribute is no evidence at all, and is [`TestKind::Missing`].
     Census,
     /// A whole file rather than a function, which the file-only ratchets already count.
     File,
-    /// A function the file does not hold, or a file that is not there — already a
+    /// A function the file does not hold as a test, or a file that is not there — already a
     /// [`Problem::MissingSite`].
     Missing,
 }
@@ -1917,7 +1928,7 @@ struct SourceFunctions {
 #[derive(Debug)]
 pub struct TestClassifier {
     root: PathBuf,
-    files: std::collections::HashMap<String, Option<SourceFunctions>>,
+    files: std::collections::HashMap<String, Result<SourceFunctions, String>>,
 }
 
 impl TestClassifier {
@@ -1939,23 +1950,28 @@ impl TestClassifier {
                 TestKind::Missing
             };
         };
+        match self.definition(path, function) {
+            // A program's function is evidence of a different kind whatever its attributes say.
+            Ok(Some(_)) if is_program(path) => TestKind::Census,
+            // Outside a program, a function no test attribute marks is run by nothing.
+            Ok(Some(TestKind::Census) | None) | Err(_) => TestKind::Missing,
+            Ok(Some(kind)) => kind,
+        }
+    }
+
+    /// How the file at `path` defines `function`: its kind as [`read_functions`] reads it, `None`
+    /// where no definition outside a comment has that name, or why the file could not be read.
+    fn definition(&mut self, path: &str, function: &str) -> Result<Option<TestKind>, String> {
         let root = &self.root;
         let functions = self.files.entry(path.to_owned()).or_insert_with(|| {
             std::fs::read_to_string(root.join(path))
-                .ok()
                 .map(|text| read_functions(&text))
+                .map_err(|error| error.to_string())
         });
-        let Some(functions) = functions else {
-            return TestKind::Missing;
-        };
-        let Some(kind) = functions.kinds.get(function).copied() else {
-            return TestKind::Missing;
-        };
-        // A program's function is evidence of a different kind whatever its attributes say.
-        if path.contains("/src/bin/") || path.contains("/examples/") {
-            return TestKind::Census;
-        }
-        kind
+        functions
+            .as_ref()
+            .map(|functions| functions.kinds.get(function).copied())
+            .map_err(Clone::clone)
     }
 
     /// How `row` is held.
@@ -1998,8 +2014,11 @@ impl TestClassifier {
 /// One function definition found in a source file.
 struct Definition<'a> {
     name: &'a str,
-    /// The attribute and comment lines directly above it, joined.
-    attributes: String,
+    /// Whether an attribute directly above it marks it a test — `#[test]`, or a harness's own
+    /// such as `#[gtk4::test]` ([`is_test_attribute`]).
+    is_test: bool,
+    /// Whether an attribute directly above it is `#[ignore]`.
+    ignored: bool,
     /// From the signature line to the closing brace at the signature's own indentation, less
     /// its comment lines: a helper whose only mention of a corpus root is a `//` line reads none,
     /// and a function named in a comment is not called.
@@ -2015,8 +2034,12 @@ struct Definition<'a> {
 /// file, a `support` module, is seen only if this file's own text names a corpus root.
 fn read_functions(text: &str) -> SourceFunctions {
     let lines: Vec<&str> = text.lines().collect();
+    let commented = block_commented(&lines);
     let mut definitions = Vec::new();
     for (index, line) in lines.iter().enumerate() {
+        if commented.get(index).copied().unwrap_or_default() {
+            continue;
+        }
         let Some(name) = function_name(line) else {
             continue;
         };
@@ -2055,7 +2078,8 @@ fn read_functions(text: &str) -> SourceFunctions {
         }
         definitions.push(Definition {
             name,
-            attributes: above.join(" "),
+            is_test: above.iter().any(|line| is_test_attribute(line)),
+            ignored: above.iter().any(|line| line.starts_with("#[ignore")),
             code,
         });
     }
@@ -2090,12 +2114,10 @@ fn read_functions(text: &str) -> SourceFunctions {
 
     let mut kinds = std::collections::HashMap::new();
     for definition in &definitions {
-        let is_test =
-            definition.attributes.contains("#[test]") || definition.attributes.contains("#[test ");
-        let kind = if definition.attributes.contains("#[ignore") {
-            TestKind::Walk
-        } else if !is_test {
+        let kind = if !definition.is_test {
             TestKind::Census
+        } else if definition.ignored {
+            TestKind::Walk
         } else if reads_corpus.contains(definition.name) {
             TestKind::CorpusWitness
         } else {
@@ -2104,6 +2126,37 @@ fn read_functions(text: &str) -> SourceFunctions {
         kinds.entry(definition.name.to_owned()).or_insert(kind);
     }
     SourceFunctions { kinds }
+}
+
+/// Whether an attribute line marks the function under it as a test: an attribute whose path is
+/// `test` or ends in `::test`, which is `#[test]` and a harness's own (`#[gtk4::test]`,
+/// `#[tokio::test]`). A comment line mentioning `#[test]` is not an attribute.
+fn is_test_attribute(line: &str) -> bool {
+    line.strip_prefix("#[").is_some_and(|inner| {
+        let path = inner.split(['(', ']', ' ']).next().unwrap_or_default();
+        path == "test" || path.ends_with("::test")
+    })
+}
+
+/// Per line, whether it lies inside a `/* … */` comment, opener and closer lines included, so a
+/// function commented out in a block is not taken for a definition. A layout reading like
+/// [`read_functions`]: an opener is a line whose trimmed text starts `/*`, as rustfmt leaves one.
+fn block_commented(lines: &[&str]) -> Vec<bool> {
+    let mut inside = false;
+    lines
+        .iter()
+        .map(|line| {
+            let opens = !inside && line.trim_start().starts_with("/*");
+            if opens {
+                inside = true;
+            }
+            let this = inside;
+            if inside && line.contains("*/") && (!opens || line.trim_end().ends_with("*/")) {
+                inside = false;
+            }
+            this
+        })
+        .collect()
 }
 
 /// The name a line defines with `fn`, if it is a function's signature line.
@@ -2777,9 +2830,74 @@ mod tests {
             "a corpus read two helpers away is still a corpus read"
         );
         assert_eq!(classifier.classify("tests/t.rs::a_walk"), TestKind::Walk);
-        assert_eq!(classifier.classify("tests/t.rs::open"), TestKind::Census);
+        assert_eq!(
+            classifier.classify("tests/t.rs::open"),
+            TestKind::Missing,
+            "a helper in a test file is run by no harness, so it is no evidence"
+        );
         assert_eq!(classifier.classify("tests/t.rs"), TestKind::File);
         assert_eq!(classifier.classify("tests/t.rs::gone"), TestKind::Missing);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A test site is found as a test, not as text (2346-Q08). Planted both ways (trap 13): each
+    /// way a named test stops being one — renamed, commented out by line or by block, its attribute
+    /// dropped, an `#[ignore]` left on a plain function — is a missing site naming why, and a
+    /// test, an ignored test, a harness's own `#[gtk4::test]` and a program's function are found.
+    #[test]
+    fn a_test_site_is_found_as_a_test_and_not_as_text() {
+        let root = std::env::temp_dir().join(format!("ledger-sites-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("tests")).unwrap();
+        std::fs::create_dir_all(root.join("src/bin")).unwrap();
+        std::fs::write(
+            root.join("tests/t.rs"),
+            "#[test]\nfn renamed_to_this() {}\n\n\
+             // #[test]\n// fn commented_by_line() {}\n\n\
+             /*\n#[test]\nfn commented_by_block() {}\n*/\n\n\
+             /// Says `#[test]` in prose.\nfn plain() {}\n\n\
+             #[ignore]\nfn ignored_and_plain() {}\n\n\
+             #[test]\nfn a_test() {}\n\n\
+             #[test]\n#[ignore = \"a walk\"]\nfn a_walk() {}\n\n\
+             #[gtk4::test]\n#[expect(\n    clippy::doc_markdown,\n    reason = \"verbatim\"\n)]\n\
+             fn a_window_test() {}\n\n\
+             const NOT: &str = \"fn in_a_string() {}\";\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/bin/census.rs"),
+            "fn main() {}\n\nfn count() {}\n",
+        )
+        .unwrap();
+        let mut classifier = TestClassifier::new(&root);
+        let mut why = |site: &str| missing_site(&mut classifier, site, true);
+        for found in [
+            "tests/t.rs::a_test",
+            "tests/t.rs::a_walk",
+            "tests/t.rs::a_window_test",
+            "src/bin/census.rs::count",
+        ] {
+            assert_eq!(why(found), None, "{found} is evidence and was not found");
+        }
+        for (missing, reason) in [
+            ("tests/t.rs::the_old_name", "holds no `fn the_old_name`"),
+            (
+                "tests/t.rs::commented_by_line",
+                "holds no `fn commented_by_line`",
+            ),
+            (
+                "tests/t.rs::commented_by_block",
+                "holds no `fn commented_by_block`",
+            ),
+            ("tests/t.rs::in_a_string", "holds no `fn in_a_string`"),
+            ("tests/t.rs::plain", "carries no test attribute"),
+            ("tests/t.rs::ignored_and_plain", "carries no test attribute"),
+        ] {
+            let said = why(missing).unwrap_or_default();
+            assert!(
+                said.contains(reason),
+                "{missing} is not a test and was said as {said:?}"
+            );
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

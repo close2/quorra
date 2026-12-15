@@ -30,6 +30,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The token reads the repository and nothing else: nothing in this file publishes, and every
+# third-party action below is pinned to a commit, with its release in a comment (ADR 7736).
+permissions:
+  contents: read
+
 jobs:
   # Fast feedback: formatting and lints before anything expensive runs.
   check:
@@ -41,7 +46,7 @@ jobs:
     # the platform ceiling looks like a platform problem. ADR 0450.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # The Arlington PDF Model is a submodule and the object-model validation
           # layer is generated from it, so a shallow checkout without it would not
@@ -51,9 +56,9 @@ jobs:
       - name: Install the pinned toolchain
         # rust-toolchain.toml pins the version; this action reads it rather than
         # taking a version here, so the pin has exactly one home.
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The two native hosts bind two platforms, and a platform's development files are a
       # package manager's job rather than a Rust target's. `cargo clippy --workspace` builds
@@ -82,12 +87,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90  # see `check` above: twice the 43 minutes a whole run took (ADR 4559)
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
+          # Two commits rather than one: `tools/conformance/tests/ratchets.rs` compares each bound
+          # with its value at HEAD's first parent — the branch a pull request merges into, or the
+          # commit before a push — and a checkout of depth one has no parent to read (ADR 7734).
+          fetch-depth: 2
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # A display for the tests that build a device. The software Vulkan driver is
       # installed further down and is what those tests draw with; this is for the moment
@@ -128,7 +137,7 @@ jobs:
           fi
           echo "commit=$(git rev-parse HEAD:doc/specs)" >> "$GITHUB_OUTPUT"
       - name: Check out the specifications
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: close2/quorra-pdf-specs
           ref: ${{ steps.specs.outputs.commit }}
@@ -243,8 +252,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15  # see `check` above
     steps:
-      - uses: actions/checkout@v5
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   # Miri and the fuzz build need nightly, which is why rust-toolchain.toml pins
   # stable and these ask for nightly explicitly.
@@ -252,9 +261,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install lavapipe (software Vulkan), Xvfb and xwd
         run: |
           sudo apt-get update
@@ -305,17 +314,17 @@ jobs:
     continue-on-error: true # advisory until the parser exists and this earns its keep
     timeout-minutes: ${{ matrix.minutes }}  # see `check` above, and the comment above this job
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly branch
         with:
           components: miri, rust-src
 
       # Keyed by the crate, because both halves of the matrix are the same job on the same runner
       # and would otherwise restore and save one cache between them.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: miri-${{ matrix.crate }}
 
@@ -351,16 +360,16 @@ jobs:
     continue-on-error: true # advisory until the parser exists and this earns its keep
     timeout-minutes: 30  # see `check` above, and the comment above `miri`
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly branch
 
       # `fuzz/` is a workspace of its own and `cargo fuzz` builds into `fuzz/target`, so the cache's
       # default, the root `target/`, held 471 MB of a directory this job never writes, and every run
       # compiled the fuzz workspace's graph from nothing (ADR 2374).
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz -> target
 
@@ -426,14 +435,14 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.symlinks true
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The specifications, for the confined tests below, as `test` checks them out (ADR 5429).
       - name: The specifications' pinned commit
@@ -451,7 +460,7 @@ jobs:
           echo "commit=$(git rev-parse HEAD:doc/specs)" >> "$GITHUB_OUTPUT"
       - name: Check out the specifications
         if: runner.os == 'Windows'
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: close2/quorra-pdf-specs
           ref: ${{ steps.specs.outputs.commit }}
@@ -543,11 +552,11 @@ jobs:
     name: interop (.NET)
     timeout-minutes: 2  # see `check` above, and the comment above this job
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       # The release the project file targets, `net10.0`, and nothing older: a runner image's
       # preinstalled SDK is whichever the image carries that week.
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.x'
 
@@ -573,17 +582,17 @@ jobs:
     name: window (WinUI 3)
     timeout-minutes: 38  # see `check` above, and the comment above this job
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build the library the window loads
         run: cargo build --release -p viewer-ffi
 
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.x'
 
@@ -826,12 +835,12 @@ jobs:
     name: print-windows (silent print to PDF)
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # `pdf-sandbox-worker` beside the examples: the check reads a printed page's JPEG strips
       # (`--raster --route gdi`) through the confined decoder (A1129), which it finds one
@@ -1336,7 +1345,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             exe: ''
             archive: tar.gz
-            bins: quorra quorra-confined quorra-gtk quorra-qt quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorrafs pdf-sandbox-worker pdf-view-worker pdf-vfs-worker
+            bins: quorra quorra-confined quorra-gtk quorra-qt quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw quorrafs pdf-sandbox-worker pdf-view-worker pdf-vfs-worker pdf-media-worker pdf-script-worker quorra-sound
           # No `quorrafs`: `fuser`'s build script asks `pkg_config` for macFUSE, which is not on
           # the runner and is not a Rust dependency this workflow may install. No `quorra-gtk` or
           # `quorra-qt`: each binds a toolkit's development files, and Homebrew's GTK 4 and Qt 6
@@ -1345,7 +1354,7 @@ jobs:
             target: aarch64-apple-darwin
             exe: ''
             archive: tar.gz
-            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker pdf-sandbox-worker pdf-view-worker pdf-vfs-worker
+            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw pdf-sandbox-worker pdf-view-worker pdf-vfs-worker pdf-media-worker pdf-script-worker quorra-sound
           # `quorra-print` and its worker are Windows' alone: the print system they speak is
           # Windows', and the README below says the one step their confinement asks of a person
           # who unpacks them (ADR 5197). So is `quorrafs-projected`, RFC 0003's Windows face over
@@ -1355,21 +1364,21 @@ jobs:
             target: x86_64-pc-windows-msvc
             exe: '.exe'
             archive: zip
-            bins: quorra quorra-confined quorra-transform quorra-retrieve quorra-retrieve-worker quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker
+            bins: quorra quorra-confined quorra-transform quorra-retrieve quorra-retrieve-worker quorra-draw quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker pdf-media-worker pdf-script-worker quorra-sound
     runs-on: ${{ matrix.os }}
     name: snapshot (${{ matrix.target }})
     # Twice the longest of the fifteen green legs of 2026-10-20 to 22, 2016 s, rounded up: that leg
     # spent 1295 s of it in apt's downloads, and a ceiling under it would have failed a green run.
     timeout-minutes: 70
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # pdf-spec generates the object model's validation tables from the Arlington
           # submodule in build.rs, so a checkout without it does not build.
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The two native hosts bind two platforms' development files, exactly as the `check` and
       # `test` jobs above say. Only the Linux target builds them, so only it installs them.
@@ -1394,25 +1403,35 @@ jobs:
       #
       # One invocation rather than one per binary: each is a whole-graph fat link and Cargo runs
       # them beside each other where separate commands run them one after another (ADR 0222).
-      # The sandbox worker is the exception, built in a run that selects `pdf-sandbox` alone:
-      # Cargo unifies a dependency's features over every package a build selects, and the worker's
-      # decoders and encoder are to carry only what its own manifest asks for (ADRs 1714, 2138;
-      # `tools/conformance/tests/worker_features.rs` reads these lines).
+      # The two decoding workers are the exception, each built in a run that selects its own package
+      # alone: Cargo unifies a dependency's features over every package a build selects, and a
+      # worker's decoders and encoder are to carry only what its own manifest asks for (ADRs 1714,
+      # 2138, 3297). The script worker and the sound helper are built the same way with the feature
+      # no window is built with (ADRs 1616, 3317, 7735). The lists are `tools/batch.sh`'s
+      # `install_alone` and `install_featured`, and `tools/conformance/tests/worker_features.rs`
+      # reads these lines and holds `bins` to that file's install lists.
       - name: Build every program this target ships
         shell: bash
         run: |
           set -eu
-          # `name:package`, as `tools/batch.sh`'s `install_alone` spells it.
-          alone="pdf-sandbox-worker:pdf-sandbox"
+          # `name:package` and `name:package/feature`, as `tools/batch.sh` spells them.
+          alone="pdf-sandbox-worker:pdf-sandbox pdf-media-worker:pdf-media-worker"
+          featured="pdf-script-worker:pdf-script-worker/engine quorra-sound:quorra-sound/device"
           flags=""
           for binary in ${{ matrix.bins }}; do
-            [ "$binary" = "${alone%%:*}" ] && continue
+            for entry in $alone $featured; do [ "$binary" = "${entry%%:*}" ] && continue 2; done
             flags="$flags --bin $binary"
           done
           # Unquoted on purpose: the flags are a list, not one word.
           # shellcheck disable=SC2086
           cargo build --release $flags
-          cargo build --release -p "${alone#*:}" --bin "${alone%%:*}"
+          for entry in $alone; do
+            cargo build --release -p "${entry#*:}" --bin "${entry%%:*}"
+          done
+          for entry in $featured; do
+            features=${entry#*:}
+            cargo build --release -p "${features%%/*}" --bin "${entry%%:*}" --features "$features"
+          done
 
       # RFC 0003's KIO face, which is deliberately outside the cargo workspace and needs KDE
       # Frameworks 6 to build at all -- "CI treats the shim as an optional artefact built where
@@ -1596,7 +1615,7 @@ jobs:
           fi
           ls -l "$archive"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: snapshot-${{ matrix.target }}
           path: |
@@ -1697,14 +1716,14 @@ jobs:
       FONTTOOLS_URL: https://files.pythonhosted.org/packages/f6/10/d45b74135d5d642cb3a4fb0a957c1613ef93de4c8548671dfc3a5bf38299/fonttools-4.66.1-py3-none-any.whl
       FONTTOOLS_SHA256: 7234ae9e28db64273fbbfa72caebd0a97e3bdba6b05064114741b9539ef339d0
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # pdf-spec generates the object model's validation tables from the Arlington
           # submodule in build.rs, so a checkout without it does not build the test.
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: fontTools, fetched by digest
         run: |
@@ -1778,12 +1797,12 @@ jobs:
       FONTTOOLS_URL: https://files.pythonhosted.org/packages/f6/10/d45b74135d5d642cb3a4fb0a957c1613ef93de4c8548671dfc3a5bf38299/fonttools-4.66.1-py3-none-any.whl
       FONTTOOLS_SHA256: 7234ae9e28db64273fbbfa72caebd0a97e3bdba6b05064114741b9539ef339d0
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: fontTools, fetched by digest
         run: |

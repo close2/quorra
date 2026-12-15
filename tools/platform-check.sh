@@ -16,8 +16,10 @@ usage() {
 }
 list=false
 command=check
+featured_list=false
 case "${1:-}" in
     --packages) list=true; shift ;;
+    --featured) featured_list=true; shift ;;
     --lint) command=clippy; shift ;;
 esac
 [ "$#" -eq 1 ] || usage
@@ -62,13 +64,21 @@ case "$target" in
         documented=(print-windows windows-sandbox windows-projection)
         ;;
     aarch64-apple-darwin)
-        packages+=(pdf-vfs pdf-vfs-ffi darwin-sandbox)
+        packages+=(pdf-vfs pdf-vfs-ffi darwin-sandbox quorra-draw)
         documented=(darwin-sandbox)
         ;;
     *) usage ;;
 esac
+# A shipped program behind a feature — `tools/batch.sh`'s `install_featured` — is checked with that
+# feature, in a run of its own package as it is built: `--all-targets` leaves out a binary whose
+# `required-features` are off, so the run above would say nothing of the script worker (ADR 7735).
+featured=(pdf-script-worker:engine quorra-sound:device)
 if "$list"; then
     printf '%s\n' "${packages[@]}"
+    exit 0
+fi
+if "$featured_list"; then
+    printf '%s\n' "${featured[@]}"
     exit 0
 fi
 args=("$command" --all-targets --target "$target")
@@ -86,10 +96,13 @@ deny_warnings() {
     fi
 }
 deny_warnings RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+cargo "${args[@]}" || exit
+for entry in "${featured[@]}"; do
+    cargo "$command" --all-targets --target "$target" -p "${entry%%:*}" --features "${entry#*:}" || exit
+done
 if [ "$command" = check ] || [ "${#documented[@]}" -eq 0 ]; then
-    exec cargo "${args[@]}"
+    exit 0
 fi
-cargo "${args[@]}"
 # The public documentation is where a link to a private item fails; the private documentation is
 # where a broken link in a private item's comment does. Both, as the rounds' rustdoc and the
 # merge's `state.sh docs` hold them on Linux.

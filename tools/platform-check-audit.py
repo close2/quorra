@@ -50,7 +50,7 @@ def matrix(body):
     return rows
 
 
-def coverage(snapshot, platforms, packages, metadata):
+def coverage(snapshot, platforms, packages, metadata, featured):
     portable = [row for row in snapshot if row['os'] != 'ubuntu-24.04']
     shipping = {row['target']: row for row in portable}
     if len(shipping) != len(portable):
@@ -77,7 +77,9 @@ def coverage(snapshot, platforms, packages, metadata):
             package, target = matches[0]
             if package not in selected:
                 raise ValueError('unchecked shipped binary: ' + binary + ' in ' + package)
-            if target.get('required-features'):
+            # A binary behind features is checked only by a run that names each of them.
+            wanted = {package + ':' + feature for feature in target.get('required-features', [])}
+            if not wanted.issubset(featured[triple]):
                 raise ValueError('feature-gated shipped binary needs an explicit check: ' + binary)
         # Public ABI libraries are checked independently of the snapshot executable population.
         libraries = {'viewer-ffi'}
@@ -134,33 +136,37 @@ def main():
     assert 'tools/platform-check.sh' in (ROOT / 'doc/verify.md').read_text()
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1', '--locked'], cwd=ROOT, text=True))
     packages = {}
+    featured = {}
     for row in platforms:
         target = row['target']
         packages[target] = subprocess.check_output(['bash', str(script), '--packages', target], text=True).splitlines()
+        featured[target] = set(subprocess.check_output(['bash', str(script), '--featured', target], text=True).splitlines())
         invocation(script, target, packages[target])
-    coverage(snapshot, platforms, packages, metadata)
+    coverage(snapshot, platforms, packages, metadata, featured)
     for args in ([], ['unknown-target'], ['--packages', 'unknown-target'], [platforms[0]['target'], 'extra']):
         result = subprocess.run(['bash', str(script), *args], text=True, capture_output=True, check=False)
         assert result.returncode == 64, (args, result)
     missing = copy.deepcopy(packages)
     for selected in missing.values():
         selected.remove('quorra-transform')
-    rejected(lambda: coverage(snapshot, platforms, missing, metadata), 'missing transform package')
-    rejected(lambda: coverage(snapshot, platforms[1:], packages, metadata), 'missing platform target')
+    rejected(lambda: coverage(snapshot, platforms, missing, metadata, featured), 'missing transform package')
+    rejected(lambda: coverage(snapshot, platforms[1:], packages, metadata, featured), 'missing platform target')
     wrong = copy.deepcopy(platforms)
     wrong[0]['target'] = 'unrecognized-target'
-    rejected(lambda: coverage(snapshot, wrong, packages, metadata), 'wrong target')
+    rejected(lambda: coverage(snapshot, wrong, packages, metadata, featured), 'wrong target')
     unknown = copy.deepcopy(snapshot)
     next(row for row in unknown if row['os'] != 'ubuntu-24.04')['bins'] += ' invented-program'
-    rejected(lambda: coverage(unknown, platforms, packages, metadata), 'unknown shipped binary')
-    featured = copy.deepcopy(metadata)
-    next(target for package in featured['packages'] for target in package['targets'] if target['name'] == 'quorra')['required-features'] = ['unrequested']
-    rejected(lambda: coverage(snapshot, platforms, packages, featured), 'feature-gated binary')
+    rejected(lambda: coverage(unknown, platforms, packages, metadata, featured), 'unknown shipped binary')
+    featured_metadata = copy.deepcopy(metadata)
+    next(target for package in featured_metadata['packages'] for target in package['targets'] if target['name'] == 'quorra')['required-features'] = ['unrequested']
+    rejected(lambda: coverage(snapshot, platforms, packages, featured_metadata, featured), 'feature-gated binary')
     library = copy.deepcopy(packages)
     for selected in library.values():
         selected.remove('viewer-ffi')
-    rejected(lambda: coverage(snapshot, platforms, library, metadata), 'missing shared library')
-    print('platform coverage: shipped binaries and libraries covered; six calibrated omissions rejected; invocation/flags/failure propagation passed')
+    rejected(lambda: coverage(snapshot, platforms, library, metadata, featured), 'missing shared library')
+    unfeatured = {triple: set() for triple in featured}
+    rejected(lambda: coverage(snapshot, platforms, packages, metadata, unfeatured), 'unchecked feature')
+    print('platform coverage: shipped binaries and libraries covered; seven calibrated omissions rejected; invocation/flags/failure propagation passed')
 
 
 if __name__ == '__main__':

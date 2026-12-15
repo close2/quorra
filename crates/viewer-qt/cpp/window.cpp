@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -94,6 +95,28 @@
 
 namespace quorra_qt {
 namespace {
+
+// Whether `bytes` holds a `width` x `height` RGBA8 picture with no row padding, asked before every
+// `QImage` that borrows pixels which crossed the bridge. `QImage` trusts the dimensions it is given
+// and reads `height` rows of `width * 4` bytes, so a buffer shorter than they say would be read past
+// its end here, in unconfined C++ — and a thumbnail's or an attachment preview's dimensions are a
+// document's (§12.3.4, §12.3.6). Both dimensions must be non-zero and fit `QImage`'s `int` with
+// their stride, which also keeps the product below from overflowing. An empty picture is a page
+// that states none and passes quietly; any other mismatch is refused by `what` on the terminal.
+bool rgbaFits(const char* what, std::uint64_t width, std::uint64_t height, std::size_t bytes)
+{
+    constexpr std::uint64_t most = static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+    const bool fits = width > 0 && height > 0 && width <= most / 4 && height <= most
+        && static_cast<std::uint64_t>(bytes) >= width * 4 * height;
+    if (!fits && (width > 0 || height > 0 || bytes > 0)) {
+        std::fprintf(stderr,
+                     "refused: %s of %llux%llu samples arrived in %zu bytes, fewer than four a "
+                     "sample or past a picture's size; it is not drawn\n",
+                     what, static_cast<unsigned long long>(width),
+                     static_cast<unsigned long long>(height), bytes);
+    }
+    return fits;
+}
 
 // Opt-in diagnostic timestamps use the monotonic clock. Paint completion is not scanout.
 bool zoomProbe()
@@ -416,7 +439,8 @@ QPixmap PanelModel::pictureFor(const QtRow& row) const
             const QtPage preview = host_->attachment_preview(
                 rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
             QPixmap picture;
-            if (preview.width > 0 && preview.height > 0) {
+            if (rgbaFits("an attachment's preview", preview.width, preview.height,
+                         preview.pixels.size())) {
                 const QImage image(preview.pixels.data(), static_cast<int>(preview.width),
                                    static_cast<int>(preview.height),
                                    static_cast<int>(preview.width) * 4, QImage::Format_RGBA8888);
@@ -710,7 +734,8 @@ const PageModel::Held* PageModel::held(int row) const
     Held made;
     made.label = QString::fromUtf8(answered->label.data(),
                                    static_cast<qsizetype>(answered->label.size()));
-    if (answered->width > 0 && answered->height > 0 && !answered->pixels.empty()) {
+    if (rgbaFits("a page's thumbnail", answered->width, answered->height,
+                 answered->pixels.size())) {
         // The same layout a frame's pixels arrive in — row-major RGBA8, top row first, no row
         // padding — so this is a wrap and a copy, and no conversion at all. The copy is the
         // `QPixmap`'s: `QImage` here borrows the bridge's `rust::Vec`, which ends at this scope.
@@ -2707,7 +2732,7 @@ void MainWindow::runThePrintDialogue()
         if (width != 0 && height != 0) {
             const rust::Slice<const std::uint8_t> pixels = host_->print_page_pixels();
             const qsizetype stride = static_cast<qsizetype>(width) * 4;
-            if (static_cast<qsizetype>(pixels.size()) >= stride * static_cast<qsizetype>(height)) {
+            if (rgbaFits("a printed page", width, height, pixels.size())) {
                 const QImage borrowed(pixels.data(), static_cast<int>(width),
                                       static_cast<int>(height), static_cast<int>(stride),
                                       QImage::Format_RGBA8888);
@@ -3559,11 +3584,11 @@ void append_frame(QtFrameSink& sink, QtFrame frame, rust::Slice<const std::uint8
     if (!frame.present || frame.width == 0 || frame.height == 0) {
         return;
     }
-    const qsizetype stride = static_cast<qsizetype>(frame.width) * 4;
-    if (static_cast<qsizetype>(pixels.size()) < stride * static_cast<qsizetype>(frame.height)) {
-        // Independent of Rust's page::describe: this length bounds the borrowed C++ read.
+    // Independent of Rust's page::describe: this length bounds the borrowed C++ read.
+    if (!rgbaFits("a frame", frame.width, frame.height, pixels.size())) {
         return;
     }
+    const qsizetype stride = static_cast<qsizetype>(frame.width) * 4;
     QElapsedTimer copyClock;
     if (sink.measuring) { copyClock.start(); }
     const QImage borrowed(pixels.data(), static_cast<int>(frame.width),

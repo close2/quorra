@@ -867,7 +867,10 @@ install_libraries="viewer-ffi pdf-vfs-ffi"
 # worker links the engine and a window links only the client that spawns it, and it is looked for
 # beside the window that spawns it, so it is installed with them (ADRs 1616, 1625). The sound helper
 # is the one program that links an audio library, behind `device`, which a window leaves off so that
-# it links only the client; it too is looked for beside the window (ADR 3317).
+# it links only the client; it too is looked for beside the window (ADR 3317). Each is built with
+# `-p` and the package its feature names, for `install_alone`'s reason below: `--bin` with no `-p`
+# selects every member, and the script worker that runs a document's scripts would carry features
+# only the windows ask for (ADRs 1616, 1714, 7735).
 install_featured="pdf-script-worker:pdf-script-worker/engine quorra-sound:quorra-sound/device"
 # A program built in a Cargo run that selects its own package and nothing else, as `name:package`,
 # and left out of the one invocation above it: Cargo unifies a dependency's features over every
@@ -911,12 +914,13 @@ install_batch() {
     echo "building ${install_binaries// /, } and the libraries of ${install_libraries// /, } (--release) in $built"
     cargo build --release "${programs[@]}" || { echo "the release build of the programs failed (above) — nothing installed"; return 1; }
     cargo build --release "${packages[@]}" --lib || { echo "the release build of the libraries failed (above) — nothing installed"; return 1; }
-    local entry
+    local entry features
     for entry in $install_alone; do
         cargo build --release -p "${entry#*:}" --bin "${entry%%:*}" || { echo "the release build of ${entry%%:*}, alone, failed (above) — nothing installed"; return 1; }
     done
     for entry in $install_featured; do
-        cargo build --release --bin "${entry%%:*}" --features "${entry#*:}" || { echo "the release build of ${entry%%:*} with ${entry#*:} failed (above) — nothing installed"; return 1; }
+        features=${entry#*:}
+        cargo build --release -p "${features%%/*}" --bin "${entry%%:*}" --features "$features" || { echo "the release build of ${entry%%:*} with ${entry#*:} failed (above) — nothing installed"; return 1; }
     done
     local -a files=()
     for name in $install_binaries; do files+=("$name"); done

@@ -23,7 +23,7 @@ fn the_platform_checks_cover_the_shipped_surfaces() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&output.stdout).contains("six calibrated omissions rejected"),
+        String::from_utf8_lossy(&output.stdout).contains("seven calibrated omissions rejected"),
         "the audit must finish its calibration: {}",
         String::from_utf8_lossy(&output.stdout)
     );

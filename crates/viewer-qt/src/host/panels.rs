@@ -335,8 +335,14 @@ pub(super) fn pages_panel_index() -> u8 {
 /// Four bytes a sample, the layout the C++ side builds its `QImage` from. The picture is copied
 /// out whatever its layout (see [`Host::page_row`]), and a one-byte image is expanded in that
 /// copy rather than beside it (ADR 6453).
+///
+/// **An image whose samples do not fill its dimensions crosses as no picture.** `pdf_render::Image`
+/// has public fields, and the C++ side builds a `QImage` that reads `width * height * 4` bytes, so a
+/// short buffer would be read past its end in unconfined C++ (`Image::is_consistent` names that
+/// boundary). This is the first of two checks; `window.cpp`'s `rgbaFits` is the second, on the side
+/// that does the reading. The refusal is said on the terminal there (ADR 7737).
 fn qt_page(label: String, image: Option<&pdf_render::Image>) -> QtPage {
-    match image {
+    match image.filter(|image| image.is_consistent()) {
         Some(image) => QtPage {
             label,
             width: image.width,
@@ -440,5 +446,28 @@ mod tests {
             };
             assert_eq!(crossed(&one_byte), crossed(&twin), "{layout:?}");
         }
+    }
+
+    /// 2364-D09: a miniature whose buffer is shorter than its dimensions — four bytes for a 2x2
+    /// picture — crosses as no picture, and one exactly as long as they say crosses whole.
+    #[test]
+    fn a_miniature_shorter_than_its_dimensions_crosses_as_none() {
+        let short = Image {
+            width: 2,
+            height: 2,
+            data: Arc::new(vec![1, 2, 3, 4]),
+            layout: SampleLayout::Rgba,
+            interpolate: false,
+            sample_alpha: SampleAlpha::Shape,
+        };
+        let page = super::qt_page("1".to_owned(), Some(&short));
+        assert_eq!((page.width, page.height, page.pixels.len()), (0, 0, 0));
+        assert_eq!(page.label, "1", "the row keeps its label");
+        let whole = Image {
+            data: Arc::new(vec![9; 16]),
+            ..short
+        };
+        let page = super::qt_page(String::new(), Some(&whole));
+        assert_eq!((page.width, page.height, page.pixels.len()), (2, 2, 16));
     }
 }
