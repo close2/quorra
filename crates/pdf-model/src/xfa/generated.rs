@@ -18,6 +18,10 @@
 //! - a **text run** is its glyphs, each the outline of the face [`FormFonts`] measured the run with,
 //!   advanced by the same width the layout measured (§9.2.4), its baseline where the layout put it,
 //!   and filled in the font's colour (page 734), an sRGB triple drawn as `DeviceRGB` draws one;
+//! - a field's **widget** draws its own border about the region it fills, inside the field's, and
+//!   a check box its outline and its mark (pages 38, 54 and 650–651); an **image** is decoded and
+//!   drawn where its `aspect` maps it, or refused by name in [`Unpainted`] (pages 750–751) — the
+//!   `drawing` module says how;
 //! - an object that is not visible (`invisible`, page 732) is placed and not drawn.
 //!
 //! **Nothing on the launch path calls this.** A `/NeedsRendering` document shows the page its
@@ -61,6 +65,15 @@ pub struct Undrawn {
     pub refusal: String,
 }
 
+/// An image the conversion did not draw (XFA 3.3 pages 750–751), and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unpainted {
+    /// The node that holds it.
+    pub source: layout::Source,
+    /// Why: an external `href` never fetched, a kind not decoded, or the decoder's words.
+    pub refusal: String,
+}
+
 /// One page converted: its display list, and what the conversion could not draw.
 #[derive(Debug)]
 pub struct Converted {
@@ -71,6 +84,8 @@ pub struct Converted {
     /// The fonts runs were drawn in that `/AcroForm /DR` did not supply, each once, with what stood
     /// in.
     pub unsupplied: Vec<Unsupplied>,
+    /// The images not drawn, each with why.
+    pub unpainted: Vec<Unpainted>,
 }
 
 /// Converts `page`, laid out with `fonts` as its measure, into a display list.
@@ -91,8 +106,14 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
     ));
     let mut undrawn: Vec<Undrawn> = Vec::new();
     let mut unsupplied: Vec<Unsupplied> = Vec::new();
+    let mut unpainted: Vec<Unpainted> = Vec::new();
     for node in page.nodes.iter().filter(|node| node.visible) {
-        drawing::node(&mut list, node, height)?;
+        if let Some(refusal) = drawing::node(&mut list, node, height)? {
+            unpainted.push(Unpainted {
+                source: node.source,
+                refusal,
+            });
+        }
         for run in &node.text {
             let face = match fonts.face(&run.font) {
                 Ok(face) => face,
@@ -145,6 +166,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
         list,
         undrawn,
         unsupplied,
+        unpainted,
     })
 }
 
@@ -198,6 +220,8 @@ pub struct Generated {
     pub unset: Vec<Unset>,
     /// The fonts no face loaded for.
     pub undrawn: Vec<Undrawn>,
+    /// The images not drawn, each with why.
+    pub unpainted: Vec<Unpainted>,
 }
 
 /// Why page one was not generated.
@@ -252,6 +276,7 @@ pub fn generated(layout: &Layout, fonts: &FormFonts<'_>) -> Result<Generated, Ge
         unsupplied: converted.unsupplied,
         unset: fonts.unset(),
         undrawn: converted.undrawn,
+        unpainted: converted.unpainted,
     })
 }
 

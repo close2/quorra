@@ -211,6 +211,8 @@ impl<'a> Run<'a> {
             border: None,
             figure: None,
             cut: Cut::default(),
+            widget: None,
+            image: None,
         })?;
         self.laying.push(piece);
         let laid = self.lay_container(piece, stand_in);

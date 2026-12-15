@@ -1222,6 +1222,8 @@ impl Run<'_> {
             border: None,
             figure: None,
             cut: Cut::default(),
+            widget: None,
+            image: None,
         })?;
         self.lay_container(root, stand_in)?;
         let mut nodes = std::mem::take(&mut self.nodes);
@@ -2024,6 +2026,8 @@ impl Run<'_> {
                     border: None,
                     figure: None,
                     cut: Cut::default(),
+                    widget: None,
+                    image: None,
                 });
                 let slot = Slot {
                     sheet: index,
@@ -2116,6 +2120,8 @@ impl Run<'_> {
             border: None,
             figure: None,
             cut: Cut::default(),
+            widget: None,
+            image: None,
         })?;
         // Page 288: the page area's own content is the page's background, placed ahead of
         // every other content of the page.
@@ -2155,14 +2161,7 @@ impl Run<'_> {
             // not a repair: page 315 lays a piece with no holder in the content area.
             let parent = holder.unwrap_or(edge.area);
             node.parent = Some(node.parent.map_or(parent, |p| base.saturating_add(p)));
-            node.extent.x += x;
-            node.extent.y += y;
-            node.content.x += x;
-            node.content.y += y;
-            for run in &mut node.text {
-                run.x += x;
-                run.baseline += y;
-            }
+            node.moved_by(x, y);
             node.source = self.exposed(node.source);
             placed.push(node);
         }
@@ -2270,6 +2269,18 @@ fn cut_to(
         visible: node.visible,
         border: node.border.clone(),
         figure: node.figure.clone(),
+        // Page 291: a widget and an image never split, so they move whole with their piece.
+        widget: node.widget.clone().map(|mut widget| {
+            widget.region = moved(widget.region, shift);
+            if let Some(check) = &mut widget.check {
+                check.region = moved(check.region, shift);
+            }
+            widget
+        }),
+        image: node.image.clone().map(|mut image| {
+            image.region = moved(image.region, shift);
+            image
+        }),
         // A piece's own cut, and a cut an earlier copy of it already carried.
         cut: Cut {
             above: node.cut.above || node.extent.y < lower,
@@ -2355,4 +2366,12 @@ fn paragraph_cut(lines: &[(f64, f64)], tags: &[Tag], y: f64) -> f64 {
         }
     }
     y
+}
+/// `rect` moved by `shift`.
+fn moved(rect: Rect, shift: (f64, f64)) -> Rect {
+    Rect {
+        x: rect.x + shift.0,
+        y: rect.y + shift.1,
+        ..rect
+    }
 }

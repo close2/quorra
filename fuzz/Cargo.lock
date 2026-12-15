@@ -1842,6 +1842,7 @@ dependencies = [
  "pdf-sandbox",
  "pdf-signature",
  "pdf-syntax",
+ "png",
  "rayon",
  "thiserror",
  "xfa-form",

@@ -661,6 +661,10 @@ pub struct CheckButton {
     pub size: f64,
     /// Its `margin`'s insets.
     pub margin: Margin,
+    /// `shape`: its outline when unasserted (page 651).
+    pub shape: super::Shape,
+    /// `mark`: its appearance when asserted (pages 650–651).
+    pub mark: super::Mark,
 }
 
 impl CheckButton {
@@ -680,9 +684,16 @@ impl CheckButton {
                     DEFAULT
                 }),
         };
+        // not a repair: `at` is the `checkButton` this reads, so the element is found; page 650's
+        //   defaults stand only where it states no `shape` or `mark`.
+        let (shape, mark) = tree.get(at).map_or_else(Default::default, |button| {
+            super::drawing::check_face(button, noted)
+        });
         Self {
             size,
             margin: margin_of(tree, at, noted),
+            shape,
+            mark,
         }
     }
 }
@@ -738,6 +749,8 @@ pub struct Draw {
     pub content: Fixed,
     /// Its `value`'s geometric figure, where it holds one (pages 604, 768 and 824).
     pub figure: Option<super::Figure>,
+    /// Its `value`'s `image`, where it holds one (pages 750–751).
+    pub image: Option<super::ImageContent>,
     /// Its `keep` (pages 291–292 and 311–312).
     pub keep: super::Keep,
     /// Its `setProperty` children, in document order (XFA 3.3 page 211), which the merge's step
@@ -760,6 +773,7 @@ impl Draw {
             presence: Presence::of(element.attribute("presence")),
             content: value_of(tree, at),
             figure: super::Figure::read(tree, at, noted),
+            image: super::ImageContent::read(tree, at, noted),
             keep: super::Keep::read(tree, at),
             set_properties: element
                 .children

@@ -714,17 +714,134 @@ fn a_check_box_field_takes_its_check_button_size_not_its_value_s_text() {
     sized(named(&template, &layout, "D"), 10.0, 10.0);
 }
 
-/// Appendix B (page 1516): an image field's content is its image, which this layout does not
-/// read the size of; its base64 value is no text, and the field is declined by name (2489-Z02).
+/// Pages 54 and 750: an image field's value is its image, placed in the widget's region by the
+/// template's `image` and set as no text (2489-Z02); its absent size defaults to 0 (page 54).
 #[test]
 fn an_image_field_s_value_is_no_text_run() {
+    let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA";
     let (template, layout) = laid_with(
         "",
-        "<field name=\"I\"><ui><imageEdit/></ui></field>",
-        "<A><I>iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA</I></A>",
+        "<field name=\"I\" w=\"2in\" h=\"1in\"><ui><imageEdit><margin topInset=\"2pt\"/>\
+         </imageEdit></ui><value><image aspect=\"width\" contentType=\"image/png\"/></value>\
+         </field>",
+        &format!("<A><I>{data}</I></A>"),
     );
-    assert_eq!(named(&template, &layout, "I").text, []);
-    assert!(layout.declined.iter().any(|remark| remark.object == "I"));
+    let field = named(&template, &layout, "I");
+    assert_eq!(field.text, []);
+    assert!(layout.declined.iter().all(|remark| remark.object != "I"));
+    let image = field
+        .image
+        .as_ref()
+        .expect("the value is placed as an image");
+    assert_eq!(image.content.data, data);
+    assert_eq!(image.content.aspect, crate::template::Aspect::Width);
+    assert!(near(image.region.y, field.content.y + 2.0) && near(image.region.h, IN - 2.0));
+}
+
+/// Page 54: a widget's own margin insets its value inside the region it fills, and adds to the
+/// field's natural size; its own border lies about that region (pages 38 and 54).
+#[test]
+fn a_widget_s_margin_insets_its_value_and_its_border_frames_the_region() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"T\" x=\"0\" y=\"0\"><font size=\"10pt\"/><ui><textEdit>\
+         <border><edge thickness=\"1pt\"/></border><margin leftInset=\"3pt\" \
+         topInset=\"4pt\"/></textEdit></ui></field>",
+        "<A><T>abcd</T></A>",
+    );
+    let field = named(&template, &layout, "T");
+    // Pitch: four characters of a 10-point font are 20 points, a line 10 points tall.
+    sized(field, 23.0, 14.0);
+    let widget = field.widget.as_ref().expect("the widget is framed");
+    assert_eq!(widget.region, field.content);
+    assert!(widget.border.is_some());
+    assert!(near(field.text[0].x, 3.0));
+    assert!(near(field.text[0].baseline, 4.0 + 8.0));
+}
+
+/// Page 54: a text widget whose `margin` states no inset, inside a border, takes twice the
+/// border's thickness on each side and the font's descent besides on top.
+#[test]
+fn an_unstated_margin_inside_a_border_is_page_54_s() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"T\"><font size=\"10pt\"/><ui><textEdit><border><edge \
+         thickness=\"1pt\"/></border><margin/></textEdit></ui></field>",
+        "<A><T>ab</T></A>",
+    );
+    // 10 points of text, 2 a side across; 10 of line, 2 below and 2 + 2 (the descent) above.
+    sized(named(&template, &layout, "T"), 14.0, 16.0);
+}
+
+/// Pages 650–651 and 759: a check box is its `size` square in the widget, its shape and mark
+/// read, asserted where the value is the first `items` value, the on value.
+#[test]
+fn a_check_box_is_asserted_by_its_on_value() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"C\" w=\"30pt\" h=\"20pt\"><para hAlign=\"center\" vAlign=\"middle\"/>\
+         <ui><checkButton size=\"10pt\" shape=\"round\" mark=\"star\"/></ui>\
+         <items><text>yes</text><text>no</text></items></field>\
+         <field name=\"D\" y=\"1in\"><ui><checkButton/></ui>\
+         <items><text>yes</text><text>no</text></items></field>",
+        "<A><C>yes</C><D>no</D></A>",
+    );
+    let field = named(&template, &layout, "C");
+    let check = field
+        .widget
+        .as_ref()
+        .and_then(|widget| widget.check)
+        .expect("a check box");
+    assert!(check.asserted);
+    assert_eq!(check.shape, crate::template::Shape::Round);
+    assert_eq!(check.mark, crate::template::Mark::Star);
+    assert!(near(check.region.x, field.content.x + 10.0) && near(check.region.w, 10.0));
+    assert!(near(check.region.y, field.content.y + 5.0));
+    let off = named(&template, &layout, "D")
+        .widget
+        .as_ref()
+        .and_then(|widget| widget.check)
+        .expect("a check box");
+    assert!(!off.asserted);
+    assert_eq!(off.mark.resolved(off.shape), crate::template::Mark::Cross);
+}
+
+/// Page 643: an inline caption precedes the text content on its first line and its baseline;
+/// page 644 ignores its `reserve`.
+#[test]
+fn an_inline_caption_precedes_the_content_on_its_first_line() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"F\" x=\"0\" y=\"0\"><font size=\"10pt\"/><caption \
+         placement=\"inline\" reserve=\"1in\"><font size=\"20pt\"/><value><text>No</text>\
+         </value></caption></field>",
+        "<A><F>abc</F></A>",
+    );
+    let field = named(&template, &layout, "F");
+    assert!(layout.declined.iter().all(|remark| remark.object != "F"));
+    // The caption: two characters of 20 points, 20 wide; the value three of 10, 15 wide.
+    sized(field, 35.0, 20.0);
+    let (caption, value) = (&field.text[0], &field.text[1]);
+    assert_eq!((caption.text.as_str(), value.text.as_str()), ("No", "abc"));
+    assert!(near(caption.x, 0.0) && near(value.x, 20.0));
+    assert!(near(caption.baseline, value.baseline));
+}
+
+/// Page 643: an inline caption before a content that is not text, or of more than one line, is
+/// declined by name.
+#[test]
+fn an_inline_caption_that_cannot_precede_text_is_declined() {
+    let (_, layout) = laid_with(
+        "",
+        "<field name=\"C\"><ui><checkButton/></ui><caption placement=\"inline\"><value>\
+         <text>Yes</text></value></caption></field>\
+         <field name=\"M\"><caption placement=\"inline\"><value><text>a&#10;b</text>\
+         </value></caption></field>",
+        "",
+    );
+    for name in ["C", "M"] {
+        assert!(layout.declined.iter().any(|remark| remark.object == name));
+    }
 }
 
 /// Appendix B (page 1515): a button field's natural size is its caption and margins — the
@@ -786,18 +903,21 @@ fn a_rich_text_draw_is_declined_until_rich_text_is_read() {
     assert!(layout.declined.iter().any(|remark| remark.object == "R"));
 }
 
-/// Appendix B (page 1513): a draw holding an image grows to its content where it states no
-/// size; this layout does not read an image's size, so such a draw is declined by name, and one
-/// whose `w` and `h` are stated is placed at them (2489-Z03).
+/// Page 54: an image's `w` and `h` are mandatory, and where they are absent the processor may
+/// default them to 0, which this layout does; one whose `w` and `h` are stated is placed at them,
+/// its image in its content region (pages 750 and 1513; 2489-Z03).
 #[test]
-fn an_image_draw_without_a_size_is_declined() {
+fn an_image_draw_without_a_size_takes_its_minimum() {
     let (template, layout) = laid(
         "<draw name=\"P\"><value><image contentType=\"image/png\">iVBORw0KGgo=</image></value>\
          </draw><draw name=\"Q\" w=\"1in\" h=\"2in\"><value><image/></value></draw>",
     );
-    assert!(layout.declined.iter().any(|remark| remark.object == "P"));
-    assert!(layout.declined.iter().all(|remark| remark.object != "Q"));
-    sized(named(&template, &layout, "Q"), IN, 2.0 * IN);
+    assert_eq!(layout.declined, []);
+    sized(named(&template, &layout, "P"), 0.0, 0.0);
+    let draw = named(&template, &layout, "Q");
+    sized(draw, IN, 2.0 * IN);
+    let image = draw.image.as_ref().expect("the image is placed");
+    assert_eq!(image.region, draw.content);
 }
 
 /// Pages 278–279, Example 8.6: a growable field with a caption region reserved below it grows to

@@ -27,8 +27,8 @@ mod pagination;
 mod prototype;
 
 pub use drawing::{
-    Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, Outline, Pen, Rgb, Shade, Slope, Stroke,
-    Toward,
+    Aspect, Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, ImageContent, Mark, Outline, Pen,
+    Rgb, Shade, Shape, Slope, Stroke, Toward, Transfer, Widget,
 };
 pub use event::{Content, Execute, Submit};
 pub use geometry::{
@@ -629,6 +629,11 @@ pub struct Container {
     pub caption: Option<Caption>,
     /// Its `ui`'s `checkButton`, where it holds one (page 650).
     pub check_button: Option<CheckButton>,
+    /// Its `ui`'s widget's own border and margin (page 54), where its `ui` holds a widget.
+    pub widget: Option<Widget>,
+    /// The `image` its `value` holds, where it holds one (pages 750–751): an `imageEdit` field's
+    /// default, whose attributes say how the field's image value is read and placed.
+    pub image: Option<ImageContent>,
     /// A `pageArea`'s `medium`, where it states a size (pages 780–781); `None` for every other
     /// container.
     pub medium: Option<Medium>,
@@ -902,6 +907,8 @@ impl Template {
                     None
                 },
                 check_button: None,
+                widget: None,
+                image: None,
                 medium: if class == Class::PageArea {
                     Medium::read(tree, index, noted)
                 } else {
@@ -1340,9 +1347,19 @@ impl Template {
 
 /// The properties of one container element — its `bind`, `ui`, `items`, `value`, `validate` and
 /// `occur` — read into `container`.
-/// The `ui` element `ui` of `container`: the element it holds, with a `choiceList`'s `open`, and
-/// whether a `textEdit` allows rich text (page 865).
-fn read_ui(container: &mut Container, tree: &Tree, ui: &Element) {
+/// The `ui` element `ui`, at `at`, of `container`: the element it holds, with a `choiceList`'s
+/// `open`, whether a `textEdit` allows rich text (page 865), a `checkButton`'s size, shape and mark
+/// (page 650), and the widget's own border and margin (page 54).
+fn read_ui(
+    container: &mut Container,
+    tree: &Tree,
+    (at, ui): (usize, &Element),
+    noted: &mut Vec<Noted>,
+) {
+    container.check_button = tree
+        .child(at, "checkButton")
+        .map(|button| CheckButton::read(tree, button, noted));
+    container.widget = Widget::of_ui(tree, at, noted);
     let Some(kind) = ui
         .children
         .iter()
@@ -1399,10 +1416,7 @@ fn read_properties(
             }
             "ui" => {
                 container.pictures.edit = picture(tree, child);
-                read_ui(container, tree, property);
-                container.check_button = tree
-                    .child(child, "checkButton")
-                    .map(|button| CheckButton::read(tree, button, noted));
+                read_ui(container, tree, (child, property), noted);
             }
             "format" => container.pictures.format = picture(tree, child),
             "items" => {
@@ -1425,6 +1439,9 @@ fn read_properties(
                     .filter(|kind| kind.local != "exData" && !kind.text.is_empty())
                     .map(|kind| kind.text.clone());
                 container.digits = kind.map_or_default(|kind| Digits::of(kind, noted));
+                container.image = kind
+                    .filter(|kind| kind.local == "image")
+                    .map(|image| ImageContent::of(image, noted));
             }
             "validate" => {
                 container.pictures.validate = picture(tree, child);

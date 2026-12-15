@@ -113,13 +113,14 @@ package's count of lines; the count is the command's, not this file's.
 | `windows`, `windows-core`, `windows-result`, `windows-strings`, `windows-collections`, `windows-future`, `windows-implement`, `windows-interface`, `windows-numerics`, `windows-threading` | system calls on Windows alone: the decoder's worker created under its job object, win32k's refusal, its `AppContainer` and its restricted token by `windows-sandbox`, and each layer read back inside it; a program's path, a container's name and a number are their arguments, never a document's bytes | ADR 5285 |
 | `mozjpeg-rs`, `archmage`, `safe_arch`, `safe_unaligned_simd`, `wide`, `winarm-cpufeatures` | decoded samples, in `pdf-sandbox`'s confined worker alone | ADR 2138, ADR 4260 |
 | `syn`, `proc-macro2`, `unicode-ident`, `synstructure`, `archmage-macros`, `bytemuck_derive`, `curve25519-dalek-derive`, `enumflags2_derive`, `yoke-derive`, `zerovec-derive` | nothing: procedural macros, which run in the compiler | ADR 4260 |
-| `windows-sys`, `r-efi`, `errno`, `libm`, `crc32fast`, `simd-adler32`, `serde`, `serde_core`, `semver` | nothing on Linux: the lock lists them under packages above for another platform, a build script or a feature these two crates do not turn on — `crc32fast` and `simd-adler32` are what `flate2`'s `miniz_oxide` backend would add (ADR 4259) | ADR 4260 |
+| `crc32fast`, `simd-adler32` | an XFA `image`'s PNG data, decoded by `png` in the unconfined process under a byte budget: `crc32fast` checks its chunks and `simd-adler32`, under `fdeflate`, its zlib stream (ADR 7718) | ADR 7718, ADR 4260 |
+| `windows-sys`, `r-efi`, `errno`, `libm`, `serde`, `serde_core`, `semver` | nothing on Linux: the lock lists them under packages above for another platform, a build script or a feature these two crates do not turn on | ADR 4260 |
 
 **No `unsafe` in its source**: `adler2`, `autocfg`, `block-padding`, `bp256`, `bp384`, `cbc`,
 `cfg-if`, `cipher`, `cpubits`, `crypto-common`, `ctutils`, `des`, `digest`, `displaydoc`, `ecdsa`,
-`ed25519`, `ed25519-dalek`, `enough`, `ff`, `fiat-crypto`, `group`, `hayro-ccitt`, `hayro-jbig2`,
+`ed25519`, `ed25519-dalek`, `enough`, `fdeflate`, `ff`, `fiat-crypto`, `group`, `hayro-ccitt`, `hayro-jbig2`,
 `hayro-jpeg2000`, `hmac`, `icu_properties`, `icu_properties_data`, `litemap`, `miniz_oxide`,
-`p256`, `p384`, `p521`, `primefield`, `primeorder`, `quote`, `rand_core`, `rc2`, `rc4`,
+`p256`, `p384`, `p521`, `png`, `primefield`, `primeorder`, `quote`, `rand_core`, `rc2`, `rc4`,
 `read-fonts`, `rfc6979`, `ripemd`, `rustc_version`, `sec1`, `serde_derive`, `serdect`, `sha3`,
 `shake`, `signature`, `skrifa`, `stringprep`, `thiserror`, `thiserror-impl`, `tinyvec`,
 `tinyvec_macros`, `typenum`, `unicode-properties`, `windows-link`, `wnaf`, `xmlparser`, `zerofrom`,

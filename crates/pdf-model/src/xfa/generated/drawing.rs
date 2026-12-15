@@ -27,6 +27,9 @@
 //!   fill's at its rate (page 839);
 //! - a **line** runs corner to corner of the draw's nominal content region by its `slope`, its
 //!   cap the edge's (pages 687 and 769);
+//! - a **widget's border** is a border about the region the widget fills, drawn after the field's
+//!   and before the value (pages 38 and 54); a **check box** is the `check` module's, an
+//!   **image** the `picture` module's;
 //! - a **rectangle** is a border's outline on the content region, with no margin and no break
 //!   (page 824);
 //! - an **arc** follows the ellipse the content region bounds, counterclockwise from
@@ -62,16 +65,20 @@
 use std::sync::Arc;
 
 use pdf_render::{
-    BlendMode, Clip, Color, Command, DisplayList, DisplayListError, FillRule, LineCap, LineJoin,
-    Paint, Path, PathCommand, Point, Ramp, Shading, ShadingKind, Stroke as Pen, Transform,
+    BlendMode, Clip, Color, Command, DisplayList, DisplayListError, FillRule, ImageSource, LineCap,
+    LineJoin, Paint, Path, PathCommand, Point, Ramp, Shading, ShadingKind, Stroke as Pen,
+    Transform,
 };
-use xfa_form::layout::{Cut, Node, Rect};
+use xfa_form::layout::{Cut, Node, PlacedImage, Rect};
 use xfa_form::template::{
     Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, Outline, Rgb, Shade, Slope, Stroke,
     Toward,
 };
 
 use super::narrow;
+
+mod check;
+mod picture;
 
 /// The quarter circle's control-point distance for a cubic Bézier, as a fraction of the radius:
 /// `4/3 · tan(π/8)`.
@@ -87,7 +94,9 @@ const HATCH_WIDTH: f64 = 0.5;
 /// bound.
 const MAX_HATCH_LINES: f64 = 4096.0;
 
-/// Draws `node`'s border and figure into `list`, on a page `height` points tall.
+/// Draws `node`'s border, its widget's border and check box, its image and its figure into
+/// `list`, on a page `height` points tall, and returns why its image was not drawn where it was
+/// not.
 ///
 /// # Errors
 ///
@@ -96,7 +105,7 @@ pub(super) fn node(
     list: &mut DisplayList,
     node: &Node,
     height: f64,
-) -> Result<(), DisplayListError> {
+) -> Result<Option<String>, DisplayListError> {
     let mut painter = Painter {
         list,
         flip: Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, narrow(height)),
@@ -104,6 +113,20 @@ pub(super) fn node(
     if let Some(border) = &node.border {
         painter.border(border, node.extent, node.cut)?;
     }
+    // Pages 38 and 54: the widget's own border lies about the region it fills, inside the
+    // field's, and the widget draws on top of both.
+    if let Some(widget) = &node.widget {
+        if let Some(border) = &widget.border {
+            painter.border(border, widget.region, Cut::default())?;
+        }
+        if let Some(check) = &widget.check {
+            painter.check_box(check)?;
+        }
+    }
+    let refused = node
+        .image
+        .as_ref()
+        .and_then(|image| painter.image(image, height).err());
     match &node.figure {
         None => {}
         Some(Figure::Line { slope, hand, edge }) => painter.line(node.content, *slope, *hand, edge),
@@ -126,7 +149,7 @@ pub(super) fn node(
             painter.arc(&ellipse, *start, *sweep, *hand, edge);
         }
     }
-    Ok(())
+    Ok(refused)
 }
 
 /// Where the commands go, and the map into user space they are drawn under.
@@ -144,6 +167,29 @@ struct Mark {
 }
 
 impl Painter<'_> {
+    /// Decodes `image` and draws it where its `aspect` places it in its region (pages 750–751).
+    fn image(&mut self, image: &PlacedImage, height: f64) -> Result<(), String> {
+        let decoded = picture::decoded(&image.content)?;
+        let at = picture::placed(image.content.aspect, decoded.actual, image.region);
+        // The unit square, its top row at y = 1, onto the placed rectangle in user space.
+        self.list.push(Command::Image {
+            image: ImageSource::Decoded(decoded.image),
+            transform: Transform::new(
+                narrow(at.w),
+                0.0,
+                0.0,
+                narrow(at.h),
+                narrow(at.x),
+                narrow(height - at.bottom()),
+            ),
+            alpha: 1.0,
+            clip: None,
+            mask: None,
+            blend: BlendMode::Normal,
+        });
+        Ok(())
+    }
+
     fn border(&mut self, border: &Border, extent: Rect, cut: Cut) -> Result<(), DisplayListError> {
         if !border.visible {
             return Ok(());

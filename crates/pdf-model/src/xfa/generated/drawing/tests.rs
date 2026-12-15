@@ -3,12 +3,14 @@
 //! on a page 100 points tall (page 267, §8.3.2.3). Where the pages state nothing, the test names
 //! the module's choice it checks.
 
+use pdf_render::ImageSource;
 use pdf_render::{
     Color, Command, DisplayList, LineCap, Paint, PathCommand, Point, ShadingKind, Size,
 };
-use xfa_form::layout::{Cut, Node, Rect, Source};
+use xfa_form::layout::{CheckBox, Cut, Node, PlacedImage, Rect, Source, WidgetFrame};
 use xfa_form::template::{
-    Border, Corner, Edge, Figure, Fill, Hand, Hatch, Outline, Pen, Shade, Slope, Stroke, Toward,
+    Aspect, Border, Corner, Edge, Figure, Fill, Hand, Hatch, ImageContent, Mark, Outline, Pen,
+    Shade, Shape, Slope, Stroke, Toward,
 };
 
 const HEIGHT: f64 = 100.0;
@@ -34,6 +36,8 @@ fn drawn(border: Option<Border>, figure: Option<Figure>, cut: Cut) -> DisplayLis
         border,
         figure,
         cut,
+        widget: None,
+        image: None,
     };
     super::node(&mut list, &node, HEIGHT).expect("drawn");
     list
@@ -521,4 +525,197 @@ fn a_rectangle_is_an_outline_on_the_content_region() {
         Cut::default(),
     );
     assert_eq!(strokes(&list).len(), 8);
+}
+
+/// A field node holding `widget` and `image` in [`region`].
+fn field(widget: Option<WidgetFrame>, image: Option<PlacedImage>) -> (DisplayList, Option<String>) {
+    let mut list = DisplayList::new(Size::new(100.0, 100.0));
+    let node = Node {
+        source: Source::Draw(0),
+        parent: Some(0),
+        extent: region(),
+        content: region(),
+        visible: true,
+        text: Vec::new(),
+        border: None,
+        figure: None,
+        cut: Cut::default(),
+        widget,
+        image,
+    };
+    let refused = super::node(&mut list, &node, HEIGHT).expect("drawn");
+    (list, refused)
+}
+
+fn check_box(shape: Shape, mark: Mark, asserted: bool) -> WidgetFrame {
+    WidgetFrame {
+        region: region(),
+        border: None,
+        check: Some(CheckBox {
+            region: Rect {
+                x: 10.0,
+                y: 20.0,
+                w: 10.0,
+                h: 10.0,
+            },
+            shape,
+            mark,
+            asserted,
+            colour: [0, 0, 255],
+        }),
+    }
+}
+
+/// Pages 38 and 54: a widget's own border lies about the region it fills.
+#[test]
+fn a_widget_s_border_frames_its_region() {
+    let (list, _) = field(
+        Some(WidgetFrame {
+            region: region(),
+            border: Some(border(Outline {
+                edges: vec![edge(1.0)],
+                ..Outline::default()
+            })),
+            check: None,
+        }),
+        None,
+    );
+    // Four sides and their four default corners (page 38), the top from (10, 80) to (70, 80) in
+    // user space.
+    let drawn = strokes(&list);
+    assert_eq!(drawn.len(), 8);
+    assert!(
+        drawn
+            .iter()
+            .any(|stroke| (stroke.from.y - 80.0).abs() < 1e-6 && (stroke.to.y - 80.0).abs() < 1e-6)
+    );
+}
+
+/// Page 651 and the module's choices: an unasserted box is its outline alone, half a point of
+/// black inside its square; asserted, a square's default mark is a cross in the font's colour.
+#[test]
+fn a_check_box_draws_its_outline_and_its_mark_when_asserted() {
+    let (off, _) = field(Some(check_box(Shape::Square, Mark::Default, false)), None);
+    let outline = strokes(&off);
+    assert_eq!(outline.len(), 1);
+    assert_eq!(outline[0].width, 0.5);
+    let (on, _) = field(Some(check_box(Shape::Square, Mark::Default, true)), None);
+    let marked = strokes(&on);
+    assert_eq!(marked.len(), 2);
+    assert_eq!(marked[1].width, 1.0);
+    assert_eq!(marked[1].colour.b, 1.0);
+}
+
+/// Page 651: the filled marks — circle, square, diamond and star — are one fill each, the outline
+/// still stroked.
+#[test]
+fn a_filled_mark_is_one_fill_over_its_outline() {
+    for mark in [Mark::Circle, Mark::Square, Mark::Diamond, Mark::Star] {
+        let (list, _) = field(Some(check_box(Shape::Round, mark, true)), None);
+        let fills = list
+            .commands()
+            .iter()
+            .filter(|command| matches!(command, Command::Fill { .. }))
+            .count();
+        assert_eq!((mark, fills, strokes(&list).len()), (mark, 1, 1));
+    }
+}
+
+/// A 2 by 1 PNG, red then green, at 72 samples an inch.
+fn png() -> String {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("a header");
+        writer
+            .write_image_data(&[255, 0, 0, 0, 255, 0])
+            .expect("written");
+    }
+    encoded(&bytes)
+}
+
+/// RFC 2045's base64 of `bytes`, padded.
+fn encoded(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let mut word = [0_u8; 3];
+        word[..chunk.len()].copy_from_slice(chunk);
+        let bits = u32::from_be_bytes([0, word[0], word[1], word[2]]);
+        for (at, shift) in [18_u32, 12, 6, 0].into_iter().enumerate() {
+            if at <= chunk.len() {
+                out.push(char::from(ALPHABET[((bits >> shift) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn image(aspect: Aspect, data: String) -> PlacedImage {
+    PlacedImage {
+        content: ImageContent {
+            aspect,
+            content_type: Some("image/png".to_owned()),
+            data,
+            ..ImageContent::default()
+        },
+        region: region(),
+    }
+}
+
+/// Page 750: `fit` scales an image proportionally to the largest size inside the region — a 2 by 1
+/// image in a 60 by 40 region is 60 by 30 — placed at the region's top-left corner (the module's
+/// choice), its unit square mapped there in user space.
+#[test]
+fn a_fitted_png_is_drawn_at_the_largest_size_the_region_holds() {
+    let (list, refused) = field(None, Some(image(Aspect::Fit, png())));
+    assert_eq!(refused, None);
+    let placed = list
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            Command::Image {
+                image, transform, ..
+            } => Some((image.clone(), *transform)),
+            _ => None,
+        })
+        .expect("the image is drawn");
+    let ImageSource::Decoded(raster) = placed.0 else {
+        panic!("a decoded raster");
+    };
+    assert_eq!((raster.width, raster.height), (2, 1));
+    assert_eq!(&raster.data[..8], &[255, 0, 0, 255, 0, 255, 0, 255]);
+    let t = placed.1;
+    assert_eq!((t.a, t.d, t.e, t.f), (60.0, 30.0, 10.0, 50.0));
+}
+
+/// Page 750's five aspects, for a 2 by 1 point image in a 60 by 40 region.
+#[test]
+fn each_aspect_maps_the_image_as_page_750_says() {
+    let placed = |aspect| super::picture::placed(aspect, (2.0, 1.0), region());
+    let size = |rect: Rect| (rect.w, rect.h);
+    assert_eq!(size(placed(Aspect::Fit)), (60.0, 30.0));
+    assert_eq!(size(placed(Aspect::Actual)), (2.0, 1.0));
+    assert_eq!(size(placed(Aspect::Width)), (60.0, 30.0));
+    assert_eq!(size(placed(Aspect::Height)), (80.0, 40.0));
+    assert_eq!(size(placed(Aspect::Stretched)), (60.0, 40.0));
+}
+
+/// Page 751 and the sandbox: an external `href` is never fetched, a kind not decoded is refused
+/// by its content type, and neither is drawn.
+#[test]
+fn an_external_or_undecoded_image_is_refused_by_name() {
+    let mut external = image(Aspect::Fit, png());
+    external.content.href = Some("http://example.com/a.png".to_owned());
+    let (list, refused) = field(None, Some(external));
+    assert!(refused.is_some_and(|why| why.contains("never fetched")));
+    assert_eq!(list.commands().len(), 0);
+    let mut gif = image(Aspect::Fit, "R0lGODlhAQABAAAAACw=".to_owned());
+    gif.content.content_type = Some("image/gif".to_owned());
+    let (_, refused) = field(None, Some(gif));
+    assert!(refused.is_some_and(|why| why.contains("image/gif")));
 }

@@ -27,6 +27,9 @@ pdf-sandbox.workspace = true
 # names the two call sites and what removing them would cost.
 pdf-signature.workspace = true
 pdf-syntax.workspace = true
+# An XFA `image`'s PNG data (XFA 3.3 page 750), decoded under a byte budget; the crate was
+# already this workspace's PNG decoder (`print-job`, `pdf-archive-convert`). ADR 7718.
+png.workspace = true
 # §8.9.5's per-sample colour conversion, on a photograph, is embarrassingly parallel; see
 # `image::rows_per_band` for the measurement that decided the threshold.
 rayon.workspace = true
@@ -57,7 +60,6 @@ iai-callgrind.workspace = true
 # writer, whose integers the test states; nothing this crate ships writes a codestream.
 pdf-jpx-write.workspace = true
 pdfref.workspace = true
-png.workspace = true
 raster-compare.workspace = true
 read-fonts.workspace = true
 render-cpu.workspace = true

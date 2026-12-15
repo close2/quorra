@@ -25,6 +25,10 @@
 
 use crate::xml::{Element, Tree};
 
+mod widget;
+pub(crate) use widget::check_face;
+pub use widget::{Aspect, ImageContent, Mark, Shape, Transfer, Widget};
+
 use super::geometry::{Margin, margin_of, measurement};
 use super::{Noted, Presence, note};
 

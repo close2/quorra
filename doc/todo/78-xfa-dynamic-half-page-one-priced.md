@@ -288,12 +288,24 @@ radial shadings and clipped strokes (pages 734–735, 770–771, 806–807, 820,
 `rectangle` and `arc` (pages 37, 604–605, 768–769, 824). Dash lengths, the 3-D strokes' shades, a
 pattern's interval, a stipple's arrangement, a radial's extent and a circular arc's defective radius
 sentence are documented choices (ADR 7685). Captions' `placement` and `reserve` were already placed by
-the layout (pages 643–644; ADR 7581 wraps their text); an `inline` caption stays declined by name.
+the layout (pages 643–644; ADR 7581 wraps their text).
+
+**Built (ADRs 7717, 7718)**, widgets, an inline caption and images: a field's widget fills its usable
+region, its own `margin` insetting the value and adding to the natural size with page 54's default for
+a text widget in a border, its own `border` drawn about that region under the value (pages 38 and
+53–54); a check box its `size` square by `shape`, its `mark` drawn where the value is the on value
+(pages 650–651, 759); a choice list displayed open drawn closed and said to be (page 653); an `inline`
+caption of one line before the content's first line, on its baseline (pages 643–644); a `draw`'s
+`image` and an `imageEdit` field's value decoded — JPEG in the confined worker, PNG under a budget —
+and placed by `aspect` (pages 750–751), an unsized image 0 as page 54 allows. An external `href` is
+never fetched, and it, a `package` encoding, a CMYK JPEG and every other kind are refused by name.
+Where a check box lies, its outline and marks, and an image's corner and `actual` resolution are
+documented choices (ADRs 7717, 7718).
 
 **The next slices, in order**:
-1. **Drawing**: each `ui` (its widget and the widget's own `border`), an `inline` caption, images,
-   barcodes — each construction not drawn declined by name, which is what lets ADR 4294's switch be
-   wired.
+1. **Drawing**: barcodes (`xfa-barcode`, page 612's symbologies), a `draw`'s `ui`, an inline
+   caption of more than one line — each construction not drawn declined by name, which is what lets
+   ADR 4294's switch be wired.
 2. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 
