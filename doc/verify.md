@@ -645,14 +645,28 @@ cargo run --release -p hayro-compare --bin hayro-speed -- --per-document ...  # 
 tools/fuzz.sh lexer                               # or, without the two questions, by hand:
 cd fuzz && cargo +nightly fuzz run lexer         -- -runs=50000   # needs nightly
 cd fuzz && cargo +nightly fuzz run cmap          -- -runs=50000   # §9.7's CMap parser
-cd fuzz && cargo +nightly fuzz run crypt         -- -runs=50000   # §7.6's algorithms
+cd fuzz && cargo +nightly fuzz run to_unicode    -- -max_total_time=600 -timeout=20   # §9.10.3's ToUnicode CMap
+  # reader, a parser of its own beside §9.7's: parsed alone and on itself as a `usecmap` base, every
+  # one-byte code and every two-byte code the input spells looked up, no code's text longer than
+  # the stream. Seeded by `fuzz/seeds.sh` with the fonts' `/ToUnicode` streams, found from the
+  # reference since their own dictionaries name nothing (review 2366, Z01; ADR 7775).
+cd fuzz && cargo +nightly fuzz run crypt         -- -runs=50000 -rss_limit_mb=4096 -timeout=60   # §7.6's algorithms
 cd fuzz && cargo +nightly fuzz run variable_text -- -runs=50000   # §12.7.4.3's /DA and layout
+cd fuzz && cargo +nightly fuzz run rich_text     -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20   # rich text
+  # (Table 228, Table 177, XFA 3.3's grammar): the XHTML before the input's first NUL and the CSS after, as a rich text field's
+  # `/V` and `/DS` and a free text annotation's `/RC` and `/DS`, the page interpreted. Seeded by
+  # `fuzz/seed_rich_text.py` from the rich text tests' markup and styles (review 2366, Z02; ADR 7776).
 cd fuzz && cargo +nightly fuzz run forms_data    -- -runs=50000   # §12.7.8's FDF, §7.9.4's dates
   # **Seeded with FDF files** by `fuzz/seed_forms_data.py`: a corpus of dates alone never opens a
   # document, so its runs never reach `FormsData::read` (ADR 1423).
-cd fuzz && cargo +nightly fuzz run object        -- -runs=50000   # §7.3's object grammar
-cd fuzz && cargo +nightly fuzz run document      -- -runs=50000   # §7.5's file structure
-cd fuzz && cargo +nightly fuzz run serialize     -- -runs=50000   # §7.5's structure on the way
+cd fuzz && cargo +nightly fuzz run object        -- -runs=50000 -rss_limit_mb=4096 -timeout=60   # §7.3's object grammar
+cd fuzz && cargo +nightly fuzz run document      -- -runs=50000 -rss_limit_mb=4096 -timeout=60   # §7.5's file structure
+  # **`document`, `object`, `crypt`, `serialize` and `linearize` open under `Limits::DEFAULT`**, the
+  # limits every window opens with, so a nesting of 256 and a stream of a gibibyte are fuzzed as
+  # they ship; the 4 GiB RSS bound is the confined worker's ceiling, which one decoded stream at
+  # the product's bound fits (`tools/conformance/tests/fuzz_workspace.rs` holds it; review 2366,
+  # Z05; ADR 7774).
+cd fuzz && cargo +nightly fuzz run serialize     -- -runs=50000 -rss_limit_mb=4096 -timeout=60   # §7.5's structure on the way
   # *out*, the half of that clause RFC 0002's serializer made this project answerable for: a
   # document opened, every object copied into an assembly, the assembly written as a whole file,
   # and the result opened again by this reader. A crash is a defect; so is a file this reader wrote
@@ -865,6 +879,14 @@ cd fuzz && cargo +nightly fuzz run cms          -- -runs=50000   # §12.8.3.3's 
   # `cms.rs`'s `fixtures` module *builds* its signature values in Rust at test time, so the shapes
   # it constructs for §12.8.3's formats reach no corpus, and what the corpus has of them is what the
   # documents have (ADR 0215)
+cd fuzz && cargo +nightly fuzz run timestamp_token -- -runs=1000000   # RFC 3161's token read whole,
+  # through the CMS object and from the `TSTInfo`'s own bytes; every slice read is a part of the
+  # input. Seeded by `cms`'s recipe (review 2366, Z03; ADR 7777).
+cd fuzz && cargo +nightly fuzz run signed_document -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
+  # A signed document's readers under `Limits::DEFAULT`: every signature and usage rights
+  # signature's coverage, integrity, authenticity, token and ESS bindings, the locks, the
+  # permissions and §12.8.4.3's store. Seeded by `fuzz/seeds.sh` with the signed documents and the
+  # signature tests' fixtures (review 2366, Z03; ADR 7777).
 cd fuzz && cargo +nightly fuzz run revocation   -- -runs=1000000  # §12.8.4's revocation material:
   # `pdf_signature::revocation`'s two readers, RFC 5280 section 5.1's `CertificateList` and RFC 6960
   # section 4.2.1's `OCSPResponse`, both of which arrive as streams out of a stranger's file
@@ -1074,7 +1096,12 @@ cd fuzz && cargo +nightly fuzz run fetched_import -- -max_total_time=1200 -rss_l
   # 1527): Annex O's `fdf` fetched, or §12.7.6.2's submission answered, against a form with a field
   # tree, a check box, a choice and a template, in front or behind. Every answer is said, and said
   # about the document it names. Seeded by `fuzz/seed_fetched_import.py` under eight routes each.
-cd fuzz && cargo +nightly fuzz run linearize    -- -max_total_time=600 -rss_limit_mb=2048 -timeout=60
+cd fuzz && cargo +nightly fuzz run open         -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
+  # The reader's own open: `viewer_core::Viewer` handed the fuzzed file, then the page labels (each
+  # equal to `PageLabels::read`'s), the outline, the name trees' attachments, the articles, the
+  # collection, the properties and the signatures. Seeded by `fuzz/seeds.sh` with one document of
+  # each structure and set of entries read beyond page one (review 2366, Z04; ADR 7778).
+cd fuzz && cargo +nightly fuzz run linearize    -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
   # Annex F both ways: `linearize::state` on the input, and `serialize_linearized`'s file opened
   # again and found linearised with `/L` its length and `/N` the plan's pages (ADRs 1293, 1309).
   # Seeded by `fuzz/seeds.sh` with the smallest document of each file structure and order of page

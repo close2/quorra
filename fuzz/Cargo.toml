@@ -137,8 +137,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "open"
+path = "fuzz_targets/open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "cmap"
 path = "fuzz_targets/cmap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "to_unicode"
+path = "fuzz_targets/to_unicode.rs"
 test = false
 doc = false
 bench = false
@@ -153,6 +167,13 @@ bench = false
 [[bin]]
 name = "variable_text"
 path = "fuzz_targets/variable_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rich_text"
+path = "fuzz_targets/rich_text.rs"
 test = false
 doc = false
 bench = false
@@ -186,6 +207,20 @@ bench = false
 [[bin]]
 name = "cms"
 path = "fuzz_targets/cms.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "timestamp_token"
+path = "fuzz_targets/timestamp_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signed_document"
+path = "fuzz_targets/signed_document.rs"
 test = false
 doc = false
 bench = false

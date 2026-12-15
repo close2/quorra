@@ -562,7 +562,7 @@ const ICON_SIZE: f32 = 20.0;
 /// verdict, with `poppler` and `mupdf` drawing an icon and `ghostscript` and `hayro` drawing
 /// nothing. Found by `doc/todo/00`'s step 7 sweep at −1.783 of 255, which is the only instrument
 /// that sees a page this tree is not drawing.
-fn anchored_icon(subtype: &[u8], rect: [f32; 4]) -> Option<[f32; 4]> {
+pub(crate) fn anchored_icon(subtype: &[u8], rect: [f32; 4]) -> Option<[f32; 4]> {
     if subtype != b"Text" {
         return None;
     }
@@ -2189,7 +2189,7 @@ fn fixed_print(
 }
 
 /// Whether a rectangle covers no area, in either axis.
-fn is_empty(rect: [f32; 4]) -> bool {
+pub(crate) fn is_empty(rect: [f32; 4]) -> bool {
     rect[2] - rect[0] <= 0.0 || rect[3] - rect[1] <= 0.0
 }
 

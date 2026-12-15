@@ -251,6 +251,22 @@ seed() {
     xfdf) cp --update=none "$tree"/crates/pdf-model/tests/xfdf/*.xfdf "$root/$t/" ;;
     # §12.8's ASN.1, by the routes each seeder's own header names.
     cms) documents | python3 "$here/seed_cms.py" "$root/$t" - ;;
+    # RFC 3161's token: the CMS objects `cms` is seeded with, a document timestamp's among them
+    # (review 2366, Z03).
+    timestamp_token) documents | python3 "$here/seed_cms.py" "$root/$t" - ;;
+    # A signed document's readers: the signed documents on the disk and the signature tests'
+    # fixtures, one of each structure and set of signature entries (review 2366, Z03).
+    signed_document)
+        { documents; find -L "$tree/crates/pdf-signature/tests/fixtures" -name '*.pdf' -print0; } \
+            | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
+        ;;
+    # The reader's open: one document of each structure and each set of entries read beyond page
+    # one (review 2366, Z04).
+    open) documents | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null ;;
+    # A font's `/ToUnicode` CMap, found from the font's reference (review 2366, Z01).
+    to_unicode) documents | python3 "$here/seed_streams.py" "$t" "$root/$t" - ;;
+    # Rich text's markup and styles (Table 228, Table 177), as the rich text tests state them (review 2366, Z02).
+    rich_text) python3 "$here/seed_rich_text.py" "$root/$t" > /dev/null ;;
     # §12.8.3.4.4's stored policy document under its three syntaxes; no corpus document stores one.
     policy_document) python3 "$here/seed_policy_document.py" "$root/$t" > /dev/null ;;
     revocation) documents | python3 "$here/seed_revocation.py" "$root/$t" - ;;

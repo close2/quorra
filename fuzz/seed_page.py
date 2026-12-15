@@ -244,9 +244,37 @@ def page_shape(data):
     )
 
 
+# What the reader's open reads beyond page one, by the name each entry is stated under: the trees
+# and the lists, not every entry the catalogue may state, which would keep a seed per document.
+OPENED = (b"PageLabels", b"Outlines", b"Names", b"Dests", b"Threads", b"Collection")
+# What a signed document's readers read: the signature, its locks and permissions, the store.
+SIGNED = (b"ByteRange", b"DSS", b"VRI", b"Perms", b"DocMDP", b"UR3", b"Lock", b"TransformParams",
+          b"OCSPs", b"CRLs", b"Certs")
+SIGNED_AT_ALL = re.compile(rb"/(?:ByteRange|DSS)\b")
+
+
+def stated(data, keys):
+    """Which of `keys` the document's bytes state as a name."""
+    return frozenset(key for key in keys if re.search(rb"/" + key + rb"\b", data))
+
+
+def names_of(data, key):
+    """Every name `/key` is given in the document's bytes."""
+    return frozenset(re.findall(rb"/" + key + rb"\s*/([\w.]+)", data))
+
+
 # Each target's seeds out of one document, as `(shape, seed)` pairs.
 SEEDS = {
     "page": lambda data: [(page_shape(data), data)],
+    # The reader's open reads what a document states beyond page one: one document of each file
+    # structure and each set of those entries (review 2366, Z04).
+    "open": lambda data: [(structure(data) + (stated(data, OPENED),), data)],
+    # A signed document's readers: only documents stating a signature or a store, one of each
+    # structure and each set of sub-filters and store entries (review 2366, Z03).
+    "signed_document": lambda data: (
+        [(structure(data) + (stated(data, SIGNED), names_of(data, b"SubFilter")), data)]
+        if SIGNED_AT_ALL.search(data) else []
+    ),
     "lexer": lambda data: [(lexical(data), data)],
     "object": lambda data: [(grammar(body), body) for body in objects(data)],
     "document": lambda data: [(structure(data), data)],

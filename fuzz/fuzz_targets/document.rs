@@ -14,13 +14,9 @@ use libfuzzer_sys::fuzz_target;
 use pdf_syntax::{Document, Limits, Object};
 
 fuzz_target!(|data: &[u8]| {
-    let limits = Limits {
-        max_depth: 32,
-        max_array_len: 4096,
-        max_dict_len: 256,
-        max_string_len: 1 << 16,
-        max_stream_len: 1 << 22,
-    };
+    // `Limits::DEFAULT`, the limits every window opens with: a fuzzed configuration the product
+    // never ships fuzzes neither the nesting nor the sizes it does (review 2366, Z05; ADR 7774).
+    let limits = Limits::DEFAULT;
 
     let Ok(document) = Document::open_with_limits(data.to_vec(), limits) else {
         return;

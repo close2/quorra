@@ -11,15 +11,9 @@ use libfuzzer_sys::fuzz_target;
 use pdf_syntax::{Limits, Parser};
 
 fuzz_target!(|data: &[u8]| {
-    // Tighter than the default so the limit paths are reached by short inputs, which is
-    // where a fuzzer spends most of its time.
-    let limits = Limits {
-        max_depth: 32,
-        max_array_len: 1024,
-        max_dict_len: 256,
-        max_string_len: 1 << 16,
-        max_stream_len: 1 << 20,
-    };
+    // `Limits::DEFAULT`, the limits every window opens with: a fuzzed configuration the product
+    // never ships fuzzes neither the nesting nor the sizes it does (review 2366, Z05; ADR 7774).
+    let limits = Limits::DEFAULT;
 
     let mut parser = Parser::with_limits(data, limits);
     let mut last = parser.position();

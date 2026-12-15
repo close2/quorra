@@ -288,3 +288,54 @@ fn the_target_sweep_names_each_planted_lack() {
         "a prefix is not a line, a comment is not an arm, and one arm may name two targets"
     );
 }
+
+/// Whether a target's source builds `pdf_syntax::Limits` of its own rather than opening with the
+/// product's: it imports the type from `pdf_syntax` and writes a `Limits {` literal.
+///
+/// A literal is the only way to state a bound the product does not use, so its absence is the
+/// whole property; `Limits::DEFAULT` and `Limits::default()` are the same value.
+fn builds_its_own_limits(source: &str) -> bool {
+    let imported = source.lines().any(|line| {
+        line.trim_start().starts_with("use pdf_syntax::")
+            && line
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| word == "Limits")
+    });
+    imported && source.contains("Limits {")
+}
+
+/// Every fuzz target that opens a document with `pdf_syntax`'s limits opens it with the ones every
+/// window opens with, `Limits::DEFAULT` (`crates/viewer-core/src/viewer/opening.rs`): a target
+/// that fuzzes under tighter bounds fuzzes a configuration the product never ships, and leaves
+/// the nesting and the sizes between the two unfuzzed (review 2366, Z05; ADR 7774).
+#[test]
+fn every_fuzz_target_opens_under_the_products_limits() {
+    let root = conformance::workspace_root();
+    let all = targets(&root);
+    assert!(!all.is_empty(), "the sweep read no fuzz target");
+    let own: Vec<&String> = all
+        .iter()
+        .filter(|target| {
+            builds_its_own_limits(&read(&root, &format!("fuzz/fuzz_targets/{target}.rs")))
+        })
+        .collect();
+    assert!(
+        own.is_empty(),
+        "these fuzz targets state `pdf_syntax::Limits` of their own rather than \
+         `Limits::DEFAULT`: {own:?}"
+    );
+}
+
+#[test]
+fn the_limits_sweep_names_a_planted_literal_and_passes_the_default() {
+    let tight = "use pdf_syntax::{Document, Limits};\n\
+                 let limits = Limits {\n    max_depth: 32,\n};\n";
+    let product = "use pdf_syntax::{Document, Limits};\nlet limits = Limits::DEFAULT;\n";
+    let other = "use print_job::xps::{Limits, read};\nlet limits = Limits {\n};\n";
+    assert!(builds_its_own_limits(tight));
+    assert!(!builds_its_own_limits(product));
+    assert!(
+        !builds_its_own_limits(other),
+        "another crate's `Limits` is that crate's business"
+    );
+}

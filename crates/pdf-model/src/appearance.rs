@@ -234,12 +234,19 @@ pub fn for_annotation_in(
         .as_name()
         .map(|name| name.as_bytes().to_vec())?;
     let rect = crate::annotation::rectangle(document, annotation, "Rect")?;
+    // **The square the viewer draws a text note's icon on, and not `/Rect`** (§12.5.6.4, ADR
+    // 7773): `annotation::anchored_icon` is the one answer to where the icon goes, and the form
+    // keeps `/Rect` as its `/BBox`, so §12.5.5's map is the identity and the written icon lands
+    // where this viewer draws it.
+    let anchored = crate::annotation::anchored_icon(&subtype, rect);
+    // not a repair: every subtype but `Text` is placed on `/Rect` itself, the file's own value.
+    let placed = anchored.unwrap_or(rect);
     let built = construct(
         document,
         annotation,
         &subtype,
         crate::view::AnnotationView::default(),
-        rect,
+        placed,
         &LayoutFonts::new(document),
     );
     let drawn = built.content.is_some();
@@ -263,14 +270,24 @@ pub fn for_annotation_in(
                 annotation,
                 &subtype,
                 crate::view::AnnotationView::default(),
-                rect,
+                placed,
                 &LayoutFonts::without_the_stand_in_report(document),
             );
             (again.report.is_none() && again.content == built.content).then(|| name.clone())
         }
         _ => None,
     };
-    let owed = built.report.or(unwritten);
+    // §12.5.5 maps the form's `/BBox` onto `/Rect`, so over a `/Rect` with no area no written
+    // appearance shows anything, while this viewer draws the note's icon on its own square. The
+    // two cannot agree without a different `/Rect`, which is the writer's to choose and not this
+    // function's, so the stream is a partial rendering and says so (ADR 7773).
+    let unshowable = (anchored.is_some() && crate::annotation::is_empty(rect)).then(|| {
+        String::from(
+            "§12.5.6.4's icon: §12.5.5 maps a written appearance onto a /Rect with no area, \
+             which shows nothing where this viewer draws the note's icon",
+        )
+    });
+    let owed = built.report.or(unwritten).or(unshowable);
     Some(Written {
         // An annotation that draws nothing gets an empty stream rather than none: drawing
         // nothing is what its own entries state, and an empty form `XObject` says exactly that.
@@ -7892,5 +7909,117 @@ mod opacity_tests {
             assert_eq!(stated(&resources), None);
             assert!(!content.starts_with(b"/AnnotationOpacity"));
         }
+    }
+}
+
+#[cfg(test)]
+mod text_icon_tests {
+    use pdf_syntax::{Document, Limits, Object, ObjectId};
+
+    use super::{SubsetNames, Written, for_annotation_in};
+
+    /// The written appearance of a `Text` annotation stating `rect` and no `/AP`.
+    fn written(rect: &str) -> Written {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [] /Count 0 >>".to_owned(),
+            format!("<< /Type /Annot /Subtype /Text /Name /Note /Rect [{rect}] /C [1 1 0] >>"),
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (index, object) in objects.iter().enumerate() {
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        bytes.extend_from_slice(b"trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n");
+        let document = Document::open_with_limits(bytes, Limits::DEFAULT).expect("it opens");
+        let annotation = document
+            .get(ObjectId::new(3, 0))
+            .as_dict()
+            .cloned()
+            .expect("object 3 is the annotation");
+        for_annotation_in(&document, &annotation, &mut SubsetNames::default())
+            .expect("a text note is constructed")
+    }
+
+    /// Every point the content's path operators reach: `m`, `l` and `c`'s operands, and `re`'s
+    /// two corners.
+    fn points(content: &[u8]) -> Vec<[f32; 2]> {
+        let mut operands: Vec<f32> = Vec::new();
+        let mut found = Vec::new();
+        for token in content
+            .split(u8::is_ascii_whitespace)
+            .filter(|t| !t.is_empty())
+        {
+            let token = std::str::from_utf8(token).expect("the content is ASCII");
+            if let Ok(number) = token.parse::<f32>() {
+                operands.push(number);
+                continue;
+            }
+            match (token, operands.as_slice()) {
+                ("m" | "l", &[x, y]) => found.push([x, y]),
+                ("c", &[x1, y1, x2, y2, x3, y3]) => found.extend([[x1, y1], [x2, y2], [x3, y3]]),
+                ("re", &[x, y, w, h]) => found.extend([[x, y], [x + w, y + h]]),
+                _ => {}
+            }
+            operands.clear();
+        }
+        found
+    }
+
+    /// ISO 32000-2 §12.5.6.4 attaches a text annotation to a point and gives its icon a fixed size,
+    /// so a written appearance draws the icon on the twenty-unit square `annotation::anchored_icon`
+    /// hangs from `/Rect`'s upper-left corner — the square this viewer draws it on — while the
+    /// form's `/BBox` stays `/Rect`, which makes §12.5.5's map the identity (ADR 7773).
+    #[test]
+    fn a_written_text_icon_sits_where_the_viewer_draws_it() {
+        let built = written("100 100 300 140");
+        assert!(built.drawn);
+        assert_eq!(built.owed, None);
+        let Object::Stream(stream) = built.stream else {
+            panic!("the construction is a stream");
+        };
+        let bbox: Vec<f64> = stream
+            .dict
+            .get("BBox")
+            .and_then(Object::as_array)
+            .expect("the form states a box")
+            .iter()
+            .filter_map(Object::as_number)
+            .collect();
+        assert_eq!(bbox, [100.0, 100.0, 300.0, 140.0]);
+
+        let square = crate::annotation::anchored_icon(b"Text", [100.0, 100.0, 300.0, 140.0])
+            .expect("a text note has a square");
+        assert_eq!(square, [100.0, 120.0, 120.0, 140.0]);
+        let reached = points(&stream.data);
+        assert!(!reached.is_empty(), "the icon is drawn");
+        let tolerance = 1e-3;
+        for [x, y] in reached {
+            assert!(
+                x >= square[0] - tolerance
+                    && x <= square[2] + tolerance
+                    && y >= square[1] - tolerance
+                    && y <= square[3] + tolerance,
+                "({x}, {y}) lies outside the square the viewer draws the icon on"
+            );
+        }
+    }
+
+    /// Over a `/Rect` with no area §12.5.5 shows no written appearance, where this viewer draws
+    /// the icon on its square: the stream says it is a partial rendering rather than passing as
+    /// the viewer's drawing.
+    #[test]
+    fn a_written_text_icon_over_a_rect_of_no_area_is_owed() {
+        let built = written("50 50 50 50");
+        assert!(built.drawn);
+        assert!(
+            built
+                .owed
+                .as_deref()
+                .is_some_and(|owed| owed.contains("§12.5.6.4")),
+            "{:?}",
+            built.owed
+        );
     }
 }

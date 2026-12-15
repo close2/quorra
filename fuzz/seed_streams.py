@@ -12,6 +12,8 @@ the target never looks at:
     xmp            a metadata stream's decoded packet (§14.3.2, `/Type /Metadata`)
     sfnt           an embedded TrueType program (§9.9, a stream stating `/Length1` and no `/Length2`)
     cmap           an embedded CMap file (§9.7.5.3, `/Type /CMap`)
+    to_unicode     a font's `/ToUnicode` CMap (§9.10.3), found from the font's reference to it,
+                   since its own dictionary normally states only `/Length` and `/Filter`
     ccitt          a `CCITTFaxDecode` stream's coded bytes behind the six head bytes `ccitt.rs`
                    reads its Table 11 parameters from, taken from the stream's own `/DecodeParms`
     crypt          the inside of a `/Filter /Standard` encryption dictionary (§7.6.4, Table 21),
@@ -63,7 +65,7 @@ from seed_shape import Smallest, bucket, mapped, names_any, text_forms
 
 MAX_SEED = 256 * 1024
 MAX_DICTIONARY = 8 * 1024
-TARGETS = ("xmp", "sfnt", "cmap", "ccitt", "crypt", "variable_text", "jpeg_bands", "cff_write", "type1_write")
+TARGETS = ("xmp", "sfnt", "cmap", "to_unicode", "ccitt", "crypt", "variable_text", "jpeg_bands", "cff_write", "type1_write")
 # What a document must state in the clear to hold a seed for each target: the name its stream
 # dictionary, its security dictionary or its field carries. A document naming none is passed over
 # by a search through its map, which is how the 126 GB is read in minutes; one naming it is read
@@ -74,6 +76,7 @@ NEEDLES = {
     "xmp": b"/Metadata",
     "sfnt": b"/Length1",
     "cmap": b"/CMap",
+    "to_unicode": b"/ToUnicode",
     "ccitt": b"CCITTFax",
     "crypt": b"/Standard",
     "variable_text": b"/DA",
@@ -560,6 +563,7 @@ SHAPES = {
     "xmp": xmp_shape,
     "sfnt": sfnt_shape,
     "cmap": cmap_shape,
+    "to_unicode": cmap_shape,
     "ccitt": ccitt_shape,
     "crypt": crypt_shape,
     "variable_text": variable_text_shape,
@@ -589,12 +593,51 @@ def type1_shape(program):
     return (program[:2], len(program).bit_length())
 
 
+TO_UNICODE = re.compile(rb"/ToUnicode\s+(\d+)\s+(\d+)\s+R")
+NUMBERED = re.compile(rb"(?<!\d)(\d+)\s+(\d+)\s+obj\b")
+# The most `/ToUnicode` maps read out of one document: a document's maps come from one producer,
+# and its first few state the shapes its others do.
+MOST_TO_UNICODE = 8
+# A document past this is not read for `to_unicode`, as for `jpeg_bands`: nearly every document
+# names a `/ToUnicode`, so the needle passes over almost none, and a map's shape is its producer's
+# rather than a property of a long document.
+MAX_TO_UNICODE_DOCUMENT = 4 * 1024 * 1024
+
+
+def to_unicode_maps(data):
+    """Each `/ToUnicode` stream a font names by reference, decoded: the reference is the needle,
+    because the stream it names states nothing of its own a search could find (review 2366,
+    Z01). The objects are indexed in one pass, so a document is read twice and not once per
+    reference."""
+    wanted = []
+    for reference in TO_UNICODE.finditer(data):
+        key = (reference.group(1), reference.group(2))
+        if key not in wanted:
+            wanted.append(key)
+            if len(wanted) == MOST_TO_UNICODE:
+                break
+    if not wanted:
+        return
+    openings = {}
+    for opening in NUMBERED.finditer(data):
+        openings.setdefault((opening.group(1), opening.group(2)), opening.end())
+    for key in wanted:
+        if key in openings:
+            for dictionary, body in streams_from(data, openings[key]):
+                out = decoded(dictionary, body)
+                if out:
+                    yield out
+
+
 def seeds(target, data):
     if target == "crypt":
         yield from standard_security_dictionaries(data)
         return
     if target == "variable_text":
         yield from field_halves(data)
+        return
+    if target == "to_unicode":
+        yield from to_unicode_maps(data)
         return
     for dictionary, body in named_streams(data, NEEDLES[target]):
         if target == "jpeg_bands":
@@ -638,6 +681,8 @@ def main(argv):
         documents += 1
         try:
             if target == "jpeg_bands" and not states_dct(path):
+                continue
+            if target == "to_unicode" and os.path.getsize(path) > MAX_TO_UNICODE_DOCUMENT:
                 continue
             with mapped(path) as data:
                 if not names_any(data, (NEEDLES[target],)):
