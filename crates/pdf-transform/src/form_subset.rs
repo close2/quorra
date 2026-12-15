@@ -88,6 +88,11 @@ impl FormSubset {
         subset
     }
 
+    /// The fully qualified name of every field that does not cross, in walk order.
+    pub(crate) fn names(&self) -> &[Vec<u8>] {
+        &self.names
+    }
+
     /// Whether this object is a field or widget that does not cross.
     pub(crate) fn prunes(&self, id: ObjectId) -> bool {
         self.pruned.contains(&id)

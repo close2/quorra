@@ -1040,3 +1040,171 @@ fn the_only_page_is_replaced_and_a_missing_one_is_refused() {
         "{refused:?}"
     );
 }
+
+/// A file of these objects, numbered from 1, with object 1 as its catalog.
+fn file_of(objects: &[&str]) -> Vec<u8> {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = bytes.len();
+    let size = objects.len() + 1;
+    bytes.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    bytes
+}
+
+/// Three pages, and page 3 named by every kind of referrer §12.3.2.1 lists: two links and a link
+/// written straight into `/Annots` on page 1 (one keeping Table 176's `/PA`), an outline item
+/// through a named destination, the catalog's `/Dests`, and `/OpenAction`. Page 3 also holds the
+/// only widget of the field `Only`, and one of the two widgets of the field `Both`.
+fn named_from_everywhere() -> Vec<u8> {
+    file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R /Dests << /Three [5 0 R /Fit] /One [3 0 \
+         R /Fit] >> /OpenAction [5 0 R /Fit] /AcroForm << /Fields [12 0 R 13 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [6 0 R 7 0 R 8 0 R << \
+         /Type /Annot /Subtype /Link /Rect [0 0 5 5] /Dest /Three >>] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [14 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [12 0 R 15 0 R] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest [5 0 R /Fit] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /GoTo /D [5 0 R /XYZ 0 0 0] \
+         >> /PA << /S /URI /URI (https://example.org/) >> >>",
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest [4 0 R /Fit] >>",
+        "<< /Type /Outlines /First 10 0 R /Last 11 0 R /Count 2 >>",
+        "<< /Title (Three) /Parent 9 0 R /Next 11 0 R /Dest /Three >>",
+        "<< /Title (Two) /Parent 9 0 R /Prev 10 0 R /A << /S /GoTo /D [4 0 R /Fit] >> >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Only) /Ff 2 /Rect [0 0 10 10] /P 5 0 R >>",
+        "<< /FT /Tx /T (Both) /Kids [14 0 R 15 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 13 0 R /Rect [0 0 10 10] /P 4 0 R >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 13 0 R /Rect [0 0 10 10] /P 5 0 R >>",
+    ])
+}
+
+/// The one warning whose text holds `needle`.
+fn warned<'a>(warnings: &'a [String], needle: &str) -> &'a str {
+    assert!(
+        warnings.iter().any(|detail| detail.contains(needle)),
+        "a warning holding {needle:?}: {warnings:?}"
+    );
+    warnings
+        .iter()
+        .find(|detail| detail.contains(needle))
+        .map(String::as_str)
+        .expect("a warning holding the needle")
+}
+
+/// Every referrer to a deleted page is kept as §7.3.10's null and counted by kind.
+///
+/// §12.3.2.2 makes a destination's page "an indirect reference to a page object", and §7.5.6
+/// frees the deleted one, so each referrer names nothing; §7.3.10 has a reader treat that as
+/// null, and RFC 0002 section 6.1 has it said rather than left silent (ADR 7469). The outline
+/// item stays — Table 151's `/Title` is still a heading — and the link to page 2 is untouched.
+#[test]
+fn every_referrer_to_a_deleted_page_is_counted_by_kind() {
+    let source = named_from_everywhere();
+    let (updated, warnings) = amend(&source, Edit::DeletePage { page: 3 }, None).expect("deleted");
+    appended(&source, &updated);
+    let line = warned(&warnings, "§12.3.2.2");
+    for kind in [
+        "2 annotation(s) on the pages that stay",
+        "1 outline item(s)",
+        "1 named destination(s) (\"Three\")",
+        "the catalog's /OpenAction",
+    ] {
+        assert!(line.contains(kind), "{kind:?} in {line:?}");
+    }
+    let after = read(&updated);
+    let outline = after.get_key_of(
+        pdf_syntax::object::ObjectId {
+            number: 9,
+            generation: 0,
+        },
+        "First",
+    );
+    assert!(
+        outline.is_some(),
+        "the outline item keeps its place: deleting it would rebuild the producer's chain"
+    );
+}
+
+/// A link whose `/PA` kept the URI action it had is given that action back, as Table 176 says a
+/// processor may: "so that it can be changed back in case the target page for the go-to action
+/// is subsequently deleted".
+#[test]
+fn a_link_that_kept_its_uri_action_is_given_it_back() {
+    let source = named_from_everywhere();
+    let (updated, warnings) = amend(&source, Edit::DeletePage { page: 3 }, None).expect("deleted");
+    warned(
+        &warnings,
+        "1 link(s) to page 3 now perform that action again",
+    );
+    let after = read(&updated);
+    let link = after.get(pdf_syntax::object::ObjectId {
+        number: 7,
+        generation: 0,
+    });
+    let link = link.as_dict().expect("the link is still an annotation");
+    let action = after.get_key(link, "A");
+    let action = action.as_dict().expect("an action");
+    assert_eq!(
+        after
+            .get_key(action, "S")
+            .as_name()
+            .map(|name| name.as_bytes().to_vec()),
+        Some(b"URI".to_vec()),
+        "the action is the URI one /PA kept"
+    );
+    assert!(
+        link.get("Dest").is_none(),
+        "Table 176: /Dest is \"not permitted if an A entry is present\""
+    );
+    let untouched = after.get(pdf_syntax::object::ObjectId {
+        number: 8,
+        generation: 0,
+    });
+    assert!(
+        untouched
+            .as_dict()
+            .is_some_and(|link| link.get("Dest").is_some()),
+        "a link to a page that stays is not touched"
+    );
+}
+
+/// A field whose every widget was on the deleted page is named; a field with a widget left on
+/// another page is not (§12.7.4.1, `doc/questions/A1227`'s rule read the other way round).
+#[test]
+fn a_field_left_without_a_widget_is_named() {
+    let (_, warnings) =
+        amend(&named_from_everywhere(), Edit::DeletePage { page: 3 }, None).expect("deleted");
+    let line = warned(&warnings, "§12.7.4.1");
+    assert!(
+        line.contains("1 form field(s)") && line.contains("\"Only\""),
+        "{line}"
+    );
+    assert!(
+        !line.contains("Both"),
+        "Both keeps its widget on page 2: {line}"
+    );
+}
+
+/// A replaced page is freed as a deleted one is, so its referrers are counted the same way.
+#[test]
+fn a_replaced_page_s_referrers_are_counted_too() {
+    let (_, warnings) = amend(
+        &named_from_everywhere(),
+        Edit::ReplacePage { from: 1, page: 3 },
+        Some(&one_page_showing("HERE")),
+    )
+    .expect("replaced");
+    let line = warned(&warnings, "§12.3.2.2");
+    assert!(line.contains("the catalog's /OpenAction"), "{line}");
+    warned(&warnings, "\"Only\"");
+}

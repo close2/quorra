@@ -56,7 +56,10 @@
 //!
 //! and §12.3.2.2 makes a destination "an indirect reference to a page object", so an outline
 //! item, an `/OpenAction` or a link pointing at the deleted page resolves to null — which is
-//! exactly what `pages --delete` produces in its rewritten file, by the same clause.
+//! what `pages --delete` produces in its rewritten file, by the same clause. Each such referrer
+//! is counted by kind and said, a link whose Table 176 `/PA` kept the URI action it had before is
+//! given that action back, and a field whose every widget was on the page is named
+//! (`referrers`, ADR 7469).
 //!
 //! ## `InsertPages` — another document's pages carried in
 //!
@@ -151,6 +154,7 @@ use crate::merge::inherited;
 use crate::pattern::{Fill, Pattern};
 use crate::{Origin, Output, Refusal, Report, Sinks, Warning};
 
+mod referrers;
 mod structure;
 
 /// One document edited in place.
@@ -675,7 +679,7 @@ fn delete_page(
         &mut fresh,
         &mut replacements,
     );
-    report.warnings.push(left_in_the_file(at, page));
+    answer_the_freed_page(document, victim, at, page, &mut replacements, report);
     let because = unshown(
         document,
         None,
@@ -949,6 +953,25 @@ fn carry_pages(
     })
 }
 
+/// What a page an update frees leaves behind, said: its bytes, kept by §7.5.6, and everything
+/// that named it, with the links Table 176's `/PA` changes back written into the update
+/// ([`referrers`], ADR 7469).
+fn answer_the_freed_page(
+    document: &Document,
+    victim: ObjectId,
+    at: usize,
+    page: usize,
+    replacements: &mut BTreeMap<ObjectId, Object>,
+    report: &mut Report,
+) {
+    report.warnings.push(left_in_the_file(at, page));
+    let referrers = referrers::Referrers::of(document, victim);
+    for (id, restored) in referrers.restored() {
+        replacements.entry(*id).or_insert_with(|| restored.clone());
+    }
+    report.warnings.extend(referrers.warnings(at, page));
+}
+
 /// The warning a page taken out of the tree is given: §7.5.6 frees the object and keeps its bytes.
 fn left_in_the_file(at: usize, page: usize) -> Warning {
     Warning {
@@ -1090,8 +1113,7 @@ fn replace_page(
 
     report_losses(incoming, from, &stripped, grafted, report);
     report_recovered(incoming, from, carried_count, report);
-    report.warnings.push(left_in_the_file(at, page));
-
+    answer_the_freed_page(document, victim, at, page, &mut replacements, report);
     let because = unshown(document, Some(incoming), grafted, &REPLACED);
     let (bytes, settlement) = written(document, replacements, because, &[victim], at)?;
     Ok((

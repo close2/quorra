@@ -220,10 +220,12 @@ pub(super) const WRITER_EMITS: &[&str] = &[
 
 /// This family's rows of [`super::refused_by_name_rows`].
 pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
-    // ISO 19005-4 section 6.7.5's history entries.
+    // ISO 19005-4 section 6.7.5's history entries. Completing an entry would be
+    // writing a provenance nobody has, but removing it invents nothing, and that removal under
+    // `metadata-property` is the remedy owed (ADR 7471).
     (
         "metadata/provenance-recorded-action-fields-four",
-        Because::TheFence(HISTORY_IS_WHAT_HAPPENED),
+        Because::NotBuiltYet(HISTORY_ENTRY_NOT_CUT_YET),
     ),
 ];
 
@@ -247,13 +249,14 @@ const CONTAINER_DESCRIBES_SHAPE: &str = "an extension schema this file uses and 
      a description of the shape of the producer's metadata and no statement of what it means; \
      the report names every schema described";
 
-/// Why a producer's incomplete XMP history entry is not completed.
-const HISTORY_IS_WHAT_HAPPENED: &str = "ISO 19005-4 section 6.7.5 requires every action recorded \
-     in the XMP history to state what was done and when. An entry missing either records \
-     something this converter did not witness, so filling it in would be writing down a \
-     provenance nobody has — doc/questions/A48's line, and the opposite of what an audit trail \
-     is for. This converter adds its own history entries for what it does \
-     (doc/pdf-a-conversion-limits.md section 4.2); it does not complete a producer's";
+/// Why a producer's incomplete XMP history entry is refused today, and what is owed instead.
+const HISTORY_ENTRY_NOT_CUT_YET: &str = "ISO 19005-4 section 6.7.5 requires every action \
+     recorded in the XMP history to state what was done and when. An entry missing either is \
+     never completed here: that would be writing down a provenance nobody has \
+     (doc/questions/A48). Removing the incomplete entry, named in the report and in this \
+     conversion's own history entry under the loss metadata-property, invents nothing and is \
+     the remedy owed (doc/adr/7471); this converter's packet editors do not cut a history entry \
+     yet";
 
 /// What cutting character data outside every simple value asserts (`doc/adr/3913`).
 const STRAY_CHARACTER_DATA_REINTERPRETS: &str = "an XMP packet in this file held character \

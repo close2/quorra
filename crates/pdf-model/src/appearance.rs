@@ -287,6 +287,80 @@ pub fn for_annotation_in(
     })
 }
 
+/// [`for_annotation_in`] for a widget as a reader draws it under Table 224's `/NeedAppearances`:
+/// the stored stream with §12.7.4.3's value laid out again where the widget has one, the whole
+/// appearance constructed where it has none.
+///
+/// A reader that honours the flag does not throw a stored stream away. It keeps the stream's
+/// background, border and every other mark the producer drew and lays the field's value out again
+/// inside the stream's own `/Tx` region (`regenerates`), so that is what a writer freezing the
+/// flag's answer into a file has to write: [`for_annotation_in`]'s construction draws its own
+/// background and border from `/MK` instead, which is a different page. The widget's `/V` is read
+/// as the file states it ([`FieldValue::Stored`]).
+///
+/// `None` where there is no widget rectangle to construct for. A stored stream whose value this
+/// cannot lay out again answers with what is owed, as [`Written::owed`] does for a construction,
+/// and no stream is substituted: a different drawing would not be the one a reader gives.
+#[must_use]
+pub fn for_widget_in(
+    document: &Document,
+    widget: &Dictionary,
+    names: &mut SubsetNames,
+) -> Option<Written> {
+    let stored = document
+        .get_key(widget, "AP")
+        .as_dict()
+        .and_then(|appearances| appearances.get("N").cloned())
+        .map(|entry| document.resolve(&entry))
+        .and_then(|entry| entry.as_stream().cloned());
+    let Some(stored) = stored else {
+        return for_annotation_in(document, widget, names);
+    };
+    let rect = crate::annotation::rectangle(document, widget, "Rect")?;
+    let rebuilt = regenerates(document, widget, b"Widget", FieldValue::Stored)
+        .then(|| {
+            regenerated_for_saving(
+                document,
+                widget,
+                &stored,
+                rect,
+                FieldValue::Stored,
+                None,
+                names,
+            )
+        })
+        .flatten();
+    let Some(rebuilt) = rebuilt else {
+        // The stored stream is what every reader draws where the flag does not set it aside, and
+        // is returned as it stands so that the caller has nothing to build.
+        return Some(Written {
+            stream: Object::Stream(stored),
+            drawn: true,
+            owed: regenerates(document, widget, b"Widget", FieldValue::Stored)
+                .then(|| "the stored appearance's value could not be laid out again".to_owned()),
+            stood_in: None,
+        });
+    };
+    let mut form = form_xobject(rebuilt.bbox, rebuilt.resources, rebuilt.content);
+    if let (Object::Stream(made), Some(mut dict)) = (&mut form, rebuilt.replaces) {
+        // What the producer stated of the stream (`/Matrix` and the like) survives; the bytes are
+        // written decoded, so what described their encoding goes (§7.4).
+        dict.remove("Filter");
+        dict.remove("DecodeParms");
+        let built = std::sync::Arc::make_mut(made);
+        for (key, value) in built.dict.iter() {
+            dict.insert(key.clone(), value.clone());
+        }
+        built.dict = dict;
+    }
+    Some(Written {
+        stream: form,
+        drawn: true,
+        owed: rebuilt.report,
+        stood_in: None,
+    })
+}
+
 /// The resource name under which [`with_the_annotations_opacity`] files its graphics state.
 const OPACITY_STATE: &[u8] = b"AnnotationOpacity";
 

@@ -75,11 +75,12 @@
 //! collision test reads only fields the merged document holds — a name two sources share
 //! refuses only where both fields are on pages the output has.
 //!
-//! The rest of Table 224 reconciles entry by entry. `/NeedAppearances` is the union, because the
-//! table makes it a claim about the whole document — "\[a] PDF writer shall include this key,
-//! with a value of true, if it has not provided appearance streams for all visible widget
-//! annotations present in the document" — and a merged document has not provided them if any
-//! source had not. `/SigFlags` is a bitwise union for the same reason: Table 225's bit 1 says
+//! The rest of Table 224 reconciles entry by entry. `/NeedAppearances` is a claim about the whole
+//! document — "\[a] PDF writer shall include this key, with a value of true, if it has not
+//! provided appearance streams for all visible widget annotations present in the document" — so
+//! the merge provides them: every crossing widget of a source that states the flag is given an
+//! appearance constructed by §12.7.4.3, and the flag is written only where a construction was
+//! refused, with each such field named (`appearances`, ADR 7470). `/SigFlags` is a bitwise union for the same reason: Table 225's bit 1 says
 //! "the document contains at least one signature field" and bit 2 says it "contains signatures
 //! that may be invalidated", and either is true of the merge if it is true of a source *as it
 //! crosses* — bit 1 of every source, because its fields cross, and bit 2 of none whose
@@ -408,6 +409,8 @@ pub(crate) const NAME_TREES: [&str; 10] = [
     "Renditions",
 ];
 
+mod appearances;
+
 /// One input's pages resolved against its document, with the source it came from.
 struct Resolved {
     /// Which source, as the plan names it.
@@ -461,6 +464,11 @@ struct Merge<'a> {
     /// Per document, the form fields and widgets the merge's pages show (`doc/questions/A1227`,
     /// ADR 4023); empty until the pages are numbered.
     forms: Vec<FormSubset>,
+    /// Per document, the appearances its `/NeedAppearances` asked for, constructed
+    /// ([`appearances`], ADR 7470); empty until the pages are numbered.
+    appearances: Vec<appearances::Constructed>,
+    /// Each constructed appearance already written, by source and widget, and its number.
+    appearance_placed: BTreeMap<(usize, ObjectId), ObjectId>,
 }
 
 impl Merge<'_> {
@@ -522,6 +530,9 @@ impl Merge<'_> {
         if !matches!(value, Object::Dictionary(_)) {
             return false;
         }
+        if self.constructs(from, id) {
+            return true;
+        }
         if self
             .forms
             .get(from)
@@ -539,6 +550,96 @@ impl Merge<'_> {
         self.renames
             .get(from)
             .is_some_and(|renames| !renames.is_empty() && states_a_destination(&value, renames, 0))
+    }
+
+    /// Whether this widget crosses with an appearance the merge constructed ([`appearances`]).
+    fn constructs(&self, from: usize, id: ObjectId) -> bool {
+        self.appearances
+            .get(from)
+            .is_some_and(|constructed| constructed.by_widget.contains_key(&id))
+    }
+
+    /// A carried widget with its `/AP` replaced by the one constructed for it, where one was.
+    ///
+    /// Applied to the carried dictionary, after [`Merge::carry`] has renumbered it, because the
+    /// reference written here is already in the output's numbering.
+    fn with_constructed_appearance(
+        &mut self,
+        from: usize,
+        id: ObjectId,
+        carried: Object,
+    ) -> Object {
+        let Object::Dictionary(mut dict) = carried else {
+            return carried;
+        };
+        let Some(stream) = self.constructed_stream(from, id) else {
+            return Object::Dictionary(dict);
+        };
+        let mut appearance = Dictionary::new();
+        appearance.insert(Name::new(&b"N"[..]), Object::Reference(stream));
+        dict.insert(Name::new(&b"AP"[..]), Object::Dictionary(appearance));
+        Object::Dictionary(dict)
+    }
+
+    /// The output's number for the appearance constructed for one widget, written on first use.
+    fn constructed_stream(&mut self, from: usize, id: ObjectId) -> Option<ObjectId> {
+        if let Some(placed) = self.appearance_placed.get(&(from, id)) {
+            return Some(*placed);
+        }
+        let built = self
+            .appearances
+            .get(from)
+            .and_then(|constructed| constructed.by_widget.get(&id))
+            .cloned()?;
+        let Object::Reference(placed) = self.place_built(from, &built, 0) else {
+            return None;
+        };
+        self.appearance_placed.insert((from, id), placed);
+        Some(placed)
+    }
+
+    /// A constructed value in the output's numbering: each stream in it, the appearance and the
+    /// font programs a construction leaves direct, written as an object of its own, since
+    /// §7.3.8.1 makes every stream an indirect object; every reference into the source carried.
+    fn place_built(&mut self, from: usize, value: &Object, depth: usize) -> Object {
+        if depth >= MAX_DEPTH {
+            return Object::Null;
+        }
+        match value {
+            Object::Stream(stream) => {
+                let Object::Dictionary(dict) = self.place_built(
+                    from,
+                    &Object::Dictionary(stream.dict.clone()),
+                    depth.saturating_add(1),
+                ) else {
+                    return Object::Null;
+                };
+                let placed = Object::Stream(Arc::new(Stream {
+                    dict,
+                    data: stream.data.clone(),
+                    decryption_failed: stream.decryption_failed,
+                }));
+                self.assembly
+                    .add(placed)
+                    .map_or(Object::Null, Object::Reference)
+            }
+            Object::Dictionary(dict) => {
+                let mut out = Dictionary::new();
+                for (key, entry) in dict.iter() {
+                    let placed = self.place_built(from, entry, depth.saturating_add(1));
+                    out.insert(key.clone(), placed);
+                }
+                Object::Dictionary(out)
+            }
+            Object::Array(items) => Object::Array(
+                items
+                    .iter()
+                    .map(|item| self.place_built(from, item, depth.saturating_add(1)))
+                    .collect(),
+            ),
+            Object::Reference(_) => self.carry(from, value, depth),
+            other => other.clone(),
+        }
     }
 
     /// Whether an object is a page-tree node, which the walk stops at because §7.7.3.2's
@@ -662,7 +763,12 @@ impl Merge<'_> {
                     out.insert(Name::new(&b"Kids"[..]), Object::Array(kids.to_vec().into()));
                 }
                 self.restate_structure_key(from, &mut out);
-                self.carry(from, &Object::Dictionary(out), 0)
+                // The stored streams are not reached at all where one is constructed instead.
+                if self.constructs(from, id) {
+                    out.remove("AP");
+                }
+                let carried = self.carry(from, &Object::Dictionary(out), 0);
+                self.with_constructed_appearance(from, id, carried)
             }
             Object::Stream(stream) => {
                 // Out of the source's §7.6 encryption, so out of its `/Crypt` stage too (ADR 3685).
@@ -1247,6 +1353,8 @@ fn assemble<'a>(
             .any(|at| structure::states_a_tree(documents.get(*at))),
         structure: None,
         forms: Vec::new(),
+        appearances: Vec::new(),
+        appearance_placed: BTreeMap::new(),
     };
 
     // The catalog and the page tree take the first two numbers, so that the output's numbering
@@ -1652,6 +1760,7 @@ fn reserve_pages(
         });
     }
     merge.forms = plan_forms(merge.documents, &merge.all_pages, &pages);
+    merge.appearances = appearances::plan(merge.documents, &pages, &merge.forms);
     Ok(pages)
 }
 
@@ -1918,8 +2027,9 @@ fn build_annotation(
     };
     merge.redirect.clone_from(within);
     let mut out = Dictionary::new();
+    let constructs = merge.constructs(from, source);
     for (key, value) in dict.iter() {
-        if key.as_bytes() == b"P" {
+        if key.as_bytes() == b"P" || (constructs && key.as_bytes() == b"AP") {
             continue;
         }
         let carried = merge.carry(from, value, 0);
@@ -1929,7 +2039,7 @@ fn build_annotation(
     // Table 172: "( Optional except as noted below; PDF 1.3; indirect reference ) An indirect
     // reference to the page object with which this annotation is associated."
     out.insert(Name::new(&b"P"[..]), Object::Reference(page));
-    Object::Dictionary(out)
+    merge.with_constructed_appearance(from, source, Object::Dictionary(out))
 }
 
 /// One spliced top-level outline item: Table 151's `/Parent`, `/Prev` and `/Next` renamed to
@@ -2741,6 +2851,47 @@ fn merge_form(
     Ok(Some(Object::Dictionary(out)))
 }
 
+/// One source's `/NeedAppearances`, read into the gathering: it still asks only where the merge
+/// could not construct an appearance it asked for, and each such field is named (ADR 7470).
+fn gather_need_appearances(
+    constructed: Option<&appearances::Constructed>,
+    (asks, states_fields): (bool, bool),
+    source: usize,
+    form: &mut Gathered,
+    warnings: &mut Vec<Warning>,
+) {
+    let refused = constructed.map_or(&[][..], |constructed| constructed.refused.as_slice());
+    let built = constructed.map_or(0, |constructed| constructed.by_widget.len());
+    let still_asks = asks && !refused.is_empty();
+    form.need_appearances = form.need_appearances || still_asks;
+    if asks && built > 0 {
+        warnings.push(Warning {
+            source,
+            page: None,
+            detail: format!(
+                "Table 224: this source states /NeedAppearances true, so the merge constructed \
+                 the appearance of its {built} widget(s) by §12.7.4.3 instead of asking every \
+                 reader of the merged document to"
+            ),
+        });
+    }
+    if still_asks {
+        form.asked_by.push(source);
+        warnings.push(Warning {
+            source,
+            page: None,
+            detail: format!(
+                "Table 224: the merge could not construct the appearance of {} field(s) of this \
+                 source, so the merged document states /NeedAppearances true for them: {}",
+                refused.len(),
+                refused.join(", ")
+            ),
+        });
+    } else if states_fields {
+        form.drawn_by.push(source);
+    }
+}
+
 /// One source's interactive form, read into the gathering.
 fn read_form(
     merge: &mut Merge<'_>,
@@ -2782,16 +2933,20 @@ fn read_form(
     }
     // "A PDF writer shall include this key, with a value of true, if it has not provided
     // appearance streams for all visible widget annotations present in the document."
+    //
+    // A source that states the flag has had its widgets' appearances constructed by the merge
+    // (`appearances`, ADR 7470), so it still asks only where a construction was refused.
     let asks = matches!(
         document.get_key(stated, "NeedAppearances"),
         Object::Boolean(true)
     );
-    form.need_appearances = form.need_appearances || asks;
-    if asks {
-        form.asked_by.push(source);
-    } else if !roots.is_empty() {
-        form.drawn_by.push(source);
-    }
+    gather_need_appearances(
+        merge.appearances.get(at),
+        (asks, !roots.is_empty()),
+        source,
+        form,
+        warnings,
+    );
     // Table 225's two flags are both existence claims about the document, so the merged
     // document's word is the union of its sources' — each source's as it is once its signatures
     // are removed, which clears bit 2 where none is left (`crate::signatures`).

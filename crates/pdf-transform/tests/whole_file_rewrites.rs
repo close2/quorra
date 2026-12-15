@@ -25,6 +25,7 @@
 
 use std::fmt::Write as _;
 
+use pdf_syntax::object::Dictionary;
 use pdf_syntax::{Document, Object};
 use pdf_transform::merge::{Input, MergePlan};
 use pdf_transform::optimize::OptimizePlan;
@@ -532,13 +533,9 @@ fn a_split_names_the_attachment_it_leaves_behind() {
     );
 }
 
-/// J04: Table 224's `/NeedAppearances` — "\[a] PDF writer shall include this key, with a value
-/// of true, if it has not provided appearance streams for all visible widget annotations present
-/// in the document" — is a claim about the whole merged document, so the source whose producer
-/// drew its appearances is told that a reader is now asked to redraw them.
-#[test]
-fn a_merge_names_the_source_whose_drawn_appearances_the_flag_puts_in_question() {
-    let drawn = file_of(&[
+/// A source whose producer drew its field's appearance: a red rectangle.
+fn drawn_source() -> Vec<u8> {
+    file_of(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
@@ -551,9 +548,182 @@ fn a_merge_names_the_source_whose_drawn_appearances_the_flag_puts_in_question() 
         "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 23 >>\nstream\n\
          1 0 0 rg 0 0 10 10 re f\nendstream"
             .to_owned(),
+    ])
+}
+
+/// A source stating `/NeedAppearances true` over one widget of field `field`, whose entries
+/// `widget` adds to.
+fn asking_source(field: &str, widget: &str) -> Vec<u8> {
+    file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /NeedAppearances true \
+         /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 6 0 R >> >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 4 0 R /Annots [5 0 R] >>"
+            .to_owned(),
+        "<< /Length 0 >>\nstream\n\nendstream".to_owned(),
+        format!(
+            "<< /T ({field}) {widget} /Type /Annot /Subtype /Widget /Rect [0 0 100 20] /P 3 0 R >>"
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ])
+}
+
+/// The merged document's root field named `name`, as a dictionary.
+fn merged_field(document: &Document, name: &[u8]) -> Dictionary {
+    let catalog = document.catalog().expect("a catalog");
+    let form = document.get_key(&catalog, "AcroForm");
+    let fields = document.get_key(form.as_dict().expect("a form"), "Fields");
+    fields
+        .as_array()
+        .expect("fields")
+        .iter()
+        .map(|field| document.resolve(field))
+        .find_map(|field| {
+            field
+                .as_dict()
+                .filter(|dict| dict.get("T").and_then(Object::as_string) == Some(name))
+                .cloned()
+        })
+        .expect("the field crossed")
+}
+
+/// J04: Table 224's `/NeedAppearances` — "\[a] PDF writer shall include this key, with a value
+/// of true, if it has not provided appearance streams for all visible widget annotations present
+/// in the document" — is met by providing them: the asking source's text field is given an
+/// appearance constructed by §12.7.4.3, the merged document states no flag, and the other
+/// source's red rectangle is still what its widget's appearance draws (ADR 7470).
+#[test]
+fn a_merge_constructs_what_a_source_asked_for_and_states_no_flag() {
+    let asking = asking_source("Asked", "/FT /Tx /V (hello)");
+    let (report, outputs) = run(&merge_plan(2), &[&drawn_source(), &asking]);
+    let (_, bytes) = outputs.first().expect("one output");
+    let merged = Document::open(bytes.clone()).expect("the merge reads back");
+    let catalog = merged.catalog().expect("a catalog");
+    let form = merged.get_key(&catalog, "AcroForm");
+    assert!(
+        form.as_dict()
+            .expect("a form")
+            .get("NeedAppearances")
+            .is_none(),
+        "every widget's appearance is provided, so Table 224 asks for no flag"
+    );
+    let asked = merged_field(&merged, b"Asked");
+    let appearance = merged.get_key(&asked, "AP");
+    let normal = merged.get_key(appearance.as_dict().expect("an /AP"), "N");
+    let stream = normal.as_stream().expect("a constructed normal appearance");
+    let resources = merged.get_key(&stream.dict, "Resources");
+    let fonts = merged.get_key(resources.as_dict().expect("resources"), "Font");
+    let fonts = fonts.as_dict().expect("the value is set in a font");
+    assert!(
+        fonts
+            .iter()
+            .all(|(_, font)| merged.resolve(font).as_dict().is_some()),
+        "every font the constructed stream names is in the merged file: {fonts:?}"
+    );
+    let shown = merged.decoded_stream_data(stream).expect("decoded");
+    assert!(
+        shown
+            .windows(2)
+            .any(|window| window == b"Tj" || window == b"TJ"),
+        "the value is shown"
+    );
+    let drawn = merged_field(&merged, b"Drawn");
+    let appearance = merged.get_key(&drawn, "AP");
+    let normal = merged.get_key(appearance.as_dict().expect("an /AP"), "N");
+    let data = merged
+        .decoded_stream_data(normal.as_stream().expect("a stream"))
+        .expect("decoded");
+    assert!(
+        data.windows(8).any(|window| window == b"1 0 0 rg"),
+        "the producer's red rectangle crosses as it was drawn"
+    );
+    assert!(
+        report.warnings.iter().any(|warning| warning.source == 1
+            && warning
+                .detail
+                .contains("constructed the appearance of its 1 widget(s)")),
+        "the construction is said: {:?}",
+        report.warnings
+    );
+    assert!(
+        !report.warnings.iter().any(|warning| warning.source == 0),
+        "nothing asks a reader to redraw the first source's field: {:?}",
+        report.warnings
+    );
+}
+
+/// J04: a widget that already holds a normal appearance is given what a reader of its source
+/// draws under the flag — the stored stream with the value laid out again inside it — and not a
+/// construction drawn from `/MK`, so the producer's own background crosses (§12.7.4.3, ADR 7470).
+#[test]
+fn a_stored_appearance_keeps_its_marks_and_has_its_value_laid_out_again() {
+    let asking = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /NeedAppearances true \
+         /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 6 0 R >> >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 4 0 R /Annots [5 0 R] >>"
+            .to_owned(),
+        "<< /Length 0 >>\nstream\n\nendstream".to_owned(),
+        "<< /T (Kept) /FT /Tx /V (hello) /Type /Annot /Subtype /Widget /Rect [0 0 100 20] \
+         /P 3 0 R /MK << /BG [0 1 0] >> /AP << /N 7 0 R >> >>"
+            .to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << /Font << /Helv 6 0 R >> >> \
+         /Length 59 >>\nstream\n0 0 1 rg 0 0 100 20 re f /Tx BMC q BT /Helv 12 Tf ET Q EMC \nendstream"
+            .to_owned(),
     ]);
-    let asking = one_page("/AcroForm << /Fields [5 0 R] /NeedAppearances true >>");
-    let (report, _) = run(&merge_plan(2), &[&drawn, &asking]);
+    let (_, outputs) = run(&merge_plan(2), &[&drawn_source(), &asking]);
+    let (_, bytes) = outputs.first().expect("one output");
+    let merged = Document::open(bytes.clone()).expect("the merge reads back");
+    let kept = merged_field(&merged, b"Kept");
+    let appearance = merged.get_key(&kept, "AP");
+    let normal = merged.get_key(appearance.as_dict().expect("an /AP"), "N");
+    let data = merged
+        .decoded_stream_data(normal.as_stream().expect("a stream"))
+        .expect("decoded");
+    assert!(
+        data.windows(8).any(|window| window == b"0 0 1 rg"),
+        "the producer's blue background is the stream's own mark and crosses: {}",
+        String::from_utf8_lossy(&data)
+    );
+    assert!(
+        !data.windows(8).any(|window| window == b"0 1 0 rg"),
+        "a construction from /MK's green is not what a reader of the source draws"
+    );
+    assert!(
+        data.windows(2)
+            .any(|window| window == b"Tj" || window == b"TJ"),
+        "the value is laid out again inside the stream"
+    );
+}
+
+/// Where a construction is refused — a check box's states are not built here — the merged
+/// document has not provided every appearance, so Table 224 still requires the flag; the field
+/// is named, and the source whose producer drew its appearances is told the flag reaches it.
+#[test]
+fn a_refused_construction_keeps_the_flag_and_names_the_field_and_the_drawn_source() {
+    let asking = asking_source("Box", "/FT /Btn");
+    let (report, outputs) = run(&merge_plan(2), &[&drawn_source(), &asking]);
+    let (_, bytes) = outputs.first().expect("one output");
+    let merged = Document::open(bytes.clone()).expect("the merge reads back");
+    let catalog = merged.catalog().expect("a catalog");
+    let form = merged.get_key(&catalog, "AcroForm");
+    assert_eq!(
+        form.as_dict().expect("a form").get("NeedAppearances"),
+        Some(&Object::Boolean(true))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.source == 1 && warning.detail.contains("Box")),
+        "the field whose appearance is still asked for is named: {:?}",
+        report.warnings
+    );
     assert!(
         report
             .warnings
