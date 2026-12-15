@@ -467,6 +467,13 @@ impl Device {
         // frame pays anyway, before anything is presented. A frame whose emit met the
         // capacity grows to the scanned total and runs again, whole; a steady frame
         // pays this branch nothing but the read.
+        //
+        // Read here and not at the collect, by measurement (the caller's ADR 7645). Under
+        // `Device::render` nothing runs between this read and phase 4's wait, so the 0.9 to
+        // 2.7 ms it waits on a compute-lane step is phase 4's wait moved, not added (that
+        // wait then reads 0.004 ms). Only a pair `Device::submit` holds apart could overlap
+        // it, by at most the device's last millisecond or two, and a re-run made at the
+        // collect would draw from an atlas the later frame has already written.
         let mut attempts = 0_u32;
         let mut first_split: Option<UploadSplit> = None;
         // The streams of an encode no cell keeps, made by the first attempt and read by the
