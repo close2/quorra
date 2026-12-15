@@ -427,8 +427,10 @@ fn read_scripts(document: &Document, entry: &Object, owed: &mut Vec<&'static str
 /// Table 246's `/Encoding`: how an FDF field's value, option or name is encoded.
 ///
 /// The entry's condition is as important as its value. It applies to a string "that does not
-/// begin with the Unicode prefix ZERO WIDTH NO-BREAK SPACE (U+FEFF)" — which is §7.9.2.2.1's
-/// UTF-16BE marker, so a string carrying one is decoded as a text string whatever this says.
+/// begin with the Unicode prefix ZERO WIDTH NO-BREAK SPACE (U+FEFF)" — and §7.9.2.2.1 spells
+/// that prefix two ways, the UTF-16BE marker 254 255 and the UTF-8 marker 239 187 191, of which
+/// it says "\[t]hese three bytes represent the Unicode byte order marker". A string carrying either
+/// is decoded as a text string whatever this says (ADR 7695).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Encoding {
     /// The table's default, and §7.9.2.2's own answer for a string with no marker.
@@ -466,15 +468,16 @@ impl Encoding {
 
     /// Decodes one of this file's strings, or says which character set it would take.
     ///
-    /// The marker test is the clause's: a string beginning U+FEFF is a text string by
-    /// §7.9.2.2.1 and this entry does not reach it. Everything else takes `/Encoding`, which
+    /// The marker test is the clause's: a string beginning U+FEFF, in UTF-16BE's two bytes or
+    /// UTF-8's three, is a text string by §7.9.2.2.1 and this entry does not reach it. Everything else takes `/Encoding`, which
     /// applies to it "any FDF field value or option \[...] or field name that is a string and
     /// does not begin with the Unicode prefix ZERO WIDTH NO-BREAK SPACE (U+FEFF)": its default
     /// is [`pdf_syntax::text_string()`]'s own reading, and `utf_8` and `utf_16` read the bytes
     /// as those forms.
     fn decode(&self, bytes: &[u8]) -> Result<String, Refusal> {
         const UTF16BE_MARKER: [u8; 2] = [254, 255];
-        if bytes.starts_with(&UTF16BE_MARKER) {
+        const UTF8_MARKER: [u8; 3] = [239, 187, 191];
+        if bytes.starts_with(&UTF16BE_MARKER) || bytes.starts_with(&UTF8_MARKER) {
             return Ok(pdf_syntax::text_string(bytes));
         }
         match self {
@@ -527,15 +530,13 @@ enum Refusal {
     Malformed,
 }
 
-/// The three entries of Table 249 a [`Refusal`] is named on.
+/// The entries of Table 249 a [`Refusal`] is named on: the two Table 246's `/Encoding` governs.
 #[derive(Debug, Clone, Copy)]
 enum Entry {
     /// `/T`.
     Name,
     /// `/V`.
     Value,
-    /// `/RV`.
-    RichValue,
 }
 
 impl Refusal {
@@ -544,12 +545,8 @@ impl Refusal {
         match (self, entry) {
             (Self::NoTable, Entry::Name) => "/T in a character set this program has no table for",
             (Self::NoTable, Entry::Value) => "/V in a character set this program has no table for",
-            (Self::NoTable, Entry::RichValue) => {
-                "/RV in a character set this program has no table for"
-            }
             (Self::Malformed, Entry::Name) => "/T: bytes that are not the file's /Encoding",
             (Self::Malformed, Entry::Value) => "/V: bytes that are not the file's /Encoding",
-            (Self::Malformed, Entry::RichValue) => "/RV: bytes that are not the file's /Encoding",
         }
     }
 }
@@ -1635,17 +1632,14 @@ fn read_field(
         }
     }
     // `/RV` is the rich text string of the value beside it, which a field's appearance is laid
-    // out in (ADR 1634); it is read as `/V` is, through §7.9.2.2's text string or §7.9.3's text
-    // stream, and a registered character set this program has no table for is refused at the
-    // entry rather than at the file, as the value is (ADR 1648).
+    // out in (ADR 1634); it is read through §7.9.2.2's text string or §7.9.3's text stream.
+    // Table 246's `/Encoding` does not reach it: that entry governs "any FDF field value or
+    // option", which it glosses as `/V` or `/Opt`, and the field's name, and `/RV` is none of
+    // the three (ADR 7695).
     let stated_rich = document.get_key(field, "RV");
     let rich_value = match &stated_rich {
         Object::Null => None,
-        // not a repair: a rich value refused is said in `owed` here and none is carried.
-        Object::String(bytes) => encoding
-            .decode(bytes)
-            .map_err(|refusal| owed.push(refusal.sentence(Entry::RichValue)))
-            .ok(),
+        Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
         other => {
             let text = crate::variable_text::value_text(document, other);
             if text.is_none() {
@@ -2235,6 +2229,39 @@ mod tests {
             data.fields[0].owed,
             ["/V: bytes that are not the file's /Encoding"]
         );
+    }
+
+    /// §7.9.2.2.1's UTF-8 marker, 239 187 191, is the same U+FEFF the UTF-16BE one is — "\[t]hese
+    /// three bytes represent the Unicode byte order marker" — so Table 246's `/Encoding` does not
+    /// reach a string that begins with it, and the marker is never part of the text. `/RV` is not
+    /// among the entries `/Encoding` names at all: it is read as a text string under any of them.
+    #[test]
+    fn a_utf_8_marker_is_the_unicode_prefix_and_rv_is_a_text_string() {
+        let document = fdf("1 0 obj\n<< /FDF << /Encoding /utf_8 /Fields [\n\
+             << /T <EFBBBF6E616D65> /V <EFBBBF78> >>\n\
+             << /T (rich) /V (x) /RV <A9> >>\n\
+             ] >> >>\nendobj");
+        let data = FormsData::read(&document).expect("an FDF catalog");
+        assert_eq!(data.fields[0].name, "name", "no U+FEFF in the name");
+        let value = data.fields[0].value.as_ref().and_then(Object::as_string);
+        assert_eq!(value, Some(b"x".as_slice()), "no U+FEFF in the value");
+        assert!(data.fields[0].owed.is_empty(), "{:?}", data.fields[0].owed);
+        // A9 is not UTF-8, and is PDFDocEncoding's copyright sign: §7.9.2.2's text string.
+        assert_eq!(data.fields[1].rich_value.as_deref(), Some("\u{a9}"));
+        assert!(data.fields[1].owed.is_empty(), "{:?}", data.fields[1].owed);
+
+        let document = fdf("1 0 obj\n<< /FDF << /Encoding /Shift_JIS /Fields [\n\
+             << /T <EFBBBF61> /V <EFBBBF41> >>\n\
+             ] >> >>\nendobj");
+        let data = FormsData::read(&document).expect("an FDF catalog");
+        assert_eq!(data.fields[0].name, "a");
+        let value = data.fields[0].value.as_ref().and_then(Object::as_string);
+        assert_eq!(
+            value.map(pdf_syntax::text_string).as_deref(),
+            Some("A"),
+            "a UTF-8 marker is a text string whatever /Encoding says"
+        );
+        assert!(data.fields[0].owed.is_empty(), "{:?}", data.fields[0].owed);
     }
 
     /// Table 246's second exclusion: `/Status` "and the Pages entry shall not both be present".

@@ -480,10 +480,11 @@ impl Reader {
         {
             // The value belongs to the nearest enclosing `<field>`, which is the one whose name
             // is innermost on the path, and which the frame carried down.
-            if let Some(index) = frame.field.filter(|index| *index < self.fields.len()) {
-                self.fields[index].value = Some(pdf_syntax::Object::String(
+            if let Some(field) = frame.field.and_then(|index| self.fields.get_mut(index)) {
+                let value = pdf_syntax::Object::String(
                     pdf_syntax::text_string::encode_text_string(&text).into(),
-                ));
+                );
+                field.value = Some(selected(field.value.take(), value));
             }
         }
         if frame.element == Element::ValueRichText
@@ -616,6 +617,24 @@ impl Reader {
     }
 }
 
+/// A field's value once one more `<value>` has been read inside it.
+///
+/// XFDF 3.0's `field` element (`doc/XFDF_Spec_3.0.pdf`, page 36) has the content model
+/// `( field* | value* | (value? & value-richtext?) )`,
+/// so a field may hold several `<value>` elements, and each is one of the text strings ISO 32000-2
+/// §12.7.5.4 makes the `/V` of a choice field with several items selected an array of. The first
+/// value is a string, as a text field's or a single choice's is; the second makes it an array of
+/// the two, and each later one is appended in document order.
+fn selected(before: Option<pdf_syntax::Object>, value: pdf_syntax::Object) -> pdf_syntax::Object {
+    match before {
+        None => value,
+        Some(pdf_syntax::Object::Array(items)) => {
+            pdf_syntax::Object::Array(items.iter().cloned().chain([value]).collect())
+        }
+        Some(first) => pdf_syntax::Object::Array([first, value].into()),
+    }
+}
+
 /// An `<ids>` attribute's hexadecimal, as the bytes §14.4's identifier is made of.
 ///
 /// `None` for anything that is not an even number of hexadecimal digits: section 5.4.1's example
@@ -710,6 +729,38 @@ mod tests {
         assert_eq!(identifier[0][0], 0x0f);
         assert_eq!(identifier[0].len(), 16);
         assert_eq!(identifier[1].len(), 16);
+    }
+
+    /// XFDF 3.0's `field` content model allows `value*`, and each `<value>` of a multiple-selection
+    /// list box is one selected item: two make §12.7.5.4's array of two text strings, a third is
+    /// appended, and a field with one stays a string.
+    #[test]
+    fn values_of_a_multiple_selection_import_as_an_array() {
+        let file = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+            <xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xml:space=\"preserve\">\n\
+            <fields>\n\
+            <field name=\"two\"><value>A</value><value>C</value></field>\n\
+            <field name=\"three\"><value>A</value><value>B</value><value>C</value></field>\n\
+            <field name=\"one\"><value>B</value></field>\n\
+            </fields>\n\
+            </xfdf>\n";
+        let data = read(file.as_bytes()).expect("a well-formed XFDF file");
+        let items = |name: &str| -> Vec<String> {
+            let field = data.fields.iter().find(|field| field.name == name);
+            let value = field.and_then(|field| field.value.as_ref());
+            value
+                .and_then(pdf_syntax::Object::as_array)
+                .map_or_else(Vec::new, |items| {
+                    items
+                        .iter()
+                        .filter_map(pdf_syntax::Object::as_string)
+                        .map(pdf_syntax::text_string)
+                        .collect()
+                })
+        };
+        assert_eq!(items("two"), ["A", "C"]);
+        assert_eq!(items("three"), ["A", "B", "C"]);
+        assert_eq!(value(&data, "one").as_deref(), Some("B"));
     }
 
     /// A reference no entity defines, in a value and in an attribute, is kept as written and

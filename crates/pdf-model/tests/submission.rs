@@ -627,10 +627,77 @@ fn submit_pdf_sends_the_document_and_ignores_the_other_flags() {
     );
 }
 
-/// Table 240 bit 9 and bit 4 together, which is the one pair the table leaves meaningful.
+/// Table 240 bit 9 and bit 4 together. Bit 9 keeps bit 4 — "all other flags shall be ignored
+/// except `GetMethod`" — but bit 4 says how "field names and values" go by GET, and a whole
+/// document is neither. A GET has no body to carry `application/pdf` in, so the document is sent
+/// by POST, and the reader is told why rather than handed an empty GET (ADR 7697).
 #[test]
-fn submit_pdf_still_reads_the_get_method_flag() {
-    assert_eq!(composed(256 | 8, "").method, Method::Get);
+fn submit_pdf_with_get_method_sends_the_document_by_post_and_says_why() {
+    let submission = composed(256 | 8, "");
+    assert_eq!(submission.format, Format::Pdf);
+    assert_eq!(submission.method, Method::Post);
+    assert!(
+        submission.body.starts_with(b"%PDF-1.7"),
+        "the body is the document itself"
+    );
+    assert!(
+        submission
+            .owed
+            .iter()
+            .any(|owed| owed.contains("GetMethod") && owed.contains("POST")),
+        "the choice is said out loud: {:?}",
+        submission.owed
+    );
+    // Without bit 4 the same submission owes nothing about it.
+    assert!(
+        !composed(256, "")
+            .owed
+            .iter()
+            .any(|owed| owed.contains("GetMethod")),
+        "bit 9 alone is not told about bit 4"
+    );
+}
+
+/// XFDF 3.0's `field` element has the content model `( field* | value* | (value? &
+/// value-richtext?) )`, and §12.7.5.4 makes the `/V` of a choice field with several items
+/// selected an array of text strings: each becomes one `<value>`, in order, and the importer that
+/// reads XFDF reads the two back as the same array.
+#[test]
+fn a_multiple_selection_crosses_xfdf_both_ways() {
+    let source = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>\n\
+         endobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> \
+         /Annots [4 0 R] >>\nendobj\n\
+         4 0 obj\n<< /Type /Annot /Subtype /Widget /Rect [20 40 180 100] /F 4 /FT /Ch \
+         /Ff 2097152 /T (list) /Opt [(A) (B) (C)] /V [(A) (C)] >>\nendobj\n";
+    let document =
+        Document::open(pdf_syntax::FileBytes::from(assembled(source))).expect("the fixture parses");
+    let view = ViewState::of(&document);
+    let submission =
+        compose(&document, &view, &action(32, ""), None).expect("the composition succeeds");
+    let written = body(&submission);
+    assert!(
+        written.contains("<field name=\"list\">\n      <value>A</value>\n      <value>C</value>"),
+        "one <value> for each selected item: {written}"
+    );
+    assert!(submission.owed.is_empty(), "{:?}", submission.owed);
+
+    let read = pdf_model::xfdf::read(&submission.body).expect("what this program wrote is XFDF");
+    let items: Vec<String> = read
+        .fields
+        .iter()
+        .find(|field| field.name == "list")
+        .and_then(|field| field.value.as_ref())
+        .and_then(Object::as_array)
+        .map_or_else(Vec::new, |items| {
+            items
+                .iter()
+                .filter_map(Object::as_string)
+                .map(pdf_syntax::text_string)
+                .collect()
+        });
+    assert_eq!(items, ["A", "C"]);
 }
 
 /// Table 240 bit 6: "If set, field names and values shall be submitted as XFDF."

@@ -315,7 +315,7 @@ how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	a9
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	b382a36c78e11e1d
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	181a00b0e6965538
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/event.rs	11277e0615a2e3c1
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/layout.rs	710c85befa9a2c83
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/layout.rs	879573ef96b92edc
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/open.rs	3a6e599cc7e88db6
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer.rs	7c0f7e8cf175b2a4
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer/anticipation.rs	1f373eee847a8b53

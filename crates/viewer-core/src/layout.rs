@@ -310,6 +310,26 @@ pub(crate) fn origin_of(
         .map(|placement| placement.origin)
 }
 
+/// How far a page's raster stands from the left edge of its row, in device pixels: the rasters of
+/// the pages before it in the row and the gaps after each.
+///
+/// The horizontal scroll is measured from the row's left edge, which is where [`lay`] starts, so a
+/// point of any page but the row's first is this much further along it. ISO 32000-2 §12.3.2.2's
+/// destination puts its point "at the upper-left corner of the window" of the page it names, and a
+/// scroll that forgot this offset would put it on the page to its left.
+pub(crate) fn left_in_row(open: &Open, page: usize, magnification: f32, scale: f32) -> f32 {
+    let gap = gap_at(scale);
+    let row = measure(open, row_of(open.layout, page), magnification, gap);
+    let mut left = 0.0;
+    for (earlier, raster) in &row.pages {
+        if *earlier == page {
+            break;
+        }
+        left += px(raster.0) + gap;
+    }
+    left
+}
+
 /// Holds the scroll inside the arrangement, moving the current page when it crosses a row.
 ///
 /// Two jobs in one function because they are one invariant: the scroll is measured from the top

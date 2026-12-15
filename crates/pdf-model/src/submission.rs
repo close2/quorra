@@ -58,7 +58,7 @@
 //! | 6 | `XFDF` | applied: `xfdf` writes the body, and it outranks bit 3 because bit 3 is meaningful only where it is clear |
 //! | 7 | `IncludeAppendSaves` | applied: Table 246's `/Differences` holds what the update appended |
 //! | 8 | `IncludeAnnotations` | applied: §12.7.8.3.4's annotation dictionaries, with Table 254's `/Page` |
-//! | 9 | `SubmitPDF` | applied |
+//! | 9 | `SubmitPDF` | applied, by POST: beside bit 4 the document is still sent, and the reader told that bit 4's GET carries field names and values, not a document |
 //! | 10 | `CanonicalFormat` | applied by `canonical_dates` to a field whose format or keystroke script is one of the library's date calls, the code its NOTE 1 names; owed by name for one that does not parse, states no year, or whose script is not one call |
 //! | 11 | `ExclNonUserAnnots` | owed: the name it narrows by is the *server*'s, so bit 8's annotations are withheld whole rather than sent past the narrowing |
 //! | 12 | `ExclFKey` | applied: it is what bit 14's `/F` is written against |
@@ -751,13 +751,20 @@ fn whole_document(
              document submitted"
         ));
     }
+    // Bit 9 keeps bit 4 — "all other flags shall be ignored except GetMethod" — but bit 4 says only
+    // how "field names and values" go by GET, and a whole document is neither: a GET carries its
+    // data in the URL and has no body to carry `application/pdf` in. So the document goes by POST,
+    // the one request that carries it, and the reader is told why (ADR 7697).
+    if action.flags.get_method() {
+        owed.push(
+            "Table 240 bit 9 with bit 4 (GetMethod): the document is sent by POST, because bit 4 \
+             defines a GET only for field names and values and a GET has no body to carry a PDF"
+                .to_owned(),
+        );
+    }
     Ok(Submission {
         url: action.url.clone(),
-        method: if action.flags.get_method() {
-            Method::Get
-        } else {
-            Method::Post
-        },
+        method: Method::Post,
         format: Format::Pdf,
         media_type: Format::Pdf.content_type().to_owned(),
         body: written.bytes,
@@ -2061,20 +2068,21 @@ fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out:
              field's value and which ISO 19444-1 section 5.4.1 gives XFDF no equivalent for"
         ));
     } else if let Some(value) = node.value {
-        match text_of(&value) {
-            Some(text) => {
-                out.push_str(&pad);
-                out.push_str("  <value>");
-                crate::xfdf::escape(&text, false, out);
-                out.push_str("</value>\n");
+        match values_of(&value) {
+            Some(texts) => {
+                for text in texts {
+                    out.push_str(&pad);
+                    out.push_str("  <value>");
+                    crate::xfdf::escape(&text, false, out);
+                    out.push_str("</value>\n");
+                }
             }
-            // A list box's `/V` may be an array and a signature's a dictionary. ISO 19444-1's
-            // `<value>` holds characters, and how those shapes are spelled is that standard's
-            // section 6.3, which the text this tree holds does not carry — so the field is
-            // written under its name with no value and the difference is said out loud.
+            // A signature's `/V` is a dictionary, and XFDF 3.0's `value` element says "Signature
+            // fields do not export a value"; any other shape has no `<value>` spelling either. The
+            // field is written under its name with no value and the difference is said out loud.
             None => owed.push(format!(
-                "field {partial}: its value is not a string or a name, and how ISO 19444-1 \
-                 spells one in a <value> element is its section 6.3"
+                "field {partial}: its value is not a string, a name or an array of strings, which \
+                 are the shapes an XFDF <value> element carries"
             )),
         }
     }
@@ -2083,6 +2091,21 @@ fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out:
     }
     out.push_str(&pad);
     out.push_str("</field>\n");
+}
+
+/// A field value as the `<value>` elements XFDF writes for it: one for a string or a name, one for
+/// each item of a multiple-selection choice's array.
+///
+/// XFDF 3.0's `field` element (`doc/XFDF_Spec_3.0.pdf`, page 36) has the content model
+/// `( field* | value* | (value? & value-richtext?) )`,
+/// and ISO 32000-2 §12.7.5.4 makes the `/V` of a choice field with several items selected an array
+/// of text strings, so each string is one `<value>`, in the array's order. `None` where any item is
+/// not one [`text_of`] reads: half a selection written would be a different selection.
+fn values_of(value: &Object) -> Option<Vec<String>> {
+    match value {
+        Object::Array(items) => items.iter().map(text_of).collect(),
+        other => text_of(other).map(|text| vec![text]),
+    }
 }
 
 /// A field value as the characters ISO 19444-1's `<value>` element holds.

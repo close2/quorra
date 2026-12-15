@@ -64,7 +64,7 @@ impl Open {
         // magnification it was scrolled under.
         let current = self.retained_corner.take().or_else(|| {
             self.magnification(viewport, scale)
-                .and_then(|magnification| self.window_corner(magnification))
+                .and_then(|magnification| self.window_corner(magnification, scale))
         });
         // The box each form fits: the page for five of them, its contents for the `/FitB`
         // family. A `/FitB` on a page whose contents cover nothing falls back to the page,
@@ -133,12 +133,28 @@ impl Open {
                 (centred_corner(box_, viewport, magnification), (true, true))
             })),
             View::Xyz { left, top, .. } => self.user_corner((left, top), current, size.height),
-            View::FitH { top } | View::FitBH { top } => {
-                self.user_corner((None, top), current, size.height)
-            }
-            View::FitV { left } | View::FitBV { left } => {
-                self.user_corner((left, None), current, size.height)
-            }
+            // Table 149 lets a null `top` (or `left`) keep its current value and says nothing of
+            // the other direction, because the row's own words decide it: the magnification fits
+            // "the entire width of the page" (or of its bounding box) "within the window", and
+            // that is true at exactly one horizontal position, the one with the box's left edge
+            // at the window's. So the free direction is the fitted box's edge, never a value
+            // retained from the view before (ADR 7694).
+            View::FitH { top } => Some(edge_corner(
+                self.user_corner((None, top), current, size.height),
+                Edge::Left(0.0),
+            )),
+            View::FitBH { top } => Some(edge_corner(
+                self.user_corner((None, top), current, size.height),
+                Edge::Left(content.map_or(0.0, |box_| box_.min.x)),
+            )),
+            View::FitV { left } => Some(edge_corner(
+                self.user_corner((left, None), current, size.height),
+                Edge::Top(size.height),
+            )),
+            View::FitBV { left } => Some(edge_corner(
+                self.user_corner((left, None), current, size.height),
+                Edge::Top(content.map_or(size.height, |box_| box_.max.y)),
+            )),
             // Table 149's `/FitR`: if the required horizontal and vertical magnification factors
             // are different, Issue #536 (published on pdf-issues.pdfa.org) has interactive
             // processors *use the smaller of the two, centring the rectangle within the window in
@@ -151,7 +167,8 @@ impl Open {
             )),
         };
         if let Some((point, decided)) = corner {
-            self.scroll_to(point, decided, magnification, size.height);
+            let left = crate::layout::left_in_row(self, self.page_index, magnification, scale);
+            self.scroll_to(point, decided, (magnification, left), size.height);
         }
         crate::layout::settle_scroll(self, viewport, scale, magnification);
         (self.zoom, self.scroll) != before
@@ -168,18 +185,20 @@ impl Open {
         }
         self.retained_corner = self
             .magnification(viewport, scale)
-            .and_then(|magnification| self.window_corner(magnification));
+            .and_then(|magnification| self.window_corner(magnification, scale));
     }
 
     /// The point of default user space at the window's top-left corner of the current page.
-    fn window_corner(&self, magnification: f32) -> Option<(f32, f32)> {
+    fn window_corner(&self, magnification: f32, scale: f32) -> Option<(f32, f32)> {
         let size = self.page_size(self.page_index)?;
         let page = self.shown_page()?;
-        // The inverse of `scroll_to`: a scroll counts down from the top, the display list's y
+        let left = crate::layout::left_in_row(self, self.page_index, magnification, scale);
+        // The inverse of `scroll_to`: the horizontal scroll is the row's, so the page's own place
+        // in the row comes off it first; a scroll counts down from the top, the display list's y
         // counts up from the bottom.
         pdf_model::content::user_space_at(
             page,
-            self.scroll.0 / magnification,
+            (self.scroll.0 - left) / magnification,
             size.height - self.scroll.1 / magnification,
         )
     }
@@ -225,21 +244,51 @@ impl Open {
 
     /// Puts a point of the display list's space at the window's top-left corner, in each
     /// direction `decided` names.
+    ///
+    /// `left` is the page's distance from its row's left edge in device pixels, which is where
+    /// the horizontal scroll is measured from: in a two-page layout a destination on the right-hand
+    /// page is that far along the row (ISO 32000-2 §12.3.2.2, Table 29's two-column layouts).
     fn scroll_to(
         &mut self,
         (x, y): (f32, f32),
         decided: (bool, bool),
-        magnification: f32,
+        (magnification, left): (f32, f32),
         page_height: f32,
     ) {
         if decided.0 {
-            self.scroll.0 = (x * magnification).max(0.0);
+            self.scroll.0 = (left + x * magnification).max(0.0);
         }
         if decided.1 {
             // The display list's y counts up from the bottom of the page and a raster's rows
             // count down from the top, so the distance scrolled is measured from the *top*.
             self.scroll.1 = ((page_height - y) * magnification).max(0.0);
         }
+    }
+}
+
+/// The edge of the box a `/FitH`, `/FitV`, `/FitBH` or `/FitBV` fits, in the direction its
+/// magnification was fitted in, in the display list's space.
+#[derive(Debug, Clone, Copy)]
+enum Edge {
+    /// The box's left edge: the window's left shows it.
+    Left(f32),
+    /// The box's top edge: the window's top shows it.
+    Top(f32),
+}
+
+/// A destination's corner with the fitted direction set to the fitted box's edge, and that
+/// direction counted as decided.
+///
+/// Where nothing else is decided — a null coordinate with no current value to keep — the other
+/// direction is left where the scroll has it, which is what `decided` says to [`Open::scroll_to`].
+fn edge_corner(
+    corner: Option<((f32, f32), (bool, bool))>,
+    edge: Edge,
+) -> ((f32, f32), (bool, bool)) {
+    let ((x, y), (across, down)) = corner.unwrap_or(((0.0, 0.0), (false, false)));
+    match edge {
+        Edge::Left(left) => ((left, y), (true, down)),
+        Edge::Top(top) => ((x, top), (across, true)),
     }
 }
 
