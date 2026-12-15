@@ -28,10 +28,15 @@
 //!   values inside a table no reader reads: a composite's flag bit 4, which both `glyf` pages have
 //!   set to zero, cleared and every other bit of the outline kept (ADR 7621); and `cmap`'s encoding
 //!   records sorted by platform and encoding, each subtable kept, where no code's glyph asked of
-//!   the subtables in turn changes (ADR 7622).
+//!   the subtables in turn changes (ADR 7622). And three that change no glyph drawn and no
+//!   advance: a format 4 subtable's search fields derived from its segment count (ADR 7678); a
+//!   `numberOfHMetrics` above the glyph count lowered to it, every pair kept in `hmtx`; and a zero
+//!   bearing appended to `hmtx` for each glyph with no outline it omits one for, which OpenType's
+//!   `hmtx` page has be zero (ADR 7677). A missing bearing of a glyph with an outline, or a
+//!   missing advance, is refused: the program states no value for it.
 //! - **Every other departure is refused by name**, with the page that states the rule: what such a
 //!   program states — a glyph description, a `cmap` segment, a `head` field, a table the bytes do
-//!   not hold, a table named twice, a `CFF ` table departing from its notes — is the producer's,
+//!   not hold (ADR 7679 names those a corpus shows), a table named twice, a `CFF ` table departing from its notes — is the producer's,
 //!   and choosing another would be this converter's decision rather than its producer's.
 
 use std::collections::BTreeMap;
@@ -53,9 +58,11 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      table keeps its bytes but for values no reader draws by: the font directory laid out again, \
      its search fields derived, its records in tag order, each table on a four-byte boundary \
      padded with zeros, every checksum and checkSumAdjustment summed, a composite glyph's \
-     reserved flag bit 4 cleared, and the cmap table's encoding records sorted where no glyph a \
-     code reaches changes. This program departs otherwise, at the place the \
-     cause names, and the value it states there is the producer's, so choosing another would be \
+     reserved flag bit 4 cleared, the cmap table's encoding records sorted where no glyph a \
+     code reaches changes, a format 4 cmap subtable's search fields derived from its segment \
+     count, a numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
+     and a zero side bearing written for each glyph with no outline whose bearing hmtx omits. \
+     This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so choosing another would be \
      this converter's decision rather than its producer's";
 
 /// Why a program that would be restated is not: a stream not of its own, or not decoded here.

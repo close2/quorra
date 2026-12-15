@@ -403,6 +403,33 @@ fn cmap_records_whose_sort_changes_a_glyph_asked_in_turn_are_refused() {
     assert!(cause.contains("would change the glyph code"), "{cause}");
 }
 
+/// Liberation Sans with its format 4 subtable's `searchRange`, `entrySelector` and
+/// `rangeShift` written as zeros. Both `cmap` pages derive the three from `segCountX2`, so the
+/// restatement writes them so and the face is the shipped one again, every glyph drawn as before.
+#[test]
+fn format_4_search_fields_other_than_derived_are_derived_and_every_glyph_draws_as_before() {
+    let cmap = table_at(*b"cmap");
+    let records = usize::from(u16_at(LIBERATION_SANS, cmap.saturating_add(2)));
+    let subtable = (0..records)
+        .map(|index| {
+            cmap.saturating_add(4)
+                .saturating_add(index.saturating_mul(8))
+        })
+        .find(|&record| u16_at(LIBERATION_SANS, record) == 3)
+        .map(|record| {
+            let offset = u16_at(LIBERATION_SANS, record.saturating_add(6));
+            cmap.saturating_add(usize::from(offset))
+        })
+        .expect("a (3, 1) record");
+    assert_eq!(u16_at(LIBERATION_SANS, subtable), 4, "a format 4 subtable");
+    let mut program = LIBERATION_SANS.to_vec();
+    program
+        .get_mut(subtable.saturating_add(8)..subtable.saturating_add(14))
+        .expect("the search fields")
+        .copy_from_slice(&[0; 6]);
+    converted(&a_page(&program), LIBERATION_SANS);
+}
+
 #[test]
 fn a_departure_inside_a_table_is_refused_by_its_page() {
     // The `head` page of both texts fixes `magicNumber` at 0x5F0F3CF5, and which value the

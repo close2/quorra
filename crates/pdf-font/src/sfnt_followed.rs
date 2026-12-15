@@ -1,7 +1,7 @@
 //! An sfnt program restated to follow the font directory the TrueType Reference Manual and the
 //! OpenType specification give it, where the restatement changes no byte a reader takes a glyph
-//! from (ADR 7557), and two values inside a table that no reader reads restated with it (ADRs 7621
-//! and 7622).
+//! from (ADR 7557), and values inside a table that no reader draws by restated with it (ADRs 7621,
+//! 7622, 7677 and 7678).
 //!
 //! [`super::judge`] names each departure of a program from the two texts. Six kinds of them are
 //! the directory's own: the fields that say where each table is and what it sums to, all of which
@@ -25,8 +25,8 @@
 //! padded with zeros, the search fields derived and every checksum summed by
 //! `crate::sfnt::checksummed`.
 //!
-//! Two departures inside a table are restated with it, each because the texts give the value no
-//! meaning a reader could act on:
+//! Departures inside a table are restated with it, each because the value written changes no glyph
+//! drawn and no metric of a glyph:
 //!
 //! - **A component's flag word with bit 4 set** (ADR 7621). The Manual's `glyf` page calls the bit
 //!   obsolete and OpenType's reserves it, and both say to set it to zero; neither gives it a
@@ -41,6 +41,16 @@
 //!   ask the subtables in the order the records list them — the code table's last tier,
 //!   `crate::truetype::in_turn` — and the sort is refused where it changes the glyph that tier
 //!   gives any of a simple font's 256 codes ([`NotFollowed::CmapOrderDraws`]).
+//! - **A format 4 subtable's `searchRange`, `entrySelector` and `rangeShift`** not as its
+//!   `segCountX2` derives them (ADR 7678): both `cmap` pages define the three from that count, as
+//!   the directory's from the table count, and they are written so at the subtable's own place.
+//! - **`numberOfHMetrics` above the glyph count** (ADR 7677): it is lowered to the count, so every
+//!   glyph keeps the pair at its own index; the pairs past it, which no glyph reads, stay in `hmtx`.
+//! - **`hmtx` ending inside its bearings** (ADR 7677), where every advance is held and every glyph
+//!   whose bearing is missing has no outline: OpenType's `hmtx` page has such a glyph's bearing be
+//!   zero, and zeros are appended. A glyph with an outline whose bearing is missing is refused
+//!   ([`NotFollowed::BearingUnstated`]): its bearing moves its points in a reader that places a
+//!   glyph by `xMin` less the bearing, as `skrifa` does.
 //!
 //! Every other departure states something inside a table — a glyph description, a `cmap` segment,
 //! a field of `head` — or a table the bytes do not hold, and is answered
@@ -53,10 +63,13 @@
 //!
 //! # What is proved
 //!
-//! Every table of the restatement is compared with the program's, byte for byte, with three
+//! Every table of the restatement is compared with the program's, byte for byte, with five
 //! exceptions each proved for what it is: `head`'s `checkSumAdjustment`; in `glyf`, bit 4 of each
-//! flag word the judge found it set in, and nothing else; and `cmap`'s records, which must be the
-//! program's records sorted, every byte past them the same. The restatement is then judged again:
+//! flag word the judge found it set in, and nothing else; `cmap`'s records, which must be the
+//! program's records sorted, every byte past them the same but the search fields the judge named,
+//! derived; `hhea`'s `numberOfHMetrics`, written as the glyph count below the one stated; and
+//! `hmtx`, the program's bytes followed by zeros alone, after which every glyph is drawn through
+//! `skrifa` and compared point for point (ADR 3642's proof). The restatement is then judged again:
 //! a restatement that changed a byte a reader reads, or left a departure, is refused rather than
 //! written.
 
@@ -67,10 +80,11 @@ use skrifa::raw::tables::cmap::Cmap;
 use skrifa::raw::{FontData, FontRead};
 
 use super::{
-    CHECKSUM_ADJUSTMENT, Departure, Fault, GlyphFault, judge, judged_with_reserved_components,
+    CHECKSUM_ADJUSTMENT, CmapFault, Departure, Fault, GlyphFault, derived_search, judge,
+    judged_with_reserved_components,
 };
 use crate::cff::conformance as compact;
-use crate::sfnt::{laid_out, sfnt_records};
+use crate::sfnt::{be16, laid_out, located, sfnt_records};
 use crate::truetype::in_turn;
 
 /// A component's flag bit 4, which the Manual's `glyf` page calls obsolete and OpenType's reserves.
@@ -116,28 +130,49 @@ pub enum NotFollowed {
          program's"
     )]
     CmapOrderDraws(u32),
+    /// `hmtx` omits the bearing of a glyph with an outline, which positions that outline for a
+    /// reader that places a glyph by it.
+    #[error(
+        "the 'hmtx' table ends before the left side bearing of glyph {0}, which has an outline \
+         (the 'hmtx' pages of the TrueType Reference Manual's chapter 6 and of the OpenType \
+         specification size the table from numberOfHMetrics and the glyph count), and the \
+         program states no bearing for it"
+    )]
+    BearingUnstated(u16),
+    /// A glyph drawn from the restatement is not drawn as from the program.
+    #[error(
+        "the program with the bearings its 'hmtx' table omits written as zero draws otherwise: {0}"
+    )]
+    DrawsOtherwise(String),
 }
 
 fn tag_text(tag: [u8; 4]) -> String {
     tag.iter().map(|&byte| char::from(byte)).collect()
 }
 
-/// Whether `fault` is one of the directory's own, which laying the program out again restates.
-const fn restated_here(fault: &Fault) -> bool {
-    matches!(
-        fault,
+/// Whether `departure` is one this module restates: the directory's own, and the values inside a
+/// table the module comment lists.
+fn restated_here(departure: &Departure) -> bool {
+    match &departure.fault {
         Fault::SearchFields { .. }
-            | Fault::TagOrder
-            | Fault::TableUnaligned
-            | Fault::PaddingNotZero
-            | Fault::Checksum { .. }
-            | Fault::ChecksumAdjustment { .. }
-            | Fault::Glyph {
-                what: GlyphFault::ComponentFlagReserved,
-                ..
-            }
-            | Fault::CmapOrder
-    )
+        | Fault::TagOrder
+        | Fault::TableUnaligned
+        | Fault::PaddingNotZero
+        | Fault::Checksum { .. }
+        | Fault::ChecksumAdjustment { .. }
+        | Fault::Glyph {
+            what: GlyphFault::ComponentFlagReserved,
+            ..
+        }
+        | Fault::CmapOrder
+        | Fault::Cmap {
+            what: CmapFault::SearchFields,
+            ..
+        } => true,
+        Fault::TableShort { .. } => departure.table == Some(*b"hmtx"),
+        Fault::HorizontalMetricsCount { stated, glyphs } => *glyphs > 0 && stated > glyphs,
+        _ => false,
+    }
 }
 
 /// `data` restated to follow the font directory the two texts give it, as the module comment
@@ -156,14 +191,23 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             if let Some(kept) = judged
                 .departures
                 .iter()
-                .find(|departure| !restated_here(&departure.fault))
+                .find(|departure| !restated_here(departure))
             {
                 return Err(NotFollowed::Departs(kept.clone()));
             }
-            let restated = laid_out_again(data, &reserved)?
-                .ok_or_else(|| NotFollowed::Departs(first.clone()))?;
-            if !same_tables(data, &restated, &reserved) {
+            let sites = Sites {
+                reserved: &reserved,
+                searches: search_sites(data, &judged.departures),
+            };
+            let restated =
+                laid_out_again(data, &sites)?.ok_or_else(|| NotFollowed::Departs(first.clone()))?;
+            if !same_tables(data, &restated, &sites) {
                 return Err(NotFollowed::TablesChanged);
+            }
+            if metrics_restated(data, &restated)
+                && let Err(apart) = crate::as_read::sfnt_draws_alike(data, &restated)
+            {
+                return Err(NotFollowed::DrawsOtherwise(apart.to_string()));
             }
             if let Some(code) = first_code_drawn_otherwise(data, &restated) {
                 return Err(NotFollowed::CmapOrderDraws(code));
@@ -191,11 +235,56 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     Ok(restated)
 }
 
+/// The places inside tables the restatement writes, each found by the judge.
+struct Sites<'a> {
+    /// Where in `glyf` each component flag word with bit 4 set starts (ADR 7621).
+    reserved: &'a [usize],
+    /// Where in `cmap` each format 4 subtable's `searchRange` stands, where the three search fields
+    /// depart (ADR 7678).
+    searches: Vec<usize>,
+}
+
+/// Where in `cmap` the judge found a format 4 subtable's search fields departing: each
+/// departure's place in the program, less the table's.
+fn search_sites(data: &[u8], departures: &[Departure]) -> Vec<usize> {
+    // not a repair: a program with no readable `cmap` record has no search fields to derive, and
+    // the judge names what departs instead.
+    let cmap_at = sfnt_records(data)
+        .and_then(|records| records.into_iter().find(|(tag, ..)| tag == b"cmap"))
+        .and_then(|(_, offset, _)| usize::try_from(offset).ok());
+    let Some(cmap_at) = cmap_at else {
+        return Vec::new();
+    };
+    let mut sites: Vec<usize> = departures
+        .iter()
+        .filter(|departure| {
+            matches!(
+                departure.fault,
+                Fault::Cmap {
+                    what: CmapFault::SearchFields,
+                    ..
+                }
+            )
+        })
+        .filter_map(|departure| departure.at.checked_sub(cmap_at))
+        .collect();
+    // Two records naming one subtable find its fields twice; they are written once.
+    sites.sort_unstable();
+    sites.dedup();
+    sites
+}
+
 /// Every table of `data`, its bytes as its record gives them, laid out under a directory of their
-/// own in ascending order of tag; `glyf` with bit 4 cleared in the flag words `reserved` names, and
-/// `cmap` with its records sorted. `Ok(None)` where a record does not lie inside the program or
-/// the directory does not lay out.
-fn laid_out_again(data: &[u8], reserved: &[usize]) -> Result<Option<Vec<u8>>, NotFollowed> {
+/// own in ascending order of tag; `glyf` with bit 4 cleared in the flag words `sites` names, `cmap`
+/// with its records sorted and the format 4 search fields `sites` names derived, `hhea`'s
+/// `numberOfHMetrics` lowered to the glyph count where it is above it, and `hmtx` given a zero
+/// bearing for each glyph with no outline it omits one for. `Ok(None)` where a record does not lie
+/// inside the program or the directory does not lay out.
+///
+/// # Errors
+///
+/// [`NotFollowed::TableTwice`] and [`NotFollowed::BearingUnstated`].
+fn laid_out_again(data: &[u8], sites: &Sites<'_>) -> Result<Option<Vec<u8>>, NotFollowed> {
     let Some(records) = sfnt_records(data) else {
         return Ok(None);
     };
@@ -211,19 +300,110 @@ fn laid_out_again(data: &[u8], reserved: &[usize]) -> Result<Option<Vec<u8>>, No
             return Ok(None);
         };
         let bytes = match &tag {
-            b"glyf" => components_cleared(bytes, reserved),
-            b"cmap" => records_sorted(bytes),
+            b"glyf" => components_cleared(bytes, sites.reserved),
+            b"cmap" => searches_derived(records_sorted(bytes), &sites.searches),
             _ => Cow::Borrowed(bytes),
         };
         if tables.insert(tag, bytes).is_some() {
             return Err(NotFollowed::TableTwice(tag));
         }
     }
+    if let Some(hhea) = count_lowered(&tables) {
+        tables.insert(*b"hhea", Cow::Owned(hhea));
+    }
+    if let Some(hmtx) = bearings_appended(&tables)? {
+        tables.insert(*b"hmtx", Cow::Owned(hmtx));
+    }
     let kept: Vec<(&[u8], &[u8])> = tables
         .iter()
         .map(|(tag, bytes)| (tag.as_slice(), bytes.as_ref()))
         .collect();
     Ok(laid_out(data, &kept))
+}
+
+/// Where `numberOfHMetrics` stands in `hhea` (both texts' `hhea` pages).
+const NUMBER_OF_H_METRICS: usize = 34;
+/// Where `numGlyphs` stands in `maxp` (both texts' `maxp` pages).
+const NUM_GLYPHS: usize = 4;
+/// Where `indexToLocFormat` stands in `head` (both texts' `head` pages).
+const INDEX_TO_LOC_FORMAT: usize = 50;
+
+/// A table among `tables`, as bytes.
+fn table_of<'t>(tables: &'t BTreeMap<[u8; 4], Cow<'_, [u8]>>, tag: [u8; 4]) -> Option<&'t [u8]> {
+    tables.get(&tag).map(AsRef::as_ref)
+}
+
+/// `hhea` with `numberOfHMetrics` written as the glyph count, where it states more pairs than
+/// there are glyphs and `hmtx` holds every pair it states (ADR 7677): every glyph keeps the pair
+/// at its own index, and the pairs past the count belong to no glyph. `None` where the count is not
+/// above the glyph count, or `hmtx` ends before the pairs it states, which a reader that reads the
+/// pairs whole (`read-fonts`) then reads as none, so that lowering the count would change every
+/// advance it reads.
+fn count_lowered(tables: &BTreeMap<[u8; 4], Cow<'_, [u8]>>) -> Option<Vec<u8>> {
+    let glyphs = be16(table_of(tables, *b"maxp")?, NUM_GLYPHS)?;
+    let hhea = table_of(tables, *b"hhea")?;
+    let stated = be16(hhea, NUMBER_OF_H_METRICS)?;
+    let held = table_of(tables, *b"hmtx")?.len() / 4;
+    if glyphs == 0 || stated <= glyphs || held < usize::from(stated) {
+        return None;
+    }
+    let mut lowered = hhea.to_vec();
+    lowered
+        .get_mut(NUMBER_OF_H_METRICS..NUMBER_OF_H_METRICS.checked_add(2)?)?
+        .copy_from_slice(&glyphs.to_be_bytes());
+    Some(lowered)
+}
+
+/// `hmtx` with a zero bearing appended for each glyph past the bearings it holds, where every
+/// such glyph has no outline (ADR 7677): OpenType's `hmtx` page has such a glyph's bearing be
+/// zero, and it positions nothing. `Ok(None)` where the table is long enough, or ends before an
+/// advance or inside a bearing, which the judge then names.
+///
+/// # Errors
+///
+/// [`NotFollowed::BearingUnstated`] naming the first glyph with an outline whose bearing the table
+/// omits.
+fn bearings_appended(
+    tables: &BTreeMap<[u8; 4], Cow<'_, [u8]>>,
+) -> Result<Option<Vec<u8>>, NotFollowed> {
+    let counts = || -> Option<(u16, u16, &[u8])> {
+        let glyphs = be16(table_of(tables, *b"maxp")?, NUM_GLYPHS)?;
+        let pairs = be16(table_of(tables, *b"hhea")?, NUMBER_OF_H_METRICS)?;
+        Some((glyphs, pairs, table_of(tables, *b"hmtx")?))
+    };
+    // not a repair: a program without the three tables has no bearings to supply, and the judge
+    // names what it lacks.
+    let Some((glyphs, pairs, hmtx)) = counts() else {
+        return Ok(None);
+    };
+    let Some(bearings) = glyphs.checked_sub(pairs) else {
+        return Ok(None);
+    };
+    let advances = usize::from(pairs).saturating_mul(4);
+    let needs = advances.saturating_add(usize::from(bearings).saturating_mul(2));
+    let Some(beyond) = hmtx.len().checked_sub(advances) else {
+        return Ok(None);
+    };
+    if hmtx.len() >= needs || !beyond.is_multiple_of(2) {
+        return Ok(None);
+    }
+    // The table ends before `needs`, so it holds fewer bearings than `bearings` and `held` is below
+    // the glyph count; one that did not fit would hold them all.
+    let Ok(held) = u16::try_from(beyond / 2) else {
+        return Ok(None);
+    };
+    let held = pairs.saturating_add(held);
+    let empty = |glyph: u16| -> Option<bool> {
+        let long = be16(table_of(tables, *b"head")?, INDEX_TO_LOC_FORMAT)? != 0;
+        let (start, end) = located(table_of(tables, *b"loca")?, long, usize::from(glyph))?;
+        Some(start == end)
+    };
+    if let Some(glyph) = (held..glyphs).find(|&glyph| empty(glyph) != Some(true)) {
+        return Err(NotFollowed::BearingUnstated(glyph));
+    }
+    let mut appended = hmtx.to_vec();
+    appended.resize(needs, 0);
+    Ok(Some(appended))
 }
 
 /// `glyf` with bit 4 cleared in the low byte of each flag word `reserved` names; the bytes as they
@@ -269,6 +449,36 @@ fn records_sorted(cmap: &[u8]) -> Cow<'_, [u8]> {
     Cow::Owned(sorted)
 }
 
+/// `cmap` with the three search fields of each format 4 subtable `sites` names written as its
+/// `segCountX2` derives them (ADR 7678); the bytes as they are where it names none. A site inside
+/// the encoding records, or too near the table's end, is left to be judged again.
+fn searches_derived<'a>(cmap: Cow<'a, [u8]>, sites: &[usize]) -> Cow<'a, [u8]> {
+    let Some((records_end, _)) = encoding_records(&cmap) else {
+        return cmap;
+    };
+    let mut written = cmap;
+    for &site in sites
+        .iter()
+        .filter(|&&site| site >= records_end.saturating_add(2))
+    {
+        let Some(doubled) = site.checked_sub(2).and_then(|at| be16(&written, at)) else {
+            continue;
+        };
+        let fields = derived_search(u32::from(doubled / 2), 2);
+        let Some(place) = site
+            .checked_add(6)
+            .and_then(|end| written.to_mut().get_mut(site..end))
+        else {
+            continue;
+        };
+        for (slot, field) in place.as_chunks_mut::<2>().0.iter_mut().zip(fields) {
+            // not a repair: each field is at most `segCountX2`, a 16-bit value, so it fits.
+            *slot = u16::try_from(field).unwrap_or(u16::MAX).to_be_bytes();
+        }
+    }
+    written
+}
+
 /// The first of a simple font's codes whose glyph, asked of every subtable in the order the
 /// records list them ([`in_turn`]), `restated` answers otherwise than `data`.
 fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
@@ -289,21 +499,55 @@ fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
 }
 
 /// Whether `restated` holds the tags `data` holds, each table the same bytes but for what the
-/// restatement writes: `head`'s `checkSumAdjustment`, bit 4 of the `glyf` flag words `reserved`
-/// names, and the order of `cmap`'s records.
-fn same_tables(data: &[u8], restated: &[u8], reserved: &[usize]) -> bool {
+/// restatement writes: `head`'s `checkSumAdjustment`, bit 4 of the `glyf` flag words `sites`
+/// names, the order of `cmap`'s records and the format 4 search fields `sites` names,
+/// `numberOfHMetrics` lowered to the glyph count, and zeros after `hmtx`'s bytes.
+fn same_tables(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> bool {
     let (Some(before), Some(after)) = (tables_of(data), tables_of(restated)) else {
         return false;
     };
+    let glyphs = before.get(b"maxp").and_then(|maxp| be16(maxp, NUM_GLYPHS));
     before.len() == after.len()
         && before.iter().all(|(tag, bytes)| {
             after.get(tag).is_some_and(|written| match tag {
                 b"head" => without_adjustment(bytes) == without_adjustment(written),
-                b"glyf" => only_bit_4_cleared(bytes, written, reserved),
-                b"cmap" => only_records_sorted(bytes, written),
+                b"glyf" => only_bit_4_cleared(bytes, written, sites.reserved),
+                b"cmap" => only_records_sorted(bytes, written, &sites.searches),
+                b"hhea" => bytes == written || only_count_lowered(bytes, written, glyphs),
+                b"hmtx" => only_zeros_appended(bytes, written),
                 _ => bytes == written,
             })
         })
+}
+
+/// Whether `after` is `before` with `numberOfHMetrics` written as the glyph count, below the
+/// count `before` states, and every other byte the same.
+fn only_count_lowered(before: &[u8], after: &[u8], glyphs: Option<u16>) -> bool {
+    let field = NUMBER_OF_H_METRICS..NUMBER_OF_H_METRICS.saturating_add(2);
+    let outside = |table: &[u8]| -> Vec<u8> {
+        table
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !field.contains(at))
+            .map(|(_, &byte)| byte)
+            .collect()
+    };
+    let (stated, written) = (
+        be16(before, NUMBER_OF_H_METRICS),
+        be16(after, NUMBER_OF_H_METRICS),
+    );
+    before.len() == after.len()
+        && outside(before) == outside(after)
+        && written.is_some()
+        && written == glyphs
+        && stated > written
+}
+
+/// Whether `after` is `before` followed by zeros alone.
+fn only_zeros_appended(before: &[u8], after: &[u8]) -> bool {
+    after
+        .strip_prefix(before)
+        .is_some_and(|appended| appended.iter().all(|&byte| byte == 0))
 }
 
 /// Whether `after` is `before` with, at most, bit 4 cleared in the low byte of each flag word
@@ -324,8 +568,9 @@ fn only_bit_4_cleared(before: &[u8], after: &[u8], reserved: &[usize]) -> bool {
 }
 
 /// Whether `after` is `before` with its encoding records in ascending order of platform and
-/// encoding, the same records, and every byte outside them the same.
-fn only_records_sorted(before: &[u8], after: &[u8]) -> bool {
+/// encoding, the same records, the format 4 search fields `searches` names derived, and every
+/// other byte the same.
+fn only_records_sorted(before: &[u8], after: &[u8], searches: &[usize]) -> bool {
     let (Some((end, was)), Some((after_end, is))) =
         (encoding_records(before), encoding_records(after))
     else {
@@ -339,11 +584,22 @@ fn only_records_sorted(before: &[u8], after: &[u8]) -> bool {
     end == after_end
         && before.len() == after.len()
         && before.get(..4) == after.get(..4)
-        && before.get(end..) == after.get(end..)
+        && searches_derived(Cow::Borrowed(before), searches).get(end..) == after.get(end..)
         && keys(&was) == keys(&is)
         && is
             .windows(2)
             .all(|pair| matches!(pair, [one, other] if one.first_chunk::<4>() <= other.first_chunk::<4>()))
+}
+
+/// Whether the restatement wrote `hhea` or `hmtx`, so that every glyph is drawn again to prove
+/// none moved (ADR 7677).
+fn metrics_restated(data: &[u8], restated: &[u8]) -> bool {
+    let (Some(before), Some(after)) = (tables_of(data), tables_of(restated)) else {
+        return true;
+    };
+    [b"hhea", b"hmtx"]
+        .iter()
+        .any(|tag| before.get(*tag) != after.get(*tag))
 }
 
 /// Each table's bytes by its tag; `None` where a record lies outside the program or a tag repeats.

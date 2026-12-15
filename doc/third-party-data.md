@@ -1215,7 +1215,10 @@ from the OpenType chapter, that a collection is several fonts' directories under
 whose `checkSumAdjustment` a collection does not use. `crates/pdf-font/src/sfnt.rs`'s `checksummed`
 and `crates/pdf-font/src/embedding.rs`'s `collection_face` are where those facts act. From the table
 pages it takes the rules `crates/pdf-font/src/sfnt_conformance.rs` judges a program by, each paraphrased
-under the page that states it, and where the two texts differ, which one admits more (ADR 7429).
+under the page that states it, and where the two texts differ, which one admits more (ADR 7429); and
+`crates/pdf-font/src/sfnt_followed.rs` takes from the same pages the values a restatement may write —
+fields each page derives from others, a bit both set to zero, and the zero bearing OpenType's `hmtx`
+page gives a glyph with no contours (ADRs 7557, 7621, 7622, 7677 and 7678).
 
 ## MIL-STD-1189A — Code 39, the symbology `xfa-barcode` encodes for `code3Of9` and `logmars`
 

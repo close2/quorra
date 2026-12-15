@@ -1,7 +1,8 @@
 //! One program per departure kind the directory's restatement takes, each restated to the program
 //! [`super::tests::program`] builds to both texts, and one per kind it refuses, with the refusal
 //! that names it; then the two values inside a table restated with the directory, composite flag
-//! bit 4 (ADR 7621) and `cmap`'s record order (ADR 7622).
+//! bit 4 (ADR 7621), `cmap`'s record order (ADR 7622), `hmtx`'s missing bearings and
+//! `numberOfHMetrics` (ADR 7677) and format 4's search fields (ADR 7678).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -11,7 +12,7 @@
 use super::tests::{
     assembled, be16, cmap, composite_of, faults, head, outlines, program, put, tables,
 };
-use super::{Fault, GlyphFault, NotFollowed, judge, with_format_followed};
+use super::{CmapFault, Fault, GlyphFault, NotFollowed, judge, with_format_followed};
 use crate::sfnt::checksummed;
 
 /// The program [`tables`] builds to both texts, which every restatement below has to come back to.
@@ -376,4 +377,138 @@ fn a_sort_that_changes_a_glyph_asked_in_turn_is_refused() {
         with_format_followed(&unsorted),
         Err(NotFollowed::CmapOrderDraws(0x41))
     );
+}
+
+/// The conforming tables with each of `changed` replaced.
+fn with_tables(changed: &[([u8; 4], Vec<u8>)]) -> Vec<([u8; 4], Vec<u8>)> {
+    tables()
+        .into_iter()
+        .map(|(tag, body)| {
+            changed
+                .iter()
+                .find(|(new, _)| *new == tag)
+                .map_or((tag, body), |(_, new)| (tag, new.clone()))
+        })
+        .collect()
+}
+
+/// `hhea` stating `pairs` long metrics.
+fn hhea_of(pairs: u16) -> Vec<u8> {
+    let mut hhea = super::tests::hhea();
+    put(&mut hhea, 34, &be16(pairs));
+    hhea
+}
+
+/// The fixture's triangle as glyph 0 and glyphs 1 and 2 with no outline: `loca` gives both an
+/// empty range at the end of `glyf`.
+fn outline_then_two_empty() -> Vec<([u8; 4], Vec<u8>)> {
+    let (glyf, loca) = outlines(&[]);
+    let end = be16(u16::try_from(glyf.len() / 2).expect("small"));
+    let mut loca = loca;
+    put(&mut loca, 6, &end);
+    vec![(*b"glyf", glyf), (*b"loca", loca)]
+}
+
+/// OpenType's `hmtx` page has a glyph with no contours take a bearing of zero: a table that ends
+/// after its one pair, where glyphs 1 and 2 have no outline, is given their zeros and keeps every
+/// byte it had.
+#[test]
+fn a_bearing_hmtx_omits_for_a_glyph_with_no_outline_is_written_as_zero() {
+    let mut short = outline_then_two_empty();
+    short.extend([
+        (*b"hhea", hhea_of(1)),
+        (*b"hmtx", vec![0x01, 0xF4, 0x00, 0x05]),
+    ]);
+    let short = program(&with_tables(&short), |_| {});
+    assert!(faults(&short).iter().any(|fault| matches!(
+        fault,
+        Fault::TableShort {
+            length: 4,
+            needs: 8
+        }
+    )));
+    let mut whole = outline_then_two_empty();
+    whole.extend([
+        (*b"hhea", hhea_of(1)),
+        (*b"hmtx", vec![0x01, 0xF4, 0x00, 0x05, 0, 0, 0, 0]),
+    ]);
+    assert_eq!(restated(&short), program(&with_tables(&whole), |_| {}));
+}
+
+/// A glyph with an outline is placed by its bearing in a reader that draws by `xMin` less it, so
+/// a bearing `hmtx` omits for glyph 2, the composite, is refused by that glyph.
+#[test]
+fn a_bearing_omitted_for_a_glyph_with_an_outline_is_refused() {
+    let short = program(
+        &with_tables(&[(*b"hhea", hhea_of(2)), (*b"hmtx", vec![0; 8])]),
+        |_| {},
+    );
+    assert_eq!(
+        with_format_followed(&short),
+        Err(NotFollowed::BearingUnstated(2))
+    );
+}
+
+/// A table that ends before an advance is not given one (ADR 3621): the judge's departure stays.
+#[test]
+fn an_advance_hmtx_omits_is_refused_by_the_judges_departure() {
+    let short = program(&with_tables(&[(*b"hmtx", vec![0; 8])]), |_| {});
+    assert!(matches!(
+        with_format_followed(&short),
+        Err(NotFollowed::Departs(departure)) if departure.table == Some(*b"hmtx")
+    ));
+}
+
+/// A `numberOfHMetrics` above the glyph count is lowered to it: every glyph keeps its own pair,
+/// and the pairs past the count stay in `hmtx`, which keeps every byte.
+#[test]
+fn a_count_above_the_glyph_count_is_lowered_to_it() {
+    let pairs: Vec<u8> = (0u8..20).collect();
+    let above = program(
+        &with_tables(&[(*b"hhea", hhea_of(5)), (*b"hmtx", pairs.clone())]),
+        |_| {},
+    );
+    assert!(faults(&above).contains(&Fault::HorizontalMetricsCount {
+        stated: 5,
+        glyphs: 3
+    }));
+    let lowered = program(
+        &with_tables(&[(*b"hhea", hhea_of(3)), (*b"hmtx", pairs)]),
+        |_| {},
+    );
+    assert_eq!(restated(&above), lowered);
+}
+
+/// Both `cmap` pages derive format 4's `searchRange`, `entrySelector` and `rangeShift` from
+/// `segCountX2`: fields stated otherwise are written as derived, every other byte kept.
+#[test]
+fn format_4_search_fields_other_than_derived_are_derived() {
+    let mut stated = cmap();
+    // The subtable starts at byte 12; its search fields at 8, 10 and 12 into it.
+    put(&mut stated, 20, &[0, 8, 0, 3, 0, 0]);
+    let stated = program(&with_cmap(&stated), |_| {});
+    assert!(faults(&stated).iter().any(|fault| matches!(
+        fault,
+        Fault::Cmap {
+            what: CmapFault::SearchFields,
+            ..
+        }
+    )));
+    assert_eq!(restated(&stated), conforming());
+}
+
+/// A `numberOfHMetrics` above the glyph count over a table holding fewer pairs than it states is
+/// not lowered: a reader that reads the pairs whole reads none there, and lowering the count would
+/// give every glyph an advance that reader never read. The judge's departure stays.
+#[test]
+fn a_count_above_the_pairs_hmtx_holds_is_not_lowered() {
+    let above = program(
+        &with_tables(&[(*b"hhea", hhea_of(5)), (*b"hmtx", vec![0; 12])]),
+        |_| {},
+    );
+    assert!(matches!(
+        with_format_followed(&above),
+        Err(NotFollowed::Departs(departure))
+            if departure.fault == Fault::HorizontalMetricsCount { stated: 5, glyphs: 3 }
+    ));
 }
