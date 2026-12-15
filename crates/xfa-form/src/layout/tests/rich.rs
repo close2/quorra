@@ -1,0 +1,156 @@
+//! Rich text laid out (pages 43–46, 61 and 217–220; chapter 27), each expected value from the
+//! page named, in the fixed-pitch host's measures.
+
+use super::{laid, laid_with, named, near, sized};
+use crate::layout::TextRun;
+
+const XHTML: &str = "xmlns=\"http://www.w3.org/1999/xhtml\"";
+
+/// Each run's text, left edge and baseline.
+fn placed(runs: &[TextRun]) -> Vec<(&str, f64, f64)> {
+    runs.iter()
+        .map(|run| (run.text.as_str(), run.x, run.baseline))
+        .collect()
+}
+
+fn runs_are(runs: &[TextRun], expected: &[(&str, f64, f64)]) {
+    let placed = placed(runs);
+    assert_eq!(placed.len(), expected.len(), "{placed:?}");
+    for (run, want) in placed.iter().zip(expected) {
+        assert!(
+            run.0 == want.0 && near(run.1, want.1) && near(run.2, want.2),
+            "{placed:?} is not {expected:?}"
+        );
+    }
+}
+
+/// Page 45's Example 2.13: a field's default value of rich text, its family stated on the
+/// paragraph and two words bold, laid out with the markup's formatting over the field's own
+/// (page 45: the markup takes precedence). Chapter 27 compresses the white space between the
+/// runs to one space (page 1194), so the line reads as page 46 prints it.
+#[test]
+fn example_2_13s_bold_words_are_set_bold_in_the_family_the_paragraph_names() {
+    let (template, layout) = laid(&format!(
+        "<field name=\"F\" w=\"4in\" h=\"4in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"font-family:'Courier Std'\">The<b> second </b>and \n\
+         <b> fourth </b> \nwords are bold. \n</p></body></exData></value>\
+         <ui><textEdit allowRichText=\"1\"/></ui></field>"
+    ));
+    assert_eq!(layout.declined, []);
+    let field = named(&template, &layout, "F");
+    let line: String = field.text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(line.trim_end(), "The second and fourth words are bold.");
+    for run in &field.text {
+        assert_eq!(run.font.typeface, "Courier Std");
+        let bold = run.text.contains("second") || run.text.contains("fourth");
+        assert_eq!(run.font.bold, bold, "{run:?}");
+        // One line, its baseline the 10-point Courier's ascent below the top (page 58).
+        assert!(near(run.baseline, 8.0), "{run:?}");
+    }
+    // Each run starts where the one before it ends.
+    for pair in field.text.windows(2) {
+        assert!(near(pair[1].x, pair[0].x + pair[0].advance), "{pair:?}");
+    }
+}
+
+/// Page 220's Example 5.6: a draw of rich text, a word in italics, grows to its one line (Appendix
+/// B, page 1514: a draw of text grows), the italic run beside the upright one.
+#[test]
+fn example_5_6s_draw_sets_its_italic_word_beside_the_rest() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"T\" w=\"4in\"><ui/><value><exData contentType=\"text/html\" \
+         maxLength=\"0\"><body {XHTML} xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" \
+         xfa:APIVersion=\"1.4.4136.0\"><p>The Title of my \
+         <span style=\"font-style:italic\">Document</span></p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let draw = named(&template, &layout, "T");
+    sized(draw, 288.0, 10.0);
+    // Sixteen characters of 5 points, then the italic word.
+    runs_are(
+        &draw.text,
+        &[("The Title of my ", 0.0, 8.0), ("Document", 80.0, 8.0)],
+    );
+    assert!(!draw.text[0].font.italic && draw.text[1].font.italic);
+}
+
+/// Each paragraph keeps its own alignment, size and colour (chapter 27, pages 1190 and 1201), and
+/// page 61 adds the greater of one paragraph's space below and the next one's above between them,
+/// a line as tall as its tallest font.
+#[test]
+fn paragraphs_keep_their_alignment_size_colour_and_spacing() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"P\" w=\"200pt\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p style=\"text-align:right;margin-bottom:6pt\">ab</p>\
+         <p style=\"font-size:20pt;color:#ff0000;margin-top:4pt\">cd</p></body></exData></value>\
+         </draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let draw = named(&template, &layout, "P");
+    // 10 for the first line, 6 between, 20 for the second.
+    sized(draw, 200.0, 36.0);
+    // The right-aligned line ends at the right edge; the second's baseline lies its 20-point
+    // descent above its bottom.
+    runs_are(&draw.text, &[("ab", 190.0, 8.0), ("cd", 0.0, 32.0)]);
+    assert!(near(draw.text[1].font.size, 20.0));
+    assert_eq!(draw.text[1].font.colour, [255, 0, 0]);
+    assert_eq!(draw.text[0].font.colour, [0, 0, 0]);
+}
+
+/// Page 58's line breaking measures each run in its own font: a larger word moves to the next
+/// line where the smaller text around it would have fitted, and the line holding it is as tall
+/// as it (page 61).
+#[test]
+fn a_line_is_broken_by_each_runs_own_measure() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"W\" w=\"40pt\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p>aa <span style=\"font-size:20pt\">bbb</span> cc</p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let draw = named(&template, &layout, "W");
+    runs_are(
+        &draw.text,
+        &[
+            ("aa ", 0.0, 8.0),
+            ("bbb", 0.0, 26.0),
+            (" ", 30.0, 26.0),
+            ("cc", 0.0, 38.0),
+        ],
+    );
+    sized(draw, 40.0, 40.0);
+}
+
+/// What chapter 27 admits and this layout does not set is declined by name and not drawn as
+/// though it were plain text: a decoration (page 1208), pair kerning (page 1203), rich text a
+/// field takes from its data (pages 218–219: the markup is in the XML Data DOM), and markup that
+/// holds a reference no entity defines, which is not well formed (pages 217 and 220).
+#[test]
+fn what_rich_text_does_not_set_is_declined_by_name() {
+    let (_, layout) = laid_with(
+        "",
+        &format!(
+            "<draw name=\"U\" w=\"2in\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+             <p><span style=\"text-decoration:underline\">u</span></p></body></exData></value>\
+             </draw>\
+             <draw name=\"K\" y=\"3in\" w=\"2in\"><value><exData contentType=\"text/html\">\
+             <body {XHTML}><p style=\"kerning-mode:pair\">k</p></body></exData></value></draw>\
+             <draw name=\"M\" y=\"1in\" w=\"2in\"><value><exData contentType=\"text/html\">\
+             <body {XHTML}><p>a &copy; b</p></body></exData></value></draw>\
+             <field name=\"D\" y=\"2in\" w=\"2in\"><value><exData contentType=\"text/html\">\
+             <body {XHTML}><p>default</p></body></exData></value></field>"
+        ),
+        "<A><D>from the data</D></A>",
+    );
+    let said = |object: &str, words: &str| {
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.object == object && remark.what.contains(words))
+    };
+    assert!(said("U", "underlines"), "{:?}", layout.declined);
+    assert!(said("M", "not well-formed"), "{:?}", layout.declined);
+    assert!(said("D", "from its data"), "{:?}", layout.declined);
+    // Pair kerning (page 1203) is said once, by its own name.
+    assert!(said("K", "kerns"), "{:?}", layout.declined);
+    assert!(!said("K", "chapter 27 names"), "{:?}", layout.declined);
+}

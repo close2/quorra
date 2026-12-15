@@ -26,9 +26,11 @@
 //! disagree and what a changed value regenerates.
 
 mod layout;
-mod markup;
 pub mod span;
-mod style;
+
+// Chapter 27's reader lives in `xfa-form`, which lays out an XFA template's rich text with it and
+// names no PDF type; these paths keep this module's readers where they were (ADR 7797).
+pub(crate) use xfa_form::rich_text::{markup, style};
 
 use pdf_syntax::{Dictionary, Document, Object, RepairClass, Site};
 
@@ -135,9 +137,17 @@ fn markup_value(
 
 /// Records a rich text string's repairs, on a branch a conforming string does not take.
 #[cold]
-fn record(document: &Document, repairs: &[&'static RepairClass]) {
-    for class in repairs {
-        document.record_repair(class, Site::WholeFile);
+fn record(document: &Document, repairs: &[markup::ReadPast]) {
+    for read_past in repairs {
+        document.record_repair(repair_class(*read_past), Site::WholeFile);
+    }
+}
+
+/// The repair class a rich text string's reading records for what it read past (ADR 3621).
+fn repair_class(read_past: markup::ReadPast) -> &'static RepairClass {
+    match read_past {
+        markup::ReadPast::Malformed => &crate::repair::RICH_TEXT_MALFORMED,
+        markup::ReadPast::AttributeUnusable => &crate::repair::RICH_TEXT_ATTRIBUTE_UNUSABLE,
     }
 }
 
@@ -347,10 +357,7 @@ pub(crate) fn characters(markup: &str) -> Option<String> {
 /// ISO 14289-2 section 8.9.2.3 compares with `/Contents` (ADR 4824).
 pub(crate) fn well_formed_characters(markup: &str) -> Option<String> {
     let (rich, repairs) = markup::parse_noting(markup, None, Character::root());
-    if repairs
-        .iter()
-        .any(|class| class.name == crate::repair::RICH_TEXT_MALFORMED.name)
-    {
+    if repairs.contains(&markup::ReadPast::Malformed) {
         return None;
     }
     rich.map(|rich| rich.text())

@@ -270,9 +270,28 @@ pub struct Tree {
     /// a template read's memory (ADR 4107); what reads it is the data loader's document range,
     /// which a namespace decides (XFA 3.3 pages 134–135, ADR 7437).
     pub(crate) prefixed: Vec<(usize, usize, Name)>,
+    /// The content of every `exData` element as its packet writes it, markup and references
+    /// unread, by the element's index in document order. Rich text is read from the original
+    /// XML and not from the tree, which keeps only an element's direct character data (XFA 3.3
+    /// pages 218 and 220), and kept here rather than on each element for [`Self::prefixed`]'s
+    /// reason: almost no element is one.
+    pub(crate) markup: Vec<(usize, String)>,
 }
 
 impl Tree {
+    /// The content of the `exData` element at `at` as its packet writes it, markup included;
+    /// `None` where `at` is no `exData` element of this tree or is empty.
+    #[must_use]
+    pub fn markup(&self, at: usize) -> Option<&str> {
+        // not a repair: an element not in the list is no `exData` or an empty one, which holds
+        //   no markup; nothing stands in its place.
+        let found = self
+            .markup
+            .binary_search_by(|(element, _)| element.cmp(&at))
+            .ok()?;
+        self.markup.get(found).map(|(_, written)| written.as_str())
+    }
+
     /// The element at an index this tree handed out.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<&Element> {
@@ -562,10 +581,25 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
         return Err(XmlError::Malformed("an element is left open".to_owned()));
     }
     Ok(Tree {
+        markup: markup_of(&elements, text),
         elements,
         kept_reference,
         prefixed: tag.prefixed,
     })
+}
+
+/// What becomes [`Tree::markup`]: the content of each `exData` of `elements`, in document order,
+/// out of the packet `text` they were read from.
+fn markup_of(elements: &[Element], text: &str) -> Vec<(usize, String)> {
+    elements
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| element.local == "exData")
+        .filter_map(|(at, element)| {
+            let written = text.get(element.content.clone()?)?;
+            Some((at, written.to_owned()))
+        })
+        .collect()
 }
 
 /// Whether an end tag of `prefix` and `local` closes the element whose start tag spelled

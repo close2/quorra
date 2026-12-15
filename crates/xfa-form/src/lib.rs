@@ -34,6 +34,7 @@
 //! - [`canonical`] and [`picture`]: chapter 26's picture clauses and the canonical forms they read.
 //! - [`datasets`]: the `datasets` packet read and written back by splicing.
 //! - [`merge`]: the template and the data merged into the Form DOM (ADR 3917).
+//! - [`rich_text`]: chapter 27's XHTML subset and its styles, which [`layout`] lays out.
 //! - [`layout`]: the Form DOM laid out into pages (ADR 4278).
 //!
 //! XFA 3.3 is cited by page and paraphrased, never quoted: its notice grants no right to reproduce
@@ -50,6 +51,7 @@ pub mod locale;
 pub mod merge;
 mod packet;
 pub mod picture;
+pub mod rich_text;
 pub mod template;
 pub mod xml;
 

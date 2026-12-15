@@ -17,6 +17,7 @@ mod flowed;
 mod leaders;
 mod page_sets;
 mod paginated;
+mod rich;
 mod tables;
 
 /// Points in an inch and in a centimetre (page 37).
@@ -915,17 +916,6 @@ fn a_typed_value_draw_grows_like_text() {
     let draw = named(&template, &layout, "D");
     sized(draw, 25.0, 10.0);
     assert_eq!(draw.text[0].text, "12345");
-}
-
-/// A draw of rich text (`exData`, page 708) whose markup this layout does not read is declined
-/// by name rather than laid out as a figure at its minimum (2489-Z03).
-#[test]
-fn a_rich_text_draw_is_declined_until_rich_text_is_read() {
-    let (_, layout) = laid(
-        "<draw name=\"R\" w=\"100mm\" minH=\"5mm\"><value><exData contentType=\"text/html\">\
-         <body xmlns=\"http://www.w3.org/1999/xhtml\"><p>Hello</p></body></exData></value></draw>",
-    );
-    assert!(layout.declined.iter().any(|remark| remark.object == "R"));
 }
 
 /// Page 54: an image's `w` and `h` are mandatory, and where they are absent the processor may

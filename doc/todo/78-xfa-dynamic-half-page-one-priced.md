@@ -324,9 +324,18 @@ leaves it to the implementation; page 567 says the field holds no user data), an
 pure function, not wired: the generated page where nothing is declined, undrawn, unset or unpainted,
 the producer's page and what held it back otherwise.
 
+**Built (ADRs 7797, 7798)**, rich text: XFA 3.3 chapter 27's reader moved into `xfa_form::rich_text`
+and shared with `pdf_model::rich_text` by re-export; a `draw`'s and a field's default `exData` of
+`text/html` (pages 45, 182, 217–220, 708) laid out as runs each in its markup's typeface, size, weight,
+posture and colour, paragraphs by their alignment, margins, indent, line height and page 61's spacing,
+lines broken by ADR 7581's algorithm measuring each run in its own font. A decoration, a raised run,
+spaced, scaled or stretched glyphs, kerning, tabs, lists, justified rich lines, body margins above or
+below, malformed markup and rich text from a field's data are declined by name.
+
 **The next slices, in order** — the order section 5's census printed on 2026-12-15, most documents held
 back first:
-1. **Rich text** (`exData`, page 708), then **line breaking** past UAX #14's LB18 (page 56), then **a
+1. **Line breaking** past UAX #14's LB18 (page 56), rich text's declined constructions as the census
+   ranks them, then **a
    `draw`'s other widgets** (page 877) and **a caption whose content is not text** — each lifts a
    decline the census names; then the characters a face has no code for, then SOM-named break
    targets and leaders (pages 322, 360) and tab stops (page 61).

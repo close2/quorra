@@ -28,22 +28,22 @@ use std::fmt::Write as _;
 
 /// A quantity some of whose part follows the size the field's text is set at.
 ///
-/// §12.7.4.3 lets a `/DA` ask for its size to be chosen — "\[a] zero value for size means that the
-/// font shall be auto-sized" — and every `em` and every percentage of a font size below it then
-/// follows that choice. So a computed size is `scale × root + points`: an absolute length sets
+/// A host may choose the root size itself — a PDF field's auto-sized text is one (ADR 1634) —
+/// and every `em` and every percentage of a font size below it then follows that choice. So a computed size is `scale × root + points`: an absolute length sets
 /// the second and clears the first, a relative one multiplies both, and [`Self::at`] is the only
 /// place the two meet.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) struct Linear {
+pub struct Linear {
     /// How many root sizes this is.
-    pub(crate) per_root: f32,
+    pub per_root: f32,
     /// How many points it is beside them.
-    pub(crate) points: f32,
+    pub points: f32,
 }
 
 impl Linear {
     /// A length in points, whatever the root.
-    pub(crate) const fn points(points: f32) -> Self {
+    #[must_use]
+    pub const fn points(points: f32) -> Self {
         Self {
             per_root: 0.0,
             points,
@@ -51,18 +51,20 @@ impl Linear {
     }
 
     /// The root size itself.
-    pub(crate) const ROOT: Self = Self {
+    pub const ROOT: Self = Self {
         per_root: 1.0,
         points: 0.0,
     };
 
     /// The quantity, once the root size is known.
-    pub(crate) fn at(self, root: f32) -> f32 {
+    #[must_use]
+    pub fn at(self, root: f32) -> f32 {
         self.per_root.mul_add(root, self.points)
     }
 
     /// The same quantity multiplied by a factor.
-    pub(crate) fn times(self, factor: f32) -> Self {
+    #[must_use]
+    pub fn times(self, factor: f32) -> Self {
         Self {
             per_root: self.per_root * factor,
             points: self.points * factor,
@@ -70,7 +72,8 @@ impl Linear {
     }
 
     /// The sum of two quantities.
-    pub(crate) fn plus(self, other: Self) -> Self {
+    #[must_use]
+    pub fn plus(self, other: Self) -> Self {
         Self {
             per_root: self.per_root + other.per_root,
             points: self.points + other.points,
@@ -80,7 +83,7 @@ impl Linear {
 
 /// A length as a style attribute states it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Length {
+pub enum Length {
     /// An absolute length, already in points.
     Points(f32),
     /// `em`: so many of the current font's size.
@@ -98,7 +101,8 @@ pub(crate) enum Length {
 /// *Units* list states and CSS2 section 4.3.2 agrees with. `None` for anything else, including a
 /// non-zero number with no unit (CSS2 section 4.3.2; [`self`]'s module comment says why that rule
 /// and not chapter 2's).
-pub(crate) fn length(value: &str) -> Option<Length> {
+#[must_use]
+pub fn length(value: &str) -> Option<Length> {
     let value = value.trim();
     let split = value
         .char_indices()
@@ -135,7 +139,8 @@ pub(crate) fn length(value: &str) -> Option<Length> {
 /// `#rrggbb`, with two hexadecimal digits a component and either case, and `rgb(r,g,b)` with three
 /// decimal integers from 0 to 255. Both are sRGB values, which the stream this module's caller
 /// writes states in `DeviceRGB` — ADR 1634 section 4 is the choice and its cost.
-pub(crate) fn colour(value: &str) -> Option<[f32; 3]> {
+#[must_use]
+pub fn colour(value: &str) -> Option<[f32; 3]> {
     let value = value.trim();
     if let Some(hex) = value.strip_prefix('#') {
         if hex.len() != 6 || !hex.is_ascii() {
@@ -172,12 +177,12 @@ pub(crate) fn colour(value: &str) -> Option<[f32; 3]> {
 
 /// One `name:value` declaration of a style attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Declaration {
+pub struct Declaration {
     /// The property, folded to lower case: CSS2 section 4.1.3 makes property names
     /// case-insensitive.
-    pub(crate) name: String,
+    pub name: String,
     /// The value as written, trimmed.
-    pub(crate) value: String,
+    pub value: String,
 }
 
 /// A style attribute, or a `/DS` string: CSS2's declaration block without its braces.
@@ -186,11 +191,12 @@ pub(crate) struct Declaration {
 /// property whose value may carry one — `font-family`, where chapter 27's *Font* table has a name
 /// holding white space quoted with either mark.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Declarations(pub(crate) Vec<Declaration>);
+pub struct Declarations(pub Vec<Declaration>);
 
 impl Declarations {
     /// Reads a declaration block.
-    pub(crate) fn parse(text: &str) -> Self {
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
         let mut out = Vec::new();
         for part in split_outside_quotes(text, ';') {
             let Some((name, value)) = part.split_once(':') else {
@@ -236,7 +242,7 @@ fn split_outside_quotes(text: &str, separator: char) -> Vec<&str> {
 
 /// Table 228's `/Q` and chapter 27's `text-align`, as one value (page 1190).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Align {
+pub enum Align {
     /// `left`, and `/Q 0`.
     Left,
     /// `center`, and `/Q 1`.
@@ -251,7 +257,7 @@ pub(crate) enum Align {
 
 /// Chapter 27's `text-valign`, the paragraph's place in the box from top to bottom (page 1197).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VerticalAlign {
+pub enum VerticalAlign {
     /// `top`.
     Top,
     /// `middle`.
@@ -263,7 +269,7 @@ pub(crate) enum VerticalAlign {
 /// The four kinds of underline chapter 27's *Underline and Strikethrough* table states (page
 /// 1208).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Underline {
+pub enum Underline {
     /// No underline.
     #[default]
     None,
@@ -279,12 +285,14 @@ pub(crate) enum Underline {
 
 impl Underline {
     /// Whether the line skips the spaces between words.
-    pub(crate) fn by_word(self) -> bool {
+    #[must_use]
+    pub fn by_word(self) -> bool {
         matches!(self, Self::SingleWord | Self::DoubleWord)
     }
 
     /// How many lines are drawn.
-    pub(crate) fn lines(self) -> u8 {
+    #[must_use]
+    pub fn lines(self) -> u8 {
         match self {
             Self::None => 0,
             Self::Single | Self::SingleWord => 1,
@@ -299,46 +307,46 @@ impl Underline {
 /// chapter 27 states from the other side: a character formatting attribute on a `p` affects all
 /// the text in the paragraph, and on a `span` the text the span encloses.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Character {
+pub struct Character {
     /// `font-family`'s search path, nearest first; empty where nothing names one, which leaves
     /// the face the field's `/DA` names.
-    pub(crate) families: Vec<String>,
+    pub families: Vec<String>,
     /// `font-size`, as the height of the em the run is set in.
-    pub(crate) size: Linear,
+    pub size: Linear,
     /// `font-weight`, on CSS2's scale from 100 to 900, where 400 is normal and 700 bold.
-    pub(crate) weight: u16,
+    pub weight: u16,
     /// `font-style` other than `normal`.
-    pub(crate) italic: bool,
+    pub italic: bool,
     /// `color`, in sRGB; `None` where nothing states one, which leaves the `/DA`'s own colour.
-    pub(crate) colour: Option<[f32; 3]>,
+    pub colour: Option<[f32; 3]>,
     /// `text-decoration`'s underline.
-    pub(crate) underline: Underline,
+    pub underline: Underline,
     /// `text-decoration`'s `line-through`.
-    pub(crate) line_through: bool,
+    pub line_through: bool,
     /// How far the run's baseline sits above the line's: `vertical-align`, `sub` and `sup`.
-    pub(crate) rise: Linear,
+    pub rise: Linear,
     /// `letter-spacing`, added after every glyph.
-    pub(crate) letter_spacing: Spacing,
+    pub letter_spacing: Spacing,
     /// `xfa-font-horizontal-scale`, as a factor (page 1202).
-    pub(crate) horizontal_scale: f32,
+    pub horizontal_scale: f32,
     /// `xfa-font-vertical-scale`, as a factor.
-    pub(crate) vertical_scale: f32,
+    pub vertical_scale: f32,
     /// `xfa-spacerun:yes`, under which a run of spaces is kept (page 1220).
-    pub(crate) spacerun: bool,
+    pub spacerun: bool,
     /// `font-stretch`, as its place among the nine widths, narrowest first: [`STRETCHES`].
-    pub(crate) stretch: u8,
+    pub stretch: u8,
     /// `xfa-tab-count`: how many tab stops the element advances by where it opens (*Tab Stops*,
     /// page 1206). Not inherited — it is an event at the element, which the markup walk takes and
     /// clears before anything inside it is read.
-    pub(crate) tab_count: u16,
+    pub tab_count: u16,
     /// `kerning-mode`: whether the run is kerned by its face's own pairs (*Kerning*, pages 1203
     /// and 1204; ADR 1682).
-    pub(crate) kerning: Kerning,
+    pub kerning: Kerning,
 }
 
 /// Chapter 27's *Kerning* table, its two values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Kerning {
+pub enum Kerning {
     /// `none`, the default: no kerning is applied.
     #[default]
     None,
@@ -348,7 +356,7 @@ pub(crate) enum Kerning {
 
 /// The nine widths, narrowest first, in chapter 27's spelling (*Font*, page 1201); Table 120's
 /// `/FontStretch` names the same nine in the same order, so a width is matched by its place.
-pub(crate) const STRETCHES: [&str; 9] = [
+pub const STRETCHES: [&str; 9] = [
     "ultra-condensed",
     "extra-condensed",
     "condensed",
@@ -361,7 +369,7 @@ pub(crate) const STRETCHES: [&str; 9] = [
 ];
 
 /// `normal`'s place among [`STRETCHES`], the width nothing styled is set in.
-pub(crate) const NORMAL_STRETCH: u8 = 4;
+pub const NORMAL_STRETCH: u8 = 4;
 
 /// `letter-spacing`'s value, kept in the unit it was stated in until the face is known.
 ///
@@ -369,7 +377,7 @@ pub(crate) const NORMAL_STRETCH: u8 = 4;
 /// are measured against the face: an `em` is the current font's size and a `%` a percentage of
 /// the width of that font's space.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Spacing {
+pub enum Spacing {
     /// A length, possibly a number of ems.
     Length(Linear),
     /// A percentage of the width of a space in the run's face.
@@ -378,7 +386,8 @@ pub(crate) enum Spacing {
 
 impl Character {
     /// The style of text nothing has styled: the `/DA`'s face, size and colour.
-    pub(crate) fn root() -> Self {
+    #[must_use]
+    pub fn root() -> Self {
         Self {
             families: Vec::new(),
             size: Linear::ROOT,
@@ -400,59 +409,60 @@ impl Character {
 
     /// Whether the run is set bold: CSS2 section 15.5.1's matching for a family with a regular
     /// and a bold face, where a weight above 500 takes the heavier.
-    pub(crate) fn bold(&self) -> bool {
+    #[must_use]
+    pub fn bold(&self) -> bool {
         self.weight > 500
     }
 }
 
 /// The paragraph properties in force over one paragraph.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Block {
+pub struct Block {
     /// `text-align`; `None` leaves Table 228's `/Q`.
-    pub(crate) align: Option<Align>,
+    pub align: Option<Align>,
     /// `text-valign`.
-    pub(crate) valign: Option<VerticalAlign>,
+    pub valign: Option<VerticalAlign>,
     /// `margin-top`, `margin-right`, `margin-bottom` and `margin-left`, in that order, which is
     /// CSS2 section 8.3's for the `margin` shorthand.
-    pub(crate) margins: [Linear; 4],
+    pub margins: [Linear; 4],
     /// `text-indent`, the first line's extra indent.
-    pub(crate) indent: Linear,
+    pub indent: Linear,
     /// `line-height`, the distance between baselines; `None` derives it from the tallest thing
     /// on each line, which chapter 27's *Line Spacing* states as the default (page 1191).
-    pub(crate) line_height: Option<Linear>,
+    pub line_height: Option<Linear>,
     /// `tab-interval`: the distance between default tab stops, from the left margin.
-    pub(crate) tab_interval: Option<Linear>,
+    pub tab_interval: Option<Linear>,
     /// `tab-stops` and `xfa-tab-stops`: the stops at stated positions from the left margin, in
     /// the order stated, each with its alignment and its leader.
-    pub(crate) tab_stops: Vec<TabStop>,
+    pub tab_stops: Vec<TabStop>,
 }
 
 /// One stated tab stop: chapter 2's `[alignment] [leader] location` (page 63).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TabStop {
+pub struct TabStop {
     /// How the text after the tab stands at the stop.
-    pub(crate) align: TabAlign,
+    pub align: TabAlign,
     /// The stop's position from the left margin.
-    pub(crate) at: Linear,
+    pub at: Linear,
     /// What fills the room before the aligned text; `None` for the blank leaders, `space()` and
     /// a rule of style `none`, and for a stop that states none.
-    pub(crate) leader: Option<Leader>,
+    pub leader: Option<Leader>,
 }
 
 /// A tab leader, chapter 2's `leader ( leaderPattern [leaderAlignment [leaderPatternWidth]] )`
 /// (*Tab Leader Pattern*, pages 63 to 65).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Leader {
+pub struct Leader {
     /// What is repeated.
-    pub(crate) pattern: LeaderPattern,
+    pub pattern: LeaderPattern,
     /// `leaderPatternWidth`, the least repetition width; the effective one is the larger of this
     /// and the pattern's own.
-    pub(crate) width: Option<Linear>,
+    pub width: Option<Linear>,
 }
 
 /// A leader's pattern: chapter 2's `dots`, `rule` and `use-content` (`space` is no leader).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum LeaderPattern {
+pub enum LeaderPattern {
     /// `dots()`: a row of dots, which the chapter lets an implementation draw graphically or as
     /// text; this tree draws the run's full stop.
     Dots,
@@ -471,7 +481,7 @@ pub(crate) enum LeaderPattern {
 
 /// A rule leader's `ruleStyle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RuleStyle {
+pub enum RuleStyle {
     /// One unbroken line.
     Solid,
     /// Dashes.
@@ -483,7 +493,7 @@ pub(crate) enum RuleStyle {
 /// How the text after a tab stands at the stop (chapter 2's *Tab Stops* table, page 62, which
 /// chapter 27's *Tab Stops* sends `xfa-tab-stops` to).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabAlign {
+pub enum TabAlign {
     /// The text's left edge at the stop.
     Left,
     /// The text centred on the stop.
@@ -502,7 +512,8 @@ pub(crate) enum TabAlign {
 
 impl Block {
     /// A paragraph nothing has styled.
-    pub(crate) fn root() -> Self {
+    #[must_use]
+    pub fn root() -> Self {
         Self {
             align: None,
             valign: None,
@@ -520,7 +531,8 @@ impl Block {
     /// (sections 16.1, 16.2 and 10.8.1, 8.3); `text-valign` is chapter 27's own and is treated the
     /// way its CSS2 namesake for table cells is, as a property of the block that states it, which
     /// a paragraph inherits from the body.
-    pub(crate) fn inherited(&self) -> Self {
+    #[must_use]
+    pub fn inherited(&self) -> Self {
         Self {
             margins: [Linear::default(); 4],
             ..self.clone()
@@ -534,21 +546,23 @@ impl Block {
 /// once, in a sentence a reader can act on — and so a value no processor is asked to honour, or
 /// one this tree applies, never appears in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Unapplied(pub(crate) std::collections::BTreeSet<String>);
+pub struct Unapplied(pub std::collections::BTreeSet<String>);
 
 impl Unapplied {
     /// Records one.
-    pub(crate) fn note(&mut self, what: impl Into<String>) {
+    pub fn note(&mut self, what: impl Into<String>) {
         self.0.insert(what.into());
     }
 
     /// Whether nothing was recorded.
-    pub(crate) fn is_empty(&self) -> bool {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
     /// The list as one phrase, for a report.
-    pub(crate) fn phrase(&self) -> String {
+    #[must_use]
+    pub fn phrase(&self) -> String {
         let mut out = String::new();
         for (index, item) in self.0.iter().enumerate() {
             if index > 0 {
@@ -566,7 +580,7 @@ impl Unapplied {
 /// CSS2 section 15.7 makes the *parent's* font size for that property alone; every other `em`
 /// below is the element's own size, once `font-size` has been applied, which is why the size is
 /// taken first.
-pub(crate) fn apply(
+pub fn apply(
     declarations: &Declarations,
     character: &mut Character,
     block: &mut Block,
@@ -598,7 +612,7 @@ pub(crate) fn apply(
 }
 
 /// The note a string stating `kerning-mode:pair` carries until a layout kerns it.
-pub(crate) const PAIR_KERNING: &str = "kerning-mode:pair";
+pub const PAIR_KERNING: &str = "kerning-mode:pair";
 
 /// One character property, applied; `false` where the name is not one.
 fn character_property(
@@ -1044,12 +1058,14 @@ fn decoration(value: &str, character: &mut Character) {
 }
 
 /// `font-family`'s list: names separated by commas, each quoted with either mark or written as
-/// words (CSS2 section 15.3), with CSS2's three generic families named as §9.6.2.2's faces.
+/// words (CSS2 section 15.3), with CSS2's three generic families named as the standard faces a
+/// PDF reader holds (ADR 1634).
 ///
 /// **The generic families are a choice.** CSS2 section 15.3.1 leaves the face each generic name
 /// maps to to the reader; the standard 14's three families are the faces this binary carries, so
 /// `serif`, `sans-serif` and `monospace` draw the same everywhere (ADR 1634 section 2).
-pub(crate) fn families(value: &str) -> Vec<String> {
+#[must_use]
+pub fn families(value: &str) -> Vec<String> {
     split_outside_quotes(value, ',')
         .into_iter()
         .filter_map(|name| {
@@ -1265,7 +1281,7 @@ mod tests {
     }
 
     /// `font-size` in `em` and `%` is measured against the parent's size (CSS2 section 15.7),
-    /// which is what lets it follow §12.7.4.3's auto-size.
+    /// which is what lets it follow a root size the host chooses.
     #[test]
     fn a_relative_size_follows_the_root() {
         let (character, _, _) = styled("font-size:150%");

@@ -53,17 +53,41 @@ pub(super) fn break_record<'r>(
     first_room: f64,
     room: f64,
 ) -> Vec<&'r str> {
+    let advance = |start: usize, end: usize| {
+        record
+            .get(start..end)
+            .map_or(0.0, |part| metrics.advance(font, part))
+    };
+    break_measured(record, first_room, room, &advance)
+        .into_iter()
+        .filter_map(|(start, end)| record.get(start..end))
+        .collect()
+}
+
+/// [`break_record`] for a record whose characters are not all in one font: `advance(start, end)`
+/// measures the bytes `start..end` of `record`, each in its own font, and the lines come back as
+/// byte ranges. Rich text's runs are broken by this (pages 43 and 58), so that one algorithm
+/// places a word whatever its styles.
+pub(super) fn break_measured(
+    record: &str,
+    first_room: f64,
+    room: f64,
+    advance: &dyn Fn(usize, usize) -> f64,
+) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
-    let mut rest = record;
+    let mut start = 0;
     let mut width = first_room;
     loop {
-        let end = fit(metrics, font, rest, width);
-        let (line, after) = rest.split_at(end);
-        lines.push(line);
-        if after.is_empty() {
+        // not a repair: `start` is a line's end, a character boundary inside the record.
+        let rest = record.get(start..).unwrap_or_default();
+        let end = start.saturating_add(fit(rest, width, &|end| {
+            advance(start, start.saturating_add(end))
+        }));
+        lines.push((start, end));
+        if end >= record.len() {
             return lines;
         }
-        rest = after;
+        start = end;
         width = room;
     }
 }
@@ -71,11 +95,12 @@ pub(super) fn break_record<'r>(
 /// How many bytes of `rest` go on a line `room` wide: all of it where its units fit; otherwise
 /// up to the last break opportunity whose units fit, white space included; otherwise — its first
 /// word wider than the region — the most characters of that word that fit, and never fewer than
-/// one, so that every line takes something and the loop ends (page 58).
-fn fit(metrics: &dyn TextMetrics, font: &Font, rest: &str, room: f64) -> usize {
+/// one, so that every line takes something and the loop ends (page 58). `advance(end)` measures
+/// the first `end` bytes of `rest`.
+fn fit(rest: &str, room: f64, advance: &dyn Fn(usize) -> f64) -> usize {
     let fits = |end: usize| {
         rest.get(..end)
-            .is_some_and(|line| metrics.advance(font, line.trim_end_matches(breaks_after)) <= room)
+            .is_some_and(|line| advance(line.trim_end_matches(breaks_after).len()) <= room)
     };
     if fits(rest.len()) {
         return rest.len();

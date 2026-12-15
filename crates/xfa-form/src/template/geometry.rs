@@ -424,8 +424,9 @@ pub enum Fixed {
     /// by its element's name and its content, displayed as text like a `text` (Appendix B page
     /// 1514's draw containing text).
     Typed(String, String),
-    /// An `exData` of markup (page 708): rich text.
-    Rich,
+    /// An `exData` of markup (page 708): rich text, as its packet writes it (pages 217 and 220),
+    /// empty where the `exData` holds nothing.
+    Rich(String),
     /// An `image` (pages 750 and 1513).
     Image,
     /// A geometric figure — `arc`, `line` or `rectangle` (page 1513) — by its name.
@@ -435,8 +436,8 @@ pub enum Fixed {
 }
 
 impl Fixed {
-    /// Reads the content element `content` of a `value`.
-    fn of(content: &Element) -> Self {
+    /// Reads the content element `content` of a `value`, the element at `at` of `tree`.
+    fn of(tree: &Tree, at: usize, content: &Element) -> Self {
         match content.local.as_str() {
             "text" => Self::Text(content.text.clone()),
             "integer" | "decimal" | "float" | "date" | "time" | "dateTime" | "boolean" => {
@@ -445,7 +446,8 @@ impl Fixed {
             "exData" if content.attribute("contentType").map(str::trim) == Some("text/plain") => {
                 Self::Text(content.text.clone())
             }
-            "exData" => Self::Rich,
+            // not a repair: an `exData` with no content holds no markup, which is no text.
+            "exData" => Self::Rich(tree.markup(at).unwrap_or_default().to_owned()),
             "image" => Self::Image,
             "arc" | "line" | "rectangle" => Self::Figure(content.local.to_string()),
             other => Self::Unknown(other.to_owned()),
@@ -702,8 +704,13 @@ impl CheckButton {
 fn value_of(tree: &Tree, at: usize) -> Fixed {
     tree.child(at, "value")
         .and_then(|value| tree.get(value))
-        .and_then(|value| value.children.iter().find_map(|&child| tree.get(child)))
-        .map_or(Fixed::Empty, Fixed::of)
+        .and_then(|value| {
+            value
+                .children
+                .iter()
+                .find_map(|&child| Some((child, tree.get(child)?)))
+        })
+        .map_or(Fixed::Empty, |(at, content)| Fixed::of(tree, at, content))
 }
 
 /// The insets of the `margin` under `at`, zero where it has none (page 776).

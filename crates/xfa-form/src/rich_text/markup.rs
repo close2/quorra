@@ -16,17 +16,14 @@
 //! is the one exception (page 1220): inside a span styled `xfa-spacerun:yes`, every space is kept
 //! and every no-break space is read as an ordinary one.
 
-use pdf_syntax::RepairClass;
-
 use super::style::{self, Block, Character, Declarations, Unapplied};
-use crate::repair::{RICH_TEXT_ATTRIBUTE_UNUSABLE, RICH_TEXT_MALFORMED};
 
 /// The most markup this module reads, in bytes.
 ///
-/// A field's value or a note's text, not a document; the same budget §12.5.6.2's popup applies to
-/// the identical construct, so the two readers of one entry cannot disagree about whether it is
-/// too long to read.
-pub(crate) const MAX_MARKUP: usize = 64 << 10;
+/// A field's value or a note's text, not a document; a host that shows the same markup a second
+/// way applies this one budget, so its two readers of one string cannot disagree about whether it
+/// is too long to read (ADR 7797).
+pub const MAX_MARKUP: usize = 64 << 10;
 
 /// The deepest element nesting read.
 ///
@@ -44,21 +41,22 @@ const MAX_PIECES: usize = 1 << 14;
 
 /// A rich text string, read.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RichText {
+pub struct RichText {
     /// The block properties the `body`, the `html` and the default style string state, whose
     /// margins frame the whole text.
-    pub(crate) body: Block,
+    pub body: Block,
     /// The paragraphs, in order.
-    pub(crate) paragraphs: Vec<Paragraph>,
+    pub paragraphs: Vec<Paragraph>,
     /// What chapter 27 names, the string states, and this tree does not carry out.
-    pub(crate) unapplied: Unapplied,
+    pub unapplied: Unapplied,
 }
 
 impl RichText {
-    /// The characters, as §12.5.6.2 asks a plain text to spell them: paragraphs separated by a
-    /// carriage return, and a line break one too. A list item's tag is not among them: it is
+    /// The characters, spelled as a host's plain text is: paragraphs separated by a carriage
+    /// return, and a line break one too. A list item's tag is not among them: it is
     /// generated, not stated.
-    pub(crate) fn text(&self) -> String {
+    #[must_use]
+    pub fn text(&self) -> String {
         let mut out = String::new();
         for (index, paragraph) in self.paragraphs.iter().enumerate() {
             if index > 0 {
@@ -81,22 +79,22 @@ impl RichText {
 
 /// One paragraph: chapter 27's `p`, or the text a container holds outside one.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Paragraph {
+pub struct Paragraph {
     /// Its paragraph properties.
-    pub(crate) block: Block,
+    pub block: Block,
     /// The character properties of the paragraph itself, which size a line holding no text.
-    pub(crate) strut: Character,
+    pub strut: Character,
     /// What it holds.
-    pub(crate) pieces: Vec<Piece>,
+    pub pieces: Vec<Piece>,
     /// The item tag, where the paragraph is a list item (page 1209).
-    pub(crate) tag: Option<Tag>,
+    pub tag: Option<Tag>,
     /// How far a list indents it.
-    pub(crate) list: ListIndent,
+    pub list: ListIndent,
 }
 
 /// How far a list indents a paragraph, from chapter 27's *List Layout* (page 1218).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ListIndent {
+pub enum ListIndent {
     /// Not in a list.
     None,
     /// In this many nested lists: the single list indent each.
@@ -108,16 +106,16 @@ pub(crate) enum ListIndent {
 
 /// A list item's tag and the style it is set in.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Tag {
+pub struct Tag {
     /// The characters: a number with its suffix, or a bullet.
-    pub(crate) text: String,
+    pub text: String,
     /// The item's own style.
-    pub(crate) style: Character,
+    pub style: Character,
 }
 
 /// One piece of a paragraph.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Piece {
+pub enum Piece {
     /// Characters set in one style, white space already resolved.
     Text(String, Character),
     /// XHTML's `br`: the line ends here.
@@ -132,28 +130,39 @@ pub(crate) enum Piece {
 /// `None` where the markup is not well formed, where it opens no element at all, or where it is
 /// longer than [`MAX_MARKUP`]: a value that is not a rich text string is drawn as the characters
 /// it is (ADR 1197), and a malformed one may not erase what the file states.
-pub(crate) fn parse(
-    markup: &str,
-    default_style: Option<&str>,
-    root: Character,
-) -> Option<RichText> {
+#[must_use]
+pub fn parse(markup: &str, default_style: Option<&str>, root: Character) -> Option<RichText> {
     parse_noting(markup, default_style, root).0
 }
 
-/// [`parse`], and the repairs the reading made (ADR 3621): `model/rich-text-malformed` where the
+/// What [`parse_noting`] read past, for a caller that holds the file the markup came from to
+/// record: this module reads a string and holds no document, so it names the two cases and the
+/// caller decides what each is called where it records them (ADR 3621).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPast {
+    /// The markup is not well-formed XML: a tokenizer's refusal, or a reference no entity
+    /// defines kept as written.
+    Malformed,
+    /// An `ol start`, an `li value` or a `body`'s `xfa:spec` that does not read as the number or
+    /// version its grammar gives it, read as absent.
+    AttributeUnusable,
+}
+
+/// [`parse`], and what the reading read past (ADR 3621): [`ReadPast::Malformed`] where the
 /// markup is not well-formed XML — a tokenizer's refusal, or a reference no entity defines kept as
-/// written (`crate::xmp::unescape_noting`, ADR 3795) — and `model/rich-text-attribute-unusable`
-/// for each attribute read as absent.
+/// written ([`crate::xml::unescape_noting`], ADR 3795) — and [`ReadPast::AttributeUnusable`] for
+/// each attribute read as absent.
 ///
 /// Returned rather than recorded because this reads a string and holds no document; the caller
-/// that took the string from a dictionary records them. Only one whose entry *is* a rich text
-/// string records the first class: a `/V` that merely looks like markup and does not parse is plain
+/// that took the string from its file records them. Only one whose source *is* rich text records
+/// a malformed reading: a plain value that merely looks like markup and does not parse is plain
 /// text, which is no repair.
-pub(crate) fn parse_noting(
+#[must_use]
+pub fn parse_noting(
     markup: &str,
     default_style: Option<&str>,
     root: Character,
-) -> (Option<RichText>, Vec<&'static RepairClass>) {
+) -> (Option<RichText>, Vec<ReadPast>) {
     if markup.len() > MAX_MARKUP {
         // not a repair: a bound of this reader's, which a conforming string can reach.
         return (None, Vec::new());
@@ -177,7 +186,7 @@ pub(crate) fn parse_noting(
     let mut kept = false;
     for token in xmlparser::Tokenizer::from(wrapped.as_str()) {
         let Ok(token) = token else {
-            return (None, vec![&RICH_TEXT_MALFORMED]);
+            return (None, vec![ReadPast::Malformed]);
         };
         match token {
             xmlparser::Token::ElementStart { prefix, local, .. } => {
@@ -237,21 +246,21 @@ pub(crate) fn parse_noting(
     }
     let (rich, mut repairs) = walk.finish();
     if kept {
-        repairs.push(&RICH_TEXT_MALFORMED);
+        repairs.push(ReadPast::Malformed);
     }
     (rich, repairs)
 }
 
 /// The text of a node or an attribute with XML's references resolved.
 ///
-/// XML's five, and its numeric references, through the reader `crate::xmp` already has for the
-/// identical grammar; and XHTML's `&nbsp;`, the one entity of XHTML's own that chapter 27's
+/// XML's five, and its numeric references, through the reader every XML reader of the workspace
+/// shares for the identical grammar; and XHTML's `&nbsp;`, the one entity of XHTML's own that chapter 27's
 /// examples lean on — its *Retaining Consecutive Spaces* is about exactly that character — and
 /// which an XML reader without XHTML's document type would otherwise leave as six characters.
 /// Any other reference no entity defines is kept as written and sets `kept`.
 fn unescaped(text: &str, kept: &mut bool) -> String {
     let mut out = String::with_capacity(text.len());
-    *kept |= crate::xmp::unescape_noting(&text.replace("&nbsp;", "\u{a0}"), &mut out);
+    *kept |= crate::xml::unescape_noting(&text.replace("&nbsp;", "\u{a0}"), &mut out);
     out
 }
 
@@ -330,7 +339,7 @@ struct Walk {
     /// The `li` whose first paragraph is still to take its tag.
     tag_waiting: Option<(Tag, ListIndent)>,
     /// The repairs the walk made, for [`parse_noting`]'s caller to record.
-    repairs: Vec<&'static RepairClass>,
+    repairs: Vec<ReadPast>,
 }
 
 impl Walk {
@@ -409,9 +418,8 @@ impl Walk {
                 // Chapter 27's *Hyperlink Support* recommends blue text with a single blue
                 // underline for the link (page 1189), and that recommendation is taken; the
                 // element's own style, applied below, outranks it as an author's style does.
-                // Following the link is not: §12.7.4.3 brings in XFA 3.3 for a field's
-                // "formatting information", and what a click on a widget does is §12.7's and
-                // §12.6's, so the link is drawn as the formatting it is (ADR 1660).
+                // Following the link is not this reader's: what a click does is the host's
+                // question, so the link is drawn as the formatting it is (ADR 1660).
                 character.colour = Some([0.0, 0.0, 1.0]);
                 character.underline = style::Underline::Single;
             }
@@ -439,8 +447,8 @@ impl Walk {
             // *Embedded Object Specifications* (page 1222): a SOM expression names a node of a
             // form's XFA object model, which a PDF field does not have, and a URI is data from
             // outside the file, which a renderer with no network does not fetch. Neither is
-            // formatting, which is what §12.7.4.3 brings XFA 3.3 in for, so the span is drawn as
-            // what it holds — a choice — and the text it would have inserted is said (ADR 1660).
+            // formatting, so the span is drawn as what it holds — a choice — and the text it
+            // would have inserted is said (ADR 1660).
             self.unapplied.note("an embedded object (xfa:embed)");
         }
         match kind {
@@ -452,7 +460,7 @@ impl Walk {
                     // lists.
                     match version_at_least(spec, &[3, 3]) {
                         Some(respected) => self.lists_respected = respected,
-                        None => self.repairs.push(&RICH_TEXT_ATTRIBUTE_UNUSABLE),
+                        None => self.repairs.push(ReadPast::AttributeUnusable),
                     }
                 }
                 // The body's margins frame the whole text; its inherited properties reach every
@@ -712,7 +720,7 @@ impl Walk {
         //   starting number 1.
         let start = element.attribute("", "start").map_or(1, |start| {
             start.trim().parse::<i64>().unwrap_or_else(|_| {
-                self.repairs.push(&RICH_TEXT_ATTRIBUTE_UNUSABLE);
+                self.repairs.push(ReadPast::AttributeUnusable);
                 1
             })
         });
@@ -749,7 +757,7 @@ impl Walk {
         if let Some(value) = element.attribute("", "value") {
             match value.trim().parse::<i64>() {
                 Ok(value) => list.next = value,
-                Err(_) => self.repairs.push(&RICH_TEXT_ATTRIBUTE_UNUSABLE),
+                Err(_) => self.repairs.push(ReadPast::AttributeUnusable),
             }
         }
         let number = list.next;
@@ -774,7 +782,7 @@ impl Walk {
         ));
     }
 
-    fn finish(mut self) -> (Option<RichText>, Vec<&'static RepairClass>) {
+    fn finish(mut self) -> (Option<RichText>, Vec<ReadPast>) {
         self.end_paragraph();
         if let Some((tag, list)) = self.tag_waiting.take() {
             // An empty item still shows its tag.
@@ -811,7 +819,7 @@ fn version_at_least(stated: &str, floor: &[u64]) -> Option<bool> {
         .map(|field| field.trim().parse::<u64>())
         .collect::<Result<_, _>>()
         // not a repair: the whole identifier is declined, and the caller records
-        //   RICH_TEXT_ATTRIBUTE_UNUSABLE for it.
+        //   `ReadPast::AttributeUnusable` for it.
         .ok()?;
     let length = fields.len().max(floor.len());
     for index in 0..length {
@@ -1002,7 +1010,7 @@ const JAPANESE_FORMAL: &[(i64, &str)] = &[
 /// One of section 10.3's four Chinese longhand character sets: the ten digits from zero, the
 /// tens, hundreds and thousands markers, and the negative sign, from the section's table.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Longhand {
+pub struct Longhand {
     digits: [char; 10],
     markers: [char; 3],
     negative: char,
@@ -1055,7 +1063,7 @@ const TRAD_CHINESE_FORMAL: Longhand = Longhand {
 
 /// The item tags *List Support* requires (pages 1212 and 1213).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ListStyle {
+pub enum ListStyle {
     /// A filled circle.
     Disc,
     /// An open circle.
@@ -1083,7 +1091,7 @@ pub(crate) enum ListStyle {
         /// Each weight and what it is written as.
         weights: &'static [(i64, &'static str)],
         /// The least number the style is defined for; the greatest is
-        /// [`ADDITIVE_JAPANESE_MOST`] for a style whose least is zero, and unbounded otherwise.
+        /// `ADDITIVE_JAPANESE_MOST` for a style whose least is zero, and unbounded otherwise.
         least: i64,
     },
     /// One of the four Chinese longhand styles.
@@ -1611,34 +1619,33 @@ mod tests {
     /// characters, and nothing is noted.
     #[test]
     fn a_reference_no_entity_defines_is_kept_and_noted() {
-        use crate::repair::RICH_TEXT_MALFORMED;
+        use super::ReadPast;
         let noted = |markup: &str| super::parse_noting(markup, None, Character::root());
         let (rich, repairs) = noted("<p>a &copy; b</p>");
         assert_eq!(
             rich.expect("well formed but for the reference").text(),
             "a &copy; b"
         );
-        let names: Vec<&str> = repairs.iter().map(|class| class.name).collect();
-        assert_eq!(names, [RICH_TEXT_MALFORMED.name]);
+        assert_eq!(repairs, [ReadPast::Malformed]);
 
         let (rich, repairs) = noted("<p>a&nbsp;&amp;&#66;</p>");
         assert_eq!(rich.expect("well formed").text(), "a\u{a0}&B");
-        assert_eq!(repairs, Vec::<&pdf_syntax::RepairClass>::new());
+        assert_eq!(repairs, Vec::<ReadPast>::new());
 
         let (rich, repairs) = noted("<p><![CDATA[a &amp; b]]></p>");
         assert_eq!(rich.expect("well formed").text(), "a &amp; b");
-        assert_eq!(repairs, Vec::<&pdf_syntax::RepairClass>::new());
+        assert_eq!(repairs, Vec::<ReadPast>::new());
     }
 
     /// What the walk reads past is returned for the caller holding the document: markup that is
     /// not XML, and an `ol start`, an `li value` or an `xfa:spec` that does not read.
     #[test]
     fn what_the_walk_reads_past_is_noted() {
-        use crate::repair::{RICH_TEXT_ATTRIBUTE_UNUSABLE, RICH_TEXT_MALFORMED};
+        use super::ReadPast;
         let noted = |markup: &str| super::parse_noting(markup, None, Character::root());
         let (rich, repairs) = noted("<p>a < b</p>");
         assert!(rich.is_none());
-        assert_eq!(repairs[0].name, RICH_TEXT_MALFORMED.name);
+        assert_eq!(repairs, [ReadPast::Malformed]);
 
         let (rich, repairs) = noted("<p>plain</p>");
         assert!(rich.is_some() && repairs.is_empty());
@@ -1651,7 +1658,7 @@ mod tests {
         assert!(
             repairs
                 .iter()
-                .all(|class| class.name == RICH_TEXT_ATTRIBUTE_UNUSABLE.name)
+                .all(|read_past| *read_past == ReadPast::AttributeUnusable)
         );
         let tag = rich.paragraphs[0].tag.as_ref().map(|tag| tag.text.as_str());
         assert_eq!(tag, Some("1."), "read as absent: the list starts at one");

@@ -579,6 +579,10 @@ pub struct Container {
     pub items: Vec<(bool, Vec<String>)>,
     /// Whether its `value` holds `exData`, rich text whose data is markup.
     pub(crate) rich: bool,
+    /// The markup of its `value`'s `exData` where its `contentType` is `text/html`, as the packet
+    /// writes it: the default page 182 initialises the field with where the data does not fill
+    /// it (page 45's Example 2.13).
+    pub(crate) rich_default: Option<String>,
     /// Whether a person may enter rich text into it: its `ui`'s `textEdit`'s `allowRichText`
     /// (page 865), which is 0 where it is not stated and the `textEdit` holds no `exData`, and 1
     /// where it holds one. The schema gives `textEdit` no `exData` child, so a template that does
@@ -883,6 +887,7 @@ impl Template {
                 ui: None,
                 items: Vec::new(),
                 rich: false,
+                rich_default: None,
                 entry: Entry::PlainTextOnly,
                 multi_line: false,
                 value_type: None,
@@ -1409,6 +1414,23 @@ fn read_ui(
     };
 }
 
+/// Whether the `value` at `value` holds an `exData`, and its markup where its `contentType` is
+/// `text/html` (pages 217 and 708) as the packet writes it: the field's rich default.
+fn read_ex_data(container: &mut Container, tree: &Tree, value: usize) {
+    let Some(ex_data) = tree.child(value, "exData") else {
+        container.rich_default = None;
+        return;
+    };
+    container.rich = true;
+    let html = tree
+        .get(ex_data)
+        .and_then(|ex_data| ex_data.attribute("contentType"))
+        .map(str::trim);
+    container.rich_default = (html == Some("text/html"))
+        .then(|| tree.markup(ex_data).map(str::to_owned))
+        .flatten();
+}
+
 fn read_properties(
     container: &mut Container,
     tree: &Tree,
@@ -1450,7 +1472,7 @@ fn read_properties(
                     .push((property.attribute("save") == Some("1"), values));
             }
             "value" => {
-                container.rich |= tree.child(child, "exData").is_some();
+                read_ex_data(container, tree, child);
                 let kind = property.children.first().and_then(|&kind| tree.get(kind));
                 container.value_type = kind.map(|kind| kind.local.to_string());
                 // Page 182's default; rich text's markup is not a value this reader sets.

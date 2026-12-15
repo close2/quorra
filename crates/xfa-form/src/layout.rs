@@ -125,6 +125,12 @@ const TILED_H_ALIGN: &str = "aligns itself against the direction of a tiled flow
 /// Four times the merge's bound is far past every sampled form's page one.
 pub const MAX_LAYOUT_NODES: usize = 1 << 20;
 
+/// What a broken line holding a character whose own break opportunities are not taken says
+/// (page 56; ADR 7581).
+const UNREAD_BREAKS: &str = "breaks a line only after white space (page 56), and holds a \
+                             character whose own UAX #14 break opportunities this layout does \
+                             not take";
+
 /// A text measurement the host supplies, in the font the template names (A1607).
 ///
 /// The layout needs two facts of a font and nothing else: how far a run of text advances, and how
@@ -479,6 +485,8 @@ struct WidgetPlan {
 enum Content {
     /// Text, set in the object's font and paragraph.
     Text(String),
+    /// Rich text, each run in the font its markup computes over the object's (pages 43 and 45).
+    Rich(Box<rich::Read>),
     /// A box of a fixed size and no text: a check box's or a radio button's (page 1512).
     Box(f64, f64),
     /// A barcode's symbol and legend (chapter 12), sized once its widget's region is known.
@@ -496,6 +504,24 @@ struct Line {
     reach: f64,
     first: bool,
     last: bool,
+}
+
+/// An object's own text measured: plain, in one font and paragraph, or rich.
+enum Measured {
+    /// Plain text.
+    Plain(Block),
+    /// Rich text.
+    Rich(rich::Block),
+}
+
+impl Measured {
+    /// The size the text fills.
+    fn size(&self) -> (f64, f64) {
+        match self {
+            Self::Plain(block) => (block.width, block.height),
+            Self::Rich(block) => (block.width, block.height),
+        }
+    }
 }
 
 /// A block of text measured in one font and paragraph: its lines, its font's reach, each line's
@@ -711,16 +737,13 @@ impl Run<'_> {
             node.value.as_deref()
         };
         self.unapplied(&label(container), &unapplied);
-        if node.items.is_some()
-            && container.ui.as_ref().map(|(ui, _)| ui.as_str()) == Some("checkButton")
-        {
-            self.layout.declined.push(Remark {
-                object: label(container),
-                what: CHECK_BOX_BOUND_ITEMS,
-            });
-        }
         let content = if container.class == Class::Field {
-            self.field_content(node.template, container, value, node.items.as_ref())
+            self.field_content(
+                node.template,
+                container,
+                (value, &font),
+                node.items.as_ref(),
+            )
         } else {
             Content::Nothing
         };
@@ -804,7 +827,7 @@ impl Run<'_> {
         &mut self,
         at: usize,
         (caption, caption_region): (Option<Captioned<'_>>, Rect),
-        (object, block, usable): (&Object<'_>, Option<Block>, Rect),
+        (object, block, usable): (&Object<'_>, Option<Measured>, Rect),
         para: &Para,
     ) -> Vec<TextRun> {
         let mut text = Vec::new();
@@ -820,7 +843,10 @@ impl Run<'_> {
             h: (usable.h - lead).max(0.0),
             ..usable
         };
-        let content = block.map(|block| self.set(block, below, object.font, para));
+        let content = block.map(|block| match block {
+            Measured::Plain(block) => self.set(block, below, object.font, para),
+            Measured::Rich(block) => block.set(below, para),
+        });
         if let Some(caption) = caption
             && let Some(block) = caption.block
             && caption.drawn
@@ -864,11 +890,11 @@ impl Run<'_> {
 
     /// The natural size of `object`'s own content (Appendix B, pages 1511–1517): its text's
     /// `block`, its box, or its barcode's symbol and legend.
-    fn content_size(&self, object: &Object<'_>, block: Option<&Block>) -> (f64, f64) {
+    fn content_size(&self, object: &Object<'_>, block: Option<&Measured>) -> (f64, f64) {
         match (&object.content, block) {
             (Content::Box(w, h), _) => (*w, *h),
             (Content::Barcode(plan), _) => plan.natural(self.metrics.line(object.font)),
-            (_, Some(block)) => (block.width, block.height),
+            (_, Some(block)) => block.size(),
             _ => (0.0, 0.0),
         }
     }
@@ -1051,10 +1077,16 @@ impl Run<'_> {
         &mut self,
         at: usize,
         container: &Container,
-        value: Option<&str>,
+        (value, font): (Option<&str>, &Font),
         items: Option<&BoundItems>,
     ) -> Content {
         let ui = container.ui.as_ref().map(|(ui, _)| ui.as_str());
+        if items.is_some() && ui == Some("checkButton") {
+            self.layout.declined.push(Remark {
+                object: label(container),
+                what: CHECK_BOX_BOUND_ITEMS,
+            });
+        }
         let declined = |what: &'static str| (label(container), what);
         let decline = match ui {
             Some("checkButton") => {
@@ -1101,10 +1133,34 @@ impl Run<'_> {
             None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList")
                 if container.rich =>
             {
-                declined(
-                    "holds rich text (exData, page 708), whose markup this layout does not read \
-                     yet",
-                )
+                match (
+                    value.filter(|value| !value.is_empty()),
+                    &container.rich_default,
+                ) {
+                    // Page 182: the template's default where the data does not fill the field.
+                    (None, Some(written)) => {
+                        return match self.rich(&label(container), written, font) {
+                            Ok(content) => content,
+                            Err(what) => {
+                                self.layout.declined.push(Remark {
+                                    object: label(container),
+                                    what,
+                                });
+                                Content::Nothing
+                            }
+                        };
+                    }
+                    (None, None) => declined(
+                        "holds an exData value whose content type is not text/html (page 708), \
+                         which this layout does not read yet",
+                    ),
+                    // Pages 218–219: the data's rich text is read from the XML Data DOM, which
+                    // the merge does not keep; its plain characters are not drawn in its place.
+                    (Some(_), _) => declined(
+                        "holds rich text whose value comes from its data (pages 218–219), whose \
+                         markup this layout does not read yet",
+                    ),
+                }
             }
             None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList") => {
                 return value
@@ -1196,14 +1252,10 @@ impl Run<'_> {
             // Appendix B (page 1514): text, and a typed value displayed as text, grow.
             Fixed::Text(text) | Fixed::Typed(_, text) => (Content::Text(text.clone()), true, None),
             Fixed::Empty => (Content::Nothing, true, None),
-            Fixed::Rich => (
-                Content::Nothing,
-                false,
-                Some(
-                    "holds rich text (exData, page 708), whose markup this layout does not read \
-                     yet",
-                ),
-            ),
+            Fixed::Rich(written) => match self.rich(&name, written, &font) {
+                Ok(content) => (content, true, None),
+                Err(what) => (Content::Nothing, false, Some(what)),
+            },
             // Page 276: a figure does not grow; its minimum stands for an absent size. Page 54: an
             // image's `w` and `h` are mandatory, and where one is absent the processor may
             // default it to 0, which this layout does — the minimum stands, and `aspect` maps the
@@ -1334,7 +1386,10 @@ impl Run<'_> {
             .map(|w| beside(w - inner.left - inner.right, caption.as_ref()));
         let para = &first_line(object.para, caption.as_ref());
         let block = match &object.content {
-            Content::Text(text) => self.measure(object, text, object.font, para, limit),
+            Content::Text(text) => self
+                .measure(object, text, object.font, para, limit)
+                .map(Measured::Plain),
+            Content::Rich(read) => Some(self.measure_rich(object, read, para, limit)),
             Content::Box(..) | Content::Barcode(_) | Content::Nothing => None,
         };
         // Pages 53–54: a widget's natural size is its content's and its own margins.
@@ -1653,11 +1708,7 @@ impl Run<'_> {
             }
         }
         if unread_breaks {
-            self.declined(
-                object,
-                "breaks a line only after white space (page 56), and holds a character whose \
-                 own UAX #14 break opportunities this layout does not take",
-            );
+            self.declined(object, UNREAD_BREAKS);
         }
         let metrics = self.metrics.line(font);
         // Page 61: the greater of the font's line height and the stated `lineHeight`.
@@ -1782,6 +1833,47 @@ impl Run<'_> {
         Some(runs)
     }
 
+    /// The rich text `written` as `object`'s content over its `font` (pages 43 and 45), each
+    /// construction it states and this layout does not set declined by name; `Err` names why none
+    /// of it is laid out. Markup that holds nothing is no content.
+    fn rich(&mut self, object: &str, written: &str, font: &Font) -> Result<Content, &'static str> {
+        if written.trim().is_empty() {
+            return Ok(Content::Nothing);
+        }
+        let read = rich::read(written, font)?;
+        for &what in &read.declined {
+            self.layout.declined.push(Remark {
+                object: object.to_owned(),
+                what,
+            });
+        }
+        Ok(Content::Rich(Box::new(read)))
+    }
+
+    /// Rich text measured for `object`, its lines broken in `limit` as plain text's are (pages 56
+    /// and 58).
+    fn measure_rich(
+        &mut self,
+        object: &Object<'_>,
+        read: &rich::Read,
+        para: &Para,
+        limit: Option<f64>,
+    ) -> Measured {
+        let mut unread_breaks = false;
+        let block = rich::measure(
+            read,
+            self.metrics,
+            object.font,
+            para,
+            limit,
+            &mut unread_breaks,
+        );
+        if unread_breaks {
+            self.declined(object, UNREAD_BREAKS);
+        }
+        Measured::Rich(block)
+    }
+
     /// Records that `object` holds `what`, which this layout does not place.
     fn declined(&mut self, object: &Object<'_>, what: &'static str) {
         self.layout.declined.push(Remark {
@@ -1801,8 +1893,10 @@ impl Run<'_> {
         }
         let inline = caption.placement == Placement::Inline;
         if inline
-            && (!matches!(object.content, Content::Text(_) | Content::Nothing)
-                || object.image.is_some())
+            && (!matches!(
+                object.content,
+                Content::Text(_) | Content::Rich(_) | Content::Nothing
+            ) || object.image.is_some())
         {
             self.layout.declined.push(Remark {
                 object: object.name.clone(),
@@ -1825,7 +1919,7 @@ impl Run<'_> {
                 self.measure(object, text, &caption.font, &caption.para, limit)
             }
             Fixed::Empty => None,
-            Fixed::Rich | Fixed::Image | Fixed::Figure(_) | Fixed::Unknown(_) => {
+            Fixed::Rich(_) | Fixed::Image | Fixed::Figure(_) | Fixed::Unknown(_) => {
                 self.layout.declined.push(Remark {
                     object: object.name.clone(),
                     what: "holds a caption whose content is not text, which this layout does not \
@@ -2254,6 +2348,7 @@ fn label(container: &Container) -> String {
 mod barcode;
 mod leaders;
 mod paginate;
+mod rich;
 mod table;
 
 #[cfg(test)]
