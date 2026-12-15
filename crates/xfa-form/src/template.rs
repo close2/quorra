@@ -31,6 +31,7 @@ pub use geometry::{
 };
 pub use prototype::Unfollowed;
 
+use crate::merge::MergeMode;
 use crate::xml::{Element, Tree};
 
 /// What reading a template read past, for a caller that holds the packet's container to record:
@@ -676,6 +677,9 @@ pub struct Template {
     unfollowed_shape: bool,
     /// Whether any element took what it holds from a prototype (page 229).
     prototyped: bool,
+    /// The root subform's `mergeMode` (pages 172 and 847), which a writer binding through the
+    /// merge hands it ([`crate::datasets::Datasets::keep`]).
+    merge_mode: MergeMode,
 }
 
 /// Where a container's data is, by the binding chapter 4 states.
@@ -729,6 +733,7 @@ impl Template {
             unfollowed: resolved.unfollowed,
             unfollowed_shape: resolved.unfollowed_shape,
             prototyped: resolved.followed,
+            merge_mode: MergeMode::read(tree, root),
         };
         let mut pending: Vec<(usize, Option<usize>)> = Vec::new();
         if let Some(element) = tree.get(root) {
@@ -1073,6 +1078,12 @@ impl Template {
             .iter()
             .position(|&sibling| sibling == at)
             .unwrap_or(0)
+    }
+
+    /// The root subform's `mergeMode`, as [`MergeMode::read`] reads it.
+    #[must_use]
+    pub fn merge_mode(&self) -> &MergeMode {
+        &self.merge_mode
     }
 
     /// The containers with a `calculate` script, in document order (the order the containers

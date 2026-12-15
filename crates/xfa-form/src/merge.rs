@@ -85,11 +85,15 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use super::config::{Config, RecordRule, Records};
+use super::config::{AdjustData, Config, RecordRule, Records};
 use super::datasets::Datasets;
 use super::template::{Bind, Class, Container, Presence, Relation, Template};
 use super::xml::{self, Tree};
 use crate::PacketError;
+
+mod renormalise;
+
+pub(crate) use renormalise::DataDom;
 
 /// The most Form DOM nodes one merge makes, counting those it makes on trial and discards.
 ///
@@ -174,6 +178,9 @@ pub struct MergeOptions {
     /// Which data groups are records and which are processed, as the config packet states them
     /// ([`crate::config::Config::records`]; pages 530–531).
     pub records: Records,
+    /// Whether the Data DOM is re-normalised after binding, as the config packet's `adjustData`
+    /// states it ([`crate::config::Config::adjust_data`]; pages 203 and 891).
+    pub adjust_data: AdjustData,
 }
 
 /// How a form node found its data.
@@ -258,6 +265,8 @@ pub struct NodeView<'a> {
 #[derive(Debug, Clone)]
 pub struct FormDom {
     nodes: Vec<FormNode>,
+    /// The Data DOM as the merge left it: the nodes it made and the nodes re-normalisation moved.
+    data_dom: DataDom,
     /// Each record's Form DOM root, in record order; the one root of an empty merge.
     roots: Vec<usize>,
     empty: bool,
@@ -306,6 +315,7 @@ impl FormDom {
         });
         let mut merge = Merge::new(template, data);
         merge.declined = declined;
+        merge.adjust_data = options.adjust_data.clone();
         merge.run()
     }
 
@@ -340,6 +350,7 @@ impl FormDom {
             mode: MergeMode::read(&tree, template),
             unfollowed: config.unfollowed(),
             records: config.records().clone(),
+            adjust_data: config.adjust_data().clone(),
         };
         let (template, _) = Template::read_noting(&tree, template);
         let datasets = tree.first("datasets");
@@ -392,10 +403,26 @@ impl FormDom {
         self.nodes.is_empty()
     }
 
-    /// How many of its nodes are bound to data.
+    /// How many of its nodes the binding steps bound to data (pages 181–202): a node
+    /// re-normalisation made for a container the data held none for (page 210) is not counted.
     #[must_use]
     pub fn bound(&self) -> usize {
         self.nodes.iter().filter(|node| node.data.is_some()).count()
+    }
+
+    /// The Data DOM as the merge left it, for the `datasets` writer.
+    pub(crate) fn data_dom(&self) -> &DataDom {
+        &self.data_dom
+    }
+
+    /// The data node the form node at `at` binds once re-normalisation is done: the binding
+    /// steps' node, or the one re-normalisation made for it (page 210).
+    pub(crate) fn data_of(&self, at: usize) -> Option<DataNode> {
+        self.data_dom
+            .renormalised
+            .get(&at)
+            .copied()
+            .or_else(|| self.nodes.get(at)?.data)
     }
 
     /// Whether it was an empty merge, made without data (page 172).
@@ -551,8 +578,14 @@ struct Data<'a> {
     /// Every node `consumed` has marked, in the order taken, so that a trial instance's bindings
     /// can be counted and taken back.
     taken: Vec<DataNode>,
-    /// The nodes explicit data references made, in the order made (page 199).
+    /// The nodes explicit data references (page 199) and re-normalisation (page 210) made, in the
+    /// order made.
     created: Vec<Created>,
+    /// The packet's elements re-normalisation moved, each with its new parent (pages 206–209).
+    moved: HashMap<usize, DataNode>,
+    /// Every node appended to a data group's children, made or moved there, with that group, in
+    /// the order appended: what the Data DOM's order is after the packet's own (pages 207–210).
+    appends: Vec<(DataNode, DataNode)>,
     /// Each data group's children by name, built when a group is first searched.
     by_name: HashMap<usize, HashMap<&'a str, Vec<usize>>>,
     /// The loaded attributes of each data group's data values by name, in document order,
@@ -584,6 +617,8 @@ impl<'a> Data<'a> {
             consumed_other: HashSet::new(),
             taken: Vec::new(),
             created: Vec::new(),
+            moved: HashMap::new(),
+            appends: Vec::new(),
             by_name: HashMap::new(),
             by_attribute: HashMap::new(),
         })
@@ -772,6 +807,8 @@ impl<'a> Data<'a> {
             }
         }
         self.created.truncate(created);
+        self.appends
+            .retain(|(node, _)| !matches!(node, DataNode::Created(at) if *at >= created));
     }
 
     fn is_consumed(&self, node: DataNode) -> bool {
@@ -861,7 +898,8 @@ impl<'a> Data<'a> {
         named
     }
 
-    /// Makes a data node under `parent` (page 199), with default properties.
+    /// Makes a data node under `parent`, after its other children (pages 199 and 210), with
+    /// default properties.
     fn create(&mut self, parent: DataNode, name: &str, group: bool) -> DataNode {
         let at = self.created.len();
         self.created.push(Created {
@@ -869,7 +907,38 @@ impl<'a> Data<'a> {
             name: name.to_owned(),
             group,
         });
+        self.appends.push((DataNode::Created(at), parent));
         DataNode::Created(at)
+    }
+
+    /// Forgets every node made after the first `kept`, none of which a binding has taken.
+    fn forget_made(&mut self, kept: usize) {
+        self.created.truncate(kept);
+        self.appends
+            .retain(|(node, _)| !matches!(node, DataNode::Created(at) if *at >= kept));
+    }
+
+    /// The data group `node` is a child of in the Data DOM as it now stands: an element's
+    /// parent in the packet unless re-normalisation moved it, a made node's own, an attribute's
+    /// element.
+    fn parent_of(&self, node: DataNode) -> Option<DataNode> {
+        match node {
+            DataNode::Element(at) => self.moved.get(&at).copied().or_else(|| {
+                self.parents
+                    .get(at)
+                    .copied()
+                    .flatten()
+                    .map(DataNode::Element)
+            }),
+            DataNode::Created(at) => self.created.get(at).map(|c| c.parent),
+            DataNode::Attribute { element, .. } => Some(DataNode::Element(element)),
+        }
+    }
+
+    /// Moves the packet's element `at` to the end of `parent`'s children (pages 206–209).
+    fn relocate(&mut self, at: usize, parent: DataNode) {
+        self.moved.insert(at, parent);
+        self.appends.push((DataNode::Element(at), parent));
     }
 }
 
@@ -1072,6 +1141,11 @@ struct Merge<'t, 'd> {
     /// Every node made, the discarded trial instances among them, which [`MAX_FORM_NODES`]
     /// bounds.
     made_ever: usize,
+    /// Whether step 4 runs (page 891's `adjustData`).
+    adjust_data: AdjustData,
+    /// The node re-normalisation made for each form node the binding steps left unbound
+    /// (page 210), by the form node's index.
+    renormalised: HashMap<usize, DataNode>,
 }
 
 impl<'t, 'd> Merge<'t, 'd> {
@@ -1082,6 +1156,8 @@ impl<'t, 'd> Merge<'t, 'd> {
             nodes: Vec::new(),
             declined: Vec::new(),
             made_ever: 0,
+            adjust_data: AdjustData::Renormalise,
+            renormalised: HashMap::new(),
         }
     }
 
@@ -1137,6 +1213,18 @@ impl<'t, 'd> Merge<'t, 'd> {
         if roots.len() > 1 {
             self.decline(root, LATER_RECORDS_NOT_LAID_OUT);
         }
+        if let (AdjustData::Unlisted(stated), Some(_)) = (&self.adjust_data, &self.data) {
+            let reason = format!(
+                "its XFA config packet's adjustData states {stated:?}, neither of page 891's 1 \
+                 and 0, so the Data DOM is left as the binding steps left it and not \
+                 re-normalised (page 203)"
+            );
+            self.decline(root, &reason);
+        }
+        let data_dom = self
+            .data
+            .as_ref()
+            .map_or_default(|data| DataDom::new(data, &self.nodes, &mut self.renormalised));
         let unrun_initializers = self
             .nodes
             .iter()
@@ -1148,6 +1236,7 @@ impl<'t, 'd> Merge<'t, 'd> {
             .count();
         Ok(FormDom {
             nodes: self.nodes,
+            data_dom,
             roots,
             empty: self.data.is_none(),
             declined: self.declined,
@@ -1225,6 +1314,9 @@ impl<'t, 'd> Merge<'t, 'd> {
             }
         }
         self.match_attributes(first);
+        if self.adjust_data == AdjustData::Renormalise {
+            self.renormalise(at);
+        }
         Ok(at)
     }
 
@@ -1736,6 +1828,7 @@ impl<'t, 'd> Merge<'t, 'd> {
         };
         let mut at = start;
         let mut making = false;
+        let made_before = data.created.len();
         for (step, &(name, index)) in steps.iter().enumerate() {
             let last = step.saturating_add(1) == steps.len();
             if !making {
@@ -1756,6 +1849,11 @@ impl<'t, 'd> Merge<'t, 'd> {
                     return Err(THROUGH_A_DATA_VALUE);
                 }
                 making = true;
+            } else if matches!(index, Index::At(index) if index > 0) {
+                // A group just made holds nothing, so its next instance is index 0; the groups
+                // made on the way are taken back with the reference.
+                data.forget_made(made_before);
+                return Err(PAST_THE_NEXT_INSTANCE);
             }
             at = data.create(at, name, !last || want_group);
         }
@@ -1829,7 +1927,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::{DataNode, FormDom, MAX_FORM_NODES, MergeError, MergeMode, MergeOptions};
-    use crate::config::{RecordRule, Records};
+    use crate::config::{AdjustData, RecordRule, Records};
     use crate::datasets::Datasets;
     use crate::template::Template;
     use crate::xml::parse;
@@ -1842,8 +1940,12 @@ mod tests {
 
     /// [`merged`], with the records a config packet states (pages 530–531).
     fn merged_records(template: &str, data: Option<&str>, records: Records) -> (FormDom, String) {
+        // The chapter's figures of steps 1 to 3 are drawn before re-normalisation (pages 203 and
+        // 206), so these merges stop where page 891's `adjustData` 0 stops; step 4's own tests
+        // are in `renormalise`.
         let options = MergeOptions {
             records,
+            adjust_data: AdjustData::Leave,
             ..MergeOptions::default()
         };
         let tree = parse(format!("<template>{template}</template>").as_bytes()).expect("XML");
@@ -2439,6 +2541,21 @@ mod tests {
         );
         assert_eq!(outline, "r[0] (Record)\n  y[0]\n  z[0]\n");
         assert_eq!(form.declined().len(), 2);
+    }
+
+    /// Page 199: a group the reference has just made holds nothing, so an `[n]` past 0 below it
+    /// lies past the next instance; it is declined like any other, and the groups made on the way
+    /// are taken back with it.
+    #[test]
+    fn past_the_next_instance_under_a_made_group_is_declined() {
+        let (form, outline) = merged(
+            "<subform name=\"r\">\
+             <field name=\"z\"><bind match=\"dataRef\" ref=\"$record.g.h[1]\"/></field></subform>",
+            Some("<r><x>1</x></r>"),
+        );
+        assert_eq!(outline, "r[0] (Record)\n  z[0]\n");
+        assert_eq!(form.declined().len(), 1);
+        assert!(form.data_dom().made.is_empty(), "{:?}", form.data_dom());
     }
 
     /// Pages 114 and 125: `xfa.datasets.data.` and `!data.` are `$data.` written long, and any

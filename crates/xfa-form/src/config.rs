@@ -83,6 +83,20 @@ impl Records {
     }
 }
 
+/// Whether the merge re-normalises the Data DOM: page 891's `adjustData`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum AdjustData {
+    /// `1`, the default: "Coercion of the data is required" — the Data DOM is rearranged to fit
+    /// the template's hierarchy after binding (page 891; re-normalisation, pages 203–210).
+    #[default]
+    Renormalise,
+    /// `0`: "Coercion of the data is forbidden" — the Data DOM is altered only by the nodes the
+    /// template explicitly references (page 891's last paragraph; page 199).
+    Leave,
+    /// Content page 891 does not list, or two `common` elements that disagree, as stated.
+    Unlisted(String),
+}
+
 /// What a form's `config` packet states about its data and its validations.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -98,6 +112,11 @@ pub struct Config {
     ranges: Vec<Vec<(u64, u64)>>,
     /// What [`Config::records`] answers.
     records: Records,
+    /// Each `adjustData` element's trimmed content, in document order; [`Config::read`] reduces
+    /// them to [`Config::adjust_data`].
+    adjust_stated: Vec<String>,
+    /// What [`Config::adjust_data`] answers.
+    adjust_data: AdjustData,
     /// Whether validations run before a form is saved to a file (page 1340's `preSave`).
     validates_on_save: bool,
     /// Whether validations run before a submit (page 1340's `preSubmit`, the default).
@@ -120,6 +139,8 @@ impl Default for Config {
             record_rules: Vec::new(),
             ranges: Vec::new(),
             records: Records::default(),
+            adjust_stated: Vec::new(),
+            adjust_data: AdjustData::default(),
             validates_on_save: false,
             validates_on_submit: true,
             validates_on_print: false,
@@ -169,6 +190,7 @@ impl Config {
             validate.is_some_and(|element| element.text.split_whitespace().any(|a| a == activity))
         };
         config.settle_records();
+        config.settle_adjust_data();
         config.validates_on_save = lists("preSave");
         config.validates_on_print = lists("prePrint");
         // Page 1340 makes validating before a submit alone the default, and an element supplied
@@ -202,7 +224,9 @@ impl Config {
                 // Sequences 12 and 13, pages 530–531: a node level or an element type, and
                 // record numbers and ranges of them, comma-separated. An empty element states
                 // neither, and leaves page 136's one record and every record processed.
-                "record" | "range" if rule.text.trim().is_empty() => {}
+                "record" | "range" | "adjustData" if rule.text.trim().is_empty() => {}
+                // Page 891: whether the merge re-normalises the Data DOM.
+                "adjustData" => self.adjust_stated.push(rule.text.trim().to_owned()),
                 "record" => match record_rule(rule.text.trim()) {
                     Some(stated) => self.record_rules.push(stated),
                     None => self.unfollowed.push("record".to_owned()),
@@ -249,10 +273,9 @@ impl Config {
                         }
                     }
                 }
-                // `adjustData`, `incrementalLoad`'s default `none`, `window` (read only while
-                // loading incrementally, page 903) and `uri` govern when and from where data is
-                // loaded and how it is re-normalised after a merge, not how an element of it
-                // maps, so none of them changes the node a field binds.
+                // `incrementalLoad`'s default `none`, `window` (read only while loading
+                // incrementally, page 903) and `uri` govern when and from where data is loaded,
+                // not how an element of it maps, so none of them changes the node a field binds.
                 _ => {}
             }
         }
@@ -280,6 +303,31 @@ impl Config {
                     .push("range, stated differently twice".to_owned());
             }
         }
+    }
+
+    /// Reduces the `adjustData` elements every `common`'s `data` states to one answer: page
+    /// 891's `1` or `0`, the default where none states content, and the content as stated where it
+    /// is neither or two disagree — nothing in XFA 3.3 orders the `common` elements.
+    fn settle_adjust_data(&mut self) {
+        let stated = std::mem::take(&mut self.adjust_stated);
+        let Some(first) = stated.first() else {
+            return;
+        };
+        self.adjust_data = if stated.iter().any(|other| other != first) {
+            AdjustData::Unlisted(stated.join(" and "))
+        } else {
+            match first.as_str() {
+                "1" => AdjustData::Renormalise,
+                "0" => AdjustData::Leave,
+                other => AdjustData::Unlisted(other.to_owned()),
+            }
+        };
+    }
+
+    /// Whether the merge re-normalises the Data DOM (page 891's `adjustData`).
+    #[must_use]
+    pub fn adjust_data(&self) -> &AdjustData {
+        &self.adjust_data
     }
 
     /// Which data groups are records and which are processed (pages 530–531).
@@ -402,7 +450,7 @@ fn record_range(text: &str) -> Option<Vec<(u64, u64)>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, Messaging, RecordRule, Records};
+    use super::{AdjustData, Config, Messaging, RecordRule, Records};
     use crate::xml::parse;
 
     fn config(text: &str) -> Config {
@@ -542,6 +590,38 @@ mod tests {
             named.records().processes(1_000_000),
             "an empty range is no list"
         );
+    }
+
+    /// Page 891: `adjustData` is `1` by default and where stated so, `0` forbids re-normalising,
+    /// and content that is neither, or two `common`s that disagree, is kept as stated.
+    #[test]
+    fn page_891_adjust_data_is_read() {
+        assert_eq!(config("<config/>").adjust_data(), &AdjustData::Renormalise);
+        let off = config(
+            "<config><present><common><data><adjustData> 0 </adjustData></data></common>\
+             </present></config>",
+        );
+        assert_eq!(off.adjust_data(), &AdjustData::Leave);
+        let on = config(
+            "<config><present><common><data><adjustData>1</adjustData></data></common>\
+             </present></config>",
+        );
+        assert_eq!(on.adjust_data(), &AdjustData::Renormalise);
+        let other = config(
+            "<config><present><common><data><adjustData>yes</adjustData></data></common>\
+             </present></config>",
+        );
+        assert_eq!(other.adjust_data(), &AdjustData::Unlisted("yes".to_owned()));
+        let two = config(
+            "<config><present><common><data><adjustData>1</adjustData></data></common>\
+             </present><acrobat><common><data><adjustData>0</adjustData></data></common>\
+             </acrobat></config>",
+        );
+        assert_eq!(
+            two.adjust_data(),
+            &AdjustData::Unlisted("1 and 0".to_owned())
+        );
+        assert_eq!(two.unfollowed(), None, "adjustData maps no element");
     }
 
     /// Content that is neither page 531's level nor its element type, a range that is not page

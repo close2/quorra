@@ -506,6 +506,7 @@ fn merged_stream(
         mode: MergeMode::read(&tree, template),
         unfollowed: config.unfollowed(),
         records: config.records().clone(),
+        adjust_data: config.adjust_data().clone(),
     };
     let template = read_template(document, id, &tree, template);
     let datasets = tree
@@ -572,7 +573,8 @@ fn merged_packets(
     let options = MergeOptions {
         mode,
         unfollowed: read.as_ref().and_then(Config::unfollowed),
-        records: read.map_or_default(|read| read.records().clone()),
+        records: read.as_ref().map_or_default(|read| read.records().clone()),
+        adjust_data: read.map_or_default(|read| read.adjust_data().clone()),
     };
     let form = FormDom::merge(&template, datasets.as_ref(), &options)?;
     let locales = locales.then(|| Resource::locales(document, named("localeSet"), config.as_ref()));

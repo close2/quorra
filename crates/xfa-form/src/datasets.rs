@@ -9,16 +9,25 @@
 //! data binding run backwards: a value written to a field is written to the data value that
 //! field binds (chapter 4).
 //!
-//! The packet is spliced, not re-serialised: the data values a person changed get new content, a
-//! data value the binding needs and the packet lacks is appended to its data group — which is
-//! where chapter 4's re-normalisation puts one (page 210) — and every other byte is the
-//! producer's.
+//! The packet is spliced, not re-serialised: the data values a person changed get new content, and
+//! every other byte is the producer's but where the Data DOM the merge left differs from the
+//! packet (ADR 7534). A packet that is written at all is written as that Data DOM: the nodes page
+//! 199's explicit references and page 210's re-normalisation made are appended to their data
+//! groups, the elements re-normalisation moved (pages 206–209) are cut from their place and
+//! appended to their new group, each in the order the merge appended them, and a changed field's
+//! value is written to the data node the merge bound it to. Page 205 is why: "If the
+//! re-normalized Data DOM is subsequently written out in XML", the data takes the template's
+//! structure. A save that changes no field writes no packet (ADR 2396), so a form nobody edits
+//! keeps its producer's bytes.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use super::canonical;
 use super::config::Config;
 use super::locale::{LocaleSet, Patterns};
+use super::merge::{DataDom, DataNode, FormDom, MergeOptions};
 use super::picture::{self, Category};
 use super::template::{Binding, Class, Container, FormatTest, Template};
 use super::xml::{self, Tree};
@@ -63,6 +72,9 @@ pub struct Kept {
     /// written.
     pub unkept: Vec<(String, String)>,
 }
+
+/// The merge a written packet carries: its Form DOM, and the writer node of each node it made.
+type Merged<'a> = (&'a FormDom, &'a [Option<usize>]);
 
 /// One node of the data as the writer sees it: an element of the packet, or one it adds.
 struct Node {
@@ -240,11 +252,41 @@ impl Datasets {
         else {
             return kept;
         };
+        // The merge this packet and template make, whose Data DOM a written packet carries. A
+        // merge this crate refuses (`matchTemplate`, ADR 7181) leaves the template's own direct
+        // path, which is the only match page 175 gives that mode.
+        let options = MergeOptions {
+            mode: template.merge_mode().clone(),
+            unfollowed: None,
+            records: config.records().clone(),
+            adjust_data: config.adjust_data().clone(),
+        };
+        // not a repair: a merge this crate refuses, or an empty merge — no record the merge
+        //   recognises (page 136) — leaves no Data DOM to write, and the writer's own direct path
+        //   binds instead (ADR 7534); no value of the file is replaced.
+        let form = FormDom::merge(template, Some(self), &options)
+            .ok()
+            .filter(|form| !form.is_empty_merge());
+        let made = match form
+            .as_ref()
+            .map(|form| self.replay(&mut nodes, form.data_dom()))
+        {
+            Some(Ok(made)) => made,
+            Some(Err(reason)) => {
+                kept.unkept = changes
+                    .iter()
+                    .map(|(name, _)| (name.clone(), reason.clone()))
+                    .collect();
+                return kept;
+            }
+            None => Vec::new(),
+        };
+        let merged = form.as_ref().map(|form| (form, made.as_slice()));
         let mut any_kept = false;
         for (name, entered) in changes {
             match self.keep_one(
                 (template, locales, config),
-                &mut nodes,
+                (&mut nodes, merged),
                 (data_node, record_node),
                 record,
                 name,
@@ -263,7 +305,7 @@ impl Datasets {
     fn keep_one(
         &self,
         (template, locales, config): (&Template, &LocaleSet, &Config),
-        nodes: &mut Vec<Node>,
+        (nodes, merged): (&mut Vec<Node>, Option<Merged<'_>>),
         (data_node, record_node): (usize, usize),
         record: usize,
         name: &str,
@@ -298,16 +340,22 @@ impl Datasets {
                 u32::from(character)
             ));
         }
-        let node = match binding {
-            Binding::Nothing => return Ok(()),
-            Binding::Direct(steps) => descend(nodes, record_node, &steps, true)?,
-            Binding::Explicit { steps, from_data } => descend(
+        if binding == Binding::Nothing {
+            return Ok(());
+        }
+        let through_merge =
+            merged.and_then(|(form, made)| through_merge(form, made, nodes, target, &binding));
+        let node = match (through_merge, binding) {
+            (Some(found), _) => found?,
+            (None, Binding::Nothing) => return Ok(()),
+            (None, Binding::Direct(steps)) => descend(nodes, record_node, &steps, true)?,
+            (None, Binding::Explicit { steps, from_data }) => descend(
                 nodes,
                 if from_data { data_node } else { record_node },
                 &steps,
                 true,
             )?,
-            Binding::Global(steps, global) => {
+            (None, Binding::Global(steps, global)) => {
                 if let Ok(node) = descend(nodes, record_node, &steps, false) {
                     node
                 } else {
@@ -364,9 +412,34 @@ impl Datasets {
         at
     }
 
-    /// The packet's text with every node that has new content, or new children, spliced in.
+    /// The packet's text with every node that has new content, new children or children moved
+    /// away spliced in.
     fn spliced(&self, nodes: &[Node], from: usize) -> String {
-        let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        let edits = self.edits(nodes, from);
+        self.applied(0..self.text.len(), edits)
+    }
+
+    /// The text of `range` with `edits`, which lie inside it and do not overlap, made.
+    fn applied(&self, range: Range<usize>, mut edits: Vec<(Range<usize>, String)>) -> String {
+        edits.sort_by_key(|(edit, _)| edit.start);
+        let mut out = String::with_capacity(range.len());
+        let mut from = range.start;
+        for (edit, text) in edits {
+            // not a repair: a slice of this reader's own text between edit ranges it computed, not
+            // a value the file states.
+            out.push_str(self.text.get(from..edit.start).unwrap_or(""));
+            out.push_str(&text);
+            from = edit.end;
+        }
+        out.push_str(self.text.get(from..range.end).unwrap_or(""));
+        out
+    }
+
+    /// The edits inside the packet's element that the writer node `from` stands for: new
+    /// content, the children moved away cut out, and the children made or moved under it
+    /// appended after its content.
+    fn edits(&self, nodes: &[Node], from: usize) -> Vec<(Range<usize>, String)> {
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
         let mut pending = vec![from];
         while let Some(at) = pending.pop() {
             let Some(node) = nodes.get(at) else {
@@ -375,12 +448,26 @@ impl Datasets {
             let Some(element) = node.origin.and_then(|origin| self.tree.get(origin)) else {
                 continue;
             };
-            let added: String = node
-                .children
-                .iter()
-                .filter(|&&child| nodes.get(child).is_some_and(|c| c.origin.is_none()))
-                .map(|&child| rendered(nodes, child))
-                .collect();
+            let mut added = String::new();
+            if node.content.is_none() {
+                for &child in &node.children {
+                    match nodes.get(child).and_then(|c| c.origin) {
+                        Some(origin) if element.children.contains(&origin) => pending.push(child),
+                        _ => added.push_str(&self.rendered(nodes, child)),
+                    }
+                }
+                // A child of the packet no longer among the node's children was moved (pages
+                // 206–209): its text is cut here and written where it went.
+                for &origin in &element.children {
+                    let stays = node
+                        .children
+                        .iter()
+                        .any(|&child| nodes.get(child).is_some_and(|c| c.origin == Some(origin)));
+                    if !stays && let Some(moved) = self.tree.get(origin) {
+                        edits.push((moved.start..moved.end, String::new()));
+                    }
+                }
+            }
             let inner = match &node.content {
                 Some(content) => Some(content.clone()),
                 None if !added.is_empty() => Some(added),
@@ -396,39 +483,221 @@ impl Datasets {
                     )),
                 }
             }
-            if node.content.is_none() {
-                pending.extend(node.children.iter().copied());
+        }
+        edits
+    }
+
+    /// The writer node `at`, made or moved, as markup: a moved element's own text with the
+    /// edits inside it, a made node's start and end tags around its content.
+    fn rendered(&self, nodes: &[Node], at: usize) -> String {
+        let Some(node) = nodes.get(at) else {
+            return String::new();
+        };
+        if let Some(element) = node.origin.and_then(|origin| self.tree.get(origin)) {
+            return self.applied(element.start..element.end, self.edits(nodes, at));
+        }
+        let inner: String = match &node.content {
+            Some(content) => content.clone(),
+            None => node
+                .children
+                .iter()
+                .map(|&child| self.rendered(nodes, child))
+                .collect(),
+        };
+        format!("<{0}>{inner}</{0}>", node.name)
+    }
+
+    /// Replays the merge's Data DOM ([`DataDom`]) onto the writer's nodes, in the order the merge
+    /// appended: each made node added after its group's children so far, each moved element
+    /// taken from its parent and added after its new group's. Answers each made node's writer
+    /// node, by its index among the made.
+    ///
+    /// # Errors
+    ///
+    /// The sentence naming a Data DOM this writer cannot write: a move out from under a namespace
+    /// declaration the element's new ancestors do not make, which its text would need and which
+    /// this writer does not carry over, or a made name XML cannot spell.
+    fn replay(&self, nodes: &mut Vec<Node>, dom: &DataDom) -> Result<Vec<Option<usize>>, String> {
+        let by_origin: HashMap<usize, usize> = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(at, node)| node.origin.map(|origin| (origin, at)))
+            .collect();
+        let parents = self.tree.parents();
+        let mut made: Vec<Option<usize>> = vec![None; dom.made.len()];
+        for &(node, parent) in &dom.appends {
+            let parent_at = match parent {
+                DataNode::Element(at) => by_origin.get(&at).copied(),
+                DataNode::Created(at) => made.get(at).copied().flatten(),
+                DataNode::Attribute { .. } => None,
             }
+            .ok_or("the merge's Data DOM names a data group the packet does not hold")?;
+            let node_at = match node {
+                DataNode::Element(at) => {
+                    let moved = by_origin
+                        .get(&at)
+                        .copied()
+                        .ok_or("the merge's Data DOM moves an element the packet does not hold")?;
+                    self.declarations_kept(at, parent, dom, &parents)?;
+                    for n in nodes.iter_mut() {
+                        n.children.retain(|&child| child != moved);
+                    }
+                    moved
+                }
+                DataNode::Created(index) => {
+                    let m = dom
+                        .made
+                        .get(index)
+                        .ok_or("the merge's Data DOM names a node it did not make")?;
+                    if !xml::is_name(&m.name) {
+                        return Err(format!(
+                            "the merge made a data node named {:?}, which is no XML name",
+                            m.name
+                        ));
+                    }
+                    let added = nodes.len();
+                    nodes.push(Node {
+                        name: m.name.clone(),
+                        origin: None,
+                        children: Vec::new(),
+                        content: (!m.group).then(|| xml::escape(&m.text)),
+                    });
+                    if let Some(slot) = made.get_mut(index) {
+                        *slot = Some(added);
+                    }
+                    added
+                }
+                DataNode::Attribute { .. } => {
+                    return Err("the merge's Data DOM moves an attribute".to_owned());
+                }
+            };
+            nodes
+                .get_mut(parent_at)
+                .ok_or("the data node vanished")?
+                .children
+                .push(node_at);
         }
-        edits.sort_by_key(|(range, _)| range.start);
-        let mut out = String::with_capacity(self.text.len());
-        let mut from = 0;
-        for (range, text) in edits {
-            // not a repair: a slice of this reader's own text between edit ranges it computed, not
-            // a value the file states.
-            out.push_str(self.text.get(from..range.start).unwrap_or(""));
-            out.push_str(&text);
-            from = range.end;
+        Ok(made)
+    }
+
+    /// Whether the element at `at`, moved under `parent`, keeps every namespace declaration its
+    /// text may rely on: each element above it in the packet that its new place is not under
+    /// must declare none.
+    fn declarations_kept(
+        &self,
+        at: usize,
+        parent: DataNode,
+        dom: &DataDom,
+        parents: &[Option<usize>],
+    ) -> Result<(), String> {
+        let chain = |from: Option<usize>| {
+            let mut chain = Vec::new();
+            let mut current = from;
+            while let Some(element) = current {
+                chain.push(element);
+                current = parents.get(element).copied().flatten();
+            }
+            chain
+        };
+        // The packet's element the new place is under: the parent itself, or the element the
+        // made groups above it were made under. A made node's parent was made before it, so
+        // the walk ends within as many steps as there are made nodes.
+        let mut above = parent;
+        let mut steps = dom.made.len();
+        let landing = loop {
+            match above {
+                DataNode::Element(element) => break Some(element),
+                DataNode::Created(index) if steps > 0 => {
+                    steps = steps.saturating_sub(1);
+                    match dom.made.get(index) {
+                        Some(m) => above = m.parent,
+                        None => break None,
+                    }
+                }
+                DataNode::Created(_) | DataNode::Attribute { .. } => break None,
+            }
+        };
+        let new_chain = chain(landing);
+        let lost = chain(parents.get(at).copied().flatten())
+            .into_iter()
+            .any(|element| {
+                !new_chain.contains(&element)
+                    && self
+                        .tree
+                        .get(element)
+                        .is_some_and(|e| !e.declarations.is_empty())
+            });
+        if lost {
+            return Err(
+                "re-normalisation moves a data node out from under a namespace declaration its \
+                 new place does not make, which this writer does not carry over (XFA 3.3 pages \
+                 203–209)"
+                    .to_owned(),
+            );
         }
-        out.push_str(self.text.get(from..).unwrap_or(""));
-        out
+        Ok(())
+    }
+
+    /// The packet's text with the merge's Data DOM written (pages 203–210), whatever the fields
+    /// hold: what a save that changes a field writes around the change.
+    #[cfg(test)]
+    pub(crate) fn written(&self, form: &FormDom) -> Result<String, String> {
+        let data = self.data.ok_or("no xfa:data")?;
+        let mut nodes = Vec::new();
+        let data_node = self.overlay(data, &mut nodes);
+        self.replay(&mut nodes, form.data_dom())?;
+        Ok(self.spliced(&nodes, data_node))
     }
 }
 
-/// A node this writer added, as markup.
-fn rendered(nodes: &[Node], at: usize) -> String {
-    let Some(node) = nodes.get(at) else {
-        return String::new();
+/// The writer node the merge bound the template container `target` to, once re-normalisation is
+/// done; `None` where the merge made no one form node of it in the first record's Form DOM — a
+/// container repeated by `occur`, whose instance the field's name picks — and the template's own
+/// direct path is followed instead.
+fn through_merge(
+    form: &FormDom,
+    made: &[Option<usize>],
+    nodes: &[Node],
+    target: usize,
+    binding: &Binding,
+) -> Option<Result<usize, String>> {
+    let root = *form.roots().first()?;
+    let mut found = Vec::new();
+    let mut pending = vec![root];
+    while let Some(at) = pending.pop() {
+        let node = form.node(at)?;
+        if node.template == target {
+            found.push(at);
+        }
+        pending.extend(node.children.iter().rev());
+    }
+    let [only] = found.as_slice() else {
+        return None;
     };
-    let inner: String = match &node.content {
-        Some(content) => content.clone(),
-        None => node
-            .children
+    Some(match form.data_of(*only) {
+        Some(DataNode::Element(element)) => nodes
             .iter()
-            .map(|&child| rendered(nodes, child))
-            .collect(),
-    };
-    format!("<{0}>{inner}</{0}>", node.name)
+            .position(|n| n.origin == Some(element))
+            .ok_or_else(|| "its data value is not in the packet".to_owned()),
+        Some(DataNode::Created(index)) => made
+            .get(index)
+            .copied()
+            .flatten()
+            .ok_or_else(|| "the data value the merge made for it was not written".to_owned()),
+        Some(DataNode::Attribute { .. }) => Err(
+            "its data value is an attribute of a data value (XFA 3.3 page 202), which this writer \
+             does not write"
+                .to_owned(),
+        ),
+        None if matches!(binding, Binding::Global(..)) => Err(
+            "it is bound globally, and no data value of its name is outside the record".to_owned(),
+        ),
+        None => Err(
+            "the merge binds it to no data value, and with re-normalisation off (its config's \
+             adjustData, XFA 3.3 page 891) none is made for it"
+                .to_owned(),
+        ),
+    })
 }
 
 /// Follows `steps` from `from`, adding a node where the data lacks one and `create` allows.
@@ -894,8 +1163,11 @@ mod tests {
         <field><ui><checkButton/></ui><items><text>L</text></items></field></exclGroup>\
         </subform></template>";
 
-    /// Only the changed value's content is replaced; a missing data value is appended to its
-    /// group, and a self-closing group is opened to take one (page 210's re-normalisation).
+    /// Only the changed value's content is replaced; the packet written is the merge's Data DOM,
+    /// so the values re-normalisation made for `total` and `size`, which the data lacks, are
+    /// appended to their group in the template's order, `total` holding its default (pages
+    /// 205 and 209), and a `dataRef` whose `[1]` lies past the next instance makes nothing
+    /// (page 199).
     #[test]
     fn a_splice_changes_the_values_named_and_nothing_else() {
         let t = template(TEMPLATE);
@@ -921,7 +1193,7 @@ mod tests {
         assert_eq!(
             kept.text.as_deref(),
             Some(
-                "<xfa:datasets xmlns:xfa=\"x\"><xfa:data>\n<order>\n <customer><name>New</name><city>Graz</city></customer>\n<size>L</size></order>\n</xfa:data></xfa:datasets>"
+                "<xfa:datasets xmlns:xfa=\"x\"><xfa:data>\n<order>\n <customer><name>New</name><city>Graz</city></customer>\n<total></total><size>L</size></order>\n</xfa:data></xfa:datasets>"
             )
         );
         let empty = datasets("<xfa:datasets><xfa:data><order/></xfa:data></xfa:datasets>");
@@ -1032,5 +1304,60 @@ mod tests {
             Some("tab\there")
         );
         assert_eq!(written.value(&t, "order.customer.name"), None);
+    }
+
+    /// The round trip (pages 203–210 and 205's "written out in XML"): a packet saved after a
+    /// change carries the merge's Data DOM — Example 4.68's inserted group with its moved values
+    /// and page 209's made value holding its default — so that read again it merges to the same
+    /// values, every node bound where it is, and nothing left to move or make.
+    #[test]
+    fn a_written_packet_merges_to_the_same_bindings() {
+        use crate::merge::{FormDom, MergeOptions};
+        let t = template(
+            "<template><subform name=\"A\"><field name=\"C\"><ui><textEdit/></ui></field>\
+             <subform name=\"E\"><field name=\"B\"><ui><textEdit/></ui></field>\
+             <field name=\"D\"><ui><textEdit/></ui></field>\
+             <field name=\"F\"><ui><textEdit/></ui><value><text>dflt</text></value></field>\
+             </subform></subform></template>",
+        );
+        let d = datasets(
+            "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data>\
+             <A><B>XY</B><C>MN</C><D>PQ</D></A></xfa:data></xfa:datasets>",
+        );
+        let before = FormDom::merge(&t, Some(&d), &MergeOptions::default()).expect("merges");
+        assert_ne!(before.data_dom().appends.len(), 0, "step 4 moves and makes");
+        let kept = d.keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[("A.E.D".to_owned(), Change::Text("new".to_owned()))],
+        );
+        assert!(kept.unkept.is_empty(), "{:?}", kept.unkept);
+        let text = kept.text.expect("a change writes the packet");
+        assert!(
+            text.contains("<A><C>MN</C><E><B>XY</B><D>new</D><F>dflt</F></E></A>"),
+            "{text}"
+        );
+        let again = datasets(&text);
+        let after = FormDom::merge(&t, Some(&again), &MergeOptions::default()).expect("merges");
+        assert!(
+            after.data_dom().appends.is_empty(),
+            "nothing is left to move or make: {:?}",
+            after.data_dom()
+        );
+        assert_eq!(before.len(), after.len());
+        for at in 0..before.len() {
+            let (was, is) = (
+                before.node(at).expect("node"),
+                after.node(at).expect("node"),
+            );
+            let expected = if t.get(was.template).and_then(|c| c.name.as_deref()) == Some("D") {
+                Some("new")
+            } else {
+                was.value
+            };
+            assert_eq!(is.value, expected, "node {at}");
+            assert!(after.data_of(at).is_some(), "node {at} is bound");
+        }
+        assert_eq!(again.value(&t, "A.E.D").as_deref(), Some("new"));
     }
 }
