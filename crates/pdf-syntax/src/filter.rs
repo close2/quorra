@@ -517,61 +517,68 @@ pub fn apply_predictor(
     }
 
     let stride = row_len.saturating_add(1);
-    let mut out: Vec<u8> = Vec::with_capacity(data.len());
-    // **Two row buffers, swapped rather than allocated per row.** A PNG image has a few
-    // thousand wide rows and would not care; a cross-reference stream has one *six-byte* row
-    // per object, and ISO 32000-2 has 101 318 of them — so a `vec![0u8; row_len]` inside this
-    // loop was one allocation per object, on the launch path. Measured with callgrind over ten
-    // opens of that file (`cargo run -p pdf-syntax --example callgrind_open`): **138.3 M
-    // instructions per `Document::open` before, 131.3 M after — 5.1%** — and every millisecond
-    // of it in `calloc` and `free` rather than in this loop. ADR 0180.
+    // One tag byte leaves every chunk and nothing else does, so the output's length is known
+    // before a row is read, and it is one allocation the rows are written into in place.
+    let mut out = vec![0u8; data.len().saturating_sub(data.len().div_ceil(stride))];
+    // **A row is unfiltered where it lands, and the row above is the output's own previous
+    // row.** No row buffer is copied into and out of, and nothing is zeroed per row: a
+    // cross-reference stream has one *six-byte* row per object — ISO 32000-2 has 101 318 — so
+    // any call a row makes is a call per object, on the launch path. The row-by-row copy
+    // through two scratch buffers cost two `memcpy` calls and a `memset` per row: **25.26 M instructions
+    // per `Document::open` of that file before, 19.00 M after — 24.8 %** (`callgrind_open`, ADR 7525).
+    // What it costs in readability is that `Up` is written differently from the other three: it
+    // is the one that never needs the row copied first.
     //
-    // **Sized to what the data can fill, not to what `/Columns` states.** Every row copies at
-    // most `min(row.len(), row_len)` bytes, and a row is a chunk of `data`, so no row buffer
-    // ever needs more than `min(row_len, data.len())` — while `/Columns`, `/Colors` and
-    // `/BitsPerComponent` are the file's to state, and a stream of six bytes declaring
-    // `/Columns 1099511627776` asked for two terabytes here before a byte of it was read. The
-    // output is byte-identical either way, because only `copy` bytes of a row are ever written
-    // out; what changes is that the allocation is bounded by the data it unfilters (ADR 0795).
-    let held = row_len.min(data.len());
-    let mut previous = vec![0u8; held];
-    let mut current = vec![0u8; held];
+    // **Only the first row's "row above" is a buffer of its own**, the zeros §7.4.4.4 gives a
+    // row with nothing above it, and it is sized to what the data can fill, not to what
+    // `/Columns` states: `/Columns`, `/Colors` and `/BitsPerComponent` are the file's to state,
+    // and a stream of six bytes declaring `/Columns 1099511627776` asked for two terabytes here
+    // before a byte of it was read. Every row copies at most `min(row.len(), row_len)` bytes, so
+    // no buffer needs more than `min(row_len, data.len())` (ADR 0795).
+    let zero_row = vec![0u8; row_len.min(data.len())];
+    let mut above: &[u8] = &zero_row;
+    let mut unwritten: &mut [u8] = &mut out;
 
     for chunk in data.chunks(stride) {
         let (&tag, row) = chunk.split_first()?;
         let copy = row.len().min(row_len);
-        current.get_mut(..copy)?.copy_from_slice(row.get(..copy)?);
-        // Only a final short row can leave anything behind — `chunks` yields a short chunk
-        // last or never — but the buffer is reused, so what the old code got from allocating
-        // a zeroed row is written rather than assumed.
-        current.get_mut(copy..)?.fill(0);
+        let row = row.get(..copy)?;
+        let (current, after) = std::mem::take(&mut unwritten).split_at_mut_checked(copy)?;
+        unwritten = after;
+        let up = above.get(..copy)?;
 
         // **The row's filter selects a loop; it is not re-tested per byte.** §7.4.4.4 makes
         // the tag a property of the *row*, so testing it per byte asks a question whose
         // answer cannot change — and it also forced every filter to pay for `left` and
         // `up_left`, which types 0 and 2 never read. A cross-reference stream is the case
-        // that cares: `/Predictor 12` is type 2 on every row, and type 2 is now a `zip` of
-        // two slices with no bounds check and nothing else in it. ADR 0667 has the
-        // measurement; the output is byte-identical by construction, because this moves
-        // where the tag is examined and changes none of the arithmetic.
+        // that cares: `/Predictor 12` is type 2 on every row, and type 2 is a `zip` of three
+        // slices — the row, the row above and where the sum goes — with no copy before it
+        // and nothing else in it. ADR 0667 has the measurement of the hoisted tag.
         //
         // **An empty row validates no tag, exactly as the per-byte form did**: `data.chunks`
         // can yield a final chunk of one byte, whose row is empty, and the loop that would
         // have rejected an undefined tag never ran. That is a statement about malformed
         // input, so it is preserved rather than tidied.
         match (tag, copy) {
-            (_, 0) | (0, _) => {}
-            (1, _) => unfilter_sub(current.get_mut(..copy)?, bpp),
-            (2, _) => unfilter_up(current.get_mut(..copy)?, previous.get(..copy)?),
-            (3, _) => unfilter_average(current.get_mut(..copy)?, previous.get(..copy)?, bpp),
-            (4, _) => unfilter_paeth(current.get_mut(..copy)?, previous.get(..copy)?, bpp),
+            (_, 0) => {}
+            (0, _) => current.copy_from_slice(row),
+            (2, _) => unfilter_up(current, row, up),
+            (1 | 3 | 4, _) => {
+                // The three filters that read the byte `bpp` to the left read it from the
+                // output, which is where the row is first copied.
+                current.copy_from_slice(row);
+                match tag {
+                    1 => unfilter_sub(current, bpp),
+                    3 => unfilter_average(current, up, bpp),
+                    _ => unfilter_paeth(current, up, bpp),
+                }
+            }
             // An undefined row filter cannot be reversed; guessing would corrupt every
             // subsequent row too, since rows depend on their predecessor.
             _ => return None,
         }
 
-        out.extend_from_slice(current.get(..copy)?);
-        std::mem::swap(&mut previous, &mut current);
+        above = current;
     }
 
     Some(Arc::from(out.as_slice()))
@@ -596,10 +603,11 @@ fn unfilter_sub(row: &mut [u8], bpp: usize) {
 ///
 /// This is the one a cross-reference stream takes, and it is why the tag was hoisted out of
 /// the byte loop: with no left neighbour to fetch and no tag to re-test, the whole filter is
-/// a walk of two slices in step.
-fn unfilter_up(row: &mut [u8], above: &[u8]) {
-    for (value, &up) in row.iter_mut().zip(above) {
-        *value = value.wrapping_add(up);
+/// a walk of three slices in step, and it is the one filter that writes the sum straight from
+/// the row into the output rather than into a copy of the row.
+fn unfilter_up(output: &mut [u8], row: &[u8], above: &[u8]) {
+    for ((value, &delta), &up) in output.iter_mut().zip(row).zip(above) {
+        *value = delta.wrapping_add(up);
     }
 }
 
@@ -4913,5 +4921,77 @@ mod tests {
         assert_eq!(&*honest, &[1, 2, 4]);
         let stated = super::apply_predictor(&data, 12, 1, 8, usize::MAX).expect("one row");
         assert_eq!(&*stated, &[1, 2, 2, 3]);
+    }
+
+    /// §7.4.4.4's PNG group, checked against the filters' own forward definitions: each of Table
+    /// 10's row types applied to an image by the definition that names it, undone by
+    /// [`apply_predictor`] and compared with the image. Rows of three colours at eight and at
+    /// sixteen bits, so the left neighbour is `bpp` bytes back and not one, with every type on
+    /// its own row and a final row cut short of the stated width.
+    ///
+    /// The forward definitions are ISO/IEC 15948's, which §7.4.4.4 adopts by reference: `Sub`
+    /// subtracts the byte `bpp` to the left, `Up` the byte above, `Average` the floor of their
+    /// mean, `Paeth` the neighbour nearest `left + up - up_left`; a neighbour outside the image is
+    /// zero.
+    #[test]
+    fn every_png_row_type_is_undone_by_its_own_definition() {
+        fn forward(tag: u8, row: &[u8], above: &[u8], bpp: usize) -> Vec<u8> {
+            let neighbour = |from: &[u8], at: usize| -> i32 {
+                at.checked_sub(bpp)
+                    .map_or(0, |earlier| i32::from(from[earlier]))
+            };
+            row.iter()
+                .enumerate()
+                .map(|(at, &byte)| {
+                    let (left, up, up_left) = (
+                        neighbour(row, at),
+                        i32::from(above[at]),
+                        neighbour(above, at),
+                    );
+                    let predicted = match tag {
+                        0 => 0,
+                        1 => left,
+                        2 => up,
+                        3 => i32::midpoint(left, up),
+                        _ => {
+                            let estimate = left + up - up_left;
+                            let (to_left, to_up, to_up_left) = (
+                                (estimate - left).abs(),
+                                (estimate - up).abs(),
+                                (estimate - up_left).abs(),
+                            );
+                            if to_left <= to_up && to_left <= to_up_left {
+                                left
+                            } else if to_up <= to_up_left {
+                                up
+                            } else {
+                                up_left
+                            }
+                        }
+                    };
+                    byte.wrapping_sub(u8::try_from(predicted).expect("a byte's neighbour"))
+                })
+                .collect()
+        }
+
+        for (bits, bpp) in [(8_usize, 3_usize), (16, 6)] {
+            let row_len = bpp * 4;
+            // Six rows, one per type and a repeat, the last two bytes short of a whole row.
+            let mut image = Vec::new();
+            for index in 0..(row_len * 6 - 2) {
+                image.push(u8::try_from((index * 37 + index / 5 * 11) % 256).expect("a byte"));
+            }
+            let mut filtered = Vec::new();
+            let mut above = vec![0u8; row_len];
+            for (number, row) in image.chunks(row_len).enumerate() {
+                let tag = u8::try_from(number % 5).expect("a type");
+                filtered.push(tag);
+                filtered.extend(forward(tag, row, &above[..row.len()], bpp));
+                above[..row.len()].copy_from_slice(row);
+            }
+            let undone =
+                super::apply_predictor(&filtered, 15, 3, bits, 4).expect("five defined row types");
+            assert_eq!(&*undone, &image[..], "{bits} bits");
+        }
     }
 }

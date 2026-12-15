@@ -96,13 +96,8 @@ const READ: &[(&str, &str, &str)] = &[
     ),
     (
         "pdf-syntax/src/filter.rs",
-        "held",
-        "bounded: row_len from /Columns clamped by data.len() at filter.rs:536",
-    ),
-    (
-        "pdf-syntax/src/filter.rs",
-        "held",
-        "bounded: row_len from /Columns clamped by data.len() at filter.rs:536",
+        "data.len().saturating_sub(data.len().div_ceil(stride))",
+        "length: data.len() less one tag byte a chunk, and stride is row_len + 1 so it is at least two (filter.rs:522)",
     ),
     (
         "pdf-syntax/src/filter.rs",

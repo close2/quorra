@@ -259,7 +259,9 @@ materialising the other 101 317. The open keeps each stream's decoded records an
 one its number falls in, newest section first; the whole chain is filed only when a question about
 every number is asked. ADR 7414 argued it and set the measurement first; ADR 7485 has the split and
 the result, and ADR 7486 the launch band. **What is left is the decode**: the inflate and §7.4.4.4's
-predictor, which a lookup cannot skip, with the predictor and its copies the larger of the two.
+predictor, which a lookup cannot skip. ADR 7525 took the predictor's copies (the row buffers it
+unfiltered through, one `memcpy` pair and one `memset` a row); what remains of the predictor is the
+loop's own cost, a measurement `callgrind_open` prints, and the inflate is the library's.
 
 **The floor this paragraph quoted was four hundred and eighty rounds old, and its *ranking* was
 what had rotted** — the total having been re-taken in the meantime and the composition not. It read
