@@ -754,7 +754,7 @@ impl Whole {
 /// One section's statements, held so that it can answer for one number.
 #[derive(Debug, Clone)]
 enum Stated {
-    /// Filed when read: a classic table, tokenised entry by entry because its 20-byte layout "is
+    /// Filed when read: a classic table, read entry by entry because its 20-byte layout "is
     /// widely got wrong" ([`read_classic_table`]), and a stream past [`LAZY_RUNS`] or
     /// [`MAX_RETAINED_RECORD_BYTES`].
     Indexed(Indexed),
@@ -1895,7 +1895,7 @@ struct Section {
 
 /// A section's entries as its reader left them.
 enum Records {
-    /// A classic table's entries, tokenised as they were read.
+    /// A classic table's entries, as they were read.
     Classic(Statements),
     /// A cross-reference stream's records, decoded and not yet filed.
     Stream(StreamRecords),
@@ -2069,13 +2069,14 @@ fn read_section(
         if lexer.next_token() == Some(crate::Token::Keyword(b"xref")) {
             // Twenty bytes an entry (§7.5.4), so the window the table was read from has
             // already bounded what reading it cost; the budget is the same one a stream meets.
-            let section = match read_classic_table(file, &mut lexer, base, limits, read_position) {
-                Some(section) if section.entries.in_use_count() > budget => Err(past_budget()),
-                section => Ok(section.map(|mut section| {
-                    section.parsed.extend_from_slice(lexer.repairs());
-                    section.placed_at(offset)
-                })),
-            };
+            let section =
+                match read_classic_table(file, &mut lexer, base, limits, read_position, budget) {
+                    Some(section) if section.entries.in_use_count() > budget => Err(past_budget()),
+                    section => Ok(section.map(|mut section| {
+                        section.parsed.extend_from_slice(lexer.repairs());
+                        section.placed_at(offset)
+                    })),
+                };
             return (section, lexer.examined());
         }
 
@@ -2112,6 +2113,7 @@ fn read_classic_table(
     base: usize,
     limits: Limits,
     read_position: u32,
+    budget: usize,
 ) -> Option<Section> {
     let mut entries = Vec::new();
     let mut unread: Vec<(u32, u32)> = Vec::new();
@@ -2136,7 +2138,8 @@ fn read_classic_table(
 
                 for index in 0..count {
                     // Each entry is `oooooooooo ggggg n` — but the fixed 20-byte layout is
-                    // widely got wrong, so the entries are tokenised rather than sliced.
+                    // widely got wrong, so an entry that does not keep it exactly is tokenised
+                    // rather than sliced ([`fixed_entry`] says why the two readings agree).
                     //
                     // A subsection whose declared count overruns the entries actually
                     // present runs straight into whatever follows them, which is normally
@@ -2148,12 +2151,8 @@ fn read_classic_table(
                     let entry_at = lexer.position();
                     // not a repair: the generation an entry states is read from the object's own
                     // header (ISO 32000-2 §7.3.10), which is where `Document` takes it.
-                    let (
-                        Some(crate::Token::Integer(position)),
-                        Some(crate::Token::Integer(_generation)),
-                        Some(crate::Token::Keyword(kind)),
-                    ) = (lexer.next_token(), lexer.next_token(), lexer.next_token())
-                    else {
+                    let Some((position, kind)) = classic_entry(lexer, entry_at) else {
+                        note_subsection_reach(lexer, entry_at, count.saturating_sub(index), budget);
                         entries.extend(realigned(file, subsection, &mut repaired));
                         unread.push((first.saturating_add(index), count.saturating_sub(index)));
                         return Some(finish(
@@ -2235,6 +2234,133 @@ fn read_classic_table(
         repaired,
         free_head,
     ))
+}
+
+/// How many bytes one classic entry is: §7.5.4's "\[e]ach entry shall be exactly 20 bytes long,
+/// including the end-of-line marker".
+const CLASSIC_ENTRY_BYTES: usize = 20;
+
+/// The next classic entry's first field and keyword, read by [`fixed_entry`] where the entry keeps
+/// §7.5.4's layout and tokenised otherwise; `None` where three tokens do not make an entry.
+fn classic_entry<'a>(
+    lexer: &mut crate::lexer::Lexer<'a>,
+    entry_at: usize,
+) -> Option<(i64, &'a [u8])> {
+    if let Some((end, position, kind)) = fixed_entry(lexer.input(), entry_at) {
+        lexer.seek(end);
+        return Some((position, kind));
+    }
+    let (
+        Some(crate::Token::Integer(position)),
+        Some(crate::Token::Integer(_generation)),
+        Some(crate::Token::Keyword(kind)),
+    ) = (lexer.next_token(), lexer.next_token(), lexer.next_token())
+    else {
+        return None;
+    };
+    Some((position, kind))
+}
+
+/// One classic entry read by its fixed layout, where it keeps that layout exactly: the offset
+/// one past it, its first field, and its keyword.
+///
+/// ISO 32000-2 §7.5.4:
+///
+/// > Each entry shall be exactly 20 bytes long, including the end-of-line marker.
+///
+/// and the in-use entry is `nnnnnnnnnn ggggg n eol`, ten digits, a SPACE, five digits, a SPACE,
+/// the keyword, and an end-of-line of "SP CR, SP LF, or CR LF" (the free entry the same with
+/// `f`). The entry starts at the first non-white-space byte from `from`, which is where the
+/// lexer's next token would start.
+///
+/// **Where the twenty bytes are exactly that, this is the tokeniser's reading and not a second
+/// one**: two integers of plain digits and a one-letter keyword are the three tokens
+/// [`crate::Lexer::next_token`] returns for them, with no repair, and the end-of-line it does not
+/// consume is white space it skips before the next token. Anything else — a short or long entry,
+/// a comment, a sign, a two-byte keyword, another end-of-line — answers `None`, and the caller
+/// tokenises the entry, so every repair a malformed entry meets is reached by the tokeniser.
+///
+/// What it buys, under callgrind (ADR 7749): ITU-T H.264's open, a classic table of 114 685
+/// entries, from 110.1 M instructions to 72.0 M with the window already sized by
+/// [`note_subsection_reach`], about 330 instructions an entry. What it costs is this function: a
+/// second place that knows an entry's shape, held to the tokeniser's answer by
+/// `a_fixed_entry_reads_as_its_tokens`.
+fn fixed_entry(input: &[u8], from: usize) -> Option<(usize, i64, &'static [u8])> {
+    let white = input
+        .get(from..)?
+        .iter()
+        .take_while(|byte| crate::lexer::is_whitespace(**byte))
+        .count();
+    let start = from.checked_add(white)?;
+    let end = start.checked_add(CLASSIC_ENTRY_BYTES)?;
+    // not a repair: fewer than twenty bytes left is no fixed entry, and the caller tokenises what
+    // is there; a slice of exactly twenty bytes always converts to the array.
+    let entry: &[u8; CLASSIC_ENTRY_BYTES] = input.get(start..end)?.try_into().ok()?;
+    let [
+        offset @ ..,
+        b' ',
+        g0,
+        g1,
+        g2,
+        g3,
+        g4,
+        b' ',
+        kind @ (b'n' | b'f'),
+        e0,
+        e1,
+    ] = *entry
+    else {
+        return None;
+    };
+    let digits = |bytes: &[u8]| bytes.iter().all(u8::is_ascii_digit);
+    if !digits(&offset) || !digits(&[g0, g1, g2, g3, g4]) {
+        return None;
+    }
+    if !matches!((e0, e1), (b' ', b'\r' | b'\n') | (b'\r', b'\n')) {
+        return None;
+    }
+    // Ten decimal digits are at most 9 999 999 999, which an `i64` holds.
+    let position = offset.iter().try_fold(0_i64, |value, digit| {
+        value.checked_mul(10)?.checked_add(i64::from(digit & 0x0f))
+    })?;
+    let kind: &'static [u8] = if kind == b'n' { b"n" } else { b"f" };
+    Some((end, position, kind))
+}
+
+/// Says how far a subsection the window ended inside reaches, so that the next window holds it.
+///
+/// A file on disk is read through a window that [`FileBytes::parse_from`] doubles and reads
+/// again from its start whenever the reading used all of it. Doubling alone would read a table
+/// of 114 685 entries (ITU-T H.264) from a 64 KiB window up seven times over, about 2.8 times
+/// its length. When the entry at `entry_at` does not fit in the bytes present, the subsection's
+/// own count says where it ends — `left` entries of [`CLASSIC_ENTRY_BYTES`], and a
+/// [`SECTION_WINDOW`] beyond for the trailer — and saying so makes the next window that long
+/// rather than twice the last. Under callgrind that open falls from 222.8 M instructions to
+/// 110.1 M (ADR 7749).
+///
+/// It decides nothing about the section: the window is read again from its start, every entry
+/// is read by the same rules, and a count the entries do not bear out ends the reading where the
+/// entries end. The reach is capped at `budget` entries, which is as many in-use entries as the
+/// section may state ([`MAX_XREF_ENTRIES`] less the sections before it), so a header's count
+/// alone cannot ask for more bytes than a section the budget accepts could need; past that cap
+/// the window doubles.
+fn note_subsection_reach(
+    lexer: &mut crate::lexer::Lexer<'_>,
+    entry_at: usize,
+    left: u32,
+    budget: usize,
+) {
+    if entry_at.saturating_add(CLASSIC_ENTRY_BYTES) <= lexer.input().len() {
+        return;
+    }
+    // not a repair: a read plan sized from the subsection's count, capped by the entry budget,
+    // and no statement about what the file contains.
+    let entries = usize::try_from(left).unwrap_or(usize::MAX).min(budget);
+    lexer.note_examined(
+        entry_at
+            .saturating_add(entries.saturating_mul(CLASSIC_ENTRY_BYTES))
+            .saturating_add(SECTION_WINDOW),
+    );
 }
 
 /// The trailer dictionary that follows the `trailer` keyword at the lexer's cursor, beside the
@@ -3487,6 +3613,55 @@ fn header_start(input: &[u8], keyword_at: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A fixed entry is read as its three tokens** (ADR 7749): wherever [`fixed_entry`] reads an
+    /// entry by §7.5.4's 20-byte layout, the lexer reads the same offset and keyword from the
+    /// same bytes and its next token starts where the fixed reading ended; anywhere the layout
+    /// is not kept exactly, the fixed reading declines and the entry is tokenised.
+    #[test]
+    fn a_fixed_entry_reads_as_its_tokens() {
+        let kept: [&[u8]; 6] = [
+            b"0000000023 00000 n \r1",
+            b"0000000023 00000 n \n1",
+            b"0000000023 00000 n\r\n1",
+            b"0000000000 65535 f \n1",
+            b"\r\n 9999999999 00007 n \n1",
+            b"0001234567 00000 f\r\n1",
+        ];
+        for bytes in kept {
+            let (end, position, kind) = fixed_entry(bytes, 0).expect("the layout is kept");
+            let mut lexer = crate::lexer::Lexer::at(bytes, 0);
+            let tokens = (lexer.next_token(), lexer.next_token(), lexer.next_token());
+            let (
+                Some(crate::Token::Integer(stated)),
+                Some(crate::Token::Integer(_)),
+                Some(crate::Token::Keyword(word)),
+            ) = tokens
+            else {
+                panic!("{bytes:?} does not tokenise as an entry");
+            };
+            assert_eq!((stated, word), (position, kind), "{bytes:?}");
+            assert_eq!(
+                lexer.next_token(),
+                crate::lexer::Lexer::at(bytes, end).next_token()
+            );
+            assert!(lexer.repairs().is_empty(), "{bytes:?}");
+        }
+        let declined: [&[u8]; 9] = [
+            b"0000000023 00000 n\n1",
+            b"000000023 00000 n \r\n",
+            b"00000000023 00000 n \n",
+            b"0000000023 0000 n  \r\n",
+            b"0000000023 00000 nx\r\n",
+            b"0000000023 00000 x \r\n",
+            b"0000000023 00000 n \t1",
+            b"+000000023 00000 n \n1",
+            b"%000000023 00000 n \n1",
+        ];
+        for bytes in declined {
+            assert_eq!(fixed_entry(bytes, 0), None, "{bytes:?}");
+        }
+    }
 
     /// **A cross-reference stream's section keeps no room for the free records it read**
     /// (review 2490, N10; ADR 5806): [`walk_revisions`] holds every section of a chain until it

@@ -150,7 +150,7 @@ how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	79cec74856dcfb4e
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing/template_widgets.rs	4ddcf9de1b847c2d
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/write.rs	26347368f749981d
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	383b2aed09955794
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	e707ff10c9c360da
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	9c2c50e85b273f14
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/signed_revision.rs	4b9337d44d579d2c
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	cb5eb48719861086
@@ -255,7 +255,7 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/filter.rs	0acf85
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/lexer.rs	c3f6ede32977e4b5
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/object.rs	1171d82e8e4346cb
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/parser.rs	b9eea6594ecab641
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	383b2aed09955794
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	e707ff10c9c360da
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content/reader.rs	3c7a98255ba3105f
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	1f753ec76c948902

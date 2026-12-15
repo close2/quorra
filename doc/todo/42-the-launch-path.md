@@ -263,9 +263,12 @@ predictor, which a lookup cannot skip. ADR 7525 took the predictor's copies (the
 unfiltered through, one `memcpy` pair and one `memset` a row) and ADR 7701 its loop's bookkeeping
 (the rows and the output walked in step, `Up` inline). The inflate is the library's, and ADR 7702
 measured whether a lookup could stop it early: page one's records sit at the end of the stream in 28
-of the 33 stream-table documents in `doc/`, so it would not. **The next measurement is the hybrid
-file's**: ITU-T H.264 opens in 222.8 M instructions, about 174 M of it in `read_section` outside the
-`/XRefStm`'s decode, where its classic table of 114 685 entries is read (ADR 7702).
+of the 33 stream-table documents in `doc/`, so it would not. **A classic table is read once and by
+its layout** (ADR 7749): the window is sized from the subsection's count once it runs out, rather
+than doubled and read again, and an entry that keeps §7.5.4's 20 bytes exactly is read by them and
+any other is tokenised. Every classic-table open in `doc/` fell, by 12 % to 83 %; the hybrid ITU-T
+H.264's open is now mostly its `/XRefStm`'s inflate, where page one's furthest record is the stream's
+fourth, so ADR 7702's partial inflate would pay there and its costs are what the next round weighs.
 
 **The floor this paragraph quoted was four hundred and eighty rounds old, and its *ranking* was
 what had rotted** — the total having been re-taken in the meantime and the composition not. It read

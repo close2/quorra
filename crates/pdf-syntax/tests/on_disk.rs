@@ -292,6 +292,63 @@ fn an_object_longer_than_a_window_reads_the_same_on_disk_as_in_memory() {
     );
 }
 
+/// A classic table longer than a window reads the same on disk as in memory, and so does one
+/// whose count overruns its entries and one with a 19-byte entry past the first window.
+///
+/// §7.5.4's entries are 20 bytes, so a table of 10 000 is three times the first 64 KiB window.
+/// The window is sized from the subsection's count once it runs out (ADR 7749), and an entry
+/// that keeps the 20-byte layout is read by it; a count the entries do not bear out, and an entry
+/// that does not keep the layout, are each read the way they were before, both ways alike.
+#[test]
+fn a_classic_table_longer_than_a_window_reads_the_same_on_disk_as_in_memory() {
+    const OBJECTS: usize = 10_000;
+    let numbered: Vec<Vec<u8>> = (1..=OBJECTS)
+        .map(|number| match number {
+            1 => CATALOG.to_vec(),
+            2 => PAGES.to_vec(),
+            _ => format!("{number} 0 obj\n({number})\nendobj\n").into_bytes(),
+        })
+        .collect();
+    let objects: Vec<&[u8]> = numbered.iter().map(Vec::as_slice).collect();
+    let whole = assembled(&objects, |_, offset| offset);
+    let header = format!("xref\n0 {}\n", OBJECTS + 1);
+    let overrun = String::from_utf8(whole.clone())
+        .expect("ASCII")
+        .replacen(&header, &format!("xref\n0 {}\n", OBJECTS + 2), 1)
+        .into_bytes();
+    // Entry 7 000's end-of-line cut to one byte, as writers commonly cut it.
+    let short = {
+        let text = String::from_utf8(whole.clone()).expect("ASCII");
+        let table = text.find(&header).expect("the table") + header.len();
+        let at = table + 7_000 * 20 + 18;
+        let mut bytes = whole.clone();
+        bytes.remove(at);
+        bytes
+    };
+
+    for (name, bytes) in [
+        ("long-table", &whole),
+        ("overrun-table", &overrun),
+        ("short-entry", &short),
+    ] {
+        let (memory, disk) = both_ways(name, bytes);
+        let (memory, disk) = (memory.expect("opens"), disk.expect("opens"));
+        assert_eq!(memory.trailer(), disk.trailer(), "{name}");
+        assert_eq!(memory.repairs(), disk.repairs(), "{name}");
+        assert_eq!(
+            memory.xref().object_numbers().collect::<Vec<u32>>(),
+            disk.xref().object_numbers().collect::<Vec<u32>>(),
+            "{name}"
+        );
+        for number in [1, 2, 3, 6_999, 7_000, 7_001, 9_999, 10_000] {
+            let id = ObjectId::new(number, 0);
+            assert_eq!(memory.get(id), disk.get(id), "{name}: object {number}");
+        }
+        assert!(!disk.was_recovered(), "{name}: read from its table");
+        assert_eq!(disk.xref().len(), OBJECTS, "{name}");
+    }
+}
+
 /// Two cross-reference sections whose `/Prev` entries name each other end, both ways, with the
 /// same table: the cycle is detected on the offsets, which are the same numbers from a window
 /// as from the whole.

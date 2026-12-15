@@ -829,7 +829,9 @@ read_calls = 29 .. 33
 # file's rule.
 # Moved for ADRs 4413 and 4414 (C1, shared values): 319.7 to 320.7 thousand in four children of
 # `98c538fe7` with round 2518 on 2026-12-04, this file's rule.
-open_kinstructions = 316 .. 324
+# Moved for ADR 7749 by ADR 7750: 309.607 thousand in one walk of round 2943's branch on 2026-12-15,
+# its classic table read by its 20-byte layout; this file's rule.
+open_kinstructions = 306 .. 313
 # What the program's sequence to page one's render request executes in this program's own object
 # (ADR 2944): the open, page one interpreted, and the first `Resize` at `quorra`'s 800 x 1000
 # window, rayon's pool at one thread. 3094.7 to 3094.8 thousand in four children of HEAD on
