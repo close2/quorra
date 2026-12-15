@@ -1,8 +1,8 @@
-//! The confined half of `quorra-retrieve archive-check`: the validator, with no filesystem and no
-//! network (ADR 7597, `CLAUDE.md` principle 3).
+//! The confined half of `quorra-retrieve`: every question's parse, with no filesystem and no network
+//! (ADRs 7597, 7629, `CLAUDE.md` principle 3).
 //!
 //! The whole of the worker's life: close what it inherited, confine itself, say so, read one
-//! question, and answer it with the report or the sentence that says why there is none. It opens
+//! question, and answer it with the JSON or the sentence that says why there is none. It opens
 //! nothing, connects to nothing, and starts nothing; the document is the descriptor or the bytes
 //! its broker sent.
 //!
@@ -111,6 +111,9 @@ fn question(input: &mut Link, most: usize) -> Result<Option<Asked>, std::io::Err
 
 /// The answer to one question: its frame kind and payload.
 ///
+/// The question is read from the same words, and answered by the same function, as
+/// `--in-process` reads and answers it, so the two routes write the same bytes.
+///
 /// **A descriptor is claimed by the question that names it and every other is closed**, as
 /// `pdf-vfs-worker` closes them: a confined process keeping a descriptor nobody asked it to hold
 /// is what the descriptor ceiling exists to notice (ADR 0812).
@@ -119,9 +122,9 @@ fn answer(payload: &[u8], mut descriptors: Vec<ReceivedDescriptor>, most: usize)
     let Some(asked) = pdf_retrieve::confined::decode(payload) else {
         return refused("a question this build does not write".to_owned());
     };
-    let target = match pdf_retrieve::confined::target(asked.target) {
-        Ok(target) => target,
-        Err(word) => return refused(format!("no such PDF/A target: {word:?}")),
+    let question = match pdf_retrieve::answer::Question::parse(asked.command, &asked.arguments) {
+        Ok(question) => question,
+        Err(unasked) => return refused(unasked.to_string()),
     };
     let bytes = match asked.bytes {
         Some(bytes) => {
@@ -137,21 +140,20 @@ fn answer(payload: &[u8], mut descriptors: Vec<ReceivedDescriptor>, most: usize)
             }
         },
     };
-    match pdf_syntax::Document::open(bytes) {
-        Ok(document) => {
-            let report = pdf_retrieve::confined::report(&document, target);
-            if report.len() > most {
-                return refused(format!(
-                    "a report of {} bytes is more than this confined worker can hold: the \
-                     largest it will write is {most} bytes",
-                    report.len()
-                ));
-            }
-            (kind::REPORT, report.into_bytes())
-        }
+    let document = match pdf_syntax::Document::open(bytes) {
+        Ok(document) => document,
         Err(error) => {
-            refused(pdf_retrieve::Error::Unopenable(asked.path.into(), error).to_string())
+            return refused(pdf_retrieve::Error::Unopenable(asked.path.into(), error).to_string());
         }
+    };
+    match pdf_retrieve::answer::answer(document, &question) {
+        Ok(answer) if answer.len() > most => refused(format!(
+            "an answer of {} bytes is more than this confined worker can hold: the largest it \
+             will write is {most} bytes",
+            answer.len()
+        )),
+        Ok(answer) => (kind::ANSWER, answer.into_bytes()),
+        Err(error) => refused(error.to_string()),
     }
 }
 
@@ -190,7 +192,7 @@ fn document(
 /// codecs move in-process and the machine's fonts are declared unreachable, then given back through
 /// the transport's port; the processor count and the address space in use are read while there is
 /// a filesystem to read them from; the confinement; and then `rayon`'s pool, so that every thread
-/// of it inherits the Landlock domain and the filter, and a parallel reader in the validator never
+/// of it inherits the Landlock domain and the filter, and a parallel reader never
 /// asks the machine for its width after the confinement. On Windows the layers were laid on by the
 /// broker before this process ran (ADR 5309), and step four reads them back.
 fn confine() -> Result<(pdf_sandbox::lockdown::Confinement, usize), std::io::Error> {

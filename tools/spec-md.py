@@ -44,14 +44,16 @@ NOISE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f​-‍⁠﻿\xad]')
 
 
 def retrieve():
-    """The path to `quorra-retrieve`, built if it is not built already."""
+    """The path to `quorra-retrieve`, built with its worker."""
     target = pathlib.Path(json.loads(subprocess.run(
         ['cargo', 'metadata', '--format-version', '1', '--no-deps'],
         cwd=ROOT, capture_output=True, check=True).stdout)['target_directory'])
-    binary = target / 'release/quorra-retrieve'
-    if not binary.exists():
-        subprocess.run(['cargo', 'build', '--release', '-p', 'pdf-retrieve'], cwd=ROOT, check=True)
-    return binary
+    # Every question is answered in `quorra-retrieve-worker`, beside the program (ADR 7629), and a
+    # worker built from another tree is refused by its greeting (ADR 4123): so both are built
+    # together on every run, which cargo makes a no-op where both are current.
+    subprocess.run(['cargo', 'build', '--release', '-p', 'pdf-retrieve', '--bins'],
+                   cwd=ROOT, check=True)
+    return target / 'release/quorra-retrieve'
 
 
 def ask(binary, question, pdf, *rest):

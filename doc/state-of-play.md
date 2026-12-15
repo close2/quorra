@@ -1142,7 +1142,10 @@ this tree already had, and what it adds is the three joins between them `doc/tod
 own two headings, and §12.5.6.10's `/QuadPoints` deciding which *section* an annotation belongs to
 rather than which page. **Its default answer is `Interpretation::text` byte for byte**, which a
 test asserts: a tool that tidied it would put itself between a caller and the only independent
-measurement this project has of its own extraction. ADR 0257.
+measurement this project has of its own extraction. ADR 0257. **Every question is answered in a
+confined worker**, `quorra-retrieve-worker`, under `pdf-sandbox`'s interpreter profile: the program
+opens the file and hands it across, the worker parses it, and `--in-process` — the same function, in
+the program's own process — is asked for by name and said aloud (ADRs 7597, 7629).
 
 **And another processor can be asked the same questions this one answers.** `portable-conformance/`
 is a suite of tests whose expected values come from the clause alone — regions a clause fixes probed

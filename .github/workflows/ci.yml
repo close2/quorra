@@ -1336,7 +1336,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             exe: ''
             archive: tar.gz
-            bins: quorra quorra-confined quorra-gtk quorra-qt quorra-transform quorra-transform-worker quorra-retrieve quorrafs pdf-sandbox-worker pdf-view-worker pdf-vfs-worker
+            bins: quorra quorra-confined quorra-gtk quorra-qt quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorrafs pdf-sandbox-worker pdf-view-worker pdf-vfs-worker
           # No `quorrafs`: `fuser`'s build script asks `pkg_config` for macFUSE, which is not on
           # the runner and is not a Rust dependency this workflow may install. No `quorra-gtk` or
           # `quorra-qt`: each binds a toolkit's development files, and Homebrew's GTK 4 and Qt 6
@@ -1345,7 +1345,7 @@ jobs:
             target: aarch64-apple-darwin
             exe: ''
             archive: tar.gz
-            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve pdf-sandbox-worker pdf-view-worker pdf-vfs-worker
+            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker pdf-sandbox-worker pdf-view-worker pdf-vfs-worker
           # `quorra-print` and its worker are Windows' alone: the print system they speak is
           # Windows', and the README below says the one step their confinement asks of a person
           # who unpacks them (ADR 5197). So is `quorrafs-projected`, RFC 0003's Windows face over
@@ -1355,7 +1355,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             exe: '.exe'
             archive: zip
-            bins: quorra quorra-confined quorra-transform quorra-retrieve quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker
+            bins: quorra quorra-confined quorra-transform quorra-retrieve quorra-retrieve-worker quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker
     runs-on: ${{ matrix.os }}
     name: snapshot (${{ matrix.target }})
     # Twice the longest of the fifteen green legs of 2026-10-20 to 22, 2016 s, rounded up: that leg
@@ -1523,7 +1523,8 @@ jobs:
             quorra-gtk)         echo "the GTK 4 host" ;;
             quorra-qt)          echo "the Qt 6 Widgets host" ;;
             quorra-transform)   echo "render, split, merge, optimise, redact, attachments, and 'archive' -- the PDF/A conversion" ;;
-            quorra-retrieve)    echo "a document's text, outline, structure and annotations as JSON; 'archive-check' is the PDF/A validation" ;;
+            quorra-retrieve)    echo "a document's text, outline, structure and annotations as JSON; 'archive-check' is the PDF/A validation; needs quorra-retrieve-worker beside it" ;;
+            quorra-retrieve-worker) echo "worker: the confined reader every quorra-retrieve question is answered in" ;;
             quorrafs)           echo "mounts a PDF as a directory over FUSE (needs pdf-vfs-worker beside it)" ;;
             quorrafs-projected) echo "projects a PDF as a folder on Windows (needs pdf-vfs-worker beside it); run 'quorrafs-projected --install' once as an administrator first" ;;
             pdf-sandbox-worker) echo "worker: decodes JBIG2 and JPEG 2000 out of process" ;;

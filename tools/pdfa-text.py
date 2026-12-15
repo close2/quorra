@@ -32,7 +32,7 @@ did not. What is expected there is page furniture and the national front matter;
 else is a finding, and the report names it rather than a number in a document claiming it
 does not exist.
 
-Run it as `python3 tools/pdfa-text.py`. It builds `quorra-retrieve` if it is not built.
+Run it as `python3 tools/pdfa-text.py`. It builds `quorra-retrieve` and its worker.
 
 `python3 tools/pdfa-text.py --overlap` answers a different question with the same files: **how
 much of one part\'s clause 6 is the other part\'s.** It is here because the answer decides how a
@@ -314,15 +314,16 @@ def readback(binary, pdf, pages, national):
 
 
 def retrieve():
-    """The path to `quorra-retrieve`, built if it is not built already."""
+    """The path to `quorra-retrieve`, built with its worker."""
     target = pathlib.Path(json.loads(subprocess.run(
         ['cargo', 'metadata', '--format-version', '1', '--no-deps'],
         cwd=ROOT, capture_output=True, check=True).stdout)['target_directory'])
-    binary = target / 'release/quorra-retrieve'
-    if not binary.exists():
-        subprocess.run(['cargo', 'build', '--release', '-p', 'pdf-retrieve'],
-                       cwd=ROOT, check=True)
-    return binary
+    # Every question is answered in `quorra-retrieve-worker`, beside the program (ADR 7629), and a
+    # worker built from another tree is refused by its greeting (ADR 4123): so both are built
+    # together on every run, which cargo makes a no-op where both are current.
+    subprocess.run(['cargo', 'build', '--release', '-p', 'pdf-retrieve', '--bins'],
+                   cwd=ROOT, check=True)
+    return target / 'release/quorra-retrieve'
 
 
 def convert(binary, pdf):

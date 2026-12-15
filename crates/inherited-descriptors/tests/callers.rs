@@ -5,9 +5,15 @@
 //! three — which no type can state. So this file states it, as `viewer-qt`'s `unsafe_position.rs`
 //! states its own crate's position: the crate lifts the denial twice, on the first statement's
 //! close and on [`inherited_descriptors::give_back`]'s, each `unsafe` the one call; every source in
-//! the tree that names the crate is a helper program whose root forbids `unsafe` and whose `main`
-//! calls it first, or one of [`MAPPERS`], which map shared memory or give a decoder's descriptor
-//! back; and the ring's mapping lifts it twice, once for each side's copy (ADR 3515).
+//! the workspace that names the crate is a helper program whose root forbids `unsafe` and whose
+//! `main` calls it first, or one of [`MAPPERS`], which map shared memory or give a decoder's
+//! descriptor back; and the ring's mapping lifts it twice, once for each side's copy (ADR 3515).
+//!
+//! **The census reads every workspace member, by the workspace's own `members`** — `crates/`,
+//! `tools/` and `raster/crates/` today — and not a directory written here: read off `crates/`
+//! alone, it named neither `tools/stream-witness` nor `quorra-retrieve-worker` (ADR 7630). And a
+//! member whose manifest depends on the crate, read independently of the walk, must have a source
+//! the census names.
 //!
 //! What the close *does* is asked of a running worker by `pdf-sandbox`'s
 //! `tests/inherited_descriptors.rs`.
@@ -18,30 +24,74 @@ use std::path::{Path, PathBuf};
 
 /// The helpers that close what they inherited, each started with exactly standard input, output and
 /// error: the image decoder, the confined viewer, the script engine, the media decoder, the sound
-/// helper, the transform suite's worker and the document-as-a-directory generator (ADR 3378).
-const CALLERS: [&str; 7] = [
-    "pdf-media-worker/src/bin/pdf-media-worker.rs",
-    "pdf-sandbox/src/bin/pdf-sandbox-worker.rs",
-    "pdf-script-worker/src/bin/pdf-script-worker.rs",
-    "pdf-vfs/src/bin/pdf-vfs-worker.rs",
-    "quorra-sound/src/bin/quorra-sound.rs",
-    "quorra-transform/src/bin/quorra-transform-worker.rs",
-    "viewer-confined/src/bin/pdf-view-worker.rs",
+/// helper, the transform suite's worker, the document-as-a-directory generator (ADR 3378), the
+/// retrieval worker (ADR 7597) and the transport's stream witness (ADR 3502), as paths from the
+/// workspace's root.
+const CALLERS: [&str; 9] = [
+    "crates/pdf-media-worker/src/bin/pdf-media-worker.rs",
+    "crates/pdf-sandbox/src/bin/pdf-sandbox-worker.rs",
+    "crates/pdf-script-worker/src/bin/pdf-script-worker.rs",
+    "crates/pdf-vfs/src/bin/pdf-vfs-worker.rs",
+    "crates/quorra-sound/src/bin/quorra-sound.rs",
+    "crates/quorra-transform/src/bin/quorra-transform-worker.rs",
+    "crates/viewer-confined/src/bin/pdf-view-worker.rs",
+    "tools/pdf-retrieve/src/bin/quorra-retrieve-worker.rs",
+    "tools/stream-witness/src/main.rs",
 ];
 
 /// The sources that map shared memory: the transport's ring (ADRs 3513, 3515), and the decoder's
 /// raster region, made and read by the parent's `region.rs`, written by the worker's loop through
 /// the protocol's encoder (ADR 4304).
 const MAPPERS: [&str; 4] = [
-    "confined-transport/src/ring.rs",
-    "pdf-sandbox/src/protocol.rs",
-    "pdf-sandbox/src/region.rs",
-    "pdf-sandbox/src/worker.rs",
+    "crates/confined-transport/src/ring.rs",
+    "crates/pdf-sandbox/src/protocol.rs",
+    "crates/pdf-sandbox/src/region.rs",
+    "crates/pdf-sandbox/src/worker.rs",
 ];
+
+/// The workspace's root.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
 
 /// The tree's crates directory.
 fn crates() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+    root().join("crates")
+}
+
+/// Every workspace member's directory, relative to the root, as the root manifest's `members`
+/// names them: a pattern ending `/*` is every directory under it that holds a manifest.
+///
+/// A manifest or a directory that cannot be read contributes nothing, which the assertions on the
+/// members, on `CALLERS` and on the dependents then fail, as [`sources`] does for its walk.
+fn members() -> Vec<String> {
+    let root = root();
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default();
+    let listed = manifest
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("members = ["))
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or_default();
+    let mut found = Vec::new();
+    for pattern in listed.split(',').map(|one| one.trim().trim_matches('"')) {
+        match pattern.strip_suffix("/*") {
+            Some(parent) => {
+                let Ok(entries) = std::fs::read_dir(root.join(parent)) else {
+                    continue;
+                };
+                found.extend(
+                    entries
+                        .flatten()
+                        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+                        .map(|entry| format!("{parent}/{}", entry.file_name().to_string_lossy())),
+                );
+            }
+            None if !pattern.is_empty() => found.push(pattern.to_owned()),
+            None => {}
+        }
+    }
+    found.sort();
+    found
 }
 
 /// A line with its comment removed and the lint's own name taken out, so that only a use of the
@@ -51,16 +101,12 @@ fn code_only(line: &str) -> String {
     code.replace("unsafe_code", "")
 }
 
-/// Every Rust source under a crate's `src/`, as a path relative to the crates directory.
+/// Every Rust source under a member's `src/`, as a path relative to the workspace's root.
 fn sources() -> Vec<String> {
-    let root = crates();
+    let root = root();
     let mut found = Vec::new();
-    // An unreadable directory finds no caller, which the assertion on `CALLERS` then fails.
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let mut stack = vec![entry.path().join("src")];
+    for member in members() {
+        let mut stack = vec![root.join(&member).join("src")];
         while let Some(path) = stack.pop() {
             if path.is_dir() {
                 let Ok(inner) = std::fs::read_dir(&path) else {
@@ -70,12 +116,25 @@ fn sources() -> Vec<String> {
             } else if path.extension().is_some_and(|extension| extension == "rs")
                 && let Ok(relative) = path.strip_prefix(&root)
             {
-                found.push(relative.to_string_lossy().into_owned());
+                found.push(relative.to_string_lossy().replace('\\', "/"));
             }
         }
     }
     found.sort();
     found
+}
+
+/// The sources other than the crate's own that name it.
+fn naming() -> Vec<String> {
+    let root = root();
+    sources()
+        .into_iter()
+        .filter(|path| !path.starts_with("crates/inherited-descriptors/"))
+        .filter(|path| {
+            std::fs::read_to_string(root.join(path))
+                .is_ok_and(|text| text.contains("inherited_descriptors"))
+        })
+        .collect()
 }
 
 #[test]
@@ -135,21 +194,14 @@ fn the_crate_lifts_the_denial_twice_and_each_unsafe_is_a_close() {
 
 #[test]
 fn every_caller_is_a_helper_whose_main_calls_it_first() {
-    let root = crates();
-    let naming: Vec<String> = sources()
-        .into_iter()
-        .filter(|path| !path.starts_with("inherited-descriptors/"))
-        .filter(|path| {
-            std::fs::read_to_string(root.join(path))
-                .is_ok_and(|text| text.contains("inherited_descriptors"))
-        })
-        .collect();
+    let root = root();
+    let naming = naming();
     let mut expected: Vec<&str> = CALLERS.iter().chain(MAPPERS.iter()).copied().collect();
     expected.sort_unstable();
     assert_eq!(
         naming, expected,
-        "the sources that name the crate are the seven helpers' programs and the sources that map \
-         shared memory, and a new caller is a new helper to name here (ADRs 3361, 3515, 4304)"
+        "the sources that name the crate are the nine helpers' programs and the sources that map \
+         shared memory, and a new caller is a new helper to name here (ADRs 3361, 3515, 4304, 7630)"
     );
     for path in MAPPERS {
         let source = std::fs::read_to_string(root.join(path))
@@ -186,6 +238,50 @@ fn every_caller_is_a_helper_whose_main_calls_it_first() {
             "{path}: and the call is `main`'s first statement"
         );
     }
+}
+
+/// **The census reaches every member that depends on the crate**: read from each member's own
+/// manifest, independently of the walk, every dependent has a source the census names. With the
+/// walk read off `crates/` alone, `tools/stream-witness` and `tools/pdf-retrieve` failed here
+/// (ADR 7630).
+#[test]
+fn every_member_depending_on_the_crate_is_in_the_census() {
+    let root = root();
+    let members = members();
+    assert!(
+        members.iter().any(|member| member.starts_with("tools/")),
+        "the walk reads the workspace's members, and `tools/` is among them: {members:?}"
+    );
+    let naming = naming();
+    let dependents: Vec<&String> = members
+        .iter()
+        .filter(|member| member.as_str() != "crates/inherited-descriptors")
+        .filter(|member| {
+            std::fs::read_to_string(root.join(member).join("Cargo.toml")).is_ok_and(|manifest| {
+                manifest.lines().any(|line| {
+                    line.trim_start()
+                        .strip_prefix("inherited-descriptors")
+                        .is_some_and(|rest| rest.starts_with([' ', '=', '.']))
+                })
+            })
+        })
+        .collect();
+    assert!(
+        dependents.len() >= CALLERS.len(),
+        "every helper's package depends on the crate: {dependents:?}"
+    );
+    let unnamed: Vec<&&String> = dependents
+        .iter()
+        .filter(|member| {
+            !naming
+                .iter()
+                .any(|path| path.starts_with(&format!("{member}/")))
+        })
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "these members depend on the crate and the census names no source of theirs: {unnamed:?}"
+    );
 }
 
 #[test]

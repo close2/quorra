@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod answer;
 pub mod confined;
 pub mod json;
 
@@ -54,6 +55,19 @@ pub enum Error {
     /// An address §12.3.3's outline does not carry.
     #[error("no section is addressed by {0:?}")]
     NoSuchSection(String),
+}
+
+/// Opens the document at `path`, in this process: [`Retrieval::open`]'s first step, and
+/// `--in-process`'s.
+///
+/// # Errors
+///
+/// [`Error::Unreadable`] where the file cannot be read, [`Error::Unopenable`] where it is not a
+/// PDF this tree opens.
+pub fn read(path: &Path) -> Result<Document, Error> {
+    let bytes = pdf_syntax::FileBytes::on_disk(path)
+        .map_err(|error| Error::Unreadable(path.to_owned(), error))?;
+    Document::open(bytes).map_err(|error| Error::Unopenable(path.to_owned(), error))
 }
 
 /// A document opened once, with the readers a retrieval needs beside it.
@@ -286,22 +300,25 @@ impl Retrieval {
     /// [`Error::Unreadable`] where the file cannot be read, [`Error::Unopenable`] where it is
     /// not a PDF this tree opens.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let bytes = pdf_syntax::FileBytes::on_disk(path)
-            .map_err(|error| Error::Unreadable(path.to_owned(), error))?;
-        let document =
-            Document::open(bytes).map_err(|error| Error::Unopenable(path.to_owned(), error))?;
+        Ok(Self::over(read(path)?))
+    }
+
+    /// Reads what addressing needs of a document already open: the confined worker's route, whose
+    /// document is the descriptor or the bytes its broker sent (ADR 7629).
+    #[must_use]
+    pub fn over(document: Document) -> Self {
         let (outline, sections, labels) = {
             let pages = Pages::new(&document);
             let outline = Outline::read(&document, &pages);
             let sections = sections(&document, &pages, &outline);
             (outline, sections, PageLabels::read(&document))
         };
-        Ok(Self {
+        Self {
             document,
             outline,
             sections,
             labels,
-        })
+        }
     }
 
     /// The document itself, for a caller that wants a reader this crate does not wrap.
