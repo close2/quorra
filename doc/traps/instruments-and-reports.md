@@ -1284,6 +1284,17 @@ never killed, and it is started once outside any hold. The wrapper hands its com
 `HEAVY_WALK_HELD_BY` in place of the descriptor, which is how `arms-held`'s check (ADR 1662) still
 finds the hold (ADR 1674).
 
+The same thing happened through a door ADR 1674 left open. On 2026-12-15 a round ran a
+`--lock` run of `cargo test` under a bare `flock` of the orchestration's own `walk.lock`, not of
+`heavy-walk.lock`, so the wrapper did not know its descriptor as a lane and handed it on; the
+`sccache` server the build started held `walk.lock` from 02:10 to 05:06 while two rounds' walks, an archive corpus run and a merge's recheck queued, and the queue's
+line said `behind unknown`, because `/proc/locks` named the `flock` that had exited. The wrapper
+now closes every descriptor whose open file description holds a lock, whichever file it is, before
+the command starts — the caller's `flock` still holds it for exactly as long as the command runs
+— and names a holder no walk is above as one: `held by a process outside any walk: <pid> <comm>`
+(ADR 7573). A lock taken outside the wrapper is taken with `flock -o`, which closes it for the
+command itself; that is the one form that keeps the rule where the wrapper is not in the chain.
+
 ### 133. A `static` table of references is paid at load, by the loader, before `main`
 
 Round 1436 compiled the OpenType language-system registry into a `static` whose entries were

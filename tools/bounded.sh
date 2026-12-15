@@ -161,6 +161,13 @@
 # descriptor is `HEAVY_WALK_HELD_BY`, that subshell's pid, which `--held` accepts only while that
 # process is an ancestor of the caller and has the descriptor open — so a daemon the walk left
 # behind, reparented away from it, is under no hold. ADR 1674.
+# **And a lock the caller took was still handed on.** A bare `flock` of another file above the
+# wrapper — the orchestration's own `walk.lock` — opened a descriptor the wrapper did not know as a
+# lane, and it reached `cargo`; the `sccache` server it started held that lock from 02:10 to 05:06 on
+# 2026-12-15 while four walks queued behind a holder the line called `unknown`. So the command runs
+# with every descriptor closed whose open file description holds a lock, whatever the file — the
+# caller's process keeps the lock exactly as long as the command runs — and a holder no walk is
+# above is named on the queue's line as outside any walk, by pid and name. ADR 7573, trap 131.
 #
 # **And one lock was one lane for a machine with room for two.** Every walk queued behind every
 # other, whatever either would peak at, and the rounds of one batch queued 10 759 s behind holds
@@ -472,19 +479,81 @@ slept_field() {
 # wrapper's lock was taken by a `flock -n <fd>` that has already exited — `/proc/locks` keeps the
 # taker's pid, not the holder's — so the wrapper leaves its own line in `<FILE>.holder` while it
 # holds, and that file is read when the pid is gone.
+#
+# Neither source names a holder that is no run at all. `/proc/locks` keeps the pid that *took* the
+# lock, so where a bare `flock` handed its descriptor to a daemon and exited, that pid is gone, or is
+# some later process's, and no wrapper wrote a file. So the pid is believed only while that process
+# holds the lock itself, and where neither source answers, the processes that do hold it are looked
+# for by their descriptors (`lock_holders`). A holder with no walk above it — no `flock` and no
+# wrapper in its parent chain, a daemon reparented away from the walk that started it — is said as
+# such, `held_by_a_process_outside_any_walk:_<pid>_<comm>`, and `lock_queued` says it in a sentence of
+# its own, so that a queue behind one is read in one line (trap 131, ADR 7573).
 lock_holder() {
-    local file=$1 inode pid said=
+    local file=$1 inode pid said= holder
     inode=$(stat -L -c %i -- "$file" 2>/dev/null) || { echo unknown; return; }
     pid=$(awk -v ino="$inode" '$2 == "FLOCK" { n = split($6, at, ":"); if (at[n] == ino) { print $5; exit } }' /proc/locks 2>/dev/null)
-    if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ]; then
+    if [ -n "$pid" ] && [ -n "$(held_lock_fds "$pid" "$file")" ]; then
         said=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
     fi
     if [ -z "$said" ] && [ -s "$file.holder" ]; then
         read -r pid said < "$file.holder"
         kill -0 "$pid" 2>/dev/null || said=
     fi
+    if [ -z "$said" ]; then
+        for holder in $(lock_holders "$file"); do
+            if inside_a_walk "$holder"; then
+                said=$(tr '\0' ' ' < "/proc/$holder/cmdline" 2>/dev/null)
+            else
+                said="held by a process outside any walk: $holder $(cat "/proc/$holder/comm" 2>/dev/null)"
+                break
+            fi
+        done
+    fi
     [ -n "$said" ] || said=unknown
     printf '%s' "$said" | tr ' \t\n' '___' | cut -c1-120
+}
+
+# `held_lock_fds PID [FILE]` prints each descriptor of PID whose open file description holds a
+# `flock` lock — on FILE, where one is named. The kernel lists a lock under `/proc/PID/fdinfo/N`
+# only for the description that took it, never for another description of the same file, so a
+# walk still queued with the file open is not a holder (`OFDLCK` is the same kind of lock, taken
+# through `fcntl`, and is inherited the same way).
+held_lock_fds() {
+    local link target=
+    if [ -n "${2:-}" ]; then target=$(readlink -f -- "$2") || return 0; fi
+    for link in /proc/"$1"/fd/*; do
+        [ -z "$target" ] || [ "$(readlink -- "$link" 2>/dev/null)" = "$target" ] || continue
+        grep -qE '^lock:.*[[:space:]](FLOCK|OFDLCK)[[:space:]]' "/proc/$1/fdinfo/${link##*/}" 2>/dev/null && echo "${link##*/}"
+    done
+    return 0
+}
+
+# `lock_holders FILE` prints the pid of every process of this user that holds FILE's lock on a
+# descriptor of its own, one `find` over every process's descriptors and a look at the few that
+# name the file: about 35 ms on the server VM, and paid only where `/proc/locks` and the wrappers'
+# files named nobody.
+lock_holders() {
+    local target link pid
+    target=$(readlink -f -- "$1") || return 0
+    find /proc/[0-9]*/fd -maxdepth 1 -lname "$(printf '%s' "$target" | sed 's/[][*?\\]/\\&/g')" 2>/dev/null |
+        while read -r link; do
+            pid=${link#/proc/} pid=${pid%%/*}
+            grep -qE '^lock:.*[[:space:]](FLOCK|OFDLCK)[[:space:]]' "/proc/$pid/fdinfo/${link##*/}" 2>/dev/null && echo "$pid"
+        done | sort -un
+}
+
+# `inside_a_walk PID` succeeds where PID or one of its ancestors is a walk's own process — a `flock`
+# command, which holds its lock for the command under it, or a `tools/bounded.sh` wrapper — and fails
+# where its parent chain reaches the init process, or a subreaper, through neither.
+inside_a_walk() {
+    local pid=$1
+    while [ "$pid" -gt 1 ]; do
+        [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != flock ] || return 0
+        case "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" in *bounded.sh\ *) return 0 ;; esac
+        pid=$(awk '$1 == "PPid:" { print $2; exit }' "/proc/$pid/status" 2>/dev/null)
+        [ -n "$pid" ] || return 1
+    done
+    return 1
 }
 
 # `lane_path N` is lane N's file.
@@ -533,8 +602,19 @@ marked_ancestor_lanes() {
 # `flock <lock>` — or a marked ancestor holds a lane.
 lock_held_here() { lanes_open_in $$ > /dev/null || marked_ancestor_lanes > /dev/null; }
 
-# `lock_queued WHAT HOLDERS` says the wait once, and keeps the holders it found as `behind`.
+# `lock_queued WHAT HOLDERS` says the wait once, and keeps the holders it found as `behind`. A holder
+# outside any walk is said in a sentence of its own the first time each is found, whenever that is:
+# a walk queued behind a live run may see the run end and its daemon keep the lock.
+said_outside=
 lock_queued() {
+    local word pid
+    for word in ${2//+/ }; do
+        case "$word" in held_by_a_process_outside_any_walk:_*) ;; *) continue ;; esac
+        pid=${word#held_by_a_process_outside_any_walk:_} pid=${pid%%_*}
+        case " $said_outside " in *" $pid "*) continue ;; esac
+        said_outside="$said_outside $pid"
+        echo "bounded: the heavy-walk lock ($1) is held by a process outside any walk: $pid $(cat "/proc/$pid/comm" 2>/dev/null) — a daemon that was handed a lock descriptor and outlived the walk that started it; it holds the lock for as long as it lives (trap 131)" >&2
+    done
     [ "$behind" = - ] || return 0
     behind=$2
     echo "bounded: queued for the heavy-walk lock ($1) at $(date '+%H:%M:%S'), behind $behind" >&2
@@ -1140,6 +1220,58 @@ print(f"all {born} forks succeeded", file=sys.stderr)
     [ "$(wc -l < "$scratch/held8.log")" = 1 ] || fail "held: $(wc -l < "$scratch/held8.log") lines logged for one hold and one nested run, wanted 1"
     echo "bounded --self-test: a daemon left by the command did not keep the lock; --held read the marker inside, no outside and none in the daemon; a nested --lock ran under its ancestor"
 
+    # 8a. A lock the caller hands down is not handed on (ADR 7573). A bare `flock` of a file that is not
+    #    the wrapper's lock — the orchestration's own lock file above a `--lock` run, or above a run with
+    #    no `--lock` at all — opens a descriptor the wrapper does not recognise as a lane, and a daemon
+    #    the command leaves running, as a build leaves `sccache`'s server, must still not keep that
+    #    file's lock once the wrapper has returned. The case's own `sleep` is the daemon, and `flock -n`
+    #    on the caller's file right after the return is the test; the daemon is asked for the
+    #    descriptor too. `--held` under a bare `flock` of the lock itself, with no `--lock`, still answers
+    #    yes from inside the command, which no longer has the descriptor.
+    for mode in --lock none; do
+        flags=
+        [ "$mode" = none ] || flags="--lock --round 81"
+        rm -f "$scratch/outer8a.pid"
+        # shellcheck disable=SC2086 # `flags` is no words or two, by design
+        HEAVY_WALK_LOCK="$scratch/lock" HEAVY_WALK_LOG="$scratch/outer8a.log" timeout 60 flock "$scratch/outer8a" \
+            "$self" $flags --tree 1 --data 1 --nice 0 -- \
+            sh -c 'sleep 30 < /dev/null > /dev/null 2>&1 & echo $! > "$0"' "$scratch/outer8a.pid" > /dev/null 2>&1 ||
+            fail "handed down ($mode): the run under its caller's flock failed"
+        flock -n "$scratch/outer8a" true; free=$?
+        daemon=$(cat "$scratch/outer8a.pid" 2>/dev/null)
+        kept=
+        [ -n "$daemon" ] && ls -l "/proc/$daemon/fd" 2>/dev/null | grep -q '/outer8a$' && kept=1
+        [ -n "$daemon" ] && kill "$daemon" 2>/dev/null
+        [ -n "$daemon" ] || fail "handed down ($mode): the command never left its daemon"
+        [ "$free" -eq 0 ] || fail "handed down ($mode): a sleep the command left running kept its caller's flock after the wrapper returned"
+        [ -z "$kept" ] || fail "handed down ($mode): the daemon was handed its caller's lock descriptor"
+    done
+    HEAVY_WALK_LOCK="$scratch/lock" HEAVY_WALK_LOG="$scratch/outer8a.log" timeout 60 flock "$scratch/lock" \
+        "$self" --tree 1 --data 1 --nice 0 -- sh -c '"$0" --held' "$self" > /dev/null 2>&1 ||
+        fail "handed down: --held said no inside a bare flock of the lock once the command no longer had its descriptor"
+    echo "bounded --self-test: a daemon left under a caller's flock of another file, with --lock and without, kept neither the lock nor its descriptor; --held still read a bare flock of the lock"
+
+    # 8b. A holder outside any walk is said as one (trap 131, ADR 7573). A bare `flock` hands its
+    #    descriptor to a `sleep` and exits, which is the incident's shape: `/proc/locks` names a pid that
+    #    is gone and no wrapper wrote a file, so the line said `unknown`. A large walk asked on that file
+    #    must name the `sleep` by pid in a sentence of its own and in `behind=`, and be granted once the
+    #    daemon is gone.
+    rm -f "$scratch/stray8b.pid"
+    flock "$scratch/stray8b" sh -c 'sleep 60 < /dev/null > /dev/null 2>&1 & echo $! > "$0"' "$scratch/stray8b.pid"
+    daemon=$(cat "$scratch/stray8b.pid" 2>/dev/null)
+    [ -n "$daemon" ] || fail "outside: the case's own daemon never started"
+    HEAVY_WALK_LOCK="$scratch/stray8b" HEAVY_WALK_LOG="$scratch/stray8b.log" \
+        "$self" --lock --round 82 --tree 12 --data 1 --nice 0 -- true > /dev/null 2> "$scratch/stray8b.err" &
+    queued=$!
+    appears "$scratch/stray8b.err" 'queued for the heavy-walk lock' "outside: the run behind a stray holder never said it queued"
+    kill "$daemon" 2>/dev/null
+    wait "$queued" || fail "outside: the run behind a stray holder failed once the holder was gone: $(tail -n 1 "$scratch/stray8b.err")"
+    grep -q "held by a process outside any walk: $daemon sleep" "$scratch/stray8b.err" ||
+        fail "outside: the queue did not say its holder is outside any walk: $(cat "$scratch/stray8b.err")"
+    grep -q " behind=held_by_a_process_outside_any_walk:_${daemon}_sleep " "$scratch/stray8b.log" ||
+        fail "outside: the line does not name the stray holder: $(cat "$scratch/stray8b.log")"
+    echo "bounded --self-test: a walk queued behind a daemon no walk holds said so, by pid and name, and was granted once it was gone"
+
     # 9. The two lanes, the gate and the side lane (ADRs 1684, 1869), on files of the case's own. A
     #    large walk, 91, holds the first lane, and a small walk asked beside it, 92, is granted the
     #    second at once. A clock run, 93, asked next waits for the first lane, and while it does:
@@ -1551,11 +1683,14 @@ errlog="$scratch/stderr"
 # is what a limit can reach (trap 18) and a pipe is not. Its standard output stays its own —
 # fd 3 carries it around the pipeline — because a survey's report is that stream. The subshell
 # exits with the *command's* status rather than `tee`'s.
-# Where this wrapper took the lock, the command and its `tee` run with every lane's descriptor
-# closed and the subshell keeps them, so the lock ends with the command and not with what the
-# command left running (the header, ADR 1674); the marker names the subshell, the process that holds
-# them for it. `without_lanes` closes them in its own process, one side of the pipeline, and becomes
-# the program. The output's copy is a descriptor of its own number for the same reason: an inherited
+# The command and its `tee` run with every descriptor that holds a lock closed — each lane's this
+# wrapper took, and any its caller handed down, a bare `flock` of the heavy-walk lock or of any other
+# file — and the subshell keeps them, so the lock ends with the command and not with what the command
+# left running (the header, ADRs 1674 and 7573). A caller's lock is still held for as long as the
+# command runs, by the caller's own process, which this wrapper runs under. Where the subshell holds a
+# lane, the marker names it, the process that holds them for the command, so `--held` answers inside
+# a bare `flock` of the lock as it did when the command had the descriptor. `without_lanes` closes
+# them in its own process, one side of the pipeline, and becomes the program. The output's copy is a descriptor of its own number for the same reason: an inherited
 # lock is on whatever number its `flock` opened, often 3.
 # The command reads its caller's standard input. Bash gives an asynchronous list `/dev/null` where
 # job control is off, as it is in a script, unless the list redirects its input itself, which is
@@ -1565,12 +1700,12 @@ errlog="$scratch/stderr"
 started=$(date +%s)
 without_lanes() {
     local fd
-    for fd in $lane_fds; do eval "exec $fd>&-"; done
+    for fd in $lane_fds $(held_lock_fds "$BASHPID"); do eval "exec $fd>&-"; done
     exec "$@"
 }
 (
     exec {out_fd}>&1
-    [ -z "$lane_fds" ] || export HEAVY_WALK_HELD_BY=$BASHPID
+    ! lanes_open_in "$BASHPID" > /dev/null || export HEAVY_WALK_HELD_BY=$BASHPID
     # Each `--build` in the leader's own tree, so the ceiling sees it, and with the lanes' descriptors
     # closed as the command's are: a build starts `sccache`'s server, which would keep a descriptor it
     # was handed for as long as it idles (trap 131). Its output goes to a file and is shown only when
