@@ -120,7 +120,8 @@ The steps for an object, in the order a reader takes them:
 
    Real files are damaged, so when the table does not work `xref.rs::rebuild` scans the whole file
    for `N G obj` headers (`xref.rs::scan`); `xref.rs::scan_for_objects` is the same scan for a
-   table one of whose entries the object at its offset disproved (ADR 0148). **Both paths are bounded**, because
+   table one of whose entries the object at its offset disproved (ADR 0148), handed where the chain
+   read its sections so that no damaged stream's data runs across one (ADR 7709). **Both paths are bounded**, because
    unbounded recovery is a denial of service dressed as robustness. ADR 0395 is the recovery that
    reads an object stream's own header, and where the rebuilt table finds one number both as an
    ordinary object and in an object stream, the copy further into the file wins — §7.5.6's most
@@ -182,7 +183,7 @@ flowchart LR
 `crates/pdf-model/src/image.rs`, `crates/pdf-model/src/image/dct.rs`,
 `crates/pdf-model/src/image/jpx.rs`, `crates/pdf-model/src/image/jbig2.rs`,
 `crates/pdf-model/src/image/ccitt.rs`,
-`crates/pdf-sandbox/src/lib.rs`, ADR 0148, ADR 0395 and ADR 4018. Redraw it when
+`crates/pdf-sandbox/src/lib.rs`, ADR 0148, ADR 0395, ADR 4018 and ADR 7709. Redraw it when
 the open path changes order (a lazy phase moves, ADR 0890 and ADR 1543 are the two that moved work
 off the launch path), when a recovery stops being bounded, or when decryption moves relative to
 decoding. `CLAUDE.md` principle 2's "incremental parsing" rule is the constraint a change here has

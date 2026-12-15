@@ -65,7 +65,12 @@ impl Document {
             return Arc::clone(headers);
         }
         let scanned = Arc::new(self.whole_for_a_scan().map_or_default(|input| {
-            crate::xref::scan_for_objects_in(input, self.limits, self.bytes.shared_from(0))
+            crate::xref::scan_for_objects_in(
+                input,
+                self.limits,
+                self.bytes.shared_from(0),
+                self.xref.section_offsets(),
+            )
         }));
         *write(&self.headers) = Some(Arc::clone(&scanned));
         scanned

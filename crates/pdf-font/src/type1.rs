@@ -140,6 +140,10 @@ pub struct Program {
     /// The stated matrix the tree carries every outline through itself, where `read-fonts` read the
     /// program at a plain scale because the matrix's fourth element is zero (`type1_matrix.rs`).
     composed: Option<matrix::Composed>,
+    /// The `/FontMatrix`'s scale as the cleartext states it, read once at parse (`stated_scale`
+    /// in `type1_matrix.rs`); what [`Self::units_per_em`] carries where the dependency's integer
+    /// is that scale rounded.
+    stated_scale: Option<f64>,
 }
 
 impl std::fmt::Debug for Program {
@@ -156,6 +160,7 @@ impl std::fmt::Debug for Program {
                 &self.stored.get().is_some_and(Option::is_some),
             )
             .field("composed matrix", &self.composed)
+            .field("stated scale", &self.stated_scale)
             .finish()
     }
 }
@@ -185,13 +190,19 @@ impl Program {
             assigned: assigned_codes(data),
             stored: OnceLock::new(),
             composed,
+            stated_scale: matrix::stated_scale(data),
         })
     }
 
     /// Reads the program's units per em, which every outline is scaled by.
     ///
     /// A Type 1 font states its scale in its `/FontMatrix`, as a CFF does; the conventional
-    /// value is one thousandth, meaning 1000 units per em.
+    /// value is one thousandth, meaning 1000 units per em. ISO 32000-2 §9.6.2.1 NOTE 1 leaves the
+    /// program to the Type 1 format, whose matrix element is any number, so a matrix of
+    /// `[0.0015 0 0 0.0015 0 0]` states 666⅔ units per em; `read-fonts` rounds that to 667, and an
+    /// outline divided by the integer would be drawn a twentieth of a percent small. So the scale
+    /// the cleartext states is carried, `1 / s`, wherever the dependency's integer is that scale
+    /// rounded (`agrees`): the two then read one matrix, and only the rounding differs (ADR 7710).
     ///
     /// # Errors
     ///
@@ -203,13 +214,14 @@ impl Program {
                 detail: format!("units per em is {upem}"),
             });
         }
-        // A units-per-em beyond f32's exact integer range is not a font scale.
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "checked non-zero and, in any real font, far below f32's exact integer \
-                      limit"
-        )]
-        Ok(upem as f32)
+        let rounded = f64::from(upem);
+        let stated = self
+            .stated_scale
+            .map(f64::recip)
+            .filter(|units| agrees(*units, rounded));
+        // not a repair: where the cleartext states no matrix this file reads, or one the dependency
+        // did not read, the dependency's own reading of the program's `/FontMatrix` is the scale.
+        Ok(crate::metrics::narrow(stated.unwrap_or(rounded)))
     }
 
     /// Reads the code and name mapping out of the program.
@@ -423,7 +435,9 @@ impl Program {
     /// default a CFF Top DICT takes where it states none.
     pub(crate) fn has_default_matrix(&self) -> bool {
         self.composed.is_none()
-            && self.font.upem() == 1000
+            && self
+                .units_per_em()
+                .is_ok_and(|units| units.to_bits() == 1000.0_f32.to_bits())
             && self.font.matrix() == skrifa::raw::ps::transform::FontMatrix::IDENTITY
     }
 
@@ -439,6 +453,18 @@ impl Program {
         };
         Ok(self.advance(glyph)?.map(|width| width * scale))
     }
+}
+
+/// Whether `rounded`, the dependency's integer units per em, is `exact`, the stated scale's
+/// reciprocal, as the dependency rounds it.
+///
+/// `read-fonts` reads the element as a thousand times its value in 16.16 fixed point, which is off
+/// by at most 2⁻¹⁷, and rounds `1000` over that to an integer. The integer is then within a half of
+/// `exact`, plus `exact²` times 2⁻¹⁷ over 1000 for the fixed point, which this bounds twice over.
+/// Further apart, the two read different arrays (a `/FontMatrix` this file's cleartext scan finds
+/// where the dependency's parser does not), and the dependency's integer stands.
+fn agrees(exact: f64, rounded: f64) -> bool {
+    (exact - rounded).abs() <= 1.0 + exact * exact / (1000.0 * 65_536.0)
 }
 
 /// Which of the 256 codes a program's own `/Encoding` array assigns a name to.

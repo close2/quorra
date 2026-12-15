@@ -93,6 +93,9 @@ pub struct XrefTable {
     /// Whether the `/Prev` chain stopped at a section the file names and this reader could not
     /// read. See [`Self::chain_cut`].
     chain_cut: bool,
+    /// Where each section the chain read begins in the file, in read order. See
+    /// [`Self::section_offsets`].
+    section_offsets: Vec<usize>,
     /// Where the header stands that every offset of the chain was counted from. See
     /// [`Self::offset_origin`].
     offset_origin: usize,
@@ -131,6 +134,7 @@ impl XrefTable {
 
     /// Records what reading the section at `at` repaired: the entries it lost, and its own.
     fn note_section(&mut self, section: &Section, at: usize) {
+        self.section_offsets.push(at);
         if section.lost > 0 || !section.unread.is_empty() {
             self.note(&repair::XREF_ENTRIES_LOST, Site::Offset(at));
         }
@@ -250,6 +254,16 @@ impl XrefTable {
     #[must_use]
     pub fn chain_cut(&self) -> bool {
         self.chain_cut
+    }
+
+    /// Where each cross-reference section this table was read from begins in the file, newest
+    /// first; empty for a table rebuilt by scanning, which read no section.
+    ///
+    /// A header scan of the same file is handed these (`scan_for_objects_in`): bytes the chain
+    /// read as a section are the file's structure, so no stream's data runs across them.
+    #[must_use]
+    pub fn section_offsets(&self) -> &[usize] {
+        &self.section_offsets
     }
 
     /// Returns the number of known objects.
@@ -1526,7 +1540,7 @@ pub fn rebuild(file: &FileBytes, limits: Limits, had_header: bool) -> SyntaxResu
     // refusing on the header alone rejects documents both poppler and mupdf recover and
     // read. The header is a diagnosis, not a gate: it only decides which error is reported
     // when nothing is found.
-    let (mut table, stream_data) = scan(input, limits, file.shared_from(0));
+    let (mut table, stream_data) = scan(input, limits, file.shared_from(0), &[]);
     table.recovered_by_scan = true;
     table.note(&repair::XREF_REBUILT, Site::WholeFile);
 
@@ -3135,16 +3149,18 @@ fn find_catalog_by_scan(input: &[u8], limits: Limits, table: &XrefTable) -> Opti
 /// the rule (review 2326 F01, ADR 4015).
 #[must_use]
 pub fn scan_for_objects(input: &[u8], limits: Limits) -> XrefTable {
-    scan(input, limits, None).0
+    scan(input, limits, None, &[]).0
 }
 
-/// [`scan_for_objects`] where the caller holds the buffer `input` is: streams are views of it.
+/// [`scan_for_objects`] where the caller holds the buffer `input` is, so streams are views of it,
+/// and knows where the file's cross-reference chain read its sections ([`scan`] says why).
 pub(crate) fn scan_for_objects_in(
     input: &[u8],
     limits: Limits,
     buffer: Option<SharedBytes>,
+    sections: &[usize],
 ) -> XrefTable {
-    scan(input, limits, buffer).0
+    scan(input, limits, buffer, sections).0
 }
 
 /// One candidate header the scan parsed, kept until every stream's extent is known.
@@ -3186,6 +3202,16 @@ struct Candidate {
 /// Two passes rather than one because an indirect `/Length` is usually written after its
 /// stream, so its value is not known when the stream's header is met.
 ///
+/// **No stream's data runs across a cross-reference section the file's chain read** (`sections`,
+/// offsets into `input`). §7.5.6 has an update "appended to the end of the file, leaving its
+/// original contents intact", each revision ending in its own section, trailer and `%%EOF`, so a
+/// revision's object ends before that revision's section does. A damaged stream whose data had
+/// no `endstream` after it in the file as first written does have one once an update is appended,
+/// in the update's own objects, and an extent searched up to it would swallow the older
+/// revision's section and every header after the stream, a catalog among them, which the file
+/// as first written still gave this scan (ADR 7709). Such an extent is the damaged stream the
+/// rule above names, and steps over nothing.
+///
 /// **Linear in the file's length** (ADR 5605): each candidate's tokens are read over its own
 /// stretch ([`Stretches`]), a stream's data is a view of `buffer` rather than a copy, and where an
 /// `endstream` is comes from one index of them all ([`crate::parser::EndstreamIndex`]).
@@ -3193,13 +3219,14 @@ fn scan(
     input: &[u8],
     limits: Limits,
     buffer: Option<SharedBytes>,
+    sections: &[usize],
 ) -> (XrefTable, Vec<(usize, usize)>) {
     if let Some(buffer) = buffer {
-        scan_over(input, limits, &buffer)
+        scan_over(input, limits, &buffer, sections)
     } else {
         // A caller with only a slice: one copy, so that every stream after it is a view.
         let buffer = SharedBytes::from(input);
-        scan_over(&buffer, limits, &buffer)
+        scan_over(&buffer, limits, &buffer, sections)
     }
 }
 
@@ -3208,6 +3235,7 @@ fn scan_over(
     input: &[u8],
     limits: Limits,
     buffer: &SharedBytes,
+    sections: &[usize],
 ) -> (XrefTable, Vec<(usize, usize)>) {
     let endstreams = crate::parser::EndstreamIndex::of(input);
     let mut stretches = Stretches::of(input);
@@ -3293,7 +3321,11 @@ fn scan_over(
         } else {
             streams.remove(&candidate.number);
         }
-        if let Some((from, end)) = candidate.data {
+        if let Some((from, end)) = candidate.data
+            && !sections
+                .iter()
+                .any(|&section| from <= section && section < end)
+        {
             data_until = end;
             stepped_over.push((from, end));
         }

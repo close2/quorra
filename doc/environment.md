@@ -226,6 +226,10 @@ both are read off the machine with the commands below rather than remembered: `c
   `tools/drive-windows.sh` remains an explicit end-to-end drive, not a Cargo gate. Separately,
   Linux GTK allocation unit tests require Xvfb, xdpyinfo and GNU timeout, provisioned in CI;
   they own a Cairo display and fail on missing prerequisites rather than skip (ADR 2214).
+  **A test suite under `xvfb-run` passes `-s "-screen 0 1280x1024x24 -noreset"`**: Xvfb's default
+  resets the server each time its last client disconnects, and a test process that connects during
+  the reset fails `gtk_init_check` ("Failed to initialize GTK") and then crashes; parallel short
+  test processes leave the display without a client many times a run (ADR 7711).
   `tools/zoom-probe-drive.py --x11 --headless --host gtk|qt` is the same kind of drive for one toolkit
   window's zoom input and geometry on an Xvfb of its own, software graphics permitted, and judges
   no latency or sharpness; without `--headless` it refuses a software adapter, so it runs only on a real

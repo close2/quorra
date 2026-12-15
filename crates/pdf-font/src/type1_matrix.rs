@@ -98,6 +98,20 @@ pub(super) fn recompose(data: &[u8]) -> Reading {
     Reading::Composed { restated, composed }
 }
 
+/// The text-space length of one charstring unit along the axis the dependency normalises the
+/// matrix by: the magnitude of the fourth element, or of the second where the fourth is zero and the
+/// program was read again at the plain scale ([`recompose`]). `None` where the cleartext states no
+/// `/FontMatrix` this reads, or one whose element is zero or not finite.
+///
+/// The dependency reports units per em as an integer, `1 / s` rounded, while the outline it draws
+/// is in charstring units; the stated `s` is what carries those units to an em (ADR 7710).
+pub(super) fn stated_scale(data: &[u8]) -> Option<f64> {
+    let stated = Stated::find(data)?;
+    let [_, yx, _, yy, _, _] = stated.values;
+    let scale = if yy == 0.0 { yx.abs() } else { yy.abs() };
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
 /// The `/FontMatrix` array as the cleartext writes it.
 #[derive(Debug)]
 struct Stated<'a> {
@@ -399,6 +413,61 @@ mod tests {
         assert_eq!(
             drawn(&stating("[0 -0.002 0.002 0 0 0]")),
             (500.0, vec![(0.0, -100.0), (100.0, -100.0)])
+        );
+    }
+
+    /// The units per em `1 / scale` states, as the tree narrows it.
+    fn units_of(scale: f64) -> f32 {
+        crate::metrics::narrow(scale.recip())
+    }
+
+    #[test]
+    fn a_scale_that_is_no_integers_reciprocal_keeps_its_fraction() {
+        // 0.0015 of text space a unit is 666⅔ units per em; the dependency's integer is 667.
+        let (units, points) = drawn(&stating("[0.0015 0 0 0.0015 0 0]"));
+        assert_eq!(units.to_bits(), units_of(0.0015).to_bits(), "{units}");
+        assert_ne!(units.to_bits(), 667.0_f32.to_bits());
+        assert_eq!(points, vec![(100.0, 0.0), (100.0, 100.0)]);
+    }
+
+    #[test]
+    fn a_quarter_turn_at_a_fractional_scale_keeps_its_fraction() {
+        // Read again at `[0.0015 0 0 0.0015 0 0]` and turned: the same 666⅔ units per em.
+        let (units, points) = drawn(&stating("[0 0.0015 -0.0015 0 0 0]"));
+        assert_eq!(units.to_bits(), units_of(0.0015).to_bits(), "{units}");
+        assert_eq!(points, vec![(0.0, 100.0), (-100.0, 100.0)]);
+    }
+
+    #[test]
+    fn an_advance_in_ems_is_the_width_times_the_stated_scale() {
+        // `hsbw`'s 500 units at 0.0015 of text space each: three quarters of an em, where the
+        // integer 667 would give 0.7496.
+        let data = stating("[0.0015 0 0 0.0015 0 0]");
+        let program = Program::parse(&data).expect("reads");
+        let a = program
+            .glyph_names()
+            .iter()
+            .position(|name| name == "A")
+            .and_then(|glyph| u16::try_from(glyph).ok())
+            .expect("the program holds A");
+        let em = crate::restate::type1_advance(&data, a).expect("an advance");
+        assert!((em - 0.75).abs() < 1e-6, "{em}");
+    }
+
+    #[test]
+    fn a_matrix_that_rounds_to_the_default_is_not_the_default() {
+        // 0.0010004 is 999.6 units per em, which the dependency rounds to 1000; the CFF writer's
+        // default matrix would state 0.001, so the program is not written under it.
+        let program = Program::parse(&stating("[0.0010004 0 0 0.0010004 0 0]")).expect("reads");
+        assert_eq!(
+            program.units_per_em().expect("a scale").to_bits(),
+            units_of(0.001_000_4).to_bits()
+        );
+        assert!(!program.has_default_matrix());
+        assert!(
+            Program::parse(&stating("[0.001 0 0 0.001 0 0]"))
+                .expect("reads")
+                .has_default_matrix()
         );
     }
 

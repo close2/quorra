@@ -227,10 +227,12 @@ jobs:
       # The script engine and the worker program, which the workspace's own feature set leaves out
       # (the clippy step in `check` says why; ADR 4519).
       - run: cargo test -p pdf-script -p pdf-script-worker --features engine --no-fail-fast
-      - run: xvfb-run -a cargo test -p viewer-gtk --no-fail-fast
+      # `-noreset`: Xvfb otherwise resets each time its last client leaves, and a test process
+      # connecting during the reset fails to initialise GTK (ADR 7711).
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-gtk --no-fail-fast
         env:
           WGPU_BACKEND: vulkan
-      - run: xvfb-run -a cargo test -p viewer-ui --no-fail-fast
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-ui --no-fail-fast
         env:
           WGPU_BACKEND: vulkan
 

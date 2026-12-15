@@ -379,6 +379,77 @@ fn an_incremental_update_that_deletes_an_object_is_not_undone_by_the_older_secti
     );
 }
 
+/// ISO 32000-2 §7.5.6: an update appended to a file leaves the older revision as readable as it
+/// was, the object the older section left to its own header included.
+///
+/// > When updating a PDF file incrementally, changes shall be appended to the end of the file,
+/// > leaving its original contents intact.
+///
+/// The catalog's entry states neither `n` nor `f`, so the catalog is found by its own header;
+/// object 4 before it is a stream whose `/Length` overruns and which has no `endstream`. The file
+/// as first written gives the header scan the catalog, because no `endstream` follows object 4's
+/// data. The update appends a stream that does end in `endstream`, and a scan that searched object
+/// 4's data up to it would step over the older section and the catalog's header (ADR 7709).
+#[test]
+fn an_update_does_not_hide_a_catalog_the_older_section_left_to_its_header() {
+    let build = |update: bool| {
+        let damaged = "4 0 obj\n<< /Length 999 >>\nstream\nnot closed\nendobj\n";
+        let (mut out, offsets) = body(&[damaged, SKELETON[0], SKELETON[1], SKELETON[2]]);
+        let first_at = out.len();
+        out.push_str("xref\n");
+        subsection(
+            &mut out,
+            0,
+            &[
+                (0, 'f'),
+                (offsets[1], 'x'),
+                (offsets[2], 'n'),
+                (offsets[3], 'n'),
+                (offsets[0], 'n'),
+            ],
+        );
+        let _ = write!(
+            out,
+            "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{first_at}\n%%EOF\n"
+        );
+        if update {
+            let at = out.len();
+            out.push_str("5 0 obj\n<< /Length 6 >>\nstream\nclosed\nendstream\nendobj\n");
+            let second_at = out.len();
+            out.push_str("xref\n");
+            subsection(&mut out, 5, &[(at, 'n')]);
+            let _ = write!(
+                out,
+                "trailer\n<< /Size 6 /Root 1 0 R /Prev {first_at} >>\nstartxref\n{second_at}\n\
+                 %%EOF\n"
+            );
+        }
+        Document::open(out.into_bytes()).expect("the fixture opens")
+    };
+    let first = build(false);
+    assert!(
+        first.xref().declared_and_unread(1),
+        "the catalog's entry is declared and unread"
+    );
+    assert!(
+        first.catalog().is_ok(),
+        "as first written, the catalog is found by its header"
+    );
+    let updated = build(true);
+    assert!(
+        updated.xref().declared_and_unread(1),
+        "the update does not describe the catalog"
+    );
+    assert!(
+        updated.catalog().is_ok(),
+        "an appended stream does not carry object 4's data over the older revision"
+    );
+    assert!(
+        object(&updated, 5).as_stream().is_some(),
+        "and the update's own object is read"
+    );
+}
+
 /// ISO 32000-2 §7.5.7: an object stream's objects are at `/First` plus their own offset.
 ///
 /// > A PDF processor shall rely on the First entry in the stream dictionary to locate the first

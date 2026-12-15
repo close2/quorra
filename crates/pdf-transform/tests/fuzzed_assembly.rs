@@ -85,22 +85,28 @@ fn an_update_over_a_file_whose_root_names_no_dictionary_is_no_less_enterable() {
 }
 
 #[test]
-fn an_insertion_chained_to_a_section_read_by_repair_is_refused_rather_than_unenterable() {
+fn an_insertion_over_a_catalog_read_by_its_header_writes_a_file_with_that_catalog() {
     // The newest section's entry for the catalog, object 1, has no `n` or `f` (§7.5.4), so the
-    // source reaches its catalog only by the object's own header. The update's section chains to
-    // that section by `/Prev`, and the file it writes was read with no catalog: refused by name.
+    // source reaches its catalog only by the object's own header. Object 11's stream states a
+    // `/Length` `endstream` does not confirm and has no `endstream` after it, so a header scan of
+    // the source steps over nothing; the update appends objects that end in `endstream`, and the
+    // scan of the written file must still not run object 11's data across the source's section
+    // (§7.5.6) and over the catalog's header. The file written is entered through that catalog.
     let bytes = fuzzed("catalog-by-repair-insertion.pdf");
     assert!(enterable(bytes.clone()), "the source has a catalog");
-    match updated(&bytes, Edit::InsertPages { from: 1, at: 2 }) {
-        Err(Refusal::Assembly(reason)) => assert!(reason.contains("§7.5.6"), "{reason}"),
-        Err(other) => panic!("refused for another reason: {other}"),
-        Ok(outputs) => {
-            for output in outputs {
-                assert!(
-                    enterable(output),
-                    "the insertion wrote a file with no catalog"
-                );
-            }
-        }
+    let outputs = updated(&bytes, Edit::InsertPages { from: 1, at: 2 })
+        .unwrap_or_else(|refusal| panic!("refused: {refusal}"));
+    assert!(!outputs.is_empty(), "the insertion wrote a file");
+    for output in outputs {
+        let read = Document::open_with_limits(output, Limits::DEFAULT).expect("re-opens");
+        assert!(
+            read.catalog().is_ok(),
+            "the insertion wrote a file with no catalog"
+        );
+        assert_eq!(
+            pdf_model::Pages::new(&read).len(),
+            2,
+            "the inserted page is in the tree"
+        );
     }
 }

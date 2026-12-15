@@ -235,7 +235,7 @@ name starts being answered from the machine in more than the one case above.
 
 **The pen does the scaling**: `PathPen` (`crates/pdf-font/src/loading.rs`) multiplies every point
 by one over the program's units per em — a bare CFF's or a Type 1 program's taken from its
-`FontMatrix` — so the outline
+`FontMatrix` as stated, a fraction kept where `read-fonts` rounds it (ADRs 2180, 7710) — so the outline
 leaves in ems, the unit stage 4's matrix expects. A substitute drawn for a document whose
 `/Widths` say the original was narrower is also compressed horizontally,
 `crates/pdf-font/src/metrics.rs::substitute_stretch`, by the median ratio of the stated widths to
@@ -312,7 +312,7 @@ flowchart TD
 `crates/pdf-font/src/embed/reach.rs`,
 `crates/pdf-font/src/loading.rs`, `crates/pdf-font/src/metrics.rs`,
 `crates/pdf-font/src/substituted.rs`, `crates/pdf-font/src/cff_budget_tests.rs`, the `read-fonts`
-and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2330, 2572, 3894 and 7662. Redraw it when a program kind gains an evaluator of this tree's
+and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662 and 7710. Redraw it when a program kind gains an evaluator of this tree's
 own, when the budget stops being the evaluator's, or when a substitute stops being re-wound.
 
 ## Stage 3 — the outline is kept, and a refused glyph is said out loud (`pdf-font`, `pdf-model`)
