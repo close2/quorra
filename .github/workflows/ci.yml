@@ -683,8 +683,11 @@ jobs:
           }
           # The window on one document under --probe, until its log has a line matching $until or
           # 120 s have passed. The whole log is shown and its probe lines are returned. $words are
-          # the reader's own, given before the document as a person types them.
-          function Read-Probe([string]$document, [string]$until, [string[]]$words = @()) {
+          # the reader's own, given before the document as a person types them. $until may instead
+          # be a script block over the probe lines read so far, for a claim that rests on more than
+          # one line: the window writes a record's lines one at a time, so a stop at the first of
+          # them can kill it before the next is written (ADR 7517).
+          function Read-Probe([string]$document, [object]$until, [string[]]$words = @()) {
             $log = Join-Path $env:RUNNER_TEMP "$([IO.Path]::GetFileNameWithoutExtension($document)).log"
             $window = Start-Process -FilePath (Resolve-Path 'window-publish/Quorra.App.exe').Path `
               -ArgumentList "--probe $($words -join ' ') `"$document`"" -PassThru `
@@ -695,7 +698,9 @@ jobs:
             while ((Get-Date) -lt $deadline) {
               Start-Sleep -Seconds 1
               if (Test-Path $log) { $lines = @(Get-Content $log) }
-              if ($lines | Where-Object { $_ -match $until }) { break }
+              $probed = @($lines | Where-Object { $_ -like 'probe: *' })
+              if ($until -is [scriptblock]) { if (& $until $probed) { break } }
+              elseif ($lines | Where-Object { $_ -match $until }) { break }
               if ($window.HasExited) { break }
             }
             if (-not $window.HasExited) { Stop-Process -Id $window.Id -Force }
@@ -748,15 +753,25 @@ jobs:
           # `--full-screen=enter`, the level at which the request is obeyed without a question.
           $deck = Join-Path $env:RUNNER_TEMP 'deck.pdf'
           Write-Document $deck '<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /PageMode /FullScreen /ViewerPreferences << /NonFullScreenPageMode /UseOutlines >> >>'
-          $probe = Read-Probe $deck '^probe: the pane is open on ' @('--full-screen=enter')
+          # One chrome record writes the pane line and then the presenter line (ApplyChrome, then
+          # Present), so the window is read until both have followed Escape: the claim below is the
+          # stop condition, and no clock decides it (ADR 7517).
+          $pressed = 'probe: a page was drawn full screen, so Escape is pressed as the key presses it'
+          $left = {
+            param([string[]]$lines)
+            $at = [Array]::IndexOf($lines, $pressed)
+            $later = @($lines | Select-Object -Skip ($at + 1))
+            $at -ge 0 -and ($later -contains 'probe: the pane is open on Contents') -and
+              @($later | Where-Object { $_ -like 'probe: the presenter is *' -and $_ -ne 'probe: the presenter is FullScreen' }).Count -ge 1
+          }
+          $probe = Read-Probe $deck $left @('--full-screen=enter')
           $full = [Array]::IndexOf($probe, 'probe: the presenter is FullScreen')
-          $escape = [Array]::IndexOf($probe, 'probe: a page was drawn full screen, so Escape is pressed as the key presses it')
+          $escape = [Array]::IndexOf($probe, $pressed)
           $after = @($probe | Select-Object -Skip ($escape + 1))
-          $back = @($after | Where-Object { $_ -like 'probe: the presenter is *' -and $_ -ne 'probe: the presenter is FullScreen' })
           Verdict ($full -ge 0 -and $escape -gt $full) `
             "Table 29's /FullScreen, 'Full-screen mode, with no menu bar, window controls, or any other window visible'" `
             "the presenter line at $full, the page drawn full screen at $escape"
-          Verdict ($escape -ge 0 -and $back.Count -ge 1 -and ($after -contains 'probe: the pane is open on Contents')) `
+          Verdict (& $left $probe) `
             "/NonFullScreenPageMode /UseOutlines, 'specifying how to display the document on exiting full-screen mode', 'Document outline visible'" `
             "after Escape: $(($after | Where-Object { $_ -like 'probe: the p*' }) -join '; ')"
 
