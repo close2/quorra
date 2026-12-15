@@ -251,7 +251,10 @@ recovered (ADR 2502).
    every requirement that needs it, and every requirement `table::binding` yields for the target
    becomes a `crates/pdf-archive/src/report.rs::Judgement` whose `Outcome` is `Met`, `Failed` (with
    its places), or one of three ways of *not* being checked — and those are named in the verdict,
-   never dropped. **Nothing in the converter re-reads ISO 19005**; a requirement the validator
+   never dropped. A failed place may carry the ecosystem's tolerance of it (`Finding::tolerated`:
+   a later edition of the base standard admits it, or another validator passes it, ADR 7509). That
+   is evidence about other readers and not about the standard, so neither the verdict nor `decide`
+   reads it, and a tolerated failure is decided like any other. **Nothing in the converter re-reads ISO 19005**; a requirement the validator
    cannot see is one the converter cannot answer. The invoice fails eight of the requirements
    PDF/A-2b binds and meets 151.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
@@ -412,7 +415,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
-ADR 6973, ADR 7294, ADR 7382 and ADR 7445.
+ADR 6973, ADR 7294, ADR 7382, ADR 7445 and ADR 7509.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -579,7 +582,8 @@ stands. `settle::fold` adds what the second pass decided
 to the first pass's report, and the `Conversion`'s `settled` field names each requirement it
 answered.
 
-Then the last two checks. `stands_as_departed` is `conforms`, narrowed only by a departure the
+Then the last two checks. `stands_as_departed` is `conforms`, which is the strict verdict (a failure
+the ecosystem tolerates still fails it, ADR 7509), narrowed only by a departure the
 operator named — a departed file is written when the departed requirements, and the identification
 the departure omits, are all it still fails. `a_signature_remains` refuses an output that would
 still carry a signature value the conversion invalidated. Only then is the file opened on the sink

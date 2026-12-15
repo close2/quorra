@@ -70,6 +70,9 @@ pub struct Finding {
     pub place: Where,
     /// What was wrong, in one sentence a person can act on.
     pub what: String,
+    /// Where the rest of the PDF world tolerates it, as the check that found it argued — evidence
+    /// about the ecosystem, never a reading of the standard ([`crate::tolerance`], ADR 7509).
+    pub tolerated: Option<crate::tolerance::Tolerance>,
 }
 
 /// What one requirement's predicate found, and how much of it was kept.
@@ -241,6 +244,28 @@ impl Findings {
 
     /// Records a place the requirement was not met.
     pub fn record(&mut self, place: Where, what: impl Into<String>) {
+        self.record_with(place, what.into(), None);
+    }
+
+    /// Records a place the requirement was not met, with the ecosystem's tolerance of it.
+    ///
+    /// The requirement still fails: the tolerance is said beside the finding, and the verdict does
+    /// not read it ([`crate::tolerance`], ADR 7509).
+    pub fn record_tolerated(
+        &mut self,
+        place: Where,
+        what: impl Into<String>,
+        tolerated: crate::tolerance::Tolerance,
+    ) {
+        self.record_with(place, what.into(), Some(tolerated));
+    }
+
+    fn record_with(
+        &mut self,
+        place: Where,
+        what: String,
+        tolerated: Option<crate::tolerance::Tolerance>,
+    ) {
         if let Some(exempt) = self.exempt.as_ref()
             && place.object.is_some_and(|id| exempt.contains(&id))
         {
@@ -254,7 +279,8 @@ impl Findings {
         if self.kept.len() < MAX_KEPT {
             self.kept.push(Finding {
                 place,
-                what: what.into(),
+                what,
+                tolerated,
             });
         }
     }

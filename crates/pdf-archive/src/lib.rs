@@ -40,6 +40,7 @@ pub mod errata;
 pub mod examination;
 pub mod finding;
 pub mod iso_8601;
+pub mod json;
 pub mod pages_held;
 pub mod reach;
 pub mod repairs;
@@ -48,6 +49,7 @@ pub mod requirement;
 pub mod survey;
 pub mod table;
 pub mod target;
+pub mod tolerance;
 pub mod type1_sections;
 pub mod unjudged;
 pub mod version_survey;
@@ -101,6 +103,7 @@ pub use crate::table::metadata::{
     undescribed_schemas,
 };
 pub use crate::target::{Flavour, Level, Part, Target};
+pub use crate::tolerance::{Evidence, Tolerance};
 pub use crate::unjudged::{Unjudged, unjudged};
 pub use crate::withdrawal::{Reaches, Subject, subjects};
 

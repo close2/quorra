@@ -4034,6 +4034,7 @@ dependencies = [
  "pdf-signature",
  "pdf-spec",
  "pdf-syntax",
+ "serde_json",
 ]
 
 [[package]]

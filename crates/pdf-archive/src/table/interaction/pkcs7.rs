@@ -47,6 +47,8 @@
 use pdf_signature::cms::{ID_CONTENT_TYPE, ID_MESSAGE_DIGEST, SignatureAlgorithm};
 use pdf_signature::der::{DerError, INTEGER, OCTET_STRING, Reader, SEQUENCE, SET, Value};
 
+use crate::tolerance::{self, Tolerance};
+
 /// RFC 2315 section 14's `pkcs-7` arc, `1.2.840.113549.1.7`, as encoded object-identifier octets.
 const PKCS_7: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07];
 
@@ -63,12 +65,36 @@ const CONTEXT_0: u8 = 0xA0;
 /// The identifier octet of a constructed `[1]`.
 const CONTEXT_1: u8 = 0xA1;
 
-/// Why a step of the reading departs from RFC 2315, as the sentence a report shows.
-type Verdict<T = ()> = Result<T, String>;
+/// How a step of the reading departs from RFC 2315.
+type Verdict<T = ()> = Result<T, Departure>;
+
+/// One way the value departs from RFC 2315: the sentence a report shows, and where the PDF world
+/// tolerates it (`crate::tolerance`, ADR 7509).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Departure {
+    /// The sentence a report shows.
+    pub(super) what: String,
+    /// The ecosystem's tolerance, set by the signing-algorithm arm alone.
+    pub(super) tolerated: Option<Tolerance>,
+}
+
+impl From<String> for Departure {
+    fn from(what: String) -> Self {
+        Self {
+            what,
+            tolerated: None,
+        }
+    }
+}
 
 /// The first way `contents` departs from RFC 2315's `ContentInfo` of type `signedData`, or `None`
 /// where it is that object as far as its grammar goes.
-pub(super) fn pkcs7_departure(contents: &[u8]) -> Option<String> {
+///
+/// **A tolerated departure is returned only where it is the only one.** The signing-algorithm arm
+/// is read where `digestEncryptionAlgorithm` falls but reported after every other member of every
+/// signer has been read, so a value that is malformed past that member is reported for the
+/// malformation, unannotated, and never shelters it under the algorithm's tolerance.
+pub(super) fn pkcs7_departure(contents: &[u8]) -> Option<Departure> {
     content_info(contents).err()
 }
 
@@ -81,12 +107,14 @@ fn pkcs7_type(oid: &[u8]) -> Option<u8> {
     }
 }
 
-fn unreadable(error: DerError) -> String {
-    format!("the signature value is not readable as ASN.1: {error}")
+fn unreadable(error: DerError) -> Departure {
+    Departure::from(format!(
+        "the signature value is not readable as ASN.1: {error}"
+    ))
 }
 
-fn fail<T>(why: &str) -> Verdict<T> {
-    Err(why.to_owned())
+fn fail<T>(why: impl Into<String>) -> Verdict<T> {
+    Err(Departure::from(why.into()))
 }
 
 fn next<'a>(members: &mut Reader<'a>) -> Verdict<Option<Value<'a>>> {
@@ -101,12 +129,12 @@ fn children<'a>(value: &Value<'a>) -> Verdict<Reader<'a>> {
 fn explicit<'a>(tagged: &Value<'a>, what: &str) -> Verdict<Value<'a>> {
     let mut inside = children(tagged)?;
     let Some(value) = next(&mut inside)? else {
-        return Err(format!(
+        return fail(format!(
             "RFC 2315 section 7: {what}'s content [0] EXPLICIT holds no value"
         ));
     };
     if next(&mut inside)?.is_some() {
-        return Err(format!(
+        return fail(format!(
             "RFC 2315 section 7: {what}'s content [0] EXPLICIT holds more than the one value \
              an explicit tag wraps"
         ));
@@ -203,11 +231,23 @@ fn signed_data(signed: Value<'_>) -> Verdict {
     }
     let mut infos = children(&signer_infos)?;
     let mut ordinal = 0_usize;
+    // The first tolerated departure waits for every later signer, any of which may hold one that
+    // is not (`pkcs7_departure`).
+    let mut tolerated = None;
     while let Some(info) = next(&mut infos)? {
         ordinal = ordinal.saturating_add(1);
-        signer_info(info, inner_type).map_err(|why| format!("signer {ordinal}: {why}"))?;
+        if let Err(departure) = signer_info(info, inner_type) {
+            let departure = Departure {
+                what: format!("signer {ordinal}: {}", departure.what),
+                ..departure
+            };
+            if departure.tolerated.is_none() {
+                return Err(departure);
+            }
+            tolerated.get_or_insert(departure);
+        }
     }
-    Ok(())
+    tolerated.map_or(Ok(()), Err)
 }
 
 /// Section 6.9's `Version ::= INTEGER`, which sections 9.1 and 9.2 require to be 1.
@@ -217,22 +257,22 @@ fn signed_data(signed: Value<'_>) -> Verdict {
 /// 1.5, so a 0 is reported with that said (ADR 7037).
 fn version(value: Option<Value<'_>>, structure: &str, section: &str) -> Verdict {
     let Some(value) = value.filter(|value| value.identifier == INTEGER) else {
-        return Err(format!(
+        return fail(format!(
             "RFC 2315 section {section}: {structure} does not begin with its version"
         ));
     };
     match value.contents {
         [1] => Ok(()),
-        [0] => Err(format!(
+        [0] => fail(format!(
             "RFC 2315 section {section} requires {structure} version 1, and the value states 0, \
              PKCS #7 version 1.4's, which note 2 of section 9.1 lets a processor accept but which \
              is not the version the annex names"
         )),
-        [octet] => Err(format!(
+        [octet] => fail(format!(
             "RFC 2315 section {section} requires {structure} version 1, and the value states {}",
             i8::from_be_bytes([*octet])
         )),
-        other => Err(format!(
+        other => fail(format!(
             "RFC 2315 section {section} requires {structure} version 1, and the value states an \
              integer of {} octets",
             other.len()
@@ -285,7 +325,7 @@ fn inner_content_info(inner: Value<'_>) -> Verdict<&[u8]> {
             );
         }
         Some(defined) if defined != DATA && value.identifier != SEQUENCE => {
-            return Err(format!(
+            return fail(format!(
                 "RFC 2315 sections 9 to 13 define each content type but data as a SEQUENCE, and \
                  the signed content of section 14's type {{ pkcs-7 {defined} }} is not one; an \
                  OCTET STRING there is RFC 5652's eContent, a form RFC 2315 lacks"
@@ -316,7 +356,7 @@ fn certificate_set(certificates: Value<'_>) -> Verdict {
             0xA3 => "RFC 5652's other [3] certificate format",
             _ => "a value of neither type",
         };
-        return Err(format!(
+        return fail(format!(
             "RFC 2315 section 6.5: a certificates entry is neither an X.509 Certificate nor an \
              extendedCertificate [0]; it is {what}, a choice RFC 2315 lacks"
         ));
@@ -337,7 +377,7 @@ fn revocation_lists(crls: Value<'_>) -> Verdict {
         } else {
             "a value of another type"
         };
-        return Err(format!(
+        return fail(format!(
             "RFC 2315 section 6.1: a crls entry is not a CertificateRevocationList; it is {what}"
         ));
     }
@@ -384,7 +424,8 @@ fn signer_info(info: Value<'_>, signed_type: &[u8]) -> Verdict {
              DigestEncryptionAlgorithmIdentifier",
         );
     };
-    digest_encryption(encryption)?;
+    // Read here, reported last: a tolerated departure never hides a later member's.
+    let scheme = digest_encryption(encryption);
     if next(&mut members)?
         .as_ref()
         .is_none_or(|value| value.identifier != OCTET_STRING)
@@ -405,7 +446,8 @@ fn signer_info(info: Value<'_>, signed_type: &[u8]) -> Verdict {
             "RFC 2315 section 9.2: SignerInfo holds a member after unauthenticatedAttributes",
         );
     }
-    authenticated_attributes(authenticated, signed_type)
+    authenticated_attributes(authenticated, signed_type)?;
+    scheme
 }
 
 /// Section 6.7's `IssuerAndSerialNumber ::= SEQUENCE { issuer Name, serialNumber
@@ -437,7 +479,7 @@ fn attribute_set(attributes: Value<'_>, field: &str) -> Verdict {
             match (kind, values, after) {
                 (Some(_), Some(values), None) => {
                     if next(&mut children(&values)?)?.is_none() {
-                        return Err(format!(
+                        return fail(format!(
                             "RFC 2315 section 3 makes an Attribute a type and one or more values, \
                              and one of {field} holds no value"
                         ));
@@ -448,7 +490,7 @@ fn attribute_set(attributes: Value<'_>, field: &str) -> Verdict {
             }
         };
         if !shaped {
-            return Err(format!(
+            return fail(format!(
                 "RFC 2315 section 3: {field} holds an entry that is not an Attribute, a type \
                  and a SET of its values"
             ));
@@ -528,21 +570,26 @@ fn authenticated_attributes(attributes: Option<Value<'_>>, signed_type: &[u8]) -
 /// `signatureAlgorithm` to admit them, and the annex names the older object (ADR 7037; Q2355
 /// asks the owner whether this reading stands).
 fn digest_encryption(oid: &[u8]) -> Verdict {
-    let scheme = match SignatureAlgorithm::from_oid(oid) {
+    let (scheme, tolerated) = match SignatureAlgorithm::from_oid(oid) {
         SignatureAlgorithm::RsaPkcs1V15 | SignatureAlgorithm::Unrecognised(_) => return Ok(()),
         SignatureAlgorithm::RsaPss => {
-            return fail(
-                "RFC 2315 section 9.4: the encryptedDigest is the encryption of a DigestInfo, and \
-                 RSASSA-PSS encodes the digest as something else",
-            );
+            return Err(Departure {
+                what: "RFC 2315 section 9.4: the encryptedDigest is the encryption of a \
+                       DigestInfo, and RSASSA-PSS encodes the digest as something else"
+                    .to_owned(),
+                tolerated: Some(tolerance::RSASSA_PSS_SIGNER),
+            });
         }
-        SignatureAlgorithm::Dsa => "DSA",
-        SignatureAlgorithm::Ecdsa => "ECDSA",
-        SignatureAlgorithm::EdDsa(_) => "EdDSA",
+        SignatureAlgorithm::Dsa => ("DSA", tolerance::DSA_SIGNER),
+        SignatureAlgorithm::Ecdsa => ("ECDSA", tolerance::ECDSA_SIGNER),
+        SignatureAlgorithm::EdDsa(_) => ("EdDSA", tolerance::EDDSA_SIGNER),
     };
-    Err(format!(
-        "RFC 2315 sections 6.4 and 9.4: the encryptedDigest is a DigestInfo encrypted under the \
-         signer's private key by an algorithm with encryption and decryption operations, and \
-         {scheme} is a signature scheme with neither"
-    ))
+    Err(Departure {
+        what: format!(
+            "RFC 2315 sections 6.4 and 9.4: the encryptedDigest is a DigestInfo encrypted under \
+             the signer's private key by an algorithm with encryption and decryption operations, \
+             and {scheme} is a signature scheme with neither"
+        ),
+        tolerated: Some(tolerated),
+    })
 }

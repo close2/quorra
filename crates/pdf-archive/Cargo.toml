@@ -30,5 +30,11 @@ pdf-signature.workspace = true
 pdf-spec.workspace = true
 pdf-syntax.workspace = true
 
+[dev-dependencies]
+# A reader of JSON independent of the writer in `src/json.rs`, so that `tests/json_report.rs`
+# proves the report parses and says what the text report says, rather than reading it back with
+# the code that wrote it (ADR 7510). Already in the lock, a dev-dependency of three crates.
+serde_json.workspace = true
+
 [lints]
 workspace = true

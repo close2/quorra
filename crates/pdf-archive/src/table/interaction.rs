@@ -2419,8 +2419,13 @@ fn signature_object_conforms_to_pkcs7(exam: &Examination<'_>, findings: &mut Fin
         let Some(signature) = pdf_signature::signature::read(document, dict) else {
             return;
         };
-        if let Some(departure) = pkcs7::pkcs7_departure(&signature.contents) {
-            findings.record(place.clone().named("Contents"), departure);
+        let Some(departure) = pkcs7::pkcs7_departure(&signature.contents) else {
+            return;
+        };
+        let place = place.clone().named("Contents");
+        match departure.tolerated {
+            Some(tolerated) => findings.record_tolerated(place, departure.what, tolerated),
+            None => findings.record(place, departure.what),
         }
     });
 }
@@ -3110,6 +3115,11 @@ mod tests {
     }
 
     /// How many places a predicate reported.
+    /// The sentence [`pkcs7::pkcs7_departure`] reports, where it reports one.
+    fn departure_text(contents: &[u8]) -> Option<String> {
+        pkcs7::pkcs7_departure(contents).map(|departure| departure.what)
+    }
+
     fn faults(document: &Document, predicate: fn(&Examination<'_>, &mut Findings)) -> usize {
         let mut findings = Findings::default();
         let exam = Examination::new(document, Target::Four(Flavour::Plain));
@@ -4330,7 +4340,7 @@ mod tests {
     #[test]
     fn an_rfc_2315_signed_data_object_meets_the_annex() {
         let object = rfc_2315_object();
-        assert_eq!(pkcs7::pkcs7_departure(&object), None);
+        assert_eq!(departure_text(&object), None);
         assert_eq!(
             faults(&signed_with(&object), signature_object_conforms_to_pkcs7),
             0
@@ -4343,7 +4353,7 @@ mod tests {
                 .collect()
         });
         assert_eq!(
-            pkcs7::pkcs7_departure(&without_attributes),
+            departure_text(&without_attributes),
             None,
             "section 9.2: authenticatedAttributes is optional when the content signed is data"
         );
@@ -4356,13 +4366,51 @@ mod tests {
         let ecdsa = one_signer();
         assert!(pdf_signature::cms::signed_data(&ecdsa).is_ok());
         assert!(
-            pkcs7::pkcs7_departure(&ecdsa)
-                .is_some_and(|why| why.contains("9.4") && why.contains("ECDSA"))
+            departure_text(&ecdsa).is_some_and(|why| why.contains("9.4") && why.contains("ECDSA"))
         );
         assert_eq!(
             faults(&signed_with(&ecdsa), signature_object_conforms_to_pkcs7),
             1
         );
+    }
+
+    /// ADR 7509: the ECDSA signer's departure is still reported and the row still fails, and the
+    /// finding carries the ecosystem's tolerance — ISO 32000-2 Table 260's ECDSA row first.
+    #[test]
+    fn an_ecdsa_signer_fails_and_carries_its_tolerance() {
+        let ecdsa = one_signer();
+        let departure = pkcs7::pkcs7_departure(&ecdsa).expect("RFC 2315 section 9.4");
+        assert_eq!(departure.tolerated, Some(crate::tolerance::ECDSA_SIGNER));
+        let document = signed_with(&ecdsa);
+        let mut findings = Findings::default();
+        let exam = Examination::new(&document, Target::Two(Level::B));
+        signature_object_conforms_to_pkcs7(&exam, &mut findings);
+        assert!(!findings.met());
+        assert_eq!(
+            findings
+                .kept()
+                .first()
+                .and_then(|finding| finding.tolerated),
+            Some(crate::tolerance::ECDSA_SIGNER)
+        );
+        assert!(crate::tolerance::wholly_tolerated(
+            findings.kept(),
+            findings.seen()
+        ));
+    }
+
+    /// ADR 7509: a value malformed past `digestEncryptionAlgorithm` is reported for the
+    /// malformation, unannotated, rather than sheltered under the algorithm's tolerance.
+    #[test]
+    fn a_tolerated_algorithm_never_shelters_a_later_malformation() {
+        let malformed = signer_rebuilt(|members| replaced(members, 5, &tlv(0x0C, b"text")));
+        let departure = pkcs7::pkcs7_departure(&malformed).expect("section 9.2");
+        assert!(
+            departure
+                .what
+                .contains("encryptedDigest is not an OCTET STRING")
+        );
+        assert_eq!(departure.tolerated, None);
     }
 
     /// RFC 2315 section 9.1: `SignedData`'s version "shall be 1"; RFC 5652's 3, and PKCS #7
@@ -4376,7 +4424,7 @@ mod tests {
                 replaced(members, last, &rfc_2315_signer_infos())
             });
             assert!(
-                pkcs7::pkcs7_departure(&changed)
+                departure_text(&changed)
                     .is_some_and(|why| why.contains("section 9.1") && why.contains(says)),
                 "version {stated}"
             );
@@ -4404,7 +4452,7 @@ mod tests {
             replaced(members, 1, &tlv(0x80, &[0x11; 20]))
         });
         assert!(
-            pkcs7::pkcs7_departure(&by_key)
+            departure_text(&by_key)
                 .is_some_and(|why| why.contains("9.2") && why.contains("subjectKeyIdentifier"))
         );
         let three = signer_rebuilt(|members| {
@@ -4412,7 +4460,7 @@ mod tests {
             replaced(members, 0, &tlv(0x02, &[3]))
         });
         assert!(
-            pkcs7::pkcs7_departure(&three)
+            departure_text(&three)
                 .is_some_and(|why| why.contains("section 9.2") && why.contains("states 3"))
         );
     }
@@ -4437,7 +4485,7 @@ mod tests {
             replaced(members, last, &rfc_2315_signer_infos())
         });
         assert!(
-            pkcs7::pkcs7_departure(&with_attribute_certificate)
+            departure_text(&with_attribute_certificate)
                 .is_some_and(|why| why.contains("6.5") && why.contains("attribute certificate"))
         );
         let with_other_revocation = rebuilt(|members| {
@@ -4448,7 +4496,7 @@ mod tests {
             members
         });
         assert!(
-            pkcs7::pkcs7_departure(&with_other_revocation)
+            departure_text(&with_other_revocation)
                 .is_some_and(|why| why.contains("6.1") && why.contains("other [1]"))
         );
     }
@@ -4473,16 +4521,16 @@ mod tests {
             0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x01,
         ];
         assert_eq!(
-            pkcs7::pkcs7_departure(&inner(&data, &tlv(0x04, b"twelve bytes"))),
+            departure_text(&inner(&data, &tlv(0x04, b"twelve bytes"))),
             None,
             "section 8's Data is an OCTET STRING"
         );
         assert!(
-            pkcs7::pkcs7_departure(&inner(&data, &tlv(0x0C, b"twelve bytes")))
+            departure_text(&inner(&data, &tlv(0x0C, b"twelve bytes")))
                 .is_some_and(|why| why.contains("section 8"))
         );
         assert!(
-            pkcs7::pkcs7_departure(&inner(&DIGESTED_DATA, &tlv(0x04, b"twelve bytes")))
+            departure_text(&inner(&DIGESTED_DATA, &tlv(0x04, b"twelve bytes")))
                 .is_some_and(|why| why.contains("eContent"))
         );
     }
@@ -4501,7 +4549,7 @@ mod tests {
         };
         let stated_data = detached_digested(rfc_2315_signer_infos());
         assert!(
-            pkcs7::pkcs7_departure(&stated_data)
+            departure_text(&stated_data)
                 .is_some_and(|why| why.contains("content-type attribute's value"))
         );
         let bare_infos = signer_infos_of(&signer_rebuilt(|members| {
@@ -4511,7 +4559,7 @@ mod tests {
                 .collect()
         }));
         assert!(
-            pkcs7::pkcs7_departure(&detached_digested(bare_infos))
+            departure_text(&detached_digested(bare_infos))
                 .is_some_and(|why| why.contains("must be present"))
         );
     }
@@ -4535,7 +4583,7 @@ mod tests {
             replaced(members, 3, &tlv(0xA0, &attribute))
         });
         assert!(
-            pkcs7::pkcs7_departure(&empty)
+            departure_text(&empty)
                 .is_some_and(|why| why.contains("section 3") && why.contains("no value"))
         );
     }
@@ -4545,7 +4593,7 @@ mod tests {
     #[test]
     fn a_value_that_is_no_content_info_departs() {
         let pkcs1 = tlv(0x04, &[0x5A; 256]);
-        assert!(pkcs7::pkcs7_departure(&pkcs1).is_some_and(|why| why.contains("section 7")));
+        assert!(departure_text(&pkcs1).is_some_and(|why| why.contains("section 7")));
         assert_eq!(
             faults(&signed_with(&pkcs1), signature_object_conforms_to_pkcs7),
             1

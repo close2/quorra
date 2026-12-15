@@ -86,6 +86,22 @@ pub struct Judgement {
     pub noted: Vec<crate::errata::Note>,
 }
 
+impl Judgement {
+    /// Whether this is a failure every place of which the rest of the PDF world tolerates.
+    ///
+    /// **Not read by [`Report::verdict`]**: the requirement still failed, and the verdict stays
+    /// the standard's (`doc/questions/A2355`). `false` for any outcome but a failure, for a failure
+    /// with an unannotated place, and for one whose places are a prefix of what was found
+    /// ([`crate::tolerance::wholly_tolerated`]). ADR 7509.
+    #[must_use]
+    pub fn tolerated(&self) -> bool {
+        match &self.outcome {
+            Outcome::Failed { places, total } => crate::tolerance::wholly_tolerated(places, *total),
+            _ => false,
+        }
+    }
+}
+
 /// The answer to "does this document conform".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -184,6 +200,20 @@ impl Report {
             .count()
     }
 
+    /// How many of the binding requirements are about the file: every one but those binding a
+    /// processor and those a clarification placed outside validation.
+    ///
+    /// The denominator excludes what no document could fail, because a coverage figure that
+    /// counted a processor's obligations — or a rule the committee has placed outside validation —
+    /// against a file would understate itself.
+    #[must_use]
+    pub fn about_the_file(&self) -> usize {
+        self.judgements
+            .len()
+            .saturating_sub(self.processor_obligations().count())
+            .saturating_sub(self.outside_validation().count())
+    }
+
     /// The report as text, for a person.
     ///
     /// The shape is fixed by the rule above: the verdict, then **how much of the target it is a
@@ -199,14 +229,7 @@ impl Report {
             Verdict::Fails => "does not conform",
         };
         let _ = writeln!(out, "{}: {verdict}", self.target);
-        // The denominator excludes what no document could fail, because a coverage figure that
-        // counted a processor's obligations — or a rule the committee has placed outside
-        // validation — against a file would understate itself.
-        let about_the_file = self
-            .judgements
-            .len()
-            .saturating_sub(self.processor_obligations().count())
-            .saturating_sub(self.outside_validation().count());
+        let about_the_file = self.about_the_file();
         let _ = writeln!(
             out,
             "  {} of {about_the_file} requirements about this file checked",
@@ -246,6 +269,9 @@ impl Report {
                 }
                 for place in places {
                     let _ = writeln!(out, "      {}: {}", render_place(place), place.what);
+                    if let Some(tolerance) = place.tolerated {
+                        render_tolerance(&mut out, &tolerance);
+                    }
                 }
                 if *total > places.len() {
                     let _ = writeln!(
@@ -306,21 +332,14 @@ impl Report {
         }
         let _ = writeln!(out, "\n{}:", crate::repairs::NOT_FULLY_READ);
         for cut in &self.cuts {
-            let place = match cut.at {
-                pdf_syntax::Site::Object(id)
-                | pdf_syntax::Site::Within(id, _)
-                | pdf_syntax::Site::Content(Some(id)) => {
-                    format!("object {} {}", id.number, id.generation)
-                }
-                pdf_syntax::Site::Offset(offset) => format!("byte {offset}"),
-                pdf_syntax::Site::WholeFile | pdf_syntax::Site::Content(None) => {
-                    "the file".to_owned()
-                }
-            };
             let _ = writeln!(
                 out,
-                "  {} at {place}, {} of {}: {}",
-                cut.bound.name, cut.spent, cut.limit, cut.bound.not_read
+                "  {} at {}, {} of {}: {}",
+                cut.bound.name,
+                cut_site(cut),
+                cut.spent,
+                cut.limit,
+                cut.bound.not_read
             );
         }
     }
@@ -344,6 +363,31 @@ impl Report {
                 let _ = writeln!(out, "      note on erratum #{}: {}", note.issue, note.says);
             }
         }
+    }
+}
+
+/// Where a cut stopped the reading, as a person reads it; the JSON report writes the same words.
+pub(crate) fn cut_site(cut: &pdf_syntax::Cut) -> String {
+    match cut.at {
+        pdf_syntax::Site::Object(id)
+        | pdf_syntax::Site::Within(id, _)
+        | pdf_syntax::Site::Content(Some(id)) => format!("object {} {}", id.number, id.generation),
+        pdf_syntax::Site::Offset(offset) => format!("byte {offset}"),
+        pdf_syntax::Site::WholeFile | pdf_syntax::Site::Content(None) => "the file".to_owned(),
+    }
+}
+
+/// A finding's tolerance, under the finding, said to be the ecosystem's and not the standard's.
+fn render_tolerance(out: &mut String, tolerance: &crate::tolerance::Tolerance) {
+    let _ = writeln!(
+        out,
+        "        tolerated elsewhere ({}, {}): {}",
+        crate::json::TOLERANCE_IS,
+        tolerance.argued_in,
+        tolerance.tolerated
+    );
+    for evidence in tolerance.evidence {
+        let _ = writeln!(out, "          {}", evidence.says());
     }
 }
 
