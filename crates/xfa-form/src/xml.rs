@@ -279,6 +279,61 @@ impl Tree {
         self.elements.get(index)
     }
 
+    /// Where the value of the attribute at position `at` of element `element` lies in `text`, the
+    /// text the tree was parsed from: the characters between its quotes, as written, references
+    /// unexpanded. What a writer splices to change one attribute and leave every other byte of
+    /// the start tag the producer's.
+    ///
+    /// The start tag was well-formed when it was parsed, so it is `<`, the name, then each
+    /// attribute as a name, `=` with optional white space around it, and a value in quotes that
+    /// cannot hold its own quote (XML 1.0 section 3.1's `STag` and section 2.3's `AttValue`); the
+    /// tree keeps the attributes in the order spelled, so the `at`-th value found is the one.
+    /// `None` where `text` is not the text this tree was parsed from.
+    #[must_use]
+    pub(crate) fn attribute_value_span(
+        &self,
+        text: &str,
+        element: usize,
+        at: usize,
+    ) -> Option<Range<usize>> {
+        let element = self.get(element)?;
+        let bytes = text.as_bytes();
+        let end = element.start_end.start;
+        let is_space = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
+        let mut position = element.start.checked_add(1)?;
+        // The element's name: everything up to the first white space or the tag's end.
+        while position < end && !is_space(*bytes.get(position)?) {
+            position = position.checked_add(1)?;
+        }
+        let mut found = 0usize;
+        loop {
+            while position < end && is_space(*bytes.get(position)?) {
+                position = position.checked_add(1)?;
+            }
+            if position >= end {
+                return None;
+            }
+            while position < end && !matches!(*bytes.get(position)?, b'=') {
+                position = position.checked_add(1)?;
+            }
+            position = position.checked_add(1)?;
+            while position < end && is_space(*bytes.get(position)?) {
+                position = position.checked_add(1)?;
+            }
+            let quote = *bytes.get(position)?;
+            if !matches!(quote, b'"' | b'\'') {
+                return None;
+            }
+            let from = position.checked_add(1)?;
+            let to = from.checked_add(bytes.get(from..end)?.iter().position(|&b| b == quote)?)?;
+            if found == at {
+                return Some(from..to);
+            }
+            found = found.checked_add(1)?;
+            position = to.checked_add(1)?;
+        }
+    }
+
     /// The prefix the attribute at position `at` of element `element` is spelled with, if any.
     #[must_use]
     pub(crate) fn attribute_prefix(&self, element: usize, at: usize) -> Option<&str> {
@@ -753,6 +808,28 @@ pub(crate) fn escape(text: &str) -> String {
     out
 }
 
+/// `text` as an attribute value, between either kind of quote: [`escape`]'s characters, both
+/// quotes, and the tab and the line feed as well as the carriage return, because XML 1.0
+/// section 3.3.3 normalises each white space character of an attribute value to a space on the
+/// next read and only a character reference survives it.
+pub(crate) fn escape_attribute(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\t' => out.push_str("&#x9;"),
+            '\n' => out.push_str("&#xA;"),
+            '\r' => out.push_str("&#xD;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// The first character of `text` that XML 1.0 cannot carry, which no escaping writes either.
 ///
 /// XML 1.0 section 2.2's `Char` production admits the tab, the line feed, the carriage return and
@@ -789,6 +866,22 @@ pub(crate) fn is_name(name: &str) -> bool {
 mod tests {
     use super::{XmlError, escape, parse};
     use std::sync::Arc;
+
+    /// XML 1.0 section 3.1: an attribute's value is found between its quotes, either kind, with
+    /// white space around `=`, by its position among the element's attributes.
+    #[test]
+    fn an_attributes_value_is_found_between_its_quotes() {
+        let text = "<a><b x=\"1\"  y = 'two' z=\"\"/></a>";
+        let tree = parse(text.as_bytes()).expect("well-formed");
+        let spans: Vec<Option<&str>> = (0..4)
+            .map(|at| {
+                tree.attribute_value_span(text, 1, at)
+                    .and_then(|span| text.get(span))
+            })
+            .collect();
+        assert_eq!(spans, [Some("1"), Some("two"), Some(""), None]);
+        assert_eq!(super::escape_attribute("a\"b'\tc"), "a&quot;b&apos;&#x9;c");
+    }
 
     /// An attribute's prefix is kept beside the tree, and resolves through the nearest
     /// declaration of it on the element or an ancestor (Namespaces in XML 1.0 section 6.1).

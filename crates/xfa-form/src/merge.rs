@@ -293,6 +293,15 @@ impl FormDom {
         }
         let data = datasets
             .and_then(|datasets| Data::new(datasets.tree(), datasets.data()?, &options.records));
+        let bare_data = datasets.and_then(|datasets| {
+            let root = datasets.data()?;
+            datasets
+                .tree()
+                .get(root)?
+                .children
+                .is_empty()
+                .then_some(root)
+        });
         let mut declined = Vec::new();
         if let Some(unfollowed) = &options.unfollowed {
             declined.push(Declined {
@@ -316,6 +325,7 @@ impl FormDom {
         let mut merge = Merge::new(template, data);
         merge.declined = declined;
         merge.adjust_data = options.adjust_data.clone();
+        merge.bare_data = bare_data;
         merge.run()
     }
 
@@ -1146,6 +1156,9 @@ struct Merge<'t, 'd> {
     /// The node re-normalisation made for each form node the binding steps left unbound
     /// (page 210), by the form node's index.
     renormalised: HashMap<usize, DataNode>,
+    /// The packet's `xfa:data` element where it holds no element at all, which an empty merge's
+    /// default data is made under (page 172).
+    bare_data: Option<usize>,
 }
 
 impl<'t, 'd> Merge<'t, 'd> {
@@ -1158,6 +1171,7 @@ impl<'t, 'd> Merge<'t, 'd> {
             made_ever: 0,
             adjust_data: AdjustData::Renormalise,
             renormalised: HashMap::new(),
+            bare_data: None,
         }
     }
 
@@ -1221,10 +1235,13 @@ impl<'t, 'd> Merge<'t, 'd> {
             );
             self.decline(root, &reason);
         }
-        let data_dom = self
-            .data
-            .as_ref()
-            .map_or_default(|data| DataDom::new(data, &self.nodes, &mut self.renormalised));
+        let data_dom = if let Some(data) = self.data.as_ref() {
+            DataDom::new(data, &self.nodes, &mut self.renormalised)
+        } else if let (Some(bare), Some(&root)) = (self.bare_data, roots.first()) {
+            self.default_data(root, bare)
+        } else {
+            DataDom::default()
+        };
         let unrun_initializers = self
             .nodes
             .iter()

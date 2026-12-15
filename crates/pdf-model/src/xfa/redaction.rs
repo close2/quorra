@@ -56,6 +56,7 @@ use pdf_syntax::object::{Object, ObjectId};
 
 use super::{PacketError, Resource, packet, read_template};
 use pdf_syntax::SyntaxError;
+use xfa_form::datasets::{Bindings, Bound};
 use xfa_form::template::{Class, Template};
 use xfa_form::xml;
 
@@ -378,6 +379,11 @@ fn splices(
 ) -> Result<(ByStream, Vec<Removed>), Unclearable> {
     let template = &resource.template;
     let datasets = &resource.datasets;
+    // The merge's bindings, made once: a field an ancestor or a sibling match binds (XFA 3.3
+    // pages 185–187), or an attribute binds (page 202), lies where the template's own path does
+    // not lead, and emptying the node that path names would leave the field's data in place and
+    // empty another's.
+    let bindings = datasets.bindings(template, &resource.config);
     let form_template = form_packet.map(|(packet, root)| {
         (
             packet,
@@ -385,7 +391,7 @@ fn splices(
         )
     });
     let mut by_stream: Vec<(ObjectId, Splices)> = Vec::new();
-    let mut emptied_data: Vec<usize> = Vec::new();
+    let mut emptied_data: Vec<Bound> = Vec::new();
     let table = crate::view::widgets_by_field_name(document);
     let mut removed: Vec<Removed> = Vec::new();
     for field in fields {
@@ -408,16 +414,21 @@ fn splices(
                 .push(format!("the template's default value of field {field}"));
         }
 
-        let bound = datasets
-            .bound(template, target)
+        let bound = bindings
+            .bound(target)
             .map_err(|why| Unclearable::DataUnbound {
                 field: field.clone(),
                 why,
             })?;
-        if let Some(element) = bound
-            && let Some(range) = datasets.tree().get(element).and_then(content)
-        {
-            emptied_data.push(element);
+        let range = match bound {
+            Some(Bound::Element(element)) => datasets.tree().get(element).and_then(content),
+            Some(Bound::Attribute { element, at }) => datasets
+                .attribute_value(element, at)
+                .filter(|range| !range.is_empty()),
+            None => None,
+        };
+        if let (Some(bound), Some(range)) = (bound, range) {
+            emptied_data.push(bound);
             values.extend(ranges_text(datasets.text(), std::slice::from_ref(&range)));
             let splices = splices_of(&mut by_stream, resource.datasets_stream);
             splices.ranges.push(range);
@@ -452,7 +463,7 @@ fn splices(
             values,
         });
     }
-    shared_elsewhere(document, template, datasets, fields, &emptied_data)?;
+    shared_elsewhere(document, template, &bindings, fields, &emptied_data)?;
     Ok((by_stream, removed))
 }
 
@@ -594,7 +605,7 @@ fn splices_of(by_stream: &mut Vec<(ObjectId, Splices)>, stream: ObjectId) -> &mu
 /// Refuses a splice that would empty a data value a field outside the redaction binds too: §K.2
 /// would then be broken for that field, whose `/V` the redaction keeps.
 ///
-/// A kept field whose binding [`super::Datasets::bound`] does not follow is refused as well: what
+/// A kept field whose binding [`Bindings::bound`] does not follow is refused as well: what
 /// it binds cannot be told, so neither can whether it shares a value the splice empties, and the
 /// answer that cannot leave a kept field showing removed data is the one that sends the resource
 /// whole (ADR 6400). A name that resolves to a node displaying no data value — one that is no
@@ -603,9 +614,9 @@ fn splices_of(by_stream: &mut Vec<(ObjectId, Splices)>, stream: ObjectId) -> &mu
 fn shared_elsewhere(
     document: &Document,
     template: &Template,
-    datasets: &super::Datasets,
+    bindings: &Bindings<'_>,
     fields: &[String],
-    emptied: &[usize],
+    emptied: &[Bound],
 ) -> Result<(), Unclearable> {
     if emptied.is_empty() {
         return Ok(());
@@ -626,8 +637,8 @@ fn shared_elsewhere(
         if !displays_data {
             continue;
         }
-        match datasets.bound(template, target) {
-            Ok(Some(element)) if emptied.contains(&element) => {
+        match bindings.bound(target) {
+            Ok(Some(bound)) if emptied.contains(&bound) => {
                 return Err(Unclearable::SharedData { other });
             }
             Ok(_) => {}
@@ -972,6 +983,54 @@ mod tests {
         assert_eq!(emptied("<a><b>x</b>y</a>", vec![6..7, 3..12]), "<a></a>");
     }
 
+    /// The datasets packet's text the redaction of `F` leaves, where it splices.
+    fn spliced_datasets(document: &Document) -> String {
+        match redacting_f(document) {
+            Some(Redacted::Spliced(streams)) => streams
+                .iter()
+                .find(|stream| stream.text.contains("xfa:data"))
+                .map(|stream| stream.text.clone())
+                .expect("the datasets packet is spliced"),
+            other => panic!("not spliced: {other:?}"),
+        }
+    }
+
+    /// XFA 3.3 page 200: a node a match bound is not bound again. The ancestor match of the
+    /// field `F` inside the subform `g`, which the data holds no group for (page 185), takes the
+    /// record's first `F` before the root's own `F` is reached, so `form1.F` binds the second —
+    /// where the template's direct path names the first. The redaction empties the value the
+    /// merge bound and leaves the other field's.
+    #[test]
+    fn the_value_emptied_is_the_one_the_merge_bound() {
+        let template = "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">\
+             <subform name=\"form1\"><subform name=\"g\"><field name=\"F\"/></subform>\
+             <field name=\"F\"><ui><textEdit/></ui></field></subform></template>";
+        let data = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+             <xfa:data><form1><F>shown</F><F>SECRETX</F></form1></xfa:data></xfa:datasets>";
+        let document = hybrid("[(template) 5 0 R (datasets) 6 0 R]", &[template, data]);
+        let text = spliced_datasets(&document);
+        assert!(
+            text.contains("<form1><F>shown</F><F></F></form1>"),
+            "{text}"
+        );
+    }
+
+    /// XFA 3.3 page 202: a field no element of the data matches binds an attribute of a data
+    /// value of its name, and the redaction empties the attribute's value, which the template's
+    /// direct path never reached.
+    #[test]
+    fn a_value_bound_to_an_attribute_is_emptied() {
+        let template = "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">\
+             <subform name=\"form1\"><field name=\"street\"/>\
+             <field name=\"F\"><ui><textEdit/></ui></field></subform></template>";
+        let data = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+             <xfa:data><form1><street F=\"SECRETX\">99</street></form1></xfa:data>\
+             </xfa:datasets>";
+        let document = hybrid("[(template) 5 0 R (datasets) 6 0 R]", &[template, data]);
+        let text = spliced_datasets(&document);
+        assert!(text.contains("<street F=\"\">99</street>"), "{text}");
+    }
+
     #[test]
     fn every_byte_outside_the_ranges_is_kept() {
         assert_eq!(
@@ -982,7 +1041,7 @@ mod tests {
 
     /// The redaction empties `F`'s data value, so a kept field that displays the same value would
     /// show what was removed (§K.2, A834): where `G` binds that value the resource goes whole, and
-    /// where `G`'s binding is one `Datasets::bound` does not follow — a `[*]` step — whether it
+    /// where `G`'s binding is one `Bindings::bound` does not follow — a `[*]` step — whether it
     /// does cannot be told, so it goes whole as well, naming `G`. A `G` bound elsewhere is spliced.
     #[test]
     fn a_kept_field_whose_binding_is_not_followed_sends_the_resource_whole() {

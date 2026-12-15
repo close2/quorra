@@ -19,6 +19,12 @@
 //! re-normalized Data DOM is subsequently written out in XML", the data takes the template's
 //! structure. A save that changes no field writes no packet (ADR 2396), so a form nobody edits
 //! keeps its producer's bytes.
+//!
+//! A field bound to an attribute of a data value (page 202) is written between the attribute's
+//! quotes, the rest of the start tag the producer's. An empty merge's default data (page 172) is
+//! written as the merge made it, into an `xfa:data` that held nothing (ADR 7542). The readers
+//! ([`Bindings`]) answer what the same merge bound, so that what a save writes, what a reader
+//! reads and what a redaction empties are one node (ADR 7541).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -73,8 +79,51 @@ pub struct Kept {
     pub unkept: Vec<(String, String)>,
 }
 
-/// The merge a written packet carries: its Form DOM, and the writer node of each node it made.
-type Merged<'a> = (&'a FormDom, &'a [Option<usize>]);
+/// What a template container binds in the packet, as the merge bound it (XFA 3.3 pages 181–202).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Bound {
+    /// An element of the packet — a data value, or a data group — by its index in [`Datasets::tree`].
+    Element(usize),
+    /// An attribute of a data value, which page 202's step 3 binds a field or an exclusion group
+    /// to: the element whose start tag states it, and its position among that element's
+    /// attributes. [`Datasets::attribute_value`] says where its value lies in the text.
+    Attribute {
+        /// The element whose start tag states it.
+        element: usize,
+        /// Its position among the element's attributes.
+        at: usize,
+    },
+}
+
+/// The template merged with this packet once, asked what each container binds: what a reader
+/// asking of many fields — a redaction, which asks of every field the document has — holds
+/// rather than merging again for each ([`Datasets::bindings`]).
+#[derive(Debug, Clone)]
+pub struct Bindings<'a> {
+    datasets: &'a Datasets,
+    template: &'a Template,
+    /// The merge, where it ran and had data; `None` for a merge this crate refuses and for an
+    /// empty merge, whose made nodes the packet does not hold.
+    form: Option<FormDom>,
+    /// Each template container's form node in the first record's Form DOM, `None` where the
+    /// merge made several, whose instance only a field's name picks.
+    instances: HashMap<usize, Option<usize>>,
+}
+
+/// The merge a written packet carries: its Form DOM, each container's one form node, and the
+/// writer node of each node it made.
+type Merged<'a> = (
+    &'a FormDom,
+    &'a HashMap<usize, Option<usize>>,
+    &'a [Option<usize>],
+);
+
+/// Where a changed field's value is written: a writer node's content, or the value of one
+/// attribute in a packet element's start tag.
+enum Target {
+    Node(usize),
+    Attribute { node: usize, value: Range<usize> },
+}
 
 /// One node of the data as the writer sees it: an element of the packet, or one it adds.
 struct Node {
@@ -84,6 +133,9 @@ struct Node {
     children: Vec<usize>,
     /// New content, already escaped markup.
     content: Option<String>,
+    /// New attribute values: each the range of a value in the packet element's start tag and
+    /// its replacement, already escaped.
+    attributes: Vec<(Range<usize>, String)>,
 }
 
 impl Datasets {
@@ -97,30 +149,19 @@ impl Datasets {
 
     /// The text of the data value a field binds, as XFA 3.3 chapter 4 binds it; `None` where
     /// the packet holds none. A multiple-selection choice list's data group answers with its
-    /// values joined by line feeds, which is how page 198 says the form sees them.
+    /// values joined by line feeds, which is how page 198 says the form sees them; a field bound
+    /// to an attribute (page 202) answers with the attribute's value.
+    ///
+    /// The template is merged with the packet under the config's defaults for this one question;
+    /// a reader asking of several fields, or of a form whose `config` packet states its records,
+    /// asks [`Self::bindings`] once instead.
     #[must_use]
     pub fn value(&self, template: &Template, field: &str) -> Option<String> {
-        let target = template.resolve(field)?;
-        // not a repair: a binding this module does not follow declines (None): no data value is
-        //   read, and nothing is put in place of one.
-        let found = self.bound(template, target).ok()??;
-        let element = self.tree.get(found)?;
-        if element.children.is_empty() {
-            return Some(element.text.clone());
-        }
-        let values: Vec<&str> = element
-            .children
-            .iter()
-            .filter_map(|&child| self.tree.get(child))
-            .map(|child| child.text.as_str())
-            .collect();
-        Some(values.join("\n"))
+        self.bindings(template, &Config::default()).value(field)
     }
 
-    /// The element of the packet that the template's container `target` binds, as chapter 4
-    /// binds it: `Ok(None)` where the packet holds no data for it — no record, a binding to
-    /// nothing, or no node on the path — and the reason where the binding is one this module does
-    /// not follow.
+    /// What the template's container `target` binds in the packet, as [`Bindings::bound`] says,
+    /// the template merged with the packet under the config's defaults for this one question.
     ///
     /// # Errors
     ///
@@ -129,22 +170,58 @@ impl Datasets {
         &self,
         template: &Template,
         target: usize,
-    ) -> Result<Option<usize>, super::template::Unbindable> {
-        let binding = template.binding(target)?;
-        let Some(record) = self.record() else {
-            return Ok(None);
+    ) -> Result<Option<Bound>, super::template::Unbindable> {
+        self.bindings(template, &Config::default()).bound(target)
+    }
+
+    /// The template merged with this packet, under the form's `mergeMode` and its `config`
+    /// packet's records, range and `adjustData` (pages 530–532 and 891), to be asked what each
+    /// container binds.
+    #[must_use]
+    pub fn bindings<'a>(&'a self, template: &'a Template, config: &Config) -> Bindings<'a> {
+        let options = MergeOptions {
+            mode: template.merge_mode().clone(),
+            unfollowed: None,
+            records: config.records().clone(),
+            adjust_data: config.adjust_data().clone(),
         };
-        Ok(match binding {
+        // not a repair: a merge this crate refuses (`matchTemplate`, whose only match is page
+        //   175's direct one), and an empty merge, whose made nodes the packet does not hold,
+        //   leave the template's own direct path to answer (ADR 7534); no value is replaced.
+        let form = FormDom::merge(template, Some(self), &options)
+            .ok()
+            .filter(|form| !form.is_empty_merge());
+        let instances = form.as_ref().map_or_default(instances);
+        Bindings {
+            datasets: self,
+            template,
+            form,
+            instances,
+        }
+    }
+
+    /// Where the value of the attribute at position `at` of the packet's element `element` lies
+    /// in [`Self::text`]: the characters between its quotes, as written.
+    #[must_use]
+    pub fn attribute_value(&self, element: usize, at: usize) -> Option<Range<usize>> {
+        self.tree.attribute_value_span(&self.text, element, at)
+    }
+
+    /// The element the template's direct path names (ADR 2396): what a binding answers where
+    /// the merge does not — the reading every reader of this packet followed before the merge
+    /// bound by ancestor and sibling matches, and still the one for a merge refused or empty.
+    fn direct(&self, binding: Binding) -> Option<usize> {
+        let record = self.record()?;
+        match binding {
             Binding::Direct(steps) => self.walk(record, &steps),
             Binding::Global(steps, name) => self
                 .walk(record, &steps)
                 .or_else(|| self.global(record, &name)),
-            Binding::Explicit { steps, from_data } => match self.data {
-                Some(data) => self.walk(if from_data { data } else { record }, &steps),
-                None => None,
-            },
+            Binding::Explicit { steps, from_data } => {
+                self.walk(if from_data { self.data? } else { record }, &steps)
+            }
             Binding::Nothing => None,
-        })
+        }
     }
 
     /// The packet's text, which every element's ranges are offsets into.
@@ -230,8 +307,8 @@ impl Datasets {
                 .collect();
             return kept;
         }
-        let (Some(data), Some(record)) = (self.data, self.record()) else {
-            kept.unkept = changes
+        let no_group = |changes: &[(String, Change)]| {
+            changes
                 .iter()
                 .map(|(name, _)| {
                     (
@@ -239,19 +316,22 @@ impl Datasets {
                         "the XFA datasets packet holds no data group for the form".to_owned(),
                     )
                 })
-                .collect();
+                .collect()
+        };
+        let Some(data) = self.data else {
+            kept.unkept = no_group(changes);
             return kept;
         };
+        let record = self.record();
         let mut nodes = Vec::new();
         let data_node = self.overlay(data, &mut nodes);
         // `overlay` numbers the nodes in document order, so the record's node is the first child
         // of the data node, as `record` found it.
-        let Some(record_node) = nodes
-            .get(data_node)
-            .and_then(|n: &Node| n.children.first().copied())
-        else {
-            return kept;
-        };
+        let record_node = record.and_then(|_| {
+            nodes
+                .get(data_node)
+                .and_then(|n: &Node| n.children.first().copied())
+        });
         // The merge this packet and template make, whose Data DOM a written packet carries. A
         // merge this crate refuses (`matchTemplate`, ADR 7181) leaves the template's own direct
         // path, which is the only match page 175 gives that mode.
@@ -261,12 +341,17 @@ impl Datasets {
             records: config.records().clone(),
             adjust_data: config.adjust_data().clone(),
         };
-        // not a repair: a merge this crate refuses, or an empty merge — no record the merge
-        //   recognises (page 136) — leaves no Data DOM to write, and the writer's own direct path
-        //   binds instead (ADR 7534); no value of the file is replaced.
+        // not a repair: a merge this crate refuses, or an empty merge that made no default data —
+        //   one whose packet holds data but no record the merge recognises (page 136) — leaves no
+        //   Data DOM to write, and the writer's own direct path binds instead (ADR 7534); no value
+        //   of the file is replaced.
         let form = FormDom::merge(template, Some(self), &options)
             .ok()
-            .filter(|form| !form.is_empty_merge());
+            .filter(|form| !form.is_empty_merge() || !form.data_dom().made.is_empty());
+        if form.is_none() && record_node.is_none() {
+            kept.unkept = no_group(changes);
+            return kept;
+        }
         let made = match form
             .as_ref()
             .map(|form| self.replay(&mut nodes, form.data_dom()))
@@ -281,7 +366,10 @@ impl Datasets {
             }
             None => Vec::new(),
         };
-        let merged = form.as_ref().map(|form| (form, made.as_slice()));
+        let instances = form.as_ref().map_or_default(instances);
+        let merged = form
+            .as_ref()
+            .map(|form| (form, &instances, made.as_slice()));
         let mut any_kept = false;
         for (name, entered) in changes {
             match self.keep_one(
@@ -306,8 +394,8 @@ impl Datasets {
         &self,
         (template, locales, config): (&Template, &LocaleSet, &Config),
         (nodes, merged): (&mut Vec<Node>, Option<Merged<'_>>),
-        (data_node, record_node): (usize, usize),
-        record: usize,
+        (data_node, record_node): (usize, Option<usize>),
+        record: Option<usize>,
         name: &str,
         entered: &Change,
     ) -> Result<(), String> {
@@ -344,29 +432,62 @@ impl Datasets {
             return Ok(());
         }
         let through_merge =
-            merged.and_then(|(form, made)| through_merge(form, made, nodes, target, &binding));
+            merged.and_then(|merged| self.through_merge(merged, nodes, target, &binding));
+        let no_record = "the XFA datasets packet holds no data group for the form";
         let node = match (through_merge, binding) {
             (Some(found), _) => found?,
             (None, Binding::Nothing) => return Ok(()),
-            (None, Binding::Direct(steps)) => descend(nodes, record_node, &steps, true)?,
-            (None, Binding::Explicit { steps, from_data }) => descend(
+            (None, Binding::Direct(steps)) => {
+                Target::Node(descend(nodes, record_node.ok_or(no_record)?, &steps, true)?)
+            }
+            (None, Binding::Explicit { steps, from_data }) => Target::Node(descend(
                 nodes,
-                if from_data { data_node } else { record_node },
+                if from_data {
+                    data_node
+                } else {
+                    record_node.ok_or(no_record)?
+                },
                 &steps,
                 true,
-            )?,
+            )?),
             (None, Binding::Global(steps, global)) => {
+                let record_node = record_node.ok_or(no_record)?;
                 if let Ok(node) = descend(nodes, record_node, &steps, false) {
-                    node
+                    Target::Node(node)
                 } else {
-                    let element = self.global(record, &global).ok_or(
-                        "it is bound globally, and no data value of its name is outside the record",
-                    )?;
-                    nodes
-                        .iter()
-                        .position(|n| n.origin == Some(element))
-                        .ok_or("its global data value is not in the packet")?
+                    let element = record
+                        .and_then(|record| self.global(record, &global))
+                        .ok_or(
+                            "it is bound globally, and no data value of its name is outside the record",
+                        )?;
+                    Target::Node(
+                        nodes
+                            .iter()
+                            .position(|n| n.origin == Some(element))
+                            .ok_or("its global data value is not in the packet")?,
+                    )
                 }
+            }
+        };
+        let node = match node {
+            Target::Node(node) => node,
+            Target::Attribute { node, value } => {
+                // Page 202: an attribute is a data value holding one text, so a multiple
+                // selection's several values have no spelling in it.
+                let Content::Text(text) = content else {
+                    return Err(
+                        "its data value is an attribute of a data value (XFA 3.3 page \
+                         202), which holds one text and not the several values of a multiple \
+                         selection"
+                            .to_owned(),
+                    );
+                };
+                let target_node = nodes.get_mut(node).ok_or("the data node vanished")?;
+                target_node.attributes.retain(|(range, _)| *range != value);
+                target_node
+                    .attributes
+                    .push((value, xml::escape_attribute(&text)));
+                return Ok(());
             }
         };
         let target_node = nodes.get_mut(node).ok_or("the data node vanished")?;
@@ -398,6 +519,7 @@ impl Datasets {
             origin: Some(element),
             children: Vec::new(),
             content: None,
+            attributes: Vec::new(),
         });
         let children = self
             .tree
@@ -448,6 +570,7 @@ impl Datasets {
             let Some(element) = node.origin.and_then(|origin| self.tree.get(origin)) else {
                 continue;
             };
+            edits.extend(node.attributes.iter().cloned());
             let mut added = String::new();
             if node.content.is_none() {
                 for &child in &node.children {
@@ -561,6 +684,7 @@ impl Datasets {
                         origin: None,
                         children: Vec::new(),
                         content: (!m.group).then(|| xml::escape(&m.text)),
+                        attributes: Vec::new(),
                     });
                     if let Some(slot) = made.get_mut(index) {
                         *slot = Some(added);
@@ -638,6 +762,53 @@ impl Datasets {
         Ok(())
     }
 
+    /// Where the merge bound the template container `target` once re-normalisation is done: a
+    /// writer node, or an attribute's value in a packet element's start tag (page 202); `None`
+    /// where the merge made no one form node of it in the first record's Form DOM — a container
+    /// repeated by `occur`, whose instance the field's name picks — and the template's own direct
+    /// path is followed instead.
+    fn through_merge(
+        &self,
+        (form, instances, made): Merged<'_>,
+        nodes: &[Node],
+        target: usize,
+        binding: &Binding,
+    ) -> Option<Result<Target, String>> {
+        let only = (*instances.get(&target)?)?;
+        let in_packet = |element: usize| {
+            nodes
+                .iter()
+                .position(|n| n.origin == Some(element))
+                .ok_or_else(|| "its data value is not in the packet".to_owned())
+        };
+        Some(match form.data_of(only) {
+            Some(DataNode::Element(element)) => in_packet(element).map(Target::Node),
+            Some(DataNode::Created(index)) => made
+                .get(index)
+                .copied()
+                .flatten()
+                .map(Target::Node)
+                .ok_or_else(|| "the data value the merge made for it was not written".to_owned()),
+            Some(DataNode::Attribute { element, at }) => in_packet(element).and_then(|node| {
+                let value = self.attribute_value(element, at).ok_or_else(|| {
+                    "its data value is an attribute of a data value (XFA 3.3 page 202) whose \
+                     value this writer does not find in the packet's start tag"
+                        .to_owned()
+                })?;
+                Ok(Target::Attribute { node, value })
+            }),
+            None if matches!(binding, Binding::Global(..)) => Err(
+                "it is bound globally, and no data value of its name is outside the record"
+                    .to_owned(),
+            ),
+            None => Err(
+                "the merge binds it to no data value, and with re-normalisation off (its config's \
+                 adjustData, XFA 3.3 page 891) none is made for it"
+                    .to_owned(),
+            ),
+        })
+    }
+
     /// The packet's text with the merge's Data DOM written (pages 203–210), whatever the fields
     /// hold: what a save that changes a field writes around the change.
     #[cfg(test)]
@@ -650,54 +821,81 @@ impl Datasets {
     }
 }
 
-/// The writer node the merge bound the template container `target` to, once re-normalisation is
-/// done; `None` where the merge made no one form node of it in the first record's Form DOM — a
-/// container repeated by `occur`, whose instance the field's name picks — and the template's own
-/// direct path is followed instead.
-fn through_merge(
-    form: &FormDom,
-    made: &[Option<usize>],
-    nodes: &[Node],
-    target: usize,
-    binding: &Binding,
-) -> Option<Result<usize, String>> {
-    let root = *form.roots().first()?;
-    let mut found = Vec::new();
+impl Bindings<'_> {
+    /// What the template's container `target` binds in the packet, as the merge bound it once
+    /// re-normalisation is done (pages 181–210): the element of a direct, an ancestor, a sibling,
+    /// a global or an explicit match, or the attribute of page 202's step 3. `Ok(None)` where it
+    /// binds nothing the packet holds — no record, a binding to nothing, no data matched, or a node
+    /// the merge made (pages 199 and 210), which exists only in the Data DOM until a save writes
+    /// it. Where the merge does not answer — refused, empty, or a container it made several form
+    /// nodes of — the template's own direct path does, as the writer's does (ADR 7534).
+    ///
+    /// # Errors
+    ///
+    /// [`super::template::Unbindable`]: a binding this module does not follow.
+    pub fn bound(&self, target: usize) -> Result<Option<Bound>, super::template::Unbindable> {
+        let binding = self.template.binding(target)?;
+        if let Some(form) = &self.form
+            && let Some(&Some(node)) = self.instances.get(&target)
+        {
+            return Ok(match form.data_of(node) {
+                Some(DataNode::Element(element)) => Some(Bound::Element(element)),
+                Some(DataNode::Attribute { element, at }) => Some(Bound::Attribute { element, at }),
+                Some(DataNode::Created(_)) | None => None,
+            });
+        }
+        Ok(self.datasets.direct(binding).map(Bound::Element))
+    }
+
+    /// The text of the data value the field named `field` binds, as [`Datasets::value`] says.
+    #[must_use]
+    pub fn value(&self, field: &str) -> Option<String> {
+        let target = self.template.resolve(field)?;
+        let tree = &self.datasets.tree;
+        // not a repair: a binding this module does not follow declines (None): no data value is
+        //   read, and nothing is put in place of one.
+        match self.bound(target).ok()?? {
+            Bound::Attribute { element, at } => tree
+                .get(element)?
+                .attributes
+                .get(at)
+                .map(|(_, value)| value.clone()),
+            Bound::Element(found) => {
+                let element = tree.get(found)?;
+                if element.children.is_empty() {
+                    return Some(element.text.clone());
+                }
+                let values: Vec<&str> = element
+                    .children
+                    .iter()
+                    .filter_map(|&child| tree.get(child))
+                    .map(|child| child.text.as_str())
+                    .collect();
+                Some(values.join("\n"))
+            }
+        }
+    }
+}
+
+/// Each template container's one form node in the first record's Form DOM, `None` for a
+/// container the merge made several form nodes of there.
+fn instances(form: &FormDom) -> HashMap<usize, Option<usize>> {
+    let mut instances: HashMap<usize, Option<usize>> = HashMap::new();
+    let Some(&root) = form.roots().first() else {
+        return instances;
+    };
     let mut pending = vec![root];
     while let Some(at) = pending.pop() {
-        let node = form.node(at)?;
-        if node.template == target {
-            found.push(at);
-        }
+        let Some(node) = form.node(at) else {
+            continue;
+        };
+        instances
+            .entry(node.template)
+            .and_modify(|one| *one = None)
+            .or_insert(Some(at));
         pending.extend(node.children.iter().rev());
     }
-    let [only] = found.as_slice() else {
-        return None;
-    };
-    Some(match form.data_of(*only) {
-        Some(DataNode::Element(element)) => nodes
-            .iter()
-            .position(|n| n.origin == Some(element))
-            .ok_or_else(|| "its data value is not in the packet".to_owned()),
-        Some(DataNode::Created(index)) => made
-            .get(index)
-            .copied()
-            .flatten()
-            .ok_or_else(|| "the data value the merge made for it was not written".to_owned()),
-        Some(DataNode::Attribute { .. }) => Err(
-            "its data value is an attribute of a data value (XFA 3.3 page 202), which this writer \
-             does not write"
-                .to_owned(),
-        ),
-        None if matches!(binding, Binding::Global(..)) => Err(
-            "it is bound globally, and no data value of its name is outside the record".to_owned(),
-        ),
-        None => Err(
-            "the merge binds it to no data value, and with re-normalisation off (its config's \
-             adjustData, XFA 3.3 page 891) none is made for it"
-                .to_owned(),
-        ),
-    })
+    instances
 }
 
 /// Follows `steps` from `from`, adding a node where the data lacks one and `create` allows.
@@ -733,6 +931,7 @@ fn descend(
                     origin: None,
                     children: Vec::new(),
                     content: None,
+                    attributes: Vec::new(),
                 });
                 if let Some(parent) = nodes.get_mut(at) {
                     parent.children.push(added);
@@ -1138,7 +1337,7 @@ pub fn item(container: &Container, which: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Datasets};
+    use super::{Bound, Change, Datasets};
     use crate::config::Config;
     use crate::locale::LocaleSet;
     use crate::template::Template;
@@ -1359,5 +1558,242 @@ mod tests {
             assert!(after.data_of(at).is_some(), "node {at} is bound");
         }
         assert_eq!(again.value(&t, "A.E.D").as_deref(), Some("new"));
+    }
+
+    const XFA_DATA: &str = "http://www.xfa.org/schema/xfa-data/1.0/";
+
+    /// A packet whose `xfa:data` holds `data`.
+    fn packet(data: &str) -> Datasets {
+        datasets(&format!(
+            "<xfa:datasets xmlns:xfa=\"{XFA_DATA}\"><xfa:data>{data}</xfa:data></xfa:datasets>"
+        ))
+    }
+
+    /// The local name of the packet element a container binds, or the attribute's.
+    fn bound_name(d: &Datasets, t: &Template, field: &str) -> Option<String> {
+        let target = t.resolve(field).expect("a field");
+        match d.bound(t, target).expect("followed")? {
+            Bound::Element(at) => d.tree().get(at).map(|e| e.local.to_string()),
+            Bound::Attribute { element, at } => d
+                .tree()
+                .get(element)?
+                .attributes
+                .get(at)
+                .map(|(name, _)| format!("@{name}")),
+        }
+    }
+
+    /// The readers answer what the merge bound, one test a match kind: a direct match (page
+    /// 181), an ancestor match where the data has no group for the subform (page 185), page
+    /// 202's attribute of a data value, and a sibling match where the data encloses a portion in
+    /// a group of its own (pages 186–188, Example 4.54). The template's direct path names
+    /// nothing for the last three.
+    #[test]
+    fn the_readers_follow_the_merges_bindings_by_match_kind() {
+        let t = template(
+            "<template><subform name=\"registration\"><field name=\"first\"/>\
+             <subform name=\"address\"><field name=\"street\"/><field name=\"city\"/>\
+             <field name=\"apt\"/></subform></subform></template>",
+        );
+        let d = packet(
+            "<registration><first>Jack</first><street apt=\"2\">99 Candlestick Lane</street>\
+             <city>London</city></registration>",
+        );
+        let value = |field: &str| d.value(&t, field);
+        assert_eq!(value("registration.first").as_deref(), Some("Jack"));
+        assert_eq!(
+            value("registration.address.city").as_deref(),
+            Some("London")
+        );
+        assert_eq!(
+            value("registration.address.street").as_deref(),
+            Some("99 Candlestick Lane")
+        );
+        assert_eq!(value("registration.address.apt").as_deref(), Some("2"));
+        assert_eq!(
+            bound_name(&d, &t, "registration.address.apt").as_deref(),
+            Some("@apt")
+        );
+        let direct = |field: &str| {
+            let binding = t
+                .binding(t.resolve(field).expect("a field"))
+                .expect("followed");
+            d.direct(binding)
+        };
+        assert_eq!(direct("registration.address.city"), None);
+        assert_eq!(direct("registration.address.apt"), None);
+
+        let t = template(
+            "<template><subform name=\"registration\"><subform name=\"address\">\
+             <field name=\"first\"/><field name=\"city\"/></subform></subform></template>",
+        );
+        let d = packet(
+            "<registration><first>Jack</first><address><city>London</city></address>\
+             </registration>",
+        );
+        assert_eq!(
+            d.value(&t, "registration.address.first").as_deref(),
+            Some("Jack")
+        );
+        assert_eq!(
+            d.value(&t, "registration.address.city").as_deref(),
+            Some("London")
+        );
+        let binding = t
+            .binding(t.resolve("registration.address.first").expect("a field"))
+            .expect("followed");
+        assert_eq!(d.direct(binding), None);
+    }
+
+    /// Page 200: a node a match bound is not bound again. The ancestor match of `g.x`, merged
+    /// first in document order, takes the record's first `x`, so the root's own `x` binds the
+    /// second, where the template's direct path names the first.
+    #[test]
+    fn a_consumed_node_is_not_the_one_the_reader_names() {
+        let t = template(
+            "<template><subform name=\"form\"><subform name=\"g\"><field name=\"x\"/>\
+             </subform><field name=\"x\"/></subform></template>",
+        );
+        let d = packet("<form><x>A</x><x>B</x></form>");
+        assert_eq!(d.value(&t, "form.g.x").as_deref(), Some("A"));
+        assert_eq!(d.value(&t, "form.x").as_deref(), Some("B"));
+        let binding = t
+            .binding(t.resolve("form.x").expect("a field"))
+            .expect("followed");
+        let named = d.direct(binding).and_then(|at| d.tree().get(at));
+        assert_eq!(named.map(|e| e.text.as_str()), Some("A"));
+    }
+
+    /// Page 202's attribute binding written: the value goes into the attribute, escaped for an
+    /// attribute value (XML 1.0 sections 2.3 and 3.3.3), every other byte of the start tag kept,
+    /// and the packet read back binds the attribute again and reads the value written.
+    #[test]
+    fn a_field_bound_to_an_attribute_is_written_into_it() {
+        let t = template(
+            "<template><subform name=\"registration\"><field name=\"street\"/>\
+             <field name=\"apt\"><ui><textEdit/></ui></field></subform></template>",
+        );
+        let d = packet("<registration><street  apt = '2' x=\"y\">99</street></registration>");
+        let written = "3 \"b\"\tc";
+        let kept = d.keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[(
+                "registration.apt".to_owned(),
+                Change::Text(written.to_owned()),
+            )],
+        );
+        assert!(kept.unkept.is_empty(), "{:?}", kept.unkept);
+        let text = kept.text.expect("a change writes the packet");
+        assert!(
+            text.contains("<street  apt = '3 &quot;b&quot;&#x9;c' x=\"y\">99</street>"),
+            "{text}"
+        );
+        let again = datasets(&text);
+        assert_eq!(
+            again.value(&t, "registration.apt").as_deref(),
+            Some(written)
+        );
+        assert_eq!(
+            bound_name(&again, &t, "registration.apt").as_deref(),
+            Some("@apt")
+        );
+        assert_eq!(
+            again.value(&t, "registration.street").as_deref(),
+            Some("99")
+        );
+    }
+
+    /// Pages 172, 182 and 213: an empty merge gives each field the template's default, and the
+    /// Data DOM made for it under `adjustData` `1` carries those values — a record named as the
+    /// root subform, a group for each subform, a value for each field — so a save writes them
+    /// with the change around them, and the packet read back holds the defaults.
+    #[test]
+    fn an_empty_merge_makes_data_holding_the_template_defaults() {
+        use crate::merge::{FormDom, MergeOptions};
+        let t = template(
+            "<template><subform name=\"order\">\
+             <field name=\"name\"><ui><textEdit/></ui><value><text>anon</text></value></field>\
+             <subform name=\"customer\"><field name=\"city\"><ui><textEdit/></ui></field>\
+             <field name=\"zip\"><ui><textEdit/></ui><value><text>8010</text></value></field>\
+             </subform></subform></template>",
+        );
+        let d = datasets(&format!(
+            "<xfa:datasets xmlns:xfa=\"{XFA_DATA}\"><xfa:data/></xfa:datasets>"
+        ));
+        let form = FormDom::merge(&t, Some(&d), &MergeOptions::default()).expect("merges");
+        assert!(form.is_empty_merge());
+        assert_eq!(
+            d.written(&form).as_deref(),
+            Ok(
+                "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data>\
+                 <order><name>anon</name><customer><city></city><zip>8010</zip></customer>\
+                 </order></xfa:data></xfa:datasets>"
+            )
+        );
+        let kept = d.keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[(
+                "order.customer.city".to_owned(),
+                Change::Text("Graz".to_owned()),
+            )],
+        );
+        assert!(kept.unkept.is_empty(), "{:?}", kept.unkept);
+        let again = datasets(&kept.text.expect("a change writes the packet"));
+        assert_eq!(again.value(&t, "order.name").as_deref(), Some("anon"));
+        assert_eq!(
+            again.value(&t, "order.customer.city").as_deref(),
+            Some("Graz")
+        );
+        assert_eq!(
+            again.value(&t, "order.customer.zip").as_deref(),
+            Some("8010")
+        );
+        let after = FormDom::merge(&t, Some(&again), &MergeOptions::default()).expect("merges");
+        assert!(!after.is_empty_merge());
+        assert!(
+            after.data_dom().appends.is_empty(),
+            "{:?}",
+            after.data_dom()
+        );
+    }
+
+    /// Page 891's `adjustData` `0` forbids altering the Data DOM, so an empty merge makes no
+    /// default data and a save still says the packet holds no group for the form; a root subform
+    /// with no name gives the record no name, which the merge says (page 182).
+    #[test]
+    fn an_empty_merge_makes_no_data_where_it_may_not_or_cannot() {
+        use crate::config::AdjustData;
+        use crate::merge::{FormDom, MergeOptions};
+        let d = datasets(&format!(
+            "<xfa:datasets xmlns:xfa=\"{XFA_DATA}\"><xfa:data/></xfa:datasets>"
+        ));
+        let t = template(
+            "<template><subform name=\"order\"><field name=\"name\"/></subform></template>",
+        );
+        let options = MergeOptions {
+            adjust_data: AdjustData::Leave,
+            ..MergeOptions::default()
+        };
+        let form = FormDom::merge(&t, Some(&d), &options).expect("merges");
+        assert_eq!(form.data_dom().made, []);
+        let unnamed = template("<template><subform><field name=\"name\"/></subform></template>");
+        let form = FormDom::merge(&unnamed, Some(&d), &MergeOptions::default()).expect("merges");
+        assert_eq!(form.data_dom().made, []);
+        assert!(
+            form.declined()
+                .iter()
+                .any(|declined| declined.reason.contains("root subform has no name")),
+            "{:?}",
+            form.declined()
+        );
+        let kept = d.keep(
+            &unnamed,
+            (&LocaleSet::default(), &Config::default()),
+            &[("name".to_owned(), Change::Text("x".to_owned()))],
+        );
+        assert_eq!(kept.text, None);
+        assert_eq!(kept.unkept.len(), 1);
     }
 }

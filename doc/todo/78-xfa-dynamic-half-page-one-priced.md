@@ -195,13 +195,13 @@ past the minimum for their contents' indirect matches, page 346's greedy matchin
 **The third round**:
 - **built (ADRs 7533, 7534)**: re-normalisation (step 4, pages 203–210) under the config's
   `adjustData` (page 891), and the `datasets` writer binding through the merge and writing its Data
-  DOM — made nodes appended, moved elements cut and appended (page 205). A field bound to an
-  attribute (page 202) is named unkept rather than written into the attribute;
+  DOM — made nodes appended, moved elements cut and appended (page 205);
+- **built (ADRs 7541, 7542)**: the readers redaction and the hybrid save use answer what the merge
+  bound (pages 181–202), a field bound to an attribute is written into it (page 202), and an empty
+  merge's Data DOM carries the template's default values (pages 172, 182 and 213);
 - `matchTemplate` mode (page 172), the data description (chapter 5), relational data (page 988);
 - the instance manager `_name` and its `occur` copy (page 354), which the script object model reads;
-- bind to properties, `setProperty` and `bindItems` (step 5, pages 210–213), and the template's
-  default values in an empty merge (pages 182 and 213), which the template read whole (section 4's
-  first row) supplies.
+- bind to properties, `setProperty` and `bindItems` (step 5, pages 210–213).
 
 ## 4b. The layout, slice by slice
 
