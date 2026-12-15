@@ -112,12 +112,7 @@ const READ: &[(&str, &str, &str)] = &[
     (
         "pdf-syntax/src/xref.rs",
         "in_use",
-        "bounded: same: capacity <= budget (MAX_XREF_ENTRIES, xref.rs:762) asked at xref.rs:1841-1850",
-    ),
-    (
-        "pdf-syntax/src/xref.rs",
-        "capacity",
-        "bounded: /Index count min(data records) then <= budget else PastBudget (xref.rs:1841-1850; MAX_XREF_ENTRIES :762)",
+        "bounded: entries.len() of a classic section's entries already read and held (Statements::of_classic)",
     ),
     (
         "pdf-model/src/aform/number.rs",

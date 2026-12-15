@@ -54,6 +54,9 @@ left it open. The construction above contains it: a section never asked for is n
 
 ## The decision
 
+> **Amended by ADR 7485 (session 2910)**: the measurement put filing at 30.5 M of the open's 59.85 M
+> instructions and the decode at 24.65 M, so the index was built; ADR 7486 moved the launch band.
+
 The construction is not built in this round. Lane 3 holds the one performance slot, and principle
 2's rule is that an optimisation is justified by a benchmark. The build round does four things, in
 this order:

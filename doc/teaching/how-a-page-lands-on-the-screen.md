@@ -99,15 +99,18 @@ The steps for an object, in the order a reader takes them:
    `FileBytes::whole`). There is deliberately no `Deref` from `FileBytes` to a slice, because a
    slice of the whole file is exactly what a reader of a large file must not need, because
    `CLAUDE.md` principle 2 asks that a 500-page document reach its first page no slower than a
-   5-page one. Step 2 is where the open does not yet meet that.
+   5-page one. Step 2 is where the open still grows with the file, by the decode of its
+   cross-reference streams.
    `file.rs::read_file` still exists, returning the whole file as a `Vec<u8>`, for a caller that
    has to hold the bytes; a `FileBytes` takes such a `Vec` without copying it, and the
    interpretation is the same function of the bytes either way.
 2. **Find the cross-reference table.** `crates/pdf-syntax/src/xref.rs::read` follows the trailer's
    `startxref` to the newest section and then its `/Prev` chain, and produces an `XrefTable` that
-   answers `location(n)`. It reads and files every entry of every section before it answers one,
-   so this is the part of the open that grows with the file. ADR 7414 argues the lazy index that
-   would answer from the records page one needs. What the lexer and the parser repair in a table, a
+   answers `location(n)`. It reads every section's frame and keeps each cross-reference stream's
+   decoded records, and a lookup reads the one record its number falls in, newest section first;
+   the whole chain is filed only when a question about every number is asked (ADR 7485). Flate has
+   no random access, so the stream's decode is the part of the open that still grows with the
+   file. What the lexer and the parser repair in a table, a
    trailer or a stream's dictionary goes into the table's repair log, which the document takes
    (ADR 7413). §7.5.4 says what the table is for:
 

@@ -20,6 +20,7 @@
 //! decryption a table being built cannot have, so it is [`crate::Document`]'s second phase.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 use crate::error::{SyntaxError, SyntaxResult};
 use crate::file::FileBytes;
@@ -53,14 +54,23 @@ pub enum Location {
 /// as runs and in-use ones apiece** (ADR 3257): a cross-reference stream states a
 /// million free entries in a few bytes, and a free entry names nothing a reader keeps, so what the
 /// table costs follows the objects the file has rather than the numbers it skips.
+///
+/// **A lookup reads one record of each section it asks, and the whole table is filed only when a
+/// question about the whole chain is asked** (ADR 7485). §7.5.4 NOTE 1 says the fixed-width entry
+/// "permits entries in the table to be accessed randomly", and Table 17's records are `/W`'s fixed
+/// width, so [`Self::location`] walks the sections newest first and decodes the one record of each
+/// that its number falls in; §7.5.6's precedence is then the first section that states the number.
+/// What the open read and what a lookup reads are both functions of the file's bytes alone, so the
+/// table stays one: the chain filed later gives every number the answer a lookup gave (the test
+/// `the_lazy_index_and_the_filed_table_agree` holds the two readings to it).
 #[derive(Debug, Clone, Default)]
 pub struct XrefTable {
-    /// The in-use entries that won: each number's most recent statement, where it names an object.
-    entries: BTreeMap<u32, Location>,
-    /// Every number some section stated free. A number may be here and in `entries` at once — an
-    /// update that reuses a freed number — and `entries` answers where it is; this answers only
-    /// whether the file described the number at all.
-    free: FreeRuns,
+    /// Every section read, in read order — newest first, a hybrid file's `/XRefStm` between its
+    /// own section and the older one — each able to answer for one number.
+    sections: Vec<Stated>,
+    /// The whole chain filed under §7.5.6's precedence, built on the first question that needs
+    /// every number (ADR 7485), or at construction for a table that has no sections to ask.
+    whole: OnceLock<Whole>,
     trailer: Dictionary,
     /// How the table was obtained, for diagnostics and for the comparison report.
     recovered_by_scan: bool,
@@ -135,7 +145,50 @@ impl XrefTable {
     /// Returns the location of an object, if known.
     #[must_use]
     pub fn location(&self, number: u32) -> Option<Location> {
-        self.entries.get(&number).copied()
+        match self.filed_or_lazy() {
+            Some(whole) => whole.entries.get(&number).copied(),
+            None => self.stated(number).and_then(Entry::location),
+        }
+    }
+
+    /// The whole chain filed, built on the first ask (ADR 7485).
+    fn whole(&self) -> &Whole {
+        self.whole.get_or_init(|| Whole::of(&self.sections))
+    }
+
+    /// The filed table where one exists or a lookup should not walk the sections, and `None`
+    /// where a lookup reads one record of each section instead.
+    ///
+    /// A chain of many sections is filed at its first lookup, because a number every update left
+    /// alone is asked of every section before the oldest answers, and past [`LAZY_SECTIONS`] that
+    /// walk costs a lookup more than the filing it saves.
+    fn filed_or_lazy(&self) -> Option<&Whole> {
+        if self.sections.len() > LAZY_SECTIONS {
+            return Some(self.whole());
+        }
+        self.whole.get()
+    }
+
+    /// What the sections say of `number`: the entry of the most recent section that states it, in
+    /// use or free, and `None` where no section does. §7.5.6 decides by the most recent statement, and the sections are held
+    /// newest first, so the first section that states the number answers.
+    fn stated(&self, number: u32) -> Option<Entry> {
+        self.sections
+            .iter()
+            .find_map(|section| section.statement(number))
+    }
+
+    /// Changes the filed table, filing it first: a scan, a revision laid over and a compressed
+    /// object entered all change the whole chain's answer, so they act on [`Whole`].
+    fn with_whole_mut<T>(&mut self, change: impl FnOnce(&mut Whole) -> T) -> T {
+        // not a repair: the chain filed from its own sections is what a table not yet filed holds.
+        let mut whole = self
+            .whole
+            .take()
+            .unwrap_or_else(|| Whole::of(&self.sections));
+        let changed = change(&mut whole);
+        self.whole = OnceLock::from(whole);
+        changed
     }
 
     /// Returns the trailer dictionary.
@@ -204,13 +257,18 @@ impl XrefTable {
     /// A number the newest section deleted is not one of them.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.whole().entries.len()
     }
 
     /// Returns `true` if no objects are known.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        // The newest section has nothing newer to outrank it, so one in-use entry of its own
+        // answers without filing the chain, which the open asks of every table it reads.
+        if self.whole.get().is_none() && self.sections.first().is_some_and(Stated::states_in_use) {
+            return false;
+        }
+        self.whole().entries.is_empty()
     }
 
     /// Returns every known object number, ascending.
@@ -218,7 +276,7 @@ impl XrefTable {
     /// A deleted number names nothing, so it is not yielded: every caller of this is walking
     /// the file's objects to ask each one a question.
     pub fn object_numbers(&self) -> impl Iterator<Item = u32> {
-        self.entries.keys().copied()
+        self.whole().entries.keys().copied()
     }
 
     /// The highest object number any cross-reference section of this file stated.
@@ -237,12 +295,13 @@ impl XrefTable {
     /// `None` only for a table that states nothing, which [`crate::Document::empty`]'s is.
     #[must_use]
     pub fn highest_stated_number(&self) -> Option<u32> {
-        let filed = self
+        let whole = self.whole();
+        let filed = whole
             .entries
             .keys()
             .next_back()
             .copied()
-            .max(self.free.highest());
+            .max(whole.free.highest());
         let unread = self
             .unread
             .iter()
@@ -356,15 +415,18 @@ impl XrefTable {
         &mut self,
         entries: impl IntoIterator<Item = (u32, Location)>,
     ) -> usize {
-        let mut entered = 0_usize;
-        for (number, location) in entries {
-            if !self.recovered_by_scan && self.describes(number) {
-                continue;
+        let recovered_by_scan = self.recovered_by_scan;
+        self.with_whole_mut(|whole| {
+            let mut entered = 0_usize;
+            for (number, location) in entries {
+                if !recovered_by_scan && whole.describes(number) {
+                    continue;
+                }
+                whole.entries.insert(number, location);
+                entered = entered.saturating_add(1);
             }
-            self.entries.insert(number, location);
-            entered = entered.saturating_add(1);
-        }
-        entered
+            entered
+        })
     }
 
     /// Returns `true` if this table was rebuilt by scanning rather than read from the file.
@@ -409,7 +471,10 @@ impl XrefTable {
 
     /// Whether some section described `number`, in use or free.
     fn describes(&self, number: u32) -> bool {
-        self.entries.contains_key(&number) || self.free.contains(number)
+        match self.filed_or_lazy() {
+            Some(whole) => whole.describes(number),
+            None => self.stated(number).is_some(),
+        }
     }
 
     /// Files every section's entries at once, the first writer of each number winning.
@@ -437,7 +502,7 @@ impl XrefTable {
     /// recent free statement; an in-use entry then survives only where no free statement made
     /// before it in read order covers its number. Both are sorted by number, so that test is one
     /// walk of the two lists side by side rather than a search per entry.
-    fn fill(&mut self, stated: Statements) {
+    fn fill(stated: Statements) -> Whole {
         let Statements { mut in_use, free } = stated;
         // Sections are appended in read order, so the last entry's section is the oldest that
         // stated anything in use.
@@ -464,11 +529,13 @@ impl XrefTable {
                     .is_some_and(|run| run.first <= filed.number && run.section < filed.section)
             });
         }
-        self.entries = in_use
-            .into_iter()
-            .map(|filed| (filed.number, filed.location))
-            .collect();
-        self.free = FreeRuns::of_ascending(&cover);
+        Whole {
+            entries: in_use
+                .into_iter()
+                .map(|filed| (filed.number, filed.location))
+                .collect(),
+            free: FreeRuns::of_ascending(&cover),
+        }
     }
 
     /// Lays one section's entries and trailer over this table, the section winning.
@@ -482,22 +549,25 @@ impl XrefTable {
     /// A section's free runs are laid before its in-use entries, which is the precedence
     /// [`Self::fill`] gives a number one section states both ways.
     fn lay_over(&mut self, section: &Section) {
-        for run in &section.entries.free {
-            let end = run.end();
-            let freed: Vec<u32> = self
-                .entries
-                .range(run.first..)
-                .map(|(&number, _)| number)
-                .take_while(|&number| u64::from(number) < end)
-                .collect();
-            for number in freed {
-                self.entries.remove(&number);
+        let statements = section.entries.statements();
+        self.with_whole_mut(|whole| {
+            for run in &statements.free {
+                let end = run.end();
+                let freed: Vec<u32> = whole
+                    .entries
+                    .range(run.first..)
+                    .map(|(&number, _)| number)
+                    .take_while(|&number| u64::from(number) < end)
+                    .collect();
+                for number in freed {
+                    whole.entries.remove(&number);
+                }
+                whole.free.insert(run.first, end);
             }
-            self.free.insert(run.first, end);
-        }
-        for filed in &section.entries.in_use {
-            self.entries.insert(filed.number, filed.location);
-        }
+            for filed in &statements.in_use {
+                whole.entries.insert(filed.number, filed.location);
+            }
+        });
         self.stated_past_size = self.stated_past_size.max(section.past_size);
         for (key, value) in section.trailer.iter() {
             self.trailer.insert(key.clone(), value.clone());
@@ -563,7 +633,7 @@ impl FreeRun {
 /// §7.5.8.2's `/Index` defaults to `[0 Size]`, so a conforming cross-reference stream may state
 /// millions of free entries in a few hundred bytes; an in-use entry is held apiece because it
 /// names an object the file must contain, and [`MAX_XREF_ENTRIES`] bounds those.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Statements {
     /// In-use entries, in the order the sections state them.
     in_use: Vec<Filed>,
@@ -613,14 +683,384 @@ impl Statements {
         }
         statements
     }
+}
 
-    /// Appends another section's statements after these.
-    fn append(&mut self, mut later: Self) {
-        self.in_use.append(&mut later.in_use);
-        self.free.append(&mut later.free);
+/// How many sections a chain may have and still be asked one section at a time (ADR 7485).
+///
+/// A lookup asks the sections newest first until one states the number, so an object no update
+/// touched costs one record read per section. Page one names a few dozen objects, which a walk of
+/// a handful of sections answers for a fraction of what filing the chain costs; a file of hundreds
+/// of incremental updates would pay that walk on every object it resolves, so past this many
+/// sections the chain is filed at its first lookup, as it was filed at open before ADR 7485.
+const LAZY_SECTIONS: usize = 16;
+
+/// How many `/Index` runs one cross-reference stream may state and still be read a record at a time.
+///
+/// A lookup looks for its number in every run of a section, because two runs may state one
+/// number and the first in-use statement wins; a stream of a few runs (ISO 32000-2's has one)
+/// is answered in a few comparisons, and one of thousands is filed once, sorted, instead.
+const LAZY_RUNS: usize = 64;
+
+/// The decoded cross-reference stream bytes a chain keeps to be read later (ADR 7485).
+///
+/// A stream kept for lookup holds its records, where a filed one holds an entry per in-use
+/// object and nothing per free one (ADR 3257); a chain of streams stating millions of free
+/// entries would otherwise hold every one of their bytes for the document's life. Past this many
+/// bytes, a section is filed when it is read, which is how every section was read before.
+const MAX_RETAINED_RECORD_BYTES: usize = 32 << 20;
+
+/// The whole chain filed under §7.5.6's precedence: the in-use entries that won, each number's most
+/// recent statement where it names an object, and every number some section stated free.
+///
+/// A number may be free and in `entries` at once — an update that reuses a freed number — and
+/// `entries` answers where it is; `free` answers only whether the file described it at all.
+#[derive(Debug, Clone, Default)]
+struct Whole {
+    entries: BTreeMap<u32, Location>,
+    free: FreeRuns,
+}
+
+impl Whole {
+    /// Files the sections, given in read order, as [`XrefTable::fill`] files every statement.
+    fn of(sections: &[Stated]) -> Self {
+        let mut statements = Statements::default();
+        for (position, section) in sections.iter().enumerate() {
+            // not a repair: at most two sections per `MAX_XREF_SECTIONS` step, so the position fits.
+            let position = u32::try_from(position).unwrap_or(u32::MAX);
+            section.push_onto(&mut statements, position);
+        }
+        XrefTable::fill(statements)
+    }
+
+    fn describes(&self, number: u32) -> bool {
+        self.entries.contains_key(&number) || self.free.contains(number)
     }
 }
 
+/// One section's statements, held so that it can answer for one number.
+#[derive(Debug, Clone)]
+enum Stated {
+    /// Filed when read: a classic table, tokenised entry by entry because its 20-byte layout "is
+    /// widely got wrong" ([`read_classic_table`]), and a stream past [`LAZY_RUNS`] or
+    /// [`MAX_RETAINED_RECORD_BYTES`].
+    Indexed(Indexed),
+    /// A cross-reference stream's decoded records, read one at a time.
+    Records(StreamRecords),
+}
+
+impl Stated {
+    /// What this section says of `number`, in [`XrefTable::stated`]'s shape.
+    fn statement(&self, number: u32) -> Option<Entry> {
+        match self {
+            Self::Indexed(indexed) => indexed.statement(number),
+            Self::Records(records) => records.statement(number),
+        }
+    }
+
+    /// Whether this section states some number in use.
+    fn states_in_use(&self) -> bool {
+        match self {
+            Self::Indexed(indexed) => !indexed.in_use.is_empty(),
+            Self::Records(records) => records.statements().any(|(_, location)| location.is_some()),
+        }
+    }
+
+    /// The number of in-use entries this section states, which [`MAX_XREF_ENTRIES`] counts.
+    fn in_use_count(&self) -> usize {
+        match self {
+            Self::Indexed(indexed) => indexed.stated_in_use,
+            Self::Records(records) => records.in_use_count(),
+        }
+    }
+
+    fn push_onto(&self, statements: &mut Statements, position: u32) {
+        match self {
+            Self::Indexed(indexed) => indexed.push_onto(statements, position),
+            Self::Records(records) => records.push_onto(statements, position),
+        }
+    }
+}
+
+/// One section's statements sorted by number: the in-use entry that section states first for each
+/// number, and the free runs it states, painted into ascending runs that do not overlap.
+///
+/// Within one section an in-use statement outranks a free one and the earlier of two in-use ones
+/// wins, which is the precedence [`XrefTable::fill`] gives statements of one read position.
+#[derive(Debug, Clone, Default)]
+struct Indexed {
+    in_use: Vec<(u32, Location)>,
+    free: Vec<FreeRun>,
+    /// The in-use entries as read, a number stated twice counted twice: what
+    /// [`MAX_XREF_ENTRIES`] was charged for this section.
+    stated_in_use: usize,
+}
+
+impl Indexed {
+    fn of(statements: Statements) -> Self {
+        let Statements { mut in_use, free } = statements;
+        let stated_in_use = in_use.len();
+        in_use.sort_by_key(|filed| filed.number);
+        in_use.dedup_by_key(|filed| filed.number);
+        Self {
+            stated_in_use,
+            in_use: in_use
+                .into_iter()
+                .map(|filed| (filed.number, filed.location))
+                .collect(),
+            free: cover_of(free),
+        }
+    }
+
+    fn statement(&self, number: u32) -> Option<Entry> {
+        if let Ok(at) = self
+            .in_use
+            .binary_search_by_key(&number, |&(stated, _)| stated)
+        {
+            return self
+                .in_use
+                .get(at)
+                .map(|&(_, location)| Entry::At(location));
+        }
+        let after = self.free.partition_point(|run| run.first <= number);
+        after
+            .checked_sub(1)
+            .and_then(|at| self.free.get(at))
+            .is_some_and(|run| u64::from(number) < run.end())
+            .then_some(Entry::Deleted)
+    }
+
+    fn push_onto(&self, statements: &mut Statements, position: u32) {
+        statements
+            .in_use
+            .extend(self.in_use.iter().map(|&(number, location)| Filed {
+                number,
+                section: position,
+                location,
+            }));
+        statements.free.extend(self.free.iter().map(|run| FreeRun {
+            section: position,
+            ..*run
+        }));
+    }
+}
+
+/// A cross-reference stream's decoded data, kept so that a lookup reads the one record its number
+/// falls in (ADR 7485).
+///
+/// §7.5.8.2's records are each `/W`'s sum of bytes wide, and `/Index`'s pairs place each number's
+/// record by arithmetic: the `runs` are those pairs as far as the data carries them, each
+/// with the record its first number starts at, so a record cut off by the end of the data or
+/// numbered past `u32` is in no run. Flate has no random access, so the data is still inflated
+/// whole at open; what this saves is the filing, measured in ADR 7485.
+#[derive(Clone)]
+struct StreamRecords {
+    data: Arc<[u8]>,
+    row: usize,
+    layout: RecordLayout,
+    runs: Vec<RecordRun>,
+    base: usize,
+    /// The section's `/Size`, past which an in-use record is ignored (Table 15, ADR 5933).
+    size: Option<u32>,
+}
+
+/// One `/Index` pair as read: `count` numbers from `first`, whose records start at `record`.
+#[derive(Debug, Clone, Copy)]
+struct RecordRun {
+    first: u32,
+    count: u32,
+    record: usize,
+}
+
+impl std::fmt::Debug for StreamRecords {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StreamRecords")
+            .field("bytes", &self.data.len())
+            .field("row", &self.row)
+            .field("runs", &self.runs)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Records decoded on this thread, which the test of the lazy index counts.
+    static RECORDS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl StreamRecords {
+    /// Places `index`'s records in `data`, in `/Index`'s order, and answers where the data stopped
+    /// carrying whole records — the subsection's place in `/Index`, its first number and the
+    /// record reached — if it stopped before `/Index` did. A pair whose first number is not an
+    /// object number places nothing and takes no records, and a record numbered past `u32` takes
+    /// its bytes and is in no run.
+    fn of(
+        data: Arc<[u8]>,
+        row: usize,
+        layout: RecordLayout,
+        index: &[i64],
+        base: usize,
+    ) -> (Self, Option<Stopped>) {
+        // not a repair: this reader's count of the whole records the data carries.
+        let total = data.len().checked_div(row).unwrap_or(0);
+        let mut cursor = 0_usize;
+        let mut runs = Vec::new();
+        let mut stopped = None;
+        for (pair_index, pair) in index.chunks(2).enumerate() {
+            let (Some(&first), Some(&count)) = (pair.first(), pair.get(1)) else {
+                break;
+            };
+            let Ok(first) = u32::try_from(first) else {
+                continue;
+            };
+            // not a repair: a negative `/Index` count states no records, and what follows are
+            // guards on this reader's own counts, which the decoded data bounds.
+            let wanted = u64::try_from(count.max(0)).unwrap_or(0);
+            let carried =
+                wanted.min(u64::try_from(total.saturating_sub(cursor)).unwrap_or(u64::MAX));
+            let numbered = carried.min(u64::from(u32::MAX.saturating_sub(first)).saturating_add(1));
+            if numbered > 0 {
+                // not a repair: `numbered` is at most the records the data carries.
+                runs.push(RecordRun {
+                    first,
+                    count: u32::try_from(numbered).unwrap_or(u32::MAX),
+                    record: cursor,
+                });
+            }
+            // not a repair: guards on this reader's own counts, which the decoded data bounds.
+            cursor = cursor.saturating_add(usize::try_from(carried).unwrap_or(usize::MAX));
+            if carried < wanted {
+                stopped = Some((
+                    pair_index,
+                    first,
+                    i64::try_from(carried).unwrap_or(i64::MAX),
+                ));
+                break;
+            }
+        }
+        let records = Self {
+            data,
+            row,
+            layout,
+            runs,
+            base,
+            size: None,
+        };
+        (records, stopped)
+    }
+
+    /// The record at position `at`, counted from the first.
+    fn entry(&self, at: usize) -> Option<Entry> {
+        #[cfg(test)]
+        RECORDS_READ.with(|read| read.set(read.get().saturating_add(1)));
+        let start = at.checked_mul(self.row)?;
+        let record = self.data.get(start..start.checked_add(self.row)?)?;
+        entry_location(record, &self.layout, self.base)
+    }
+
+    /// A record's statement once Table 15's `/Size` rule has been applied: `None` where it is an
+    /// in-use entry numbered past the section's `/Size`, which this reader ignores.
+    fn kept(&self, number: u32, entry: Entry) -> Option<Entry> {
+        match entry {
+            Entry::At(_) if self.size.is_some_and(|size| number > size) => None,
+            kept => Some(kept),
+        }
+    }
+
+    /// Every numbered record, in the order the stream holds them, with its entry.
+    fn records(&self) -> impl Iterator<Item = (u32, Option<Entry>)> + '_ {
+        self.records_from(0)
+    }
+
+    /// The numbered records from `lowest` up, in the stream's order: a run wholly below `lowest`
+    /// is not read at all.
+    fn records_from(&self, lowest: u32) -> impl Iterator<Item = (u32, Option<Entry>)> + '_ {
+        self.runs.iter().flat_map(move |run| {
+            let skip = lowest.saturating_sub(run.first);
+            (skip..run.count).map(move |offset| {
+                let number = run.first.saturating_add(offset);
+                // not a repair: a record's place, which the run's own count bounds.
+                let at = usize::try_from(offset)
+                    .ok()
+                    .and_then(|offset| run.record.checked_add(offset));
+                (number, at.and_then(|at| self.entry(at)))
+            })
+        })
+    }
+
+    /// Every statement the section keeps, in the stream's order.
+    fn statements(&self) -> impl Iterator<Item = (u32, Option<Location>)> + '_ {
+        self.records()
+            .filter_map(|(number, entry)| Some((number, self.kept(number, entry?)?.location())))
+    }
+
+    /// What this section says of `number`, in [`XrefTable::stated`]'s shape: the first in-use
+    /// statement among the runs that hold the number, or free where only free ones do.
+    fn statement(&self, number: u32) -> Option<Entry> {
+        let mut free = false;
+        for run in &self.runs {
+            let Some(offset) = number
+                .checked_sub(run.first)
+                .filter(|&offset| offset < run.count)
+            else {
+                continue;
+            };
+            // not a repair: a record's place, which the run's own count bounds.
+            let at = usize::try_from(offset)
+                .ok()
+                .and_then(|offset| run.record.checked_add(offset));
+            match at
+                .and_then(|at| self.entry(at))
+                .and_then(|entry| self.kept(number, entry))
+            {
+                Some(Entry::At(location)) => return Some(Entry::At(location)),
+                Some(Entry::Deleted) => free = true,
+                None => {}
+            }
+        }
+        free.then_some(Entry::Deleted)
+    }
+
+    fn in_use_count(&self) -> usize {
+        self.statements()
+            .filter(|(_, location)| location.is_some())
+            .count()
+    }
+
+    fn push_onto(&self, statements: &mut Statements, position: u32) {
+        for (number, location) in self.statements() {
+            statements.push(number, location, position);
+        }
+    }
+
+    /// Whether some record refuses the whole section: a type 1 or 2 entry with no second field,
+    /// which Table 18 gives no default ([`entry_location`]). Only a `/W` that gives the second
+    /// field no bytes can write one, so every other stream answers without reading a record.
+    fn refuses_a_record(&self) -> bool {
+        self.layout.fields.get(1).is_some_and(Option::is_none)
+            && self.records().any(|(_, entry)| entry.is_none())
+    }
+
+    /// Applies Table 15's `/Size` rule (ADR 5933): in-use records numbered past `size` are
+    /// ignored from now on, and the highest of them is returned. Only the runs that reach past
+    /// `size` are read, which for a stream that keeps to its `/Size` is none.
+    fn ignoring_past(&mut self, size: u32) -> Option<u32> {
+        self.size = Some(size);
+        self.records_from(size.saturating_add(1))
+            .filter(|&(number, entry)| number > size && matches!(entry, Some(Entry::At(_))))
+            .map(|(number, _)| number)
+            .max()
+    }
+
+    /// Every statement of the stream, filed now: the shape a section past [`LAZY_RUNS`] or
+    /// [`MAX_RETAINED_RECORD_BYTES`] keeps, and the one [`walk_revisions`] lays over.
+    fn filed(&self) -> Statements {
+        let mut statements = Statements::default();
+        self.push_onto(&mut statements, 0);
+        statements
+    }
+}
 /// The numbers `free` covers, ascending and disjoint, each run carrying the newest section that
 /// stated its numbers free.
 ///
@@ -996,7 +1436,8 @@ pub(crate) fn walk_revisions(file: &FileBytes, limits: Limits, mut each: impl Fn
         let Ok(Some(section)) = read_section(file, next, base, limits, budget, 0) else {
             break;
         };
-        budget = budget.saturating_sub(section.entries.in_use.len());
+        let section = section.filed();
+        budget = budget.saturating_sub(section.entries.in_use_count());
         let hybrid = section
             .trailer
             // A departure here is recorded as `XREF_CHAIN_CUT` by `read_from_startxref`, which
@@ -1007,9 +1448,10 @@ pub(crate) fn walk_revisions(file: &FileBytes, limits: Limits, mut each: impl Fn
             .and_then(|at| {
                 read_section(file, at.saturating_add(base), base, limits, budget, 0).ok()
             })
-            .flatten();
+            .flatten()
+            .map(Section::filed);
         if let Some(hybrid) = &hybrid {
-            budget = budget.saturating_sub(hybrid.entries.in_use.len());
+            budget = budget.saturating_sub(hybrid.entries.in_use_count());
         }
         // not a repair: the chain `read` reads, which logs `XREF_CHAIN_CUT` where a `/Prev`
         // is not an offset; this walks the same chain's revisions.
@@ -1186,11 +1628,15 @@ fn read_from_startxref(
         table.note(&repair::STARTXREF_SEARCHED, Site::WholeFile);
     }
     let mut visited = std::collections::BTreeSet::new();
-    // Every section's entries in read order — newest first, and a hybrid file's `/XRefStm`
-    // between its own section and the older one it precedes. `XrefTable::fill` turns that order
-    // into §7.5.6's precedence in one pass at the end.
-    let mut entries = Statements::default();
-    let mut budget = MAX_XREF_ENTRIES;
+    // Every section goes to `table.sections` in read order — newest first, and a hybrid file's
+    // `/XRefStm` between its own section and the older one it precedes — which is §7.5.6's
+    // precedence for a lookup and the order `XrefTable::fill` files the chain in (ADR 7485).
+    let mut budget = Budget::default();
+    let read_at = |at: usize, position: u32| {
+        move |left: usize| read_section(file, at, base, limits, left, position)
+    };
+    // The decoded record bytes the sections kept, against `MAX_RETAINED_RECORD_BYTES`.
+    let mut retained = 0_usize;
     // Each section's place in that order, which `fill` needs once free entries are runs.
     let mut read_position = 0_u32;
     // Whether the section `next` names is one the file points at and this reader has not read:
@@ -1213,24 +1659,26 @@ fn read_from_startxref(
             break;
         }
 
-        let Some(section) = read_section(file, next, base, limits, budget, read_position)? else {
+        let Some(section) = budget.read(&table.sections, read_at(next, read_position))? else {
             table.note(&repair::XREF_CHAIN_CUT, Site::Offset(next));
             break;
         };
         table.note_section(&section, next);
         let trailer_unread = section.trailer_unread();
         read_position = read_position.saturating_add(1);
-        budget = budget.saturating_sub(section.entries.in_use.len());
+        budget.charge(&section.entries);
         named_and_unread = false;
         table.newest_section_classic.get_or_insert(section.classic);
         if let Some(record) = record.as_mut() {
             record.push(section.record(next));
         }
         table.stated_past_size = table.stated_past_size.max(section.past_size);
-        entries.append(section.entries);
         table.entries_lost = table.entries_lost.saturating_add(section.lost);
         table.unread.extend(section.unread);
         table.merge_trailer(&section.trailer);
+        table
+            .sections
+            .push(section.entries.into_stated(&mut retained));
 
         // A cross-reference stream may also carry `/XRefStm`, a hybrid-reference file's
         // pointer to a stream holding entries the table omits. Read it before `/Prev` so
@@ -1244,13 +1692,9 @@ fn read_from_startxref(
             table.note(&repair::XREF_CHAIN_CUT, Site::Offset(next));
         }
         if let Some(Some(hybrid)) = stream_at {
-            let extra = read_section(
-                file,
-                hybrid.saturating_add(base),
-                base,
-                limits,
-                budget,
-                read_position,
+            let extra = budget.read(
+                &table.sections,
+                read_at(hybrid.saturating_add(base), read_position),
             )?;
             if extra.is_none() {
                 table.note(
@@ -1261,11 +1705,13 @@ fn read_from_startxref(
             if let Some(extra) = extra {
                 table.note_section(&extra, hybrid.saturating_add(base));
                 read_position = read_position.saturating_add(1);
-                budget = budget.saturating_sub(extra.entries.in_use.len());
+                budget.charge(&extra.entries);
                 table.stated_past_size = table.stated_past_size.max(extra.past_size);
-                entries.append(extra.entries);
                 table.entries_lost = table.entries_lost.saturating_add(extra.lost);
                 table.unread.extend(extra.unread);
+                table
+                    .sections
+                    .push(extra.entries.into_stated(&mut retained));
             }
         }
 
@@ -1295,8 +1741,60 @@ fn read_from_startxref(
     if named_and_unread {
         declare_unreached(&mut table);
     }
-    table.fill(entries);
     Ok(Some(table))
+}
+
+/// What is left of [`MAX_XREF_ENTRIES`] as a chain is read.
+///
+/// A section the open keeps unfiled is charged every record its runs hold, a bound on its in-use
+/// entries known without reading one (ADR 7485). Only a section refused against that bound is
+/// read again against the exact remainder, so the budget refuses what it refused when every
+/// section was filed at open, and a chain far from it never counts a record.
+#[derive(Debug)]
+struct Budget {
+    left: usize,
+    /// Whether `left` is exact, which it is until a section is charged by its bound.
+    exact: bool,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            left: MAX_XREF_ENTRIES,
+            exact: true,
+        }
+    }
+}
+
+impl Budget {
+    fn charge(&mut self, records: &Records) {
+        let bound = records.in_use_bound();
+        if matches!(records, Records::Stream(_)) && bound > 0 {
+            self.exact = false;
+        }
+        self.left = self.left.saturating_sub(bound);
+    }
+
+    /// Reads one section against what is left, and again against the exact remainder where the
+    /// bound refused it.
+    fn read(
+        &self,
+        read_so_far: &[Stated],
+        read: impl Fn(usize) -> SyntaxResult<Option<Section>>,
+    ) -> SyntaxResult<Option<Section>> {
+        match read(self.left) {
+            Err(SyntaxError::LimitExceeded {
+                limit: "MAX_XREF_ENTRIES",
+                ..
+            }) if !self.exact => {
+                let spent = read_so_far.iter().fold(0_usize, |sum, section| {
+                    sum.saturating_add(section.in_use_count())
+                });
+                read(MAX_XREF_ENTRIES.saturating_sub(spent))
+            }
+            read_once => read_once,
+        }
+    }
 }
 
 /// Records that the sections before the one a `/Prev` could not reach held the rest of the table.
@@ -1338,8 +1836,9 @@ fn declare_unreached(table: &mut XrefTable) {
 
 /// One cross-reference section's entries and trailer.
 struct Section {
-    /// In the section's own order: in-use entries apiece, free entries as runs.
-    entries: Statements,
+    /// A classic table's entries in its own order, in-use apiece and free as runs, or a stream's
+    /// records not yet filed.
+    entries: Records,
     trailer: Dictionary,
     /// Entries §7.5.8's own arithmetic states that the stream's data does not carry.
     ///
@@ -1380,7 +1879,72 @@ struct Section {
     past_size: Option<u32>,
 }
 
+/// A section's entries as its reader left them.
+enum Records {
+    /// A classic table's entries, tokenised as they were read.
+    Classic(Statements),
+    /// A cross-reference stream's records, decoded and not yet filed.
+    Stream(StreamRecords),
+}
+
+impl Records {
+    /// Every statement, filed now.
+    fn statements(&self) -> Statements {
+        match self {
+            Self::Classic(statements) => statements.clone(),
+            Self::Stream(records) => records.filed(),
+        }
+    }
+
+    fn in_use_count(&self) -> usize {
+        match self {
+            Self::Classic(statements) => statements.in_use.len(),
+            Self::Stream(records) => records.in_use_count(),
+        }
+    }
+
+    /// At least [`Self::in_use_count`], and known without reading a stream's records: what
+    /// the open charges [`MAX_XREF_ENTRIES`] until a section comes near it.
+    fn in_use_bound(&self) -> usize {
+        match self {
+            Self::Classic(statements) => statements.in_use.len(),
+            // not a repair: a bound on this reader's count, saturated rather than wrapped.
+            Self::Stream(records) => records.runs.iter().fold(0_usize, |sum, run| {
+                sum.saturating_add(usize::try_from(run.count).unwrap_or(usize::MAX))
+            }),
+        }
+    }
+
+    /// The shape the table keeps, filing a stream now where keeping its records would pass
+    /// [`LAZY_RUNS`] or `retained`'s share of [`MAX_RETAINED_RECORD_BYTES`].
+    fn into_stated(self, retained: &mut usize) -> Stated {
+        match self {
+            Self::Classic(statements) => Stated::Indexed(Indexed::of(statements)),
+            Self::Stream(records) => {
+                let kept = retained.saturating_add(records.data.len());
+                if records.runs.len() <= LAZY_RUNS && kept <= MAX_RETAINED_RECORD_BYTES {
+                    *retained = kept;
+                    Stated::Records(records)
+                } else {
+                    Stated::Indexed(Indexed::of(records.filed()))
+                }
+            }
+        }
+    }
+}
+
 impl Section {
+    /// The section with its records filed, which [`walk_revisions`] holds a chain of: filed, a
+    /// stream of free records keeps no room for them (ADR 5806).
+    fn filed(mut self) -> Self {
+        if let Records::Stream(records) = &self.entries {
+            let mut statements = records.filed();
+            statements.in_use.shrink_to_fit();
+            self.entries = Records::Classic(statements);
+        }
+        self
+    }
+
     /// The section with every in-use entry numbered past its own `/Size` taken out — ISO 32000-2
     /// §7.5.5, Table 15's `/Size` row:
     ///
@@ -1408,15 +1972,19 @@ impl Section {
             .and_then(Object::as_integer)
             .and_then(|size| u32::try_from(size).ok());
         if let Some(size) = size {
-            self.past_size = self
-                .entries
-                .in_use
-                .iter()
-                .map(|filed| filed.number)
-                .filter(|&number| number > size)
-                .max();
-            if self.past_size.is_some() {
-                self.entries.in_use.retain(|filed| filed.number <= size);
+            match &mut self.entries {
+                Records::Classic(statements) => {
+                    self.past_size = statements
+                        .in_use
+                        .iter()
+                        .map(|filed| filed.number)
+                        .filter(|&number| number > size)
+                        .max();
+                    if self.past_size.is_some() {
+                        statements.in_use.retain(|filed| filed.number <= size);
+                    }
+                }
+                Records::Stream(records) => self.past_size = records.ignoring_past(size),
             }
         }
         self
@@ -1488,7 +2056,7 @@ fn read_section(
             // Twenty bytes an entry (§7.5.4), so the window the table was read from has
             // already bounded what reading it cost; the budget is the same one a stream meets.
             let section = match read_classic_table(file, &mut lexer, base, limits, read_position) {
-                Some(section) if section.entries.in_use.len() > budget => Err(past_budget()),
+                Some(section) if section.entries.in_use_count() > budget => Err(past_budget()),
                 section => Ok(section.map(|mut section| {
                     section.parsed.extend_from_slice(lexer.repairs());
                     section.placed_at(offset)
@@ -1502,10 +2070,10 @@ fn read_section(
         let section =
             match parser.parse_indirect_object() {
                 Ok((_, object)) => object.as_stream().map_or(Ok(None), |stream| {
-                    match read_xref_stream(stream, base, limits, budget, read_position) {
+                    match read_xref_stream(stream, base, limits, budget) {
                         Some(StreamRead::Read(mut section)) => {
                             section.parsed.extend_from_slice(parser.repairs());
-                            Ok(Some(section.placed_at(offset)))
+                            Ok(Some((*section).placed_at(offset)))
                         }
                         Some(StreamRead::PastBudget) => Err(past_budget()),
                         None => Ok(None),
@@ -1625,7 +2193,7 @@ fn read_classic_table(
             Some(crate::Token::Keyword(word)) if word == b"trailer" => {
                 let (trailer, parsed) = trailer_after_keyword(lexer, limits, &mut repaired);
                 return Some(Section {
-                    entries: Statements::of_classic(entries, read_position),
+                    entries: Records::Classic(Statements::of_classic(entries, read_position)),
                     trailer,
                     lost: 0,
                     unread,
@@ -1811,7 +2379,7 @@ fn finish(
         &repair::TRAILER_UNREADABLE
     });
     Section {
-        entries,
+        entries: Records::Classic(entries),
         trailer: trailer.unwrap_or_default(),
         lost: 0,
         unread,
@@ -1840,7 +2408,6 @@ fn read_xref_stream(
     base: usize,
     limits: Limits,
     budget: usize,
-    read_position: u32,
 ) -> Option<StreamRead> {
     let mut repaired: Vec<&'static RepairClass> = Vec::new();
     let data = decode_direct(stream, limits, &mut repaired)?;
@@ -1885,50 +2452,28 @@ fn read_xref_stream(
     // in-use records are counted from their type bytes before anything is held. **Only a stream
     // that could be past it is counted** (ADR 3305): no record is read beyond the `/Index` total or
     // the data's end, so where the fewer of those two is within the budget, no stream's in-use
-    // entries can pass it, and that number is the capacity instead. Counting is one more pass over
-    // every record — 2.4 M instructions of the 56.4 M that open ISO 32000-2's sponsored edition,
-    // 4.2 % — for an answer every file within the budget already has. Either way it is one
-    // allocation rather than the seventeen a doubling `Vec` takes to reach 101 318 entries, worth
-    // 0.4 % of `Document::open` on ISO 32000-2; a stream's free records are reserved for and never
-    // written, which costs address space until the read ends, at most 24 bytes a record within the
-    // budget, and no resident memory.
-    // not a repair: a capacity bound taken from this reader's two counts, not a value the file
-    // states.
+    // entries can pass it. Counting is one more pass over every record — 2.4 M instructions of the
+    // 56.4 M that open ISO 32000-2's sponsored edition, 4.2 % — for an answer every file within the
+    // budget already has.
+    // not a repair: a bound taken from this reader's two counts, not a value the file states.
     let readable = usize::try_from(stated.min(carried)).unwrap_or(usize::MAX);
-    let capacity = if readable <= budget {
-        readable
-    } else {
-        let in_use = in_use_records(&data, row, &layout, &index);
-        if in_use > budget {
-            return Some(StreamRead::PastBudget);
-        }
-        in_use
-    };
+    if readable > budget && in_use_records(&data, row, &layout, &index) > budget {
+        return Some(StreamRead::PastBudget);
+    }
     // A type 1 or 2 record whose fields no location here can hold is read as free, and that is a
     // repair. It is looked for in a pass of its own, and only where `/W` makes one possible, so
-    // that the loop over every record — a large file's stream, on the launch path — carries no
-    // test for it (ADR 3561).
+    // that the records a lookup reads carry no test for it (ADR 3561).
     if layout.can_overflow_a_location() && unrepresentable_records(&data, row, &layout, &index) {
         repaired.push(&repair::XREF_STREAM_RECORD);
     }
-    let (mut entries, stopped) = read_records(
-        &data,
-        row,
-        &layout,
-        &index,
-        base,
-        read_position,
-        Statements::with_capacity(capacity),
-    )?;
-    // The room reserved for the stream's free records is given back once they are read, because
-    // a section outlives its read: [`walk_revisions`] keeps every section of the chain until it
-    // has walked it, and 1024 sections each reserving for 2^23 free records were 192 GiB of
-    // address space for a few kilobytes of deflate (review 2490, N10; ADR 5806). A section of
-    // in-use records alone has no room to give back, and this is no call at all for it.
-    entries.in_use.shrink_to_fit();
     let free_head = object_zero_link(&data, row, &layout, &index);
-    Some(StreamRead::Read(Section {
-        entries,
+    // The records are kept, not filed (ADR 7485): a lookup reads the one its number falls in.
+    let (records, stopped) = StreamRecords::of(data, row, layout, &index, base);
+    if records.refuses_a_record() {
+        return None;
+    }
+    Some(StreamRead::Read(Box::new(Section {
+        entries: Records::Stream(records),
         trailer: stream.dict.clone(),
         lost,
         unread: stopped.map_or_else(Vec::new, |(pair_index, first, offset)| {
@@ -1939,63 +2484,12 @@ fn read_xref_stream(
         repaired,
         parsed: Vec::new(),
         past_size: None,
-    }))
+    })))
 }
 
 /// Where a cross-reference stream's data stopped carrying whole records: the subsection's place
 /// in `/Index`, its first object number, and the record reached in it.
 type Stopped = (usize, u32, i64);
-
-/// Reads a cross-reference stream's records into `entries`, in `/Index`'s order, and answers where
-/// the data stopped carrying whole records — the subsection's place in `/Index`, its first number
-/// and the record reached — if it stopped before `/Index` did; `None` where a record cannot be read
-/// at all ([`entry_location`]).
-///
-/// **A function of its own, and that is the launch path's.** This loop turns once per object a
-/// large file states — 112 thousand times opening `ISO_32000-2_sponsored_EC3.pdf` — and nothing
-/// the section carries besides its entries is live in it (ADR 3561). It is left to the compiler to
-/// inline: kept out of line, its entries crossed the call in memory and every record cost
-/// eighteen instructions more.
-fn read_records(
-    data: &[u8],
-    row: usize,
-    layout: &RecordLayout,
-    index: &[i64],
-    base: usize,
-    read_position: u32,
-    mut entries: Statements,
-) -> Option<(Statements, Option<Stopped>)> {
-    let mut cursor = 0usize;
-    for (pair_index, pair) in index.chunks(2).enumerate() {
-        let (Some(&first), Some(&count)) = (pair.first(), pair.get(1)) else {
-            break;
-        };
-        let Ok(first) = u32::try_from(first) else {
-            continue;
-        };
-
-        for offset in 0..count.max(0) {
-            // A record the data does not wholly carry is not read: each field's width comes
-            // from `/W` and its object number from `/Index` and its position, so a *whole*
-            // record is the producer's own statement about one object, and a partial one is
-            // fields read from bytes that are not there.
-            let Some(record) = data.get(cursor..cursor.saturating_add(row)) else {
-                return Some((entries, Some((pair_index, first, offset))));
-            };
-            cursor = cursor.saturating_add(row);
-
-            let Ok(number) =
-                // not a repair: `offset` is this loop's own counter, never negative, so the conversion cannot fail.
-                u32::try_from(u64::from(first).saturating_add(u64::try_from(offset).unwrap_or(0)))
-            else {
-                continue;
-            };
-            let entry = entry_location(record, layout, base)?;
-            entries.push(number, entry.location(), read_position);
-        }
-    }
-    Some((entries, None))
-}
 
 /// A cross-reference stream's `/W` and `/Index` (with `/Size` behind the latter's default), read
 /// as far as they go, ISO 32000-2 §7.5.8.2 Table 17; `None` where `/W` is not an array of three.
@@ -2051,7 +2545,7 @@ fn stream_fields(
 /// What reading a cross-reference stream came to, where it came to anything.
 enum StreamRead {
     /// The section, as far as the data carried it.
-    Read(Section),
+    Read(Box<Section>),
     /// The stream states more in-use entries than the budget left; see [`MAX_XREF_ENTRIES`].
     PastBudget,
 }
@@ -2123,7 +2617,7 @@ fn subsections_from(index: &[i64], from_pair: usize, first: u32, reached: i64) -
 /// `/W` into those offsets is work that belongs once per stream. It was being done once per
 /// *entry* — a `take(3)` over `/W`, a running offset and a bounds check apiece — which on ISO
 /// 32000-2 is 101 318 times and made [`entry_location`] a quarter of `Document::open` (ADR 0677).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct RecordLayout {
     /// The half-open byte range each field occupies, in Table 18's order.
     ///
@@ -2340,6 +2834,7 @@ fn entry_location(record: &[u8], layout: &RecordLayout, base: usize) -> Option<E
 /// Written out rather than as an `Option<Location>` because the distinction the reader needs is
 /// between "this section has no opinion" — which is a number absent from the section altogether —
 /// and "this section says nothing is there", and only the second is an `Entry`.
+#[derive(Clone, Copy)]
 enum Entry {
     /// The object is at this location.
     At(Location),
@@ -2366,7 +2861,7 @@ fn decode_direct(
     stream: &crate::object::Stream,
     limits: Limits,
     repaired: &mut Vec<&'static RepairClass>,
-) -> Option<std::sync::Arc<[u8]>> {
+) -> Option<Arc<[u8]>> {
     // §7.5.8.2: `/Filter` and `/DecodeParms` "shall also be direct objects", so nothing is
     // resolved — an indirect value here is not the name or dictionary Table 5 needs, and the
     // chain is read by the same rule every other stream's is (ADR 3274), a malformed one
@@ -2804,9 +3299,11 @@ fn scan_over(
         }
     }
 
-    for (number, offset) in latest {
-        table.entries.insert(number, Location::Offset(offset));
-    }
+    table.with_whole_mut(|whole| {
+        for (number, offset) in latest {
+            whole.entries.insert(number, Location::Offset(offset));
+        }
+    });
     // Earliest in the file first: `Document`'s recovery reads them in that order so that a
     // later stream's copy of an object number wins, which is the rule this scan already
     // applies to two headers bearing one number.
@@ -2987,11 +3484,121 @@ mod tests {
         let Ok(Some(section)) = section else {
             panic!("the section does not read");
         };
-        assert_eq!(section.entries.in_use.len(), 0);
+        let Records::Classic(statements) = section.filed().entries else {
+            panic!("a filed section holds statements");
+        };
+        assert_eq!(statements.in_use.len(), 0);
         assert_eq!(
-            section.entries.in_use.capacity(),
+            statements.in_use.capacity(),
             0,
             "the room reserved for free records is still held"
         );
+    }
+
+    /// **The lazy index and the filed table give every number one answer** (ADR 7485): for each
+    /// table this tree's documents read, every number up to two past the highest any section
+    /// stated is asked of the sections one record at a time and then of the chain filed whole, and
+    /// the two agree on where the object is and on whether the file described the number at all.
+    /// The documents are the specification's own and pdf.js's corpus, which hold classic tables,
+    /// cross-reference streams, hybrid files and incremental updates.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads every PDF of two directories")]
+    fn the_lazy_index_and_the_filed_table_agree() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc");
+        let mut paths = Vec::new();
+        for directory in [root.clone(), root.join("pdf.js/test/pdfs")] {
+            let listed = std::fs::read_dir(&directory)
+                .unwrap_or_else(|error| panic!("{} does not list: {error}", directory.display()));
+            paths.extend(
+                listed
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|path| path.extension().is_some_and(|extension| extension == "pdf")),
+            );
+        }
+        paths.sort();
+        let mut lazy_tables = 0_usize;
+        for path in &paths {
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let file = FileBytes::from(bytes);
+            let Ok(lazy) = read(&file, Limits::default()) else {
+                continue;
+            };
+            if lazy.whole.get().is_some() || lazy.sections.len() > LAZY_SECTIONS {
+                continue;
+            }
+            lazy_tables = lazy_tables.saturating_add(1);
+            let Ok(filed) = read(&file, Limits::default()) else {
+                panic!("{} read once and not twice", path.display());
+            };
+            let last = filed.highest_stated_number().unwrap_or(0).saturating_add(2);
+            let asked: Vec<_> = (0..=last)
+                .map(|number| (lazy.location(number), lazy.describes(number)))
+                .collect();
+            assert!(
+                lazy.whole.get().is_none(),
+                "{}: a lookup filed the chain",
+                path.display()
+            );
+            for (number, answer) in (0..=last).zip(asked) {
+                assert_eq!(
+                    answer,
+                    (filed.location(number), filed.describes(number)),
+                    "{}: object {number}",
+                    path.display()
+                );
+            }
+        }
+        // ISO 32000-2's own table is one cross-reference stream, and pdf.js's corpus is mostly
+        // tables of one or two sections, so most of the 1024 documents are read lazily.
+        assert!(
+            lazy_tables > 500,
+            "only {lazy_tables} tables were read lazily"
+        );
+    }
+
+    /// **An open reads no more of a cross-reference stream than page one needs** (ADR 7485; ADR
+    /// 7414's third step). ISO 32000-2 states 101 318 objects in one stream; opening it and
+    /// resolving the catalogue, the page tree down to page one, and page one's resources and
+    /// contents decodes a record for each object asked and never files the chain.
+    #[test]
+    #[cfg_attr(miri, ignore = "opens a 19 MB document")]
+    fn an_open_reads_only_the_records_page_one_needs() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../doc/ISO_32000-2_sponsored_EC3.pdf");
+        let bytes = FileBytes::on_disk(&path).expect("the specification is checked out");
+        RECORDS_READ.with(|read| read.set(0));
+        let document = crate::Document::open(bytes).expect("the specification opens");
+        let mut asked = 0_usize;
+        let catalog = document.catalog().expect("the catalogue resolves");
+        let mut node = document.resolve(catalog.get("Pages").expect("a page tree"));
+        while let Some(kid) = node
+            .as_dict()
+            .and_then(|tree| tree.get("Kids"))
+            .map(|kids| document.resolve(kids))
+            .and_then(|kids| kids.as_array().and_then(|kids| kids.first().cloned()))
+        {
+            node = document.resolve(&kid);
+            asked = asked.saturating_add(1);
+        }
+        let page = node.as_dict().expect("page one is a dictionary").clone();
+        for key in ["Resources", "Contents"] {
+            let value = document.resolve(page.get(key).expect("page one names it"));
+            if let Some(resources) = value.as_dict() {
+                for (_, entry) in resources.iter() {
+                    let _ = document.resolve(entry);
+                }
+            }
+        }
+        let read = RECORDS_READ.with(std::cell::Cell::get);
+        assert!(asked >= 2, "the page tree was not walked");
+        assert!(
+            document.xref().whole.get().is_none(),
+            "page one filed all 101 318 entries"
+        );
+        // A few dozen objects, each read from one record, against the stream's 101 318.
+        assert!(read <= 100, "page one read {read} records");
     }
 }

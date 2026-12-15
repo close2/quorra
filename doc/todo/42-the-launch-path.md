@@ -253,14 +253,13 @@ for a rule that is a property of the whole file. One stable sort and one bulk bu
 130.7 M instructions per open to 76.6 M, and the launch timeline's `document open` step from
 +27.8 ms to +21.0. ADR 0180, with two allocation fixes beside it.
 
-**What is left of this item is the design question, and it is still open.** §7.5.8's
-cross-reference streams are a compressed table, and a processor that wants object 12 must find its
-entry — which does not require materialising the other 101 317. Whether this tree can defer that is
-a question about `xref.rs`'s `Option<Location>` map (ADR 0100), and the answer changes what
-`was_recovered` and the writer can promise. ADR 7414 argues the construction (review 2326 F11): a
-lookup answered newest section first from each section's records, the whole-chain statements
-computed on first ask, and the build gated on a callgrind split of the open between filing records
-and inflating streams, which is the measurement it runs first.
+**The design question is answered and built: ADR 7485.** §7.5.8's cross-reference streams are a
+compressed table, and a processor that wants object 12 must find its entry — which does not require
+materialising the other 101 317. The open keeps each stream's decoded records and a lookup reads the
+one its number falls in, newest section first; the whole chain is filed only when a question about
+every number is asked. ADR 7414 argued it and set the measurement first; ADR 7485 has the split and
+the result, and ADR 7486 the launch band. **What is left is the decode**: the inflate and §7.4.4.4's
+predictor, which a lookup cannot skip, with the predictor and its copies the larger of the two.
 
 **The floor this paragraph quoted was four hundred and eighty rounds old, and its *ranking* was
 what had rotted** — the total having been re-taken in the meantime and the composition not. It read
@@ -292,7 +291,7 @@ the presenter exists. `document joined` now lands 3 to 6 ms after `graphics devi
 that thread and moved back, single-threaded throughout.
 
 **So items 1, 3 and 5's second bullet are the only launch costs still on this list that are ours**,
-and item 1's is the design question rather than a number.
+and item 1's is now its decode (ADR 7485).
 
 ### 2. `Outline::read` — **taken off the open, ADR 1543**
 
