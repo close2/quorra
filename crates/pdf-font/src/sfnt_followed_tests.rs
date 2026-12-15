@@ -150,30 +150,84 @@ fn a_table_past_the_end_is_refused_by_name() {
     );
 }
 
-/// An `OpenType` program's `CFF ` table is judged as a bare CFF program, and a table that is no
-/// CFF program at all is refused under the note, its directory restated or not.
-#[test]
-fn a_cff_table_departing_from_its_note_is_refused() {
+/// An `OpenType` program of `glyphs` glyphs whose `CFF ` table is `cff`, every other table to both
+/// texts.
+fn open_type_with(cff: Vec<u8>, glyphs: u16) -> Vec<u8> {
     let mut maxp = vec![0u8; 6];
     put(&mut maxp, 0, &0x0000_5000u32.to_be_bytes());
-    put(&mut maxp, 4, &be16(3));
+    put(&mut maxp, 4, &be16(glyphs));
     let mut hhea = vec![0u8; 36];
     put(&mut hhea, 0, &0x0001_0000u32.to_be_bytes());
-    put(&mut hhea, 34, &be16(3));
+    put(&mut hhea, 34, &be16(glyphs));
     let tables = vec![
-        (*b"CFF ", vec![1, 0, 4, 4, 0, 0, 0, 0]),
+        (*b"CFF ", cff),
         (*b"head", head()),
         (*b"hhea", hhea),
-        (*b"hmtx", vec![0u8; 12]),
+        (*b"hmtx", vec![0u8; usize::from(glyphs) * 4]),
         (*b"maxp", maxp),
     ];
     let mut font = assembled(&tables);
     put(&mut font, 0, b"OTTO");
+    checksummed(font).expect("a directory to sum")
+}
+
+/// An `OpenType` program's `CFF ` table is judged as a bare CFF program, and a table that is no
+/// CFF program at all is refused under the note, its directory restated or not.
+#[test]
+fn a_cff_table_departing_from_its_note_is_refused() {
+    let font = open_type_with(vec![1, 0, 4, 4, 0, 0, 0, 0], 3);
     let refused = with_format_followed(&font);
     assert!(
         matches!(refused, Err(NotFollowed::CompactLayout(_))),
         "{refused:?} {:?}",
         faults(&font)
+    );
+}
+
+/// A `CFF ` table whose charstrings depart only as a bare program's are restated (ADR 7758) is
+/// restated the same way inside the sfnt: the table written back, every other table's bytes kept,
+/// the directory and its checksums laid out again, and the program judged conforming whole.
+#[test]
+fn a_cff_table_a_bare_restatement_answers_is_restated_inside_the_program() {
+    use crate::cff::conformance::charstrings;
+    use crate::cff::width_tests::name_keyed_with;
+    // `.notdef` a charstring of no bytes, and `100 100 rmoveto 50 hlineto hlineto endchar`, whose
+    // second `hlineto` states no segment (Technical Note #5177 sections 3.1, 4.1 and 4.2).
+    let cff = name_keyed_with(&[&[], &[239, 239, 21, 189, 6, 6, 14]], &[]);
+    assert!(
+        !charstrings::judge(&cff).departures.is_empty(),
+        "the table departs"
+    );
+    let font = open_type_with(cff, 2);
+    assert!(judge(&font).conforms(), "{:?}", faults(&font));
+    let restated = with_format_followed(&font)
+        .expect("restated")
+        .expect("the table departs");
+    assert!(judge(&restated).conforms(), "{:?}", faults(&restated));
+    let table_after = table(&restated, *b"CFF ");
+    assert!(crate::cff::conformance::judge(&table_after).conforms());
+    assert!(charstrings::judge(&table_after).conforms());
+    // The table is the bare restatement's, byte for byte.
+    assert_eq!(
+        Ok(Some(table_after)),
+        crate::cff::with_charstrings_followed(&table(&font, *b"CFF "))
+    );
+    for tag in [*b"hhea", *b"hmtx", *b"maxp"] {
+        assert_eq!(table(&restated, tag), table(&font, tag));
+    }
+}
+
+/// A `CFF ` table whose charstrings depart otherwise is refused by the departure, inside the sfnt
+/// as in a bare program.
+#[test]
+fn a_cff_table_no_restatement_answers_is_refused_by_its_charstrings() {
+    use crate::cff::width_tests::name_keyed_with;
+    // `rmoveto` with no argument: a moveto begins a contour, and is not removed (ADR 7726).
+    let cff = name_keyed_with(&[&[14], &[21, 189, 6, 14]], &[]);
+    let refused = with_format_followed(&open_type_with(cff, 2));
+    assert!(
+        matches!(refused, Err(NotFollowed::CompactCharstrings(_))),
+        "{refused:?}"
     );
 }
 

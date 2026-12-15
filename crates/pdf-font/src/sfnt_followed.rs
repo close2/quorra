@@ -56,10 +56,16 @@
 //! a field of `head` — or a table the bytes do not hold, and is answered
 //! [`NotFollowed::Departs`], naming it; so is a directory naming one tag twice
 //! ([`NotFollowed::TableTwice`]), where the texts give each table one record and which of two a
-//! reader takes is the reader's. An `OpenType` program's `CFF ` table is judged as the row judges
-//! it, as a bare CFF program (Technical Notes #5176 and #5177), and a departure there is answered
-//! [`NotFollowed::CompactLayout`] or [`NotFollowed::CompactCharstrings`]: what such a table meant
-//! is not in the file either.
+//! reader takes is the reader's.
+//!
+//! An `OpenType` program's `CFF ` table is judged as the row judges it, as a bare CFF program
+//! (Technical Notes #5176 and #5177), and **restated as a bare one is** (ADR 7758): by
+//! [`crate::cff::with_layout_followed`] and then [`crate::cff::with_charstrings_followed`], each
+//! proving its own glyphs, the table written back in place of the program's under a directory laid
+//! out again (`crate::sfnt::with_tables`, every other table's bytes copied and every checksum
+//! summed over the new layout). A departure neither restates is answered
+//! [`NotFollowed::CompactLayout`], [`NotFollowed::CompactCharstrings`] or
+//! [`NotFollowed::CompactUnproved`]: what such a table meant is not in the file either.
 //!
 //! # What is proved
 //!
@@ -120,6 +126,10 @@ pub enum NotFollowed {
     /// Note #5177.
     #[error("the program's CFF table's charstrings: {0}")]
     CompactCharstrings(compact::charstrings::Departure),
+    /// The restatement of an `OpenType` program's `CFF ` table's charstrings was not judged whole
+    /// within the budget, or would draw otherwise.
+    #[error("the program's CFF table's charstrings: {0}")]
+    CompactUnproved(crate::cff::CharstringsNotFollowed),
     /// Sorting `cmap`'s encoding records would change the glyph the code table's last tier gives
     /// this code, which asks every subtable in the order the records list them.
     #[error(
@@ -217,13 +227,39 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     };
     // not a repair: a program nothing departs in is written as it is, so it is the one judged.
     let written = restated.as_deref().unwrap_or(data);
-    let again = match &restated {
+    let mut again = match &restated {
         Some(restated) => judge(restated),
         None => judged,
     };
     if let Some(left) = again.departures.first() {
         return Err(NotFollowed::Departs(left.clone()));
     }
+    let table = again
+        .cff
+        .clone()
+        .and_then(|range| written.get(range))
+        .map(cff_table_followed)
+        .transpose()?
+        .flatten();
+    let spliced = match table {
+        Some(table) => {
+            // The table goes back in place of the program's, every other table's bytes copied,
+            // and every glyph drawn beside the source's.
+            let spliced = crate::sfnt::with_tables(written, &[(b"CFF ", table)])
+                .ok_or(NotFollowed::TablesChanged)?;
+            crate::as_read::sfnt_draws_alike(data, &spliced)
+                .map_err(|apart| NotFollowed::DrawsOtherwise(apart.to_string()))?;
+            again = judge(&spliced);
+            if let Some(left) = again.departures.first() {
+                return Err(NotFollowed::Departs(left.clone()));
+            }
+            Some(spliced)
+        }
+        // not a repair: a table that conforms, or a program with none, keeps what was written.
+        None => None,
+    };
+    let restated = spliced.or(restated);
+    let written = restated.as_deref().unwrap_or(data);
     if let Some(cff) = again.cff.and_then(|range| written.get(range)) {
         if let Some(first) = compact::judge(cff).departures.first() {
             return Err(NotFollowed::CompactLayout(first.clone()));
@@ -233,6 +269,23 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
         }
     }
     Ok(restated)
+}
+
+/// An `OpenType` program's `CFF ` table restated as a bare CFF program is (ADR 7758): its layout
+/// by [`crate::cff::with_layout_followed`], then its charstrings in the table as laid out by
+/// [`crate::cff::with_charstrings_followed`]; `None` where the table conforms.
+fn cff_table_followed(table: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed> {
+    let laid_out = crate::cff::with_layout_followed(table)
+        .map_err(|refused| NotFollowed::CompactLayout(refused.departure))?;
+    // not a repair: a table whose layout conforms is judged for its charstrings as it is.
+    match crate::cff::with_charstrings_followed(laid_out.as_deref().unwrap_or(table)) {
+        Ok(Some(restated)) => Ok(Some(restated)),
+        Ok(None) => Ok(laid_out),
+        Err(crate::cff::CharstringsNotFollowed::Runs(departure)) => {
+            Err(NotFollowed::CompactCharstrings(departure))
+        }
+        Err(unproved) => Err(NotFollowed::CompactUnproved(unproved)),
+    }
 }
 
 /// The places inside tables the restatement writes, each found by the judge.

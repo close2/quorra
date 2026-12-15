@@ -130,3 +130,41 @@ fn a_moveto_with_no_argument_is_refused() {
             if matches!(departure.fault, Fault::Arguments { operator: 21, found: 0 })
     ));
 }
+
+#[test]
+fn a_charstring_of_no_bytes_is_written_as_a_lone_endchar() {
+    // Sections 3.1 and 4.2: every charstring ends with `endchar`, and a lone `endchar` is the
+    // smallest the note admits, a glyph with no path at `defaultWidthX` — what no bytes state too.
+    let path: &[u8] = &[239, 239, 21, 189, 6, 14];
+    let source = name_keyed_with(&[&[], path, &[]], &[]);
+    let judged = judge(&source);
+    assert!(
+        judged
+            .departures
+            .iter()
+            .all(|departure| departure.fault == Fault::NoEndchar),
+        "{judged:?}"
+    );
+    assert_eq!(judged.departures.len(), 2);
+    let restated = with_charstrings_followed(&source)
+        .expect("restated")
+        .expect("something to restate");
+    assert!(judge(&restated).conforms(), "{:?}", judge(&restated));
+    assert_eq!(charstring(&restated, 0), [14]);
+    assert_eq!(charstring(&restated, 1), path);
+    assert_eq!(charstring(&restated, 2), [14]);
+}
+
+#[test]
+fn more_empty_charstrings_than_the_passes_list_are_written_in_one_sweep() {
+    // A CID-keyed subset leaves each glyph it drops empty: here 5 000, past the 64 departures a
+    // pass lists times the 64 passes.
+    let mut glyphs: Vec<&[u8]> = vec![OMITTED];
+    glyphs.extend(std::iter::repeat_n(&[][..], 5_000));
+    let source = name_keyed_with(&glyphs, &[]);
+    let restated = with_charstrings_followed(&source)
+        .expect("restated")
+        .expect("something to restate");
+    assert!(judge(&restated).conforms(), "{:?}", judge(&restated));
+    assert_eq!(charstring(&restated, 5_000), [14]);
+}

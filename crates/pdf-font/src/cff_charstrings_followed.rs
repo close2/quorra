@@ -2,9 +2,16 @@
 //! the restatement changes nothing a reader draws (ADR 7726).
 //!
 //! [`super::conformance::charstrings::judge`] runs every glyph and names each place it departs
-//! from the note. Four of those departures are a form the note does not admit around a statement
-//! the program makes completely, and the restatement keeps the statement and drops the form:
+//! from the note. Five of those departures are a form the note does not admit around a statement
+//! the program makes completely, and the restatement keeps the statement and drops the form, or
+//! writes it in the one form the note gives it:
 //!
+//! - **A charstring of no bytes** (sections 3.1 and 4.2): the note has every charstring end with
+//!   `endchar`, and its section 4.2 calls a lone `endchar` the smallest charstring it admits — a
+//!   glyph with no path whose width is the Private DICT's `defaultWidthX`. A charstring of no bytes
+//!   states no width and no path either, so it is written as that lone `endchar` (ADR 7757). A
+//!   CID-keyed subset leaves every glyph it drops this way, tens of thousands in one program, so
+//!   these are written in one sweep before the judge runs rather than as the departures it lists.
 //! - **A path construction operator with no argument** (section 4.1): each of `rlineto`,
 //!   `hlineto`, `vlineto` and the curve operators defines its segments by its arguments, one or
 //!   more sets of them, so with none it states no segment. The operator is removed; every segment
@@ -78,6 +85,7 @@ const CNTRMASK: u16 = 20;
 const VSTEMHM: u16 = 23;
 const CALLGSUBR: u8 = 29;
 const ESCAPE: u8 = 12;
+const ENDCHAR: u8 = 14;
 
 /// `data` with its charstrings restated as the module comment describes; `Ok(None)` where the
 /// judge finds no departure.
@@ -88,14 +96,15 @@ const ESCAPE: u8 = 12;
 /// the first the restated program still has; [`CharstringsNotFollowed::DrawsOtherwise`] where a
 /// glyph of the restatement draws otherwise.
 pub fn with_charstrings_followed(data: &[u8]) -> Result<Option<Vec<u8>>, CharstringsNotFollowed> {
-    let mut judged = charstrings::judge(data);
-    if judged.departures.is_empty() {
+    let mut written = with_empty_charstrings_ended(data);
+    // not a repair: a program with no charstring of no bytes is judged as it is.
+    let mut judged = charstrings::judge(written.as_deref().unwrap_or(data));
+    if judged.departures.is_empty() && written.is_none() {
         return Ok(None);
     }
     // Every pass is judged again, and all of them together within the judge's one budget, so a
     // program built to need many passes costs no more than one built to need a long judgement.
     let mut left = charstrings::BUDGET.saturating_sub(judged.work);
-    let mut written: Option<Vec<u8>> = None;
     for _ in 0..MOST_PASSES {
         let Some(first) = judged.departures.first().cloned() else {
             break;
@@ -137,26 +146,49 @@ struct Edits {
     reordered: Option<Departure>,
 }
 
-/// `data` with each departure of `found` answered in the glyph whose charstring holds it; `None`
-/// where the layout does not let the charstrings be written again.
-fn restated(data: &[u8], found: &[Departure]) -> Result<Option<Vec<u8>>, CharstringsNotFollowed> {
-    let Some(layout) = Layout::read(data) else {
-        return Ok(None);
-    };
+/// The program's layout and where each glyph's charstring lies in `data`; `None` where the layout
+/// does not let the charstrings be written again.
+fn charstrings_of(data: &[u8]) -> Option<(Layout, Vec<Range<usize>>)> {
+    let layout = Layout::read(data)?;
     if layout.misstated.is_some() {
-        return Ok(None);
+        return None;
     }
-    let Some(at) = layout
+    let at = layout
         .entries
         .iter()
         .find(|(_, op)| *op == OP_CHARSTRINGS)
         .and_then(|(operands, _)| dict_int(operands))
         // not a repair: an offset that does not convert locates no INDEX, and nothing is restated.
-        .and_then(|at| usize::try_from(at).ok())
-    else {
-        return Ok(None);
-    };
-    let Some(glyphs) = index_ranges(data, at) else {
+        .and_then(|at| usize::try_from(at).ok())?;
+    let glyphs = index_ranges(data, at)?;
+    Some((layout, glyphs))
+}
+
+/// `data` with every charstring of no bytes written as a lone `endchar`, the smallest charstring
+/// sections 3.1 and 4.2 admit (ADR 7757); `None` where no charstring is empty, or the layout does
+/// not let the charstrings be written again — the judge then names each empty one.
+fn with_empty_charstrings_ended(data: &[u8]) -> Option<Vec<u8>> {
+    let (layout, glyphs) = charstrings_of(data)?;
+    if !glyphs.iter().any(Range::is_empty) {
+        return None;
+    }
+    let charstrings = glyphs
+        .iter()
+        .map(|range| {
+            if range.is_empty() {
+                Some(vec![ENDCHAR])
+            } else {
+                data.get(range.clone()).map(<[u8]>::to_vec)
+            }
+        })
+        .collect::<Option<Vec<Vec<u8>>>>()?;
+    Some(layout.with_charstrings(data, &charstrings))
+}
+
+/// `data` with each departure of `found` answered in the glyph whose charstring holds it; `None`
+/// where the layout does not let the charstrings be written again.
+fn restated(data: &[u8], found: &[Departure]) -> Result<Option<Vec<u8>>, CharstringsNotFollowed> {
+    let Some((layout, glyphs)) = charstrings_of(data) else {
         return Ok(None);
     };
     let mut edits: Vec<Edits> = glyphs.iter().map(|_| Edits::default()).collect();

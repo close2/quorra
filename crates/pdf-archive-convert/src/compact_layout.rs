@@ -28,9 +28,11 @@
 //! - **What `pdf_font::cff::with_charstrings_followed` restates in the Type 2 charstrings**
 //!   (Technical Note #5177, ADR 7726) — a path operator with no argument removed, bytes after a
 //!   glyph's `endchar` removed, a mask over no stem removed, and stems declared vertical first
-//!   written horizontal first where no mask numbers them — is written too, on the same proof. None
-//!   invents a mark: each drops a form around a statement the program makes completely, and no
-//!   segment, advance or stem changes, so no loss is recorded.
+//!   written horizontal first where no mask numbers them, and a charstring of no bytes written as
+//!   a lone `endchar` (ADR 7757) — is written too, on the same proof. None invents a mark: each
+//!   drops a form around a statement the program makes completely, or writes a glyph that states
+//!   nothing in the one form the note gives it, and no segment, advance or stem changes, so no
+//!   loss is recorded.
 //! - **Every other departure is refused by name**, with the section of the note it breaks: the
 //!   value such a program meant — a number that does not end, a glyph no Font DICT is selected for,
 //!   an offset outside the program, a call into a subroutine the program does not hold — is not in
@@ -55,7 +57,8 @@ const NOT_FOLLOWED: &str = "an embedded CFF program departs from the layout Adob
      dropped (the note's Table 6 and Table 23), and a Font DICT given the empty Private DICT its \
      sections 15 and 18 allow; and, in its Type 2 charstrings (Adobe Technical Note #5177), a path \
      operator with no argument, bytes after a glyph's endchar and a mask over no stem removed, and \
-     stems declared out of its section 3.1's order written in it where no mask numbers them. This \
+     stems declared out of its section 3.1's order written in it where no mask numbers them, and a \
+     charstring of no bytes written as a lone endchar. This \
      program departs otherwise, at the place the cause names, and what it meant there is not \
      stated in the file, so choosing a value would be this converter's decision rather than its \
      producer's";

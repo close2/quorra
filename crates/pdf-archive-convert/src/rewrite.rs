@@ -752,10 +752,12 @@ pub enum Rewrite {
     /// values in the layout the note gives it: the entry dropped, an empty Private DICT given.
     /// With it, a Type 2 charstring's operator stating nothing — a path operator with no
     /// argument, bytes after `endchar`, a mask over no stem — is removed, and stems declared out
-    /// of Technical Note #5177 section 3.1's order are written in it where no mask numbers them.
+    /// of Technical Note #5177 section 3.1's order are written in it where no mask numbers them,
+    /// and a charstring of no bytes is written as the lone `endchar` the note's section 4.2 calls
+    /// its smallest.
     ///
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
-    /// Table 124; every glyph draws the outline it drew (ADRs 7277 and 7726).
+    /// Table 124; every glyph draws the outline it drew (ADRs 7277, 7726 and 7757).
     CompactFontLayoutFollowed,
     /// Every embedded Type 1 program that departed from Adobe Type 1 Font Format's structure only
     /// by leaving out a Private dictionary entry the specification gives the one value of, or by a
@@ -770,8 +772,12 @@ pub enum Rewrite {
     /// boundary, padding that is not zero, a checksum or `checkSumAdjustment` — states its
     /// directory as the TrueType Reference Manual and the OpenType specification derive it.
     ///
+    /// An `OpenType` program's `CFF ` table that departed only as a bare CFF program's restatement
+    /// answers is written as that restatement, in place of the program's (ADR 7758).
+    ///
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
-    /// Table 124; every table keeps its bytes (ADR 7557).
+    /// Table 124; every table keeps its bytes but those named, and every glyph draws the outline
+    /// it drew (ADRs 7557 and 7758).
     SfntFontFormatFollowed,
     /// Every embedded `Encoding` `CMap` that mapped codes with `beginbfchar` states the same
     /// mappings with `begincidchar`, each destination the CID this reader read it as.
@@ -1897,7 +1903,8 @@ impl Rewrite {
                  given; and one whose Type 2 charstrings stated a path operator with no \
                  argument, bytes after a glyph's endchar, a mask over no stem or stems out of \
                  Technical Note #5177's order states the same glyphs without them, the stems \
-                 in that order; so every glyph it draws is unchanged"
+                 in that order, and a charstring of no bytes is written as a lone endchar, \
+                 which states the same empty glyph; so every glyph it draws is unchanged"
             }
             Self::Type1FontFormatFollowed => {
                 "an embedded Type 1 program that left out a Private dictionary entry Adobe Type 1 \
@@ -1911,7 +1918,8 @@ impl Rewrite {
                  tables (search fields, record order, four-byte alignment, zero padding, \
                  checksums) states that directory, every table's bytes copied unchanged but for a \
                  composite glyph's reserved flag bit 4, cleared, and the cmap table's encoding \
-                 records, sorted by platform and encoding, so every glyph it draws is unchanged"
+                 records, sorted by platform and encoding, and an OpenType program's CFF table \
+                 restated as a bare CFF program is, so every glyph it draws is unchanged"
             }
             Self::FontSubtypeStated => {
                 "a font dictionary that stated no Subtype, or one no font dictionary table names, \

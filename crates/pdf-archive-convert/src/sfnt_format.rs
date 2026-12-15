@@ -34,9 +34,15 @@
 //!   bearing appended to `hmtx` for each glyph with no outline it omits one for, which OpenType's
 //!   `hmtx` page has be zero (ADR 7677). A missing bearing of a glyph with an outline, or a
 //!   missing advance, is refused: the program states no value for it.
+//! - **An `OpenType` program's `CFF ` table** is restated as `super::compact_layout` restates a
+//!   bare CFF program (ADRs 7277, 7726 and 7757), by the same two `pdf_font::cff` restatements,
+//!   and written back in place of the program's under a directory laid out again, every glyph
+//!   drawn beside the source's (ADR 7758). The table is not run through `super::compact_reals`:
+//!   `fonts/compact-font-reals-state-a-number` does not read a program `/OpenType` wraps, so a
+//!   real in the table is written as the program states it.
 //! - **Every other departure is refused by name**, with the page that states the rule: what such a
 //!   program states — a glyph description, a `cmap` segment, a `head` field, a table the bytes do
-//!   not hold (ADR 7679 names those a corpus shows), a table named twice, a `CFF ` table departing from its notes — is the producer's,
+//!   not hold (ADR 7679 names those a corpus shows), a table named twice, a `CFF ` table departing from its notes otherwise — is the producer's,
 //!   and choosing another would be this converter's decision rather than its producer's.
 
 use std::collections::BTreeMap;
@@ -61,7 +67,8 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      reserved flag bit 4 cleared, the cmap table's encoding records sorted where no glyph a \
      code reaches changes, a format 4 cmap subtable's search fields derived from its segment \
      count, a numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
-     and a zero side bearing written for each glyph with no outline whose bearing hmtx omits. \
+     and a zero side bearing written for each glyph with no outline whose bearing hmtx omits; and \
+     an OpenType program's CFF table restated as a bare CFF program is. \
      This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so choosing another would be \
      this converter's decision rather than its producer's";
 
