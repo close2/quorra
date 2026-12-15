@@ -1,5 +1,6 @@
-//! XFA 3.3's layout processor, its positioned half: the merged Form DOM placed on pages as a tree
-//! of nodes with absolute positions, which a host converts into what it draws (A1607, ADR 4278).
+//! XFA 3.3's layout processor, its positioned and flowing layouts within one content area: the
+//! merged Form DOM placed on pages as a tree of nodes with absolute positions, which a host
+//! converts into what it draws (A1607, ADRs 4278 and 7605).
 //!
 //! Page 264 says the whole of positioned layout in one sentence: each content area lies at an
 //! absolute position on a page, each subform relative to a content area and each object relative
@@ -38,16 +39,25 @@
 //!   59–60), `vAlign` (page 60), `marginLeft`, `marginRight` and `textIndent` (page 58),
 //!   `lineHeight` and the space between paragraphs (page 61);
 //! - **presence** — `hidden` and `inactive` take no part in layout, and `invisible` takes space and
-//!   is not drawn (pages 731–732).
+//!   is not drawn (pages 731–732);
+//! - **flowing layout** — a subform's `tb`, `lr-tb` or `rl-tb` places its members one after another
+//!   in its usable region, their own offsets and anchors ignored (page 280): `tb` each below the
+//!   last at the left edge (page 280), `lr-tb` each right of the last or, where it will not fit,
+//!   at the left edge below the line, a line as tall as its tallest member (page 281), and `rl-tb`
+//!   the same from the right (page 282); a member of a `tb` parent aligned by its own `hAlign`
+//!   (pages 282–284 and 845); an exclusion group taking its parent's strategy unless it states
+//!   one (pages 268 and 280), and an `area` always positioned (page 268).
 //!
-//! **What it does not place yet is said, never guessed.** A container whose `layout` flows its
-//! content (page 279), and so a dynamic form's root subform, has its members declined by name; so
-//! are the contents whose size this layout does not read — an image, a barcode, a signature, a
-//! password, rich text — an inline caption, `radix` alignment, a tab's stops, and a broken line
-//! holding a character whose own UAX #14 break opportunities page 56's white-space breaking does
-//! not take. Pagination — breaks, overflow,
-//! `pagePosition`, later pages — and the drawing of borders, fills and widgets are later slices
-//! (`doc/todo/78` section 4).
+//! **What it does not place yet is said, never guessed.** A table and its rows (page 327) have
+//! their members declined by name; content flowed past its container's height or its content area
+//! is placed and declined, because page 280 splits it into the next content area (page 290); a
+//! member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
+//! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
+//! layout does not read — an image, a barcode, a signature, a password, rich text — an inline
+//! caption, `radix` alignment, a tab's stops, and a broken line holding a character whose own
+//! UAX #14 break opportunities page 56's white-space breaking does not take. Pagination — breaks,
+//! overflow, `pagePosition`, later pages — and the drawing of borders, fills and widgets are later
+//! slices (`doc/todo/78` section 4).
 //!
 //! **Text is the host's** (A1607): [`TextMetrics`] measures a run in a [`Font`] the template
 //! names, and the tree carries each line as a [`TextRun`] in that font. No font program is read
@@ -64,6 +74,12 @@ use crate::template::{
     BoxModel, Caption, Class, Container, Draw, Fixed, Font, HAlign, Margin, Member, Para,
     Placement, Presence, Strategy, Template, VAlign, measurement,
 };
+
+/// What a member of a tiled flow that aligns itself other than by its flow's direction is
+/// declined with: pages 283–284 give `hAlign` in `lr-tb` and `rl-tb` parents only as examples
+/// whose results are figures, and no sentence of the text says where such a member lies.
+const TILED_H_ALIGN: &str = "aligns itself against the direction of a tiled flow, which pages \
+                             283–284 show only in figures; it is placed in the flow's direction";
 
 /// The most layout nodes one layout makes.
 ///
@@ -264,6 +280,7 @@ fn lay_out_counting(
         placed: 0,
         nodes: Vec::new(),
         reach: Vec::new(),
+        flowing: BTreeMap::new(),
         layout: Layout::default(),
         looked_at: 0,
     };
@@ -343,6 +360,50 @@ struct Run<'a> {
     /// How many Form DOM nodes were looked at to find a node's members, which a test holds to the
     /// page's size.
     looked_at: usize,
+    /// Each open node that flows its content (page 279): its flow, and its members in the order
+    /// they closed, which is document order — the order page 280 places them in.
+    flowing: BTreeMap<usize, (Flow, Vec<usize>)>,
+}
+
+/// A flowing layout this module places (pages 280–282).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    /// `tb`: each member below the one before, at the container's left edge (page 280).
+    TopToBottom,
+    /// `lr-tb`: each member right of the one before, or where it does not fit, on a new line at
+    /// the left edge (page 281).
+    LeftToRight,
+    /// `rl-tb`: the same from the right (page 282).
+    RightToLeft,
+}
+
+impl Flow {
+    /// The flow a container's `strategy` names: `None` for positioned layout, and what a
+    /// strategy this layout does not place yet is, by name.
+    fn of(strategy: &Strategy) -> Result<Option<Self>, &'static str> {
+        match strategy {
+            Strategy::Positioned => Ok(None),
+            Strategy::Flowed(value) => match value.as_str() {
+                "tb" => Ok(Some(Self::TopToBottom)),
+                "lr-tb" => Ok(Some(Self::LeftToRight)),
+                "rl-tb" => Ok(Some(Self::RightToLeft)),
+                "table" | "row" | "rl-row" => Err(
+                    "lays its content out as a table or a row (page 327), which this layout does \
+                     not place yet",
+                ),
+                _ => Err("names a layout the template grammar does not list (page 846)"),
+            },
+        }
+    }
+}
+
+/// A flowing container's members placed in its usable region: each member's place from the
+/// region's top-left corner before alignment, and the width and height they fill.
+struct Flowed {
+    flow: Flow,
+    placed: Vec<(usize, f64, f64)>,
+    width: f64,
+    height: f64,
 }
 
 impl Run<'_> {
@@ -549,18 +610,23 @@ impl Run<'_> {
         let Some(at) = self.open(&object, parent)? else {
             return Ok(());
         };
-        // Page 268: an area always lays out positioned; an exclusion group takes its parent's
-        // strategy, and its parent is positioned, or this container would not be being placed.
-        let strategy = match container.class {
-            Class::Area | Class::ExclGroup => &Strategy::Positioned,
-            _ => &container.box_model.strategy,
+        // Page 268: an area always lays out positioned. Pages 268 and 280 make an exclusion group
+        // transparent to layout strategy, taking its parent's; the grammar still lists a `layout`
+        // for it (page 714), and one it states is its own (ADR 7605).
+        let flow = match container.class {
+            Class::Area => Ok(None),
+            Class::ExclGroup if !container.box_model.layout_stated => {
+                Ok(self.flowing.get(&parent).map(|(flow, _)| *flow))
+            }
+            _ => Flow::of(&container.box_model.strategy),
         };
-        match strategy {
-            Strategy::Positioned => self.lay_members(form, at)?,
-            Strategy::Flowed(_) => self.decline(
-                form,
-                "lays its content out flowed (page 279), which this layout does not place yet",
-            ),
+        match flow {
+            Ok(Some(flow)) => {
+                self.flowing.insert(at, (flow, Vec::new()));
+                self.lay_members(form, at)?;
+            }
+            Ok(None) => self.lay_members(form, at)?,
+            Err(what) => self.decline(form, what),
         }
         self.close(&object, at);
         Ok(())
@@ -821,11 +887,13 @@ impl Run<'_> {
             (_, Some(block)) => (block.width, block.height),
             _ => (0.0, 0.0),
         };
-        // Pages 264 and 277: a positioned container's content is what its members' nominal
-        // extents fill, from its content region's top-left corner.
-        // not a repair: `push` gave the node `at` its reach as it opened it, so the default is
-        //   never taken.
-        let (members_w, members_h) = self.reach.get(at).copied().unwrap_or_default();
+        // Page 279: a flowing container's members lie in its usable region, its content region
+        // less a caption beside it.
+        let beside = caption
+            .as_ref()
+            .filter(|caption| caption.across)
+            .map_or(0.0, |caption| caption.size);
+        let (flowed, (members_w, members_h)) = self.members_fill(at, widest.map(|w| w - beside));
         let (content_w, content_h) = (content_w.max(members_w), content_h.max(members_h));
         // Appendix B (pages 1513–1517): the natural size is the content, the caption and the
         // margins; page 643 puts a caption beside the content or above or below it.
@@ -894,6 +962,182 @@ impl Run<'_> {
             *right = right.max(extent.right());
             *bottom = bottom.max(extent.bottom());
         }
+        if let Some((_, members)) = parent.and_then(|parent| self.flowing.get_mut(&parent)) {
+            members.push(at);
+        }
+        if let Some(flowed) = flowed {
+            self.finish_flow(object, flowed, extent, (usable, content), parent);
+        }
+    }
+
+    /// Places a flowing container's members once its own extent, usable region and content
+    /// region are known, and declines by `object`'s name what it flows past its height.
+    fn finish_flow(
+        &mut self,
+        object: &Object<'_>,
+        flowed: Flowed,
+        extent: Rect,
+        (usable, content): (Rect, Rect),
+        parent: Option<usize>,
+    ) {
+        // Page 280: what will not fit in the container's remaining height is split (page
+        // 290) into the next content area — pagination, which this layout does not do yet.
+        let overflows = flowed.height > usable.h
+            || parent
+                .and_then(|parent| self.nodes.get(parent))
+                .is_some_and(|parent| {
+                    matches!(parent.source, Source::ContentArea(_))
+                        && extent.bottom() > parent.content.h
+                });
+        if overflows {
+            self.declined(
+                object,
+                "flows more than its height or its content area holds, which page 280 splits \
+                 into the next content area (page 290); this layout does not paginate yet",
+            );
+        }
+        self.place_flowed(flowed, usable, content);
+    }
+
+    /// What the members of the node `at` fill (pages 264, 277 and 280): a flowing container's
+    /// members placed one after another in a usable region `room` wide where its width is
+    /// bounded, their own offsets and anchors ignored, or a positioned container's members'
+    /// nominal extents from its content region's top-left corner.
+    fn members_fill(&mut self, at: usize, room: Option<f64>) -> (Option<Flowed>, (f64, f64)) {
+        match self.flowing.remove(&at) {
+            Some((flow, members)) => {
+                let flowed = self.flow(flow, &members, room);
+                let fill = (flowed.width, flowed.height);
+                (Some(flowed), fill)
+            }
+            // not a repair: `push` gave the node `at` its reach as it opened it, so the default
+            //   is never taken.
+            None => (None, self.reach.get(at).copied().unwrap_or_default()),
+        }
+    }
+
+    /// `members`, the members of a container that flows by `flow`, placed one after another
+    /// (pages 280–282) in a usable region `room` wide where its width is bounded: by `tb` each
+    /// below the last; by `lr-tb` and `rl-tb` each beside the last, or on a new line where it
+    /// will not fit the line's remaining width, a line as tall as its tallest member. A member
+    /// wider than a line has a line of its own and extends past it (page 280's Example 8.7: no
+    /// split is made across); where the width grows without a bound every member shares one line.
+    fn flow(&self, flow: Flow, members: &[usize], room: Option<f64>) -> Flowed {
+        let mut placed = Vec::with_capacity(members.len());
+        let (mut x, mut y, mut line, mut width) = (0.0, 0.0, 0.0_f64, 0.0_f64);
+        let mut line_open = false;
+        for &member in members {
+            let Some(extent) = self.nodes.get(member).map(|node| node.extent) else {
+                continue;
+            };
+            if flow == Flow::TopToBottom {
+                placed.push((member, 0.0, y));
+                y += extent.h;
+                width = width.max(extent.w);
+                continue;
+            }
+            if line_open && room.is_some_and(|room| x + extent.w > room) {
+                y += line;
+                (x, line) = (0.0, 0.0);
+            }
+            placed.push((member, x, y));
+            x += extent.w;
+            line = line.max(extent.h);
+            width = width.max(x);
+            line_open = true;
+        }
+        Flowed {
+            flow,
+            placed,
+            width,
+            height: y + line,
+        }
+    }
+
+    /// Moves each member `flowed` placed to its place in `usable`, the flowing container's usable
+    /// region, by the member's `hAlign` (pages 282–284 and 845): in `tb`, `left`, `center` or
+    /// `right` across the region, `left` where it states none; in `lr-tb` lines run from the
+    /// left and in `rl-tb` they are mirrored to run from the right, the default page 282 names
+    /// for each. Every rectangle is relative to the container's content region `content`.
+    fn place_flowed(&mut self, flowed: Flowed, usable: Rect, content: Rect) {
+        let template = self.template;
+        let (left, top) = (usable.x - content.x, usable.y - content.y);
+        for (member, along, down) in flowed.placed {
+            let Some((extent, source)) = self.nodes.get(member).map(|n| (n.extent, n.source))
+            else {
+                continue;
+            };
+            let model = match source {
+                Source::Container { template: at, .. } => template.get(at).map(|c| &c.box_model),
+                Source::Draw(at) => template.draw(at).map(|draw| &draw.box_model),
+                Source::PageArea(_) | Source::ContentArea(_) => None,
+            };
+            let (h_align, rotate) =
+                model.map_or((None, 0.0), |model| (model.h_align, model.rotate));
+            if rotate % 360.0 != 0.0 {
+                self.remark_on(
+                    source,
+                    "is rotated in a flowing container, which page 286 flows along the turned \
+                     axes; this layout does not turn them yet",
+                );
+            }
+            let x = match (flowed.flow, h_align) {
+                (Flow::TopToBottom, None | Some(HAlign::Left)) => 0.0,
+                (Flow::TopToBottom, Some(HAlign::Center)) => (usable.w - extent.w) / 2.0,
+                (Flow::TopToBottom, Some(HAlign::Right)) => usable.w - extent.w,
+                (Flow::TopToBottom, Some(_)) => {
+                    self.remark_on(
+                        source,
+                        "aligns itself by justify, justifyAll or radix, which page 845 defines \
+                         for lines of text and not for an object in a flowing parent",
+                    );
+                    0.0
+                }
+                (Flow::LeftToRight, h_align) => {
+                    if h_align.is_some_and(|h_align| h_align != HAlign::Left) {
+                        self.remark_on(source, TILED_H_ALIGN);
+                    }
+                    along
+                }
+                (Flow::RightToLeft, h_align) => {
+                    if h_align.is_some_and(|h_align| h_align != HAlign::Right) {
+                        self.remark_on(source, TILED_H_ALIGN);
+                    }
+                    usable.w - along - extent.w
+                }
+            };
+            self.shift(member, left + x - extent.x, top + down - extent.y);
+        }
+    }
+
+    /// Moves the node `at`, its rectangles and its text, by `dx` and `dy`; its members lie in its
+    /// content region and move with it.
+    fn shift(&mut self, at: usize, dx: f64, dy: f64) {
+        if let Some(node) = self.nodes.get_mut(at) {
+            node.extent.x += dx;
+            node.extent.y += dy;
+            node.content.x += dx;
+            node.content.y += dy;
+            for run in &mut node.text {
+                run.x += dx;
+                run.baseline += dy;
+            }
+        }
+    }
+
+    /// Declines `what` of the node copied from `source`, by its name.
+    fn remark_on(&mut self, source: Source, what: &'static str) {
+        let object = match source {
+            Source::Container { template: at, .. } => self.template.get(at).map(label),
+            Source::Draw(at) => self.template.draw(at).map(|draw| {
+                // not a repair: a remark's label for a nameless draw is its class.
+                draw.name.clone().unwrap_or_else(|| "draw".to_owned())
+            }),
+            Source::PageArea(_) | Source::ContentArea(_) => None,
+        };
+        // not a repair: a flowing container's members are containers and draws, each named.
+        let object = object.unwrap_or_else(|| "?".to_owned());
+        self.layout.declined.push(Remark { object, what });
     }
 
     /// `text` measured in `font` and set by `para` (pages 52, 56–61, 278 and 800): its records
@@ -1200,6 +1444,7 @@ impl Run<'_> {
     fn finish_page(&mut self) {
         let mut nodes = std::mem::take(&mut self.nodes);
         self.reach.clear();
+        self.flowing.clear();
         for at in 0..nodes.len() {
             let Some(origin) = nodes[at]
                 .parent

@@ -142,6 +142,14 @@ pub struct BoxModel {
     pub margin: Margin,
     /// The `layout` attribute.
     pub strategy: Strategy,
+    /// Whether the element states a `layout` attribute at all: an exclusion group that states
+    /// none takes its parent's strategy (pages 268 and 280).
+    pub layout_stated: bool,
+    /// The element's own `hAlign` attribute, where it states one: how it is aligned within a
+    /// flowed parent (page 845), the default depending on the parent's direction (page 282).
+    pub h_align: Option<HAlign>,
+    /// `rotate`, in degrees counterclockwise, zero where absent (page 732).
+    pub rotate: f64,
 }
 
 impl BoxModel {
@@ -177,9 +185,31 @@ impl BoxModel {
         let max_h = length("maxH", true).filter(|&max| max != 0.0);
         let anchor = Anchor::of(element.attribute("anchorType"), noted);
         let margin = margin_of(tree, at, noted);
-        let strategy = match element.attribute("layout").map(str::trim) {
+        let stated = element.attribute("layout").map(str::trim);
+        let strategy = match stated {
             None | Some("" | "position") => Strategy::Positioned,
             Some(flowed) => Strategy::Flowed(flowed.to_owned()),
+        };
+        let h_align = match element.attribute("hAlign").map(str::trim) {
+            None | Some("") => None,
+            Some("left") => Some(HAlign::Left),
+            Some("center") => Some(HAlign::Center),
+            Some("right") => Some(HAlign::Right),
+            Some("justify") => Some(HAlign::Justify),
+            Some("justifyAll") => Some(HAlign::JustifyAll),
+            Some("radix") => Some(HAlign::Radix),
+            Some(_) => {
+                note(noted, Noted::AttributeUnusable);
+                None
+            }
+        };
+        // not a repair: page 732 gives an absent `rotate` zero; an unusable one is noted.
+        let rotate = match element.attribute("rotate").map(str::trim) {
+            None | Some("") => 0.0,
+            Some(value) => value.parse::<f64>().unwrap_or_else(|_| {
+                note(noted, Noted::AttributeUnusable);
+                0.0
+            }),
         };
         Self {
             x,
@@ -193,6 +223,9 @@ impl BoxModel {
             anchor,
             margin,
             strategy,
+            layout_stated: stated.is_some_and(|value| !value.is_empty()),
+            h_align,
+            rotate,
         }
     }
 }

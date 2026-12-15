@@ -11,6 +11,8 @@ use crate::merge::FormDom;
 use crate::template::{Font, Template};
 use crate::xml::parse;
 
+mod flowed;
+
 /// Points in an inch and in a centimetre (page 37).
 const IN: f64 = 72.0;
 const CM: f64 = 72.0 / 2.54;
@@ -284,24 +286,6 @@ fn a_content_area_without_a_size_takes_its_minimum() {
     let (_, layout) = laid_xdp(xdp);
     let area = &layout.pages[0].nodes[1];
     sized(area, 5.0 * IN, 2.0 * IN);
-}
-
-/// Pages 268 and 279: a subform that flows its content is not placed by this layout, and says so
-/// by name rather than placing its members by offsets the flowed layout ignores.
-#[test]
-fn a_flowed_subform_is_declined_by_name() {
-    let (_, layout) = laid_with(
-        "layout=\"tb\"",
-        "<draw name=\"D\" w=\"1in\" h=\"1in\"/>",
-        "",
-    );
-    assert!(layout.declined.iter().any(|remark| remark.object == "A"));
-    assert!(
-        layout.pages[0]
-            .nodes
-            .iter()
-            .all(|node| !matches!(node.source, super::Source::Draw(_)))
-    );
 }
 
 /// Page 288: the layout starts at a content area of a page area of the root subform's page set,

@@ -223,7 +223,6 @@ of zero no limit and a maximum below the minimum swapped with a warning (275–2
 the anchor (277); an area grown to its members (264); text lines by newline, as wide as the longest
 and as tall as their line heights (52, 278); a figure's minimum (276); `presence` (731–732); a
 content area's absent size from its minimum (265); a subform set's members in its parent (851).
-Flowed containers and lines wider than a fixed container are declined by name.
 
 **Built (ADRs 4293, 4294)**, the conversion and its launch cost: `pdf_model::xfa::form_fonts` is the
 host's `TextMetrics`, each typeface the `/DR` font Table 120 names it by, a typeface `/DR` lacks set in a
@@ -241,15 +240,22 @@ line broken between characters; `hAlign` by units with `justify` and `justifyAll
 `textIndent` (58), `lineHeight` and the space between paragraphs (61). `radix` and tab stops are
 declined by name.
 
+**Built (ADR 7605)**, flowed layout within one content area: `tb` stacks members at the left edge and
+`lr-tb` tiles them into lines as tall as their tallest, wrapping where the next will not fit the width
+— a fixed `w` or a `maxW`; an unbounded width is one line — with `rl-tb` its mirror (pages 280–282);
+members' own offsets and anchors ignored (280); a grown member moving the next (284–285); a member of a
+`tb` parent aligned by its own `hAlign` (282–284, 845); an exclusion group taking its parent's flow
+unless it states a `layout` (268, 280). Tables and rows (327), a member aligned against a tiled flow
+(283–284 show it only in figures), a rotated member (286), and content past a fixed height or the
+content area (280, 290) are declined by name.
+
 **The next slices, in order**:
-1. **Flowed layout**: `tb`, `lr-tb` and `rl-tb` (pages 279–286), which every sampled dynamic form's
-   root uses.
-2. **Content-area filling and pagination**: overflow into the next content area and page,
+1. **Content-area filling and pagination**: overflow into the next content area and page,
    `breakBefore` and `breakAfter`, `pagePosition` and `oddOrEven`, leaders and trailers, `keep`
    (pages 290–332).
-3. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
+2. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
    construction not drawn declined by name, which is what lets ADR 4294's switch be wired.
-4. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
+3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 
 ## 5. The order, and the first requirement
