@@ -671,3 +671,57 @@ fn a_container_s_form_node_is_readable_by_a_host() {
         Some("C")
     );
 }
+
+/// XFA 3.3 page 211: a draw's `value` is its proper `setProperty` target, and the text copied from
+/// the data is what the draw sets; a copy into its font's `size` sets the text at that size.
+#[test]
+fn page_211_a_draw_sets_the_value_and_size_copied_into_it() {
+    let (template, layout) = laid_with(
+        "layout=\"position\"",
+        "<draw name=\"Heading\" w=\"4in\" h=\"1in\"><value><text>Template</text></value>\
+         <setProperty ref=\"$data.A.Title\" target=\"value\"/>\
+         <setProperty ref=\"$data.A.Size\" target=\"font.size\"/></draw>",
+        "<A><Title>From data</Title><Size>12pt</Size></A>",
+    );
+    let draw = named(&template, &layout, "Heading");
+    assert_eq!(draw.text[0].text, "From data");
+    assert!(near(draw.text[0].font.size, 12.0));
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+}
+
+/// Page 211: a field's copied typeface is the one its value is set in; a copied tool tip is a
+/// property no layout draws, and is named as not applied.
+#[test]
+fn page_211_a_copy_the_layout_does_not_apply_is_named() {
+    let (template, layout) = laid_with(
+        "layout=\"position\"",
+        "<field name=\"F\" w=\"2in\" h=\"1in\"><ui><textEdit/></ui>\
+         <setProperty ref=\"$data.A.Face\" target=\"font.typeface\"/>\
+         <setProperty ref=\"$data.A.Tip\" target=\"assist.toolTip\"/></field>",
+        "<A><F>value</F><Face>Myriad Pro</Face><Tip>Help</Tip></A>",
+    );
+    let field = named(&template, &layout, "F");
+    assert_eq!(field.text[0].text, "value");
+    assert_eq!(field.text[0].font.typeface, "Myriad Pro");
+    let names: Vec<&str> = layout.declined.iter().map(|r| r.object.as_str()).collect();
+    assert_eq!(names, ["F.assist.toolTip"]);
+}
+
+/// Pages 212–213, Example 4.71: the choice list displays the label of the item whose value the
+/// data saved — `Mastercard` for `MC` — from the items `bindItems` made, the template's lost.
+#[test]
+fn example_4_71_a_choice_list_displays_the_bound_items_label() {
+    let (template, layout) = laid_with(
+        "layout=\"position\"",
+        "<field name=\"CardName\" w=\"3in\" h=\"1in\">\
+         <bindItems ref=\"$data.A.ccs.cc[*]\" labelRef=\"uiname\" valueRef=\"token\"/>\
+         <items><text>Old</text></items><items save=\"1\"><text>MC</text></items>\
+         <ui><choiceList/></ui></field>",
+        "<A><ccs><cc uiname=\"Visa\" token=\"VISA\"/><cc uiname=\"Mastercard\" token=\"MC\"/>\
+         </ccs><CardName>MC</CardName></A>",
+    );
+    assert_eq!(
+        named(&template, &layout, "CardName").text[0].text,
+        "Mastercard"
+    );
+}

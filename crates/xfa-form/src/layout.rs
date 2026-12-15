@@ -54,10 +54,10 @@
 use std::collections::BTreeMap;
 
 use crate::locale::LocaleSet;
-use crate::merge::{FormDom, FormNode};
+use crate::merge::{BoundItems, FormDom, FormNode, Property};
 use crate::template::{
     BoxModel, Caption, Class, Container, Draw, Fixed, Font, HAlign, Margin, Member, Para,
-    Placement, Presence, Strategy, Template, VAlign,
+    Placement, Presence, Strategy, Template, VAlign, measurement,
 };
 
 /// The most layout nodes one layout makes.
@@ -251,6 +251,7 @@ fn lay_out_counting(
     let mut run = Run {
         template,
         form: form.nodes(),
+        dom: form,
         locales,
         metrics,
         budget,
@@ -313,6 +314,8 @@ struct Block {
 struct Run<'a> {
     template: &'a Template,
     form: &'a [FormNode],
+    /// The Form DOM `form` is the nodes of, for what step 5 copied into a draw (page 211).
+    dom: &'a FormDom,
     locales: &'a LocaleSet,
     metrics: &'a dyn TextMetrics,
     budget: usize,
@@ -457,7 +460,7 @@ impl Run<'_> {
                 }
                 Member::Draw(index) => {
                     if let Some(draw) = self.template.draw(index) {
-                        self.lay_draw(index, draw, parent)?;
+                        self.lay_draw(index, draw, form, parent)?;
                     }
                 }
                 // A page area's content areas are placed by `first_page`, not as background.
@@ -485,8 +488,32 @@ impl Run<'_> {
             Class::SubformSet => return self.lay_members(form, parent),
             Class::Subform | Class::Field | Class::ExclGroup | Class::Area => {}
         }
+        // Step 5's copies (XFA 3.3 pages 211–212): a field's `value` where its content is text,
+        // its font's typeface and size, and its items; every other is named as not applied.
+        let shows_text = container.class == Class::Field
+            && !container.rich
+            && matches!(
+                container.ui.as_ref().map(|(ui, _)| ui.as_str()),
+                None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList")
+            );
+        let (font, mut unapplied) = copied_font(&container.font, &node.properties);
+        let value = if shows_text {
+            copied_value(&node.properties).or(node.value.as_deref())
+        } else {
+            unapplied.extend(node.properties.iter().filter(|p| is_value(&p.target)));
+            node.value.as_deref()
+        };
+        self.unapplied(&label(container), &unapplied);
+        if node.items.is_some()
+            && container.ui.as_ref().map(|(ui, _)| ui.as_str()) == Some("checkButton")
+        {
+            self.layout.declined.push(Remark {
+                object: label(container),
+                what: "receives its items from data by bindItems (XFA 3.3 page 212), and a check                        button's on and off values are read from the template's items",
+            });
+        }
         let content = if container.class == Class::Field {
-            self.field_content(node.template, container, node.value.as_deref())
+            self.field_content(node.template, container, value, node.items.as_ref())
         } else {
             Content::Nothing
         };
@@ -497,7 +524,7 @@ impl Run<'_> {
             },
             name: label(container),
             box_model: &container.box_model,
-            font: &container.font,
+            font: &font,
             presence: node.presence,
             content,
             para: &container.para,
@@ -529,7 +556,13 @@ impl Run<'_> {
     /// for a check box or radio button, nothing for a button, and otherwise its value displayed
     /// as text — the display item of a choice list, through the output picture where it states
     /// one (page 164, Rule 3). A content this layout does not measure is declined by name.
-    fn field_content(&mut self, at: usize, container: &Container, value: Option<&str>) -> Content {
+    fn field_content(
+        &mut self,
+        at: usize,
+        container: &Container,
+        value: Option<&str>,
+        items: Option<&BoundItems>,
+    ) -> Content {
         let ui = container.ui.as_ref().map(|(ui, _)| ui.as_str());
         let declined = |what: &'static str| (label(container), what);
         let decline = match ui {
@@ -577,7 +610,7 @@ impl Run<'_> {
                 return value
                     .filter(|value| !value.is_empty())
                     .map_or(Content::Nothing, |value| {
-                        Content::Text(self.displayed(at, container, ui, value))
+                        Content::Text(self.displayed(at, container, items, ui, value))
                     });
             }
             Some(_) => declined("holds a ui element this layout does not lay out"),
@@ -590,17 +623,21 @@ impl Run<'_> {
     }
 
     /// A field's `value` as it is displayed: a choice list's display item for the saved one
-    /// (page 758), then the output picture's formatting where the field states one (page 164,
+    /// (page 758), from the items step 5's `bindItems` made where it made some (page 212), then the output picture's formatting where the field states one (page 164,
     /// Rule 3). Page 527: a value the picture cannot write is shown as it is.
     fn displayed(
         &mut self,
         at: usize,
         container: &Container,
+        items: Option<&BoundItems>,
         ui: Option<&str>,
         value: &str,
     ) -> String {
         let shown = (ui == Some("choiceList"))
-            .then(|| display_item(container, value))
+            .then(|| match items {
+                Some(items) => bound_item(items, value),
+                None => display_item(container, value),
+            })
             .flatten()
             // not a repair: page 758 maps only a value the saved items hold; any
             //   other is shown as it is.
@@ -627,11 +664,36 @@ impl Run<'_> {
     }
 
     /// Lays out the `draw` at `index` inside the layout node `parent`.
-    fn lay_draw(&mut self, index: usize, draw: &Draw, parent: usize) -> Result<(), LayoutError> {
+    fn lay_draw(
+        &mut self,
+        index: usize,
+        draw: &Draw,
+        form: usize,
+        parent: usize,
+    ) -> Result<(), LayoutError> {
         // not a repair: a remark's label for a nameless draw is its class; no value is read.
         let name = draw.name.clone().unwrap_or_else(|| "draw".to_owned());
         let sized = draw.box_model.w.is_some() && draw.box_model.h.is_some();
+        // Step 5's copies (page 211): a draw's `value` is its proper target, which replaces a
+        // content of text; its font's typeface and size; every other is named as not applied.
+        let properties = self.dom.draw_properties(form, index);
+        let (font, mut unapplied) = copied_font(&draw.font, properties);
+        let copied = copied_value(properties);
+        let text_content = matches!(
+            draw.content,
+            Fixed::Text(_) | Fixed::Typed(..) | Fixed::Empty
+        );
+        if !text_content {
+            unapplied.extend(properties.iter().filter(|p| is_value(&p.target)));
+        }
+        self.unapplied(&name, &unapplied);
         let (content, grows, declined) = match &draw.content {
+            Fixed::Text(_) | Fixed::Typed(..) | Fixed::Empty if copied.is_some() => (
+                // not a repair: the guard holds a copied value.
+                Content::Text(copied.unwrap_or_default().to_owned()),
+                true,
+                None,
+            ),
             // Appendix B (page 1514): text, and a typed value displayed as text, grow.
             Fixed::Text(text) | Fixed::Typed(_, text) => (Content::Text(text.clone()), true, None),
             Fixed::Empty => (Content::Nothing, true, None),
@@ -671,7 +733,7 @@ impl Run<'_> {
             source: Source::Draw(index),
             name,
             box_model: &draw.box_model,
-            font: &draw.font,
+            font: &font,
             presence: draw.presence,
             content,
             para: &draw.para,
@@ -683,6 +745,17 @@ impl Run<'_> {
             self.close(&object, at);
         }
         Ok(())
+    }
+
+    /// Names each of step 5's copies `object` received that this layout does not apply (XFA 3.3
+    /// page 211), by the object's name and the copy's target.
+    fn unapplied(&mut self, object: &str, unapplied: &[&Property]) {
+        for property in unapplied {
+            self.layout.declined.push(Remark {
+                object: format!("{object}.{}", property.target),
+                what: "receives this property from its data by setProperty (XFA 3.3 page 211),                        which this layout does not apply yet",
+            });
+        }
     }
 
     /// Adds `object`'s node under `parent`, its size and position not yet known; `None` where its
@@ -1151,6 +1224,52 @@ fn display_item<'c>(container: &'c Container, value: &str) -> Option<&'c str> {
     };
     let at = saved.1.iter().position(|item| item == value)?;
     shown.1.get(at).map(String::as_str)
+}
+
+/// Whether a `setProperty` target names the `value` property or its content element (page 211).
+fn is_value(target: &str) -> bool {
+    target == "value"
+        || target
+            .strip_prefix("value.")
+            .is_some_and(|kind| !kind.contains('.'))
+}
+
+/// The value the last of step 5's copies into `value` holds (page 211), where one did.
+fn copied_value(properties: &[Property]) -> Option<&str> {
+    properties
+        .iter()
+        .rev()
+        .find(|p| is_value(&p.target))
+        .map(|p| p.value.as_str())
+}
+
+/// `font` with step 5's copies into `font.typeface` and `font.size` (page 211) applied, in
+/// document order, and the copies not applied: every other target but `value`, and a size that is
+/// not a positive measurement (page 743).
+fn copied_font<'p>(font: &Font, properties: &'p [Property]) -> (Font, Vec<&'p Property>) {
+    let mut font = font.clone();
+    let mut unapplied = Vec::new();
+    for property in properties {
+        match property.target.as_str() {
+            "font.typeface" if !property.value.trim().is_empty() => {
+                property.value.trim().clone_into(&mut font.typeface);
+            }
+            "font.size" => match measurement(property.value.trim()).filter(|&size| size > 0.0) {
+                Some(size) => font.size = size,
+                None => unapplied.push(property),
+            },
+            target if is_value(target) => {}
+            _ => unapplied.push(property),
+        }
+    }
+    (font, unapplied)
+}
+
+/// A choice list's display item for the saved `value` among the items step 5's `bindItems` made
+/// (page 212): the label beside the value string.
+fn bound_item<'i>(items: &'i BoundItems, value: &str) -> Option<&'i str> {
+    let at = items.values.iter().position(|item| item == value)?;
+    items.labels.get(at).map(String::as_str)
 }
 
 /// A container's name, or its class where it has none (page 96's `#class`).

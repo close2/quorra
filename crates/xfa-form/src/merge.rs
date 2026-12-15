@@ -38,6 +38,9 @@
 //!   order;
 //! - **a field's default** (page 182): a field the data does not fill — unbound, or every field of
 //!   an empty merge — takes the content of its template `value` (ADR 4412).
+//! - **bind to properties** (step 5, pages 210–213; ADR 7549): after step 4 in each record's pass,
+//!   a `setProperty` copies a data value into a property of its own object, and a field's
+//!   `bindItems` makes its items from a set of data nodes (`merge/properties.rs`).
 //!
 //! **The merge runs no script, at any level.** `presence` is the template's: page 68 says it
 //! leaves data binding alone, and an `initialize` script that would change it runs after
@@ -91,8 +94,10 @@ use super::template::{Bind, Class, Container, Presence, Relation, Template};
 use super::xml::{self, Tree};
 use crate::PacketError;
 
+mod properties;
 mod renormalise;
 
+pub use properties::{BoundItems, Property};
 pub(crate) use renormalise::DataDom;
 
 /// The most Form DOM nodes one merge makes, counting those it makes on trial and discards.
@@ -239,6 +244,10 @@ pub(crate) struct FormNode {
     /// The content of the data value it binds, which page 180 copies to the form node, or the
     /// template's default where the data does not fill it (page 182).
     pub(crate) value: Option<String>,
+    /// The properties step 5's `setProperty` copied data into (page 211), in document order.
+    pub(crate) properties: Vec<Property>,
+    /// A field's `items` step 5's `bindItems` made from data (page 212).
+    pub(crate) items: Option<BoundItems>,
 }
 
 /// One node of the Form DOM as a host reads it ([`FormDom::node`]).
@@ -257,8 +266,14 @@ pub struct NodeView<'a> {
     /// Its `presence`, the template's (page 68).
     pub presence: Presence,
     /// Its value: its data value's content (page 180), or the template's default where the data
-    /// does not fill it (page 182).
+    /// does not fill it (page 182). A `setProperty` targeting `value` (page 211) is among
+    /// `properties`, not here.
     pub value: Option<&'a str>,
+    /// The properties step 5's `setProperty` copied data into (page 211), in document order.
+    pub properties: &'a [Property],
+    /// A field's `items` step 5's `bindItems` made from data (page 212), which replace the
+    /// template's.
+    pub items: Option<&'a BoundItems>,
 }
 
 /// The Form DOM a merge built: one for each record merged, in record order (page 243).
@@ -272,6 +287,9 @@ pub struct FormDom {
     empty: bool,
     declined: Vec<Declined>,
     unrun_initializers: usize,
+    /// The properties step 5's `setProperty` copied into each `draw` (page 211), by the Form DOM
+    /// node it is placed in and the draw's template index.
+    draw_properties: HashMap<(usize, usize), Vec<Property>>,
 }
 
 impl FormDom {
@@ -398,7 +416,18 @@ impl FormDom {
             matched: node.matched,
             presence: node.presence,
             value: node.value.as_deref(),
+            properties: &node.properties,
+            items: node.items.as_ref(),
         })
+    }
+
+    /// The properties step 5's `setProperty` copied data into (page 211) for the `draw` at
+    /// template index `draw` placed in the Form DOM node `form`, in document order.
+    #[must_use]
+    pub fn draw_properties(&self, form: usize, draw: usize) -> &[Property] {
+        self.draw_properties
+            .get(&(form, draw))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// How many nodes the Form DOM holds.
@@ -1071,6 +1100,35 @@ enum Index {
     Every,
 }
 
+/// The steps of a SOM expression's `rest`, its part after the node it starts from: each a name
+/// with its index. `..`, a class, or a step with no name is grammar not followed.
+fn steps(rest: &str) -> Result<Vec<(&str, Index)>, &'static str> {
+    if rest.contains("..") {
+        return Err(OUTSIDE_THE_GRAMMAR);
+    }
+    let mut steps = Vec::new();
+    for step in rest.split('.') {
+        let (name, index) = match step.split_once('[') {
+            Some((name, index)) => (
+                name,
+                match index.strip_suffix(']').ok_or(OUTSIDE_THE_GRAMMAR)?.trim() {
+                    "*" => Index::Every,
+                    // An index that is not a whole number is outside the grammar named.
+                    index => Index::At(index.parse().map_err(|_| OUTSIDE_THE_GRAMMAR)?),
+                },
+            ),
+            None => (step, Index::First),
+        };
+        // A step names a node by its XML name, which starts with a letter or `_`: anything
+        // else (`#` for a class, an empty step, a `$` or `!` inside) is grammar not followed.
+        if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            return Err(OUTSIDE_THE_GRAMMAR);
+        }
+        steps.push((name, index));
+    }
+    Ok(steps)
+}
+
 /// A `dataRef` in SOM grammar the merge does not follow (page 199).
 const OUTSIDE_THE_GRAMMAR: &str = "a data reference in SOM grammar this merge does not follow \
                                    (`..`, a class, or a step with no name; page 199)";
@@ -1159,6 +1217,13 @@ struct Merge<'t, 'd> {
     /// The packet's `xfa:data` element where it holds no element at all, which an empty merge's
     /// default data is made under (page 172).
     bare_data: Option<usize>,
+    /// Step 5's copies into draws (page 211), by Form DOM node and draw.
+    draw_properties: HashMap<(usize, usize), Vec<Property>>,
+    /// How many copies step 5 has made, which [`properties::MAX_PROPERTY_COPIES`] bounds.
+    copies: usize,
+    /// The text of each data value the merge made, the default of the first form node bound to
+    /// it, which step 5 copies (page 209).
+    made_text: HashMap<DataNode, String>,
 }
 
 impl<'t, 'd> Merge<'t, 'd> {
@@ -1172,6 +1237,9 @@ impl<'t, 'd> Merge<'t, 'd> {
             adjust_data: AdjustData::Renormalise,
             renormalised: HashMap::new(),
             bare_data: None,
+            draw_properties: HashMap::new(),
+            copies: 0,
+            made_text: HashMap::new(),
         }
     }
 
@@ -1258,6 +1326,7 @@ impl<'t, 'd> Merge<'t, 'd> {
             empty: self.data.is_none(),
             declined: self.declined,
             unrun_initializers,
+            draw_properties: self.draw_properties,
         })
     }
 
@@ -1334,6 +1403,7 @@ impl<'t, 'd> Merge<'t, 'd> {
         if self.adjust_data == AdjustData::Renormalise {
             self.renormalise(at);
         }
+        self.bind_properties(first);
         Ok(at)
     }
 
@@ -1769,30 +1839,10 @@ impl<'t, 'd> Merge<'t, 'd> {
         let Some(start) = start else {
             return Ok(None);
         };
-        if rest.contains("..") {
-            return Err(OUTSIDE_THE_GRAMMAR);
-        }
-        let mut steps = Vec::new();
-        for step in rest.split('.') {
-            let (name, index) = match step.split_once('[') {
-                Some((name, index)) => (
-                    name,
-                    match index.strip_suffix(']').ok_or(OUTSIDE_THE_GRAMMAR)?.trim() {
-                        "*" => Index::Every,
-                        // An index that is not a whole number is outside the grammar named.
-                        index => Index::At(index.parse().map_err(|_| OUTSIDE_THE_GRAMMAR)?),
-                    },
-                ),
-                None => (step, Index::First),
-            };
-            // A step names a node by its XML name, which starts with a letter or `_`: anything
-            // else (`#` for a class, an empty step, a `$` or `!` inside) is grammar not followed.
-            if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
-                return Err(OUTSIDE_THE_GRAMMAR);
-            }
-            steps.push((name, index));
-        }
-        Ok(Some(Reference { start, steps }))
+        Ok(Some(Reference {
+            start,
+            steps: steps(rest)?,
+        }))
     }
 
     /// The data nodes a `dataRef`'s SOM expression names (pages 177 and 199–200), read by
@@ -1914,6 +1964,8 @@ impl<'t, 'd> Merge<'t, 'd> {
             data,
             matched,
             presence,
+            properties: Vec::new(),
+            items: None,
         });
         if let Some(parent) = parent.and_then(|p| self.nodes.get_mut(p)) {
             parent.children.push(at);

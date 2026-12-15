@@ -641,6 +641,9 @@ pub struct Draw {
     pub presence: Presence,
     /// Its `value`'s content.
     pub content: Fixed,
+    /// Its `setProperty` children, in document order (XFA 3.3 page 211), which the merge's step
+    /// 5 reads for each Form DOM node the draw is placed in.
+    pub(crate) set_properties: Vec<super::SetProperty>,
 }
 
 impl Draw {
@@ -657,6 +660,13 @@ impl Draw {
             caption: Caption::read(tree, at, noted),
             presence: Presence::of(element.attribute("presence")),
             content: value_of(tree, at),
+            set_properties: element
+                .children
+                .iter()
+                .filter_map(|&child| tree.get(child))
+                .filter(|child| child.local == "setProperty")
+                .map(super::SetProperty::read)
+                .collect(),
         }
     }
 }

@@ -201,7 +201,11 @@ past the minimum for their contents' indirect matches, page 346's greedy matchin
   merge's Data DOM carries the template's default values (pages 172, 182 and 213);
 - `matchTemplate` mode (page 172), the data description (chapter 5), relational data (page 988);
 - the instance manager `_name` and its `occur` copy (page 354), which the script object model reads;
-- bind to properties, `setProperty` and `bindItems` (step 5, pages 210–213).
+- **built (ADR 7549)**: bind to properties (step 5, pages 210–213) — `setProperty` copies a data value
+  named by a qualified `ref` into its object's own property, `bindItems` makes a field's items; the
+  layout applies a copied `value`, `font.typeface` and `font.size` and the bound items' labels and
+  names the rest. A relative `setProperty` `ref` (a Form DOM SOM resolver) and `..` in `valueRef` are
+  declined by name.
 
 ## 4b. The layout, slice by slice
 

@@ -616,6 +616,59 @@ pub struct Container {
     /// The element of the packet it was read from, which a writer that empties its `value`
     /// splices at (ADR 3789).
     pub element: usize,
+    /// Its `setProperty` children, in document order: a field's, an exclusion group's or a
+    /// subform's (XFA 3.3 page 211).
+    pub(crate) set_properties: Vec<SetProperty>,
+    /// A field's `bindItems` (page 212); `None` for every other container.
+    pub(crate) bind_items: Option<BindItems>,
+}
+
+/// A `setProperty` (XFA 3.3 pages 210–212): a property of the object it sits in, which the
+/// merge's step 5 copies a data value into ([`crate::merge`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SetProperty {
+    /// Its `ref`, the SOM expression naming the data value; empty where it states none.
+    pub(crate) reference: String,
+    /// Its `connection`, where it states a non-blank one: a web service's, not the Data DOM's.
+    pub(crate) connection: Option<String>,
+    /// Its `target`, the property copied into, a mandatory attribute (page 211); `None` where
+    /// it states none.
+    pub(crate) target: Option<String>,
+}
+
+impl SetProperty {
+    /// Reads the `setProperty` element `element`.
+    pub(crate) fn read(element: &Element) -> Self {
+        Self {
+            // not a repair: an absent `ref` is carried as the empty expression, which step 5
+            //   declines by name; no reference is invented.
+            reference: element.attribute("ref").unwrap_or("").trim().to_owned(),
+            connection: stated(element, "connection"),
+            target: stated(element, "target"),
+        }
+    }
+}
+
+/// A field's `bindItems` (XFA 3.3 page 212): the data nodes its `items` are made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BindItems {
+    /// Its `ref`, the SOM expression naming the set of data nodes; empty where it states none.
+    pub(crate) reference: String,
+    /// Its `connection`, where it states a non-blank one.
+    pub(crate) connection: Option<String>,
+    /// Its `valueRef`, mandatory (page 212); `None` where it states none.
+    pub(crate) value_ref: Option<String>,
+    /// Its `labelRef`, where it states one.
+    pub(crate) label_ref: Option<String>,
+}
+
+/// The attribute `name` of `element`, trimmed, where it is stated and not blank.
+fn stated(element: &Element, name: &str) -> Option<String> {
+    element
+        .attribute(name)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 impl Container {
@@ -795,6 +848,8 @@ impl Template {
                     None
                 },
                 members: Vec::new(),
+                set_properties: Vec::new(),
+                bind_items: None,
             };
             read_properties(&mut container, tree, element, &mut noted);
             match parent.and_then(|parent| template.containers.get_mut(parent)) {
@@ -1320,6 +1375,27 @@ fn read_properties(
             "event" => read_event(container, tree, child, property),
             "calculate" => read_calculate(container, tree, child, property),
             "occur" => container.occur = Occur::read(property, container.class, noted),
+            // Page 211: a field, an exclusion group or a subform may hold any number.
+            "setProperty"
+                if matches!(
+                    container.class,
+                    Class::Field | Class::ExclGroup | Class::Subform
+                ) =>
+            {
+                container.set_properties.push(SetProperty::read(property));
+            }
+            // Page 212: it is always legal for a field to have one; the template grammar gives
+            // no other container one.
+            "bindItems" if container.class == Class::Field => {
+                container.bind_items = Some(BindItems {
+                    // not a repair: an absent `ref` is carried as the empty expression, which
+                    //   step 5 declines by name.
+                    reference: property.attribute("ref").unwrap_or("").trim().to_owned(),
+                    connection: stated(property, "connection"),
+                    value_ref: stated(property, "valueRef"),
+                    label_ref: stated(property, "labelRef"),
+                });
+            }
             _ => {}
         }
     }
