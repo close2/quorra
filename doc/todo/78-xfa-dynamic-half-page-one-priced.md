@@ -246,13 +246,25 @@ declined by name.
 members' own offsets and anchors ignored (280); a grown member moving the next (284–285); a member of a
 `tb` parent aligned by its own `hAlign` (282–284, 845); an exclusion group taking its parent's flow
 unless it states a `layout` (268, 280). Tables and rows (327), a member aligned against a tiled flow
-(283–284 show it only in figures), a rotated member (286), and content past a fixed height or the
-content area (280, 290) are declined by name.
+(283–284 show it only in figures), a rotated member (286), and content past a bounded height (280) are
+declined by name.
+
+**Built (ADR 7613)**, pagination: a flowing root subform laid out once as a galley and cut into its
+first page set's content areas — the next of the page, then a new page (294) — text split below a
+line, a widget, image, figure, barcode or rotated text never, no split in a margin, a container where
+all its members agree (290–294), an unsplittable object moved whole and one taller than any content
+area overriding the boundary (295); `orderedOccurrence` by `occur`, minimums and exhaustion (296–302);
+`simplexPaginated` and `duplexPaginated` by `pagePosition`, `oddOrEven` and `blankOrNotBlank`, with
+termination's `last` and `only` (302–308); `breakBefore`, `breakAfter` and `break` to a content area,
+a page area, an odd or an even page, by `#` target and `startNew`, a filler page between, the start
+from the first break (269–270, 296, 305, 360–362); `keep`'s `intact`, `next` and `previous` (291–292,
+311–314). Leaders and trailers (314–326), a nested page set (309), a break in a positioned or tiled
+container, a SOM target and a scripted break are declined by name.
 
 **The next slices, in order**:
-1. **Content-area filling and pagination**: overflow into the next content area and page,
-   `breakBefore` and `breakAfter`, `pagePosition` and `oddOrEven`, leaders and trailers, `keep`
-   (pages 290–332).
+1. **Leaders, trailers and tables**: break, bookend and overflow leaders and trailers with their
+   occurrence counts and space reservation (pages 314–326), nested page sets (309–311), and tables
+   and rows (327–332).
 2. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
    construction not drawn declined by name, which is what lets ADR 4294's switch be wired.
 3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where

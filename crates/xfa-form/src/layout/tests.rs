@@ -4,7 +4,8 @@
 //! is one size tall.
 
 use super::{
-    Layout, LayoutError, LineMetrics, Node, TextMetrics, lay_out, lay_out_counting, lay_out_within,
+    Layout, LayoutError, LineMetrics, Node, Source, TextMetrics, lay_out, lay_out_counting,
+    lay_out_within,
 };
 use crate::locale::LocaleSet;
 use crate::merge::FormDom;
@@ -12,6 +13,7 @@ use crate::template::{Font, Template};
 use crate::xml::parse;
 
 mod flowed;
+mod paginated;
 
 /// Points in an inch and in a centimetre (page 37).
 const IN: f64 = 72.0;
@@ -68,10 +70,10 @@ fn named<'a>(template: &Template, layout: &'a Layout, name: &str) -> &'a Node {
         .iter()
         .find(|node| {
             let stated = match node.source {
-                super::Source::Container { template: at, .. } => {
+                Source::Container { template: at, .. } => {
                     template.get(at).and_then(|c| c.name.as_deref())
                 }
-                super::Source::Draw(at) => template.draw(at).and_then(|d| d.name.as_deref()),
+                Source::Draw(at) => template.draw(at).and_then(|d| d.name.as_deref()),
                 _ => None,
             };
             stated == Some(name)
@@ -126,11 +128,11 @@ fn example_7_14_places_each_object_by_its_offsets_up_the_tree() {
         20.0 * CM,
     );
     let nodes = &layout.pages[0].nodes;
-    assert!(matches!(nodes[0].source, super::Source::PageArea(_)));
-    assert!(matches!(nodes[2].source, super::Source::ContentArea(_)));
+    assert!(matches!(nodes[0].source, Source::PageArea(_)));
+    assert!(matches!(nodes[2].source, Source::ContentArea(_)));
     let background = nodes
         .iter()
-        .position(|node| matches!(node.source, super::Source::Draw(_)))
+        .position(|node| matches!(node.source, Source::Draw(_)))
         .expect("the background is placed");
     assert_eq!(
         background, 1,
@@ -261,7 +263,7 @@ fn presence_decides_what_is_laid_out_and_what_is_drawn() {
         .nodes
         .iter()
         .filter_map(|node| match node.source {
-            super::Source::Draw(at) => template.draw(at).map(|d| d.name.as_deref()),
+            Source::Draw(at) => template.draw(at).map(|d| d.name.as_deref()),
             _ => None,
         })
         .collect();
@@ -584,7 +586,7 @@ fn a_layout_past_its_budget_stops() {
 fn the_page_is_its_page_area_s_medium() {
     let (_, layout) = laid("");
     let page = &layout.pages[0].nodes[0];
-    assert!(matches!(page.source, super::Source::PageArea(_)));
+    assert!(matches!(page.source, Source::PageArea(_)));
     assert_eq!((page.extent.w, page.extent.h), (8.5 * IN, 11.0 * IN));
     assert!(layout.declined.is_empty(), "{:?}", layout.declined);
 
@@ -870,7 +872,7 @@ fn a_container_s_form_node_is_readable_by_a_host() {
     let form = FormDom::from_xdp(xdp.as_bytes()).expect("merges");
     let layout = lay_out(&template, &form, &LocaleSet::default(), &Pitch).expect("lays out");
     let check = named(&template, &layout, "C");
-    let super::Source::Container { form: at, .. } = check.source else {
+    let Source::Container { form: at, .. } = check.source else {
         panic!("a container");
     };
     let node = form.node(at).expect("the layout's index is the Form DOM's");

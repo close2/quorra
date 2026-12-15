@@ -679,6 +679,8 @@ pub struct Draw {
     pub presence: Presence,
     /// Its `value`'s content.
     pub content: Fixed,
+    /// Its `keep` (pages 291–292 and 311–312).
+    pub keep: super::Keep,
     /// Its `setProperty` children, in document order (XFA 3.3 page 211), which the merge's step
     /// 5 reads for each Form DOM node the draw is placed in.
     pub(crate) set_properties: Vec<super::SetProperty>,
@@ -698,6 +700,7 @@ impl Draw {
             caption: Caption::read(tree, at, noted),
             presence: Presence::of(element.attribute("presence")),
             content: value_of(tree, at),
+            keep: super::Keep::read(tree, at),
             set_properties: element
                 .children
                 .iter()
@@ -714,6 +717,8 @@ impl Draw {
 pub struct ContentArea {
     /// Its `name`, where it states one.
     pub name: Option<String>,
+    /// Its `id`, which a break's `#` target names (page 360).
+    pub id: Option<String>,
     /// Its position and size; `w` and `h` are mandatory (page 264), and where one is absent its
     /// minimum stands in for it, then zero, the inference page 265 allows.
     pub box_model: BoxModel,
@@ -732,6 +737,11 @@ impl ContentArea {
             name: element
                 .attribute("name")
                 .filter(|name| !name.is_empty())
+                .map(str::to_owned),
+            id: element
+                .attribute("id")
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
                 .map(str::to_owned),
             box_model,
         }

@@ -1,6 +1,6 @@
-//! XFA 3.3's layout processor, its positioned and flowing layouts within one content area: the
-//! merged Form DOM placed on pages as a tree of nodes with absolute positions, which a host
-//! converts into what it draws (A1607, ADRs 4278 and 7605).
+//! XFA 3.3's layout processor, its positioned and flowing layouts and its pagination: the merged
+//! Form DOM placed on pages as a tree of nodes with absolute positions, which a host converts
+//! into what it draws (A1607, ADRs 4278, 7605 and 7613).
 //!
 //! Page 264 says the whole of positioned layout in one sentence: each content area lies at an
 //! absolute position on a page, each subform relative to a content area and each object relative
@@ -46,18 +46,24 @@
 //!   at the left edge below the line, a line as tall as its tallest member (page 281), and `rl-tb`
 //!   the same from the right (page 282); a member of a `tb` parent aligned by its own `hAlign`
 //!   (pages 282–284 and 845); an exclusion group taking its parent's strategy unless it states
-//!   one (pages 268 and 280), and an `area` always positioned (page 268).
+//!   one (pages 268 and 280), and an `area` always positioned (page 268);
+//! - **pagination** — a flowing root subform poured into its first page set's content areas in
+//!   document order and onto pages by the set's strategy, split where page 291's rules and page
+//!   294's consensus allow, moved whole where they do not, kept by `keep`, and broken by
+//!   `breakBefore`, `breakAfter` and `break` (pages 269–270 and 290–314); the `paginate` module
+//!   says each rule with its page.
 //!
 //! **What it does not place yet is said, never guessed.** A table and its rows (page 327) have
-//! their members declined by name; content flowed past its container's height or its content area
-//! is placed and declined, because page 280 splits it into the next content area (page 290); a
-//! member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
+//! their members declined by name; content flowed past a container's bounded height is placed
+//! and declined, because page 280 splits it into the next content area (page 290); leaders and
+//! trailers (pages 314–326), a nested page set (page 309), a break inside a positioned or tiled
+//! container, a break target named by a SOM expression and a break decided by a script are
+//! declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
 //! layout does not read — an image, a barcode, a signature, a password, rich text — an inline
 //! caption, `radix` alignment, a tab's stops, and a broken line holding a character whose own
-//! UAX #14 break opportunities page 56's white-space breaking does not take. Pagination — breaks,
-//! overflow, `pagePosition`, later pages — and the drawing of borders, fills and widgets are later
-//! slices (`doc/todo/78` section 4).
+//! UAX #14 break opportunities page 56's white-space breaking does not take. The drawing of
+//! borders, fills and widgets is a later slice (`doc/todo/78` section 4b).
 //!
 //! **Text is the host's** (A1607): [`TextMetrics`] measures a run in a [`Font`] the template
 //! names, and the tree carries each line as a [`TextRun`] in that font. No font program is read
@@ -281,10 +287,13 @@ fn lay_out_counting(
         nodes: Vec::new(),
         reach: Vec::new(),
         flowing: BTreeMap::new(),
+        flows: BTreeMap::new(),
         layout: Layout::default(),
         looked_at: 0,
     };
-    run.first_page()?;
+    if let Some(root) = run.form.iter().position(|node| node.parent.is_none()) {
+        run.paginate(root)?;
+    }
     Ok((run.layout, run.looked_at))
 }
 
@@ -363,6 +372,8 @@ struct Run<'a> {
     /// Each open node that flows its content (page 279): its flow, and its members in the order
     /// they closed, which is document order — the order page 280 places them in.
     flowing: BTreeMap<usize, (Flow, Vec<usize>)>,
+    /// Each node that flows its content, kept after it closes, for pagination's cuts.
+    flows: BTreeMap<usize, Flow>,
 }
 
 /// A flowing layout this module places (pages 280–282).
@@ -407,102 +418,6 @@ struct Flowed {
 }
 
 impl Run<'_> {
-    /// Page 288's start: the first `contentArea` of the first `pageArea` of the first `pageSet`
-    /// that is a child of the root subform, the page area's background before it.
-    fn first_page(&mut self) -> Result<(), LayoutError> {
-        let Some(root) = self.form.iter().position(|node| node.parent.is_none()) else {
-            return Ok(());
-        };
-        let page_area = self
-            .form_children(root)
-            .find(|&child| self.class_of(child) == Some(Class::PageSet))
-            .and_then(|set| {
-                self.form_children(set)
-                    .find(|&child| self.class_of(child) == Some(Class::PageArea))
-            });
-        let Some(page_area) = page_area else {
-            self.decline(
-                root,
-                "holds no pageSet with a pageArea, where page 288 starts the layout",
-            );
-            return Ok(());
-        };
-        let Some(area_template) = self.form.get(page_area).map(|node| node.template) else {
-            return Ok(());
-        };
-        // Pages 780–781: the page is the size of the page area's `medium`. A medium that states
-        // no size names its stock only as a key into an XDC file, which no resource carries, so
-        // the page keeps no size and says so rather than taking one from a file it does not hold.
-        let medium = self
-            .template
-            .get(area_template)
-            .and_then(|area| area.medium);
-        if medium.is_none() {
-            self.decline(
-                page_area,
-                "states no medium size; page 781 keys its stock to an XDC file",
-            );
-        }
-        let sheet = medium.map_or_default(|medium| Rect {
-            x: 0.0,
-            y: 0.0,
-            w: medium.width,
-            h: medium.height,
-        });
-        let page = self.push(Node {
-            source: Source::PageArea(area_template),
-            parent: None,
-            extent: sheet,
-            content: sheet,
-            visible: true,
-            text: Vec::new(),
-        })?;
-        // Page 288: the page area's own content is the page's background, placed ahead of every
-        // other content of the page; its content areas are where the foreground goes.
-        self.lay_members(page_area, page)?;
-        let first_area = self.template.get(area_template).and_then(|area| {
-            area.members.iter().find_map(|member| match member {
-                Member::ContentArea(index) => Some(*index),
-                _ => None,
-            })
-        });
-        let Some(first_area) = first_area else {
-            self.decline(
-                page_area,
-                "holds no contentArea, where page 288 places content",
-            );
-            self.finish_page();
-            return Ok(());
-        };
-        let content_area = self
-            .template
-            .content_area(first_area)
-            .map_or_default(|area| area.box_model.clone());
-        // not a repair: `ContentArea::read` has put page 265's inferred size in every absent one,
-        //   so these defaults are never taken.
-        let (w, h) = (
-            content_area.w.unwrap_or_default(),
-            content_area.h.unwrap_or_default(),
-        );
-        let extent = Rect {
-            x: content_area.x,
-            y: content_area.y,
-            w,
-            h,
-        };
-        let area = self.push(Node {
-            source: Source::ContentArea(first_area),
-            parent: Some(page),
-            extent,
-            content: extent,
-            visible: true,
-            text: Vec::new(),
-        })?;
-        self.lay_container(root, area)?;
-        self.finish_page();
-        Ok(())
-    }
-
     /// Lays out the members of the Form DOM node `form` — its containers' instances and its
     /// template container's `draw`s, in document order — inside the layout node `parent`.
     fn lay_members(&mut self, form: usize, parent: usize) -> Result<(), LayoutError> {
@@ -559,7 +474,16 @@ impl Run<'_> {
             Class::PageSet | Class::PageArea => return Ok(()),
             // Page 851 gives a subform set no `x`, `y`, `w`, `h` or `margin`, so it has no box of its
             // own: its instances lie in its parent's.
-            Class::SubformSet => return self.lay_members(form, parent),
+            Class::SubformSet => {
+                if container.paging.before.is_some() || container.paging.after.is_some() {
+                    self.decline(
+                        form,
+                        "breaks before or after a subform set, which has no box of its own to \
+                         break at (page 851); this layout does not place its break yet",
+                    );
+                }
+                return self.lay_members(form, parent);
+            }
             Class::Subform | Class::Field | Class::ExclGroup | Class::Area => {}
         }
         // Step 5's copies (XFA 3.3 pages 211–212): a field's `value` where its content is text,
@@ -610,6 +534,13 @@ impl Run<'_> {
         let Some(at) = self.open(&object, parent)? else {
             return Ok(());
         };
+        if container.paging.leaders {
+            self.decline(
+                form,
+                "names an overflow or bookend leader or trailer (pages 317–326), which this \
+                 layout does not place",
+            );
+        }
         // Page 268: an area always lays out positioned. Pages 268 and 280 make an exclusion group
         // transparent to layout strategy, taking its parent's; the grammar still lists a `layout`
         // for it (page 714), and one it states is its own (ADR 7605).
@@ -623,6 +554,7 @@ impl Run<'_> {
         match flow {
             Ok(Some(flow)) => {
                 self.flowing.insert(at, (flow, Vec::new()));
+                self.flows.insert(at, flow);
                 self.lay_members(form, at)?;
             }
             Ok(None) => self.lay_members(form, at)?,
@@ -966,7 +898,7 @@ impl Run<'_> {
             members.push(at);
         }
         if let Some(flowed) = flowed {
-            self.finish_flow(object, flowed, extent, (usable, content), parent);
+            self.finish_flow(object, flowed, (usable, content));
         }
     }
 
@@ -976,24 +908,17 @@ impl Run<'_> {
         &mut self,
         object: &Object<'_>,
         flowed: Flowed,
-        extent: Rect,
         (usable, content): (Rect, Rect),
-        parent: Option<usize>,
     ) {
-        // Page 280: what will not fit in the container's remaining height is split (page
-        // 290) into the next content area — pagination, which this layout does not do yet.
-        let overflows = flowed.height > usable.h
-            || parent
-                .and_then(|parent| self.nodes.get(parent))
-                .is_some_and(|parent| {
-                    matches!(parent.source, Source::ContentArea(_))
-                        && extent.bottom() > parent.content.h
-                });
-        if overflows {
+        // Page 280: what will not fit in the container's remaining height is split (page 290)
+        // into the next content area. Pagination cuts the root subform's galley, through every
+        // container that grows to its members; one whose height is bounded keeps its extent,
+        // and the members past it are placed below it uncut.
+        if flowed.height > usable.h + 1e-6 {
             self.declined(
                 object,
-                "flows more than its height or its content area holds, which page 280 splits \
-                 into the next content area (page 290); this layout does not paginate yet",
+                "flows more than its bounded height holds, which page 280 splits into the next \
+                 content area (page 290); this layout places the rest past its extent",
             );
         }
         self.place_flowed(flowed, usable, content);
@@ -1439,44 +1364,23 @@ impl Run<'_> {
         max.map_or(size, |max| size.min(max))
     }
 
-    /// Ends the page: every node's rectangles and text moved from its parent's content region
-    /// to the page, parents first, and the page added to the layout.
-    fn finish_page(&mut self) {
-        let mut nodes = std::mem::take(&mut self.nodes);
-        self.reach.clear();
-        self.flowing.clear();
-        for at in 0..nodes.len() {
-            let Some(origin) = nodes[at]
-                .parent
-                .and_then(|parent| nodes.get(parent))
-                .map(|parent| (parent.content.x, parent.content.y))
-            else {
-                continue;
-            };
-            let node = &mut nodes[at];
-            node.extent.x += origin.0;
-            node.extent.y += origin.1;
-            node.content.x += origin.0;
-            node.content.y += origin.1;
-            for run in &mut node.text {
-                run.x += origin.0;
-                run.baseline += origin.1;
-            }
-        }
-        self.layout.pages.push(Page { nodes });
-    }
-
     /// Adds `node` to the page being built, within the budget.
     fn push(&mut self, node: Node) -> Result<usize, LayoutError> {
+        self.charge()?;
+        let at = self.nodes.len();
+        self.nodes.push(node);
+        self.reach.push((0.0, 0.0));
+        Ok(at)
+    }
+
+    /// Counts one more node placed, within the budget.
+    fn charge(&mut self) -> Result<(), LayoutError> {
         if self.placed >= self.budget {
             return Err(LayoutError::TooLarge);
         }
         // Below the budget, so it cannot overflow.
         self.placed = self.placed.saturating_add(1);
-        let at = self.nodes.len();
-        self.nodes.push(node);
-        self.reach.push((0.0, 0.0));
-        Ok(at)
+        Ok(())
     }
 
     /// The Form DOM children of `form`, in order.
@@ -1502,6 +1406,32 @@ impl Run<'_> {
             .and_then(|node| self.template.get(node.template))
             .map_or_else(|| "?".to_owned(), label);
         self.layout.declined.push(Remark { object, what });
+    }
+}
+
+/// Moves every node's rectangles and text from its parent's content region to the page, parents
+/// first.
+fn absolute(nodes: &mut [Node]) {
+    for at in 0..nodes.len() {
+        let Some(origin) = nodes
+            .get(at)
+            .and_then(|node| node.parent)
+            .and_then(|parent| nodes.get(parent))
+            .map(|parent| (parent.content.x, parent.content.y))
+        else {
+            continue;
+        };
+        let Some(node) = nodes.get_mut(at) else {
+            continue;
+        };
+        node.extent.x += origin.0;
+        node.extent.y += origin.1;
+        node.content.x += origin.0;
+        node.content.y += origin.1;
+        for run in &mut node.text {
+            run.x += origin.0;
+            run.baseline += origin.1;
+        }
     }
 }
 
@@ -1651,6 +1581,8 @@ fn label(container: &Container) -> String {
         .clone()
         .unwrap_or_else(|| container.class.name().to_owned())
 }
+
+mod paginate;
 
 #[cfg(test)]
 mod tests;

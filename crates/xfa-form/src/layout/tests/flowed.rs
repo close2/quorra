@@ -303,10 +303,10 @@ fn an_exclusion_group_takes_its_parent_s_flow_unless_it_states_its_own() {
 }
 
 /// Page 280: content that will not fit the remaining height is split into the next content area
-/// (page 290), which is pagination's; a fixed height overflowed, and a root taller than its
-/// content area, are declined by name, the members still placed.
+/// (page 290); a container whose height is fixed keeps its extent, and what it flows past it is
+/// declined by name, the members still placed.
 #[test]
-fn flowing_past_a_height_or_a_content_area_is_declined_by_name() {
+fn flowing_past_a_bounded_height_is_declined_by_name() {
     let fixed = format!(
         "<subform name=\"S\" layout=\"tb\" h=\"1in\">{}{}</subform>",
         block("B", "1in", "1in"),
@@ -315,8 +315,6 @@ fn flowing_past_a_height_or_a_content_area_is_declined_by_name() {
     let (template, layout) = laid(&fixed);
     at(named(&template, &layout, "C"), 0.0, IN);
     assert_eq!(declined(&layout), ["S"]);
-    let (_, layout) = laid_with("layout=\"tb\"", &block("B", "1in", "11in"), "");
-    assert_eq!(declined(&layout), ["A"]);
 }
 
 /// Page 327 and slice 3: a table and its rows are not placed yet, and say so by name rather than

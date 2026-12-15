@@ -22,12 +22,16 @@
 
 mod event;
 mod geometry;
+mod pagination;
 mod prototype;
 
 pub use event::{Content, Execute, Submit};
 pub use geometry::{
     Anchor, BoxModel, Caption, CheckButton, ContentArea, Draw, Fixed, Font, HAlign, Margin, Medium,
     Member, Para, Placement, Strategy, VAlign, measurement,
+};
+pub use pagination::{
+    Blank, Break, BreakTo, Keep, Keeping, PagePosition, Pagination, Paging, Parity,
 };
 pub use prototype::Unfollowed;
 
@@ -613,6 +617,9 @@ pub struct Container {
     /// A `pageArea`'s `medium`, where it states a size (pages 780–781); `None` for every other
     /// container.
     pub medium: Option<Medium>,
+    /// What it says about pages: its `id`, `keep` and breaks, and a page set's or page area's
+    /// strategy and qualifications (pages 269–270 and 291–314).
+    pub paging: Paging,
     /// What it holds that the layout places, in document order: its containers, its `draw`s and,
     /// for a `pageArea`, its `contentArea`s.
     pub members: Vec<Member>,
@@ -851,6 +858,7 @@ impl Template {
                 } else {
                     None
                 },
+                paging: Paging::read(tree, index, element),
                 members: Vec::new(),
                 set_properties: Vec::new(),
                 bind_items: None,
