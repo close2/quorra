@@ -235,6 +235,7 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         | Rewrite::CompactFontRealsRestated
         | Rewrite::CompactFontLayoutFollowed
         | Rewrite::Type1FontFormatFollowed
+        | Rewrite::SfntFontFormatFollowed
         | Rewrite::CidKeyedProgramWritten
         | Rewrite::EncodingCmapRestated
         | Rewrite::FontMapsAsRead

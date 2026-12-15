@@ -2360,6 +2360,7 @@ impl Prepared {
             Rewrite::CompactFontRealsRestated => self.owed.compact_reals.as_ref().err().cloned(),
             Rewrite::CompactFontLayoutFollowed => self.owed.compact_layout.as_ref().err().cloned(),
             Rewrite::Type1FontFormatFollowed => self.owed.type1_format.as_ref().err().cloned(),
+            Rewrite::SfntFontFormatFollowed => self.owed.sfnt_format.as_ref().err().cloned(),
             Rewrite::EncodingCmapRestated => self.owed.encoding_cmaps.as_ref().err().cloned(),
             Rewrite::CidKeyedProgramWritten => self.owed.cid_keyed_programs.as_ref().err().cloned(),
             Rewrite::FontProgramRefiled => self.owed.font_files.as_ref().err().cloned(),
@@ -2557,6 +2558,11 @@ impl Prepared {
                 .map(|followed| &followed.programs),
             self.owed
                 .type1_format
+                .as_ref()
+                .ok()
+                .map(|followed| &followed.programs),
+            self.owed
+                .sfnt_format
                 .as_ref()
                 .ok()
                 .map(|followed| &followed.programs),
@@ -2761,6 +2767,8 @@ pub(super) struct Owed {
     /// The Type 1 programs restated to follow Adobe Type 1 Font Format, or why one is not (ADR
     /// 7325).
     pub(super) type1_format: Result<super::type1_format::Followed, Because>,
+    /// The sfnt programs whose font directory is laid out again, or why one is not (ADR 7557).
+    pub(super) sfnt_format: Result<super::sfnt_format::Followed, Because>,
     /// The `Encoding` `CMap`s restated with `begincidchar`, or why none are (ADR 3428).
     pub(super) encoding_cmaps: Result<super::encoding_cmaps::Restated, Because>,
     /// The `CIDFontType0` programs written CID-keyed, or why none are (ADR 3446).
@@ -2948,6 +2956,7 @@ impl Owed {
             // Prepared below, once the refiling it reads is.
             compact_layout: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             type1_format: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
+            sfnt_format: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             encoding_cmaps: asked(wanted(Rewrite::EncodingCmapRestated), || {
                 super::encoding_cmaps::restated(document, input)
             }),
@@ -3043,6 +3052,15 @@ impl Owed {
         });
         owed.type1_format = asked(wanted(Rewrite::Type1FontFormatFollowed), || {
             super::type1_format::followed(
+                document,
+                input,
+                owed.font_files.as_ref().ok(),
+                substitutes,
+                metrics,
+            )
+        });
+        owed.sfnt_format = asked(wanted(Rewrite::SfntFontFormatFollowed), || {
+            super::sfnt_format::followed(
                 document,
                 input,
                 owed.font_files.as_ref().ok(),

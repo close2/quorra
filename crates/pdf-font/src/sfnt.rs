@@ -572,7 +572,7 @@ pub(crate) fn table_past_the_end(data: &[u8]) -> bool {
 }
 
 /// Every record of an `sfnt`'s table directory: its tag, offset and length.
-fn sfnt_records(data: &[u8]) -> Option<Vec<([u8; 4], u64, u64)>> {
+pub(crate) fn sfnt_records(data: &[u8]) -> Option<Vec<([u8; 4], u64, u64)>> {
     let count = usize::from(be16(data, 4)?);
     (0..count)
         .map(|index| {
@@ -1326,7 +1326,7 @@ pub(crate) fn with_tables(data: &[u8], replacements: &[(&[u8; 4], Vec<u8>)]) -> 
 ///
 /// The directory is the tables' own: [`sfnt_tables`] hands them over sorted by tag, which is the
 /// order ISO/IEC 14496-22 requires of the records. Every table begins on a four-byte boundary.
-fn laid_out(data: &[u8], kept: &[(&[u8], &[u8])]) -> Option<Vec<u8>> {
+pub(crate) fn laid_out(data: &[u8], kept: &[(&[u8], &[u8])]) -> Option<Vec<u8>> {
     // not a repair: a count or offset this writer computes, narrowed to the field's width; it
     // declines on overflow.
     let count = u16::try_from(kept.len()).ok()?;

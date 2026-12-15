@@ -762,6 +762,14 @@ pub enum Rewrite {
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
     /// Table 124; every glyph draws the outline it drew (ADR 7325).
     Type1FontFormatFollowed,
+    /// Every embedded TrueType or OpenType program that departed from the sfnt format only in its
+    /// font directory — its search fields, the order of its records, a table off its four-byte
+    /// boundary, padding that is not zero, a checksum or `checkSumAdjustment` — states its
+    /// directory as the TrueType Reference Manual and the OpenType specification derive it.
+    ///
+    /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
+    /// Table 124; every table keeps its bytes (ADR 7557).
+    SfntFontFormatFollowed,
     /// Every embedded `Encoding` `CMap` that mapped codes with `beginbfchar` states the same
     /// mappings with `begincidchar`, each destination the CID this reader read it as.
     ///
@@ -1891,6 +1899,13 @@ impl Rewrite {
                  or held other bytes where the 512 zeros and cleartomark stand, states them as \
                  the specification gives them, so every glyph it draws is unchanged"
             }
+            Self::SfntFontFormatFollowed => {
+                "an embedded TrueType or OpenType program whose font directory departed from the \
+                 one the TrueType Reference Manual and the OpenType specification derive from its \
+                 tables (search fields, record order, four-byte alignment, zero padding, \
+                 checksums) states that directory, every table's bytes copied unchanged, so every \
+                 glyph it draws is unchanged"
+            }
             Self::FontSubtypeStated => {
                 "a font dictionary that stated no Subtype, or one no font dictionary table names, \
                  states the kind its embedded program is filed as under ISO 32000-2 \u{a7}9.9's \
@@ -2344,6 +2359,7 @@ impl Rewrite {
             Self::CompactFontRealsRestated => "compact-font-reals-restated",
             Self::CompactFontLayoutFollowed => "compact-font-layout-followed",
             Self::Type1FontFormatFollowed => "type1-font-format-followed",
+            Self::SfntFontFormatFollowed => "sfnt-font-format-followed",
             Self::EncodingCmapRestated => "encoding-cmap-restated",
             Self::CidKeyedProgramWritten => "cid-keyed-program-written",
             Self::FontMapsAsRead => "font-maps-as-read",
@@ -2708,6 +2724,7 @@ impl<'a> Rewriter<'a> {
             compact_reals: prepared.owed.compact_reals.as_ref().ok(),
             compact_layout: prepared.owed.compact_layout.as_ref().ok(),
             type1_format: prepared.owed.type1_format.as_ref().ok(),
+            sfnt_format: prepared.owed.sfnt_format.as_ref().ok(),
             encoding_cmaps: prepared.owed.encoding_cmaps.as_ref().ok(),
             cid_keyed_programs: prepared.owed.cid_keyed_programs.as_ref().ok(),
             font_files: prepared.owed.font_files.as_ref().ok(),
@@ -2994,6 +3011,15 @@ fn enter(
                 .is_some_and(|followed| followed == added)
         {
             count(applied, Rewrite::Type1FontFormatFollowed);
+        }
+        // The same for an sfnt program whose font directory is laid out again (ADR 7557).
+        if rewriter.wants(Rewrite::SfntFontFormatFollowed)
+            && rewriter
+                .sfnt_format
+                .and_then(|followed| followed.programs.get(&id))
+                .is_some_and(|followed| followed == added)
+        {
+            count(applied, Rewrite::SfntFontFormatFollowed);
         }
         // An element or a parent-tree node another preparation wrote — the photographed page's
         // pruned element, the rebuilt parent tree — loses what a removed annotation takes too.
@@ -3791,6 +3817,8 @@ struct Rewriter<'a> {
     compact_layout: Option<&'a super::compact_layout::Followed>,
     /// The Type 1 programs restated to follow Adobe Type 1 Font Format (ADR 7325).
     type1_format: Option<&'a super::type1_format::Followed>,
+    /// The sfnt programs whose font directory is laid out again (ADR 7557).
+    sfnt_format: Option<&'a super::sfnt_format::Followed>,
     /// The `Encoding` `CMap`s whose `bfchar` sections are restated as `cidchar` (ADR 3428).
     encoding_cmaps: Option<&'a super::encoding_cmaps::Restated>,
     /// The `CIDFontType0` programs written CID-keyed, and the `CIDFont`s whose map goes (ADR 3446).

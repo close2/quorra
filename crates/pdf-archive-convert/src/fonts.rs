@@ -716,6 +716,11 @@ pub(super) struct Substitutes {
     pub(super) at: BTreeMap<ObjectId, Embedding>,
     /// The stream objects this conversion adds, in the source's numbering.
     pub(super) written: BTreeMap<ObjectId, Object>,
+    /// The program streams a font's descriptor named that the face written for it replaces: a
+    /// program the file holds only the front of, or one this reader does not parse in its format
+    /// (`doc/adr/2636`). No descriptor of the output names them, so no requirement on a program
+    /// reaches them (ADR 7557).
+    pub(super) dropped: BTreeSet<ObjectId>,
     /// The descendant `CIDFont` objects that gain a `/CIDToGIDMap` of `Identity`.
     ///
     /// §9.7.4.2 makes a Type 2 `CIDFont`'s `/CIDToGIDMap` what maps a CID to a glyph index of the
@@ -1662,7 +1667,12 @@ fn embed_pass(
             None
         } else {
             match cut_program(document, used) {
-                Shortfall::Cut(cut) => Some(cut),
+                Shortfall::Cut(cut) => {
+                    if let Some(program) = program_at(document, used, cut.key) {
+                        substitutes.dropped.insert(program);
+                    }
+                    Some(cut)
+                }
                 Shortfall::DrawnWhole => {
                     drawn_whole = true;
                     continue;
@@ -3086,6 +3096,17 @@ pub(super) fn drawn_by_the_window(document: &Document, used: &SelectedFont) -> O
             LoadedFont::substitute_for_unreadable(document, &used.dict, &used.name, &refusal)
         }
     }
+}
+
+/// The program stream a rendered font's descriptor names under `key`, the descendant's for a
+/// composite font.
+fn program_at(document: &Document, used: &SelectedFont, key: &str) -> Option<ObjectId> {
+    let holder = descriptor_holder(document, &used.dict)?;
+    let descriptor = document
+        .get_key(&holder, "FontDescriptor")
+        .as_dict()
+        .cloned()?;
+    descriptor.get(key).and_then(Object::as_reference)
 }
 
 /// What [`cut_program`] found of a rendered font's embedded program.

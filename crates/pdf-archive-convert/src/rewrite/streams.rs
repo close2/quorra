@@ -91,6 +91,17 @@ impl Rewriter<'_> {
             self.count_carried(id, applied);
             return Rewritten::Changed(followed.clone());
         }
+        // An sfnt program's font directory laid out again, made from what the metrics route, the
+        // refiling or the embedding writes at the object, so asked before each (ADR 7557).
+        if self.wants(Rewrite::SfntFontFormatFollowed)
+            && let Some(followed) = self
+                .sfnt_format
+                .and_then(|followed| followed.programs.get(&id))
+        {
+            count(applied, Rewrite::SfntFontFormatFollowed);
+            self.count_carried(id, applied);
+            return Rewritten::Changed(followed.clone());
+        }
         // A CFF program's digitless DICT reals restated in their own bytes: new bytes and a new
         // `/Filter` together, so a whole stream (ADR 3426).
         if self.wants(Rewrite::CompactFontRealsRestated)

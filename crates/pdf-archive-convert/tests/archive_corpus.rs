@@ -428,9 +428,17 @@ fn no_width_is_rewritten(kept: &[u8], output: Vec<u8>, report: &Converted, path:
         .map(|page| page.page.saturating_sub(1))
         .collect();
     // A page photographed as the window draws it (`doc/adr/2516`) keeps neither its content nor its
-    // resources, so a font that only such pages showed leaves the file; every other width binds.
-    let reached =
-        (!photographed.is_empty()).then(|| reached_after_photographing(&source, &photographed));
+    // resources, and a font entry no content stream names that section 6.2.2's exemption removed
+    // (ADR 3410) is not in the file either, so a font only those reached leaves the file; every
+    // other width binds.
+    let removed: Vec<(pdf_syntax::ObjectId, String, bool)> = report
+        .conversion
+        .removed_unreferenced_resources
+        .iter()
+        .filter_map(|entry| removed_font_entry(entry))
+        .collect();
+    let reached = (!photographed.is_empty() || !removed.is_empty())
+        .then(|| reached_after_photographing(&source, &photographed, &removed));
     let added = added_statements(
         &every_stated_width(&source, reached.as_ref()),
         &every_stated_width(&held, None),
@@ -456,11 +464,58 @@ fn no_width_is_rewritten(kept: &[u8], output: Vec<u8>, report: &Converted, path:
     );
 }
 
+/// A `/Font` entry the report says section 6.2.2's exemption removed — `/F1 in object 6 0, its
+/// /Font dictionary`, or with no category where the object is the font resource dictionary itself
+/// — as the object it was written in, the entry's name, and whether that object is the font
+/// resource dictionary itself.
+fn removed_font_entry(entry: &str) -> Option<(pdf_syntax::ObjectId, String, bool)> {
+    let (name, rest) = entry.strip_prefix('/')?.split_once(" in object ")?;
+    let (place, category) = match rest.split_once(", its /") {
+        Some((place, category)) => (place, Some(category)),
+        None => (rest, None),
+    };
+    if category.is_some_and(|category| category != "Font dictionary") {
+        return None;
+    }
+    let (number, generation) = place.split_once(' ')?;
+    Some((
+        pdf_syntax::ObjectId::new(number.parse().ok()?, generation.parse().ok()?),
+        name.to_owned(),
+        category.is_none(),
+    ))
+}
+
+/// Removes the entry `name` from every `/Font` dictionary written directly inside `value`, and
+/// from `value` itself where it is the font resource dictionary.
+fn without_font_entry(value: &mut Object, name: &str, itself: bool) {
+    let Object::Dictionary(dict) = value else {
+        return;
+    };
+    if itself {
+        dict.remove(name);
+    }
+    let inner: Vec<(pdf_syntax::Name, Object)> = dict
+        .iter()
+        .filter(|(_, value)| matches!(value, Object::Dictionary(_)))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    for (key, mut value) in inner {
+        let font = key.as_bytes() == b"Font";
+        without_font_entry(&mut value, name, font);
+        dict.insert(key, value);
+    }
+}
+
 /// The object numbers the source's catalog and information dictionary lead to once the pages at
-/// `photographed` (from zero) have lost the keys the converter takes from a photographed page.
+/// `photographed` (from zero) have lost the keys the converter takes from a photographed page, and
+/// the `removed` font entries are gone.
 ///
 /// An explicit stack, each object read once, because the graph is the file's to shape.
-fn reached_after_photographing(source: &Document, photographed: &[usize]) -> BTreeSet<u32> {
+fn reached_after_photographing(
+    source: &Document,
+    photographed: &[usize],
+    removed: &[(pdf_syntax::ObjectId, String, bool)],
+) -> BTreeSet<u32> {
     let pages = Pages::new(source);
     let taken: BTreeSet<pdf_syntax::ObjectId> = photographed
         .iter()
@@ -484,6 +539,9 @@ fn reached_after_photographing(source: &Document, photographed: &[usize]) -> BTr
                     for key in ["Contents", "Resources", "Group"] {
                         page.remove(key);
                     }
+                }
+                for (_, name, itself) in removed.iter().filter(|(at, ..)| *at == id) {
+                    without_font_entry(&mut value, name, *itself);
                 }
                 pending.push(value);
             }

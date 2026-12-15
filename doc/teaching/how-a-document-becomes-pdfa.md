@@ -256,7 +256,7 @@ recovered (ADR 2502).
    is evidence about other readers and not about the standard, so neither the verdict nor `decide`
    reads it, and a tolerated failure is decided like any other. **Nothing in the converter re-reads ISO 19005**; a requirement the validator
    cannot see is one the converter cannot answer. The invoice fails eight of the requirements
-   PDF/A-2b binds and meets 151.
+   PDF/A-2b binds and meets 153.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
    its structure was read as written (no `recovered-structure`), `copied_whole` finds nothing in
    its trailer the archive may not carry, and it claims no PDF/UA conformance it does not meet
@@ -627,12 +627,12 @@ appearance constructed, every face substituted, and the output's own verdict —
 caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion` field, beside the seam's `Report`, whether or not a file was written.
 
 - **For a person**, `Conversion::render` on the error stream. The invoice's opens
-  *PDF/A-2b: 151 of the requirements this file was held to were already met*, gives each decided
+  *PDF/A-2b: 153 of the requirements this file was held to were already met*, gives each decided
   requirement two lines — `graphics/image-interpolation-is-off (ISO 19005-2 section 6.2.8.1) — 1
   place(s)` and *changed with your authorisation: an image's /Interpolate is set false …* — says
   *settled by a second conversion over this one's own output, because that output held what no
   pass over the source judged: fonts/font-programs-embedded*, names both
-  substituted fonts, and ends *the output was held to PDF/A-2b again and conforms, over 159
+  substituted fonts, and ends *the output was held to PDF/A-2b again and conforms, over 161
   requirements* and the ten requirements **not checked**, a list that is never omitted so a
   reader can see it is empty rather than absent. A refused requirement's line is *refused:* and
   its sentence, and where the font, syntax, XMP or PNG reader's error stopped the step, a line
@@ -761,8 +761,8 @@ cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fix
 ```
 
 The first exits 0, writes `invoice-2b.pdf` and prints stage 5's report on the error stream, from
-*PDF/A-2b: 151 of the requirements this file was held to were already met* to *the output was held
-to PDF/A-2b again and conforms, over 159 requirements* and the ten not checked; veraPDF's
+*PDF/A-2b: 153 of the requirements this file was held to were already met* to *the output was held
+to PDF/A-2b again and conforms, over 161 requirements* and the ten not checked; veraPDF's
 `--flavour 2b` finds the output compliant. The second exits 4, writes nothing, and prints the
 `refused: graphics/image-interpolation-is-off` line [The running example](#the-running-example)
 quotes. The third is the first with `--report=json`: the same report as stage 5's JSON on the

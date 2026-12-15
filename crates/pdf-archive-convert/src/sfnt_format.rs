@@ -1,0 +1,188 @@
+//! An embedded sfnt program restated to follow the font directory the TrueType Reference Manual
+//! and the OpenType specification give it, where that changes no byte a reader takes a glyph
+//! from, or refused by the departure that stays (ADR 7557).
+//!
+//! ISO 32000-2 §9.9's Table 124 holds a `/FontFile2` program to the Manual and a `/FontFile3`
+//! `OpenType` program to ISO/IEC 14496-22, for which the OpenType specification stands
+//! (`doc/questions/A2310`), and ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 hold
+//! the file to both (`pdf_archive`'s `fonts/sfnt-programs-follow-their-format`, which
+//! `pdf_font::sfnt_conformance::judge` decides). The answer is per program, and it is given for
+//! the program **this conversion writes** at the object, not the source's bytes alone:
+//!
+//! - **A program the conversion files under a key no sfnt is filed under** (`super::font_files`:
+//!   an sfnt filed as a bare CFF), and **one the embedding drops for a face** (`super::fonts`: a
+//!   program the file holds only the front of, ADR 2636), is no sfnt program in the output, and
+//!   the row does not reach it.
+//! - **What is written at the object is judged**: the metrics route's program with its advances
+//!   restated where it restates one, else the refiling's face, else the embedding's, else the
+//!   source's. The metrics route's copies, written at numbers of their own for a font whose
+//!   descriptor another font shares, are judged too: each carries its source's directory.
+//! - **What `pdf_font::sfnt_conformance::with_format_followed` restates** — the search fields,
+//!   records out of tag order, a table off its four-byte boundary, padding that is not zero, each
+//!   table's checksum and `checkSumAdjustment` — is written: every table's bytes copied unchanged
+//!   under a directory laid out again, so no glyph, no metric and no mapping changes. Neither
+//!   invents a mark: each field states a value both texts derive from the tables.
+//! - **Every other departure is refused by name**, with the page that states the rule: what such a
+//!   program states — a glyph description, a `cmap` segment, a `head` field, a table the bytes do
+//!   not hold, a table named twice, a `CFF ` table departing from its notes — is the producer's,
+//!   and choosing another would be this converter's decision rather than its producer's.
+
+use std::collections::BTreeMap;
+
+use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
+
+use super::decision::{Because, Cause};
+use super::font_files::Refiled;
+use super::fonts::{Metrics, Substitutes};
+
+/// The requirement this module answers, by the identifier the validator reports it under.
+pub(super) const ROW: &str = "fonts/sfnt-programs-follow-their-format";
+
+/// Why a program is not restated to follow the font directory the texts give it.
+const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs from the sfnt \
+     format the TrueType Reference Manual and the OpenType specification give it, which ISO \
+     32000-2 section 9.9's Table 124 and ISO 19005-2 section 6.2.11.2 (ISO 19005-4 section \
+     6.2.10.2) require it to follow. This conversion restates such a program only where every \
+     table keeps its bytes: the font directory laid out again, its search fields derived, its \
+     records in tag order, each table on a four-byte boundary padded with zeros, and every \
+     checksum and checkSumAdjustment summed. This program departs otherwise, at the place the \
+     cause names, and the value it states there is the producer's, so choosing another would be \
+     this converter's decision rather than its producer's";
+
+/// Why a program that would be restated is not: a stream not of its own, or not decoded here.
+const NOT_READ: &str = "an embedded TrueType or OpenType program departs from the font \
+     directory the TrueType Reference Manual and the OpenType specification give it, and this \
+     conversion restates such a program only where it is a stream of its own that this reader \
+     decodes and writes again; this program is not that";
+
+/// The restated programs, each keyed by the object it goes into, in the source's numbering.
+#[derive(Debug, Default)]
+pub(super) struct Followed {
+    /// Each program stream, whole: new bytes, the `/Filter` they are written under, and the
+    /// `/Length1` Table 125 states where the dictionary states one.
+    pub(super) programs: BTreeMap<ObjectId, Object>,
+}
+
+/// Every program [`ROW`] failed at, as the module comment answers it.
+///
+/// # Errors
+///
+/// [`NOT_FOLLOWED`] with the departure as its cause where a program departs otherwise than the
+/// directory's restatement repairs; [`NOT_READ`] where a program is not a stream of its own or
+/// does not decode. A requirement half answered is a requirement refused.
+pub(super) fn followed(
+    document: &Document,
+    input: &pdf_archive::Report,
+    refiled: Option<&Refiled>,
+    substitutes: Option<&Substitutes>,
+    metrics: Option<&Metrics>,
+) -> Result<Followed, Because> {
+    let unread = Because::NotBuiltYet(NOT_READ);
+    let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
+    if elsewhere {
+        return Err(unread);
+    }
+    let mut followed = Followed::default();
+    for id in named {
+        if refiled.is_some_and(|refiled| filed_otherwise(refiled, id))
+            || substitutes.is_some_and(|substitutes| substitutes.dropped.contains(&id))
+        {
+            continue;
+        }
+        let written = metrics
+            .and_then(|metrics| metrics.at.get(&id))
+            .or_else(|| refiled.and_then(|refiled| refiled.faces.get(&id)))
+            .or_else(|| substitutes.and_then(|substitutes| substitutes.written.get(&id)));
+        let stream = match written {
+            Some(Object::Stream(stream)) => stream.clone(),
+            Some(_) => return Err(unread),
+            None => match document.get(id) {
+                Object::Stream(stream) => stream,
+                _ => return Err(unread),
+            },
+        };
+        if let Some(restated) = restated(document, &stream)? {
+            followed.programs.insert(id, restated);
+        }
+    }
+    // not a repair: no metrics route ran, so it wrote no copies.
+    for (id, stream) in metrics.map_or_default(copies) {
+        if let Some(restated) = restated(document, stream)? {
+            followed.programs.insert(id, restated);
+        }
+    }
+    Ok(followed)
+}
+
+/// Whether `super::font_files` files the program at `id` under a key no sfnt is filed under,
+/// which makes it no sfnt program in the output.
+fn filed_otherwise(refiled: &Refiled, id: ObjectId) -> bool {
+    refiled.at.get(&id).is_some_and(|row| {
+        !matches!(
+            (row.key, row.subtype),
+            ("FontFile2", _) | ("FontFile3", Some("OpenType"))
+        )
+    })
+}
+
+/// The sfnt programs the metrics route writes at numbers of their own: each stream a descriptor
+/// it writes names under `/FontFile2`, or under `/FontFile3` with the `/Subtype` `OpenType`.
+fn copies(metrics: &Metrics) -> Vec<(ObjectId, &Stream)> {
+    let mut copies = Vec::new();
+    for object in metrics.written.values() {
+        let Object::Dictionary(descriptor) = object else {
+            continue;
+        };
+        for key in ["FontFile2", "FontFile3"] {
+            let Some(program) = descriptor.get(key).and_then(Object::as_reference) else {
+                continue;
+            };
+            if let Some(Object::Stream(stream)) = metrics.written.get(&program)
+                && (key == "FontFile2" || states_open_type(stream))
+            {
+                copies.push((program, stream.as_ref()));
+            }
+        }
+    }
+    copies
+}
+
+/// Whether a `/FontFile3` stream states the `/Subtype` Table 124 files an sfnt under.
+fn states_open_type(stream: &Stream) -> bool {
+    stream
+        .dict
+        .get("Subtype")
+        .and_then(Object::as_name)
+        .is_some_and(|name| name.as_bytes() == b"OpenType")
+}
+
+/// The program `stream` holds restated, as a whole stream; `None` where it follows the texts
+/// already.
+fn restated(document: &Document, stream: &Stream) -> Result<Option<Object>, Because> {
+    let unread = Because::NotBuiltYet(NOT_READ);
+    let decoded = document.decoded_stream_data(stream).ok_or(unread.clone())?;
+    let restated = match pdf_font::sfnt_conformance::with_format_followed(&decoded) {
+        Ok(Some(restated)) => restated,
+        Ok(None) => return Ok(None),
+        Err(refused) => {
+            return Err(Because::NotBuiltYetFrom(
+                NOT_FOLLOWED,
+                Box::new(Cause::SfntFormat(refused)),
+            ));
+        }
+    };
+    let mut dict: Dictionary = stream.dict.clone();
+    // §9.9's Table 125: `/Length1` is the program's length, which a directory laid out again
+    // changes by the padding it adds or drops.
+    if document
+        .get_key(&stream.dict, "Length1")
+        .as_integer()
+        .is_some()
+    {
+        let length = i64::try_from(restated.len()).map_err(|_| unread.clone())?;
+        dict.insert(Name::new(&b"Length1"[..]), Object::Integer(length));
+    }
+    super::remedies::restated_stream(&dict, &restated)
+        .map(Some)
+        .ok_or(unread)
+}

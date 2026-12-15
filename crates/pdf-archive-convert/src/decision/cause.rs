@@ -32,6 +32,11 @@ pub enum Cause {
     /// the section.
     #[error("the Type 1 program's format: {0}")]
     Type1Format(pdf_font::type1::NotFollowed),
+    /// A TrueType or OpenType program departs from the sfnt format the TrueType Reference Manual
+    /// and the OpenType specification give it where laying its directory out again does not repair
+    /// it; the departure names the place and the page.
+    #[error("the sfnt program's format: {0}")]
+    SfntFormat(pdf_font::sfnt_conformance::NotFollowed),
     /// An OpenType program's tables could not be read.
     #[error("the OpenType program: {0}")]
     OpenType(skrifa::raw::ReadError),
@@ -87,6 +92,7 @@ impl PartialEq for Cause {
             (Self::Cff(a), Self::Cff(b)) => a == b,
             (Self::CffLayout(a), Self::CffLayout(b)) => a == b,
             (Self::Type1Format(a), Self::Type1Format(b)) => a == b,
+            (Self::SfntFormat(a), Self::SfntFormat(b)) => a == b,
             (Self::OpenType(a), Self::OpenType(b)) => a == b,
             (Self::Outline(a), Self::Outline(b)) => Arc::ptr_eq(a, b),
             (Self::Restate(a), Self::Restate(b)) => a == b,

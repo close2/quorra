@@ -1507,6 +1507,14 @@ fn cyclic(composites: &BTreeMap<usize, Vec<u16>>) -> Vec<usize> {
     found
 }
 
+#[path = "sfnt_followed.rs"]
+mod followed;
+pub use followed::{NotFollowed, with_format_followed};
+
 #[cfg(test)]
 #[path = "sfnt_conformance_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sfnt_followed_tests.rs"]
+mod followed_tests;

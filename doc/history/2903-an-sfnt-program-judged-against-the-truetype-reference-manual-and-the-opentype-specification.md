@@ -28,13 +28,11 @@ still fail it), 155 to 157 of its other corpora's, and 47, 9, 19 and 58 of the p
 **Teaching, ledger, `vstem3`.** No stamped stage rests on a changed file; §9.9 gains the judge and two tests; no
 owner audit file. `vstem3`'s entry asks equal centre distances, no tolerance: ADR 7373's reading is the only one.
 
-**Gates.** One `final.sh` run, on the source before the last edit (repair-census markers in the judge alone), stopped
-in the walk-lock queue before pdf-model's three corpora: fmt 0, clippy 0, bins 0, windows 0, nextest 100 (9 785 run,
-15 failed: ten `pdf-archive-convert` archive tests, three viewers' Shift+A conversions, `viewer-ffi`'s ABI test, `quorra-transform`'s
-report, each a file the converter now refuses on the row), audit-diff 0 printing those 15 as new (expected 0), doc 0,
-conformance 100 (the repair census, since fixed, and this paragraph's placeholder), fuzz 0, the validator's corpus 0,
-the converter's corpus 101 (two tests, the same refusals). On the final source conformance alone: 0 (its records
-test rerun after this file was cut to 40 lines); the rest waits on lane 4's answer.
+**Gates.** The first run (on the source before the last edit) stopped at nextest 100 and the converter's corpus 101,
+every failure a file the converter refused on the row. Rerun as round 2919's `final.sh` with that round's answer on
+top, in one tree: fmt 0, clippy 0, bins 0, windows 0, nextest 0, audit-diff 0, doc 0, fuzz 0, the validator's corpus
+0, the converter's corpus 0, pdf-model's corpus 0, raster_golden 0, drawn_while_read 101 then 0 alone (`bug1771477`,
+intermittent), conformance 100 (the records' placeholders, a census of round 2919's); round 2919's record has the rest.
 
 **Left, in order.** (1) Lane 4's answer for the row (`checksummed`, a re-laid directory), then the gates rerun.
 (2) A TrueType instruction interpreter. (3) Round 2863's `OpenType` `CFF ` forms.

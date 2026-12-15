@@ -198,6 +198,7 @@ mod report;
 mod rewrite;
 mod roles;
 mod settle;
+mod sfnt_format;
 mod shown_alternates;
 mod signatures;
 mod sites;

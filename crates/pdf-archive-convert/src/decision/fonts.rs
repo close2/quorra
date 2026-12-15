@@ -284,6 +284,13 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: super::super::type1_format::ROW,
         answer: Answer::Mechanical(Rewrite::Type1FontFormatFollowed),
     },
+    // ISO 19005-2 section 6.2.11.2, ISO 19005-4 section 6.2.10.2, through §9.9's Table 124, the
+    // TrueType Reference Manual and the OpenType specification: a program's font directory laid
+    // out again, every table's bytes unchanged, and refused by its departure elsewhere (ADR 7557).
+    Remedy {
+        requirement: super::super::sfnt_format::ROW,
+        answer: Answer::Mechanical(Rewrite::SfntFontFormatFollowed),
+    },
     Remedy {
         requirement: "fonts/font-dictionary-states-its-subtype",
         answer: Answer::Mechanical(Rewrite::FontSubtypeStated),

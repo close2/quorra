@@ -16,19 +16,19 @@ use crate::sfnt::checksummed;
 const GLYPHS: u16 = 3;
 
 /// Writes `value` over `bytes` from `at`.
-fn put(bytes: &mut [u8], at: usize, value: &[u8]) {
+pub(super) fn put(bytes: &mut [u8], at: usize, value: &[u8]) {
     bytes
         .get_mut(at..at.saturating_add(value.len()))
         .expect("a fixture writes inside its own bytes")
         .copy_from_slice(value);
 }
 
-fn be16(value: u16) -> [u8; 2] {
+pub(super) fn be16(value: u16) -> [u8; 2] {
     value.to_be_bytes()
 }
 
 /// `head`, 54 bytes: version 1.0, the magic number, `unitsPerEm` 1000 and short `loca` offsets.
-fn head() -> Vec<u8> {
+pub(super) fn head() -> Vec<u8> {
     let mut head = vec![0u8; 54];
     put(&mut head, 0, &0x0001_0000u32.to_be_bytes());
     put(&mut head, 12, &0x5F0F_3CF5u32.to_be_bytes());
@@ -37,7 +37,7 @@ fn head() -> Vec<u8> {
 }
 
 /// `maxp` version 1.0, its 32 bytes, for a program with `glyf`.
-fn maxp() -> Vec<u8> {
+pub(super) fn maxp() -> Vec<u8> {
     let mut maxp = vec![0u8; 32];
     put(&mut maxp, 0, &0x0001_0000u32.to_be_bytes());
     put(&mut maxp, 4, &be16(GLYPHS));
@@ -45,7 +45,7 @@ fn maxp() -> Vec<u8> {
 }
 
 /// `hhea`, 36 bytes, version 1.0, with one long metric per glyph.
-fn hhea() -> Vec<u8> {
+pub(super) fn hhea() -> Vec<u8> {
     let mut hhea = vec![0u8; 36];
     put(&mut hhea, 0, &0x0001_0000u32.to_be_bytes());
     put(&mut hhea, 34, &be16(GLYPHS));
@@ -70,7 +70,7 @@ fn triangle() -> Vec<u8> {
 }
 
 /// A composite of glyph 0, its arguments words and offsets.
-fn composite_of(component: u16) -> Vec<u8> {
+pub(super) fn composite_of(component: u16) -> Vec<u8> {
     let mut glyph = Vec::new();
     glyph.extend(be16(0xFFFF)); // numberOfContours -1
     glyph.extend([0u8; 8]);
@@ -81,7 +81,7 @@ fn composite_of(component: u16) -> Vec<u8> {
 }
 
 /// `glyf` and its short `loca` for three glyphs: the triangle, an empty glyph, a composite.
-fn outlines(composite: &[u8]) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn outlines(composite: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let mut glyf = triangle();
     let triangle_end = glyf.len();
     glyf.extend(composite);
@@ -96,7 +96,7 @@ fn outlines(composite: &[u8]) -> (Vec<u8>, Vec<u8>) {
 
 /// `cmap` version 0 with one (3, 1) format 4 subtable mapping `A` to glyph 0 and ending in the
 /// 0xFFFF segment, its search fields derived from two segments.
-fn cmap() -> Vec<u8> {
+pub(super) fn cmap() -> Vec<u8> {
     let mut cmap = Vec::new();
     cmap.extend(be16(0));
     cmap.extend(be16(1));
@@ -128,7 +128,7 @@ fn cmap() -> Vec<u8> {
 }
 
 /// The tables of a conforming TrueType program, in ascending order of tag.
-fn tables() -> Vec<([u8; 4], Vec<u8>)> {
+pub(super) fn tables() -> Vec<([u8; 4], Vec<u8>)> {
     let (glyf, loca) = outlines(&composite_of(0));
     vec![
         (*b"cmap", cmap()),
@@ -143,7 +143,7 @@ fn tables() -> Vec<([u8; 4], Vec<u8>)> {
 
 /// The tables laid out under a directory in the order given, each on a four-byte boundary and
 /// padded with zeros, the search fields derived; checksums not yet summed.
-fn assembled(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+pub(super) fn assembled(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     let count = u16::try_from(tables.len()).expect("a fixture's table count fits");
     let power = 1u16 << count.ilog2();
     let mut font = Vec::new();
@@ -173,7 +173,7 @@ fn assembled(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
 }
 
 /// A program of `tables`, with `change` made before the checksums are summed.
-fn program(tables: &[([u8; 4], Vec<u8>)], change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+pub(super) fn program(tables: &[([u8; 4], Vec<u8>)], change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut font = assembled(tables);
     change(&mut font);
     checksummed(font).expect("the fixture's directory is readable")
@@ -188,7 +188,7 @@ fn with_table(tag: [u8; 4], body: &[u8]) -> Vec<u8> {
     program(&tables, |_| {})
 }
 
-fn faults(font: &[u8]) -> Vec<Fault> {
+pub(super) fn faults(font: &[u8]) -> Vec<Fault> {
     judge(font)
         .departures
         .into_iter()

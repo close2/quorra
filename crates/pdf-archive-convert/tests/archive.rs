@@ -5437,13 +5437,15 @@ fn with_vertical_metrics(program: &[u8], pairs: u16, advance: u16) -> Vec<u8> {
 
     let mut out = Vec::new();
     out.extend_from_slice(&word(0).to_be_bytes());
-    out.extend_from_slice(
-        &u16::try_from(tables.len())
-            .expect("a few tables")
-            .to_be_bytes(),
-    );
-    for _ in 0..3 {
-        out.extend_from_slice(&0u16.to_be_bytes());
+    let count = u16::try_from(tables.len()).expect("a few tables");
+    out.extend_from_slice(&count.to_be_bytes());
+    // The search fields both the TrueType Reference Manual and the OpenType specification derive
+    // from the table count: the largest power of two no greater than it, times 16; its exponent;
+    // and what the binary search does not cover.
+    let selector = u16::try_from(count.ilog2()).expect("a small exponent");
+    let range = 16u16 << selector;
+    for field in [range, selector, (count << 4).saturating_sub(range)] {
+        out.extend_from_slice(&field.to_be_bytes());
     }
     let directory = 12usize.saturating_add(16usize.saturating_mul(tables.len()));
     let mut offset = directory;
@@ -5464,7 +5466,61 @@ fn with_vertical_metrics(program: &[u8], pairs: u16, advance: u16) -> Vec<u8> {
         offset = directory.saturating_add(body.len());
     }
     out.extend_from_slice(&body);
-    out
+    summed(out)
+}
+
+/// `font` with each table's checksum and `head`'s `checkSumAdjustment` stated as the TrueType
+/// Reference Manual's chapter 6 and the OpenType specification (*Calculating checksums*) define
+/// them: the sum of the table's 32-bit words, `checkSumAdjustment` counted as zero, and
+/// 0xB1B0AFBA less the whole program's sum. A fixture that stated zeros would depart from
+/// `fonts/sfnt-programs-follow-their-format` as well as from the requirement it is written for.
+fn summed(mut font: Vec<u8>) -> Vec<u8> {
+    let words = |bytes: &[u8]| {
+        bytes.chunks(4).fold(0u32, |sum, chunk| {
+            let mut word = [0u8; 4];
+            word.get_mut(..chunk.len())
+                .expect("a chunk is at most four bytes")
+                .copy_from_slice(chunk);
+            sum.wrapping_add(u32::from_be_bytes(word))
+        })
+    };
+    let field = |font: &[u8], at: usize| {
+        usize::try_from(u32::from_be_bytes(
+            font.get(at..at.saturating_add(4))
+                .expect("a field")
+                .try_into()
+                .expect("four bytes"),
+        ))
+        .expect("a small file")
+    };
+    let count = usize::from(u16::from_be_bytes([
+        *font.get(4).expect("numTables"),
+        *font.get(5).expect("numTables"),
+    ]));
+    let mut head = None;
+    for index in 0..count {
+        let entry = 12usize.saturating_add(index.saturating_mul(16));
+        let (at, length) = (
+            field(&font, entry.saturating_add(8)),
+            field(&font, entry.saturating_add(12)),
+        );
+        if font.get(entry..entry.saturating_add(4)) == Some(b"head".as_slice()) {
+            font.get_mut(at.saturating_add(8)..at.saturating_add(12))
+                .expect("checkSumAdjustment")
+                .copy_from_slice(&[0; 4]);
+            head = Some(at);
+        }
+        let sum = words(font.get(at..at.saturating_add(length)).expect("a table"));
+        font.get_mut(entry.saturating_add(4)..entry.saturating_add(8))
+            .expect("a checksum")
+            .copy_from_slice(&sum.to_be_bytes());
+    }
+    let head = head.expect("the face has a head table");
+    let adjustment = 0xB1B0_AFBAu32.wrapping_sub(words(&font));
+    font.get_mut(head.saturating_add(8)..head.saturating_add(12))
+        .expect("checkSumAdjustment")
+        .copy_from_slice(&adjustment.to_be_bytes());
+    font
 }
 
 /// A PDF/A-4 fixture showing one glyph of a composite font down the page.
@@ -20084,6 +20140,8 @@ mod cid_notdef_glyph;
 mod derived_converted;
 #[path = "archive/notdef_glyph.rs"]
 mod notdef_glyph;
+#[path = "archive/sfnt_format_followed.rs"]
+mod sfnt_format_followed;
 #[path = "archive/truetype_no_glyph.rs"]
 mod truetype_no_glyph;
 #[path = "archive/type1_format_followed.rs"]
