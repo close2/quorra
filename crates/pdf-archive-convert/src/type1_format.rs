@@ -21,6 +21,12 @@
 //!   written as the 512 zeros and `cleartomark` section 2.3 gives it — is written, only where every
 //!   glyph of the restated program draws the outline it drew, segment for segment. Neither invents
 //!   a mark: each states content the specification fixes itself.
+//! - **A charstring's `hstem3` or `vstem3` that breaks the restrictions section 6.4 states for it,
+//!   and bytes after a glyph's `endchar`**, which `pdf_font::type1::with_format_followed` restates
+//!   too (ADR 7445): the three-stem command written as the three zones it declares, by the
+//!   producer's numbers, and the bytes no interpreter reads removed. No outline moves; the first
+//!   drops the counter control the command asked for, a hint, at the loss `counter-control-hint`,
+//!   which [`Followed::drops_counter_control`] tells the decision about.
 //! - **Every other departure is refused by name**, with the section it breaks: what such a program
 //!   states — a `BlueScale` past section 5.6's restriction, zones closer than section 5.8 allows,
 //!   a real where Figure 2b gives an integer, a `lenIV` no edition defines, a charstring read and
@@ -39,13 +45,15 @@ use super::fonts::{Metrics, Substitutes};
 pub(super) const ROW: &str = "fonts/type1-programs-follow-their-format";
 
 /// Why a program is not restated to follow the specification's structure.
-const NOT_FOLLOWED: &str = "an embedded Type 1 program departs from the structure Adobe Type 1 \
-     Font Format gives it, which ISO 32000-2 section 9.9's Table 124 and ISO 19005-2 section \
-     6.2.11.2 (ISO 19005-4 section 6.2.10.2) require it to follow. This conversion restates such a \
-     program only where the restatement changes nothing a reader draws: a Private dictionary entry \
-     the specification requires and gives the one value of written with it (its section 5.3's \
-     empty BlueValues, its section 5.13's MinFeature and password), and a fixed-content portion \
-     written as the 512 zeros and cleartomark its section 2.3 gives. This program departs \
+const NOT_FOLLOWED: &str = "an embedded Type 1 program departs from the structure or the \
+     charstring commands Adobe Type 1 Font Format gives it, which ISO 32000-2 section 9.9's Table \
+     124 and ISO 19005-2 section 6.2.11.2 (ISO 19005-4 section 6.2.10.2) require it to follow. \
+     This conversion restates such a program only where the restatement moves no outline: a \
+     Private dictionary entry the specification requires and gives the one value of written with \
+     it (its section 5.3's empty BlueValues, its section 5.13's MinFeature and password), a \
+     fixed-content portion written as the 512 zeros and cleartomark its section 2.3 gives, an \
+     hstem3 or vstem3 breaking its section 6.4's restrictions written as the three zones it \
+     declares, and bytes after a glyph's endchar removed. This program departs \
      otherwise, at the place the cause names, and the value it states there is the producer's, so \
      choosing another would be this converter's decision rather than its producer's";
 
@@ -60,6 +68,24 @@ pub(super) struct Followed {
     /// Each program stream, whole: new bytes, the `/Filter` they are written under, and the three
     /// lengths Table 125 states.
     pub(super) programs: BTreeMap<ObjectId, Object>,
+    /// The programs whose `hstem3` or `vstem3` commands were written as three one-stem commands,
+    /// with how many each.
+    pub(super) counters_dropped: BTreeMap<ObjectId, usize>,
+}
+
+impl Followed {
+    /// Whether a program was written without the counter control a three-stem hint asked for,
+    /// the loss `counter-control-hint` (ADR 7445).
+    pub(super) fn drops_counter_control(&self) -> bool {
+        !self.counters_dropped.is_empty()
+    }
+
+    fn insert(&mut self, id: ObjectId, (restated, stem_threes): (Object, usize)) {
+        self.programs.insert(id, restated);
+        if stem_threes > 0 {
+            self.counters_dropped.insert(id, stem_threes);
+        }
+    }
 }
 
 /// Every program [`ROW`] failed at, as the module comment answers it.
@@ -100,13 +126,13 @@ pub(super) fn followed(
             },
         };
         if let Some(restated) = restated(document, &stream)? {
-            followed.programs.insert(id, restated);
+            followed.insert(id, restated);
         }
     }
     // not a repair: no metrics route ran, so it wrote no copies.
     for (id, stream) in metrics.map_or_default(copies) {
         if let Some(restated) = restated(document, stream)? {
-            followed.programs.insert(id, restated);
+            followed.insert(id, restated);
         }
     }
     Ok(followed)
@@ -135,9 +161,9 @@ fn copies(metrics: &Metrics) -> Vec<(ObjectId, &Stream)> {
         .collect()
 }
 
-/// The program `stream` holds restated, as a whole stream; `None` where it follows the
-/// specification already.
-fn restated(document: &Document, stream: &Stream) -> Result<Option<Object>, Because> {
+/// The program `stream` holds restated, as a whole stream, with how many three-stem hints it
+/// wrote as one-stem ones; `None` where it follows the specification already.
+fn restated(document: &Document, stream: &Stream) -> Result<Option<(Object, usize)>, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let decoded = document.decoded_stream_data(stream).ok_or(unread.clone())?;
     let stated = |name: &str| {
@@ -174,6 +200,6 @@ fn restated(document: &Document, stream: &Stream) -> Result<Option<Object>, Beca
         dict.insert(Name::new(key.as_bytes()), Object::Integer(length));
     }
     super::remedies::restated_stream(&dict, &restated.program)
-        .map(Some)
+        .map(|object| Some((object, restated.hints.stem_threes)))
         .ok_or(unread)
 }

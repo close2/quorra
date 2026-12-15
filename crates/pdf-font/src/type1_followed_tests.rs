@@ -1,6 +1,7 @@
 //! A Type 1 program restated to follow Adobe Type 1 Font Format where the restatement changes
 //! nothing a reader draws, and refused by its departure everywhere else (ADR 7325).
 
+use super::conformance::charstrings::{self, Fault as RunFault};
 use super::conformance::{Dictionary, Fault, Portions, judge};
 use super::tests::{ENDCHAR, HSBW, number, plain_glyph};
 use super::{NotFollowed, Program, with_format_followed};
@@ -78,6 +79,11 @@ fn zeros() -> Vec<u8> {
 /// A program whose Private dictionary states `private`, then its encrypted portion's binary,
 /// followed by `fixed`, and the three portions.
 fn program(private: &str, fixed: &[u8]) -> (Vec<u8>, Portions) {
+    program_drawing(private, fixed, &rectangle())
+}
+
+/// [`program`] with `a` as glyph `A`'s charstring.
+fn program_drawing(private: &str, fixed: &[u8], a: &[u8]) -> (Vec<u8>, Portions) {
     let plain = [
         &b"\xa5\x5a\x00\xff"[..],
         b"dup /Private 8 dict dup begin\n\
@@ -87,7 +93,7 @@ fn program(private: &str, fixed: &[u8]) -> (Vec<u8>, Portions) {
         private.as_bytes(),
         b"/Subrs 0 array\nND\n2 index /CharStrings 2 dict dup begin\n",
         &glyph(".notdef", &plain_glyph(250)),
-        &glyph("A", &rectangle()),
+        &glyph("A", a),
         b"end\nend\nreadonly put\nnoaccess put\n\
           dup /FontName get exch definefont pop\nmark currentfile closefile\n",
     ]
@@ -225,6 +231,135 @@ fn a_program_with_one_departure_not_restated_is_refused_whole() {
             ),
             "{departure}"
         ),
+        other => panic!("expected a refusal, found {other:?}"),
+    }
+}
+
+/// [`rectangle`] with `hints` run after its `hsbw` and `after` after its `endchar`.
+fn hinted(hints: &[(&[i32], &[u8])], after: &[u8]) -> Vec<u8> {
+    let whole = rectangle();
+    // `rectangle` opens with `0 500 hsbw`.
+    let opening = [number(0), number(500), vec![HSBW]].concat().len();
+    let (head, tail) = whole.split_at(opening);
+    let mut body = head.to_vec();
+    for (operands, command) in hints {
+        for operand in *operands {
+            body.extend(number(*operand));
+        }
+        body.extend_from_slice(command);
+    }
+    body.extend_from_slice(tail);
+    body.extend_from_slice(after);
+    body
+}
+
+const VSTEM: &[u8] = &[3];
+const VSTEM3: &[u8] = &[12, 1];
+
+/// The restated program's charstrings, judged whole.
+fn runs_whole(restated: &super::FormatFollowed) -> charstrings::Judged {
+    let [clear, encrypted, fixed] = restated.lengths;
+    charstrings::judge(
+        &restated.program,
+        Portions {
+            clear,
+            encrypted,
+            fixed_included: fixed > 0,
+        },
+    )
+}
+
+/// Section 6.4, page 54: `vstem3`'s centres must be evenly spaced. `cweb.pdf`'s `/T` states
+/// `0 69 202 69 403 69`, centres 202 then 201 apart; the three zones are written as `vstem`s by
+/// the same numbers, which section 6.4 lets one charstring hold.
+#[test]
+fn a_vstem3_of_uneven_centres_is_written_as_the_three_zones_it_declares() {
+    let a = hinted(&[(&[0, 69, 202, 69, 403, 69], VSTEM3)], &[]);
+    let (data, portions) = program_drawing(PRIVATE, &zeros(), &a);
+    assert!(judge(&data, portions).conforms());
+    assert!(
+        charstrings::judge(&data, portions)
+            .departures
+            .iter()
+            .any(|departure| matches!(departure.fault, RunFault::StemThreeUneven(_)))
+    );
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("a departure to restate");
+    assert_eq!(restated.hints.stem_threes, 1);
+    assert_eq!(restated.hints.trailing, 0);
+    assert!(runs_whole(&restated).conforms());
+    let text = decrypted(&restated.program, restated.lengths);
+    assert!(
+        holds(&text, "/A 39 RD "),
+        "one byte longer than the 38 written"
+    );
+}
+
+/// Section 6.4, page 54: a charstring using `vstem3` "must not use vstem commands".
+#[test]
+fn a_vstem3_beside_a_vstem_is_written_as_one_stem_commands() {
+    let a = hinted(
+        &[(&[0, 50, 200, 50, 400, 50], VSTEM3), (&[460, 20], VSTEM)],
+        &[],
+    );
+    let (data, portions) = program_drawing(PRIVATE, &zeros(), &a);
+    let found = charstrings::judge(&data, portions);
+    assert!(
+        found
+            .departures
+            .iter()
+            .all(|departure| matches!(departure.fault, RunFault::StemFormsMixed(_))),
+        "{:?}",
+        found.departures
+    );
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("a departure to restate");
+    assert_eq!(restated.hints.stem_threes, 1);
+    assert!(runs_whole(&restated).conforms());
+}
+
+/// Page 51: `endchar` ends the outline, so bytes after it are read by nothing and are removed.
+#[test]
+fn bytes_after_a_glyphs_endchar_are_removed() {
+    let a = hinted(&[], &[139, 139]);
+    let (data, portions) = program_drawing(PRIVATE, &zeros(), &a);
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("a departure to restate");
+    assert_eq!(restated.hints.trailing, 1);
+    assert_eq!(restated.hints.stem_threes, 0);
+    assert!(runs_whole(&restated).conforms());
+}
+
+/// Section 6.4 forbids overlapping `vstem` zones, so uneven zones that overlap cannot be written
+/// as `vstem`s and the program is refused by the departure.
+#[test]
+fn uneven_zones_that_overlap_are_refused_by_name() {
+    let a = hinted(&[(&[0, 100, 50, 100, 101, 100], VSTEM3)], &[]);
+    let (data, portions) = program_drawing(PRIVATE, &zeros(), &a);
+    match with_format_followed(&data, portions) {
+        Err(NotFollowed::Runs(departure)) => {
+            assert!(
+                matches!(departure.fault, RunFault::StemThreeUneven(_)),
+                "{departure}"
+            );
+        }
+        other => panic!("expected a refusal, found {other:?}"),
+    }
+}
+
+/// Section 8.2: `dotsection`s come in pairs; which outline section an odd one meant is the
+/// producer's, and the program is refused by it.
+#[test]
+fn a_charstring_departure_not_restated_is_refused_by_name() {
+    let a = hinted(&[(&[], &[12, 0])], &[]);
+    let (data, portions) = program_drawing(PRIVATE, &zeros(), &a);
+    match with_format_followed(&data, portions) {
+        Err(NotFollowed::Runs(departure)) => {
+            assert_eq!(departure.fault, RunFault::DotsectionUnpaired, "{departure}");
+        }
         other => panic!("expected a refusal, found {other:?}"),
     }
 }

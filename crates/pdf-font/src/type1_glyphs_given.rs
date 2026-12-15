@@ -467,6 +467,71 @@ impl Tokens<'_> {
     }
 }
 
+/// One charstring of a decrypted section, glyph or `Subrs` entry, by byte range.
+#[derive(Debug, Clone)]
+pub(super) struct Blob {
+    /// The integer before the reader token that counts the charstring's bytes.
+    pub(super) count: std::ops::Range<usize>,
+    /// The charstring's bytes, still under charstring encryption.
+    pub(super) data: std::ops::Range<usize>,
+    /// Whether a `/name` stands before it, which makes it a `CharStrings` entry; a `Subrs` entry
+    /// has its index there (section 2.4's `dup <index> <n> RD`).
+    pub(super) glyph: bool,
+    /// The `lenIV` in force where it is read (section 5.12).
+    pub(super) len_iv: i64,
+}
+
+/// Every charstring of a decrypted section, in order, read by the rules [`Tokens`] reads by, as
+/// far as the section tokenises.
+pub(super) fn blobs(plain: &[u8]) -> Vec<Blob> {
+    let mut tokens = Tokens { plain, at: 0 };
+    let mut len_iv = DEFAULT_LEN_IV;
+    let mut before: Option<Token> = None;
+    let mut found = Vec::new();
+    while tokens.at < plain.len() {
+        // A section stops tokenising after `closefile`, where the bytes are no PostScript; a
+        // charstring missed before it is found by the judge run on what is written.
+        let Some(token) = tokens.next() else {
+            break;
+        };
+        match (&before, &token) {
+            (Some(Token::Name(name)), Token::Int(value, _))
+                if plain.get(name.clone()) == Some(b"lenIV".as_slice()) =>
+            {
+                len_iv = *value;
+            }
+            (_, Token::Binary(data, _, count)) => found.push(Blob {
+                count: count.clone(),
+                data: data.clone(),
+                glyph: matches!(before, Some(Token::Name(_))),
+                len_iv,
+            }),
+            _ => {}
+        }
+        before = Some(token);
+    }
+    found
+}
+
+/// A charstring's plain bytes with its `len_iv` leading bytes kept, and where they end; as stored
+/// where `len_iv` is negative (section 5.12's unencrypted charstring).
+pub(super) fn charstring_opened(stored: &[u8], len_iv: i64) -> Option<(Vec<u8>, usize)> {
+    let Ok(leading) = usize::try_from(len_iv) else {
+        return Some((stored.to_vec(), 0));
+    };
+    (stored.len() >= leading).then(|| (decrypt(stored, CHARSTRING_KEY), leading))
+}
+
+/// [`charstring_opened`]'s inverse: `plain`, leading bytes included, encrypted again where
+/// `len_iv` is not negative.
+pub(super) fn charstring_closed(plain: &[u8], len_iv: i64) -> Vec<u8> {
+    if len_iv < 0 {
+        plain.to_vec()
+    } else {
+        encrypt(plain, CHARSTRING_KEY)
+    }
+}
+
 impl Scan {
     /// The section's `lenIV` and `CharStrings` dictionary, or `None` where it states none, or
     /// one whose entries do not each read as a name and a blob.

@@ -271,6 +271,16 @@ remedy = "discard"
 [site."fonts/embedded-programs-define-every-glyph-shown"]
 remedy = "discard"
 
+# An embedded Type 1 program whose hstem3 or vstem3 hints break the restrictions Adobe Type 1 Font
+# Format section 6.4 states for them (zones of uneven widths or spacing, or the three-stem form
+# beside the one-stem form in one charstring), which ISO 32000-2 Table 124 and section 6.2.11.2 hold
+# the program to: each is written as the three hstem or vstem zones it declares, by the producer's
+# numbers, so no outline moves and this viewer, which draws Type 1 programs unhinted, shows the same.
+# The loss `counter-control-hint`: the request that the counters between the three stems be
+# controlled, which a hinting rasterizer reads at small sizes (ADR 7445).
+[site."fonts/type1-programs-follow-their-format"]
+remedy = "discard"
+
 # Stream data a filter decodes only in part — it runs out before the filter's end-of-data, breaks
 # the filter's grammar part way, or decodes to bytes its check value disagrees with (ISO 32000-2
 # 7.4) — which section 5.1 of both parts forbids through the base standard: the data states nothing

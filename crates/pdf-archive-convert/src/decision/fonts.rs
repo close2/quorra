@@ -441,6 +441,12 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         "fonts/no-notdef-glyph-shown",
         Conditional::PerDocument(Losses::one(Loss::UnshownCodesReSplit)),
     ),
+    // A Type 1 program's three-stem hints that break section 6.4's restrictions are written as the
+    // zones they declare, which drops the counter control they asked for (ADR 7445).
+    (
+        super::super::type1_format::ROW,
+        Conditional::PerDocument(Losses::one(Loss::CounterControlHint)),
+    ),
     (
         "fonts/embedded-programs-define-every-glyph-shown",
         Conditional::PerDocument(Losses::one(Loss::UnshownCodesReSplit)),

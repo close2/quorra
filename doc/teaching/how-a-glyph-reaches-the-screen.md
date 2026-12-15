@@ -260,15 +260,17 @@ one is evaluated to its answer. No static pre-scan exists: it would be a second
 charstring interpreter in a crate that reads them through `read-fonts` precisely to have one.
 `crates/pdf-font/src/cff_conformance.rs`, mounted from `cff.rs` as `cff::conformance`, is not on
 this path either: it is the PDF/A validator's reader of a bare CFF's layout against Technical Note
-#5176 (ADR 7173), runs only when a file is judged, and interprets no charstring. Its Type 1
-counterpart, `crates/pdf-font/src/type1_conformance.rs` mounted from `type1.rs` as
-`type1::conformance` (ADR 7237), is off the path the same way: it decrypts a program's portions and
-counts each charstring's random bytes, and runs none of them. Nor is
+#5176 (ADR 7173), and runs only when a file is judged; its `charstrings` module runs every glyph
+against Technical Note #5177 under a budget of its own (ADR 7317), to name departures, never to
+draw. Its Type 1 counterpart, `crates/pdf-font/src/type1_conformance.rs` mounted from `type1.rs` as
+`type1::conformance` (ADRs 7237, 7373), is off the path the same way. Nor is
 `crates/pdf-font/src/cff_followed.rs` (`cff::with_layout_followed`): the PDF/A converter's
 restatement of such a program in that layout, which copies charstrings and subroutines verbatim
 (ADR 7277); nor its Type 1 counterpart, `crates/pdf-font/src/type1_followed.rs`
-(`type1::with_format_followed`, ADR 7325), which re-encrypts a program's portion with every
-charstring's bytes kept and draws each glyph from both programs only to prove them the same.
+(`type1::with_format_followed`, ADRs 7325 and 7445), which re-encrypts a program's portion, keeps
+every charstring's bytes but where a three-stem hint is written as its three zones or bytes after
+`endchar` are dropped (`type1_hints_restated.rs`), and draws each glyph from both programs only to
+prove them the same.
 
 ```mermaid
 flowchart TD

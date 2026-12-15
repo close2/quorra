@@ -37,8 +37,10 @@
 //! one outline is refused rather than written.
 
 use super::Program;
+use super::conformance::charstrings::{self, Fault as RunFault};
 use super::conformance::{Departure, Dictionary, Fault, Portions, judge};
 use super::glyphs_given::{decrypt, encrypt, is_delimiter, is_white, outline};
+use super::hints_restated::{self, HintsRestated, Wanted};
 
 /// Section 7.2: the encrypted portion's initial key.
 const EEXEC_KEY: u16 = 55_665;
@@ -72,6 +74,10 @@ pub enum NotFollowed {
     /// has.
     #[error("{0}")]
     Departs(Departure),
+    /// The first charstring departure the charstrings' restatement does not restate, or the first the
+    /// restated program still has.
+    #[error("{0}")]
+    Runs(charstrings::Departure),
     /// The restatement does not draw every glyph's outline as the program as read drew it, or one
     /// of the two does not read.
     #[error(
@@ -88,6 +94,8 @@ pub struct FormatFollowed {
     pub program: Vec<u8>,
     /// `/Length1`, `/Length2` and `/Length3` of [`Self::program`].
     pub lengths: [usize; 3],
+    /// What the charstrings' restatement changed, which a caller states where it drops a hint.
+    pub hints: HintsRestated,
 }
 
 /// The Private dictionary entry `fault` names as missing, where this module gives it.
@@ -121,6 +129,117 @@ pub fn with_format_followed(
     program: &[u8],
     portions: Portions,
 ) -> Result<Option<FormatFollowed>, NotFollowed> {
+    let structure = with_structure_followed(program, portions)?;
+    let (written, written_portions) = match &structure {
+        Some(followed) => (followed.program.as_slice(), followed.portions()),
+        None => (program, portions),
+    };
+    let runs = charstrings::judge(written, written_portions);
+    let Some(first) = runs.departures.first().cloned() else {
+        return Ok(structure);
+    };
+    let wanted = wanted(&runs.departures)?;
+    let restated = with_hints_restated(written, written_portions, wanted)
+        .ok_or_else(|| NotFollowed::Runs(first.clone()))?;
+    if let Some(departure) = judge(&restated.program, restated.portions())
+        .departures
+        .into_iter()
+        .next()
+    {
+        return Err(NotFollowed::Departs(departure));
+    }
+    if let Some(departure) = charstrings::judge(&restated.program, restated.portions())
+        .departures
+        .into_iter()
+        .next()
+    {
+        return Err(NotFollowed::Runs(departure));
+    }
+    if !draws_as_it_did(program, &restated.program) {
+        return Err(NotFollowed::DrawsOtherwise);
+    }
+    Ok(Some(restated))
+}
+
+/// The restatements [`hints_restated`] gives the departures `found`, or the first it gives none.
+///
+/// A departure past the listed ones is not assumed to be of these kinds: the restated program is
+/// judged again whole, and anything left is refused then.
+fn wanted(found: &[charstrings::Departure]) -> Result<Wanted, NotFollowed> {
+    let mut wanted = Wanted::default();
+    for departure in found {
+        match departure.fault {
+            RunFault::StemThreeUneven(command) | RunFault::StemFormsMixed(command) => {
+                // Section 6.4's codes: `hstem` 1 and `hstem3` 12 2 are horizontal; `vstem` 3
+                // and `vstem3` 12 1 vertical.
+                if matches!(command, 1 | 0x0c02) {
+                    wanted.horizontal = true;
+                } else {
+                    wanted.vertical = true;
+                }
+            }
+            RunFault::AfterEndchar if departure.subr.is_none() => wanted.trailing = true,
+            _ => return Err(NotFollowed::Runs(departure.clone())),
+        }
+    }
+    Ok(wanted)
+}
+
+/// `program` with its charstrings restated as `wanted` says, written as [`restated`] writes a
+/// program; `None` where the encrypted portion is not binary, a charstring to restate cannot be,
+/// or nothing was.
+fn with_hints_restated(
+    program: &[u8],
+    portions: Portions,
+    wanted: Wanted,
+) -> Option<FormatFollowed> {
+    let clear_end = portions.clear;
+    let encrypted_end = clear_end.checked_add(portions.encrypted)?;
+    let clear = program.get(..clear_end)?;
+    let cipher = program.get(clear_end..encrypted_end)?;
+    let fixed = program.get(encrypted_end..)?;
+    // Section 7.2 tells the forms apart by the first four bytes, as `restated` does.
+    if cipher.get(..4)?.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let plain = decrypt(cipher, EEXEC_KEY);
+    // Section 7.2's four random bytes open the plaintext and are kept.
+    let (random, text) = plain.split_at_checked(4)?;
+    let (text, hints) = hints_restated::restated(text, wanted)?;
+    if hints.is_empty() {
+        return None;
+    }
+    let mut new_plain = random.to_vec();
+    new_plain.extend_from_slice(&text);
+    let encrypted = encrypt(&new_plain, EEXEC_KEY);
+    let mut written = header_written(clear);
+    written.extend_from_slice(&encrypted);
+    written.extend_from_slice(fixed);
+    Some(FormatFollowed {
+        lengths: [clear.len(), encrypted.len(), fixed.len()],
+        program: written,
+        hints,
+    })
+}
+
+impl FormatFollowed {
+    /// How the written program divides, from its lengths.
+    fn portions(&self) -> Portions {
+        let [clear, encrypted, fixed] = self.lengths;
+        Portions {
+            clear,
+            encrypted,
+            fixed_included: fixed > 0,
+        }
+    }
+}
+
+/// The structure half of [`with_format_followed`]: the program with what the module comment's
+/// first two items restate, `Ok(None)` where its structure departs nowhere.
+fn with_structure_followed(
+    program: &[u8],
+    portions: Portions,
+) -> Result<Option<FormatFollowed>, NotFollowed> {
     let judged = judge(program, portions);
     let Some(first) = judged.departures.first().cloned() else {
         return Ok(None);
@@ -146,12 +265,7 @@ pub fn with_format_followed(
         .any(|departure| of_fixed_content(&departure.fault));
     let restated = restated(program, portions, &entries, fixed_too)
         .ok_or_else(|| NotFollowed::Departs(first.clone()))?;
-    let portions_written = Portions {
-        clear: restated.lengths[0],
-        encrypted: restated.lengths[1],
-        fixed_included: restated.lengths[2] > 0,
-    };
-    if let Some(departure) = judge(&restated.program, portions_written)
+    if let Some(departure) = judge(&restated.program, restated.portions())
         .departures
         .into_iter()
         .next()
@@ -207,6 +321,7 @@ fn restated(
     Some(FormatFollowed {
         lengths: [clear.len(), encrypted.len(), fixed.len()],
         program: written,
+        hints: HintsRestated::default(),
     })
 }
 

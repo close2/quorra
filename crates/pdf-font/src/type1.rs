@@ -70,6 +70,9 @@ pub mod conformance;
 #[path = "type1_followed.rs"]
 mod followed;
 pub use followed::{FormatFollowed, NotFollowed, with_format_followed};
+#[path = "type1_hints_restated.rs"]
+mod hints_restated;
+pub use hints_restated::HintsRestated;
 #[cfg(test)]
 #[path = "type1_followed_tests.rs"]
 mod followed_tests;

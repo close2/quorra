@@ -716,11 +716,22 @@ pub enum Loss {
     /// program and their value: a reader that took the evident intent behind `/identity` drew
     /// the text, and the archive no longer can.
     RefusedMapAsDrawn,
+    /// ISO 19005-2 section 6.2.11.2, ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
+    /// Table 124 and Adobe Type 1 Font Format section 6.4: an embedded Type 1 program's `hstem3`
+    /// or `vstem3` that breaks the restrictions the format states for it is written as the three
+    /// `hstem` or `vstem` zones it declares (ADR 7445).
+    ///
+    /// Every zone keeps the producer's numbers and no command of the outline changes, so every
+    /// glyph draws as it drew; this viewer draws Type 1 programs unhinted, so its window shows
+    /// nothing different either. What is lost is the request the three-stem form makes that "the
+    /// counters between them will all be controlled", which a hinting rasterizer reads at small
+    /// sizes and which the producer stated with numbers the format does not let it state with.
+    CounterControlHint,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -772,6 +783,7 @@ impl Loss {
         Self::CidToGidMapAsRead,
         Self::UnshownCodesReSplit,
         Self::RefusedMapAsDrawn,
+        Self::CounterControlHint,
     ];
 
     /// The word a caller authorises it by.
@@ -829,6 +841,7 @@ impl Loss {
             Self::CidToGidMapAsRead => "cid-to-gid-map-as-read",
             Self::UnshownCodesReSplit => "unshown-codes-re-split",
             Self::RefusedMapAsDrawn => "refused-map-as-drawn",
+            Self::CounterControlHint => "counter-control-hint",
         }
     }
 
@@ -1222,6 +1235,13 @@ impl Loss {
                  that drew the text through the identity no longer can; the report and the file's \
                  own xmpMM:History name the value"
             }
+            Self::CounterControlHint => {
+                "an embedded Type 1 program whose hstem3 or vstem3 hints break the restrictions \
+                 Adobe Type 1 Font Format states for them has each written as the three hstem or \
+                 vstem hints it declares, by the producer's numbers, so every glyph's outline is \
+                 unchanged; the request that the counters between the three stems be controlled \
+                 is gone, which a hinting rasterizer reads at small sizes"
+            }
         }
     }
 
@@ -1429,6 +1449,8 @@ pub struct Authorisations {
     pub unshown_codes_re_split: bool,
     /// Whether [`Loss::RefusedMapAsDrawn`] was authorised.
     pub refused_map_as_drawn: bool,
+    /// Whether [`Loss::CounterControlHint`] was authorised.
+    pub counter_control_hint: bool,
 }
 
 impl Authorisations {
@@ -1487,6 +1509,7 @@ impl Authorisations {
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read,
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split,
             Loss::RefusedMapAsDrawn => self.refused_map_as_drawn,
+            Loss::CounterControlHint => self.counter_control_hint,
         }
     }
 
@@ -1552,6 +1575,7 @@ impl Authorisations {
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read = true,
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split = true,
             Loss::RefusedMapAsDrawn => self.refused_map_as_drawn = true,
+            Loss::CounterControlHint => self.counter_control_hint = true,
         }
     }
 }
@@ -3046,6 +3070,21 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         {
             answer_of(files_and_structure::WRITTEN_ABSENT, authorised, prepared)
         }
+        // An embedded Type 1 program whose three-stem hints break section 6.4's restrictions is
+        // written with the zones they declare, which drops the counter control they asked for, at
+        // the loss `counter-control-hint` (ADR 7445); every other restatement loses nothing.
+        Answer::Mechanical(Rewrite::Type1FontFormatFollowed) => match (
+            prepared.obstacle(Rewrite::Type1FontFormatFollowed),
+            &prepared.owed.type1_format,
+        ) {
+            (Some(because), _) => Decision::Refused(because),
+            (None, Ok(followed)) if followed.drops_counter_control() => losing(
+                Losses::one(Loss::CounterControlHint),
+                Rewrite::Type1FontFormatFollowed,
+                authorised,
+            ),
+            (None, _) => Decision::Mechanical(Rewrite::Type1FontFormatFollowed),
+        },
         Answer::Mechanical(rewrite) => prepared
             .obstacle(rewrite)
             .map_or(Decision::Mechanical(rewrite), Decision::Refused),

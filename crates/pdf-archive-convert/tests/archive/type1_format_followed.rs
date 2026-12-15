@@ -6,15 +6,17 @@
 //! 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 hold the file to it. Section 5.3
 //! requires `BlueValues` and gives a font wanting no alignment zones the empty array; section 5.13
 //! requires `MinFeature` and `password` and gives each its one value; section 2.3 gives the
-//! fixed-content portion as 512 zeros and `cleartomark`.
+//! fixed-content portion as 512 zeros and `cleartomark`. Section 6.4 restricts `vstem3`'s zones,
+//! and one that breaks them is written as the three `vstem`s it declares at the loss
+//! `counter-control-hint` (`doc/adr/7445`).
 
 use pdf_font::{Code, LoadedFont};
 use pdf_syntax::object::ObjectId;
 use pdf_syntax::{Document, Limits, Object};
 
 use super::{
-    Authorisations, Conforming, Decision, Level, Rewrite, Target, Verdict, conversion, convert,
-    decision, holds, stream,
+    Authorisations, Conforming, Decision, Level, Loss, Losses, Rewrite, Target, Verdict,
+    conversion, convert, decision, holds, stream,
 };
 
 const ROW: &str = "fonts/type1-programs-follow-their-format";
@@ -62,12 +64,19 @@ fn triangle(width: i32, size: i32) -> Vec<u8> {
     body
 }
 
+/// `body`, which opens with [`triangle`]'s `hsbw`, with `hints` run after it.
+fn hinted(body: &[u8], hints: &[u8]) -> Vec<u8> {
+    let opening = [number(50), number(722), vec![13]].concat().len();
+    let (head, tail) = body.split_at(opening);
+    [head, hints, tail].concat()
+}
+
 /// The entries a program following the specification states in its Private dictionary.
 const FOLLOWING: &str = "/BlueValues [] def\n/MinFeature {16 16} def\n/password 5839 def\n";
 
 /// The program with `private` among its Private dictionary's entries and `fixed` after its
 /// encrypted portion, its `/Length1` and its `/Length2`; `A` states 722, `B` 500.
-fn program(private: &str, fixed: &[u8]) -> (Vec<u8>, usize, usize) {
+fn program(private: &str, fixed: &[u8], hints: &[u8]) -> (Vec<u8>, usize, usize) {
     let mut plain = b"dup /Private 8 dict dup begin\n/RD{string currentfile exch readstring pop}\
         executeonly def\n/ND{noaccess def}executeonly def\n/NP{noaccess put}executeonly def\n"
         .to_vec();
@@ -75,7 +84,7 @@ fn program(private: &str, fixed: &[u8]) -> (Vec<u8>, usize, usize) {
     plain.extend_from_slice(b"/Subrs 0 array\n2 index /CharStrings 3 dict dup begin\n");
     for (name, body) in [
         (".notdef", triangle(250, 200)),
-        ("A", triangle(722, 600)),
+        ("A", hinted(&triangle(722, 600), hints)),
         ("B", triangle(500, 400)),
     ] {
         let body = encrypt(&[vec![0; 4], body].concat(), 4330);
@@ -98,7 +107,12 @@ fn program(private: &str, fixed: &[u8]) -> (Vec<u8>, usize, usize) {
 /// A page showing `AB` in font 6, whose dictionary states `widths` for them and whose program is
 /// [`program`]'s.
 fn a_page(private: &str, fixed: &[u8], widths: &str) -> Vec<u8> {
-    let (data, length1, length2) = program(private, fixed);
+    a_hinted_page(private, fixed, widths, &[])
+}
+
+/// [`a_page`] whose `A` runs `hints` after its `hsbw`.
+fn a_hinted_page(private: &str, fixed: &[u8], widths: &str, hints: &[u8]) -> Vec<u8> {
+    let (data, length1, length2) = program(private, fixed, hints);
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
@@ -286,4 +300,64 @@ fn a_blue_scale_past_its_restriction_is_refused_by_its_section() {
         .cause()
         .map_or_else(String::new, ToString::to_string);
     assert!(cause.contains("section 5.6"), "{cause}");
+}
+
+/// Section 6.4, page 54: `vstem3`'s centres are to be evenly spaced, and `0 69 202 69 403 69`
+/// (`cweb.pdf`'s `/T`) spaces them 202 then 201 apart. The three zones are written as `vstem`s by
+/// the producer's numbers; the outline is unchanged and the counter control is the loss.
+#[test]
+fn an_uneven_vstem3_is_written_as_its_three_zones_at_the_loss_counter_control_hint() {
+    let hints = [
+        number(0),
+        number(69),
+        number(202),
+        number(69),
+        number(403),
+        number(69),
+        vec![12, 1],
+    ]
+    .concat();
+    let source = a_hinted_page(FOLLOWING, &[], "722 500", &hints);
+    assert!(follows(&source), "the structure conforms");
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&ROW), "{failed:?}");
+    let lost = Losses::one(Loss::CounterControlHint);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    assert!(
+        output.is_none(),
+        "an unauthorised loss stops the conversion"
+    );
+    assert_eq!(
+        decision(&report, ROW),
+        Decision::Unauthorised {
+            losses: lost,
+            rewrite: Rewrite::Type1FontFormatFollowed
+        }
+    );
+    let authorised = Authorisations {
+        counter_control_hint: true,
+        ..Authorisations::default()
+    };
+    let (_, _, before) = program_and_font(&source);
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let (report, output) = convert(&source, target, authorised);
+        assert_eq!(
+            decision(&report, ROW),
+            Decision::Authorised {
+                losses: lost,
+                rewrite: Rewrite::Type1FontFormatFollowed
+            }
+        );
+        let output = output.expect("written");
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let (_, _, after) = program_and_font(&output);
+        assert_eq!(drawn(&after), drawn(&before));
+    }
 }
