@@ -1084,6 +1084,12 @@ cd fuzz && cargo +nightly fuzz run archive      -- -max_total_time=600 -rss_limi
   # past ISO 32000-1, over a document opened under `Limits::DEFAULT` (review 2366, Z08; ADR 5773).
   # Seeded by `fuzz/seeds.sh` with `document`'s recipe over the population and `doc/veraPDF-corpus`.
   # Slow per input, as `page` is: one execution is six reports, each a content walk of the file.
+cd fuzz && cargo +nightly fuzz run assembly     -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
+  # The assembly suite: `pdf_transform::apply` with split (a range, each page, at the outline),
+  # merge, the page edits, optimise (plain and Annex F), redaction and four §7.5.6 updates, over a
+  # document opened under `Limits::DEFAULT` (review 2366, Z08). Each verb terminates without a panic,
+  # and every file it reports writing re-opens with a catalog. Seeded by `fuzz/seeds.sh` with
+  # `document`'s recipe: the smallest document of each file structure, and the hostile files.
 cd fuzz && cargo +nightly fuzz run embed        -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
   # §9.9.1's `/FontFile2` program, §9.9.2's subset and the `CFF ` subsetter's charstring walk, over a
   # face the machine offers (ADRs 1425, 1438, 1449): a re-embedded subset renumbers nothing, the

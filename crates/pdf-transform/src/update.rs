@@ -381,6 +381,46 @@ fn unshown(
     because
 }
 
+/// The update written with the claim settled, and the settlement, refused where it would not read
+/// back ([`reads_back`]).
+fn written(
+    document: &Document,
+    replacements: BTreeMap<ObjectId, Object>,
+    because: Vec<Unshown>,
+    freed: &[ObjectId],
+    at: usize,
+) -> Result<(Vec<u8>, pdfua::Settlement), Refusal> {
+    let (bytes, settlement) = settled(document, replacements, because, freed, at)?;
+    reads_back(document, &bytes)?;
+    Ok((bytes, settlement))
+}
+
+/// Refuses an update whose written file no longer reaches the catalog its source reached.
+///
+/// §7.5.6's update keeps the source's bytes and chains its own section to the source's newest one
+/// by `/Prev`, so every object the update does not replace is read through the sections the source
+/// already had. Where those sections needed repair to read — an entry that does not parse, an
+/// offset that is not its object's header — the source and the updated file can be read apart, and
+/// a file whose `/Root` then names no dictionary is one no reader can enter (§7.7.2). Handing it
+/// on would fail the person silently, so the update is refused by name instead (ADR 7661).
+fn reads_back(document: &Document, bytes: &[u8]) -> Result<(), Refusal> {
+    if document.catalog().is_err() {
+        return Ok(());
+    }
+    // not a repair: the file this writer just wrote is opened only to ask whether it is enterable.
+    let enterable = Document::open_with_limits(bytes.to_vec(), document.limits())
+        .is_ok_and(|output| output.catalog().is_ok());
+    if enterable {
+        return Ok(());
+    }
+    Err(Refusal::Assembly(
+        "the update chains (§7.5.6's /Prev) to cross-reference sections this file needed \
+         repaired to read, and the file written through them reaches no catalog (§7.7.2); \
+         nothing was written"
+            .to_owned(),
+    ))
+}
+
 /// The update written with the claim settled, and the settlement.
 ///
 /// A claim the edit keeps is asked once more of the written file. For part 1, section 7.4.2's
@@ -389,7 +429,7 @@ fn unshown(
 /// or a page taken out of one, can leave a sequence that starts or descends where the clause
 /// forbids, which only the joined order shows. For both parts, the tables' grids ([`table_cut`],
 /// ADR 4681).
-fn written(
+fn settled(
     document: &Document,
     replacements: BTreeMap<ObjectId, Object>,
     because: Vec<Unshown>,
@@ -1544,6 +1584,7 @@ fn set_information(
     let bytes =
         pdf_syntax::write::incremental_update_extending(document, &replacements, &[], &additions)
             .map_err(|error| Refusal::Update { at, error })?;
+    reads_back(document, &bytes)?;
     let pages = Pages::new(document).len();
     Ok((
         bytes,

@@ -41,7 +41,6 @@
 
 use skrifa::GlyphId;
 use skrifa::outline::OutlinePen;
-use skrifa::raw::ps::transform::FontMatrix;
 
 use super::{Program, Type1Error};
 use crate::cff::{
@@ -87,7 +86,7 @@ pub fn as_cid_keyed_cff(data: &[u8], system: &SystemInfo) -> Result<Vec<u8>, Typ
     let program = Program::parse(data)?;
     // The written Top DICT states no `FontMatrix`, so it takes the format's default, the
     // 1000-unit one; a program stating another is refused rather than written in other units.
-    if program.font.upem() != 1000 || program.font.matrix() != FontMatrix::IDENTITY {
+    if !program.has_default_matrix() {
         return Err(not_written(
             "its FontMatrix is not the 1000-unit one a CFF defaults to",
         ));

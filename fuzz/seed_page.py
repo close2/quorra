@@ -253,6 +253,9 @@ SEEDS = {
     "serialize": lambda data: [(structure(data), data)],
     "linearize": lambda data: [(structure(data) + (pages(data),), data)],
     "archive": lambda data: [(structure(data), data)],
+    # The assembly suite copies a file's objects and writes them again, so the writer's branches
+    # are the `serialize` target's: one document of each structure (review 2366, Z08).
+    "assembly": lambda data: [(structure(data), data)],
 }
 TARGETS = tuple(SEEDS)
 

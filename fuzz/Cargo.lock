@@ -2027,6 +2027,7 @@ dependencies = [
  "pdf-script-worker",
  "pdf-signature",
  "pdf-syntax",
+ "pdf-transform",
  "pdf-vfs",
  "print-job",
  "quorra-sound",

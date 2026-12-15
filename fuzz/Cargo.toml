@@ -53,6 +53,9 @@ pdf-pki = { path = "../crates/pdf-pki" }
 # ISO 19005's validator, whose check and survey of constructs past ISO 32000-1 the `archive`
 # target runs over a fuzzed document (review 2366, Z08).
 pdf-archive = { path = "../crates/pdf-archive" }
+# The assembly suite — split, merge, the page edits, optimise, redaction and the incremental
+# update — whose verbs the `assembly` target runs over a fuzzed document (review 2366, Z08).
+pdf-transform = { path = "../crates/pdf-transform" }
 # ADR 0607's payload is a `pdf_render::DisplayList`, so the target that fuzzes its decoder needs
 # the vocabulary to state what a decoded list must satisfy — see `display_list.rs`.
 pdf-render = { path = "../crates/pdf-render" }
@@ -546,6 +549,13 @@ bench = false
 [[bin]]
 name = "archive"
 path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "assembly"
+path = "fuzz_targets/assembly.rs"
 test = false
 doc = false
 bench = false

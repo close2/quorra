@@ -51,6 +51,13 @@ pub enum Type1Error {
     /// for the same reason.
     #[error("the Type 1 font program names none of its glyphs")]
     NoNames,
+    /// The program's `/FontMatrix` has no inverse, so it collapses every glyph onto a line or a
+    /// point; refused by name rather than read (ADR 7662).
+    #[error("the Type 1 font program's FontMatrix {matrix} has no inverse")]
+    SingularMatrix {
+        /// The array as the program writes it.
+        matrix: String,
+    },
     /// The program read, and could not be rewritten as asked ([`with_glyphs_given`]).
     #[error("the Type 1 font program could not be rewritten: {detail}")]
     NotWritten {
@@ -76,6 +83,8 @@ pub use hints_restated::HintsRestated;
 #[cfg(test)]
 #[path = "type1_followed_tests.rs"]
 mod followed_tests;
+#[path = "type1_matrix.rs"]
+mod matrix;
 #[path = "type1_to_cff.rs"]
 mod to_cff;
 pub use to_cff::{MOST_GLYPHS, as_cid_keyed_cff};
@@ -128,6 +137,9 @@ pub struct Program {
     /// walk that finds the interpreter's defects first (ADR 4027); `None` inside where the section
     /// does not read as `read-fonts` reads it.
     stored: OnceLock<Option<glyphs_given::Stored>>,
+    /// The stated matrix the tree carries every outline through itself, where `read-fonts` read the
+    /// program at a plain scale because the matrix's fourth element is zero (`type1_matrix.rs`).
+    composed: Option<matrix::Composed>,
 }
 
 impl std::fmt::Debug for Program {
@@ -143,6 +155,7 @@ impl std::fmt::Debug for Program {
                 "charstrings read for the defect walk",
                 &self.stored.get().is_some_and(Option::is_some),
             )
+            .field("composed matrix", &self.composed)
             .finish()
     }
 }
@@ -154,10 +167,24 @@ impl Program {
     ///
     /// See [`Type1Error`].
     pub fn parse(data: &[u8]) -> Result<Self, Type1Error> {
+        let (font, composed) = match Type1Font::new(data) {
+            Ok(font) => (font, None),
+            Err(error) => match matrix::recompose(data) {
+                matrix::Reading::Composed { restated, composed } => (
+                    Type1Font::new(&restated).map_err(|_| malformed(&error))?,
+                    Some(composed),
+                ),
+                matrix::Reading::Singular(matrix) => {
+                    return Err(Type1Error::SingularMatrix { matrix });
+                }
+                matrix::Reading::Other => return Err(malformed(&error)),
+            },
+        };
         Ok(Self {
-            font: Type1Font::new(data).map_err(|e| malformed(&e))?,
+            font,
             assigned: assigned_codes(data),
             stored: OnceLock::new(),
+            composed,
         })
     }
 
@@ -277,9 +304,15 @@ impl Program {
     pub fn draw(&self, glyph: u16, pen: &mut impl OutlinePen) -> Result<(), Type1Error> {
         // No size in pixels per em: the outline stays in font units and the caller
         // normalises it, because a PDF text matrix scales it afterwards anyway.
-        self.font
-            .draw(GlyphId::from(glyph), None, pen)
-            .map_err(|e| malformed(&e))?;
+        let glyph = GlyphId::from(glyph);
+        match self.composed {
+            None => self.font.draw(glyph, None, pen),
+            Some(composed) => {
+                let mut pen = matrix::ComposedPen { pen, composed };
+                self.font.draw(glyph, None, &mut pen)
+            }
+        }
+        .map_err(|e| malformed(&e))?;
         Ok(())
     }
 
@@ -378,8 +411,20 @@ impl Program {
     /// component is compared and restated.
     #[must_use]
     pub fn horizontal_scale(&self) -> Option<f32> {
+        if let Some(composed) = self.composed {
+            let scale = composed.horizontal();
+            return (scale != 0.0).then_some(scale);
+        }
         let matrix = self.font.matrix();
         (matrix.xx != Fixed::ZERO).then(|| matrix.xx.to_f32())
+    }
+
+    /// Whether the program's `/FontMatrix` is the 1000-unit one, `[0.001 0 0 0.001 0 0]`, the
+    /// default a CFF Top DICT takes where it states none.
+    pub(crate) fn has_default_matrix(&self) -> bool {
+        self.composed.is_none()
+            && self.font.upem() == 1000
+            && self.font.matrix() == skrifa::raw::ps::transform::FontMatrix::IDENTITY
     }
 
     /// One glyph's advance across the page, in the units [`Self::units_per_em`] counts: the

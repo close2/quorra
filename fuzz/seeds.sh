@@ -84,11 +84,11 @@ seed() {
     case $t in
     # `seed_page.py`'s recipe: each of these reads a file, tokenises one or parses its objects,
     # and each keeps the smallest document (or object) of each shape the script states.
-    page | document | serialize | lexer | object | linearize)
+    page | document | serialize | lexer | object | linearize | assembly)
         documents | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
         # Review 2307's budget files and review 2326's reader shapes, which no document on the
         # disk states (ADRs 3949, 3950, 4015 to 4018).
-        if [ "$t" = document ]; then
+        if [ "$t" = document ] || [ "$t" = assembly ]; then
             cp --update=none "$tree"/crates/pdf-syntax/tests/hostile/*.pdf "$root/$t/"
         fi
         # `page` alone has two more seeders, for what no document states: the four nested content
