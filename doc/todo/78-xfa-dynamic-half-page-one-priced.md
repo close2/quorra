@@ -234,17 +234,22 @@ the launch path calls it; ADR 4294 says what switches it on and prices page one:
 0.12 µs a glyph, the layout's first run is its faces' loads, and the read and merge are still what does
 not fit.
 
+**Built (ADR 7581)**, `para` and text: page 56's line breaking at white space (UAX #14's LB18 only,
+a broken line holding a character of another class declined by name) at a fixed width, a `maxW`, a
+caption's `reserve` and a `multiLine` field's width (pages 58, 278, 644, 866), a word wider than the
+line broken between characters; `hAlign` by units with `justify` and `justifyAll` (pages 59–60),
+`textIndent` (58), `lineHeight` and the space between paragraphs (61). `radix` and tab stops are
+declined by name.
+
 **The next slices, in order**:
-1. **`para` and text**: `hAlign`, `vAlign`, margins and line height, and page 56's line breaking, so
-   that a fixed-width field's value wraps.
-2. **Flowed layout**: `tb`, `lr-tb` and `rl-tb` (pages 279–286), which every sampled dynamic form's
+1. **Flowed layout**: `tb`, `lr-tb` and `rl-tb` (pages 279–286), which every sampled dynamic form's
    root uses.
-3. **Content-area filling and pagination**: overflow into the next content area and page,
+2. **Content-area filling and pagination**: overflow into the next content area and page,
    `breakBefore` and `breakAfter`, `pagePosition` and `oddOrEven`, leaders and trailers, `keep`
    (pages 290–332).
-4. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
+3. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
    construction not drawn declined by name, which is what lets ADR 4294's switch be wired.
-5. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
+4. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 
 ## 5. The order, and the first requirement

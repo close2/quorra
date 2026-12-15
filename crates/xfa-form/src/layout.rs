@@ -24,23 +24,28 @@
 //!   members' nominal extents fill (pages 264 and 277); a `draw`'s text or typed value, or a
 //!   field's value as it is displayed — a choice list's display item (page 758), through the
 //!   output picture where one is stated (page 164, Rule 3) — is its lines, as wide as the longest
-//!   and as tall as their line heights together (pages 52 and 278), measured by the host; a check
+//!   and as tall as their line heights together (pages 52, 61 and 278), measured by the host; a check
 //!   box or radio button is its `checkButton`'s size and margins and a button nothing (page 1512);
 //!   a `draw` of a geometric figure takes its minimum where it states no size (page 276);
 //! - **the caption** — a region beside, above or below the content, as wide or as tall as its
 //!   `reserve` or else its own text, cut from the nominal content region, its text set in it in
 //!   its own font (pages 278 and 643–644);
-//! - **the paragraph** — `hAlign` `left`, `center` and `right`, `vAlign`, the indents and the
-//!   spaces above and below a paragraph (page 800);
+//! - **line breaking** — a record broken at white space into lines no wider than a fixed width,
+//!   a `maxW`, a caption's `reserve` or, for a field, a `multiLine` `textEdit`'s width (pages 56,
+//!   58, 278 and 866), a word wider than the line broken between characters (page 58); the
+//!   breaking itself is the `text` module's;
+//! - **the paragraph** — `hAlign` `left`, `center`, `right`, `justify` and `justifyAll` (pages
+//!   59–60), `vAlign` (page 60), `marginLeft`, `marginRight` and `textIndent` (page 58),
+//!   `lineHeight` and the space between paragraphs (page 61);
 //! - **presence** — `hidden` and `inactive` take no part in layout, and `invisible` takes space and
 //!   is not drawn (pages 731–732).
 //!
 //! **What it does not place yet is said, never guessed.** A container whose `layout` flows its
 //! content (page 279), and so a dynamic form's root subform, has its members declined by name; so
-//! is a line of text wider than a container that does not grow to hold it, which page 56's line
-//! breaking is for; so are the contents whose size this layout does not read — an image, a
-//! barcode, a signature, a password, rich text — an inline caption, and a paragraph's
-//! `lineHeight`, `textIndent` and justified or radix alignment. Pagination — breaks, overflow,
+//! are the contents whose size this layout does not read — an image, a barcode, a signature, a
+//! password, rich text — an inline caption, `radix` alignment, a tab's stops, and a broken line
+//! holding a character whose own UAX #14 break opportunities page 56's white-space breaking does
+//! not take. Pagination — breaks, overflow,
 //! `pagePosition`, later pages — and the drawing of borders, fills and widgets are later slices
 //! (`doc/todo/78` section 4).
 //!
@@ -152,7 +157,8 @@ pub enum Source {
     Draw(usize),
 }
 
-/// One line of text placed on the page.
+/// One line of text placed on the page, or one text layout unit of a line `justify` or
+/// `justifyAll` spreads (page 59).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextRun {
     /// The line's characters.
@@ -180,7 +186,7 @@ pub struct Node {
     pub content: Rect,
     /// Whether it is drawn: an `invisible` object takes space and is not (page 732).
     pub visible: bool,
-    /// Its text, a line a run, in reading order.
+    /// Its text, a line a run — a unit a run on a spread line — in reading order.
     pub text: Vec<TextRun>,
 }
 
@@ -280,6 +286,9 @@ struct Object<'a> {
     grows: bool,
     /// Whether its margins apply: an `area` has none (page 264).
     margined: bool,
+    /// Whether its text wraps at its width (page 56): a field's only where its `textEdit` is
+    /// `multiLine` (page 866).
+    wraps: bool,
 }
 
 /// What an object's content is, for its natural size (Appendix B, pages 1511–1517).
@@ -292,20 +301,24 @@ enum Content {
     Nothing,
 }
 
-/// One line of text measured: its characters, its advance, and whether it begins or ends a
-/// paragraph (page 278: a newline ends a line, U+2029 a paragraph).
+/// One line of text measured: its characters, its advance, how far its last text layout unit
+/// reaches, which is what alignment places (page 59), and whether it begins or ends a paragraph
+/// (page 278: a newline ends a line, U+2029 a paragraph).
 struct Line {
     text: String,
     advance: f64,
+    reach: f64,
     first: bool,
     last: bool,
 }
 
-/// A block of text measured in one font and paragraph: its lines, its font's reach, and the
-/// size it fills (pages 52 and 800).
+/// A block of text measured in one font and paragraph: its lines, its font's reach, each line's
+/// height and the space between paragraphs, and the size it fills (pages 52, 61 and 800).
 struct Block {
     lines: Vec<Line>,
     metrics: LineMetrics,
+    line_height: f64,
+    between: f64,
     width: f64,
     height: f64,
 }
@@ -531,6 +544,7 @@ impl Run<'_> {
             caption: container.caption.as_ref(),
             grows: true,
             margined: container.class != Class::Area,
+            wraps: container.multi_line,
         };
         let Some(at) = self.open(&object, parent)? else {
             return Ok(());
@@ -740,6 +754,7 @@ impl Run<'_> {
             caption: draw.caption.as_ref(),
             grows,
             margined: true,
+            wraps: true,
         };
         if let Some(at) = self.open(&object, parent)? {
             self.close(&object, at);
@@ -785,8 +800,20 @@ impl Run<'_> {
         } else {
             Margin::default()
         };
+        // Pages 56 and 278: text wraps at the width the object may not pass — its fixed `w`, or
+        // the `maxW` growth stops at (page 277, never below its minimum) — less its margins and a
+        // caption beside it; a width that grows without limit holds each record on one line.
+        let widest = box_model
+            .w
+            .or_else(|| box_model.max_w.map(|max| max.max(box_model.min_w)))
+            .map(|w| w - margin.left - margin.right);
+        let caption = self.caption(object, widest);
+        let limit = widest.filter(|_| object.wraps).map(|w| match &caption {
+            Some(caption) if caption.across => w - caption.size,
+            _ => w,
+        });
         let block = match &object.content {
-            Content::Text(text) => self.measure(object, text, object.font, object.para),
+            Content::Text(text) => self.measure(object, text, object.font, object.para, limit),
             Content::Box(..) | Content::Nothing => None,
         };
         let (content_w, content_h) = match (&object.content, &block) {
@@ -802,7 +829,6 @@ impl Run<'_> {
         let (content_w, content_h) = (content_w.max(members_w), content_h.max(members_h));
         // Appendix B (pages 1513–1517): the natural size is the content, the caption and the
         // margins; page 643 puts a caption beside the content or above or below it.
-        let caption = self.caption(object);
         let (natural_w, natural_h) = match &caption {
             Some(caption) if caption.across => {
                 (content_w + caption.size, content_h.max(caption.natural.1))
@@ -851,10 +877,10 @@ impl Run<'_> {
             && caption.drawn
         {
             let region = inset(caption_region, caption.margin);
-            text.extend(self.set(object, block, region, caption.font, caption.para));
+            text.extend(self.set(block, region, caption.font, caption.para));
         }
         if let Some(block) = block {
-            text.extend(self.set(object, block, usable, object.font, object.para));
+            text.extend(self.set(block, usable, object.font, object.para));
         }
         // Members were placed relative to this node's content region; they move with it in
         // `finish_page`, which adds each parent's content origin to its children.
@@ -870,124 +896,215 @@ impl Run<'_> {
         }
     }
 
-    /// `text` measured in `font` and set by `para` (pages 52, 278 and 800): its lines, each as
-    /// wide as the host measures it, the paragraph's indents beside the widest and its spaces
-    /// above and below each paragraph. `None` for no text, so that no font is asked for (ADR
-    /// 4294). What of the paragraph this layout does not set is declined by `object`'s name.
+    /// `text` measured in `font` and set by `para` (pages 52, 56–61, 278 and 800): its records
+    /// broken into lines no wider than `limit` less the paragraph's indents where it has one
+    /// (page 56), each line as wide as the host measures it, as tall as the font or the
+    /// `lineHeight`, whichever is greater (page 61), the paragraphs apart by the greater of
+    /// `spaceAbove` and `spaceBelow` (page 61), and a paragraph's first line indented by
+    /// `textIndent` (page 58). `None` for no text, so that no font is asked for (ADR 4294). What
+    /// of the paragraph this layout does not set is declined by `object`'s name.
     fn measure(
         &mut self,
         object: &Object<'_>,
         text: &str,
         font: &Font,
         para: &Para,
+        limit: Option<f64>,
     ) -> Option<Block> {
         if text.is_empty() {
             return None;
         }
         let unset = [
-            para.line_height
-                .map(|_| "states a lineHeight (page 800), which this layout does not set yet"),
-            (para.text_indent != 0.0)
-                .then_some("states a textIndent (page 800), which this layout does not set yet"),
-            matches!(para.h_align, HAlign::Other(_)).then_some(
-                "aligns its text by justify, justifyAll or radix (page 800), which this layout \
-                 does not set yet",
+            (para.h_align == HAlign::Radix).then_some(
+                "aligns its text on the radix (page 60), which this layout does not set yet",
             ),
+            text.contains('\t')
+                .then_some("holds a tab, whose stops (page 61) this layout does not set yet"),
         ];
         for what in unset.into_iter().flatten() {
-            self.layout.declined.push(Remark {
-                object: object.name.clone(),
-                what,
-            });
+            self.declined(object, what);
         }
+        let room = limit.map(|limit| limit - para.margin_left - para.margin_right);
         let mut lines = Vec::new();
-        let mut paragraphs = 0_u32;
+        let mut paragraphs = 0.0;
+        let mut unread_breaks = false;
         for paragraph in text.split('\u{2029}') {
-            paragraphs = paragraphs.saturating_add(1);
+            paragraphs += 1.0;
             let start = lines.len();
-            for line in paragraph
+            for record in paragraph
                 .split('\n')
-                .map(|line| line.trim_end_matches('\r'))
+                .map(|record| record.trim_end_matches('\r'))
             {
-                lines.push(Line {
-                    text: line.to_owned(),
-                    advance: self.metrics.advance(font, line),
-                    first: lines.len() == start,
-                    last: false,
-                });
+                // Page 58: the first line of a paragraph starts `textIndent` in from the margin,
+                // so it has that much less room.
+                let first = lines.len() == start;
+                let broken = match room {
+                    Some(room) => {
+                        let first_room = if first { room - para.text_indent } else { room };
+                        text::break_record(self.metrics, font, record, first_room, room)
+                    }
+                    None => vec![record],
+                };
+                unread_breaks |= broken.len() > 1 && text::unread_break_class(record).is_some();
+                for line in broken {
+                    let advance = self.metrics.advance(font, line);
+                    let units = line.trim_end_matches(text::breaks_after);
+                    let reach = if units.len() == line.len() {
+                        advance
+                    } else {
+                        self.metrics.advance(font, units)
+                    };
+                    lines.push(Line {
+                        text: line.to_owned(),
+                        advance,
+                        reach,
+                        first: lines.len() == start,
+                        last: false,
+                    });
+                }
             }
             if let Some(line) = lines.last_mut() {
                 line.last = true;
             }
         }
+        if unread_breaks {
+            self.declined(
+                object,
+                "breaks a line only after white space (page 56), and holds a character whose \
+                 own UAX #14 break opportunities this layout does not take",
+            );
+        }
         let metrics = self.metrics.line(font);
-        let widest = lines.iter().map(|line| line.advance).fold(0.0, f64::max);
+        // Page 61: the greater of the font's line height and the stated `lineHeight`.
+        let line_height = para
+            .line_height
+            .map_or(metrics.height(), |stated| stated.max(metrics.height()));
+        // Page 61: plain text adds the greater of `spaceAbove` and `spaceBelow` between adjacent
+        // lines of different paragraphs, and its note says which of the two supplied it makes no
+        // difference — so neither is added above the first paragraph or below the last.
+        let between = para.space_above.max(para.space_below);
+        let widest = lines
+            .iter()
+            .map(|line| {
+                let indent = if line.first { para.text_indent } else { 0.0 };
+                line.advance + indent
+            })
+            .fold(0.0, f64::max);
         let count = lines.iter().fold(0.0, |n, _| n + 1.0);
         Some(Block {
             width: widest + para.margin_left + para.margin_right,
-            height: count * metrics.height()
-                + f64::from(paragraphs) * (para.space_above + para.space_below),
+            height: count * line_height + (paragraphs - 1.0) * between,
             lines,
             metrics,
+            line_height,
+            between,
         })
     }
 
-    /// `block` set in `region` by `para` (page 800): `vAlign` places the block in the region's
-    /// height, `hAlign` each line in its width less the paragraph's indents, a paragraph's
-    /// `spaceAbove` before its first line and `spaceBelow` after its last.
-    fn set(
-        &mut self,
-        object: &Object<'_>,
-        block: Block,
-        region: Rect,
-        font: &Font,
-        para: &Para,
-    ) -> Vec<TextRun> {
-        let room = region.w - para.margin_left - para.margin_right;
-        let box_model = object.box_model;
-        if block.lines.iter().any(|line| line.advance > room)
-            && (box_model.w.is_some() || box_model.max_w.is_some())
-        {
-            self.layout.declined.push(Remark {
-                object: object.name.clone(),
-                what: "holds a line wider than it may grow, which page 56's line breaking would \
-                       break and this layout does not yet",
-            });
-        }
+    /// `block` set in `region` by `para` (pages 58–61): `vAlign` places the block in the
+    /// region's height; each line lies between the paragraph's indents, a paragraph's first
+    /// line `textIndent` further in, and `hAlign` places it there by its units — `left`,
+    /// `right` and `center` (page 59), `justifyAll` spread to fill it (page 59) and `justify`
+    /// the same but for a paragraph's last line, which sets left (page 60). A line's baseline
+    /// lies its font's descent above the bottom of its line height, so that a `lineHeight`
+    /// greater than the font's adds its space above the glyphs (ADR 7581).
+    fn set(&self, block: Block, region: Rect, font: &Font, para: &Para) -> Vec<TextRun> {
         let mut y = match para.v_align {
             VAlign::Top => region.y,
             VAlign::Middle => region.y + (region.h - block.height) / 2.0,
             VAlign::Bottom => region.bottom() - block.height,
         };
         let mut runs = Vec::with_capacity(block.lines.len());
-        for line in block.lines {
-            if line.first {
-                y += para.space_above;
+        for (at, line) in block.lines.into_iter().enumerate() {
+            if line.first && at > 0 {
+                y += block.between;
+            }
+            let indent = if line.first { para.text_indent } else { 0.0 };
+            let left = region.x + para.margin_left + indent;
+            let right = region.right() - para.margin_right;
+            let baseline = y + block.line_height - block.metrics.descent;
+            y += block.line_height;
+            let spread = match para.h_align {
+                HAlign::JustifyAll => true,
+                HAlign::Justify => !line.last,
+                HAlign::Left | HAlign::Center | HAlign::Right | HAlign::Radix => false,
+            };
+            if spread && let Some(spread) = self.spread(&line.text, font, left, right, baseline) {
+                runs.extend(spread);
+                continue;
             }
             let x = match para.h_align {
-                HAlign::Left | HAlign::Other(_) => region.x + para.margin_left,
-                HAlign::Right => region.right() - para.margin_right - line.advance,
-                HAlign::Center => region.x + para.margin_left + (room - line.advance) / 2.0,
+                HAlign::Right => right - line.reach,
+                HAlign::Center => left + (right - left - line.reach) / 2.0,
+                HAlign::Left | HAlign::Justify | HAlign::JustifyAll | HAlign::Radix => left,
             };
             runs.push(TextRun {
                 text: line.text,
                 font: font.clone(),
                 x,
-                baseline: y + block.metrics.ascent,
+                baseline,
                 advance: line.advance,
             });
-            y += block.metrics.height();
-            if line.last {
-                y += para.space_below;
-            }
         }
         runs
     }
 
+    /// `line` spread between `left` and `right` as page 59's `justifyAll` spreads it: its text
+    /// layout units, each a run, with a blank region in place of each breaking white-space
+    /// character between them, all of one size, so that the last unit ends at `right`. `None`
+    /// where the line has no space between units to spread, or its units alone are wider than
+    /// the region, which leaves it set at the left.
+    fn spread(
+        &self,
+        line: &str,
+        font: &Font,
+        left: f64,
+        right: f64,
+        baseline: f64,
+    ) -> Option<Vec<TextRun>> {
+        let units = text::units(line);
+        // White space after the last unit lies between no units, so it is no blank region.
+        let blanks: f64 = units
+            .split_last()
+            .map(|(_, before)| before.iter().map(|(_, spaces)| spaces).sum())
+            .filter(|&blanks| blanks > 0.0)?;
+        let measured: Vec<(&str, f64, f64)> = units
+            .into_iter()
+            .map(|(word, spaces)| (word, spaces, self.metrics.advance(font, word)))
+            .collect();
+        let filled: f64 = measured.iter().map(|(_, _, advance)| advance).sum();
+        let blank = (right - left - filled) / blanks;
+        if blank < 0.0 {
+            return None;
+        }
+        let mut x = left;
+        let mut runs = Vec::with_capacity(measured.len());
+        for (word, spaces, advance) in measured {
+            runs.push(TextRun {
+                text: word.to_owned(),
+                font: font.clone(),
+                x,
+                baseline,
+                advance,
+            });
+            x += advance + spaces * blank;
+        }
+        Some(runs)
+    }
+
+    /// Records that `object` holds `what`, which this layout does not place.
+    fn declined(&mut self, object: &Object<'_>, what: &'static str) {
+        self.layout.declined.push(Remark {
+            object: object.name.clone(),
+            what,
+        });
+    }
+
     /// `object`'s caption as page 643 places it, where it has one that takes part in layout
-    /// (page 732): its region's size, its natural size and its text. An `inline` caption, and a
+    /// (page 732): its region's size, its natural size and its text, wrapped where the object
+    /// may be no wider than `widest` across its content region. An `inline` caption, and a
     /// caption content this layout does not set, are declined by name.
-    fn caption<'o>(&mut self, object: &Object<'o>) -> Option<Captioned<'o>> {
+    fn caption<'o>(&mut self, object: &Object<'o>, widest: Option<f64>) -> Option<Captioned<'o>> {
         let caption = object.caption?;
         if matches!(caption.presence, Presence::Hidden | Presence::Inactive) {
             return None;
@@ -1001,7 +1118,15 @@ impl Run<'_> {
         }
         let block = match &caption.content {
             Fixed::Text(text) | Fixed::Typed(_, text) => {
-                self.measure(object, text, &caption.font, &caption.para)
+                // Page 644: a caption beside the content is as wide as its `reserve`, and one
+                // above or below it as wide as the content region; page 56 wraps its text there.
+                let region = if matches!(caption.placement, Placement::Left | Placement::Right) {
+                    caption.reserve
+                } else {
+                    widest
+                };
+                let limit = region.map(|w| w - caption.margin.left - caption.margin.right);
+                self.measure(object, text, &caption.font, &caption.para, limit)
             }
             Fixed::Empty => None,
             Fixed::Rich | Fixed::Image | Fixed::Figure(_) | Fixed::Unknown(_) => {
@@ -1284,3 +1409,5 @@ fn label(container: &Container) -> String {
 
 #[cfg(test)]
 mod tests;
+
+mod text;

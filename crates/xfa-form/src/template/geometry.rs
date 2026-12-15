@@ -406,8 +406,13 @@ pub enum HAlign {
     Center,
     /// `right`.
     Right,
-    /// `justify`, `justifyAll` or `radix`, by its value: alignments this layout does not set yet.
-    Other(&'static str),
+    /// `justify`: every line but a paragraph's last spread to fill the region (page 60).
+    Justify,
+    /// `justifyAll`: every line spread to fill the region (page 59).
+    JustifyAll,
+    /// `radix`: each line's radix character at `radixOffset` from the right (page 60), which
+    /// the layout does not set yet.
+    Radix,
 }
 
 /// A `para`'s vertical alignment (page 800).
@@ -467,9 +472,9 @@ impl Para {
             None | Some("" | "left") => HAlign::Left,
             Some("center") => HAlign::Center,
             Some("right") => HAlign::Right,
-            Some("justify") => HAlign::Other("justify"),
-            Some("justifyAll") => HAlign::Other("justifyAll"),
-            Some("radix") => HAlign::Other("radix"),
+            Some("justify") => HAlign::Justify,
+            Some("justifyAll") => HAlign::JustifyAll,
+            Some("radix") => HAlign::Radix,
             Some(_) => {
                 note(noted, Noted::AttributeUnusable);
                 HAlign::Left

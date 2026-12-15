@@ -565,6 +565,9 @@ pub struct Container {
     /// where it holds one. The schema gives `textEdit` no `exData` child, so a template that does
     /// not state the attribute allows none (ADR 2726). Plain for every other `ui`.
     pub entry: Entry,
+    /// Whether its text may span lines: its `ui`'s `textEdit`'s `multiLine` (page 866), which is
+    /// 0 in a field where it is not stated, and so for every other `ui` and a field without one.
+    pub multi_line: bool,
     /// The element its `value` holds — `text`, `integer`, `decimal`, `float`, `date`, `time`,
     /// `dateTime`, … — the content type chapter 4's Rules 2A and 4 (pages 164–165) read.
     pub value_type: Option<String>,
@@ -815,6 +818,7 @@ impl Template {
                 items: Vec::new(),
                 rich: false,
                 entry: Entry::PlainTextOnly,
+                multi_line: false,
                 value_type: None,
                 default: None,
                 digits: Digits::default(),
@@ -1275,6 +1279,8 @@ fn read_ui(container: &mut Container, tree: &Tree, ui: &Element) {
                 .filter_map(|&child| tree.get(child))
                 .any(|child| child.local == "exData"),
         };
+    container.multi_line =
+        kind.local == "textEdit" && kind.attribute("multiLine").map(str::trim) == Some("1");
     container.entry = if rich {
         Entry::AllowRichText
     } else {

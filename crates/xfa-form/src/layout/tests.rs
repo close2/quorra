@@ -339,18 +339,243 @@ fn a_subform_set_s_subforms_lie_in_its_parent() {
     at(named(&template, &layout, "T"), 2.0 * IN, IN);
 }
 
-/// Page 56's line breaking is a later slice, so a line wider than a container that may not grow
-/// to hold it is declined by name rather than broken by a rule this layout has not read.
+/// Page 58: a word too wide for its region is broken between characters, and a character too
+/// wide by itself extends beyond it, so each line holds at least one.
 #[test]
-fn a_line_too_wide_for_its_container_is_declined() {
-    let (_, layout) =
-        laid("<draw name=\"Narrow\" w=\"10pt\"><value><text>abcd</text></value></draw>");
-    assert!(
-        layout
-            .declined
-            .iter()
-            .any(|remark| remark.object == "Narrow")
+fn a_word_wider_than_its_line_breaks_between_characters() {
+    let (template, layout) = laid(
+        "<draw name=\"Narrow\" w=\"10pt\"><value><text>abcd</text></value></draw>\
+         <draw name=\"Thin\" w=\"3pt\" y=\"1in\"><value><text>ab</text></value></draw>",
     );
+    let narrow = named(&template, &layout, "Narrow");
+    assert_eq!(runs(narrow), [("ab", 0.0, 8.0), ("cd", 0.0, 18.0)]);
+    sized(narrow, 10.0, 20.0);
+    let thin = named(&template, &layout, "Thin");
+    assert_eq!(texts(thin), ["a", "b"]);
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+}
+
+/// Each run's text, left edge and baseline, in order.
+fn runs(node: &Node) -> Vec<(&str, f64, f64)> {
+    node.text
+        .iter()
+        .map(|run| (run.text.as_str(), run.x, run.baseline))
+        .collect()
+}
+
+/// Each run's text, in order.
+fn texts(node: &Node) -> Vec<&str> {
+    node.text.iter().map(|run| run.text.as_str()).collect()
+}
+
+/// Pages 56 and 58: in a fixed-width region a record's text layout units, words delimited by white
+/// space, go on a line until the next cannot be placed without passing the margin; the white space
+/// a line ends with stays on it, and the height grows to the lines (page 279).
+#[test]
+fn a_fixed_width_draw_wraps_at_white_space() {
+    let (template, layout) = laid(
+        "<draw name=\"D\" x=\"1in\" y=\"1in\" w=\"40pt\"><value><text>To be or not to be</text>\
+         </value></draw>",
+    );
+    let draw = named(&template, &layout, "D");
+    assert_eq!(texts(draw), ["To be or ", "not to ", "be"]);
+    assert!(draw.text.iter().all(|run| near(run.x, IN)));
+    sized(draw, 40.0, 30.0);
+}
+
+/// Page 56: a newline starts a new line whatever room is left, and the record after it wraps on
+/// its own.
+#[test]
+fn a_newline_starts_a_line_and_each_record_wraps_on_its_own() {
+    let (template, layout) =
+        laid("<draw name=\"D\" w=\"40pt\"><value><text>ab\nTo be or not</text></value></draw>");
+    assert_eq!(
+        texts(named(&template, &layout, "D")),
+        ["ab", "To be or ", "not"]
+    );
+}
+
+/// Page 866: a field's `textEdit` is single-line unless it states `multiLine="1"`, so only then
+/// does its value wrap at the field's width; page 54 lets a line that does not fit extend beyond
+/// the field.
+#[test]
+fn a_fixed_width_field_wraps_only_where_its_text_edit_is_multi_line() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"Multi\" w=\"40pt\"><ui><textEdit multiLine=\"1\"/></ui></field>\
+         <field name=\"Single\" y=\"1in\" w=\"40pt\"><ui><textEdit/></ui></field>",
+        "<A><Multi>To be or not</Multi><Single>To be or not</Single></A>",
+    );
+    assert_eq!(
+        texts(named(&template, &layout, "Multi")),
+        ["To be or ", "not"]
+    );
+    let single = named(&template, &layout, "Single");
+    assert_eq!(texts(single), ["To be or not"]);
+    sized(single, 40.0, 10.0);
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+}
+
+/// Page 278: in a growable width the text grows the region until a width limit is reached, and
+/// there a new line starts; with no limit (a zero `maxW`, page 683) each record stays one line.
+#[test]
+fn a_growable_width_grows_to_its_maximum_and_wraps_there() {
+    let (template, layout) = laid(
+        "<draw name=\"Max\" maxW=\"40pt\"><value><text>To be or not</text></value></draw>\
+         <draw name=\"Free\" y=\"1in\"><value><text>To be or not</text></value></draw>",
+    );
+    let max = named(&template, &layout, "Max");
+    assert_eq!(texts(max), ["To be or ", "not"]);
+    sized(max, 40.0, 20.0);
+    let free = named(&template, &layout, "Free");
+    assert_eq!(texts(free), ["To be or not"]);
+    sized(free, 60.0, 10.0);
+}
+
+/// Page 61: the line height is the greater of the font's and `lineHeight`; a taller one puts its
+/// space above the glyphs (ADR 7581), and a shorter one changes nothing.
+#[test]
+fn a_line_is_as_tall_as_the_greater_of_its_font_and_its_line_height() {
+    let (template, layout) = laid(
+        "<draw name=\"Tall\"><para lineHeight=\"20pt\"/><value><text>ab\ncd</text></value>\
+         </draw><draw name=\"Short\" y=\"1in\"><para lineHeight=\"5pt\"/><value>\
+         <text>ab\ncd</text></value></draw>",
+    );
+    let tall = named(&template, &layout, "Tall");
+    assert_eq!(runs(tall), [("ab", 0.0, 18.0), ("cd", 0.0, 38.0)]);
+    sized(tall, 10.0, 40.0);
+    sized(named(&template, &layout, "Short"), 10.0, 20.0);
+}
+
+/// Pages 58 and 803: a paragraph's first line starts `textIndent` in from the left margin, and a
+/// negative one hangs it out; the lines after it start at the margin, and the first line's room
+/// is narrower by the indent.
+#[test]
+fn a_paragraph_s_first_line_is_indented_by_its_text_indent() {
+    let (template, layout) = laid(
+        "<draw name=\"In\" w=\"100pt\"><para textIndent=\"10pt\"/><value>\
+         <text>ab\u{2029}cd\nef</text></value></draw><draw name=\"Hang\" y=\"1in\" \
+         w=\"100pt\"><para marginLeft=\"10pt\" textIndent=\"-5pt\"/><value>\
+         <text>ab\ncd</text></value></draw><draw name=\"Wrap\" y=\"2in\" w=\"40pt\">\
+         <para textIndent=\"10pt\"/><value><text>To be or not</text></value></draw>",
+    );
+    let xs = |name| {
+        named(&template, &layout, name)
+            .text
+            .iter()
+            .map(|run| run.x)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(xs("In"), [10.0, 10.0, 0.0]);
+    assert_eq!(xs("Hang"), [5.0, 10.0]);
+    assert_eq!(
+        texts(named(&template, &layout, "Wrap")),
+        ["To be ", "or not"]
+    );
+}
+
+/// Page 61: plain text adds the greater of `spaceAbove` and `spaceBelow` between lines of
+/// different paragraphs, and nothing above the first or below the last.
+#[test]
+fn paragraphs_lie_apart_by_the_greater_of_their_spaces() {
+    let (template, layout) = laid(
+        "<draw name=\"D\"><para spaceAbove=\"4pt\" spaceBelow=\"6pt\"/><value>\
+         <text>ab\ncd\u{2029}ef</text></value></draw>",
+    );
+    let draw = named(&template, &layout, "D");
+    assert_eq!(
+        runs(draw),
+        [("ab", 0.0, 8.0), ("cd", 0.0, 18.0), ("ef", 0.0, 34.0)]
+    );
+    sized(draw, 10.0, 36.0);
+}
+
+/// Page 59: `right` sets a line's last text layout unit against the margin, so the white space a
+/// wrapped line ends with lies beyond it; `marginRight` moves that margin in (page 58).
+#[test]
+fn a_right_set_line_abuts_its_last_unit_on_the_right_margin() {
+    let (template, layout) = laid(
+        "<draw name=\"R\" w=\"40pt\"><para hAlign=\"right\" marginRight=\"6pt\"/><value>\
+         <text>ab cd ef</text></value></draw>",
+    );
+    assert_eq!(
+        runs(named(&template, &layout, "R")),
+        [("ab cd ", 9.0, 8.0), ("ef", 24.0, 18.0)]
+    );
+}
+
+/// Page 60: `vAlign="middle"` puts the middle of the lines at the middle of the region.
+#[test]
+fn a_middle_set_block_lies_in_the_middle_of_its_region() {
+    let (template, layout) = laid(
+        "<draw name=\"M\" w=\"100pt\" h=\"100pt\"><para vAlign=\"middle\"/><value>\
+         <text>ab</text></value></draw>",
+    );
+    assert_eq!(runs(named(&template, &layout, "M")), [("ab", 0.0, 53.0)]);
+}
+
+/// Page 59: `justifyAll` replaces each breaking white-space character between units by a blank
+/// region, all of one size, until the line fills the region; page 60: `justify` does the same
+/// but sets a paragraph's last line left.
+#[test]
+fn justified_lines_fill_their_region() {
+    let (template, layout) = laid(
+        "<draw name=\"All\" w=\"100pt\"><para hAlign=\"justifyAll\"/><value>\
+         <text>a b  c</text></value></draw><draw name=\"Just\" y=\"1in\" w=\"40pt\">\
+         <para hAlign=\"justify\"/><value><text>aa bb cc dd</text></value></draw>",
+    );
+    let all = named(&template, &layout, "All");
+    let blank = (100.0 - 15.0) / 3.0;
+    let expected = [
+        ("a", 0.0, 8.0),
+        ("b", 5.0 + blank, 8.0),
+        ("c", 10.0 + 3.0 * blank, 8.0),
+    ];
+    for (run, (text, x, baseline)) in runs(all).into_iter().zip(expected) {
+        assert_eq!(run.0, text);
+        assert!(near(run.1, x) && near(run.2, baseline), "{run:?}");
+    }
+    let last = all.text.last().expect("three units");
+    assert!(near(last.x + last.advance, 100.0));
+    assert_eq!(
+        runs(named(&template, &layout, "Just")),
+        [
+            ("aa", 0.0, IN + 8.0),
+            ("bb", 15.0, IN + 8.0),
+            ("cc", 30.0, IN + 8.0),
+            ("dd", 0.0, IN + 18.0)
+        ]
+    );
+}
+
+/// Page 644: a caption beside the content is as wide as its `reserve`, and its text wraps there
+/// (page 56).
+#[test]
+fn a_caption_s_text_wraps_in_its_reserve() {
+    let (template, layout) = laid(
+        "<draw name=\"D\" w=\"100pt\"><caption placement=\"left\" reserve=\"30pt\"><value>\
+         <text>ab cd ef</text></value></caption><value><text>x</text></value></draw>",
+    );
+    assert_eq!(texts(named(&template, &layout, "D")), ["ab cd ", "ef", "x"]);
+}
+
+/// What this slice does not set is declined by name: `radix` alignment (page 60), a tab's stops
+/// (page 61), and a broken line holding a character whose own UAX #14 opportunities page 56's
+/// white-space breaking does not take.
+#[test]
+fn radix_tabs_and_unread_break_classes_are_declined_by_name() {
+    let (_, layout) = laid(
+        "<draw name=\"Radix\"><para hAlign=\"radix\"/><value><text>1.5</text></value></draw>\
+         <draw name=\"Tab\" y=\"1in\"><value><text>a\tb</text></value></draw>\
+         <draw name=\"Hyphen\" y=\"2in\" w=\"20pt\"><value><text>ab-cd ef</text></value></draw>\
+         <draw name=\"Plain\" y=\"3in\" w=\"20pt\"><value><text>ab cd, ef.</text></value></draw>",
+    );
+    let objects: Vec<&str> = layout
+        .declined
+        .iter()
+        .map(|remark| remark.object.as_str())
+        .collect();
+    assert_eq!(objects, ["Radix", "Tab", "Hyphen"]);
 }
 
 /// The node budget stops a layout that would pass it (principle 3).
