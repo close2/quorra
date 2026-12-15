@@ -1443,11 +1443,37 @@ mod tests {
         );
         open(&mut viewer, 2, an_outlined_page());
         preparing.start(&viewer);
+        let begun = std::time::Instant::now();
+        let task = std::path::Path::new("/proc/self/task");
+        // A guard against a hang only: the kernel takes a joined thread out within moments.
+        let out_of_the_task_list = |tids: &[std::ffi::OsString]| {
+            while tids.iter().any(|tid| task.join(tid).exists()) {
+                assert!(
+                    begun.elapsed() < std::time::Duration::from_secs(60),
+                    "the kernel takes a joined thread out of the task list"
+                );
+                std::thread::yield_now();
+            }
+        };
+        // A start that found the first thread's closure returned joined it before starting the
+        // second, and a joined thread stays in the task list for a moment after the join
+        // ([`JOINED`]), which under load is long enough to count it beside the second (ADR 7766).
+        // So its name is waited out before the count. A start that left it unjoined is not hidden
+        // by the wait: the ordering assertion below fails on it.
+        if !preparing.waiting {
+            let first: Vec<std::ffi::OsString> = JOINED
+                .lock()
+                .expect("no preparation thread panics while holding the list")
+                .iter()
+                .take(1)
+                .map(|(tid, _)| tid.clone())
+                .collect();
+            out_of_the_task_list(&first);
+        }
         assert!(
             threads() <= before.saturating_add(1),
             "one preparation reads at a time"
         );
-        let begun = std::time::Instant::now();
         while preparing.waiting || preparing.answer.is_some() {
             assert!(
                 begun.elapsed() < std::time::Duration::from_secs(60),
@@ -1464,14 +1490,8 @@ mod tests {
             matches!(joined.as_slice(), [(_, false), (_, true)]),
             "the later preparation began after the earlier one's thread was joined: {joined:?}"
         );
-        let task = std::path::Path::new("/proc/self/task");
-        while joined.iter().any(|(tid, _)| task.join(tid).exists()) {
-            assert!(
-                begun.elapsed() < std::time::Duration::from_secs(60),
-                "the kernel takes a joined thread out of the task list"
-            );
-            std::thread::yield_now();
-        }
+        let tids: Vec<std::ffi::OsString> = joined.iter().map(|(tid, _)| tid.clone()).collect();
+        out_of_the_task_list(&tids);
         assert_eq!(threads(), before, "no preparation is left reading");
         assert!(
             preparing.owed.iter().any(|event| matches!(

@@ -7,6 +7,7 @@ use viewer_core::{Command, Edit, Event, PointerAction};
 use super::filling::{a_form, click, control, give, popups_placed, settled};
 use super::pointer::{both_sides, on_page_one};
 use super::{turn_until, written};
+use crate::confined::ConfinedWindow;
 
 /// Two pages of 300 by 200 points; page one holds a text field `name` (`/V` Ada) over
 /// [160 140 280 180] whose Table 194 `/AA` gives its `/D` entry — "an action that shall be
@@ -52,6 +53,16 @@ pub(super) fn a_field_that_turns_the_page() -> Vec<u8> {
     out
 }
 
+/// What a window has told its worker or holds for it: a command dispatched moves the held count,
+/// or sends a batch and makes the worker busy; a pointer's command also moves the pointer.
+fn told(window: &ConfinedWindow) -> (usize, bool, Option<(f32, f32)>) {
+    (
+        window.held.len(),
+        window.worker.as_ref().is_some_and(|worker| worker.busy),
+        window.pointer,
+    )
+}
+
 /// **A press on a field's control runs the widget's `/D` in the worker, as in process** (ADR 5165):
 /// the entry the window placed takes the press, and the press and its release are told to the
 /// worker's viewer as the pointer's own, as `Host::pointer_through_a_control` tells the in-process
@@ -71,12 +82,21 @@ fn a_press_on_a_control_runs_the_widget_s_down_action_through_the_worker() {
         .compute_point(&overlay, &gtk4::graphene::Point::new(4.0, 4.0))
         .expect("the entry is in the overlay");
     let (x, y) = (f64::from(inside.x()), f64::from(inside.y()));
-    // Beside the control, on the page: not the control's press.
+    // Beside the control, on the page: not the control's press, so nothing is told for it. Read
+    // as what the window has told or holds just before and just after, with no turn of the loop
+    // between: the display's one pointer is every test window's, and a crossing as another test's
+    // window maps or unmaps is told as a move at any turn, and waits in `held` while a batch is
+    // out (ADR 7765).
+    let before = told(&window.borrow());
     window
         .borrow_mut()
         .pointer_through_a_control(4.0, 4.0, PointerAction::Pressed);
     assert!(!window.borrow().pressed_a_control);
-    assert!(window.borrow().held.is_empty());
+    assert_eq!(
+        told(&window.borrow()),
+        before,
+        "a press beside the control is not told to the worker"
+    );
     window
         .borrow_mut()
         .pointer_through_a_control(x, y, PointerAction::Pressed);
