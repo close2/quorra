@@ -474,6 +474,38 @@ fn a_container_splits_where_all_its_members_agree() {
     assert_eq!(on(&template, &layout, 1, "F").len(), 1);
 }
 
+/// Page 629: a border's `break` concerns an object cut across a content area's boundary, so the
+/// pieces of Example 8.19's subform D carry where they were cut — the first below, the second
+/// above — and each carries D's border.
+#[test]
+fn a_cut_object_s_pieces_say_where_they_were_cut() {
+    let set = format!(
+        "<pageSet>{}</pageSet>",
+        area("X", "", "<contentArea w=\"15cm\" h=\"15cm\"/>")
+    );
+    let inside = format!(
+        "<keep intact=\"none\"/><border break=\"open\"><edge/></border>\
+         <draw name=\"E\" w=\"6cm\" h=\"4cm\"/>{}",
+        lines("G", 12, "y=\"5cm\" minH=\"1cm\"")
+    );
+    let body = format!(
+        "<draw name=\"B\" w=\"8cm\" h=\"4cm\"/><draw name=\"C\" w=\"6cm\" h=\"4cm\"/>\
+         <subform name=\"D\" layout=\"position\">{inside}</subform>"
+    );
+    let (template, layout) = paged(&set, &body);
+    let first = one(&template, &layout, 0, "D");
+    let second = one(&template, &layout, 1, "D");
+    assert_eq!((first.cut.above, first.cut.below), (false, true));
+    assert_eq!((second.cut.above, second.cut.below), (true, false));
+    for piece in [first, second] {
+        assert!(piece.border.as_ref().is_some_and(|border| border.open));
+    }
+    assert_eq!(
+        one(&template, &layout, 0, "E").cut,
+        super::super::Cut::default()
+    );
+}
+
 /// What pagination does not place yet is said by name: a break target named by a SOM expression
 /// (page 360), a break decided by a script (page 363), a leader named by a SOM expression (page
 /// 322) and an overflow target (page 791); a leader that does not exist is warned of (page 323).

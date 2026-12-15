@@ -20,11 +20,16 @@
 //! match by name and by index among same-named siblings, through the transparent nodes page 193
 //! lists. XFA 3.3 is cited and paraphrased, never quoted (RFC 0011's preamble).
 
+mod drawing;
 mod event;
 mod geometry;
 mod pagination;
 mod prototype;
 
+pub use drawing::{
+    Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, Outline, Pen, Rgb, Shade, Slope, Stroke,
+    Toward,
+};
 pub use event::{Content, Execute, Submit};
 pub use geometry::{
     Anchor, BoxModel, Caption, CheckButton, ContentArea, Draw, Fixed, Font, HAlign, Margin, Medium,

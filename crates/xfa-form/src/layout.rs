@@ -88,8 +88,8 @@ use std::collections::BTreeMap;
 use crate::locale::LocaleSet;
 use crate::merge::{BoundItems, FormDom, FormNode, Property};
 use crate::template::{
-    BoxModel, Caption, Class, Container, Draw, Fixed, Font, HAlign, Margin, Member, Para,
-    Placement, Presence, Strategy, Template, VAlign, measurement,
+    Border, BoxModel, Caption, Class, Container, Draw, Figure, Fixed, Font, HAlign, Margin, Member,
+    Para, Placement, Presence, Strategy, Template, VAlign, measurement,
 };
 
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
@@ -224,6 +224,24 @@ pub struct Node {
     pub visible: bool,
     /// Its text, a line a run — a unit a run on a spread line — in reading order.
     pub text: Vec<TextRun>,
+    /// Its `border`, where it states one (XFA 3.3 pages 38 and 629), drawn about its nominal
+    /// extent.
+    pub border: Option<Border>,
+    /// A `draw`'s geometric figure, where its `value` holds one (pages 604, 768 and 824), drawn in
+    /// its nominal content region.
+    pub figure: Option<Figure>,
+    /// Where pagination cut it across a content area's boundary (pages 290–294): a border whose
+    /// `break` is `open` is left open there (page 629).
+    pub cut: Cut,
+}
+
+/// The sides of a node a cut at a content area's boundary passed through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Cut {
+    /// Its top lies in an earlier content area: this piece continues it.
+    pub above: bool,
+    /// Its bottom lies in a later content area: the next piece continues it.
+    pub below: bool,
 }
 
 /// One page: its nodes in the order page 288 adds them to the Layout DOM, which is the order they
@@ -326,6 +344,8 @@ struct Object<'a> {
     source: Source,
     name: String,
     box_model: &'a BoxModel,
+    /// A `draw`'s figure (pages 604, 768 and 824).
+    figure: Option<&'a Figure>,
     font: &'a Font,
     presence: Presence,
     content: Content,
@@ -593,6 +613,7 @@ impl Run<'_> {
             },
             name: label(container),
             box_model: &container.box_model,
+            figure: None,
             font: &font,
             presence: node.presence,
             content,
@@ -868,6 +889,7 @@ impl Run<'_> {
             source: Source::Draw(index),
             name,
             box_model: &draw.box_model,
+            figure: draw.figure.as_ref(),
             font: &font,
             presence: draw.presence,
             content,
@@ -912,6 +934,9 @@ impl Run<'_> {
             content: Rect::default(),
             visible: object.presence == Presence::Visible,
             text: Vec::new(),
+            border: object.box_model.border.clone(),
+            figure: object.figure.cloned(),
+            cut: Cut::default(),
         })?;
         if let table::Next::Allotted(cell) = cell {
             self.aligning.cells.insert(at, cell);

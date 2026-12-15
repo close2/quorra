@@ -12,8 +12,9 @@
 //! - the **page area** is the page: its extent, the `medium`'s size, is the list's page size, and
 //!   a page area that states none is not converted ([`Unconverted::NoSize`]);
 //! - a **content area**, a **container** and a **`draw`** are boxes, positioned as the layout
-//!   placed them, and a box marks nothing of its own: its border and fill are the drawing slice's
-//!   (`doc/todo/78` section 4b), which the layout tree does not yet carry;
+//!   placed them; a container's or a `draw`'s `border` and its `fill` are drawn under what it
+//!   holds, and a `draw`'s `line`, `rectangle` or `arc` in its content region — the `drawing`
+//!   module says how, page by page;
 //! - a **text run** is its glyphs, each the outline of the face [`FormFonts`] measured the run with,
 //!   advanced by the same width the layout measured (§9.2.4), its baseline where the layout put it,
 //!   and filled in the font's colour (page 734), an sRGB triple drawn as `DeviceRGB` draws one;
@@ -33,6 +34,8 @@ use xfa_form::layout::{self, Layout, LayoutError, Remark};
 use xfa_form::template::Font;
 
 use super::MergeError;
+
+mod drawing;
 use super::form_fonts::{FaceSource, FormFonts, Unset, Unsupplied, same_face};
 
 /// Why a laid-out page was not converted.
@@ -44,6 +47,9 @@ pub enum Unconverted {
     /// The layout made no page.
     #[error("the layout made no page")]
     NoPage,
+    /// A pattern fill's clip would pass the most clips a display list numbers.
+    #[error(transparent)]
+    List(#[from] pdf_render::DisplayListError),
 }
 
 /// A text run's font that no face would load for, so its glyphs are not drawn.
@@ -86,6 +92,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
     let mut undrawn: Vec<Undrawn> = Vec::new();
     let mut unsupplied: Vec<Unsupplied> = Vec::new();
     for node in page.nodes.iter().filter(|node| node.visible) {
+        drawing::node(&mut list, node, height)?;
         for run in &node.text {
             let face = match fonts.face(&run.font) {
                 Ok(face) => face,

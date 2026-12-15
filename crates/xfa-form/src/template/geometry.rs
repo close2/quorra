@@ -157,6 +157,8 @@ pub struct BoxModel {
     /// `columnWidths`: a table's column widths in order, `None` for a `-1`, which fits the column
     /// to its widest cell (pages 327 and 844); empty where absent.
     pub column_widths: Vec<Option<f64>>,
+    /// Its `border`, where it states one (pages 38 and 629).
+    pub border: Option<super::Border>,
 }
 
 impl BoxModel {
@@ -263,6 +265,7 @@ impl BoxModel {
             rotate,
             col_span,
             column_widths,
+            border: super::Border::read(tree, at, noted),
         }
     }
 }
@@ -693,7 +696,7 @@ fn value_of(tree: &Tree, at: usize) -> Fixed {
 }
 
 /// The insets of the `margin` under `at`, zero where it has none (page 776).
-fn margin_of(tree: &Tree, at: usize, noted: &mut Vec<Noted>) -> Margin {
+pub(super) fn margin_of(tree: &Tree, at: usize, noted: &mut Vec<Noted>) -> Margin {
     tree.child(at, "margin")
         .and_then(|margin| tree.get(margin))
         .map_or_default(|margin| {
@@ -733,6 +736,8 @@ pub struct Draw {
     pub presence: Presence,
     /// Its `value`'s content.
     pub content: Fixed,
+    /// Its `value`'s geometric figure, where it holds one (pages 604, 768 and 824).
+    pub figure: Option<super::Figure>,
     /// Its `keep` (pages 291–292 and 311–312).
     pub keep: super::Keep,
     /// Its `setProperty` children, in document order (XFA 3.3 page 211), which the merge's step
@@ -754,6 +759,7 @@ impl Draw {
             caption: Caption::read(tree, at, noted),
             presence: Presence::of(element.attribute("presence")),
             content: value_of(tree, at),
+            figure: super::Figure::read(tree, at, noted),
             keep: super::Keep::read(tree, at),
             set_properties: element
                 .children

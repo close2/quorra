@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{LayoutError, Node, Run, Source};
+use super::{Cut, LayoutError, Node, Run, Source};
 use crate::merge::{FormNode, MAX_FORM_NODES};
 use crate::template::{Class, Template};
 
@@ -208,6 +208,9 @@ impl<'a> Run<'a> {
             content: super::Rect::default(),
             visible: true,
             text: Vec::new(),
+            border: None,
+            figure: None,
+            cut: Cut::default(),
         })?;
         self.laying.push(piece);
         let laid = self.lay_container(piece, stand_in);

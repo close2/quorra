@@ -35,7 +35,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Flow, LayoutError, Node, Page, Rect, Remark, Run, Source, Tag};
+use super::{Cut, Flow, LayoutError, Node, Page, Rect, Remark, Run, Source, Tag};
 use crate::template::{
     Blank, Break, BreakTo, Class, Fixed, Keeping, Member, PagePosition, Pagination, Parity,
 };
@@ -1219,6 +1219,9 @@ impl Run<'_> {
             content: Rect::default(),
             visible: true,
             text: Vec::new(),
+            border: None,
+            figure: None,
+            cut: Cut::default(),
         })?;
         self.lay_container(root, stand_in)?;
         let mut nodes = std::mem::take(&mut self.nodes);
@@ -2018,6 +2021,9 @@ impl Run<'_> {
                     content: rect,
                     visible: true,
                     text: Vec::new(),
+                    border: None,
+                    figure: None,
+                    cut: Cut::default(),
                 });
                 let slot = Slot {
                     sheet: index,
@@ -2107,6 +2113,9 @@ impl Run<'_> {
             content: sheet_rect,
             visible: true,
             text: Vec::new(),
+            border: None,
+            figure: None,
+            cut: Cut::default(),
         })?;
         // Page 288: the page area's own content is the page's background, placed ahead of
         // every other content of the page.
@@ -2259,6 +2268,13 @@ fn cut_to(
         extent: clip(node.extent),
         content: clip(node.content),
         visible: node.visible,
+        border: node.border.clone(),
+        figure: node.figure.clone(),
+        // A piece's own cut, and a cut an earlier copy of it already carried.
+        cut: Cut {
+            above: node.cut.above || node.extent.y < lower,
+            below: node.cut.below || node.extent.bottom() > upper,
+        },
         text: node
             .text
             .iter()

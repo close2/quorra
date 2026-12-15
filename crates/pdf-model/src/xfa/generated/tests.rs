@@ -142,3 +142,38 @@ fn a_document_without_a_resource_generates_nothing() {
     ]);
     assert!(page_one(&document).is_none());
 }
+
+/// Page 38: a draw's border is drawn under its text, its fill first and then its edges and
+/// corners; pages 768–769: a `draw` holding a `line` is a stroke across its content region.
+#[test]
+fn a_border_and_a_figure_are_drawn_from_the_layout() {
+    let document = form(
+        LETTER,
+        "<draw name=\"D\" x=\"1in\" y=\"1in\" w=\"2in\" h=\"1in\"><border><edge/><fill>\
+         <color value=\"0,0,255\"/></fill></border><font typeface=\"Helvetica\" size=\"10pt\"/>\
+         <value><text>Hi</text></value></draw>\
+         <draw name=\"L\" x=\"1in\" y=\"3in\" w=\"1in\" h=\"1in\"><value><line/></value></draw>",
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    let kinds: Vec<&str> = generated
+        .list
+        .commands()
+        .iter()
+        .map(|command| match command {
+            Command::Fill {
+                paint: Paint::Solid(colour),
+                ..
+            } if colour.b > 0.5 => "fill",
+            Command::Fill { .. } => "glyph",
+            Command::Stroke { .. } => "stroke",
+            _ => "other",
+        })
+        .collect();
+    let mut expected = vec!["fill"];
+    expected.extend(["stroke"; 8]);
+    expected.extend(["glyph"; 2]);
+    expected.push("stroke");
+    assert_eq!(kinds, expected);
+}

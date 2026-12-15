@@ -278,9 +278,22 @@ a paragraph's `orphans` and `widows` at a cut (67, 291, 801, 803); adhesion thro
 which has no node of its own (357). A row outside a table is declined by name; a column only
 spanning cells reach (331) is warned of.
 
+**Built (ADR 7685)**, borders, fills and figures: a container's or a `draw`'s `border` — its edges
+clockwise from the top left, fewer than four reusing the last, none at all filled and not stroked
+(page 38), each edge's thickness, stroke, colour, presence and `hand` (pages 629, 687–689), each
+corner's join, radius trimming the edges, inversion and presence (pages 663–665), its own margin
+(page 38) and `break="open"` left open where pagination cut the object (page 629, `Node::cut`); a
+`fill`'s `solid`, `linear`, `radial`, `pattern` and `stipple` as the display list's colour, axial and
+radial shadings and clipped strokes (pages 734–735, 770–771, 806–807, 820, 839); a `draw`'s `line`,
+`rectangle` and `arc` (pages 37, 604–605, 768–769, 824). Dash lengths, the 3-D strokes' shades, a
+pattern's interval, a stipple's arrangement, a radial's extent and a circular arc's defective radius
+sentence are documented choices (ADR 7685). Captions' `placement` and `reserve` were already placed by
+the layout (pages 643–644; ADR 7581 wraps their text); an `inline` caption stays declined by name.
+
 **The next slices, in order**:
-1. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
-   construction not drawn declined by name, which is what lets ADR 4294's switch be wired.
+1. **Drawing**: each `ui` (its widget and the widget's own `border`), an `inline` caption, images,
+   barcodes — each construction not drawn declined by name, which is what lets ADR 4294's switch be
+   wired.
 2. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 
