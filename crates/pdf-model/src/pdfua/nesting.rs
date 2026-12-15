@@ -41,6 +41,7 @@ use crate::structure::{Child, StandardType, Tree};
 use pdf_syntax::Document;
 
 use super::Unmet;
+use crate::tolerance::{Evidence, Tolerance};
 
 /// An element's place in the walk: its type, and the types of the element children seen so far.
 struct Open {
@@ -106,6 +107,67 @@ pub(super) fn nesting(document: &Document, unmet: &mut Vec<Unmet>) {
 /// What a grouping element that holds a content item breaches: ISO 32000-1:2008, 14.8.4.2.
 pub(super) const HOLDS_CONTENT: &str =
     "holds a content item, though a grouping element groups structure elements alone";
+
+/// The ecosystem's tolerance of the [`HOLDS_CONTENT`] arm's finding where the grouping element is
+/// `element`: `Caption` and `BlockQuote` alone (ADR 7598).
+///
+/// **The finding stands.** Part 1 binds ISO 32000-1:2008 by edition, and `doc/questions/A2083`
+/// keeps ADR 4886's reading of its Table 333 as printed; what this adds is that the rest of the PDF
+/// world presents the content all the same, which is evidence about the ecosystem and never a
+/// reading of the part (ADR 7509).
+pub(super) fn tolerance(element: &str, breach: &str) -> Option<&'static Tolerance> {
+    if breach != HOLDS_CONTENT {
+        return None;
+    }
+    match element {
+        "Caption" => Some(&CAPTION_HOLDING_CONTENT),
+        "BlockQuote" => Some(&BLOCKQUOTE_HOLDING_CONTENT),
+        _ => None,
+    }
+}
+
+/// What assistive technology does with either element's own content, as recorded.
+const PRESENTED: Evidence = Evidence::AssistiveTechnology(
+    "presents a Caption's or a BlockQuote's content held directly, as the feedback on \
+     pdf-association/pdf-issues#873 states (doc/questions/A2355's amendment)",
+);
+
+/// veraPDF's part in both: its PDF/UA-1 profile reads no such rule.
+const VERAPDF: Evidence = Evidence::Validator {
+    name: "veraPDF",
+    because: "its PDF/UA-1 profile has no rule on a grouping element's own content (ADR 4886, \
+              doc/questions/Q2083)",
+};
+
+/// A part 1 `Caption` holding a content item directly.
+const CAPTION_HOLDING_CONTENT: Tolerance = Tolerance {
+    tolerated: "a Caption holding a content item directly, which ISO 32000-1:2008 14.8.4.2 forbids \
+                a grouping element of its Table 333",
+    evidence: &[
+        Evidence::Standard(
+            "ISO 32000-2:2020 14.8.4.8.4, Table 372: a Caption's category is Grouping or Block \
+             (PDF 2.0)",
+        ),
+        PRESENTED,
+        VERAPDF,
+    ],
+    argued_in: "ADR 7598",
+};
+
+/// A part 1 `BlockQuote` holding a content item directly.
+const BLOCKQUOTE_HOLDING_CONTENT: Tolerance = Tolerance {
+    tolerated: "a BlockQuote holding a content item directly, which ISO 32000-1:2008 14.8.4.2 \
+                forbids a grouping element of its Table 333",
+    evidence: &[
+        Evidence::Standard(
+            "ISO 32000-2:2020 14.8.4.4, Table 365: BlockQuote is not among the grouping types, and \
+             Annex M keeps it in the PDF 1.7 namespace alone (PDF 2.0)",
+        ),
+        PRESENTED,
+        VERAPDF,
+    ],
+    argued_in: "ADR 7598",
+};
 
 /// What a structure tree root with more than one child breaches: ISO 32000-1:2008, 14.8.4.2. A
 /// root with none is not reported: Table 322 makes its `/K` optional, so an empty tree is one the

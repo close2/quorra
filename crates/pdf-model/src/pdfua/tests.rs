@@ -1964,6 +1964,54 @@ fn grouped_nesting(kind: &str, roots: usize, content: bool) -> Vec<Unmet> {
         .collect()
 }
 
+/// ADR 7598: a part 1 `Caption` or `BlockQuote` holding a content item is still reported, and the
+/// finding carries the ecosystem's tolerance with its three kinds of evidence; every other grouping
+/// type's same finding, and a finding of another arm, carries none.
+#[test]
+fn a_caption_or_blockquote_holding_content_fails_and_carries_its_tolerance() {
+    use super::nesting::HOLDS_CONTENT;
+    for kind in ["Caption", "BlockQuote"] {
+        let found = grouped_nesting(kind, 1, true);
+        let finding = nested(kind, HOLDS_CONTENT).remove(0);
+        assert!(
+            found.contains(&finding),
+            "{kind} is still reported: {found:?}"
+        );
+        let tolerance = finding.tolerated().expect("argued in ADR 7598");
+        assert_eq!(tolerance.argued_in, "ADR 7598");
+        let kinds: Vec<&str> = tolerance
+            .evidence
+            .iter()
+            .map(crate::tolerance::Evidence::kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            ["standard", "assistive-technology", "validator"],
+            "{kind}"
+        );
+    }
+    for kind in [
+        "Document",
+        "Part",
+        "Art",
+        "Sect",
+        "Div",
+        "TOC",
+        "TOCI",
+        "Index",
+        "NonStruct",
+        "Private",
+    ] {
+        assert_eq!(nested(kind, HOLDS_CONTENT)[0].tolerated(), None, "{kind}");
+    }
+    let misplaced = Unmet::Nesting {
+        element: "Table",
+        breach: "holds more than one Caption",
+    };
+    assert_eq!(misplaced.tolerated(), None);
+    assert_eq!(Unmet::GenericHeadings.tolerated(), None);
+}
+
 /// ADR 4886: ISO 32000-1:2008, 14.8.4.2 — "Grouping elements shall be used solely to group other
 /// structure elements; they are not directly associated with content items", and the structure
 /// tree root "shall have only one child in its K (kids) array". A paragraph's own content, or

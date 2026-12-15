@@ -90,6 +90,7 @@ pub mod submission;
 pub mod tab_order;
 pub mod thumbnail;
 pub(crate) use pdf_colour::transfer;
+pub mod tolerance;
 pub mod type3;
 pub mod uri;
 mod variable_text;

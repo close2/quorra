@@ -1057,6 +1057,24 @@ pub enum Unmet {
     },
 }
 
+impl Unmet {
+    /// The ecosystem's tolerance of this finding, where one has been argued (ADRs 7509, 7598).
+    ///
+    /// Only the arm that reports the departure decides it, from the value that arm wrote; one
+    /// is argued for a part 1 `Caption` or `BlockQuote` holding a content item directly, and no
+    /// other. **It moves no verdict**:
+    /// [`check`] returns every finding it returned, and a writer cuts or refuses a claim over a
+    /// tolerated one exactly as over any other. `None` means no tolerance has been argued, not
+    /// that the departure is breakage.
+    #[must_use]
+    pub fn tolerated(&self) -> Option<&'static crate::tolerance::Tolerance> {
+        match self {
+            Self::Nesting { element, breach } => nesting::tolerance(element, breach),
+            _ => None,
+        }
+    }
+}
+
 /// Every breach of a table's grid that `part` asks of `document`'s structure tree, each kind once
 /// (ADR 4651): the reading [`check`] makes of tables, asked alone by a writer that changed a table's
 /// rows and must show it kept the part (ADR 4681).

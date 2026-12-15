@@ -22,59 +22,14 @@
 //! is about, not to the row: a row whose other arms report malformed bytes keeps those findings
 //! unannotated. **An unannotated failure is not thereby "hard breakage"**: it is a failure for
 //! which no tolerance has been argued, and only the arms argued in an ADR carry one.
+//!
+//! The two types are `pdf_model::tolerance`'s, re-exported here, because PDF/UA's reading in
+//! `pdf_model::pdfua` carries them too and sits below this crate (ADR 7598); the constants are
+//! this crate's, beside the checks that set them.
 
 use crate::finding::Finding;
 
-/// One fact about the PDF world that tolerates what a finding reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Evidence {
-    /// A standard of the PDF family, other than the one the verdict is about, admits it — the
-    /// clause, as cited.
-    Standard(&'static str),
-    /// Assistive technology presents the content regardless — what was observed, and where it is
-    /// recorded.
-    AssistiveTechnology(&'static str),
-    /// Another validator passes it.
-    Validator {
-        /// The validator, as it names itself.
-        name: &'static str,
-        /// Why it passes, and where that is recorded.
-        because: &'static str,
-    },
-}
-
-impl Evidence {
-    /// A stable word for the kind of evidence, for the report's machine-readable form.
-    #[must_use]
-    pub const fn kind(&self) -> &'static str {
-        match self {
-            Self::Standard(_) => "standard",
-            Self::AssistiveTechnology(_) => "assistive-technology",
-            Self::Validator { .. } => "validator",
-        }
-    }
-
-    /// The evidence in one phrase a person reads.
-    #[must_use]
-    pub fn says(&self) -> String {
-        match self {
-            Self::Standard(clause) => (*clause).to_owned(),
-            Self::AssistiveTechnology(observed) => format!("assistive technology: {observed}"),
-            Self::Validator { name, because } => format!("{name} passes it: {because}"),
-        }
-    }
-}
-
-/// The ecosystem's tolerance of one finding's departure, with its evidence and its argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Tolerance {
-    /// What is tolerated, in one sentence of this crate's own words.
-    pub tolerated: &'static str,
-    /// The facts that tolerate it, each one evidence about the ecosystem.
-    pub evidence: &'static [Evidence],
-    /// The record that argued the annotation onto this arm of the check.
-    pub argued_in: &'static str,
-}
+pub use pdf_model::tolerance::{Evidence, Tolerance};
 
 /// What ISO 32000-2 asks of every CMS signature value, and what veraPDF checks of Annex B.1.
 ///

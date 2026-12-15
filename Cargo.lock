@@ -4208,10 +4208,15 @@ dependencies = [
 name = "pdf-retrieve"
 version = "0.1.0"
 dependencies = [
+ "confined-transport",
  "conformance",
+ "inherited-descriptors",
  "pdf-archive",
+ "pdf-font",
  "pdf-model",
+ "pdf-sandbox",
  "pdf-syntax",
+ "rayon",
  "serde_json",
  "thiserror 2.0.21",
 ]

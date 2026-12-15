@@ -12,7 +12,7 @@
 )]
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use serde_json::Value;
@@ -52,8 +52,9 @@ const ONE_SIGNER: &str = "\
     9cdfdd69eb8825ee09ec851f87dbbe3b1ac8";
 
 /// A one-page document whose one signature field holds [`ONE_SIGNER`] under
-/// `adbe.pkcs7.detached`, written to a temporary file, because the program takes a path.
-fn signed_document() -> PathBuf {
+/// `adbe.pkcs7.detached`, written to a temporary file, because the program takes a path; `label`
+/// keeps each test's file its own, since one test binary's tests share a process.
+fn signed_document(label: &str) -> PathBuf {
     let contents: String = ONE_SIGNER.split_whitespace().collect();
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 3 >> >>".to_owned(),
@@ -88,7 +89,7 @@ fn signed_document() -> PathBuf {
         objects.len().saturating_add(1)
     );
     let path = std::env::temp_dir().join(format!(
-        "pdf-retrieve-archive-check-{}.pdf",
+        "pdf-retrieve-archive-check-{}-{label}.pdf",
         std::process::id()
     ));
     std::fs::write(&path, out).expect("the temporary directory is writable");
@@ -97,12 +98,22 @@ fn signed_document() -> PathBuf {
 
 /// The program, asked `archive-check` of `path` for `target`.
 fn archive_check(path: &PathBuf, target: &str) -> Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_quorra-retrieve"))
+    asked(path, target, &[], None)
+}
+
+/// The program, asked `archive-check` with `extra` arguments after the target, and with the
+/// worker named by `worker` where one is.
+fn asked(path: &PathBuf, target: &str, extra: &[&str], worker: Option<&Path>) -> Output {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-retrieve"));
+    command
         .arg("archive-check")
         .arg(path)
         .arg(target)
-        .output()
-        .expect("the program the build made starts")
+        .args(extra);
+    if let Some(worker) = worker {
+        command.env(pdf_retrieve::confined::WORKER_PATH_VARIABLE, worker);
+    }
+    command.output().expect("the program the build made starts")
 }
 
 /// The answer parses, names its schema, and carries the ECDSA signer's tolerance on the PKCS #7
@@ -113,7 +124,7 @@ fn archive_check(path: &PathBuf, target: &str) -> Output {
 /// the tolerance moves neither.
 #[test]
 fn the_answer_is_the_validators_report_with_its_tolerance() {
-    let path = signed_document();
+    let path = signed_document("tolerance");
     let output = archive_check(&path, "2b");
     let _ = std::fs::remove_file(&path);
     assert!(
@@ -155,10 +166,76 @@ fn the_answer_is_the_validators_report_with_its_tolerance() {
 /// sentence on standard error and nothing on standard output.
 #[test]
 fn a_target_that_does_not_exist_is_refused() {
-    let path = signed_document();
+    let path = signed_document("unknown-target");
     let output = archive_check(&path, "2z");
     let _ = std::fs::remove_file(&path);
     assert!(!output.status.success());
     assert_eq!(output.stdout, b"");
     assert!(String::from_utf8_lossy(&output.stderr).contains("no such PDF/A target"));
+}
+
+/// The worker the program starts greets its broker confined: on Linux and macOS the system-call
+/// filter or the Seatbelt profile is in force, with an address-space ceiling (ADR 7597).
+#[test]
+fn the_worker_greets_its_broker_confined() {
+    let worker = confined_transport::program_beside_executable(
+        pdf_retrieve::confined::WORKER_PROGRAM,
+        pdf_retrieve::confined::WORKER_PATH_VARIABLE,
+    )
+    .expect("cargo builds the worker beside the program for an integration test");
+    let host = confined_transport::Host::start_under(
+        &worker,
+        &pdf_retrieve::confined::IDENTITY,
+        pdf_sandbox::lockdown::Profile::Interpreter,
+        &confined_transport::Canceller::new(),
+    )
+    .expect("the worker starts and greets");
+    let confinement = host.confinement();
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        assert!(confinement.is_enforced(), "{confinement:?}");
+        assert!(confinement.address_space_limit > 0, "{confinement:?}");
+    }
+}
+
+/// The two routes differ in the process alone: the report the confined worker writes is the one
+/// `--in-process` writes, byte for byte, and only the second says on standard error that it parsed
+/// unconfined (ADR 7597).
+#[test]
+fn the_confined_report_is_the_in_process_report() {
+    let path = signed_document("routes");
+    let confined = asked(&path, "2b", &[], None);
+    let here = asked(&path, "2b", &["--in-process"], None);
+    let _ = std::fs::remove_file(&path);
+    let said = |output: &Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(confined.status.success(), "{}", said(&confined));
+    assert!(here.status.success(), "{}", said(&here));
+    assert!(confined.stdout.starts_with(b"{"), "{}", said(&confined));
+    assert_eq!(confined.stdout, here.stdout);
+    assert!(said(&here).contains("unconfined"), "{}", said(&here));
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        assert_eq!(
+            said(&confined),
+            "",
+            "a confined run says nothing beside its answer"
+        );
+    }
+}
+
+/// **The program that is not confined never parses the document**: with the worker named as a
+/// program that does not exist, `archive-check` gives no verdict — nothing on standard output, a
+/// non-zero status, and a sentence naming the worker — rather than reading the file itself, which
+/// only `--in-process` asks it to do (ADR 7597).
+#[test]
+fn without_its_worker_the_program_gives_no_verdict() {
+    let path = signed_document("no-worker");
+    let nowhere = std::env::temp_dir().join(format!(
+        "pdf-retrieve-no-such-worker-{}",
+        std::process::id()
+    ));
+    let output = asked(&path, "2b", &[], Some(&nowhere));
+    let _ = std::fs::remove_file(&path);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert_eq!(output.stdout, b"", "{stderr}");
+    assert!(stderr.contains("worker"), "{stderr}");
 }

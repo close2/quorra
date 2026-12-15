@@ -42,6 +42,9 @@ enum Refused {
     /// A word in the first position that names no question.
     #[error("no such question: {0:?}")]
     Question(String),
+    /// The confined route to the validator gave no report.
+    #[error("{0}")]
+    Confined(#[from] pdf_retrieve::confined::Unanswered),
     /// A word that names no PDF/A target.
     #[error("no such PDF/A target: {0:?} — try 2b, 2u, 2a, 4, 4f or 4e")]
     Target(String),
@@ -63,8 +66,6 @@ enum Question {
     Text,
     /// One section's text.
     Section(String),
-    /// Whether the document conforms to a stated part and level of ISO 19005.
-    Archive(String),
 }
 
 fn main() -> std::process::ExitCode {
@@ -118,12 +119,17 @@ fn run() -> Result<String, Refused> {
         .find(|argument| !argument.starts_with("--"))
         .cloned()
         .unwrap_or_default();
+    // Whether the document conforms to a stated part and level of ISO 19005: answered before
+    // anything here opens the document as a PDF, because its parse is a confined worker's (ADR
+    // 7597), and its report is the validator's own (ADR 7565).
+    if command == "archive-check" {
+        return archive(&path, &subject, flag("--in-process"));
+    }
     let question = match command.as_str() {
         "document" => Question::Document,
         "outline" => Question::Outline,
         "sections" => Question::Sections,
         "structure" => Question::Structure,
-        "archive-check" => Question::Archive(subject.clone()),
         "page" => Question::Page(subject.parse().unwrap_or_default()),
         "text" => Question::Text,
         "section" => Question::Section(subject),
@@ -143,8 +149,6 @@ fn run() -> Result<String, Refused> {
     };
     let retrieval = Retrieval::open(&path)?;
     let answer = match question {
-        // The validator's report is written by the validator, in its own schema (ADR 7565).
-        Question::Archive(target) => return archive(&retrieval, &target),
         Question::Document => document(&retrieval),
         Question::Outline => outline(&retrieval),
         Question::Sections => sections(&retrieval),
@@ -173,7 +177,7 @@ fn usage() {
         "usage: quorra-retrieve <document|outline|sections|structure|archive-check|text|page|section> \
          <file.pdf> \
          [<n>|<address>] \
-         [--annotations] [--subtype <Name,Name>] [--no-artifacts] [--logical]"
+         [--annotations] [--subtype <Name,Name>] [--no-artifacts] [--logical] [--in-process]"
     );
 }
 
@@ -310,16 +314,33 @@ fn structure(retrieval: &Retrieval) -> Value {
 /// A non-conforming document is an answer rather than an error, so the exit status stays zero
 /// and the verdict is in the JSON, whatever tolerance a failed place carries. A caller wanting a
 /// shell test reads `verdict`.
-fn archive(retrieval: &Retrieval, target: &str) -> Result<String, Refused> {
-    let target = if target.is_empty() {
-        pdf_archive::Target::Four(pdf_archive::Flavour::Plain)
-    } else {
-        pdf_archive::Target::parse(target).ok_or_else(|| Refused::Target(target.to_owned()))?
-    };
-    let mut answer = pdf_archive::check(retrieval.document(), target).to_json();
-    // A line of its own, as every other answer is printed.
-    answer.push('\n');
-    Ok(answer)
+fn archive(path: &std::path::Path, word: &str, in_process: bool) -> Result<String, Refused> {
+    let target = pdf_retrieve::confined::target(word).map_err(Refused::Target)?;
+    if in_process {
+        note(
+            "--in-process: this run parses the document in this process, unconfined, with this \
+             process's filesystem and network (ADR 7597)",
+        );
+        return Ok(pdf_retrieve::confined::here(path, target)?);
+    }
+    let answered = pdf_retrieve::confined::ask(path, word)?;
+    if !answered.confinement.is_enforced() {
+        note(&format!(
+            "the confined worker is not confined on this machine — {:?} — so the document was \
+             parsed with this user's filesystem and network after all",
+            answered.confinement
+        ));
+    }
+    Ok(answered.report)
+}
+
+/// A sentence for the person running the program, on standard error as an object of its own, so
+/// that standard output stays the answer alone.
+fn note(sentence: &str) {
+    eprintln!(
+        "{}",
+        Value::Object(vec![("note".to_owned(), Value::text(sentence.to_owned()))]).render()
+    );
 }
 
 /// One page.

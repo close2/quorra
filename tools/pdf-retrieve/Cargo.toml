@@ -17,6 +17,12 @@ repository.workspace = true
 name = "quorra-retrieve"
 path = "src/main.rs"
 
+# `archive-check`'s confined half: the validator's parse runs here, under `pdf-sandbox`'s
+# interpreter profile, and the program above only opens the file and hands it across (ADR 7597).
+[[bin]]
+name = "quorra-retrieve-worker"
+path = "src/bin/quorra-retrieve-worker.rs"
+
 [dependencies]
 # The conformance reader, for the `archive-check` question. It depends on `pdf-model` and
 # `pdf-syntax` and on nothing this crate does not already carry, so the front door costs the
@@ -25,6 +31,15 @@ pdf-archive.workspace = true
 pdf-model.workspace = true
 pdf-syntax.workspace = true
 thiserror.workspace = true
+# The worker's confinement and its wire (ADR 7597), the crates `pdf-vfs`'s and `quorra-transform`'s
+# workers stand on: the transport and its greeting, the lockdown, the close of what was inherited,
+# the font port's two ends, and `rayon`'s pool, built after the lockdown so that its threads
+# inherit it.
+confined-transport.workspace = true
+inherited-descriptors.workspace = true
+pdf-font.workspace = true
+pdf-sandbox.workspace = true
+rayon.workspace = true
 
 # Only the substitution-cost example, which asks `tools/conformance`'s own two questions of
 # both substrates. **One way**: `conformance` does not and must not depend on this, because

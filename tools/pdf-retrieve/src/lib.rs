@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod confined;
 pub mod json;
 
 use std::collections::BTreeMap;
