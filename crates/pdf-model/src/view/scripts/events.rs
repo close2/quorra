@@ -286,7 +286,7 @@ impl ViewState {
                 self.revert(before);
                 self.report(format!(
                     "{name}: its script refused the value once its question was answered, so the \
-                     field shows what it showed before the typing began"
+                     field shows what it showed before"
                 ));
                 true
             }
@@ -299,7 +299,7 @@ impl ViewState {
             },
             (Trigger::Calculate, _) => match &result.value {
                 Some(calculated) if result.rc => {
-                    self.set_calculated(document, &widgets, calculated);
+                    self.set_calculated(document, table, name, &widgets, calculated);
                     true
                 }
                 _ => false,

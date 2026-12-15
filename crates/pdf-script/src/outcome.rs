@@ -8,8 +8,10 @@ use pdf_model::view::{ScriptEdit, ScriptResult};
 /// What one run of a script did.
 ///
 /// RFC 0008 section 6.1's `Outcome`: the event's value, change and `rc`, and every edit the script
-/// made to the document's fields. A run that did not finish changes nothing — `rc` true, no value,
-/// no change, no edit — and [`Self::ending`] says why (ADRs 1591, 1603).
+/// made to the document's fields. A run a budget stopped, or one that never ran, changes nothing —
+/// `rc` true, no value, no change, no edit — and [`Self::ending`] says why (ADRs 1591, 1603). A run
+/// whose script threw keeps what it did before the throw, its event read back as it left it
+/// (ADR 7589).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
     /// `event.rc` as the script left it: false refuses the keystroke or the commit.

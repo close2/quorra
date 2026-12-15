@@ -8,9 +8,10 @@ use super::{
 impl ViewState {
     /// What Table 199's `/K`, in its typing form, makes of the characters.
     ///
-    /// The host hands a whole value, so the keystroke is that value replacing the whole of the
-    /// field's text — what `AFMergeChange` then reassembles is the value itself, and a runner's
-    /// rewritten `event.change` is the whole value the field takes.
+    /// The host hands a whole value, and the keystroke is the edit between the field's text and it:
+    /// `event.change` the inserted run and the selection the range it replaces ([`Typed`], ADR
+    /// 7591). A runner's rewritten `event.change` replaces that selection, so the value the field
+    /// takes is the old text with it merged in, as `AFMergeChange` assembles it.
     pub(in crate::view) fn keystroke_verdict(
         &mut self,
         document: &Document,
@@ -35,13 +36,13 @@ impl ViewState {
                 //   text, the value it holds before anything is entered (Table 226's
                 //   `/V` is optional).
                 let current = self.text_of(document, first).unwrap_or_default();
-                let typed = Typed::of(document, taking, &widget, text);
+                let typed = Typed::of(document, taking, &widget, &current, text);
                 let event = ScriptEvent {
                     value: &current,
                     change: &typed.change,
                     change_ex: &typed.change_ex,
                     field_full: typed.full,
-                    selection: (0, current.len()),
+                    selection: typed.selection,
                     ..ScriptEvent::at(ScriptSite::Field(Trigger::Keystroke), &name)
                 };
                 match self.run_field_script(document, &table, &widget, event) {
@@ -53,10 +54,12 @@ impl ViewState {
                         self.report_each(&name, result.report);
                         match (result.rc, result.change) {
                             (false, _) => Verdict::Rejected,
-                            (true, Some(change)) => Verdict::Rewritten(change),
+                            (true, Some(change)) => {
+                                Verdict::Rewritten(typed.merged(&current, &change))
+                            }
                             // A full field takes the change cropped to what fits, which is what
                             // the event handed the script as its change (ADR 1626).
-                            (true, None) if typed.full => Verdict::Rewritten(typed.change),
+                            (true, None) if typed.full => Verdict::Rewritten(typed.taken),
                             (true, None) => Verdict::Stands,
                         }
                     }
@@ -67,10 +70,11 @@ impl ViewState {
                 //   text, the value it holds before anything is entered (Table 226's
                 //   `/V` is optional).
                 let current = self.text_of(document, first).unwrap_or_default();
+                let typed = Typed::of(document, taking, &widget, &current, text);
                 let event = Keystroke {
                     value: &current,
-                    change: text,
-                    selection: (0, current.len()),
+                    change: &typed.change,
+                    selection: typed.selection,
                     will_commit: false,
                 };
                 match call.keystroke(&event) {

@@ -141,12 +141,26 @@ fn a_beep_names_one_of_the_reference_s_five_sounds() {
     );
 }
 
-/// A run that throws after setting a timer sets none: every edit of a run is all or nothing.
+/// A run that throws after setting a timer keeps it: the reference's `app.setInterval` takes effect
+/// when it is called, and a throw undoes nothing the script did first (ADR 7589).
 #[test]
-fn a_run_that_throws_sets_no_timer() {
+fn a_run_that_throws_keeps_the_timer_it_set() {
     let (_, outcome) = opened("app.setInterval('tick()', 100); app.beep(1); throw 'stop';");
     assert!(matches!(outcome.ending, Ending::Threw(_)), "{outcome:?}");
-    assert!(outcome.edits.is_empty(), "{outcome:?}");
+    assert!(
+        matches!(
+            outcome.edits.as_slice(),
+            [
+                ScriptEdit::Timer {
+                    period: 100,
+                    repeat: true,
+                    ..
+                },
+                ScriptEdit::Beep { .. }
+            ]
+        ),
+        "{outcome:?}"
+    );
 }
 
 /// The three edits and the timer's site cross the wire as they went in.

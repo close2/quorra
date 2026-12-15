@@ -251,7 +251,17 @@ impl ViewState {
         if self.uncommitted.contains_key(name) {
             return;
         }
-        let before = widgets
+        let before = self.shown_before(document, widgets);
+        self.uncommitted.insert(name.clone(), before);
+    }
+
+    /// What each widget shows now, kept so that it can be put back.
+    pub(in crate::view::scripts) fn shown_before(
+        &self,
+        document: &Document,
+        widgets: &[ObjectId],
+    ) -> Vec<(ObjectId, Before)> {
+        widgets
             .iter()
             .map(|widget| {
                 (
@@ -264,8 +274,7 @@ impl ViewState {
                     },
                 )
             })
-            .collect();
-        self.uncommitted.insert(name.clone(), before);
+            .collect()
     }
 
     /// Puts back what each widget showed before typing began.
@@ -287,9 +296,14 @@ impl ViewState {
         }
     }
 
-    /// Keeps what a commit's widgets showed before the typing began beside the run the runner just
-    /// held, so that a late refusal can put it back.
-    fn hold_before(&mut self, name: &str, before: &[(ObjectId, Before)]) {
+    /// Keeps what a commit's widgets showed before the typing began — or a calculated field's before
+    /// its value was written — beside the run the runner just held, so that a late refusal can put
+    /// it back.
+    pub(in crate::view::scripts) fn hold_before(
+        &mut self,
+        name: &str,
+        before: &[(ObjectId, Before)],
+    ) {
         if let Some(pending) = self.scripting.pending.last_mut()
             && pending.field == name
             && pending.before.is_none()

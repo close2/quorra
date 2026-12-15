@@ -263,7 +263,11 @@ fn get_ocgs_answers_the_groups_by_name_and_a_switch_is_a_layer_edit() {
     // 6204065.pdf's library sets `initState` too, which a reader does not write.
     let ran = run("var g = this.getOCGs(); g[0].state = true; g[0].initState = false;");
     assert_eq!(refused(&ran), ["OCG.initState="]);
-    assert!(ran.edits.is_empty(), "a run that threw changes nothing");
+    // The switch made before the refused member stands: a throw undoes nothing (ADR 7589).
+    assert!(
+        matches!(ran.edits.as_slice(), [ScriptEdit::Layer { on: true, .. }]),
+        "a run that threw keeps the switch it made: {ran:?}"
+    );
     let ran = run("this.getOCGs(0);");
     assert_eq!(refused(&ran), ["this.getOCGs(nPage)"]);
 }

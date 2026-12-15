@@ -261,7 +261,11 @@ impl Realm {
             (_, Some(exceeded)) => Ending::Exceeded(exceeded),
             (ending, None) => ending,
         };
-        let finished = ending == Ending::Finished;
+        // A script's own throw is the script's ending, and what it did before it stands: ECMA-262's
+        // `ScriptEvaluation` undoes nothing an abrupt completion leaves behind, and the reference's
+        // `Field.value` takes effect when it is written. A budget stop is this program's ending,
+        // and a calculation it cut half way has set some fields and not others (ADR 7589).
+        let kept = matches!(ending, Ending::Finished | Ending::Threw(_));
         let mut notes = recorded.notes;
         if recorded.unasked > 0 {
             notes.push(format!(
@@ -276,12 +280,10 @@ impl Realm {
             refusals: recorded.refusals,
             log: recorded.log,
             notes,
-            // A run that did not finish changes nothing, its edits included: a calculation
-            // stopped half way through has set some fields and not others.
-            edits: if finished { recorded.edits } else { Vec::new() },
+            edits: if kept { recorded.edits } else { Vec::new() },
             ..Outcome::unchanged(Ending::Finished)
         };
-        if finished {
+        if kept {
             bridge::read_event(&event, request, &mut self.context, &mut outcome);
         } else {
             State::forget_edits(&self.context);
@@ -440,8 +442,8 @@ pub(crate) struct Record {
     pub(crate) log: Vec<String>,
     /// Every change the script made to a field, in order.
     pub(crate) edits: Vec<ScriptEdit>,
-    /// The fields' states before the run's first edit of each, so that a run that does not finish
-    /// leaves the realm's table as it found it.
+    /// The fields' states before the run's first edit of each, so that a run a budget stops leaves
+    /// the realm's table as it found it.
     touched: BTreeMap<String, FieldState>,
     /// The groups as they were before the run's first switch of one, for the same reason.
     pub(crate) layers_before: Option<Vec<pdf_model::view::Layer>>,
@@ -544,7 +546,7 @@ impl State {
         )
     }
 
-    /// Puts back every field the stopped run changed.
+    /// Puts back every field the run a budget stopped changed.
     fn forget_edits(context: &Context) {
         let Some(state) = context.get_data::<Self>() else {
             return;
@@ -580,7 +582,7 @@ impl State {
     }
 
     /// Changes one field in the table through `change` and records the edit — the state before the
-    /// run's first change of it kept, so that a run that does not finish can be undone.
+    /// run's first change of it kept, so that a run a budget stops can be undone.
     ///
     /// `false` where the realm knows no such field.
     pub(crate) fn edit(

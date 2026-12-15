@@ -261,7 +261,8 @@ fn a_group_s_intent_is_table_96_s_with_its_default() {
 #[test]
 fn a_rich_text_field_s_keystroke_reads_its_value_as_spans_and_its_change_as_one() {
     // Table 231 bit 26 makes `Out` rich text, and its `/RV` holds the characters its `/V` does,
-    // so `event.richValue` is the `/RV` read as spans; the change typed is one span (ADR 1762).
+    // so `event.richValue` is the `/RV` read as spans; the change typed — the `er` added, ADR 7591 —
+    // is one span (ADR 1762).
     let rich = "<body xmlns=\"http://www.w3.org/1999/xhtml\"><p>Hello <span \
                 style=\"font-weight:bold\">bold</span></p></body>";
     let script = "if \\(!event.willCommit\\) this.getField\\('Log'\\).value = \
@@ -286,7 +287,7 @@ fn a_rich_text_field_s_keystroke_reads_its_value_as_spans_and_its_change_as_one(
         .field_value(&document, "Log")
         .map_or_default(|shown| shown.text);
     assert!(
-        logged.starts_with("Hello :400|bold:700") && logged.ends_with("#1Hello bolder"),
+        logged.starts_with("Hello :400|bold:700") && logged.ends_with("#1er"),
         "{logged:?} {:?}",
         view.script_reports()
     );

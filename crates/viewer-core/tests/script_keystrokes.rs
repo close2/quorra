@@ -172,7 +172,8 @@ fn the_arrows_are_read_at_the_selection_they_made() {
 }
 
 /// A text field typed into character by character runs its keystroke once per value a host sends,
-/// and a choice made after the typing does not run the typing's keystrokes again.
+/// each handed the character it adds (ADR 7591), and a choice made after the typing does not run
+/// the typing's keystrokes again.
 #[test]
 fn typed_characters_run_the_keystroke_once_each() {
     let handed = Handed::default();
@@ -184,7 +185,7 @@ fn typed_characters_run_the_keystroke_once_each() {
         .into_iter()
         .map(|(_, change, _)| change)
         .collect();
-    assert_eq!(changes, ["a", "ab", "Gamma"]);
+    assert_eq!(changes, ["a", "b", "Gamma"]);
 }
 
 /// An undo rebuilds the state from the log's surviving entries, so their keystrokes run again —

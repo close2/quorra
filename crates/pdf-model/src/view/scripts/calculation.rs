@@ -139,7 +139,13 @@ impl ViewState {
                                 if result.rc
                                     && let Some(calculated) = result.value
                                 {
-                                    self.set_calculated(document, &widgets, &calculated);
+                                    self.set_calculated(
+                                        document,
+                                        table,
+                                        &name,
+                                        &widgets,
+                                        &calculated,
+                                    );
                                 }
                             }
                         }
@@ -152,7 +158,7 @@ impl ViewState {
                         call.calculate(&mut values)
                     };
                     match result {
-                        Ok(text) => self.set_calculated(document, &widgets, &text),
+                        Ok(text) => self.set_calculated(document, table, &name, &widgets, &text),
                         Err(refusal) => self.report(format!(
                             "{name}: the field's calculate script {} did not run: {refusal}",
                             call.function.name()
@@ -280,10 +286,22 @@ impl ViewState {
             .collect()
     }
 
-    /// Puts a calculated value into a field's widgets, where it differs from what they show.
+    /// Puts a calculated value into a field's widgets, where it differs from what they show and
+    /// the field's own validation takes it.
+    ///
+    /// ISO 32000-2 §12.6.3's Table 199 performs `/V` "when the field's value is changed", and a
+    /// calculation changes it; Adobe's "Event type/name combinations" page says of
+    /// Field/Calculate that the recalculated fields "may in turn generate additional
+    /// Field/Validate" events. So the value is validated before it stands — a one-call `/V` as
+    /// Tier 0 runs it, any other script through the runner — and a value the validation refuses
+    /// leaves the field as it was, as a refused commit does, with a sentence naming the refusal
+    /// (ADR 7590). A validation that waits on a person's answer keeps what the field showed, so a
+    /// late refusal puts it back.
     pub(in crate::view::scripts) fn set_calculated(
         &mut self,
         document: &Document,
+        table: &crate::view::FieldTable,
+        name: &str,
         widgets: &[ObjectId],
         text: &str,
     ) {
@@ -293,8 +311,66 @@ impl ViewState {
         let differs = widgets
             .iter()
             .any(|widget| self.text_of(document, *widget).as_deref() != Some(text));
-        if differs {
-            self.write_text(document, widgets, text);
+        if !differs {
+            return;
+        }
+        let before = self.shown_before(document, widgets);
+        if let Some(refusal) = self.calculated_refusal(document, table, name, widgets, text) {
+            self.report(format!(
+                "{name}: {refusal}, so the calculated value \"{text}\" was not taken and the field \
+                 keeps what it showed"
+            ));
+            return;
+        }
+        self.write_text(document, widgets, text);
+        self.hold_before(name, &before);
+    }
+
+    /// What the field's own `/V` says of a calculated value: `None` where it takes it, or where
+    /// nothing validates it, and the refusal's words where it refuses (ADR 7590).
+    fn calculated_refusal(
+        &mut self,
+        document: &Document,
+        table: &crate::view::FieldTable,
+        name: &str,
+        widgets: &[ObjectId],
+        text: &str,
+    ) -> Option<String> {
+        let first = widgets.first().copied()?;
+        let widget = document.get(first).as_dict().cloned()?;
+        match site::of_widget(document, &widget, Trigger::Validate) {
+            Site::Absent => None,
+            Site::Library(call) => match call.validate(text) {
+                Ok(message) => message,
+                Err(refusal) => {
+                    self.report(format!(
+                        "{name}: the field's validate script {} did not run: {refusal}",
+                        call.function.name()
+                    ));
+                    None
+                }
+            },
+            Site::NotRun(sentence) => {
+                // As at a commit, a value the script writes into `event.value` is not taken: the
+                // event validates a value, it does not produce one (ADR 1603).
+                let event = ScriptEvent {
+                    value: text,
+                    selection: (text.len(), text.len()),
+                    will_commit: true,
+                    ..ScriptEvent::at(ScriptSite::Field(Trigger::Validate), name)
+                };
+                match self.run_field_script(document, table, &widget, event) {
+                    None => {
+                        self.report(format!("{name}: {sentence}"));
+                        None
+                    }
+                    Some(result) => {
+                        self.report_each(name, result.report);
+                        (!result.rc)
+                            .then(|| "the field's validate script refused the value".to_owned())
+                    }
+                }
+            }
         }
     }
 

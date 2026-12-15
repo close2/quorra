@@ -312,7 +312,8 @@ fn get_field_of_a_field_that_does_not_exist_answers_null() {
     ));
     assert!(ran.refusals.is_empty(), "{:?}", ran.refusals);
     assert!(matches!(ran.ending, Ending::Threw(_)), "{:?}", ran.ending);
-    assert_eq!(ran.value, None, "a run that did not finish changes nothing");
+    // The event is read as the script left it before the throw (ADR 7589).
+    assert_eq!(ran.value.as_deref(), Some("true"), "a throw undoes nothing");
 }
 
 #[test]

@@ -150,9 +150,10 @@ pub struct ScriptEvent<'a> {
 
 /// What a [`ScriptRunner`] made of a [`ScriptEvent`].
 ///
-/// A run that did not finish — a budget exceeded, a throw, a refused call left uncaught — changes
-/// nothing: `rc` true, no value, no change, no edit, and the sentence saying why in `report` (ADR
-/// 1591).
+/// A run a budget stopped changes nothing: `rc` true, no value, no change, no edit, and the
+/// sentence saying why in `report` (ADR 1591). A run whose script threw — a refused call left
+/// uncaught among the throws — keeps its edits and its event as the script left them before the
+/// throw, and `report` says it threw (ADR 7589).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScriptResult {
     /// Adobe's `event.rc`: false refuses the keystroke, the commit, the validated value or the
@@ -603,8 +604,19 @@ fn page_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// What a keystroke's whole value makes of Adobe's `event.change`, `changeEx` and `fieldFull`
-/// (ADR 1626).
+/// What a keystroke's whole value makes of Adobe's `event.change`, `selStart`, `selEnd`, `changeEx`
+/// and `fieldFull` (ADRs 1626, 7591).
+///
+/// The reference's "event properties" page: `change` is "the change in value that the user has
+/// just typed", which "may take the form of an individual keystroke or a string of characters (for
+/// example, if a paste into the field is performed)", and at Field/Keystroke `value` is "the text
+/// in the text field before the keystroke is applied". A host hands the whole new text, so a text
+/// field's change and the selection it replaces are derived from the two texts: the longest
+/// common prefix, then the longest common suffix of what remains, give the replaced range and the
+/// inserted run, character by character. Where an edit could be read at more than one place —
+/// one `a` typed into `aa` — the derivation places it after the common prefix, which yields the
+/// same text either way. A choice field's change is the option's text replacing the whole value,
+/// since a pick replaces the whole (ADR 1786).
 ///
 /// The reference's "event properties" page: `fieldFull` is true where the text does not fit —
 /// past `charLimit`, or past the room `doNotScroll` leaves — and then `changeEx` is everything the
@@ -615,8 +627,13 @@ fn page_words(text: &str) -> Vec<String> {
 /// is not full, a text field's `changeEx` is its change: a documented choice, since the page
 /// defines the property for text fields only where they are full.
 struct Typed {
-    /// `event.change`: the characters the field takes.
+    /// `event.change`: the characters the field takes, replacing [`Self::selection`].
     change: String,
+    /// `event.selStart` and `event.selEnd`: the range of the old text the change replaces, as byte
+    /// offsets into it.
+    selection: (usize, usize),
+    /// The whole text the field takes: the old text with the selection replaced by the change.
+    taken: String,
     /// `event.changeEx`.
     change_ex: String,
     /// `event.fieldFull`.
@@ -624,21 +641,37 @@ struct Typed {
 }
 
 impl Typed {
-    /// The three for `text` typed into the field whose widgets are `taking`.
-    fn of(document: &Document, taking: &[ObjectId], widget: &Dictionary, text: &str) -> Self {
+    /// The event's typing for `text` typed into the field whose widgets are `taking` and whose
+    /// text was `old`.
+    fn of(
+        document: &Document,
+        taking: &[ObjectId],
+        widget: &Dictionary,
+        old: &str,
+        text: &str,
+    ) -> Self {
         let field = crate::appearance::Field::read(document, widget, super::FieldValue::Stored);
+        let whole = (0, old.len());
         match field.kind {
             Some(crate::appearance::FieldKind::Text) => {
                 let (fits, _) = room(document, taking, &field, text);
                 let full = fits.len() < text.len();
+                // `changeEx` is everything the person tried to enter; `change` and the selection
+                // are the edit that leaves what the field takes.
+                let (_, tried) = edit_between(old, text);
+                let (selection, change) = edit_between(old, &fits);
                 Self {
-                    change: if full { fits } else { text.to_owned() },
-                    change_ex: text.to_owned(),
+                    change,
+                    selection,
+                    change_ex: tried,
+                    taken: fits,
                     full,
                 }
             }
             Some(crate::appearance::FieldKind::Choice { .. }) => Self {
                 change: text.to_owned(),
+                selection: whole,
+                taken: text.to_owned(),
                 // not a repair: Table 234 gives an option shown as a single string no export
                 //   value apart from its text, and a typed text no option shows is its own value.
                 change_ex: export_value(document, &field.chain(), text)
@@ -647,11 +680,68 @@ impl Typed {
             },
             _ => Self {
                 change: text.to_owned(),
+                selection: whole,
+                taken: text.to_owned(),
                 change_ex: text.to_owned(),
                 full: false,
             },
         }
     }
+
+    /// The whole text a script's rewritten change makes: the old text with this typing's
+    /// selection replaced by `change`, which is what `AFMergeChange` assembles.
+    fn merged(&self, old: &str, change: &str) -> String {
+        let (start, end) = self.selection;
+        old.char_indices()
+            .take_while(|(at, _)| *at < start)
+            .map(|(_, character)| character)
+            .chain(change.chars())
+            .chain(
+                old.char_indices()
+                    .skip_while(|(at, _)| *at < end)
+                    .map(|(_, character)| character),
+            )
+            .collect()
+    }
+}
+
+/// The one edit that turns `old` into `new`: the range of `old` it replaces, as byte offsets on
+/// character boundaries, and the text it inserts there.
+///
+/// The longest common prefix, then the longest common suffix of what follows it in each, so the
+/// range and the inserted run never overlap the prefix ([`Typed`]'s derivation, ADR 7591).
+fn edit_between(old: &str, new: &str) -> ((usize, usize), String) {
+    let old: Vec<char> = old.chars().collect();
+    let new: Vec<char> = new.chars().collect();
+    let prefix = old
+        .iter()
+        .zip(&new)
+        .take_while(|(was, is)| was == is)
+        .count();
+    // The suffix may not reach into the prefix in either text.
+    let after_prefix = old.len().min(new.len()).saturating_sub(prefix);
+    let suffix = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take(after_prefix)
+        .take_while(|(was, is)| was == is)
+        .count();
+    let bytes = |characters: &[char], count: usize| -> usize {
+        characters
+            .iter()
+            .take(count)
+            .map(|character| character.len_utf8())
+            .sum()
+    };
+    let start = bytes(&old, prefix);
+    let end = bytes(&old, old.len().saturating_sub(suffix));
+    let inserted = new
+        .iter()
+        .skip(prefix)
+        .take(new.len().saturating_sub(prefix.saturating_add(suffix)))
+        .collect();
+    ((start, end), inserted)
 }
 
 /// What of `text` the text field `field`, whose widgets are `taking`, takes — its longest prefix

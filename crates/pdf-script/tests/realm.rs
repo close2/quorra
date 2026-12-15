@@ -316,6 +316,47 @@ fn a_stopped_run_hands_back_no_edit_and_leaves_the_realm_as_it_was() {
     assert_eq!(after.value.as_deref(), Some("2"));
 }
 
+/// A validate script that refuses and then throws has still refused: the throw ends the script, and
+/// `event.rc` is read as the script left it (ECMA-262's `ScriptEvaluation` undoes nothing; ADR
+/// 7589).
+#[test]
+fn threw_after_rc_false_still_refuses() {
+    let mut realm = realm();
+    let ran = realm.run(&request(
+        ScriptSite::Field(Trigger::Validate),
+        "Total",
+        "event.rc = false; this.mailDoc();",
+        Vec::new(),
+    ));
+    assert!(matches!(ran.ending, Ending::Threw(_)), "{ran:?}");
+    assert!(!ran.rc, "{ran:?}");
+}
+
+/// A calculation that writes a field and then meets a refused member keeps the write, as the
+/// reference's `Field.value` takes effect when it is written; the realm holds it too (ADR 7589).
+#[test]
+fn a_write_before_a_refused_call_stands() {
+    let mut realm = realm();
+    let ran = calculate(
+        &mut realm,
+        r#"this.getField("Line.1").value = 7; event.value = 12; this.mailDoc();"#,
+    );
+    assert!(matches!(ran.ending, Ending::Threw(_)), "{ran:?}");
+    assert_eq!(
+        ran.edits,
+        vec![ScriptEdit::Value {
+            field: "Line.1".to_owned(),
+            value: "7".to_owned()
+        }]
+    );
+    assert_eq!(ran.value.as_deref(), Some("12"), "{ran:?}");
+    let after = calculate(
+        &mut realm,
+        r#"event.value = this.getField("Line.1").value;"#,
+    );
+    assert_eq!(after.value.as_deref(), Some("7"));
+}
+
 #[test]
 fn simple_calculate_called_from_a_script_reads_the_realm_s_fields() {
     let mut realm = realm();
@@ -387,10 +428,12 @@ fn a_write_to_page_num_is_a_page_turn_the_script_reads_back() {
         "{nowhere:?}"
     );
 
+    // A throw ends the script and undoes nothing it did first (ADR 7589); a budget stop would.
     let thrown = calculate(&mut realm, "this.pageNum = 2; throw new Error('late');");
-    assert!(
-        thrown.edits.is_empty(),
-        "a run that throws turns nothing: {thrown:?}"
+    assert_eq!(
+        thrown.edits,
+        vec![ScriptEdit::GoTo { page: 2 }],
+        "a run that throws keeps the turn it made: {thrown:?}"
     );
 }
 
