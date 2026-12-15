@@ -25,18 +25,62 @@ use crate::startup::WarmUp;
 
 use super::{Kind, PipelineStore, WARM_FORMAT};
 
-/// What the compute lane's warm-up is waiting for (the caller's ADR 2354): it compiles the lane
-/// once the device has completed a frame, so that page one never shares the machine with that
-/// compile, and gives up if the device goes first.
+/// What the warm-up compiles once the device has completed its first frame, as the host asked
+/// ([`Options::warm_page_kinds`](crate::startup::Options::warm_page_kinds) and
+/// [`Options::warm_compute_lane`](crate::startup::Options::warm_compute_lane)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct AfterFirstFrame {
+    /// The page lane's kinds that compile on first use: [`PAGE_KINDS`].
+    pub(crate) page_kinds: bool,
+    /// The compute coverage lane's four pipelines (the caller's ADR 2354).
+    pub(crate) compute_lane: bool,
+}
+
+impl AfterFirstFrame {
+    /// What a host's options ask for after the first frame.
+    pub(crate) const fn of(options: &crate::startup::Options) -> Self {
+        Self {
+            page_kinds: options.warm_page_kinds,
+            compute_lane: options.warm_compute_lane,
+        }
+    }
+
+    /// Whether anything at all waits for the first frame.
+    const fn asks_anything(self) -> bool {
+        self.page_kinds || self.compute_lane
+    }
+}
+
+/// The page lane's kinds that are not in the warm set, in the format the page lane draws them
+/// in, in the order they are compiled after the first frame (ADR 7493).
+///
+/// A window draws its page into a texture of [`WARM_FORMAT`], and a soft mask's reduction
+/// writes an `R8Unorm` mask, so these are the keys a turn to a page with an image, a stroked
+/// line, a shading or a soft mask asks for. Images come first because the first image page is
+/// the turn the corpus's real documents lag on (ADR 7461); a one-segment stroke and a shading
+/// follow, then the reduction, which is cheap everywhere. The knockout and blend variants
+/// (`ImageErase`, `LineAdd` and the rest) stay on first use: a page needs them far more rarely,
+/// and each would add its own compile to every session's burst.
+pub(crate) const PAGE_KINDS: [(Kind, wgpu::TextureFormat); 4] = [
+    (Kind::ImageOver, WARM_FORMAT),
+    (Kind::LineOver, WARM_FORMAT),
+    (Kind::ShadedOver, WARM_FORMAT),
+    (Kind::Reduce, wgpu::TextureFormat::R8Unorm),
+];
+
+/// What the work after the first frame is waiting for (the caller's ADR 2354, ADR 7493): it
+/// begins once the device has completed a frame, so that page one never shares the machine
+/// with it, and gives up if the device goes first — or, between two compiles, if the device
+/// goes while it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LaneCue {
-    /// No warm-up of the lane was asked for, so nothing waits and nothing is told.
+    /// Nothing after the first frame was asked for, so nothing waits and nothing is told.
     NotAsked,
     /// No frame completed yet, and the device is still here.
     Waiting,
-    /// A frame was completed and handed back: the lane may compile now.
+    /// A frame was completed and handed back: the work after it may begin.
     FrameCompleted,
-    /// The device is being dropped: compile nothing, and let the join return.
+    /// The device is being dropped: compile nothing more, and let the join return.
     Released,
 }
 
@@ -90,9 +134,18 @@ impl PipelineStore {
     /// a frame that arrives early compiles what it needs on the spot — but a thread
     /// inside the driver must not outlive the device it is compiling for (ADR 0018).
     ///
-    /// **`compute_lane` compiles the compute lane's four pipelines on the same thread, once
-    /// the warm set has been recorded and the device's first frame is complete** (the
-    /// caller's ADR 2354). The warm set is answered for exactly as it is without it —
+    /// **`later.page_kinds` compiles [`PAGE_KINDS`] on the same thread, once the warm set has
+    /// been recorded and the device's first frame is complete** (ADR 7493). Each of them is a
+    /// compile the first page that needs it otherwise pays inside its frame, up to 1.2 s on
+    /// Direct3D 12 WARP (ADR 7461), so a turn to the first page with an image or a rule lagged
+    /// where page one did not. The first frame neither waits for them nor shares the machine with
+    /// them; a turn that needs one before it is built waits for that one compile in
+    /// [`PipelineStore::get`] and for nothing else, and a turn that needs none waits for nothing.
+    /// A device dropped while they compile stops between two of them, so its join waits for at
+    /// most the one in flight.
+    ///
+    /// **`later.compute_lane` compiles the compute lane's four pipelines on the same thread,
+    /// after the page kinds** (the caller's ADR 2354). The warm set is answered for exactly as it is without it —
     /// `warm_up`, `wait_until_warm` and the startup figure — and the first page shares no
     /// processor and no driver with the lane's compile, because the compile does not begin
     /// until that page's frame has been handed back ([`PipelineStore::a_frame_was_completed`]);
@@ -108,9 +161,9 @@ impl PipelineStore {
     pub(crate) fn spawn_warm_up(
         self: &Arc<Self>,
         present_format: Option<wgpu::TextureFormat>,
-        compute_lane: bool,
+        later: AfterFirstFrame,
     ) -> Option<thread::JoinHandle<()>> {
-        if compute_lane {
+        if later.asks_anything() {
             *self.lane_cue_state() = LaneCue::Waiting;
         }
         let store = Arc::clone(self);
@@ -118,8 +171,14 @@ impl PipelineStore {
             .name("raster-warm-up".into())
             .spawn(move || {
                 store.warm_up_now(present_format);
-                if compute_lane && store.wait_for_the_lane_cue() == LaneCue::FrameCompleted {
-                    store.warm_compute_lane();
+                if later.asks_anything() && store.wait_for_the_lane_cue() == LaneCue::FrameCompleted
+                {
+                    if later.page_kinds {
+                        store.warm_page_kinds();
+                    }
+                    if later.compute_lane && store.still_wanted() {
+                        store.warm_compute_lane();
+                    }
                 }
             });
         let Ok(handle) = spawned else {
@@ -185,6 +244,25 @@ impl PipelineStore {
         });
     }
 
+    /// [`PAGE_KINDS`], one at a time, stopping between two if the device is going.
+    ///
+    /// A refusal is not this thread's to report: [`PipelineStore::get`] keeps it (ADR 1929), and
+    /// the first frame that needs the kind is refused by it in the same words, as it would have
+    /// been by its own compile.
+    fn warm_page_kinds(&self) {
+        for (kind, format) in PAGE_KINDS {
+            if !self.still_wanted() {
+                return;
+            }
+            let _kept_by_the_store = self.get(kind, format);
+        }
+    }
+
+    /// Whether the device that asked for the work after its first frame is still here.
+    fn still_wanted(&self) -> bool {
+        *self.lane_cue_state() != LaneCue::Released
+    }
+
     /// The second set: what a device built for a surface compiles in the surface's own
     /// negotiated format. Nothing at all for a headless device.
     fn warm_presenting_lanes(
@@ -203,8 +281,8 @@ impl PipelineStore {
         Ok(())
     }
 
-    /// The warm-up's state, under its own lock — never the compile lock, which the warm-up
-    /// thread holds for as long as it compiles (see `PipelineStore::warm_up`'s field).
+    /// The warm-up's state, under its own lock — never the store's, which the warm-up thread
+    /// holds while it parses the modules (see `PipelineStore::warm_up`'s field).
     fn warm_state(&self) -> std::sync::MutexGuard<'_, WarmUp> {
         // Poisoned only by a panic while the state was being written, and the write is one
         // assignment, so the value is whole either way.
@@ -226,24 +304,29 @@ impl PipelineStore {
         }
     }
 
-    /// Tells a waiting compute-lane warm-up that the device has completed a frame. Called at the
-    /// end of every completed frame, so after the first it is one lock and one comparison.
+    /// Tells a waiting warm-up that the device has completed a frame. Called at the end of every
+    /// completed frame, so after the first it is one lock and one comparison.
     pub(crate) fn a_frame_was_completed(&self) {
         self.cue_the_lane(LaneCue::FrameCompleted);
     }
 
-    /// Tells a waiting compute-lane warm-up that the device is going, so that the device's
-    /// join of its warm-up thread does not wait for a frame that will never come (ADR 0018).
+    /// Tells the warm-up that the device is going, so that the device's join of its warm-up
+    /// thread waits neither for a frame that will never come nor for the compiles after the one
+    /// in flight (ADR 0018).
     pub(crate) fn release_the_lane_warm_up(&self) {
         self.cue_the_lane(LaneCue::Released);
     }
 
-    /// The first cue is the one that counts: a device that completed a frame and is then
-    /// dropped has already let the compile begin. A device that asked for no warm-up of the
-    /// lane is told nothing, so its frames pay a lock and a comparison and no wake.
+    /// A frame's cue counts once, while the warm-up waits; the device going counts after a frame
+    /// too, because the work after the frame checks it between compiles. A device that asked for
+    /// nothing after its first frame is told nothing, so its frames pay a lock and a comparison
+    /// and no wake.
     fn cue_the_lane(&self, cue: LaneCue) {
         let mut state = self.lane_cue_state();
-        if *state == LaneCue::Waiting {
+        if matches!(
+            (*state, cue),
+            (LaneCue::Waiting, _) | (LaneCue::FrameCompleted, LaneCue::Released)
+        ) {
             *state = cue;
             self.lane_cued.notify_all();
         }

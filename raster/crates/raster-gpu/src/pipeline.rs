@@ -18,7 +18,9 @@
 //!   rectangle (`Kind::RectOver`) and the coverage quad (`Kind::CoverOver`) — plus
 //!   the compositor's `Kind::Composite` and `Kind::Blit`, which a first frame with a
 //!   group otherwise compiles inside itself (ADR 0040). Everything else — knockout
-//!   variants, the image and shading quads (ADR 0011) — compiles on first use. Each
+//!   variants, the image and shading quads (ADR 0011) — compiles on first use, except
+//!   that a host which turns pages asks for the page lane's image, line and shading quads
+//!   and the soft mask's reduction once its first frame is complete (ADR 7493). Each
 //!   kind is instantiated per target format, and a device constructed for a surface
 //!   warms the presenting lanes in the surface's negotiated format too (ADR 0043) —
 //!   including `Kind::Present`, the one pass a detached
@@ -54,7 +56,7 @@
 //!
 //! | Module | Its one thing |
 //! |---|---|
-//! | `pipeline.rs` | the store: one lock, one map, laziness, and the compile that fills it |
+//! | `pipeline.rs` | the store: one lock, one map, one slot per compile in flight, laziness, and the compile that fills it |
 //! | `pipeline/layouts.rs` | the binding tables every pipeline is built against — the half that cannot be refused |
 //! | `pipeline/spec.rs` | what each `Kind` *is*: its shader, entry points, vertex layout and blend state |
 //! | `pipeline/warm.rs` | the warm-up: which pipelines are compiled before anyone asks, and the state machine that reports what became of that |
@@ -93,6 +95,7 @@ use layouts::Layouts;
 use spec::Spec;
 
 pub(crate) use spec::{Kind, Style};
+pub(crate) use warm::AfterFirstFrame;
 
 /// The format the warm-up thread compiles for: the readback and host-texture format,
 /// which every headless frame needs.
@@ -187,13 +190,18 @@ impl Modules {
 /// uploaded, so it cannot be enumerated at construction and is never in the warm set.
 /// `pipeline/function.rs` owns every operation on them.
 struct StoreState {
-    layouts: Option<Layouts>,
+    layouts: Option<Arc<Layouts>>,
     /// The parsed modules, or the refusal that stopped them — cached either way. A
     /// module a backend rejects is rejected identically every time it is asked for, so
     /// re-parsing per frame would cost the parse and answer nothing new; keeping the
     /// refusal is also what lets every later frame be refused in the same words.
-    modules: Option<Result<Modules, PipelineProblem>>,
+    modules: Option<Result<Arc<Modules>, PipelineProblem>>,
     pipelines: HashMap<(Kind, wgpu::TextureFormat), Arc<wgpu::RenderPipeline>>,
+    /// One slot per pipeline being compiled now, held by the thread compiling it for the whole
+    /// of that compile (ADR 7493). A second asker of the same pipeline waits on the slot and
+    /// on nothing else, and an asker of any other pipeline does not wait at all: the store's
+    /// lock is not held across a compile, which on Direct3D 12 WARP can take over a second.
+    compiling: HashMap<(Kind, wgpu::TextureFormat), Arc<Mutex<()>>>,
     /// The pipelines this adapter refused, kept for the reason `modules` keeps a refused
     /// module (ADR 1929): the same descriptor is refused in the same words every time, and on
     /// DX12 asking again costs a whole failing FXC compile inside every frame that needs it.
@@ -221,17 +229,19 @@ struct StoreState {
 /// The lazily-populated set of render pipelines, shared between the device and its
 /// warm-up thread.
 ///
-/// Compilation happens under the store's one lock, so two threads never compile the
-/// same pipeline twice: whoever arrives second blocks briefly and finds it done.
+/// Two threads never compile the same pipeline twice: whoever arrives second waits on that
+/// pipeline's slot in `compiling` and finds it done. The store's lock itself is held only to
+/// look up, to take a slot and to record, never across a compile (ADR 7493), so a frame that
+/// asks for a built pipeline while the warm-up thread compiles another is not kept waiting.
 pub(crate) struct PipelineStore {
     device: wgpu::Device,
     state: Mutex<StoreState>,
     /// Where the warm-up has got to, under a lock of its own rather than `state`'s.
     ///
-    /// **Asking whether the device is warm must not wait for it to be.** `state` is held for
-    /// the whole of each compile, and the warm-up thread takes it again the moment it lets go,
-    /// so a reader queued behind it waited for the whole warm set: `Device::startup` read at
-    /// once after construction took 4.1 to 4.3 ms on RADV and about 22 on llvmpipe, which put
+    /// **Asking whether the device is warm must not wait for it to be.** `state` is taken by
+    /// every step of the warm set, the parse of the modules among them, and a reader queued
+    /// behind those steps waits for the warm set: `Device::startup` read at once after
+    /// construction took 4.1 to 4.3 ms on RADV and about 22 on llvmpipe that way, which put
     /// `CLAUDE.md`'s forbidden wait for warmth on a host's launch path through an instrument
     /// read (the caller's ADR 1558).
     warm_up: Mutex<WarmUp>,
@@ -276,6 +286,7 @@ impl PipelineStore {
                 layouts: None,
                 modules: None,
                 pipelines: HashMap::new(),
+                compiling: HashMap::new(),
                 refused: HashMap::new(),
                 #[cfg(test)]
                 broken: None,
@@ -334,25 +345,59 @@ impl PipelineStore {
         kind: Kind,
         format: wgpu::TextureFormat,
     ) -> Result<(Arc<wgpu::RenderPipeline>, Option<Duration>), PipelineProblem> {
-        let mut state = self.lock();
-        if let Some(pipeline) = state.pipelines.get(&(kind, format)) {
-            return Ok((Arc::clone(pipeline), None));
-        }
-        if let Some(problem) = state.refused.get(&(kind, format)) {
-            return Err(problem.clone());
-        }
+        let key = (kind, format);
         let started = Instant::now();
-        let pipeline = match self.compile(&mut state, kind, format) {
-            Ok(pipeline) => Arc::new(pipeline),
-            Err(problem) => {
-                state.refused.insert((kind, format), problem.clone());
-                return Err(problem);
+        let slot = {
+            let mut state = self.lock();
+            if let Some(done) = Self::finished(&state, key) {
+                return done.map(|pipeline| (pipeline, None));
             }
+            Arc::clone(state.compiling.entry(key).or_default())
         };
-        state
-            .pipelines
-            .insert((kind, format), Arc::clone(&pipeline));
-        Ok((pipeline, Some(started.elapsed())))
+        // Held for the whole compile, so a second asker of this pipeline waits here for it
+        // (and names the wait as its frame's compile), while the store's lock stays free. A
+        // poisoned slot means a compile panicked; the slot guards no data, so taking it is sound.
+        let _compiling = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let base = {
+            let mut state = self.lock();
+            if let Some(done) = Self::finished(&state, key) {
+                return done.map(|pipeline| (pipeline, Some(started.elapsed())));
+            }
+            #[cfg(test)]
+            let broken = state.broken == Some(kind);
+            #[cfg(not(test))]
+            let broken = false;
+            Self::base(&self.device, &mut state).map(|base| (base, broken))
+        };
+        let built = base.and_then(|((layouts, modules), broken)| {
+            self.compile(&layouts, &modules, kind, format, broken)
+        });
+        let mut state = self.lock();
+        state.compiling.remove(&key);
+        match built {
+            Ok(pipeline) => {
+                let pipeline = Arc::new(pipeline);
+                state.pipelines.insert(key, Arc::clone(&pipeline));
+                Ok((pipeline, Some(started.elapsed())))
+            }
+            Err(problem) => {
+                state.refused.insert(key, problem.clone());
+                Err(problem)
+            }
+        }
+    }
+
+    /// What became of a pipeline already compiled or refused, if anything has.
+    fn finished(
+        state: &StoreState,
+        key: (Kind, wgpu::TextureFormat),
+    ) -> Option<Result<Arc<wgpu::RenderPipeline>, PipelineProblem>> {
+        if let Some(pipeline) = state.pipelines.get(&key) {
+            return Some(Ok(Arc::clone(pipeline)));
+        }
+        state.refused.get(&key).cloned().map(Err)
     }
 
     /// Builds `kind`'s pipeline from here on against an entry point its module does not
@@ -441,47 +486,47 @@ impl PipelineStore {
 
     /// The layouts alone, created on first need.
     fn layouts<'a>(device: &wgpu::Device, state: &'a mut StoreState) -> &'a Layouts {
-        state.layouts.get_or_insert_with(|| Layouts::new(device))
+        state
+            .layouts
+            .get_or_insert_with(|| Arc::new(Layouts::new(device)))
     }
 
-    /// Both halves of what a pipeline is built from, each created on first need.
-    ///
-    /// The destructuring is what lets one borrow of `state` produce two: `layouts` and
-    /// `modules` are disjoint fields, so both can be filled and then both returned.
-    fn base<'a>(
+    /// Both halves of what a pipeline is built from, each created on first need and handed
+    /// out shared, so that the compile which uses them holds no lock of the store's.
+    fn base(
         device: &wgpu::Device,
-        state: &'a mut StoreState,
-    ) -> Result<(&'a Layouts, &'a Modules), PipelineProblem> {
-        let StoreState {
-            layouts, modules, ..
-        } = state;
-        let layouts = layouts.get_or_insert_with(|| Layouts::new(device));
-        let modules = modules
-            .get_or_insert_with(|| Modules::new(device))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        state: &mut StoreState,
+    ) -> Result<(Arc<Layouts>, Arc<Modules>), PipelineProblem> {
+        let layouts = Arc::clone(
+            state
+                .layouts
+                .get_or_insert_with(|| Arc::new(Layouts::new(device))),
+        );
+        let modules = state
+            .modules
+            .get_or_insert_with(|| Modules::new(device).map(Arc::new))
+            .clone()?;
         Ok((layouts, modules))
     }
 
     /// Build one pipeline, or name what this adapter refused.
+    ///
+    /// `broken` is the test plant of `PipelineStore::break_pipeline`, always `false` outside
+    /// the crate's tests.
     fn compile(
         &self,
-        state: &mut StoreState,
+        layouts: &Layouts,
+        modules: &Modules,
         kind: Kind,
         format: wgpu::TextureFormat,
+        broken: bool,
     ) -> Result<wgpu::RenderPipeline, PipelineProblem> {
-        #[cfg(test)]
-        let broken = state.broken == Some(kind);
-        let (layouts, modules) = Self::base(&self.device, state)?;
         let spec = Spec::of(kind, layouts, modules);
-        #[cfg(test)]
         let entry = if broken {
             "an_entry_point_no_module_has"
         } else {
             spec.entry
         };
-        #[cfg(not(test))]
-        let entry = spec.entry;
         let buffers: Vec<Option<wgpu::VertexBufferLayout<'_>>> =
             spec.buffer.map_or_default(|(stride, attributes)| {
                 vec![Some(wgpu::VertexBufferLayout {

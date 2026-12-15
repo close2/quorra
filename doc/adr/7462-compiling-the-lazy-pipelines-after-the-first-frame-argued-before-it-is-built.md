@@ -1,7 +1,10 @@
 # 7462 — Compiling the lazy pipelines after the first frame, argued before it is built
 
-Session 2907, a measure round. Status: **proposed; not built; the build is its own round, after
-Q2408**. Rows: none. Context: ADR 7461 (the measurement), ADRs 0013, 0018, 1929; `CLAUDE.md`
+**Amended by ADR 7493 (session 2911): option 1 is accepted and built.** The owner's A2408: "yes, why
+not?" to compiling the lazy pipelines after the first frame, and to shipping `dxcompiler.dll` and
+`dxil.dll`, re-evaluated once option 1 is built and measured (ADRs 7494, 7495).
+
+Session 2907, a measure round. Status: **accepted (option 1), by A2408; built by ADR 7493**. Rows: none. Context: ADR 7461 (the measurement), ADRs 0013, 0018, 1929; `CLAUDE.md`
 principle 2 (*Nothing eager*, *Nothing on the launch path waits for warmth*);
 `raster-gpu/src/pipeline/warm.rs`.
 

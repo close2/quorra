@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use raster_scene::{Affine, BlendMode, Color, ImageFilter, ImageSpec, Point, Rect, SceneBuilder};
 
-use super::warm::WarmUpGuard;
+use super::warm::{AfterFirstFrame, PAGE_KINDS, WarmUpGuard};
 use super::{Kind, PipelineStore, WARM_FORMAT};
 use crate::device::Device;
 use crate::error::{PipelineProblem, RenderError};
@@ -92,12 +92,13 @@ fn a_running_warm_up_is_reported_as_running() {
     assert_eq!(store.warm_up(), WarmUp::Running);
 }
 
-/// Asking where the warm-up has got to does not wait for the compile lock, which the
-/// warm-up thread holds for as long as each pipeline compiles: with that lock held here,
-/// both readers still answer, and answer `Running` (the caller's ADR 1558, where a
-/// host's read of `Device::startup` at launch waited 4.1 to 4.3 ms on RADV for the warm set).
+/// Asking where the warm-up has got to does not wait for the store's lock, which the
+/// warm-up thread holds while it parses the shader modules and makes the layouts: with that
+/// lock held here, both readers still answer, and answer `Running` (the caller's ADR 1558,
+/// where a host's read of `Device::startup` at launch waited 4.1 to 4.3 ms on RADV for the
+/// warm set).
 #[test]
-fn the_warm_up_is_read_while_a_compile_holds_the_store() {
+fn the_warm_up_is_read_while_the_store_is_held() {
     let device = device();
     let (gpu, _) = device.wgpu();
     let store = PipelineStore::new(gpu.clone());
@@ -364,7 +365,13 @@ fn the_compute_lane_is_compiled_after_a_frame_only_where_asked() {
     for asked in [true, false] {
         let store = PipelineStore::new(gpu.clone());
         let warming = store
-            .spawn_warm_up(None, asked)
+            .spawn_warm_up(
+                None,
+                AfterFirstFrame {
+                    compute_lane: asked,
+                    ..AfterFirstFrame::default()
+                },
+            )
             .expect("this suite can spawn a thread");
         store.a_frame_was_completed();
         warming.join().expect("the warm-up returned");
@@ -396,7 +403,13 @@ fn a_lane_warm_up_released_before_any_frame_compiles_nothing_and_returns() {
     let (gpu, _) = device.wgpu();
     let store = PipelineStore::new(gpu.clone());
     let warming = store
-        .spawn_warm_up(None, true)
+        .spawn_warm_up(
+            None,
+            AfterFirstFrame {
+                compute_lane: true,
+                ..AfterFirstFrame::default()
+            },
+        )
         .expect("this suite can spawn a thread");
     within_patience("the warm set, while the lane waits for a frame", {
         let store = Arc::clone(&store);
@@ -470,4 +483,149 @@ fn a_device_that_asks_compiles_the_lane_after_its_first_frame() {
         matches!(device.pipelines().compute.get(), Some(Ok(_))),
         "the four pipelines build on this adapter"
     );
+}
+
+/// Whether the store holds a compiled pipeline for each of [`PAGE_KINDS`].
+fn page_kinds_compiled(store: &PipelineStore) -> [bool; 4] {
+    let state = store.lock();
+    PAGE_KINDS.map(|key| state.pipelines.contains_key(&key))
+}
+
+/// A store asked to warm the page kinds has them built by the warm-up thread once a frame is
+/// completed and not before, so the first page that needs one asks and compiles nothing; one
+/// not asked leaves every one of them to that page (ADR 7493).
+#[test]
+fn the_page_kinds_are_compiled_after_a_frame_only_where_asked() {
+    let device = device();
+    let (gpu, _) = device.wgpu();
+    for asked in [true, false] {
+        let store = PipelineStore::new(gpu.clone());
+        let warming = store
+            .spawn_warm_up(
+                None,
+                AfterFirstFrame {
+                    page_kinds: asked,
+                    ..AfterFirstFrame::default()
+                },
+            )
+            .expect("this suite can spawn a thread");
+        if asked {
+            within_patience("the warm set, while the page kinds wait for a frame", {
+                let store = Arc::clone(&store);
+                move || store.wait_until_warm()
+            });
+            assert_eq!(
+                page_kinds_compiled(&store),
+                [false; 4],
+                "no page kind compiles before a frame is completed"
+            );
+        }
+        store.a_frame_was_completed();
+        warming.join().expect("the warm-up returned");
+        assert_eq!(
+            page_kinds_compiled(&store),
+            [asked; 4],
+            "the warm-up compiles the page kinds exactly where it was asked to"
+        );
+        for (kind, format) in PAGE_KINDS {
+            let (_, compiled) = store.get(kind, format).expect("the kind builds here");
+            assert_eq!(
+                compiled.is_none(),
+                asked,
+                "a warmed kind costs its first page no compile, and an unwarmed one names its own"
+            );
+        }
+    }
+}
+
+/// A compile in flight keeps waiting only those who ask for the same pipeline: the store's lock
+/// is not held across it, so a frame that asks for a pipeline already built is answered at once
+/// while another is compiling, and the asker of the one in flight is answered when it ends
+/// (ADR 7493). The compile in flight is the test's own hold of that pipeline's slot, so the
+/// claim is decided by construction rather than by a race with a compiler.
+#[test]
+fn a_compile_in_flight_keeps_waiting_only_those_who_ask_for_it() {
+    let device = device();
+    let (gpu, _) = device.wgpu();
+    let store = PipelineStore::new(gpu.clone());
+    store
+        .get(Kind::RectOver, WARM_FORMAT)
+        .expect("the rectangle lane builds here");
+    let key = (Kind::ImageOver, WARM_FORMAT);
+    let slot = Arc::clone(store.lock().compiling.entry(key).or_default());
+    let in_flight = slot
+        .lock()
+        .expect("nobody else holds a slot of a new store");
+    let (answered, waited) = mpsc::channel();
+    let asker = thread::spawn({
+        let store = Arc::clone(&store);
+        move || {
+            let answer = store
+                .get(key.0, key.1)
+                .map(|(_, compiled)| compiled.is_some());
+            let _ = answered.send(answer);
+        }
+    });
+    within_patience("a built pipeline, while another is in flight", {
+        let store = Arc::clone(&store);
+        move || store.get(Kind::RectOver, WARM_FORMAT)
+    });
+    assert!(
+        waited.try_recv().is_err(),
+        "the asker of the pipeline in flight is still waiting for it"
+    );
+    drop(in_flight);
+    assert_eq!(
+        waited.recv_timeout(PATIENCE),
+        Ok(Ok(true)),
+        "once the slot is free the asker compiles the pipeline and names the cost"
+    );
+    asker.join().expect("the asker returned");
+    assert!(
+        store.lock().compiling.is_empty(),
+        "no slot outlives its compile"
+    );
+}
+
+/// A device that goes while the page kinds compile stops the warm-up between two compiles, so
+/// its join waits for the one in flight and no more (ADR 0018, ADR 7493). The first kind is
+/// held in flight by the test, and the device goes before it is let go.
+#[test]
+fn a_device_going_while_the_page_kinds_compile_stops_them_between_two() {
+    let device = device();
+    let (gpu, _) = device.wgpu();
+    let store = PipelineStore::new(gpu.clone());
+    let first = PAGE_KINDS[0];
+    let slot = Arc::clone(store.lock().compiling.entry(first).or_default());
+    let in_flight = slot
+        .lock()
+        .expect("nobody else holds a slot of a new store");
+    let warming = store
+        .spawn_warm_up(
+            None,
+            AfterFirstFrame {
+                page_kinds: true,
+                compute_lane: true,
+            },
+        )
+        .expect("this suite can spawn a thread");
+    store.a_frame_was_completed();
+    store.release_the_lane_warm_up();
+    drop(in_flight);
+    let (joined, returned) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = joined.send(warming.join().is_ok());
+    });
+    assert_eq!(
+        returned.recv_timeout(PATIENCE),
+        Ok(true),
+        "the released warm-up returned within {PATIENCE:?}"
+    );
+    let compiled = page_kinds_compiled(&store);
+    assert_eq!(
+        compiled.get(1..),
+        Some(&[false; 3][..]),
+        "nothing after the kind in flight was compiled"
+    );
+    assert!(store.compute.get().is_none(), "nor was the compute lane");
 }

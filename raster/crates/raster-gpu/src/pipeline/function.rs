@@ -185,7 +185,7 @@ impl PipelineStore {
             function_shaders,
             ..
         } = state;
-        let layouts = layouts.get_or_insert_with(|| Layouts::new(&self.device));
+        let layouts = &**layouts.get_or_insert_with(|| Arc::new(Layouts::new(&self.device)));
         let module = match function_modules.entry(key.shader) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {

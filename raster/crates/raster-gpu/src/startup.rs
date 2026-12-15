@@ -367,6 +367,19 @@ pub struct Options {
     /// the lane while it compiles waits for that compile rather than starting its own (the
     /// caller's ADR 2354).
     pub warm_compute_lane: bool,
+    /// Compile the page lane's kinds that are not in the warm set — the image, one-segment
+    /// stroke and shading quads and a soft mask's reduction — on the warm-up thread once the
+    /// device has completed its first frame (ADR 7493). **Off by default**, for
+    /// `warm_compute_lane`'s reason: a device that draws one page and goes, as a gate's or a
+    /// corpus run's does, would compile four pipelines for nothing and wait for the one in flight
+    /// when it is dropped.
+    ///
+    /// A host that turns pages turns it on. On Direct3D 12 WARP each of these compiles costs
+    /// 0.49 to 1.2 s, paid otherwise inside the first frame that needs it, which is a turn to
+    /// page two or three rather than page one (ADR 7461). Nothing waits for it and nothing shares
+    /// the machine with it before page one is drawn; a frame that needs a kind while it compiles
+    /// waits for that one compile, and a frame that needs only built pipelines waits for none.
+    pub warm_page_kinds: bool,
     /// Subdivide [`Timings::encode`] into geometry, staging and recording, reported
     /// through [`Timings::phases`] (the caller's feedback section 13; ADR 0023).
     ///
@@ -431,6 +444,7 @@ impl Default for Options {
             coverage: Coverage::Cpu,
             compute_assist: None,
             warm_compute_lane: false,
+            warm_page_kinds: false,
             coverage_samples: DEFAULT_COVERAGE_SAMPLES,
             instrument_encode: false,
             encode_threads: 1,

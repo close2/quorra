@@ -29,7 +29,7 @@ use super::{Device, Limits, NEXT_DEVICE_ID, StartupSteps};
 use crate::atlas::AtlasStore;
 use crate::error::DeviceError;
 use crate::layers;
-use crate::pipeline::PipelineStore;
+use crate::pipeline::{AfterFirstFrame, PipelineStore};
 use crate::resources::ResourceStore;
 use crate::startup::{self, LaunchInstance, Options, PreSteps, StartupTimings, WarmUp};
 use crate::surface::{SurfaceSlot, SurfaceState};
@@ -297,7 +297,7 @@ impl Device {
         // A surface device warms the presenting lanes in the surface's own format too,
         // so its first frame does not compile them inside itself (ADR 0043); and the
         // compute lane after the warm set, where the host asked (the caller's ADR 2354).
-        let warm_up = pipelines.spawn_warm_up(surface_state.format(), options.warm_compute_lane);
+        let warm_up = pipelines.spawn_warm_up(surface_state.format(), AfterFirstFrame::of(options));
 
         // A sampler is a descriptor, not a compilation: creating it here costs
         // startup nothing measurable and spares every frame an Option.

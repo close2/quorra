@@ -264,8 +264,15 @@ pub fn options() -> raster_gpu::Options {
     }
 }
 
-/// [`options`] for a device that draws a window, which also compiles the compute lane on raster's
-/// warm-up thread ([`raster_gpu::Options::warm_compute_lane`]).
+/// [`options`] for a device that draws a window, which also compiles the page lane's lazy kinds
+/// and the compute lane on raster's warm-up thread after the first frame
+/// ([`raster_gpu::Options::warm_page_kinds`], [`raster_gpu::Options::warm_compute_lane`]).
+///
+/// **A window turns pages, and the first page with an image, a stroked rule or a shading
+/// compiled that kind inside its own frame**: 0.49, 1.1 and 1.2 s on Direct3D 12 WARP, a turn
+/// to page two or three that lagged where page one did not (ADR 7461). Asked here they compile
+/// once page one has been drawn, so the launch path is unchanged and a later turn finds them
+/// built, or waits for the one compile still in flight (ADR 7493).
 ///
 /// **A window takes the compute lane on every moved view of a hardware adapter** (ADR 0700's
 /// `lane_for`), so its first zoom's first frame compiled the lane's four pipelines inside itself,
@@ -278,6 +285,7 @@ pub fn options() -> raster_gpu::Options {
 pub fn window_options() -> raster_gpu::Options {
     raster_gpu::Options {
         warm_compute_lane: true,
+        warm_page_kinds: true,
         ..options()
     }
 }
