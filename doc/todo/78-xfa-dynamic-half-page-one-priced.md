@@ -245,7 +245,7 @@ declined by name.
 — a fixed `w` or a `maxW`; an unbounded width is one line — with `rl-tb` its mirror (pages 280–282);
 members' own offsets and anchors ignored (280); a grown member moving the next (284–285); a member of a
 `tb` parent aligned by its own `hAlign` (282–284, 845); an exclusion group taking its parent's flow
-unless it states a `layout` (268, 280). Tables and rows (327), a member aligned against a tiled flow
+unless it states a `layout` (268, 280). A member aligned against a tiled flow
 (283–284 show it only in figures), a rotated member (286), and content past a bounded height (280) are
 declined by name.
 
@@ -270,12 +270,18 @@ an ordered page set nested in an ordered one by its occurrences, a qualified one
 that terminates the set left (309–311). A SOM leader, a subform set as leader, an overflow target and
 a qualified set in an ordered one are declined by name; a missing leader is warned (323).
 
+**Built (ADR 7669)**, tables, orphans and widows: a `table`'s rows aligned into columns of
+`columnWidths` or the widest cell, a row as tall as its tallest cell, `colSpan` with `-1`, `rl-row`,
+a non-row member unadjusted, nested tables (pages 327–332); a row kept in one content area unless
+it says otherwise, and a row as a table's overflow leader or trailer laid in its columns (291, 332);
+a paragraph's `orphans` and `widows` at a cut (67, 291, 801, 803); adhesion through a subform set,
+which has no node of its own (357). A row outside a table is declined by name; a column only
+spanning cells reach (331) is warned of.
+
 **The next slices, in order**:
-1. **Tables**: tables and rows (pages 327–332); then `orphans` and `widows` (291) and adhesion
-   through a subform set (357).
-2. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
+1. **Drawing**: borders, fills, captions, each `ui`, the figures and images, barcodes — each
    construction not drawn declined by name, which is what lets ADR 4294's switch be wired.
-3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
+2. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 
 ## 5. The order, and the first requirement

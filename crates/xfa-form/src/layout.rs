@@ -1,6 +1,6 @@
-//! XFA 3.3's layout processor, its positioned and flowing layouts and its pagination: the merged
-//! Form DOM placed on pages as a tree of nodes with absolute positions, which a host converts
-//! into what it draws (A1607, ADRs 4278, 7605 and 7613).
+//! XFA 3.3's layout processor, its positioned and flowing layouts, its tables and its pagination:
+//! the merged Form DOM placed on pages as a tree of nodes with absolute positions, which a host
+//! converts into what it draws (A1607, ADRs 4278, 7605, 7613 and 7669).
 //!
 //! Page 264 says the whole of positioned layout in one sentence: each content area lies at an
 //! absolute position on a page, each subform relative to a content area and each object relative
@@ -47,9 +47,15 @@
 //!   the same from the right (page 282); a member of a `tb` parent aligned by its own `hAlign`
 //!   (pages 282–284 and 845); an exclusion group taking its parent's strategy unless it states
 //!   one (pages 268 and 280), and an `area` always positioned (page 268);
+//! - **tables** — a `table` subform's rows one below another and each row's cells, `row` left to
+//!   right or `rl-row` right to left, aligned into columns as wide as `columnWidths` states or as
+//!   the widest cell, each spanning its `colSpan`, each row as tall as its tallest cell (pages
+//!   327–332); the `table` module says how;
 //! - **pagination** — a flowing root subform poured into its first page set's content areas in
 //!   document order and onto pages by the set's strategy, split where page 291's rules and page
-//!   294's consensus allow, moved whole where they do not, kept by `keep`, and broken by
+//!   294's consensus allow and a paragraph's `orphans` and `widows` keep, a table's row kept
+//!   whole unless it says otherwise, moved whole where they do not, kept by `keep` — through a
+//!   subform set, which has no box of its own (page 357) — and broken by
 //!   `breakBefore`, `breakAfter` and `break` (pages 269–270 and 290–314), page sets nested in it
 //!   entered by their occurrences or a break (pages 309–311); the `paginate` module says each rule
 //!   with its page;
@@ -58,12 +64,12 @@
 //!   space an overflow trailer reserves (pages 314–326); the `leaders` module says how they are
 //!   made.
 //!
-//! **What it does not place yet is said, never guessed.** A table and its rows (page 327) have
-//! their members declined by name; content flowed past a container's bounded height is placed
-//! and declined, because page 280 splits it into the next content area (page 290); a break
-//! inside a positioned or tiled container, a break target or a leader named by a SOM expression,
-//! a subform set as a leader, an overflow target and a break decided by a script are declined by
-//! name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
+//! **What it does not place yet is said, never guessed.** A row outside a table (page 327) is
+//! declined by name and its cells placed left to right; content flowed past a container's
+//! bounded height is placed and declined, because page 280 splits it into the next content area
+//! (page 290); a break inside a positioned or tiled container, a break target or a leader named
+//! by a SOM expression, a subform set as a leader, an overflow target and a break decided by a
+//! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
 //! layout does not read — an image, a barcode, a signature, a password, rich text — an inline
 //! caption, `radix` alignment, a tab's stops, and a broken line holding a character whose own
@@ -302,6 +308,10 @@ fn lay_out_counting(
         flows: BTreeMap::new(),
         layout: Layout::default(),
         looked_at: 0,
+        plans: BTreeMap::new(),
+        aligning: table::Aligning::default(),
+        paragraphs: BTreeMap::new(),
+        leading_table: None,
     };
     if let Some(root) = run.form.iter().position(|node| node.parent.is_none()) {
         run.paginate(root)?;
@@ -393,6 +403,26 @@ struct Run<'a> {
     laid_roots: BTreeMap<usize, usize>,
     /// The leader and trailer instances being laid out, one inside another.
     laying: Vec<usize>,
+    /// Each table's columns and rows by its Form DOM node, measured once at their natural sizes
+    /// (page 329; the `table` module), and each row laid alone against a table's columns.
+    plans: BTreeMap<usize, table::Plan>,
+    /// The tables, rows and cells being laid out against a plan.
+    aligning: table::Aligning,
+    /// Beside each node that holds text, each of its runs' paragraph, for page 291's orphans and
+    /// widows.
+    paragraphs: BTreeMap<usize, Vec<Tag>>,
+    /// The table, by its Form DOM node, whose overflow leaders and trailers are being laid out: a
+    /// row among them takes its columns (page 332).
+    leading_table: Option<usize>,
+}
+
+/// Which paragraph of its node a text run sets a line of, and that paragraph's `orphans` and
+/// `widows` (pages 291, 801 and 803).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Tag {
+    paragraph: usize,
+    orphans: u32,
+    widows: u32,
 }
 
 /// A flowing layout this module places (pages 280–282).
@@ -405,9 +435,26 @@ enum Flow {
     LeftToRight,
     /// `rl-tb`: the same from the right (page 282).
     RightToLeft,
+    /// `table`: its rows one below another, each cell aligned in its column (pages 327–332).
+    Table,
+    /// `row`: a table's row, its cells left to right in the table's columns (page 327).
+    Row,
+    /// `rl-row`: the same from the right (page 327).
+    RightToLeftRow,
 }
 
 impl Flow {
+    /// Whether the flow places its members one below another, as `tb` does and a table its rows
+    /// (pages 280 and 329).
+    fn downward(self) -> bool {
+        matches!(self, Self::TopToBottom | Self::Table)
+    }
+
+    /// Whether the flow is a table's row (page 327).
+    fn row(self) -> bool {
+        matches!(self, Self::Row | Self::RightToLeftRow)
+    }
+
     /// The flow a container's `strategy` names: `None` for positioned layout, and what a
     /// strategy this layout does not place yet is, by name.
     fn of(strategy: &Strategy) -> Result<Option<Self>, &'static str> {
@@ -417,10 +464,9 @@ impl Flow {
                 "tb" => Ok(Some(Self::TopToBottom)),
                 "lr-tb" => Ok(Some(Self::LeftToRight)),
                 "rl-tb" => Ok(Some(Self::RightToLeft)),
-                "table" | "row" | "rl-row" => Err(
-                    "lays its content out as a table or a row (page 327), which this layout does \
-                     not place yet",
-                ),
+                "table" => Ok(Some(Self::Table)),
+                "row" => Ok(Some(Self::Row)),
+                "rl-row" => Ok(Some(Self::RightToLeftRow)),
                 _ => Err("names a layout the template grammar does not list (page 846)"),
             },
         }
@@ -441,11 +487,8 @@ impl Run<'_> {
     /// template container's `draw`s, in document order — inside the layout node `parent`.
     fn lay_members(&mut self, form: usize, parent: usize) -> Result<(), LayoutError> {
         let template = self.template;
-        let Some(container) = self
-            .form
-            .get(form)
-            .and_then(|node| template.get(node.template))
-        else {
+        // A leader's or trailer's instance is the layout's own, numbered after the Form DOM's.
+        let Some(container) = self.node(form).and_then(|node| template.get(node.template)) else {
             return Ok(());
         };
         // The Form DOM children grouped by their template container, each group in document order,
@@ -478,8 +521,17 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Lays out the Form DOM node `form`, a container, inside the layout node `parent`.
+    /// Lays out the Form DOM node `form`, a container, inside the layout node `parent`: a table,
+    /// or a row laid alone against one, twice — at its natural sizes, then aligned (page 329).
     fn lay_container(&mut self, form: usize, parent: usize) -> Result<(), LayoutError> {
+        match self.alignment(form, parent) {
+            Some(columns) => self.lay_aligned(form, parent, columns),
+            None => self.lay_container_once(form, parent),
+        }
+    }
+
+    /// Lays out the Form DOM node `form`, a container, inside the layout node `parent`, once.
+    fn lay_container_once(&mut self, form: usize, parent: usize) -> Result<(), LayoutError> {
         let template = self.template;
         let Some(node) = self.node(form) else {
             return Ok(());
@@ -576,8 +628,7 @@ impl Run<'_> {
         match flow {
             Ok(flow) => {
                 if let Some(flow) = flow {
-                    self.flowing.insert(at, (flow, Vec::new()));
-                    self.flows.insert(at, flow);
+                    self.flow_opened(at, form, parent, flow);
                 }
                 // not a repair: page 625 gives only a subform a bookend; any other has none.
                 let bookend = bookend.unwrap_or_default();
@@ -589,6 +640,51 @@ impl Run<'_> {
         }
         self.close(&object, at);
         Ok(())
+    }
+
+    /// The node `at` of the Form DOM node `form`, in `parent`, opened as a flow by `flow`: a table
+    /// aligned where its plan is held, and a row outside a table declined (page 327).
+    fn flow_opened(&mut self, at: usize, form: usize, parent: usize, flow: Flow) {
+        self.flowing.insert(at, (flow, Vec::new()));
+        self.flows.insert(at, flow);
+        if flow == Flow::Table {
+            self.aligning.table_opened(at, form, &self.plans);
+        }
+        if flow.row() && !self.flows_as(parent, Flow::Table) {
+            self.row_outside_a_table(form, at);
+        }
+    }
+
+    /// The text of the node `at`: its caption's, set in `caption_region` where it is drawn, then
+    /// its own `block` set in `usable`, each run's paragraph kept for page 291's orphans and
+    /// widows.
+    fn set_all(
+        &mut self,
+        at: usize,
+        (caption, caption_region): (Option<Captioned<'_>>, Rect),
+        (object, block, usable): (&Object<'_>, Option<Block>, Rect),
+    ) -> Vec<TextRun> {
+        let mut text = Vec::new();
+        let mut tags = Vec::new();
+        let mut paragraph = 0;
+        if let Some(caption) = caption
+            && let Some(block) = caption.block
+            && caption.drawn
+        {
+            let region = inset(caption_region, caption.margin);
+            let set = self.set(block, region, caption.font, caption.para);
+            paragraph = tag(&mut tags, &set, caption.para, paragraph);
+            text.extend(set.into_iter().map(|(run, _)| run));
+        }
+        if let Some(block) = block {
+            let set = self.set(block, usable, object.font, object.para);
+            tag(&mut tags, &set, object.para, paragraph);
+            text.extend(set.into_iter().map(|(run, _)| run));
+        }
+        if !tags.is_empty() {
+            self.paragraphs.insert(at, tags);
+        }
+        text
     }
 
     /// What a field's content is by its `ui` (Appendix B, pages 1512–1517): the button's size
@@ -804,22 +900,47 @@ impl Run<'_> {
         if matches!(object.presence, Presence::Hidden | Presence::Inactive) {
             return Ok(None);
         }
-        self.push(Node {
+        // Page 330: a cell after one that spans every remaining column is not displayed.
+        let cell = self.aligning.next_cell(parent, &self.plans);
+        if cell == table::Next::Hidden {
+            return Ok(None);
+        }
+        let at = self.push(Node {
             source: object.source,
             parent: Some(parent),
             extent: Rect::default(),
             content: Rect::default(),
             visible: object.presence == Presence::Visible,
             text: Vec::new(),
-        })
-        .map(Some)
+        })?;
+        if let table::Next::Allotted(cell) = cell {
+            self.aligning.cells.insert(at, cell);
+        }
+        if matches!(Flow::of(&object.box_model.strategy), Ok(Some(flow)) if flow.row()) {
+            self.aligning.row_opened(at, parent, &self.plans);
+        }
+        Ok(Some(at))
     }
 
     /// Sizes and places the node `at` of `object` once its members are laid out: its content's
     /// natural size, its fixed or growable extent, its anchor, its margins and its text, every
     /// rectangle relative to its parent's nominal content region until `finish_page`.
     fn close(&mut self, object: &Object<'_>, at: usize) {
-        let box_model = object.box_model;
+        // Page 329: a cell aligned in its table is allotted its columns' width and its row's
+        // height, which it takes as a fixed `w` and `h` (pages 275 and 329).
+        let allotted;
+        let box_model = match self.aligning.cells.get(&at) {
+            Some(cell) => {
+                allotted = BoxModel {
+                    w: Some(cell.w),
+                    h: Some(cell.h),
+                    ..object.box_model.clone()
+                };
+                &allotted
+            }
+            None => object.box_model,
+        };
+        self.aligning.closed(at);
         let margin = if object.margined {
             box_model.margin
         } else {
@@ -898,17 +1019,7 @@ impl Run<'_> {
             Some(caption) => caption.split(content),
             None => (content, content),
         };
-        let mut text = Vec::new();
-        if let Some(caption) = caption
-            && let Some(block) = caption.block
-            && caption.drawn
-        {
-            let region = inset(caption_region, caption.margin);
-            text.extend(self.set(block, region, caption.font, caption.para));
-        }
-        if let Some(block) = block {
-            text.extend(self.set(block, usable, object.font, object.para));
-        }
+        let text = self.set_all(at, (caption, caption_region), (object, block, usable));
         // Members were placed relative to this node's content region; they move with it in
         // `finish_page`, which adds each parent's content origin to its children.
         let parent = self.nodes.get_mut(at).and_then(|node| {
@@ -958,7 +1069,11 @@ impl Run<'_> {
     fn members_fill(&mut self, at: usize, room: Option<f64>) -> (Option<Flowed>, (f64, f64)) {
         match self.flowing.remove(&at) {
             Some((flow, members)) => {
-                let flowed = self.flow(flow, &members, room);
+                let flowed = if flow.row() {
+                    self.row(at, flow, &members)
+                } else {
+                    self.flow(flow, &members, room)
+                };
                 let fill = (flowed.width, flowed.height);
                 (Some(flowed), fill)
             }
@@ -982,7 +1097,7 @@ impl Run<'_> {
             let Some(extent) = self.nodes.get(member).map(|node| node.extent) else {
                 continue;
             };
-            if flow == Flow::TopToBottom {
+            if flow.downward() {
                 placed.push((member, 0.0, y));
                 y += extent.h;
                 width = width.max(extent.w);
@@ -1036,10 +1151,15 @@ impl Run<'_> {
                 );
             }
             let x = match (flowed.flow, h_align) {
-                (Flow::TopToBottom, None | Some(HAlign::Left)) => 0.0,
-                (Flow::TopToBottom, Some(HAlign::Center)) => (usable.w - extent.w) / 2.0,
-                (Flow::TopToBottom, Some(HAlign::Right)) => usable.w - extent.w,
-                (Flow::TopToBottom, Some(_)) => {
+                // Page 329: a cell lies in its columns, whatever it aligns itself by.
+                (Flow::Row, _) => along,
+                (Flow::RightToLeftRow, _) => usable.w - along - extent.w,
+                (Flow::TopToBottom | Flow::Table, None | Some(HAlign::Left)) => 0.0,
+                (Flow::TopToBottom | Flow::Table, Some(HAlign::Center)) => {
+                    (usable.w - extent.w) / 2.0
+                }
+                (Flow::TopToBottom | Flow::Table, Some(HAlign::Right)) => usable.w - extent.w,
+                (Flow::TopToBottom | Flow::Table, Some(_)) => {
                     self.remark_on(
                         source,
                         "aligns itself by justify, justifyAll or radix, which page 845 defines \
@@ -1208,16 +1328,18 @@ impl Run<'_> {
     /// the same but for a paragraph's last line, which sets left (page 60). A line's baseline
     /// lies its font's descent above the bottom of its line height, so that a `lineHeight`
     /// greater than the font's adds its space above the glyphs (ADR 7581).
-    fn set(&self, block: Block, region: Rect, font: &Font, para: &Para) -> Vec<TextRun> {
+    fn set(&self, block: Block, region: Rect, font: &Font, para: &Para) -> Vec<(TextRun, usize)> {
         let mut y = match para.v_align {
             VAlign::Top => region.y,
             VAlign::Middle => region.y + (region.h - block.height) / 2.0,
             VAlign::Bottom => region.bottom() - block.height,
         };
         let mut runs = Vec::with_capacity(block.lines.len());
+        let mut paragraph = 0_usize;
         for (at, line) in block.lines.into_iter().enumerate() {
             if line.first && at > 0 {
                 y += block.between;
+                paragraph = paragraph.saturating_add(1);
             }
             let indent = if line.first { para.text_indent } else { 0.0 };
             let left = region.x + para.margin_left + indent;
@@ -1230,7 +1352,7 @@ impl Run<'_> {
                 HAlign::Left | HAlign::Center | HAlign::Right | HAlign::Radix => false,
             };
             if spread && let Some(spread) = self.spread(&line.text, font, left, right, baseline) {
-                runs.extend(spread);
+                runs.extend(spread.into_iter().map(|run| (run, paragraph)));
                 continue;
             }
             let x = match para.h_align {
@@ -1238,13 +1360,16 @@ impl Run<'_> {
                 HAlign::Center => left + (right - left - line.reach) / 2.0,
                 HAlign::Left | HAlign::Justify | HAlign::JustifyAll | HAlign::Radix => left,
             };
-            runs.push(TextRun {
-                text: line.text,
-                font: font.clone(),
-                x,
-                baseline,
-                advance: line.advance,
-            });
+            runs.push((
+                TextRun {
+                    text: line.text,
+                    font: font.clone(),
+                    x,
+                    baseline,
+                    advance: line.advance,
+                },
+                paragraph,
+            ));
         }
         runs
     }
@@ -1439,6 +1564,22 @@ impl Run<'_> {
     }
 }
 
+/// Adds to `tags` a tag for each run of `set`, its paragraph counted on from `first` and set by
+/// `para`; answers the first paragraph after them.
+fn tag(tags: &mut Vec<Tag>, set: &[(TextRun, usize)], para: &Para, first: usize) -> usize {
+    let mut next = first;
+    for &(_, paragraph) in set {
+        let paragraph = first.saturating_add(paragraph);
+        tags.push(Tag {
+            paragraph,
+            orphans: para.orphans,
+            widows: para.widows,
+        });
+        next = paragraph.saturating_add(1);
+    }
+    next
+}
+
 /// Moves every node's rectangles and text from its parent's content region to the page, parents
 /// first.
 fn absolute(nodes: &mut [Node]) {
@@ -1614,6 +1755,7 @@ fn label(container: &Container) -> String {
 
 mod leaders;
 mod paginate;
+mod table;
 
 #[cfg(test)]
 mod tests;

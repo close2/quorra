@@ -217,6 +217,7 @@ impl<'a> Run<'a> {
         self.reach.clear();
         self.flowing.clear();
         self.flows.clear();
+        self.paragraphs.clear();
         super::absolute(&mut nodes);
         let (dx, dy) = nodes
             .get(1)

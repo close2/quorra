@@ -150,6 +150,13 @@ pub struct BoxModel {
     pub h_align: Option<HAlign>,
     /// `rotate`, in degrees counterclockwise, zero where absent (page 732).
     pub rotate: f64,
+    /// `colSpan`, where it states one: how many columns of a table the object spans as a cell of
+    /// a row, `-1` every column that remains (pages 330, 606, 681, 729 and 844); page 330 makes an
+    /// absent one one.
+    pub col_span: Option<i64>,
+    /// `columnWidths`: a table's column widths in order, `None` for a `-1`, which fits the column
+    /// to its widest cell (pages 327 and 844); empty where absent.
+    pub column_widths: Vec<Option<f64>>,
 }
 
 impl BoxModel {
@@ -211,6 +218,34 @@ impl BoxModel {
                 0.0
             }),
         };
+        // Page 330: `colSpan` is a positive integer or `-1`; zero, which page 330 forbids, and
+        // anything else unusable is noted and read as absent.
+        let col_span = match element.attribute("colSpan").map(str::trim) {
+            None | Some("") => None,
+            Some(value) => match value.parse::<i64>() {
+                Ok(span) if span > 0 || span == -1 => Some(span),
+                _ => {
+                    note(noted, Noted::AttributeUnusable);
+                    None
+                }
+            },
+        };
+        // Page 844: space-separated tokens, each a measurement or `-1`; one that is neither is
+        // noted and read as `-1`, the width page 327 gives a column the list does not state.
+        let column_widths = element.attribute("columnWidths").map_or_default(|list| {
+            list.split_whitespace()
+                .map(|token| {
+                    if token == "-1" {
+                        return None;
+                    }
+                    let width = measurement(token).filter(|&points| points >= 0.0);
+                    if width.is_none() {
+                        note(noted, Noted::AttributeUnusable);
+                    }
+                    width
+                })
+                .collect()
+        });
         Self {
             x,
             y,
@@ -226,6 +261,8 @@ impl BoxModel {
             layout_stated: stated.is_some_and(|value| !value.is_empty()),
             h_align,
             rotate,
+            col_span,
+            column_widths,
         }
     }
 }
@@ -479,6 +516,12 @@ pub struct Para {
     pub line_height: Option<f64>,
     /// `textIndent`: the first line's position against the others.
     pub text_indent: f64,
+    /// `orphans`: the fewest lines of a paragraph a split leaves above itself (pages 291 and
+    /// 801); zero, its default, means one.
+    pub orphans: u32,
+    /// `widows`: the fewest lines of a paragraph a split carries below itself (pages 291 and
+    /// 803); zero, its default, means one.
+    pub widows: u32,
 }
 
 impl Para {
@@ -522,6 +565,15 @@ impl Para {
                 VAlign::Top
             }
         };
+        let mut lines = |name: &str| match para.attribute(name).map(str::trim) {
+            // not a repair: pages 801 and 803 give an absent `orphans` or `widows` zero.
+            None | Some("") => 0,
+            Some(value) => value.parse::<u32>().unwrap_or_else(|_| {
+                note(noted, Noted::AttributeUnusable);
+                0
+            }),
+        };
+        let (orphans, widows) = (lines("orphans"), lines("widows"));
         Self {
             h_align,
             v_align,
@@ -531,6 +583,8 @@ impl Para {
             space_below,
             line_height,
             text_indent,
+            orphans,
+            widows,
         }
     }
 }

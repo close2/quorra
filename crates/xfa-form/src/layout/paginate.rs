@@ -6,13 +6,16 @@
 //! so moving the rest of a flow to the next content area moves every later member by the same
 //! distance; pagination is therefore a choice of *cuts*, heights in the galley, each the top of
 //! what the next content area holds. A cut is where every object it crosses may split (pages
-//! 290–294): between the lines of text (page 291), never through a barcode, a figure, an image, a
+//! 290–294): between the lines of text (page 291), leaving a paragraph's `orphans` above and its
+//! `widows` below (pages 67, 801 and 803), never through a barcode, a figure, an image, a
 //! widget or rotated text (page 291), never within a top or bottom margin (page 291), nowhere in
 //! an object kept intact (page 292), and inside a container only where every member it crosses
 //! agrees — page 294's consensus, the cut creeping upward until none objects. An object that
 //! cannot split at the bottom of a content area is moved whole to the next one, which is the cut
-//! at its top (page 290). Two siblings that adhere (pages 311–314) cannot be cut apart, so the cut
-//! creeps into the first of them.
+//! at its top (page 290); a table's row is such an object unless it says otherwise (page 291),
+//! and a table is cut between its rows like a `tb` flow. Two siblings that adhere (pages 311–314)
+//! cannot be cut apart, so the cut creeps into the first of them; a subform set has no node of its
+//! own, so the subforms it holds are siblings of those beside it, as page 357 has them.
 //!
 //! The content areas are taken in document order within a page area (page 294), then pages by
 //! the page set's strategy (pages 295–310): `orderedOccurrence` by each page area's and the page
@@ -32,7 +35,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Flow, LayoutError, Node, Page, Rect, Remark, Run, Source};
+use super::{Flow, LayoutError, Node, Page, Rect, Remark, Run, Source, Tag};
 use crate::template::{
     Blank, Break, BreakTo, Class, Fixed, Keeping, Member, PagePosition, Pagination, Parity,
 };
@@ -55,6 +58,8 @@ pub(super) struct Galley {
     reach: Vec<f64>,
     /// Each node's own lines of text, their tops and bottoms: page 291 splits between them.
     lines: Vec<Vec<(f64, f64)>>,
+    /// Beside each node's lines, each one's paragraph, its orphans and its widows (page 291).
+    paragraphs: Vec<Vec<Tag>>,
     /// Each node's flow, `None` where it lays out positioned.
     flows: Vec<Option<Flow>>,
     /// How each node may be cut, by its content and its `keep`.
@@ -125,24 +130,26 @@ impl Galley {
     }
 
     /// Page 291: a line of text is not cut through; a cut that would cross one moves to the
-    /// bottom of the line above it, the lowest descender, or to the line's top where none is.
+    /// bottom of the line above it, the lowest descender, or to the line's top where none is. A
+    /// cut inside a paragraph keeps its orphans and widows, or moves above the paragraph.
     fn lines_cut(&self, at: usize, mut y: f64) -> f64 {
         let Some(lines) = self.lines.get(at) else {
             return y;
         };
-        while let Some(&(top, _)) = lines
-            .iter()
-            .find(|&&(top, bottom)| top < y - EPSILON && y < bottom - EPSILON)
-        {
-            // not a repair: page 291 splits below a line; with none above, the line's own top.
-            y = lines
+        let tags = self.paragraphs.get(at).map_or(&[][..], Vec::as_slice);
+        loop {
+            let was = y;
+            while let Some(&(top, _)) = lines
                 .iter()
-                .map(|&(_, bottom)| bottom)
-                .filter(|&bottom| bottom <= top + EPSILON)
-                .reduce(f64::max)
-                .unwrap_or(top);
+                .find(|&&(top, bottom)| top < y - EPSILON && y < bottom - EPSILON)
+            {
+                y = line_above(lines, top);
+            }
+            y = paragraph_cut(lines, tags, y);
+            if was - y <= EPSILON {
+                return y;
+            }
         }
-        y
     }
 
     /// Page 294's consensus: the highest cut every member of `at` accepts at or above `y`.
@@ -156,7 +163,13 @@ impl Galley {
     /// Pages 311–314: a cut between two members of a `tb` flow that adhere moves into the first,
     /// so that its last fragment and the next one's first share a content area.
     fn adhesion_cut(&self, at: usize, y: f64, same_page: bool) -> f64 {
-        if self.flows.get(at).copied().flatten() != Some(Flow::TopToBottom) {
+        if !self
+            .flows
+            .get(at)
+            .copied()
+            .flatten()
+            .is_some_and(Flow::downward)
+        {
             return y;
         }
         let members = self.children.get(at).map_or(&[][..], Vec::as_slice);
@@ -1212,8 +1225,13 @@ impl Run<'_> {
         self.reach.clear();
         self.flowing.clear();
         let flows = std::mem::take(&mut self.flows);
+        let mut tagged = std::mem::take(&mut self.paragraphs);
         super::absolute(&mut nodes);
         let count = nodes.len();
+        // not a repair: a node that sets no text has no paragraph.
+        let paragraphs = (0..count)
+            .map(|at| tagged.remove(&at).unwrap_or_default())
+            .collect();
         let mut children = vec![Vec::new(); nodes.len()];
         for (at, node) in nodes.iter().enumerate() {
             if let Some(list) = node.parent.and_then(|parent| children.get_mut(parent)) {
@@ -1259,6 +1277,7 @@ impl Run<'_> {
             children,
             reach,
             lines,
+            paragraphs,
             flows,
             rules,
         })
@@ -1289,6 +1308,16 @@ impl Run<'_> {
                     // Page 292: a subform in a positioned container is kept intact unless it
                     // says otherwise. The root subform's container is the content area, which
                     // pages 292 and 296 pour a flowing root across, so it is not.
+                    // Page 291: a row of a table is kept in one content area unless it says
+                    // otherwise.
+                    Class::Subform
+                        if matches!(
+                            Flow::of(&container.box_model.strategy),
+                            Ok(Some(flow)) if flow.row()
+                        ) =>
+                    {
+                        (rotated, Keeping::ContentArea)
+                    }
                     Class::Subform => (
                         rotated,
                         if in_flow || root {
@@ -1352,6 +1381,8 @@ impl Run<'_> {
             if let Some(flag) = overflow.subform.get_mut(at) {
                 *flag = true;
             }
+            // Page 332: a table's leader or trailer may be a row, which takes its columns.
+            self.leading_table = self.plans.contains_key(&form).then_some(form);
             let lists = [
                 container.paging.overflow.leader.clone(),
                 container.paging.overflow.trailer.clone(),
@@ -1392,6 +1423,7 @@ impl Run<'_> {
                 }
             }
         }
+        self.leading_table = None;
         Ok(overflow)
     }
 
@@ -1481,7 +1513,12 @@ impl Run<'_> {
                 continue;
             }
             stack.push((at, true, chained));
-            let flows_down = galley.flows.get(at).copied().flatten() == Some(Flow::TopToBottom);
+            let flows_down = galley
+                .flows
+                .get(at)
+                .copied()
+                .flatten()
+                .is_some_and(Flow::downward);
             for &member in galley
                 .children
                 .get(at)
@@ -2078,6 +2115,7 @@ impl Run<'_> {
         self.reach.clear();
         self.flowing.clear();
         self.flows.clear();
+        self.paragraphs.clear();
         super::absolute(&mut placed);
         Ok(Some((page, placed)))
     }
@@ -2233,4 +2271,72 @@ fn cut_to(
             })
             .collect(),
     }
+}
+
+/// The bottom of the lowest of `lines` that ends at or above `top`, the lowest descender (page
+/// 291); `top` itself where none does.
+fn line_above(lines: &[(f64, f64)], top: f64) -> f64 {
+    // not a repair: page 291 splits below a line; with none above, the line's own top.
+    lines
+        .iter()
+        .map(|&(_, bottom)| bottom)
+        .filter(|&bottom| bottom <= top + EPSILON)
+        .reduce(f64::max)
+        .unwrap_or(top)
+}
+
+/// A cut at `y` between the lines `lines`, each of the paragraph its tag in `tags` names, moved
+/// where a paragraph's orphans and widows allow it (pages 67, 291, 801 and 803), zero meaning
+/// one: a cut that leaves fewer than `orphans` of the paragraph's lines above it moves above the
+/// paragraph, and one that carries fewer than `widows` below moves up a line, which the caller
+/// repeats until the cut holds. A paragraph's runs are consecutive, and a run of a justified line
+/// shares the line's top with the others of its line.
+fn paragraph_cut(lines: &[(f64, f64)], tags: &[Tag], y: f64) -> f64 {
+    let mut start = 0;
+    while start < lines.len() {
+        let Some(tag) = tags.get(start).copied() else {
+            return y;
+        };
+        let end = tags
+            .iter()
+            .skip(start)
+            .position(|other| other.paragraph != tag.paragraph)
+            .map_or(tags.len().min(lines.len()), |length| {
+                start.saturating_add(length)
+            });
+        // not a repair: `end` is held to the lines' count above, so the slice is never empty for
+        //   want of them.
+        let paragraph = lines.get(start..end).unwrap_or_default();
+        start = end;
+        let (Some(first), Some(last)) = (
+            paragraph.iter().map(|&(top, _)| top).reduce(f64::min),
+            paragraph.iter().map(|&(_, bottom)| bottom).reduce(f64::max),
+        ) else {
+            continue;
+        };
+        if y <= first + EPSILON || y >= last - EPSILON {
+            continue;
+        }
+        let (mut above, mut below, mut previous) = (0_u32, 0_u32, None::<f64>);
+        let mut lowest_above = first;
+        for &(top, bottom) in paragraph {
+            if previous.is_some_and(|previous| (top - previous).abs() <= EPSILON) {
+                continue;
+            }
+            previous = Some(top);
+            if bottom <= y + EPSILON {
+                above = above.saturating_add(1);
+                lowest_above = top;
+            } else {
+                below = below.saturating_add(1);
+            }
+        }
+        if above < tag.orphans.max(1) {
+            return line_above(lines, first);
+        }
+        if below < tag.widows.max(1) {
+            return line_above(lines, lowest_above);
+        }
+    }
+    y
 }

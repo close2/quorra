@@ -317,26 +317,19 @@ fn flowing_past_a_bounded_height_is_declined_by_name() {
     assert_eq!(declined(&layout), ["S"]);
 }
 
-/// Page 327 and slice 3: a table and its rows are not placed yet, and say so by name rather than
-/// placing their members by offsets a flowed layout ignores; a value the grammar does not list
-/// (page 846) is declined the same way.
+/// Page 846: a `layout` the template grammar does not list is declined by name rather than
+/// placing its members by offsets a flowed layout ignores. A table and its rows are placed (the
+/// `tables` tests).
 #[test]
-fn a_table_and_an_unlisted_layout_are_declined_by_name() {
-    for layout in ["table", "row", "rl-row", "diagonal"] {
-        let (_, laid) = laid_with(
-            &format!("layout=\"{layout}\""),
-            &block("D", "1in", "1in"),
-            "",
-        );
-        assert_eq!(declined(&laid), ["A"], "{layout}");
-        assert!(
-            laid.pages[0]
-                .nodes
-                .iter()
-                .all(|node| !matches!(node.source, super::super::Source::Draw(_))),
-            "{layout}"
-        );
-    }
+fn an_unlisted_layout_is_declined_by_name() {
+    let (_, laid) = laid_with("layout=\"diagonal\"", &block("D", "1in", "1in"), "");
+    assert_eq!(declined(&laid), ["A"]);
+    assert!(
+        laid.pages[0]
+            .nodes
+            .iter()
+            .all(|node| !matches!(node.source, super::super::Source::Draw(_)))
+    );
 }
 
 /// Page 286: a rotated member is flowed along the turned axes, which this layout does not turn,

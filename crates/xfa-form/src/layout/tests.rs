@@ -16,6 +16,7 @@ mod flowed;
 mod leaders;
 mod page_sets;
 mod paginated;
+mod tables;
 
 /// Points in an inch and in a centimetre (page 37).
 const IN: f64 = 72.0;
