@@ -947,7 +947,148 @@ pub struct Decided {
     /// the annotations `annotation-printing` writes Print into all marking nothing (ADR 4853).
     /// Said beside the loss, so whoever authorises it, or a profile's author, knows the cost.
     pub in_this_file: Option<&'static str>,
+    /// The ecosystem's tolerance of the places the input failed, where the validator's finding
+    /// carried one (ADRs 7509, 7789).
+    ///
+    /// Said beside the decision and never in place of it: the requirement is still failed, and
+    /// the decision is the one a finding without a tolerance gets. `None` where no place carried
+    /// one, which says no tolerance was argued and not that the departure is breakage.
+    pub tolerated: Option<Tolerated>,
 }
+
+/// What the validator said the rest of the PDF world tolerates of one failed requirement, carried
+/// across to the decision that answers it (ADR 7789).
+///
+/// **Evidence about the ecosystem, never a reading of the standard**
+/// ([`pdf_archive::tolerance`]): a conversion answers a tolerated finding exactly as it answers
+/// any other, because ISO 19005 states a `shall` and no tolerance is an erratum
+/// (`doc/questions/A2355`, amended). What this adds is the fact a person deciding on the loss
+/// needs: that what the decision costs is spent on a departure other readers, standards or
+/// validators accept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tolerated {
+    /// Whether every place the requirement failed carries a tolerance and the validator kept
+    /// every place ([`pdf_archive::Judgement::tolerated`]).
+    pub wholly: bool,
+    /// How many of the kept places carry one.
+    pub places: usize,
+    /// Each distinct tolerance, in the order the validator found it, with its evidence as the
+    /// validator gives it.
+    pub each: Vec<pdf_archive::Tolerance>,
+}
+
+impl Tolerated {
+    /// What `judgement` says the ecosystem tolerates, or `None` where no place carries a
+    /// tolerance.
+    #[must_use]
+    pub fn of(judgement: &Judgement) -> Option<Self> {
+        let Outcome::Failed { places, .. } = &judgement.outcome else {
+            return None;
+        };
+        let mut each: Vec<pdf_archive::Tolerance> = Vec::new();
+        let mut counted = 0_usize;
+        for tolerance in places.iter().filter_map(|finding| finding.tolerated) {
+            counted = counted.saturating_add(1);
+            if !each.contains(&tolerance) {
+                each.push(tolerance);
+            }
+        }
+        (counted > 0).then(|| Self {
+            wholly: judgement.tolerated(),
+            places: counted,
+            each,
+        })
+    }
+
+    /// One requirement's tolerances over two passes, as [`Decided`]'s places are summed over
+    /// them: wholly tolerated only where both passes were.
+    #[must_use]
+    pub fn fold(first: Option<Self>, second: Option<Self>) -> Option<Self> {
+        match (first, second) {
+            (Some(mut held), Some(row)) => {
+                held.wholly = held.wholly && row.wholly;
+                held.places = held.places.saturating_add(row.places);
+                for tolerance in row.each {
+                    if !held.each.contains(&tolerance) {
+                        held.each.push(tolerance);
+                    }
+                }
+                Some(held)
+            }
+            (Some(mut only), None) | (None, Some(mut only)) => {
+                // The other pass failed the requirement at places none of which was tolerated.
+                only.wholly = false;
+                Some(only)
+            }
+            (None, None) => None,
+        }
+    }
+
+    /// The tolerance as JSON: what it is, how much of the failure it covers, and each with its
+    /// evidence in the validator's report's own shape (`pdf_archive::json`).
+    fn to_json(&self) -> Value {
+        let each = self
+            .each
+            .iter()
+            .map(|tolerance| {
+                let evidence = tolerance
+                    .evidence
+                    .iter()
+                    .map(|evidence| {
+                        Value::Object(vec![
+                            ("kind".to_owned(), Value::text(evidence.kind())),
+                            ("says".to_owned(), Value::text(evidence.says())),
+                        ])
+                    })
+                    .collect();
+                Value::Object(vec![
+                    ("tolerated".to_owned(), Value::text(tolerance.tolerated)),
+                    ("argued_in".to_owned(), Value::text(tolerance.argued_in)),
+                    ("evidence".to_owned(), Value::Array(evidence)),
+                ])
+            })
+            .collect();
+        Value::Object(vec![
+            (
+                "is".to_owned(),
+                Value::text(pdf_archive::json::TOLERANCE_IS),
+            ),
+            ("wholly".to_owned(), Value::Bool(self.wholly)),
+            ("places".to_owned(), Value::count(self.places)),
+            (
+                "answered_because".to_owned(),
+                Value::text(ANSWERED_ALL_THE_SAME),
+            ),
+            ("each".to_owned(), Value::Array(each)),
+        ])
+    }
+
+    /// The tolerance under its decision, as a person reads it.
+    fn render(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            out,
+            "      tolerated elsewhere at {} place(s){} ({}): {ANSWERED_ALL_THE_SAME}",
+            self.places,
+            if self.wholly { ", every place" } else { "" },
+            pdf_archive::json::TOLERANCE_IS,
+        );
+        for tolerance in &self.each {
+            let _ = writeln!(
+                out,
+                "        {} ({}):",
+                tolerance.tolerated, tolerance.argued_in
+            );
+            for evidence in tolerance.evidence {
+                let _ = writeln!(out, "          {}", evidence.says());
+            }
+        }
+    }
+}
+
+/// Why a conversion answers a tolerated finding as it answers any other (ADR 7789).
+const ANSWERED_ALL_THE_SAME: &str = "the requirement is still failed as ISO 19005 states it, so \
+     the decision above answers it as it answers any other";
 
 /// One requirement the validator did not check, carried into the conversion's report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1880,6 +2021,9 @@ impl Conversion {
             );
             for note in &decided.noted {
                 let _ = writeln!(out, "      note on erratum #{}: {}", note.issue, note.says);
+            }
+            if let Some(tolerated) = &decided.tolerated {
+                tolerated.render(&mut out);
             }
         }
         if let Some(signed) = &self.signatures {
@@ -3392,6 +3536,9 @@ impl Decided {
         }
         if let Some(cost) = self.in_this_file {
             fields.push(("in_this_file".to_owned(), Value::text(cost)));
+        }
+        if let Some(tolerated) = &self.tolerated {
+            fields.push(("tolerated".to_owned(), tolerated.to_json()));
         }
         match &self.decision {
             Decision::Mechanical(rewrite) => {

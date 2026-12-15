@@ -157,6 +157,7 @@ fn fold_decided(
         {
             held.places = held.places.saturating_add(row.places);
             held.changed = held.changed.saturating_add(row.changed);
+            held.tolerated = super::report::Tolerated::fold(held.tolerated.take(), row.tolerated);
             for note in row.noted {
                 if !held.noted.contains(&note) {
                     held.noted.push(note);
@@ -184,6 +185,7 @@ mod tests {
             changed,
             noted: Vec::new(),
             in_this_file: None,
+            tolerated: None,
         }
     }
 
@@ -195,6 +197,45 @@ mod tests {
         assert_eq!(first.len(), 1, "one row for the requirement");
         assert_eq!((first[0].places, first[0].changed), (3, 3));
         assert_eq!(settled, vec!["fonts/font-programs-embedded"]);
+    }
+
+    /// ADR 7789: a requirement the second pass fails again carries both passes' tolerances, and
+    /// is tolerated wholly only where both passes' places were.
+    #[test]
+    fn a_requirement_both_passes_decided_folds_both_tolerances() {
+        use super::super::report::Tolerated;
+        use pdf_archive::tolerance::{DSA_SIGNER, ECDSA_SIGNER};
+        let tolerated = |each| Tolerated {
+            wholly: true,
+            places: 1,
+            each: vec![each],
+        };
+        let mut first = vec![Decided {
+            tolerated: Some(tolerated(ECDSA_SIGNER)),
+            ..decided(1, 1)
+        }];
+        let second = Decided {
+            tolerated: Some(tolerated(DSA_SIGNER)),
+            ..decided(1, 1)
+        };
+        fold_decided(&mut first, &mut Vec::new(), vec![second]);
+        assert_eq!(
+            first[0].tolerated,
+            Some(Tolerated {
+                wholly: true,
+                places: 2,
+                each: vec![ECDSA_SIGNER, DSA_SIGNER],
+            })
+        );
+        fold_decided(&mut first, &mut Vec::new(), vec![decided(1, 1)]);
+        assert_eq!(
+            first[0]
+                .tolerated
+                .as_ref()
+                .map(|held| (held.wholly, held.places)),
+            Some((false, 2)),
+            "a pass whose place carried none leaves the failure tolerated in part"
+        );
     }
 
     fn stated(pages: Vec<usize>, face: super::super::report::SetIn) -> StatementPage {

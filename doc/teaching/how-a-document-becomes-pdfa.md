@@ -254,7 +254,8 @@ recovered (ADR 2502).
    never dropped. A failed place may carry the ecosystem's tolerance of it (`Finding::tolerated`:
    a later edition of the base standard admits it, or another validator passes it, ADR 7509). That
    is evidence about other readers and not about the standard, so neither the verdict nor `decide`
-   reads it, and a tolerated failure is decided like any other. **Nothing in the converter re-reads ISO 19005**; a requirement the validator
+   reads it, and a tolerated failure is decided like any other; the decision carries it into the
+   report as it was found (`report.rs::Tolerated`, `Decided::tolerated`, ADR 7789). **Nothing in the converter re-reads ISO 19005**; a requirement the validator
    cannot see is one the converter cannot answer. The invoice fails eight of the requirements
    PDF/A-2b binds and meets 153.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
@@ -418,7 +419,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
-ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621 and ADR 7725.
+ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725 and ADR 7789.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -639,11 +640,14 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   requirements* and the ten requirements **not checked**, a list that is never omitted so a
   reader can see it is empty rather than absent. A refused requirement's line is *refused:* and
   its sentence, and where the font, syntax, XMP or PNG reader's error stopped the step, a line
-  under it says *stopped on* and which program failed, and how (ADR 6653).
+  under it says *stopped on* and which program failed, and how (ADR 6653). A decided row whose
+  places the validator found tolerated elsewhere says so under its decision, with the validator's
+  evidence, as evidence about the ecosystem beside a decision it did not move (ADR 7789).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
   section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
-  stopped the step, ADR 6653), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`.
+  stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
+  7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`.
 - **For the archive's later reader**, the file itself: the `xmpMM:History` entries stage 2 composed
   and stage 3 inserted
   (`pdf-model/src/xmp.rs` writes them into the packet). The invoice's output carries three, each an
@@ -697,7 +701,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269 and ADR 6653. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653 and ADR 7789. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.

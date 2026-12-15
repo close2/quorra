@@ -272,7 +272,7 @@ pub use recovered::{NotHeld, PartlyRead, RecoveredCatalog, RecoveredStructure, S
 pub use report::{
     Achieved, AttachmentAnswer, AttachmentOutcome, Conversion, ConvertedTo, Decided, Departed,
     DepartureOutcome, Derived, DerivedOutcome, Listed, NotChecked, Preserved, Resolved, SetIn,
-    SignatureDecision, StatementPage, SuppliedFact, UnjudgedWriting, Unstated,
+    SignatureDecision, StatementPage, SuppliedFact, Tolerated, UnjudgedWriting, Unstated,
 };
 pub use rewrite::Rewrite;
 pub use signatures::{Reached, SignatureAt, SourceSignature};
@@ -1073,6 +1073,7 @@ fn decide_every_failure(
             changed: 0,
             noted: judgement.noted.clone(),
             in_this_file: printing_costs_nothing(&decision, &prepared),
+            tolerated: Tolerated::of(judgement),
         });
     }
     met_by_the_replacement(&mut conversion.decided, &prepared);

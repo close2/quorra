@@ -290,6 +290,12 @@ struct Tally {
     /// a document met is what says whether a build closes it. Printed by the sweep rather than
     /// written down anywhere, which is `CLAUDE.md`'s rule about derived facts.
     font_refusals: BTreeMap<&'static str, Vec<String>>,
+    /// For each requirement decided over a finding the validator said the ecosystem tolerates,
+    /// the documents it was decided in, and how many of them were tolerated at every place.
+    ///
+    /// ADR 7789: a tolerance moves no decision, so it moves none of the counts above; this is
+    /// where the sweep says how much of what it decided was decided over one.
+    tolerated: BTreeMap<&'static str, (usize, usize)>,
     /// How each stream that keeps its data outside the file says where those bytes are.
     ///
     /// ISO 19005-2 section 6.1.7.1 and ISO 19005-4 section 6.1.6.1 are answered by embedding the
@@ -593,6 +599,18 @@ impl Tally {
     }
 
     /// Counts how each of one conversion's external streams named its data.
+    fn note_tolerated(&mut self, report: &Converted) {
+        for decided in &report.conversion.decided {
+            if let Some(tolerated) = &decided.tolerated {
+                let (documents, wholly) = self.tolerated.entry(decided.requirement).or_default();
+                *documents = documents.saturating_add(1);
+                if tolerated.wholly {
+                    *wholly = wholly.saturating_add(1);
+                }
+            }
+        }
+    }
+
     fn note_external(&mut self, report: &Converted) {
         for stream in &report.conversion.external_data {
             let seen = self.external.entry(how_it_names(&stream.data)).or_default();
@@ -751,6 +769,7 @@ fn sweep(root: &Path, part: &str, target: Target, authorised: Authorisations) ->
                 tally.note_refusals(conversion, &path);
             }
         }
+        tally.note_tolerated(&report);
         tally.note_external(&report);
     }
     tally
@@ -803,6 +822,12 @@ fn a_conforming_document_stays_conforming_and_nothing_errors() {
                 first_clause(why)
             );
             println!("         {}", documents.join(", "));
+        }
+        for (id, (documents, wholly)) in &tally.tolerated {
+            println!(
+                "    {documents:>4} decided over a finding tolerated elsewhere on {id}, {wholly} \
+                 of them at every place"
+            );
         }
         for (form, count) in &tally.external {
             println!("    {count:>4} stream(s) keep their data outside the file, named as {form}");

@@ -9132,13 +9132,18 @@ fn one_program_disagreeing_in_both_directions_is_restated_in_both() {
 /// `reference` is the `DocMDP` signature reference dictionary's body, so a part 2 test can put
 /// ISO 19005-2 section 6.1.12's forbidden digest keys in it.
 fn a_signed_form(base: Conforming, reference: &str) -> Vec<u8> {
+    a_signed_form_carrying(base, reference, "0102")
+}
+
+/// [`a_signed_form`], its signature value the hexadecimal `contents`.
+fn a_signed_form_carrying(base: Conforming, reference: &str, contents: &str) -> Vec<u8> {
     let widget = "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approval) /F 4 \
                   /Rect [10 10 90 90] /AP << /N 7 0 R >> /V 8 0 R /Lock 9 0 R >>";
     let appearance =
         "<< /Type /XObject /Subtype /Form /BBox [0 0 80 80] /Length 0 >>\nstream\n\nendstream";
     let signature = format!(
         "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
-         /ByteRange [0 100 200 100] /Contents <0102> /Name (Test Signer) \
+         /ByteRange [0 100 200 100] /Contents <{contents}> /Name (Test Signer) \
          /M (D:20260912120000Z) /Reason (approval) /Reference [{reference}] >>"
     );
     let lock = "<< /Type /SigFieldLock /Action /All >>";
@@ -9359,6 +9364,120 @@ fn the_digest_keys_a_certification_signature_states_go_with_the_signature() {
     let output = output.expect("authorised, so it converts");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert!(!String::from_utf8_lossy(&output).contains("DigestMethod"));
+}
+
+/// A one-signer CMS `SignedData`, DER-encoded, whose signer is ECDSA over a self-signed P-256
+/// certificate: `openssl cms -sign -binary -md sha256 -outform DER` over twelve bytes, the vector
+/// `pdf_archive`'s own tests of ISO 19005-2 Annex B.1 read. A test vector rather than an oracle:
+/// RFC 5652 and X.690 define what it is, and what it pins is the one departure RFC 2315 section
+/// 9.4 names, which the validator reports with its tolerance.
+const ECDSA_SIGNED_DATA: &str = "\
+    3082034e06092a864886f70d010702a082033f3082033b020101310d300b0609\
+    608648016503040201300b06092a864886f70d010701a082018e3082018a3082\
+    0131a003020102021477eee907c9f93e0b5e2854922e2574b34572912c300a06\
+    082a8648ce3d040302301b3119301706035504030c107064662d617263686976\
+    652d74657374301e170d3236313230393233313330325a170d33363132303632\
+    33313330325a301b3119301706035504030c107064662d617263686976652d74\
+    6573743059301306072a8648ce3d020106082a8648ce3d030107034200044b30\
+    b9219897dc23906631697bd06dec3cb5886c60268f0744b783bcc07db680bf21\
+    9c05ff1837bd43b2a1f28f39740d609b4bee98a0c37a6607427ed5c9c14ba353\
+    3051301d0603551d0e04160414ce78629b7da9c0df728b7d67dcfd437ec663d0\
+    53301f0603551d23041830168014ce78629b7da9c0df728b7d67dcfd437ec663\
+    d053300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203\
+    4700304402204415bc308d1e1eab8db8c1df1e88d6ca4e99890599dc1047c241\
+    aa24227e1e1d02204a14fb52b62e7c7170f0bacfa68b7908b36164dc2cf97cc8\
+    fb63c7e34530a08831820186308201820201013033301b311930170603550403\
+    0c107064662d617263686976652d74657374021477eee907c9f93e0b5e285492\
+    2e2574b34572912c300b0609608648016503040201a081e4301806092a864886\
+    f70d010903310b06092a864886f70d010701301c06092a864886f70d01090531\
+    0f170d3236313230393233313330325a302f06092a864886f70d010904312204\
+    20d6eade346b42f707c1684aa3d3c029ab0809164b8b878fcccf56fe1d83b3dc\
+    1d307906092a864886f70d01090f316c306a300b060960864801650304012a30\
+    0b0609608648016503040116300b0609608648016503040102300a06082a8648\
+    86f70d0307300e06082a864886f70d030202020080300d06082a864886f70d03\
+    02020140300706052b0e030207300d06082a864886f70d0302020128300a0608\
+    2a8648ce3d04030204483046022100c7952a52b8cfc90196cade7aa0bc505ffb\
+    0a505b6cafd16e2acb30dc2967ff670221008fbc6fce0137c9896b36efe0db32\
+    9cdfdd69eb8825ee09ec851f87dbbe3b1ac8";
+
+#[test]
+fn a_tolerated_finding_is_said_tolerated_and_answered_as_any_other() {
+    // ISO 19005-2 Annex B.1 asks for RFC 2315's object, whose section 9.4 makes the signature an
+    // encrypted DigestInfo, which an ECDSA signer does not write. The validator fails the row and
+    // carries ISO 32000-2 Table 260's ECDSA row and veraPDF as the ecosystem's tolerance (ADR
+    // 7509). The conversion answers the row as it answers any failure of it, removing the value
+    // at the signature assertion's loss, and says the tolerance beside the decision with the same
+    // evidence (ADR 7789).
+    let requirement = "signatures/signature-object-conforms-to-pkcs7";
+    let source =
+        a_signed_form_carrying(Conforming::part_two(), DOC_MDP_REFERENCE, ECDSA_SIGNED_DATA);
+    let target = Target::Two(Level::B);
+    let (report, output) = convert(&source, target, Authorisations::default());
+    let decided = conversion(&report)
+        .decided
+        .iter()
+        .find(|decided| decided.requirement == requirement)
+        .unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(
+        decided.decision,
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::SignatureAssertion),
+            rewrite: Rewrite::SignatureValueRemoved,
+        },
+        "the tolerance changes no decision"
+    );
+    assert!(output.is_none(), "unauthorised, so nothing is written");
+    assert_eq!(
+        decided.tolerated,
+        Some(pdf_archive_convert::Tolerated {
+            wholly: true,
+            places: 1,
+            each: vec![pdf_archive::tolerance::ECDSA_SIGNER],
+        })
+    );
+    let held = holds(&source, target);
+    let judged = held
+        .failures()
+        .find(|judgement| judgement.id == requirement)
+        .expect("the validator fails the row");
+    assert_eq!(
+        decided.tolerated,
+        pdf_archive_convert::Tolerated::of(judged),
+        "the evidence is the validator's own"
+    );
+
+    let text = conversion(&report).render();
+    assert!(
+        text.contains(
+            "tolerated elsewhere at 1 place(s), every place (evidence about the ecosystem, not a \
+             reading of the standard)"
+        ) && text.contains("ISO 32000-2:2020 Table 260: ECDSA under adbe.pkcs7.detached"),
+        "{text}"
+    );
+    // Read without its layout, which is the renderer's and not the report's.
+    let json: String = conversion(&report)
+        .to_json()
+        .render()
+        .split_whitespace()
+        .collect();
+    assert!(
+        json.contains(
+            r#""tolerated":{"is":"evidenceabouttheecosystem,notareadingofthestandard","wholly":true,"places":1,"#
+        ) && json.contains(r#""argued_in":"ADR7509""#),
+        "{json}"
+    );
+
+    let authorised = Authorisations {
+        signature_assertion: true,
+        ..Authorisations::default()
+    };
+    let (report, output) = convert(&source, target, authorised);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(
+        holds(&output, target).verdict(),
+        Verdict::Conforms,
+        "the value went, as for any failure of the row"
+    );
 }
 
 #[test]
