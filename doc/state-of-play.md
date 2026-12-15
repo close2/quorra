@@ -1157,7 +1157,9 @@ questions), and poppler's, MuPDF's and Ghostscript's as evidence. `run.py` print
 **And a program can ask it whether a document is an archival one.** `crates/pdf-archive` holds a
 document to ISO 19005-2 or ISO 19005-4 — six targets, the levels and flavours being an
 applicability column over one requirement table rather than six implementations — and
-`quorra-retrieve archive-check` is the front door, JSON on stdout. **A verdict says what it did
+`quorra-retrieve archive-check` is the front door, JSON on stdout in the validator's own schema,
+`pdf-archive-report/1`, each failed place carrying the ecosystem's tolerance where one is argued
+(ADRs 7509, 7510, 7565, 7566). **A verdict says what it did
 not check**, by name, per requirement, per target, with the reason each one is unchecked: a reader
 this tree lacks, a standard the project does not hold, or a clause that genuinely decides nothing.
 That is `A20`'s requirement and `doc/adr/0923`'s shape, and it is why the verdict leaves out

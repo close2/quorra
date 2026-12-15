@@ -4212,6 +4212,7 @@ dependencies = [
  "pdf-archive",
  "pdf-model",
  "pdf-syntax",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

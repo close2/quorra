@@ -142,6 +142,86 @@ pub const RSASSA_PSS_SIGNER: Tolerance = Tolerance {
     argued_in: "ADR 7509",
 };
 
+/// veraPDF's part in every PKCS #7 tolerance: it does not read the sentence the row reads.
+const VERAPDF_ON_THE_ANNEX: Evidence = ANY_SCHEME[1];
+
+/// RFC 5652's version 2 attribute certificate among `certificates`: both base standards say the
+/// object should carry the signer's attribute certificates (ADR 7566).
+pub const ATTRIBUTE_CERTIFICATE: Tolerance = Tolerance {
+    tolerated: "an attribute certificate among the certificates, RFC 5652's v2AttrCert [2] \
+                choice, which RFC 2315 section 6.5 does not admit",
+    evidence: &[
+        Evidence::Standard(
+            "ISO 32000-1:2008 12.8.3.3.1, the base standard of PDF/A-2: the PKCS #7 object should \
+             carry RFC 3281 attribute certificates associated with the signer certificate \
+             (PDF 1.7)",
+        ),
+        Evidence::Standard(
+            "ISO 32000-2:2020 12.8.3.3.1: the same of RFC 5755 attribute certificates, in a CMS \
+             object conforming to RFC 5652",
+        ),
+        VERAPDF_ON_THE_ANNEX,
+    ],
+    argued_in: "ADR 7566",
+};
+
+/// RFC 5652's `other [3]` certificate format among `certificates`.
+pub const OTHER_CERTIFICATE_FORMAT: Tolerance = Tolerance {
+    tolerated: "a certificate of RFC 5652's other [3] format, which RFC 2315 section 6.5 does not \
+                admit",
+    evidence: &[
+        Evidence::Standard(
+            "ISO 32000-2:2020 12.8.3.3.1: the CMS object conforms to RFC 5652, whose section \
+             10.2.2 admits any other certificate format",
+        ),
+        VERAPDF_ON_THE_ANNEX,
+    ],
+    argued_in: "ADR 7566",
+};
+
+/// RFC 5652's `other [1]` revocation information among `crls`.
+pub const OTHER_REVOCATION_INFORMATION: Tolerance = Tolerance {
+    tolerated: "revocation information of RFC 5652's other [1] format, which RFC 2315 section 6.1 \
+                does not admit",
+    evidence: &[
+        Evidence::Standard(
+            "ISO 32000-2:2020 12.8.3.3.1: the CMS object conforms to RFC 5652, whose section \
+             10.2.1 admits any other revocation information format, OCSP responses its example",
+        ),
+        VERAPDF_ON_THE_ANNEX,
+    ],
+    argued_in: "ADR 7566",
+};
+
+/// A signer named by `subjectKeyIdentifier` under `SignerInfo` version 3.
+pub const SUBJECT_KEY_IDENTIFIER: Tolerance = Tolerance {
+    tolerated: "a signer named by its subjectKeyIdentifier under SignerInfo version 3, which RFC \
+                2315 section 9.2 does not admit",
+    evidence: &[
+        Evidence::Standard(
+            "ISO 32000-2:2020 12.8.3.3.1: the CMS object conforms to RFC 5652, whose section 5.3 \
+             has every implementation accept a signer named by subjectKeyIdentifier",
+        ),
+        VERAPDF_ON_THE_ANNEX,
+    ],
+    argued_in: "ADR 7566",
+};
+
+/// `SignedData` version 3, 4 or 5, where it is the version RFC 5652 assigns to what the value
+/// holds.
+pub const SIGNED_DATA_VERSION: Tolerance = Tolerance {
+    tolerated: "a SignedData version other than 1, where it is the one RFC 5652 section 5.1 \
+                assigns, which RFC 2315 section 9.1 does not admit",
+    evidence: &[
+        Evidence::Standard(
+            "ISO 32000-2:2020 12.8.3.3.1: the CMS object conforms to RFC 5652, whose section 5.1 \
+             assigns versions 3, 4 and 5 by what the object holds",
+        ),
+        VERAPDF_ON_THE_ANNEX,
+    ],
+    argued_in: "ADR 7566",
+};
+
 /// Whether every one of `places` carries a tolerance and `total` says they are all there were.
 ///
 /// A list that is a prefix answers `false`: a place past the bound was never kept, so whether it

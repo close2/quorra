@@ -33,6 +33,9 @@ thiserror.workspace = true
 [dev-dependencies]
 conformance.workspace = true
 pdf-archive.workspace = true
+# `tests/archive_check.rs` reads the program's answer with a reader independent of the writer that
+# made it, as `pdf-archive`'s own JSON test does (ADR 7510).
+serde_json.workspace = true
 
 [lints]
 workspace = true

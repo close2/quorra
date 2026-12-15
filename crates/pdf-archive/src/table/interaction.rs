@@ -4501,6 +4501,147 @@ mod tests {
         );
     }
 
+    /// [`ONE_SIGNER`] with its `SignedData` version `stated`, `entry` added to its certificates
+    /// (`[0]`) or as revocation information (`[1]`), and [`rfc_2315_signer_infos`]' RSA signer.
+    fn with_entry(stated: u8, field: u8, entry: &[u8]) -> Vec<u8> {
+        rebuilt(|members| {
+            let last = members.len().saturating_sub(1);
+            let mut members = replaced(members, 0, &tlv(0x02, &[stated]));
+            members = replaced(members, last, &rfc_2315_signer_infos());
+            if field == 0xA0 {
+                members
+                    .into_iter()
+                    .map(|member| {
+                        if member.first() != Some(&0xA0) {
+                            return member;
+                        }
+                        let mut entries = members_of(&member);
+                        entries.push(entry.to_vec());
+                        tlv(0xA0, &entries.concat())
+                    })
+                    .collect()
+            } else {
+                members.insert(last, tlv(0xA1, entry));
+                members
+            }
+        })
+    }
+
+    /// The tolerance [`pkcs7::pkcs7_departure`] reports, or `None` where it reports a departure
+    /// without one; a value with no departure fails the test.
+    fn tolerance_of(contents: &[u8]) -> Option<crate::tolerance::Tolerance> {
+        pkcs7::pkcs7_departure(contents)
+            .expect("the value departs from RFC 2315")
+            .tolerated
+    }
+
+    /// ADR 7566: RFC 5652's additions to the certificates and the revocation information carry
+    /// their tolerance where the `SignedData` states the version RFC 5652 section 5.1 assigns to
+    /// them — 4 for a version 2 attribute certificate, 5 for an `other` format — and not under
+    /// RFC 2315's version 1, which makes the value neither RFC's object. A version 1 attribute
+    /// certificate, which RFC 5652 itself calls obsolete, carries none under either.
+    #[test]
+    fn an_rfc_5652_addition_is_tolerated_under_the_version_rfc_5652_assigns() {
+        use crate::tolerance::{
+            ATTRIBUTE_CERTIFICATE, OTHER_CERTIFICATE_FORMAT, OTHER_REVOCATION_INFORMATION,
+        };
+        let attribute = tlv(0xA2, &tlv(0x30, &[]));
+        let other_certificate = tlv(0xA3, &[0x06, 0x01, 0x2A, 0x30, 0x00]);
+        let other_revocation = tlv(0xA1, &[0x06, 0x01, 0x2A, 0x30, 0x00]);
+        for (field, entry, assigned, tolerance) in [
+            (0xA0, &attribute, 4, ATTRIBUTE_CERTIFICATE),
+            (0xA0, &other_certificate, 5, OTHER_CERTIFICATE_FORMAT),
+            (0xA1, &other_revocation, 5, OTHER_REVOCATION_INFORMATION),
+        ] {
+            assert_eq!(
+                tolerance_of(&with_entry(assigned, field, entry)),
+                Some(tolerance),
+                "{tolerance:?} under version {assigned}"
+            );
+            let under_one = with_entry(1, field, entry);
+            assert_eq!(tolerance_of(&under_one), None, "{tolerance:?} under 1");
+            assert!(
+                departure_text(&under_one).is_some_and(|why| why.contains("neither RFC's object")),
+                "{tolerance:?} under 1"
+            );
+            let under_another = with_entry(3, field, entry);
+            assert_eq!(tolerance_of(&under_another), None, "{tolerance:?} under 3");
+        }
+        let obsolete = tlv(0xA1, &tlv(0x30, &[]));
+        assert_eq!(tolerance_of(&with_entry(3, 0xA0, &obsolete)), None);
+        assert!(
+            departure_text(&with_entry(3, 0xA0, &obsolete))
+                .is_some_and(|why| why.contains("v1AttrCert") && why.contains("obsolete"))
+        );
+    }
+
+    /// ADR 7566: a signer named by `subjectKeyIdentifier` under `SignerInfo` version 3, in a
+    /// `SignedData` of version 3, is RFC 5652 section 5.3's form and carries its tolerance; the
+    /// same signer in a version 1 `SignedData`, or under `SignerInfo` version 1, does not.
+    #[test]
+    fn a_signer_named_by_its_key_identifier_is_tolerated_in_rfc_5652s_form() {
+        let by_key = |signer_version: u8, signed_version: u8| {
+            rebuilt(|members| {
+                let last = members.len().saturating_sub(1);
+                let signers = members.get(last).cloned().expect("signerInfos");
+                let info = members_of(&signers).concat();
+                let signer = replaced(members_of(&info), 4, &sha256_with_rsa());
+                let signer = replaced(signer, 1, &tlv(0x80, &[0x11; 20]));
+                let signer = replaced(signer, 0, &tlv(0x02, &[signer_version]));
+                let members = replaced(members, last, &tlv(0x31, &tlv(0x30, &signer.concat())));
+                replaced(members, 0, &tlv(0x02, &[signed_version]))
+            })
+        };
+        assert_eq!(
+            tolerance_of(&by_key(3, 3)),
+            Some(crate::tolerance::SUBJECT_KEY_IDENTIFIER)
+        );
+        assert_eq!(tolerance_of(&by_key(3, 1)), None);
+        assert_eq!(tolerance_of(&by_key(1, 1)), None);
+        assert_eq!(tolerance_of(&by_key(1, 3)), None);
+    }
+
+    /// ADR 7566: a `SignedData` version that is not the one RFC 5652 section 5.1 assigns carries
+    /// no tolerance, and a tolerated addition never shelters a later malformation.
+    #[test]
+    fn a_tolerated_addition_never_shelters_another_departure() {
+        let attribute = tlv(0xA2, &tlv(0x30, &[]));
+        let malformed = rebuilt(|members| {
+            let last = members.len().saturating_sub(1);
+            let mut members = replaced(members, 0, &tlv(0x02, &[4]));
+            members = members
+                .into_iter()
+                .map(|member| {
+                    if member.first() != Some(&0xA0) {
+                        return member;
+                    }
+                    let mut entries = members_of(&member);
+                    entries.push(attribute.clone());
+                    tlv(0xA0, &entries.concat())
+                })
+                .collect();
+            let signers = members.get(last).cloned().expect("signerInfos");
+            let info = members_of(&signers).concat();
+            let signer = replaced(members_of(&info), 5, &tlv(0x0C, b"text"));
+            replaced(members, last, &tlv(0x31, &tlv(0x30, &signer.concat())))
+        });
+        let departure = pkcs7::pkcs7_departure(&malformed).expect("section 9.2");
+        assert!(
+            departure.what.contains("encryptedDigest"),
+            "{}",
+            departure.what
+        );
+        assert_eq!(departure.tolerated, None);
+        for stated in [3, 4, 5] {
+            let bare = with_entry(stated, 0xA0, &tlv(0x30, &[]));
+            assert_eq!(
+                tolerance_of(&bare),
+                None,
+                "version {stated} over RFC 2315's contents"
+            );
+        }
+    }
+
     /// RFC 2315 sections 7 and 8: content of type data is the OCTET STRING itself, and content of
     /// another section 14 type is its SEQUENCE — so RFC 5652's `eContent` OCTET STRING under
     /// `digestedData` is not RFC 2315's encoding.

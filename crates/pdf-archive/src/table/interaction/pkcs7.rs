@@ -30,6 +30,14 @@
 //!
 //! RFC 2315 is cited by section and paraphrased, never quoted (`doc/third-party-data.md`).
 //!
+//! **Where the PDF world tolerates a departure, the finding says so and still fails** (ADRs 7509
+//! and 7566). The signing algorithm, the version 2 attribute certificate, the `other` certificate
+//! and revocation formats and the signer named by its key identifier carry a tolerance where the
+//! value is RFC 5652's own object, which ISO 32000-2 12.8.3.3.1 names: the versions RFC 5652
+//! sections 5.1 and 5.3 assign to what it holds. A version 1 attribute certificate, which RFC 5652
+//! calls obsolete, and encapsulated content of a type other than data, which ISO 32000's two
+//! sub-filters forbid, carry none.
+//!
 //! Two of RFC 2315's own requirements are checked beside them though RFC 5652 states them too,
 //! because the row asks for conformance to RFC 2315 and not for its difference from RFC 5652:
 //! section 9.2's `authenticatedAttributes` present whenever the content signed is not `data`,
@@ -74,7 +82,8 @@ type Verdict<T = ()> = Result<T, Departure>;
 pub(super) struct Departure {
     /// The sentence a report shows.
     pub(super) what: String,
-    /// The ecosystem's tolerance, set by the signing-algorithm arm alone.
+    /// The ecosystem's tolerance, set by the arms ADRs 7509 and 7566 argued: the signing algorithm,
+    /// and RFC 5652's additions where the value is that document's own form.
     pub(super) tolerated: Option<Tolerance>,
 }
 
@@ -90,10 +99,10 @@ impl From<String> for Departure {
 /// The first way `contents` departs from RFC 2315's `ContentInfo` of type `signedData`, or `None`
 /// where it is that object as far as its grammar goes.
 ///
-/// **A tolerated departure is returned only where it is the only one.** The signing-algorithm arm
-/// is read where `digestEncryptionAlgorithm` falls but reported after every other member of every
-/// signer has been read, so a value that is malformed past that member is reported for the
-/// malformation, unannotated, and never shelters it under the algorithm's tolerance.
+/// **A tolerated departure is returned only where every departure found is tolerated.** A tolerated
+/// arm is read where its member falls and held ([`Held`]) until every member of every signer has
+/// been read, so a value that is malformed past it is reported for the malformation, unannotated,
+/// and never shelters it under the tolerance.
 pub(super) fn pkcs7_departure(contents: &[u8]) -> Option<Departure> {
     content_info(contents).err()
 }
@@ -184,7 +193,7 @@ fn signed_data(signed: Value<'_>) -> Verdict {
         return fail("RFC 2315 section 9.1: the signed-data content is not a SignedData SEQUENCE");
     }
     let mut members = children(&signed)?;
-    version(next(&mut members)?, "SignedData", "9.1")?;
+    let stated = version(next(&mut members)?, "SignedData", "9.1", &[3, 4, 5])?;
     match next(&mut members)? {
         Some(set) if set.identifier == SET => {
             let mut algorithms = children(&set)?;
@@ -208,13 +217,14 @@ fn signed_data(signed: Value<'_>) -> Verdict {
         return fail("RFC 2315 section 9.1: SignedData ends before its contentInfo");
     };
     let inner_type = inner_content_info(inner)?;
+    let mut held = Held::default();
     let mut member = next(&mut members)?;
     if let Some(certificates) = member.filter(|value| value.identifier == CONTEXT_0) {
-        certificate_set(certificates)?;
+        certificate_set(certificates, &mut held)?;
         member = next(&mut members)?;
     }
     if let Some(crls) = member.filter(|value| value.identifier == CONTEXT_1) {
-        revocation_lists(crls)?;
+        revocation_lists(crls, &mut held)?;
         member = next(&mut members)?;
     }
     let Some(signer_infos) = member.filter(|value| value.identifier == SET) else {
@@ -231,38 +241,126 @@ fn signed_data(signed: Value<'_>) -> Verdict {
     }
     let mut infos = children(&signer_infos)?;
     let mut ordinal = 0_usize;
-    // The first tolerated departure waits for every later signer, any of which may hold one that
-    // is not (`pkcs7_departure`).
-    let mut tolerated = None;
     while let Some(info) = next(&mut infos)? {
         ordinal = ordinal.saturating_add(1);
-        if let Err(departure) = signer_info(info, inner_type) {
-            let departure = Departure {
-                what: format!("signer {ordinal}: {}", departure.what),
-                ..departure
-            };
-            if departure.tolerated.is_none() {
-                return Err(departure);
-            }
-            tolerated.get_or_insert(departure);
-        }
+        signer_info(info, inner_type, ordinal, &mut held).map_err(|departure| Departure {
+            what: format!("signer {ordinal}: {}", departure.what),
+            ..departure
+        })?;
     }
-    tolerated.map_or(Ok(()), Err)
+    held.verdict(stated, pkcs7_type(inner_type) == Some(DATA))
 }
 
-/// Section 6.9's `Version ::= INTEGER`, which sections 9.1 and 9.2 require to be 1.
+/// The tolerated departures a reading has found, held until it ends, and what RFC 5652 section
+/// 5.1 assigns `SignedData`'s version by.
+///
+/// **RFC 5652's additions are tolerated only where the value is RFC 5652's own form** (ADR 7566):
+/// the evidence for each is ISO 32000-2 12.8.3.3.1's sentence that the CMS object conforms to RFC
+/// 5652, and a value that states RFC 2315's version 1 over a choice for which RFC 5652 section 5.1
+/// assigns a later one is neither RFC's object. So an addition's tolerance stands or falls with
+/// the version stated, which is read first and judged last.
+#[derive(Default)]
+struct Held {
+    /// The first of RFC 5652's additions the reading met, tolerated: an attribute certificate,
+    /// an `other` certificate or revocation format, or a signer named by its key identifier.
+    addition: Option<Departure>,
+    /// The first signing scheme section 9.4 does not admit, tolerated (ADR 7509).
+    scheme: Option<Departure>,
+    /// Whether a certificate or revocation entry is of the `other` type: section 5.1's version 5.
+    other_format: bool,
+    /// Whether a version 2 attribute certificate is among the certificates: its version 4.
+    attribute_certificate: bool,
+    /// Whether a `SignerInfo` states version 3: its version 3.
+    signer_version_three: bool,
+}
+
+impl Held {
+    /// Holds `departure`, an addition, where it is the first.
+    fn addition(&mut self, departure: Departure) {
+        self.addition.get_or_insert(departure);
+    }
+
+    /// The version RFC 5652 section 5.1 assigns to what was read, besides the content type.
+    fn assigned_by_additions(&self) -> u8 {
+        if self.other_format {
+            5
+        } else if self.attribute_certificate {
+            4
+        } else if self.signer_version_three {
+            3
+        } else {
+            1
+        }
+    }
+
+    /// The reading's answer, once every member has been read and none departed untolerated:
+    /// `stated` is `SignedData`'s version, and `data` whether the content signed is of type data.
+    fn verdict(self, stated: u8, data: bool) -> Verdict {
+        let by_additions = self.assigned_by_additions();
+        // Section 5.1 assigns 3 to an `eContentType` other than `id-data` where nothing later does.
+        let assigned = if by_additions == 1 && !data {
+            3
+        } else {
+            by_additions
+        };
+        if stated == assigned {
+            let version = (stated != 1).then(|| Departure {
+                what: format!(
+                    "{}, the version RFC 5652 section 5.1 assigns to what the value holds",
+                    version_text("SignedData", "9.1", stated)
+                ),
+                tolerated: Some(tolerance::SIGNED_DATA_VERSION),
+            });
+            // The cause before its consequence: an addition is what moved the version.
+            return self
+                .addition
+                .or(version)
+                .or(self.scheme)
+                .map_or(Ok(()), Err);
+        }
+        if stated == 1 {
+            return match self.addition {
+                Some(addition) => fail(format!(
+                    "{}; and SignedData states version 1, where RFC 5652 section 5.1 assigns \
+                     {assigned} to a value holding it, so the value is neither RFC's object",
+                    addition.what
+                )),
+                // RFC 2315's version over content of a type other than data, which is RFC
+                // 2315's own form.
+                None => self.scheme.map_or(Ok(()), Err),
+            };
+        }
+        fail(format!(
+            "{}, and RFC 5652 section 5.1 assigns {assigned} to what the value holds, so neither \
+             RFC admits it",
+            version_text("SignedData", "9.1", stated)
+        ))
+    }
+}
+
+/// The sentence a version other than 1 departs with.
+fn version_text(structure: &str, section: &str, stated: u8) -> String {
+    format!(
+        "RFC 2315 section {section} requires {structure} version 1, and the value states {stated}"
+    )
+}
+
+/// Section 6.9's `Version ::= INTEGER`, which sections 9.1 and 9.2 require to be 1, as the
+/// version stated: 1, or one of `later`, the versions RFC 5652 assigns to its own forms, which the
+/// caller judges once it has read what decides them (ADR 7566).
 ///
 /// Section 9.1's note 2 lets an implementation *process* a version-0 value, PKCS #7 version
 /// 1.4's, as version 1; the object is still the older document's, and the annex names version
 /// 1.5, so a 0 is reported with that said (ADR 7037).
-fn version(value: Option<Value<'_>>, structure: &str, section: &str) -> Verdict {
+fn version(value: Option<Value<'_>>, structure: &str, section: &str, later: &[u8]) -> Verdict<u8> {
     let Some(value) = value.filter(|value| value.identifier == INTEGER) else {
         return fail(format!(
             "RFC 2315 section {section}: {structure} does not begin with its version"
         ));
     };
     match value.contents {
-        [1] => Ok(()),
+        [1] => Ok(1),
+        [stated] if later.contains(stated) => Ok(*stated),
         [0] => fail(format!(
             "RFC 2315 section {section} requires {structure} version 1, and the value states 0, \
              PKCS #7 version 1.4's, which note 2 of section 9.1 lets a processor accept but which \
@@ -347,59 +445,126 @@ fn inner_content_info(inner: Value<'_>) -> Verdict<&[u8]> {
 /// Section 6.6's `ExtendedCertificatesAndCertificates ::= SET OF ExtendedCertificateOrCertificate`,
 /// each entry section 6.5's choice of an X.509 `Certificate` (a `SEQUENCE`) or an
 /// `extendedCertificate [0] IMPLICIT`.
-fn certificate_set(certificates: Value<'_>) -> Verdict {
+///
+/// RFC 5652 section 10.2.2's three additions are told apart, because they are argued apart (ADR
+/// 7566): a version 2 attribute certificate is what ISO 32000-1 and ISO 32000-2 12.8.3.3.1 both
+/// say the object should carry, and `other [3]` is admitted by RFC 5652 without reservation, so
+/// both are held as tolerated; a version 1 attribute certificate is one RFC 5652 itself calls
+/// obsolete and says should not be used, so it is reported as it stands.
+fn certificate_set(certificates: Value<'_>, held: &mut Held) -> Verdict {
     let mut entries = children(&certificates)?;
     while let Some(entry) = next(&mut entries)? {
-        let what = match entry.identifier {
+        let (what, tolerated) = match entry.identifier {
             SEQUENCE | CONTEXT_0 => continue,
-            0xA1 | 0xA2 => "an attribute certificate, RFC 5652's v1AttrCert [1] or v2AttrCert [2]",
-            0xA3 => "RFC 5652's other [3] certificate format",
-            _ => "a value of neither type",
+            0xA1 => (
+                "an attribute certificate, RFC 5652's v1AttrCert [1], which that document calls \
+                 obsolete",
+                None,
+            ),
+            0xA2 => {
+                held.attribute_certificate = true;
+                (
+                    "an attribute certificate, RFC 5652's v2AttrCert [2]",
+                    Some(tolerance::ATTRIBUTE_CERTIFICATE),
+                )
+            }
+            0xA3 => {
+                held.other_format = true;
+                (
+                    "RFC 5652's other [3] certificate format",
+                    Some(tolerance::OTHER_CERTIFICATE_FORMAT),
+                )
+            }
+            _ => ("a value of neither type", None),
         };
-        return fail(format!(
-            "RFC 2315 section 6.5: a certificates entry is neither an X.509 Certificate nor an \
-             extendedCertificate [0]; it is {what}, a choice RFC 2315 lacks"
-        ));
+        let departure = Departure {
+            what: format!(
+                "RFC 2315 section 6.5: a certificates entry is neither an X.509 Certificate nor an \
+                 extendedCertificate [0]; it is {what}, a choice RFC 2315 lacks"
+            ),
+            tolerated,
+        };
+        if departure.tolerated.is_none() {
+            return Err(departure);
+        }
+        held.addition(departure);
     }
     Ok(())
 }
 
 /// Section 6.1's `CertificateRevocationLists ::= SET OF CertificateRevocationList`, each entry a
-/// `SEQUENCE`.
-fn revocation_lists(crls: Value<'_>) -> Verdict {
+/// `SEQUENCE`; RFC 5652 section 10.2.1's `other [1]` revocation information is held as tolerated
+/// (ADR 7566).
+fn revocation_lists(crls: Value<'_>, held: &mut Held) -> Verdict {
     let mut entries = children(&crls)?;
     while let Some(entry) = next(&mut entries)? {
         if entry.identifier == SEQUENCE {
             continue;
         }
-        let what = if entry.identifier == CONTEXT_1 {
-            "RFC 5652's other [1] revocation information, a choice RFC 2315 lacks"
-        } else {
-            "a value of another type"
-        };
-        return fail(format!(
-            "RFC 2315 section 6.1: a crls entry is not a CertificateRevocationList; it is {what}"
-        ));
+        if entry.identifier != CONTEXT_1 {
+            return fail(
+                "RFC 2315 section 6.1: a crls entry is not a CertificateRevocationList; it is a \
+                 value of another type",
+            );
+        }
+        held.other_format = true;
+        held.addition(Departure {
+            what: "RFC 2315 section 6.1: a crls entry is not a CertificateRevocationList; it is \
+                   RFC 5652's other [1] revocation information, a choice RFC 2315 lacks"
+                .to_owned(),
+            tolerated: Some(tolerance::OTHER_REVOCATION_INFORMATION),
+        });
     }
     Ok(())
 }
 
 /// Section 9.2's `SignerInfo`, read in its order: `version`, `issuerAndSerialNumber`,
 /// `digestAlgorithm`, `authenticatedAttributes [0]`, `digestEncryptionAlgorithm`,
-/// `encryptedDigest`, `unauthenticatedAttributes [1]`.
-fn signer_info(info: Value<'_>, signed_type: &[u8]) -> Verdict {
+/// `encryptedDigest`, `unauthenticatedAttributes [1]`, as signer `ordinal`, holding its tolerated
+/// departures in `held`.
+///
+/// RFC 5652 section 5.3 ties the version to the identifier: 1 for `issuerAndSerialNumber`, 3
+/// for `subjectKeyIdentifier`. A signer named by its key identifier under version 3 is that
+/// document's form and is held as tolerated; under version 1 it is neither RFC's, and an
+/// `issuerAndSerialNumber` under version 3 is neither either (ADR 7566).
+fn signer_info(info: Value<'_>, signed_type: &[u8], ordinal: usize, held: &mut Held) -> Verdict {
     if info.identifier != SEQUENCE {
         return fail("RFC 2315 section 9.2: a signerInfos entry is not a SignerInfo SEQUENCE");
     }
+    let signer = |departure: Departure| Departure {
+        what: format!("signer {ordinal}: {}", departure.what),
+        ..departure
+    };
     let mut members = children(&info)?;
-    version(next(&mut members)?, "SignerInfo", "9.2")?;
+    let stated = version(next(&mut members)?, "SignerInfo", "9.2", &[3])?;
     match next(&mut members)? {
-        Some(identifier) if issuer_and_serial_number(identifier) => {}
+        Some(identifier) if issuer_and_serial_number(identifier) => {
+            if stated != 1 {
+                return fail(format!(
+                    "{}, which RFC 5652 section 5.3 forbids too for a signer named by \
+                     issuerAndSerialNumber",
+                    version_text("SignerInfo", "9.2", stated)
+                ));
+            }
+        }
         Some(identifier) if identifier.is_context(0) => {
-            return fail(
-                "RFC 2315 section 9.2 names the signer by issuerAndSerialNumber alone, and the \
-                 value names it by subjectKeyIdentifier [0], RFC 5652's choice RFC 2315 lacks",
-            );
+            if stated != 3 {
+                return fail(
+                    "RFC 2315 section 9.2 names the signer by issuerAndSerialNumber alone, and the \
+                     value names it by subjectKeyIdentifier [0], RFC 5652's choice RFC 2315 lacks, \
+                     under SignerInfo version 1, where RFC 5652 section 5.3 requires 3 for that \
+                     choice, so the value is neither RFC's object",
+                );
+            }
+            held.signer_version_three = true;
+            held.addition(signer(Departure {
+                what: "RFC 2315 section 9.2 names the signer by issuerAndSerialNumber alone and \
+                       requires SignerInfo version 1, and the value names it by \
+                       subjectKeyIdentifier [0] under version 3, RFC 5652 section 5.3's form, \
+                       which RFC 2315 lacks"
+                    .to_owned(),
+                tolerated: Some(tolerance::SUBJECT_KEY_IDENTIFIER),
+            }));
         }
         _ => {
             return fail(
@@ -447,7 +612,10 @@ fn signer_info(info: Value<'_>, signed_type: &[u8]) -> Verdict {
         );
     }
     authenticated_attributes(authenticated, signed_type)?;
-    scheme
+    if let Err(departure) = scheme {
+        held.scheme.get_or_insert(signer(departure));
+    }
+    Ok(())
 }
 
 /// Section 6.7's `IssuerAndSerialNumber ::= SEQUENCE { issuer Name, serialNumber

@@ -69,8 +69,8 @@ enum Question {
 
 fn main() -> std::process::ExitCode {
     match run() {
-        Ok(report) => {
-            print!("{}", report.render());
+        Ok(answer) => {
+            print!("{answer}");
             std::process::ExitCode::SUCCESS
         }
         Err(error) => {
@@ -83,8 +83,8 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-/// Reads the arguments, opens the document and answers.
-fn run() -> Result<Value, Refused> {
+/// Reads the arguments, opens the document and answers, as the JSON text printed.
+fn run() -> Result<String, Refused> {
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next().unwrap_or_default();
     let path = PathBuf::from(arguments.next().unwrap_or_default());
@@ -142,14 +142,15 @@ fn run() -> Result<Value, Refused> {
         logical: flag("--logical"),
     };
     let retrieval = Retrieval::open(&path)?;
-    match question {
-        Question::Document => Ok(document(&retrieval)),
-        Question::Outline => Ok(outline(&retrieval)),
-        Question::Sections => Ok(sections(&retrieval)),
-        Question::Structure => Ok(structure(&retrieval)),
-        Question::Archive(target) => archive(&retrieval, &target),
-        Question::Page(index) => Ok(page(&retrieval.page(index, &wanted)?)),
-        Question::Text => Ok(Value::Array(
+    let answer = match question {
+        // The validator's report is written by the validator, in its own schema (ADR 7565).
+        Question::Archive(target) => return archive(&retrieval, &target),
+        Question::Document => document(&retrieval),
+        Question::Outline => outline(&retrieval),
+        Question::Sections => sections(&retrieval),
+        Question::Structure => structure(&retrieval),
+        Question::Page(index) => page(&retrieval.page(index, &wanted)?),
+        Question::Text => Value::Array(
             (0..retrieval.page_count())
                 .map(|index| {
                     retrieval
@@ -157,9 +158,10 @@ fn run() -> Result<Value, Refused> {
                         .map_or(Value::Null, |read| page(&read))
                 })
                 .collect(),
-        )),
-        Question::Section(address) => Ok(section(&retrieval.section(&address, &wanted)?)),
-    }
+        ),
+        Question::Section(address) => section(&retrieval.section(&address, &wanted)?),
+    };
+    Ok(answer.render())
 }
 
 /// The one flag that takes a value of its own rather than being a switch.
@@ -287,110 +289,8 @@ fn structure(retrieval: &Retrieval) -> Value {
     ])
 }
 
-/// Where one failed requirement was not met, as JSON, and `null` for any other outcome.
-///
-/// A free function rather than a closure inside `archive`, which `clippy::pedantic`'s line
-/// limit made the occasion for and which reads better anyway: the shape of a finding is a fact
-/// about the report rather than about this one call.
-fn archive_places(judgement: &pdf_archive::Judgement) -> Value {
-    match &judgement.outcome {
-        pdf_archive::Outcome::Failed { places, total } => Value::Object(vec![
-            ("total".to_owned(), Value::count(*total)),
-            (
-                "places".to_owned(),
-                Value::Array(
-                    places
-                        .iter()
-                        .map(|finding| {
-                            Value::Object(vec![
-                                (
-                                    "page".to_owned(),
-                                    finding.place.page.map_or(Value::Null, Value::count),
-                                ),
-                                (
-                                    "object".to_owned(),
-                                    finding
-                                        .place
-                                        .object
-                                        .map_or(Value::Null, |id| Value::count(id.number as usize)),
-                                ),
-                                (
-                                    "name".to_owned(),
-                                    Value::optional(finding.place.name.clone()),
-                                ),
-                                ("what".to_owned(), Value::text(finding.what.clone())),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-        ]),
-        _ => Value::Null,
-    }
-}
-
-/// One requirement's row: what it asks, which record changes it, and what became of it.
-fn archive_row(judgement: &pdf_archive::Judgement) -> Value {
-    let mut fields = vec![
-        ("id".to_owned(), Value::text(judgement.id)),
-        ("clause".to_owned(), Value::text(judgement.citation.clone())),
-        ("asks".to_owned(), Value::text(judgement.asks)),
-    ];
-    if let Some(erratum) = judgement.amended_by {
-        fields.push((
-            "corrected_by".to_owned(),
-            Value::Object(vec![
-                ("standard".to_owned(), Value::text(erratum.standard)),
-                ("issue".to_owned(), Value::count(erratum.issue as usize)),
-                ("change".to_owned(), Value::text(erratum.change)),
-            ]),
-        ));
-    }
-    if let Some(clarification) = judgement.clarified_by {
-        fields.push((
-            "clarified_by".to_owned(),
-            Value::Object(vec![
-                ("note".to_owned(), Value::text(clarification.note)),
-                ("item".to_owned(), Value::text(clarification.item)),
-                ("parts".to_owned(), Value::text(clarification.parts)),
-                ("change".to_owned(), Value::text(clarification.change)),
-            ]),
-        ));
-    }
-    // A reading the verdict applied that is unsettled where it is decided, said beside the row
-    // whichever way it went (`pdf_archive::Note`, ADR 3605).
-    if !judgement.noted.is_empty() {
-        fields.push((
-            "notes".to_owned(),
-            Value::Array(
-                judgement
-                    .noted
-                    .iter()
-                    .map(|note| {
-                        Value::Object(vec![
-                            ("issue".to_owned(), Value::count(note.issue as usize)),
-                            ("says".to_owned(), Value::text(note.says)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ));
-    }
-    match judgement.outcome {
-        pdf_archive::Outcome::Unchecked(why) => {
-            fields.push(("not_checked_because".to_owned(), Value::text(why)));
-        }
-        // A different key, because it is a different fact: `not_checked_because` names a
-        // debt this crate owes, and nothing is owed here.
-        pdf_archive::Outcome::OutsideValidation(why) => {
-            fields.push(("outside_validation_because".to_owned(), Value::text(why)));
-        }
-        _ => fields.push(("found".to_owned(), archive_places(judgement))),
-    }
-    Value::Object(fields)
-}
-
-/// Whether a document conforms to a part and level of ISO 19005, and what the answer covers.
+/// Whether a document conforms to a part and level of ISO 19005, and what the answer covers, as
+/// [`pdf_archive::Report::to_json`] writes it: schema `pdf-archive-report/1`.
 ///
 /// # Why the answer is not a boolean
 ///
@@ -400,54 +300,26 @@ fn archive_row(judgement: &pdf_archive::Judgement) -> Value {
 /// checked at all**, which `doc/questions/Q20` makes the discipline this crate lives by: a clean
 /// verdict that did not say what it was clean over would be indistinguishable from a complete one.
 ///
+/// # Why the validator writes it
+///
+/// One report, one schema: the validator's own writer carries every judgement, the cut where a
+/// bound stopped the reading, and the ecosystem's tolerance of each failed place (ADR 7509), and a
+/// test in `pdf-archive` holds it to the text report. A second shape here would have to follow
+/// each of those by hand (ADR 7565).
+///
 /// A non-conforming document is an answer rather than an error, so the exit status stays zero
-/// and the verdict is in the JSON. A caller wanting a shell test reads `conforms`.
-fn archive(retrieval: &Retrieval, target: &str) -> Result<Value, Refused> {
+/// and the verdict is in the JSON, whatever tolerance a failed place carries. A caller wanting a
+/// shell test reads `verdict`.
+fn archive(retrieval: &Retrieval, target: &str) -> Result<String, Refused> {
     let target = if target.is_empty() {
         pdf_archive::Target::Four(pdf_archive::Flavour::Plain)
     } else {
         pdf_archive::Target::parse(target).ok_or_else(|| Refused::Target(target.to_owned()))?
     };
-    let report = pdf_archive::check(retrieval.document(), target);
-    Ok(Value::Object(vec![
-        ("target".to_owned(), Value::text(target.to_string())),
-        (
-            "conforms".to_owned(),
-            Value::Bool(report.verdict() == pdf_archive::Verdict::Conforms),
-        ),
-        (
-            "requirements".to_owned(),
-            Value::count(report.judgements.len()),
-        ),
-        ("checked".to_owned(), Value::count(report.checked())),
-        (
-            "failed".to_owned(),
-            Value::Array(report.failures().map(archive_row).collect()),
-        ),
-        // A met row is otherwise absent, and its notes are the verdict's as much as a failed
-        // row's are (ADR 3605).
-        (
-            "met_with_notes".to_owned(),
-            Value::Array(
-                report
-                    .noted()
-                    .filter(|judgement| matches!(judgement.outcome, pdf_archive::Outcome::Met))
-                    .map(archive_row)
-                    .collect(),
-            ),
-        ),
-        (
-            "not_checked".to_owned(),
-            Value::Array(report.unchecked().map(archive_row).collect()),
-        ),
-        // Separate from `not_checked`, because they are not a debt: the clause is published and
-        // a clarification its own committee resolved puts it outside a validator's remit. See
-        // `pdf_archive::Check::OutsideValidation`.
-        (
-            "outside_validation".to_owned(),
-            Value::Array(report.outside_validation().map(archive_row).collect()),
-        ),
-    ]))
+    let mut answer = pdf_archive::check(retrieval.document(), target).to_json();
+    // A line of its own, as every other answer is printed.
+    answer.push('\n');
+    Ok(answer)
 }
 
 /// One page.
@@ -584,34 +456,4 @@ fn notes(notes: &[Note]) -> Value {
             })
             .collect(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::archive_row;
-
-    /// The validator's JSON carries a row's notes, met or failed (`doc/questions/A1043`, ADR
-    /// 3605): a met row with erratum #77's note says it under `notes`, and a row without one has
-    /// no such key.
-    #[test]
-    fn a_rows_notes_are_in_its_json() {
-        let row = |noted: Vec<pdf_archive::Note>| pdf_archive::Judgement {
-            id: "fonts/cid-system-info-agrees-with-the-cmap",
-            citation: "6.2.10.3.1".to_owned(),
-            asks: "",
-            amended_by: None,
-            clarified_by: None,
-            outcome: pdf_archive::Outcome::Met,
-            named: pdf_archive::Named::default(),
-            withdrawn: 0,
-            noted,
-        };
-        let noted = archive_row(&row(vec![pdf_archive::errata::SUPPLEMENT_DIRECTION])).render();
-        assert!(
-            noted.contains("\"notes\"") && noted.contains("\"issue\": 77"),
-            "{noted}"
-        );
-        let plain = archive_row(&row(Vec::new())).render();
-        assert!(!plain.contains("\"notes\""), "{plain}");
-    }
 }
