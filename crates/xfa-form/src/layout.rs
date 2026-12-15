@@ -83,11 +83,14 @@
 //! by a SOM expression, a subform set as a leader, an overflow target and a break decided by a
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
-//! layout does not read — a signature, rich text — an inline caption before a
+//! layout does not read — rich text — an inline caption before a
 //! content that is not text, `radix` alignment, a tab's stops, and
 //! a broken line holding a character whose own UAX #14 break opportunities page 56's white-space
 //! breaking does not take. A choice list displayed open (page 653) is placed closed and said to
-//! be; a check box with no `items` has no on value to read (page 759) and is said to be.
+//! be; a check box with no `items` has no on value to read (page 759) and is said to be. A
+//! signature widget is its frame with no content (page 1517 leaves its content to the
+//! implementation) and is named in [`Layout::signatures`], because the signed state it displays
+//! (pages 496 and 567) is the document's to say.
 //!
 //! **Text is the host's** (A1607): [`TextMetrics`] measures a run in a [`Font`] the template
 //! names, and the tree carries each line as a [`TextRun`] in that font. No font program is read
@@ -354,6 +357,11 @@ pub struct Remark {
     pub what: &'static str,
 }
 
+/// A check box whose items data binds (page 212): its on and off values are the template's.
+const CHECK_BOX_BOUND_ITEMS: &str = "receives its items from data by bindItems (XFA 3.3 page 212), \
+                                     and a check button's on and off values are read from the \
+                                     template's items";
+
 /// A form laid out: its pages, and what the layout declined or warned of.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Layout {
@@ -363,6 +371,9 @@ pub struct Layout {
     pub declined: Vec<Remark>,
     /// The warnings XFA 3.3 asks a layout processor to emit (page 277).
     pub warned: Vec<Remark>,
+    /// The signature widgets laid out, each by its field's name: each displays whether the
+    /// document is signed (pages 496 and 567), which the document says and the form does not.
+    pub signatures: Vec<String>,
 }
 
 /// Lays out the Form DOM `form`, merged from `template`, measuring text with `metrics` and
@@ -705,7 +716,7 @@ impl Run<'_> {
         {
             self.layout.declined.push(Remark {
                 object: label(container),
-                what: "receives its items from data by bindItems (XFA 3.3 page 212), and a check                        button's on and off values are read from the template's items",
+                what: CHECK_BOX_BOUND_ITEMS,
             });
         }
         let content = if container.class == Class::Field {
@@ -1014,7 +1025,9 @@ impl Run<'_> {
             (Some(_), content) => {
                 self.layout.declined.push(Remark {
                     object: name.to_owned(),
-                    what: "is a draw whose ui is neither a text widget nor a barcode (page 877),                            whose widget this layout does not draw for a draw; its value is set                            as text",
+                    what: "is a draw whose ui is neither a text widget nor a barcode (page 877), \
+                           whose widget this layout does not draw for a draw; its value is set \
+                           as text",
                 });
                 return (content, None);
             }
@@ -1065,10 +1078,14 @@ impl Run<'_> {
                     _ => Content::Nothing,
                 };
             }
-            Some("signature") => declined(
-                "holds a signature, whose content page 1517 leaves to the implementation and this \
-                 layout does not lay out",
-            ),
+            // Page 1517 leaves a signature's content to the implementation, and page 567 says
+            // the field never holds user data: this layout gives it none, so it is its caption
+            // and its widget's margins, and the widget draws its frame (page 54; ADR 7781). Its
+            // name is kept, because the state it displays is the document's (pages 496, 567).
+            Some("signature") => {
+                self.layout.signatures.push(label(container));
+                return Content::Nothing;
+            }
             // Page 805: a password is shown as its `passwordChar`, once for each character of its
             // value, which is never shown itself.
             Some("passwordEdit") => {
@@ -1235,7 +1252,8 @@ impl Run<'_> {
         for property in unapplied {
             self.layout.declined.push(Remark {
                 object: format!("{object}.{}", property.target),
-                what: "receives this property from its data by setProperty (XFA 3.3 page 211),                        which this layout does not apply yet",
+                what: "receives this property from its data by setProperty (XFA 3.3 page 211), \
+                       which this layout does not apply yet",
             });
         }
     }

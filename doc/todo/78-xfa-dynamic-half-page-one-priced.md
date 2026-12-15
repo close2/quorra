@@ -316,10 +316,23 @@ a password shows its `passwordChar` for each character (page 805). A symbol's co
 UTF-16's byte order, `none`'s encoding, a two-dimensional symbol's legend and PDF417's row height are
 documented choices (ADR 7741).
 
-**The next slices, in order**:
-1. **Drawing**: a `signature` widget — each construction not drawn declined by name, which is what
-   lets ADR 4294's switch be wired.
-2. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
+**Built (ADRs 7781, 7782)**, a `signature` widget and the switch's decision: a signature is its frame —
+its own `border` and `margin`, page 54's text-widget default among them — with no content (page 1517
+leaves it to the implementation; page 567 says the field holds no user data), and named in
+`Layout::signatures`; in a document whose `/Sig` field holds a `/V`, the signed state it displays (pages
+496 and 567) is declined by name. `pdf_model::xfa::generated::switch::shown` is ADR 4294's decision as a
+pure function, not wired: the generated page where nothing is declined, undrawn, unset or unpainted,
+the producer's page and what held it back otherwise.
+
+**The next slices, in order** — the order section 5's census printed on 2026-12-15, most documents held
+back first:
+1. **Rich text** (`exData`, page 708), then **line breaking** past UAX #14's LB18 (page 56), then **a
+   `draw`'s other widgets** (page 877) and **a caption whose content is not text** — each lifts a
+   decline the census names; then the characters a face has no code for, then SOM-named break
+   targets and leaders (pages 322, 360) and tab stops (page 61).
+2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
+   document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).
+3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 
 ## 5. The order, and the first requirement
@@ -338,6 +351,22 @@ layout processor starts.
 
 Until the build lands the tree does what A639 says: a `/NeedsRendering` document shows the page its
 producer wrote for processors that decline, every window says why, and §K.1's permission is taken out loud.
+
+**The census that ranks the slices** (ADR 7782): for every `/NeedsRendering` document a corpus holds,
+what `page_one` reports and what `switch::shown` decides — each construction declined by name, each font
+undrawn, each character unset, each typeface stood in for, each image or barcode unpainted — and, last,
+each construction that holds a page back, by the documents it holds back and the times it is said:
+
+```sh
+cargo build --release -p pdf-model --example xfa_page_one_census
+find -L doc/pdf.js doc/veraPDF-corpus doc/corpora -name '*.pdf' \
+    | <target>/release/examples/xfa_page_one_census
+find ~/scratch/agent/r2009/linked -name '*.pdf' | <target>/release/examples/xfa_page_one_census
+```
+
+The second population is section 1's fetched one, pdf.js's XFA test set, never committed. A page
+`generated` with no commands is a page the layout placed nothing on and declined nothing in; the line
+says how many commands each generated page holds so that such a page is read before it is trusted.
 
 ## 6. Page one's cost, measured
 

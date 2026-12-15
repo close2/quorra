@@ -1110,6 +1110,45 @@ fn a_draw_s_text_widget_frames_its_value_and_another_widget_is_declined() {
     assert!(named(&template, &layout, "C").widget.is_none());
 }
 
+/// Page 832: a `signature` widget states a `border` and a `margin`; page 54 counts it a text
+/// widget, so a `margin` stating no inset inside a border is twice the border's thickness a side
+/// and the font's descent besides on top. Page 1517 leaves its content to the implementation and
+/// page 567 says it never holds user data: it is its frame, with no text even where data binds to
+/// it, named in `signatures` and not declined.
+#[test]
+fn a_signature_is_its_frame_and_is_named() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"S\"><font size=\"10pt\"/><ui><signature><border><edge \
+         thickness=\"1pt\"/></border><margin/></signature></ui></field>\
+         <field name=\"U\" y=\"1in\" w=\"2in\" h=\"1in\"><ui><signature/></ui></field>",
+        "<A><S>data</S></A>",
+    );
+    let field = named(&template, &layout, "S");
+    // No content: 2 points a side across, 2 below, and 2 + 2 (the descent) above.
+    sized(field, 4.0, 6.0);
+    let widget = field.widget.as_ref().expect("the widget is framed");
+    assert!(widget.border.is_some());
+    assert_eq!(field.text, []);
+    let unframed = named(&template, &layout, "U");
+    assert!(near(unframed.extent.w, 144.0) && near(unframed.extent.h, 72.0));
+    assert!(
+        unframed
+            .widget
+            .as_ref()
+            .is_some_and(|widget| widget.border.is_none())
+    );
+    assert_eq!(layout.signatures, ["S", "U"]);
+    assert!(
+        layout
+            .declined
+            .iter()
+            .all(|remark| remark.object != "S" && remark.object != "U"),
+        "{:?}",
+        layout.declined
+    );
+}
+
 /// Page 805: a password field shows its `passwordChar` in place of each character of its value,
 /// an asterisk where it states none; the value itself is never set.
 #[test]

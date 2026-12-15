@@ -23,11 +23,14 @@
 //!   drawn where its `aspect` maps it, or refused by name in [`Unpainted`] (pages 750–751), and a
 //!   **barcode**'s symbol is filled where the layout placed its bars, or its refusal is said in
 //!   [`Unpainted`] by name (chapter 12) — the `drawing` module says how;
+//! - a **signature** widget is its frame alone (page 1517 leaves its content to the
+//!   implementation); in a document whose `/Sig` field is signed, the state it displays (pages 496
+//!   and 567) is declined by name (ADR 7781);
 //! - an object that is not visible (`invisible`, page 732) is placed and not drawn.
 //!
 //! **Nothing on the launch path calls this.** A `/NeedsRendering` document shows the page its
 //! producer wrote for processors that decline (CLAUDE.md's XFA amendment) until the slices make a
-//! generated page complete; ADR 4294 says what switches it on.
+//! generated page complete; ADR 4294 says what switches it on, and [`switch::shown`] decides it.
 
 use std::sync::Arc;
 
@@ -39,8 +42,10 @@ use xfa_form::layout::{self, Layout, LayoutError, Remark};
 use xfa_form::template::Font;
 
 use super::MergeError;
+use crate::forms_data::{MAX_FIELD_DEPTH, MAX_FIELDS};
 
 mod drawing;
+pub mod switch;
 use super::form_fonts::{FaceSource, FormFonts, Unset, Unsupplied, same_face};
 
 /// Why a laid-out page was not converted.
@@ -259,9 +264,71 @@ pub fn page_one(document: &Document) -> Option<Result<Generated, GenerateError>>
             .and_then(|(template, form, locales)| {
                 let fonts = FormFonts::new(document);
                 let layout = layout::lay_out(&template, &form, &locales, &fonts)?;
-                generated(&layout, &fonts)
+                let mut page = generated(&layout, &fonts)?;
+                if !layout.signatures.is_empty() && signed(document) {
+                    page.declined
+                        .extend(layout.signatures.iter().map(|name| Remark {
+                            object: name.clone(),
+                            what: "is a signature widget in a document that holds a signature, \
+                                   whose signed state pages 496 and 567 say the widget displays \
+                                   and no page draws; its frame alone is drawn",
+                        }));
+                }
+                Ok(page)
             }),
     )
+}
+
+/// Whether `document`'s interactive form holds a signed signature field: a field whose type,
+/// inherited (§12.7.4.1, Table 226), is `/Sig` and whose `/V` is a signature dictionary
+/// (§12.7.5.5, Table 234). XFA's signature widget displays this state (XFA 3.3 pages 496 and
+/// 567), and the form's data never holds it (page 567). The walk is bounded by the field tree's
+/// depth and count as the forms data reader's is; a cycle is visited once.
+fn signed(document: &Document) -> bool {
+    // not a repair: a document with no readable catalog or form holds no signature field.
+    let Ok(catalog) = document.catalog() else {
+        return false;
+    };
+    let form = document.get_key(&catalog, "AcroForm");
+    let fields = form.as_dict().map(|form| document.get_key(form, "Fields"));
+    let Some(roots) = fields.as_ref().and_then(pdf_syntax::Object::as_array) else {
+        return false;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending: Vec<(pdf_syntax::Object, bool, usize)> = roots
+        .iter()
+        .map(|field| (field.clone(), false, 0))
+        .collect();
+    while let Some((field, inherited, depth)) = pending.pop() {
+        // not a repair: a tree past the forms data reader's bounds is read no further, and what
+        //   it was not read for is not answered as signed; the frame drawn is the same either way.
+        if seen.len() >= MAX_FIELDS || depth > MAX_FIELD_DEPTH {
+            return false;
+        }
+        if let Some(id) = field.as_reference()
+            && !seen.insert(id)
+        {
+            continue;
+        }
+        let resolved = document.resolve(&field);
+        let Some(dict) = resolved.as_dict() else {
+            continue;
+        };
+        let kind = document.get_key(dict, "FT");
+        let signature = kind
+            .as_name()
+            .map_or(inherited, |kind| kind.as_bytes() == b"Sig");
+        if signature && document.get_key(dict, "V").as_dict().is_some() {
+            return true;
+        }
+        if let Some(kids) = document.get_key(dict, "Kids").as_array() {
+            pending.extend(
+                kids.iter()
+                    .map(|kid| (kid.clone(), signature, depth.saturating_add(1))),
+            );
+        }
+    }
+    false
 }
 
 /// Converts `layout`'s first page, laid out with `fonts`.
