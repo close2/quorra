@@ -27,6 +27,11 @@ pub enum Cause {
     /// that changes nothing drawn repairs it; the departure names the place and the section.
     #[error("the CFF program's layout: {0}")]
     CffLayout(pdf_font::cff::NotFollowed),
+    /// A CFF program's Type 2 charstrings depart from Adobe Technical Note #5177 where no
+    /// restatement that changes nothing drawn repairs them; the departure names the glyph, the
+    /// byte and the section (ADR 7726).
+    #[error("the CFF program's charstrings: {0}")]
+    CffCharstrings(pdf_font::cff::CharstringsNotFollowed),
     /// A Type 1 program departs from Adobe Type 1 Font Format's structure or charstring commands
     /// where no restatement that moves no outline repairs it; the departure names the place and
     /// the section.
@@ -91,6 +96,7 @@ impl PartialEq for Cause {
         match (self, other) {
             (Self::Cff(a), Self::Cff(b)) => a == b,
             (Self::CffLayout(a), Self::CffLayout(b)) => a == b,
+            (Self::CffCharstrings(a), Self::CffCharstrings(b)) => a == b,
             (Self::Type1Format(a), Self::Type1Format(b)) => a == b,
             (Self::SfntFormat(a), Self::SfntFormat(b)) => a == b,
             (Self::OpenType(a), Self::OpenType(b)) => a == b,

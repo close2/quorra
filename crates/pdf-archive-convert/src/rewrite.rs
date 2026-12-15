@@ -750,9 +750,12 @@ pub enum Rewrite {
     /// Every embedded CFF program that departed from Adobe Technical Note #5176's layout only by
     /// a delta array with no operand or a Font DICT locating no Private DICT states the same
     /// values in the layout the note gives it: the entry dropped, an empty Private DICT given.
+    /// With it, a Type 2 charstring's operator stating nothing — a path operator with no
+    /// argument, bytes after `endchar`, a mask over no stem — is removed, and stems declared out
+    /// of Technical Note #5177 section 3.1's order are written in it where no mask numbers them.
     ///
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
-    /// Table 124; every glyph draws the outline it drew (ADR 7277).
+    /// Table 124; every glyph draws the outline it drew (ADRs 7277 and 7726).
     CompactFontLayoutFollowed,
     /// Every embedded Type 1 program that departed from Adobe Type 1 Font Format's structure only
     /// by leaving out a Private dictionary entry the specification gives the one value of, or by a
@@ -1891,7 +1894,10 @@ impl Rewrite {
                 "an embedded CFF program that stated a delta array with no number, or a Font \
                  DICT locating no Private DICT, states the same values in the layout Adobe \
                  Technical Note #5176 gives it, the entry dropped or an empty Private DICT \
-                 given, so every glyph it draws is unchanged"
+                 given; and one whose Type 2 charstrings stated a path operator with no \
+                 argument, bytes after a glyph's endchar, a mask over no stem or stems out of \
+                 Technical Note #5177's order states the same glyphs without them, the stems \
+                 in that order; so every glyph it draws is unchanged"
             }
             Self::Type1FontFormatFollowed => {
                 "an embedded Type 1 program that left out a Private dictionary entry Adobe Type 1 \

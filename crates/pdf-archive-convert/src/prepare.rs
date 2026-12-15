@@ -3051,6 +3051,7 @@ impl Owed {
                 owed.font_files.as_ref().ok(),
                 substitutes,
                 metrics,
+                owed.cmap_restated.as_ref().ok(),
             )
         });
         owed.type1_format = asked(wanted(Rewrite::Type1FontFormatFollowed), || {
@@ -3060,6 +3061,7 @@ impl Owed {
                 owed.font_files.as_ref().ok(),
                 substitutes,
                 metrics,
+                owed.cmap_restated.as_ref().ok(),
             )
         });
         owed.sfnt_format = asked(wanted(Rewrite::SfntFontFormatFollowed), || {

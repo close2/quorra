@@ -712,6 +712,14 @@ mod followed;
 #[cfg(test)]
 #[path = "cff_followed_tests.rs"]
 mod followed_tests;
+
+#[path = "cff_charstrings_followed.rs"]
+mod charstrings_followed;
+
+#[cfg(test)]
+#[path = "cff_charstrings_followed_tests.rs"]
+mod charstrings_followed_tests;
+pub use charstrings_followed::{CharstringsNotFollowed, with_charstrings_followed};
 pub use cids_given::{CidToGive, MOST_CID_BYTES_GIVEN, highest_cid, with_cids_given};
 pub use followed::{NotFollowed, with_layout_followed};
 pub use reals::{DictKind, DigitlessReal, digitless_reals, with_digitless_reals_restated};
@@ -1337,6 +1345,36 @@ fn index_offset(data: &[u8], offsets: usize, off_size: usize, n: usize) -> Optio
 /// Item `n` of the INDEX beginning at `at`.
 fn index_item(data: &[u8], at: usize, n: usize) -> Option<&[u8]> {
     index_items(data, at)?.get(n).copied()
+}
+
+/// Where each item of the INDEX beginning at `at` lies in `data`, or `None` where no INDEX
+/// reads there.
+fn index_ranges(data: &[u8], at: usize) -> Option<Vec<std::ops::Range<usize>>> {
+    let count = usize::from(u16::from_be_bytes([
+        *data.get(at)?,
+        *data.get(at.checked_add(1)?)?,
+    ]));
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    let off_size = usize::from(*data.get(at.checked_add(2)?)?);
+    if !(1..=4).contains(&off_size) {
+        return None;
+    }
+    let offsets = at.checked_add(3)?;
+    let base = offsets
+        .checked_add(count.checked_add(1)?.checked_mul(off_size)?)?
+        .checked_sub(1)?;
+    let mut ranges = Vec::with_capacity(count);
+    for n in 0..count {
+        let start = base.checked_add(index_offset(data, offsets, off_size, n)?)?;
+        let end = base.checked_add(index_offset(data, offsets, off_size, n.checked_add(1)?)?)?;
+        if start > end || end > data.len() {
+            return None;
+        }
+        ranges.push(start..end);
+    }
+    Some(ranges)
 }
 
 /// Every item of the INDEX beginning at `at`, or `None` where no INDEX reads there.

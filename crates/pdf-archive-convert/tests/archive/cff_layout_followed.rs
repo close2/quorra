@@ -184,3 +184,139 @@ fn a_real_the_format_does_not_end_is_refused_by_its_section() {
         .map_or_else(String::new, ToString::to_string);
     assert!(cause.contains("section 4"), "{cause}");
 }
+
+/// A name-keyed program in Technical Note #5176's layout whose glyphs are `glyphs`, under the
+/// predefined `ISOAdobe` charset (glyph 34 is `A`, 35 `B`) and an empty Private DICT, which section
+/// 15 allows, so a width a charstring states is its advance.
+fn program_of(glyphs: &[&[u8]]) -> Vec<u8> {
+    let int5 = |value: usize| -> Vec<u8> {
+        let value = i32::try_from(value).expect("small");
+        [vec![29], value.to_be_bytes().to_vec()].concat()
+    };
+    // Header, Name INDEX "Fixture", then a Top DICT INDEX of one 17-byte DICT, an empty String
+    // INDEX and an empty Global Subr INDEX.
+    let charstrings_at: usize = 4 + 12 + (5 + 17) + 2 + 2;
+    let mut charstrings = u16::try_from(glyphs.len())
+        .expect("few")
+        .to_be_bytes()
+        .to_vec();
+    charstrings.push(2);
+    let mut offset = 1usize;
+    charstrings.extend_from_slice(&1u16.to_be_bytes());
+    for glyph in glyphs {
+        offset = offset.checked_add(glyph.len()).expect("small");
+        charstrings.extend_from_slice(&u16::try_from(offset).expect("small").to_be_bytes());
+    }
+    for glyph in glyphs {
+        charstrings.extend_from_slice(glyph);
+    }
+    let private_at = charstrings_at
+        .checked_add(charstrings.len())
+        .expect("small");
+    let top = [
+        int5(charstrings_at),
+        vec![17],
+        int5(0),
+        int5(private_at),
+        vec![18],
+    ]
+    .concat();
+    let mut program = vec![1, 0, 4, 4, 0, 1, 1, 1, 8];
+    program.extend_from_slice(b"Fixture");
+    program.extend_from_slice(&[
+        0,
+        1,
+        1,
+        1,
+        u8::try_from(top.len().checked_add(1).expect("small")).expect("small"),
+    ]);
+    program.extend_from_slice(&top);
+    program.extend_from_slice(&[0, 0, 0, 0]);
+    assert_eq!(program.len(), charstrings_at);
+    program.extend_from_slice(&charstrings);
+    program
+}
+
+/// Technical Note #5177 section 4.1 defines `hlineto` by its arguments, so `A`'s last `hlineto`,
+/// with none, states no segment; sections 3.1 and 4.2 end `B`'s run at its first `endchar`, so
+/// its second is never read. Each is removed, every glyph drawing as it did (ADR 7726).
+#[test]
+fn a_charstring_operator_stating_nothing_is_removed_and_every_glyph_draws_as_it_did() {
+    // `500 100 100 rmoveto 300 hlineto 300 vlineto -300 hlineto hlineto endchar`
+    const A: &[u8] = &[
+        248, 136, 239, 239, 21, 247, 192, 6, 247, 192, 7, 251, 192, 6, 6, 14,
+    ];
+    // `500 100 100 rmoveto 300 hlineto 300 vlineto endchar endchar`
+    const B: &[u8] = &[248, 136, 239, 239, 21, 247, 192, 6, 247, 192, 7, 14, 14];
+    let mut glyphs: Vec<&[u8]> = vec![&[14]; 34];
+    glyphs.extend([A, B]);
+    let source = a_page_in(&program_of(&glyphs));
+    let (program, before) = program_and_font(&source);
+    assert!(
+        pdf_font::cff::conformance::judge(&program).conforms(),
+        "the layout follows"
+    );
+    assert!(
+        !pdf_font::cff::conformance::charstrings::judge(&program).conforms(),
+        "the charstrings depart"
+    );
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&ROW), "{failed:?}");
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert_eq!(
+            decision(&report, ROW),
+            Decision::Mechanical(Rewrite::CompactFontLayoutFollowed)
+        );
+        let output = output.unwrap_or_else(|| {
+            panic!(
+                "{:?}\n{:?}",
+                conversion(&report).achieved,
+                report.report.refused
+            )
+        });
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let (written, after) = program_and_font(&output);
+        let judged = pdf_font::cff::conformance::charstrings::judge(&written);
+        assert!(judged.conforms(), "{:?}", judged.departures);
+        for code in b"AB".map(Code::single_byte) {
+            let drawn = |font: &LoadedFont| {
+                (
+                    font.outline(code)
+                        .map(|outline| format!("{:?}", outline.commands())),
+                    font.program_advance(code),
+                )
+            };
+            assert!(drawn(&before).0.is_some(), "the glyph draws");
+            assert_eq!(drawn(&after), drawn(&before));
+        }
+    }
+}
+
+/// Technical Note #5177 section 4.7 locates a global subroutine in the Global Subr INDEX, which
+/// here holds none, so what `A` draws past its call is not in the file: refused by its section.
+#[test]
+fn a_call_into_a_subroutine_the_program_lacks_is_refused_by_its_section() {
+    // `500 100 100 rmoveto 0 callgsubr endchar`
+    const A: &[u8] = &[248, 136, 239, 239, 21, 139, 29, 14];
+    let mut glyphs: Vec<&[u8]> = vec![&[14]; 34];
+    glyphs.extend([A, &[14][..]]);
+    let source = a_page_in(&program_of(&glyphs));
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    assert!(output.is_none(), "refused");
+    let Decision::Refused(because) = decision(&report, ROW) else {
+        panic!("{:?}", decision(&report, ROW));
+    };
+    let cause = because
+        .cause()
+        .map_or_else(String::new, ToString::to_string);
+    assert!(cause.contains("charstrings"), "{cause}");
+    assert!(cause.contains("section 4.7"), "{cause}");
+}

@@ -270,7 +270,10 @@ draw. Its Type 1 counterpart, `crates/pdf-font/src/type1_conformance.rs` mounted
 `type1::conformance` (ADRs 7237, 7373), is off the path the same way. Nor is
 `crates/pdf-font/src/cff_followed.rs` (`cff::with_layout_followed`): the PDF/A converter's
 restatement of such a program in that layout, which copies charstrings and subroutines verbatim
-(ADR 7277); nor its Type 1 counterpart, `crates/pdf-font/src/type1_followed.rs`
+(ADR 7277); nor `crates/pdf-font/src/cff_charstrings_followed.rs` (`cff::with_charstrings_followed`,
+ADR 7726), which removes a charstring's bytes that state nothing — a path operator with no argument,
+bytes after `endchar`, a mask over no stem — and writes stems no mask numbers horizontal first; nor its
+Type 1 counterpart, `crates/pdf-font/src/type1_followed.rs`
 (`type1::with_format_followed`, ADRs 7325 and 7445), which re-encrypts a program's portion, keeps
 every charstring's bytes but where a three-stem hint is written as its three zones or bytes after
 `endchar` are dropped (`type1_hints_restated.rs`), and draws each glyph from both programs only to

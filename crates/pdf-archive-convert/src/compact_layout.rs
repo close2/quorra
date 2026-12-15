@@ -13,7 +13,10 @@
 //! - **A program the metrics route restates** (`Metrics::at`: its advances restated in the
 //!   bytes as read) is judged as that route writes it, and so is each copy it writes at a number
 //!   of its own (`Metrics::written`). Otherwise a program the embedding writes again
-//!   (`Substitutes::written`: as read, or whole) is judged as written, and else the source's. A
+//!   (`Substitutes::written`: as read, or whole) is judged as written, and else the source's. The
+//!   programs the notdef-glyph restatement writes at numbers of its own (`super::fonts`'
+//!   `CmapRestated`, ADR 7725) are judged too: each is its source's program with glyphs added, a
+//!   departure inside the source's charstrings included. A
 //!   program carrying the source's bytes — the source's own, or the metrics route's restatement
 //!   of them — is judged with its digitless reals restated as `super::compact_reals` restates
 //!   them, since that restatement goes into the same stream.
@@ -22,10 +25,16 @@
 //!   where every glyph of the restated program draws the outline it drew, segment for segment.
 //!   Neither invents a mark: each states, in the form the note admits, the value the note's own
 //!   default already gave.
+//! - **What `pdf_font::cff::with_charstrings_followed` restates in the Type 2 charstrings**
+//!   (Technical Note #5177, ADR 7726) — a path operator with no argument removed, bytes after a
+//!   glyph's `endchar` removed, a mask over no stem removed, and stems declared vertical first
+//!   written horizontal first where no mask numbers them — is written too, on the same proof. None
+//!   invents a mark: each drops a form around a statement the program makes completely, and no
+//!   segment, advance or stem changes, so no loss is recorded.
 //! - **Every other departure is refused by name**, with the section of the note it breaks: the
 //!   value such a program meant — a number that does not end, a glyph no Font DICT is selected for,
-//!   an offset outside the program — is not in the file, and choosing one would be this
-//!   converter's decision rather than its producer's.
+//!   an offset outside the program, a call into a subroutine the program does not hold — is not in
+//!   the file, and choosing one would be this converter's decision rather than its producer's.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +42,7 @@ use pdf_syntax::{Document, Object, ObjectId, Stream};
 
 use super::decision::{Because, Cause};
 use super::font_files::Refiled;
-use super::fonts::{Metrics, Substitutes};
+use super::fonts::{CmapRestated, Metrics, Substitutes};
 
 /// The requirement this module answers, by the identifier the validator reports it under.
 pub(super) const ROW: &str = "fonts/compact-font-programs-follow-their-format";
@@ -44,9 +53,12 @@ const NOT_FOLLOWED: &str = "an embedded CFF program departs from the layout Adob
      (ISO 19005-4 section 6.2.10.2) require it to follow. This conversion restates such a program \
      only where the restatement changes nothing a reader draws: a delta array with no operand \
      dropped (the note's Table 6 and Table 23), and a Font DICT given the empty Private DICT its \
-     sections 15 and 18 allow. This program departs otherwise, at the place the cause names, and \
-     what it meant there is not stated in the file, so choosing a value would be this converter's \
-     decision rather than its producer's";
+     sections 15 and 18 allow; and, in its Type 2 charstrings (Adobe Technical Note #5177), a path \
+     operator with no argument, bytes after a glyph's endchar and a mask over no stem removed, and \
+     stems declared out of its section 3.1's order written in it where no mask numbers them. This \
+     program departs otherwise, at the place the cause names, and what it meant there is not \
+     stated in the file, so choosing a value would be this converter's decision rather than its \
+     producer's";
 
 /// Why a program that would be restated is not: a stream not of its own, or not decoded here.
 const NOT_READ: &str = "an embedded CFF program departs from the layout Adobe Technical Note \
@@ -74,6 +86,7 @@ pub(super) fn followed(
     refiled: Option<&Refiled>,
     substitutes: Option<&Substitutes>,
     metrics: Option<&Metrics>,
+    cmaps: Option<&CmapRestated>,
 ) -> Result<Followed, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
@@ -101,7 +114,13 @@ pub(super) fn followed(
         }
     }
     // not a repair: no metrics route ran, so it wrote no copies.
-    for (id, stream) in metrics.map_or_default(copies) {
+    for (id, stream) in metrics.map_or_default(|metrics| copies(metrics.written.iter())) {
+        if let Some(written) = restated(document, stream, true)? {
+            followed.programs.insert(id, written);
+        }
+    }
+    // not a repair: no glyph was given, so no program was written with one (ADR 7725).
+    for (id, stream) in cmaps.map_or_default(|cmaps| copies(cmaps.written())) {
         if let Some(written) = restated(document, stream, true)? {
             followed.programs.insert(id, written);
         }
@@ -118,16 +137,24 @@ fn restated(
 ) -> Result<Option<Object>, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let program = program_written(document, stream, source_bytes).ok_or(unread.clone())?;
-    let restated = match pdf_font::cff::with_layout_followed(&program) {
-        Ok(Some(restated)) => restated,
-        Ok(None) => return Ok(None),
-        Err(refused) => {
-            return Err(Because::NotBuiltYetFrom(
-                NOT_FOLLOWED,
-                Box::new(Cause::CffLayout(refused)),
-            ));
-        }
-    };
+    let laid_out = pdf_font::cff::with_layout_followed(&program).map_err(|refused| {
+        Because::NotBuiltYetFrom(NOT_FOLLOWED, Box::new(Cause::CffLayout(refused)))
+    })?;
+    // The charstrings are judged in the program as laid out, which is the one written.
+    let restated =
+        match pdf_font::cff::with_charstrings_followed(laid_out.as_deref().unwrap_or(&program)) {
+            Ok(Some(restated)) => restated,
+            Ok(None) => match laid_out {
+                Some(laid_out) => laid_out,
+                None => return Ok(None),
+            },
+            Err(refused) => {
+                return Err(Because::NotBuiltYetFrom(
+                    NOT_FOLLOWED,
+                    Box::new(Cause::CffCharstrings(refused)),
+                ));
+            }
+        };
     if !super::compact_reals::draws_as_it_did(&program, &restated) {
         return Err(unread);
     }
@@ -136,17 +163,19 @@ fn restated(
         .ok_or(unread)
 }
 
-/// The bare CFF programs the metrics route writes at numbers of their own: each stream a
-/// descriptor it writes names under `/FontFile3`, of a `/Subtype` Table 124 files a bare CFF as.
-fn copies(metrics: &Metrics) -> Vec<(ObjectId, &Stream)> {
-    metrics
-        .written
+/// The bare CFF programs a route writes at numbers of their own among `written`: each stream a
+/// descriptor among them names under `/FontFile3`, of a `/Subtype` Table 124 files a bare CFF as.
+fn copies<'a>(
+    written: impl Iterator<Item = (&'a ObjectId, &'a Object)>,
+) -> Vec<(ObjectId, &'a Stream)> {
+    let written: BTreeMap<ObjectId, &Object> = written.map(|(id, object)| (*id, object)).collect();
+    written
         .values()
         .filter_map(|object| match object {
             Object::Dictionary(descriptor) => descriptor.get("FontFile3")?.as_reference(),
             _ => None,
         })
-        .filter_map(|program| match metrics.written.get(&program) {
+        .filter_map(|program| match written.get(&program).copied() {
             Some(Object::Stream(stream))
                 if matches!(
                     stream

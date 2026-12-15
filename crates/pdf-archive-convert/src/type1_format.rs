@@ -14,7 +14,9 @@
 //!   restated where it restates one, else the refiling's program written unframed in binary with
 //!   its lengths measured, else the embedding's, else the source's. The metrics route's copies,
 //!   written at numbers of their own for a font whose descriptor another font shares, are judged
-//!   too: each carries its source's structure.
+//!   too: each carries its source's structure. So are the programs the notdef-glyph restatement
+//!   writes at numbers of its own (`super::fonts`' `CmapRestated`, ADR 7725): each is its source's
+//!   program with glyphs appended, and carries its source's charstrings.
 //! - **What `pdf_font::type1::with_format_followed` restates** — a Private dictionary entry the
 //!   specification requires and gives the one value of (section 5.3's empty `BlueValues` for a font
 //!   stating no zones, section 5.13's `MinFeature` and `password`), and a fixed-content portion
@@ -39,7 +41,7 @@ use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
 use super::decision::{Because, Cause};
 use super::font_files::Refiled;
-use super::fonts::{Metrics, Substitutes};
+use super::fonts::{CmapRestated, Metrics, Substitutes};
 
 /// The requirement this module answers, by the identifier the validator reports it under.
 pub(super) const ROW: &str = "fonts/type1-programs-follow-their-format";
@@ -102,6 +104,7 @@ pub(super) fn followed(
     refiled: Option<&Refiled>,
     substitutes: Option<&Substitutes>,
     metrics: Option<&Metrics>,
+    cmaps: Option<&CmapRestated>,
 ) -> Result<Followed, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
@@ -130,7 +133,13 @@ pub(super) fn followed(
         }
     }
     // not a repair: no metrics route ran, so it wrote no copies.
-    for (id, stream) in metrics.map_or_default(copies) {
+    for (id, stream) in metrics.map_or_default(|metrics| copies(metrics.written.iter())) {
+        if let Some(restated) = restated(document, stream)? {
+            followed.insert(id, restated);
+        }
+    }
+    // not a repair: no glyph was given, so no program was written with one (ADR 7725).
+    for (id, stream) in cmaps.map_or_default(|cmaps| copies(cmaps.written())) {
         if let Some(restated) = restated(document, stream)? {
             followed.insert(id, restated);
         }
@@ -144,17 +153,19 @@ fn filed_otherwise(refiled: &Refiled, id: ObjectId) -> bool {
     refiled.at.get(&id).is_some_and(|row| row.key != "FontFile")
 }
 
-/// The Type 1 programs the metrics route writes at numbers of their own: each stream a descriptor
-/// it writes names under `/FontFile`.
-fn copies(metrics: &Metrics) -> Vec<(ObjectId, &Stream)> {
-    metrics
-        .written
+/// The Type 1 programs a route writes at numbers of their own among `written`: each stream a
+/// descriptor among them names under `/FontFile`.
+fn copies<'a>(
+    written: impl Iterator<Item = (&'a ObjectId, &'a Object)>,
+) -> Vec<(ObjectId, &'a Stream)> {
+    let written: BTreeMap<ObjectId, &Object> = written.map(|(id, object)| (*id, object)).collect();
+    written
         .values()
         .filter_map(|object| match object {
             Object::Dictionary(descriptor) => descriptor.get("FontFile")?.as_reference(),
             _ => None,
         })
-        .filter_map(|program| match metrics.written.get(&program) {
+        .filter_map(|program| match written.get(&program).copied() {
             Some(Object::Stream(stream)) => Some((program, stream.as_ref())),
             _ => None,
         })

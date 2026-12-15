@@ -112,18 +112,28 @@ fn a_page(private: &str, fixed: &[u8], widths: &str) -> Vec<u8> {
 
 /// [`a_page`] whose `A` runs `hints` after its `hsbw`.
 fn a_hinted_page(private: &str, fixed: &[u8], widths: &str, hints: &[u8]) -> Vec<u8> {
+    a_page_showing(private, fixed, widths, hints, "AB")
+}
+
+/// [`a_hinted_page`] showing `shown`, the dictionary's widths from `A` on.
+fn a_page_showing(private: &str, fixed: &[u8], widths: &str, hints: &[u8], shown: &str) -> Vec<u8> {
     let (data, length1, length2) = program(private, fixed, hints);
+    let last_char = widths
+        .split_whitespace()
+        .count()
+        .checked_add(64)
+        .expect("a few codes");
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
             .to_owned(),
         contents: Some((
             String::new(),
-            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (AB) Tj ET".to_vec(),
+            format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td ({shown}) Tj ET").into_bytes(),
         )),
         objects: vec![
             format!(
-                "<< /Type /Font /Subtype /Type1 /BaseFont /Fixture /FirstChar 65 /LastChar 66 \
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Fixture /FirstChar 65 /LastChar {last_char} \
                  /Widths [{widths}] /FontDescriptor 7 0 R /Encoding /WinAnsiEncoding >>"
             ),
             "<< /Type /FontDescriptor /FontName /Fixture /Flags 34 /FontBBox [0 0 700 700] \
@@ -359,5 +369,49 @@ fn an_uneven_vstem3_is_written_as_its_three_zones_at_the_loss_counter_control_hi
         assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
         let (_, _, after) = program_and_font(&output);
         assert_eq!(drawn(&after), drawn(&before));
+    }
+}
+
+/// A shown code the program has no glyph for (`C`, under `WinAnsiEncoding`) is given one by the
+/// notdef-glyph restatement, which writes the program again at a number of its own (ADR 7725).
+/// That program is the source's with a glyph appended, its uneven `vstem3` included, so it is
+/// restated too: before, it was written unrestated and the output failed the row.
+#[test]
+fn a_program_given_a_glyph_at_a_number_of_its_own_is_restated_too() {
+    let hints = [
+        number(0),
+        number(69),
+        number(202),
+        number(69),
+        number(403),
+        number(69),
+        vec![12, 1],
+    ]
+    .concat();
+    let source = a_page_showing(FOLLOWING, &[], "722 500 250", &hints, "ABC");
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&ROW), "{failed:?}");
+    let authorised = Authorisations {
+        counter_control_hint: true,
+        ..Authorisations::default()
+    };
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let (report, output) = convert(&source, target, authorised);
+        let output = output.unwrap_or_else(|| {
+            panic!(
+                "{:?}\n{:?}",
+                conversion(&report).achieved,
+                report.report.refused
+            )
+        });
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        assert!(follows(&output), "the program written follows the format");
     }
 }
