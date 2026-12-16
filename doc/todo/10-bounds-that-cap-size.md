@@ -256,13 +256,11 @@ They were not architecture and did not wait for a decision, which is why they we
   a window the disk would not give is `Integrity::RangeNotReadable` rather than a modified document;
   and a scan the process could not hold the file for is said once on the document's report, with
   the length. `examples/confined_peak` prints both routes (`CONFINED_PEAK_ROUTE=whole` for the old
-  one). **What that run found and left**: a table offset that lands in a run of white space —
-  §7.2.3 makes NUL one — has ADR 0809's window grow, doubling, to the rest of the file, because the
-  parse examined every byte of every window; on a 4.6 GB file whose misplaced object sat in 2.3 GB
-  of zeros the worker's `VmHWM` reached 2.27 GB before the parse failed and the scan was refused.
-  It is graceful (a window the process cannot hold is a recorded `ReadFailure` and read as the
-  end) and it is not cheap; a reader that noticed a window of nothing but white space and stopped
-  growing would be the fix, and it has no witness outside a fixture built to show it. And the one
+  one). **A table offset that lands in a run of white space costs one stride, not the run**
+  (ADR 8037) — §7.2.3 makes NUL white space and reads a run "as one character", so
+  `FileBytes::parse_from` finds the run's end 64 KiB at a time and reads from its last byte, and the
+  value is the one the whole file gives; the witness was a 4.6 GB file whose misplaced object sat in
+  2.3 GB of zeros, where the window used to double over the run to a `VmHWM` of 2.27 GB. And the one
   arm of `Signature::authenticity` that still holds the ranges resident is Ed25519 over the
   document's own bytes with no signed attributes, because RFC 8032 takes the message rather than
   a digest of it and no corpus document is that shape.

@@ -164,6 +164,9 @@ impl Interpreter<'_> {
         // makes `sh` a non-stroking painting operation, which is which of Table 51's two alpha
         // constants §11.7.5.2's first condition reads.
         let transfer = self.mark_transfer(state, Painted::Shading { stroking: false });
+        // The colourants the shading paints, for the page's separation: its own Table 77
+        // `/ColorSpace`, since `sh` paints no colour of the graphics state's (ADR 8038).
+        self.note_shading_colourants_without_a_plane(&object, resources);
         let conversion = self.conversion(state);
         // §11.7.5.3's NOTE puts §10.5's values "only when all colour compositing has been
         // completed and rasterization is being performed", so the ramp is sampled raw and the

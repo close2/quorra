@@ -135,6 +135,14 @@ pub struct ReadFailure {
 /// needed where it made one, so the constant decides the first read and not the last.
 pub(crate) const FIRST_WINDOW: usize = 4096;
 
+/// How many bytes a run of white space is read in, where a window found nothing else
+/// ([`FileBytes::parse_from`]).
+///
+/// The run is read and dropped a stride at a time, so this is the memory a run of any length
+/// costs; 64 KiB is sixteen pages, which keeps the system calls a gigabyte run makes to some
+/// sixteen thousand without holding more than a signature range's own window (ADR 0812).
+const WHITE_SPACE_STRIDE: usize = 64 * 1024;
+
 impl FileBytes {
     /// Opens a file on disk, to be read where the document's offsets point.
     ///
@@ -414,10 +422,11 @@ impl FileBytes {
         }
     }
 
-    /// Runs `read` over the bytes from `offset`, on a slice that is the same whether the file is
-    /// in memory or on disk.
+    /// Runs `read` over the bytes from `offset`, on a slice that reads the same whether the file
+    /// is in memory or on disk.
     ///
-    /// `read` is given the bytes and whether they stop short of the file's end, and answers
+    /// `read` is given the bytes, the offset in the file they start at, and whether they stop
+    /// short of the file's end, and answers
     /// its value beside **how many bytes of the slice the value depended on** — the parser's own
     /// count, [`crate::Parser::examined`]. In memory the slice is the rest of the file and `read`
     /// runs once. On disk it is a window of `first` bytes, which grows — doubling, and to at
@@ -426,6 +435,25 @@ impl FileBytes {
     /// read through a window is the value the whole file would have given, because every byte it
     /// depended on was the same byte.
     ///
+    /// **A window of nothing but white space does not grow; it moves.** A parse that examined
+    /// every byte of a window holding only §7.2.3's white space would have the window double
+    /// over the whole run, and a table offset that lands in a run of zeros — NUL is white space
+    /// — would hold the rest of a multi-gigabyte file before the parse failed. §7.2.3 is what
+    /// makes the run no part of the answer:
+    ///
+    /// > PDF syntax treats any sequence of consecutive white-space characters, not inside of a
+    /// > string or stream, as one character.
+    ///
+    /// and every reader here starts between tokens, never inside a string or a stream's data.
+    /// So the run's end is found a [`WHITE_SPACE_STRIDE`] at a time, and `read` is given the
+    /// slice from the run's **last** white-space byte — the one character §7.2.3 reads the run
+    /// as — with that byte's offset, which is where every position it hands out is counted
+    /// from. Nothing is cut short: a token after the run is found, a run to the end of the file
+    /// is the end of the file, and a window holds the run's last byte and what follows it
+    /// rather than the run (ADR 8037). A file in memory is read as it is, because its slice
+    /// costs nothing; the two routes then differ only by the run, which §7.2.3 says is one
+    /// character either way.
+    ///
     /// An offset at or past the end is an empty slice that is not short of the end, which is what
     /// a slice's `get(offset..)` would give a whole file's reader: §7.5.4's offset pointing past
     /// the file is a common corruption and the caller recovers by scanning.
@@ -433,13 +461,17 @@ impl FileBytes {
         &self,
         offset: usize,
         first: usize,
-        mut read: impl FnMut(&[u8], bool) -> (T, usize),
+        mut read: impl FnMut(&[u8], usize, bool) -> (T, usize),
     ) -> T {
         let (disk, held) = match &self.0 {
             // not a repair: an offset past the end of the bytes reads as no bytes, the end of the
             // file, not a value the file states.
-            Held::Owned(bytes) => return read(bytes.get(offset..).unwrap_or_default(), false).0,
-            Held::Shared(bytes) => return read(bytes.get(offset..).unwrap_or_default(), false).0,
+            Held::Owned(bytes) => {
+                return read(bytes.get(offset..).unwrap_or_default(), offset, false).0;
+            }
+            Held::Shared(bytes) => {
+                return read(bytes.get(offset..).unwrap_or_default(), offset, false).0;
+            }
             Held::OnDisk(disk, length) => (disk, *length),
         };
         // A file something already read whole is read from that copy, and never a window again:
@@ -448,23 +480,40 @@ impl FileBytes {
             // not a repair: the handle's length and the offset clipped to the bytes read, as a
             // whole file's reader clips them, not a value the file states.
             let held = whole.get(..held.min(whole.len())).unwrap_or_default();
-            return read(held.get(offset..).unwrap_or_default(), false).0;
+            return read(held.get(offset..).unwrap_or_default(), offset, false).0;
         }
-        let Some(remaining) = held.checked_sub(offset).filter(|rest| *rest > 0) else {
-            return read(&[], false).0;
+        let mut at = offset;
+        let Some(mut remaining) = held.checked_sub(at).filter(|rest| *rest > 0) else {
+            return read(&[], offset, false).0;
         };
         // not a repair: a window size bounded by this reader's own read plan, not a value the file
         // states.
         let mut want = first.clamp(1, remaining);
         loop {
-            let window = disk.window(offset, want, held);
+            let window = disk.window(at, want, held);
             // A window that stops short of what was asked for is the file's end as far as this
             // reader can see it — a read that failed is recorded, and the bytes that arrived are
             // read as the prefix they are.
             let at_end = window.len() < want || want == remaining;
-            let (value, examined) = read(&window, !at_end);
+            let (value, examined) = read(&window, at, !at_end);
             if at_end || examined < window.len() {
                 return value;
+            }
+            if window.iter().all(|&byte| crate::lexer::is_whitespace(byte)) {
+                // The run's last byte. A run that ends where this window does — a one-byte
+                // window, or a read that failed at its end — moves nowhere, and the window grows
+                // as any other would.
+                let last = disk
+                    .end_of_white_space(at.saturating_add(window.len()), held)
+                    .saturating_sub(1);
+                if last > at {
+                    at = last;
+                    remaining = held.saturating_sub(at);
+                    // not a repair: the first window again, from the run's last byte, bounded by
+                    // this reader's own read plan, not a value the file states.
+                    want = first.clamp(1, remaining);
+                    continue;
+                }
             }
             want = want
                 .saturating_mul(2)
@@ -517,6 +566,25 @@ impl OnDisk {
             self.record(offset, want, error.to_string());
         }
         bytes
+    }
+
+    /// The offset of the first byte from `from` that is not §7.2.3's white space, or the end of
+    /// what `held` reaches where every byte to it is — read a [`WHITE_SPACE_STRIDE`] at a time,
+    /// so that the run costs one stride of memory however long it is. A read that delivers
+    /// nothing is recorded by [`Self::window`] and ends the run where it stopped.
+    fn end_of_white_space(&self, from: usize, held: usize) -> usize {
+        let mut at = from;
+        loop {
+            let stride = self.window(at, WHITE_SPACE_STRIDE, held);
+            match stride
+                .iter()
+                .position(|&byte| !crate::lexer::is_whitespace(byte))
+            {
+                Some(found) => return at.saturating_add(found),
+                None if stride.is_empty() => return at,
+                None => at = at.saturating_add(stride.len()),
+            }
+        }
     }
 
     /// The whole file, read once. See [`FileBytes::whole`].
@@ -1020,7 +1088,7 @@ mod tests {
         let disk = FileBytes::on_disk(&path).expect("opens");
         let memory = FileBytes::from(file.clone());
 
-        let bracketed = |bytes: &[u8], _short: bool| {
+        let bracketed = |bytes: &[u8], _at: usize, _short: bool| {
             let close = bytes.iter().position(|byte| *byte == b'>');
             let examined = close.map_or(bytes.len(), |at| at.saturating_add(1));
             (
@@ -1029,9 +1097,9 @@ mod tests {
             )
         };
         let mut attempts = 0usize;
-        let from_disk = disk.parse_from(0, 16, |bytes, short| {
+        let from_disk = disk.parse_from(0, 16, |bytes, at, short| {
             attempts = attempts.saturating_add(1);
-            bracketed(bytes, short)
+            bracketed(bytes, at, short)
         });
         let from_memory = memory.parse_from(0, 16, bracketed);
         assert_eq!(from_disk, from_memory);
@@ -1041,9 +1109,9 @@ mod tests {
         // From inside the tail, where nothing closes: both readers examine to the end and both
         // answer `None`, and the window is told it is not short once it reaches the file's end.
         let mut told_short = Vec::new();
-        let none = disk.parse_from(10_002, 2, |bytes, short| {
+        let none = disk.parse_from(10_002, 2, |bytes, at, short| {
             told_short.push(short);
-            bracketed(bytes, short)
+            bracketed(bytes, at, short)
         });
         assert_eq!(none, None);
         assert_eq!(told_short.last(), Some(&false));
@@ -1052,6 +1120,83 @@ mod tests {
         // Past the end, both hand the reader nothing.
         assert_eq!(disk.parse_from(20_000, 4, bracketed), None);
         assert_eq!(memory.parse_from(20_000, 4, bracketed), None);
+        std::fs::remove_dir_all(&directory).expect("the temporary directory is removable");
+    }
+
+    /// A window over nothing but white space moves to the run's last byte rather than growing
+    /// over the run, and reads what a whole file's reader reads (ADR 8037, ISO 32000-2 §7.2.3).
+    ///
+    /// The witness is the shape `doc/todo/10` section 3 found on a 4.6 GB file: an offset in a
+    /// run of NUL — white space by §7.2.3's Table 1 — with a token after it, and a run that
+    /// reaches the file's end. The reader skips white space and takes one regular token, as the
+    /// lexer does, and says it examined everything it skipped. A window that grew over the run would
+    /// be the run's length; the budget is the first window from the run's last byte, and the run
+    /// is read a stride at a time and dropped.
+    #[test]
+    fn a_window_of_white_space_moves_past_the_run_instead_of_growing_over_it() {
+        const RUN: usize = 24 << 20;
+        let directory = scratch("white-space-run");
+        let path = directory.join("run.pdf");
+        let mut file = b" ".to_vec();
+        file.extend(std::iter::repeat_n(0u8, RUN));
+        file.extend(b"\r\n\t obj\n");
+        file.extend(std::iter::repeat_n(0u8, RUN));
+        std::fs::write(&path, &file).expect("a file of two runs");
+        let disk = FileBytes::on_disk(&path).expect("opens");
+        let memory = FileBytes::from(file.clone());
+        let token_at = RUN.saturating_add(5);
+
+        // The token, where it begins in the file, and the widest slice the reader was handed.
+        let token = |bytes: &[u8], at: usize, _short: bool| {
+            let start = bytes
+                .iter()
+                .position(|&byte| !crate::lexer::is_whitespace(byte));
+            let found = start.map(|start| {
+                let rest = bytes.get(start..).unwrap_or_default();
+                let length = rest
+                    .iter()
+                    .position(|&byte| !crate::lexer::is_regular(byte))
+                    .unwrap_or(rest.len());
+                (
+                    rest.get(..length).unwrap_or_default().to_vec(),
+                    at.saturating_add(start),
+                    start.saturating_add(length),
+                )
+            });
+            let examined = found
+                .as_ref()
+                .map_or(bytes.len(), |(_, _, end)| end.saturating_add(1));
+            (found.map(|(token, place, _)| (token, place)), examined)
+        };
+
+        for (offset, expected) in [
+            (0, Some((b"obj".to_vec(), token_at))),
+            (token_at.saturating_add(4), None),
+        ] {
+            let mut widest = 0usize;
+            let started = std::time::Instant::now();
+            let from_disk = disk.parse_from(offset, 16, |bytes, at, short| {
+                widest = widest.max(bytes.len());
+                token(bytes, at, short)
+            });
+            let elapsed = started.elapsed();
+            assert_eq!(from_disk, expected, "from {offset}");
+            assert_eq!(
+                memory.parse_from(offset, 16, token),
+                expected,
+                "from {offset}, in memory"
+            );
+            // The memory budget: the first window, never the run.
+            assert!(widest <= 16, "a {widest}-byte window over a {RUN}-byte run");
+            // The time budget: the run is read once, a stride at a time — a few milliseconds a
+            // run here, and a bound loose enough for a loaded machine, against the seconds a
+            // window doubling to the run would spend.
+            assert!(
+                elapsed < std::time::Duration::from_secs(5),
+                "{elapsed:?} over the run"
+            );
+        }
+        assert_eq!(disk.read_failure(), None);
         std::fs::remove_dir_all(&directory).expect("the temporary directory is removable");
     }
 }

@@ -432,6 +432,8 @@ impl Interpreter<'_> {
             (across, seen),
         ) {
             Ok(parts) => {
+                // The colourants the image paints, for the page's separation (ADR 1311).
+                self.note_image_colourants(stencil, &stream.dict, resources, state);
                 // A picture of fewer rows than its dictionary states covers the top of the unit
                 // square, and the rest is unpainted: `image::Parts::stated_height` has the reading.
                 let transform = parts
@@ -729,7 +731,7 @@ impl Interpreter<'_> {
         // The pattern's own `/BBox` and a type 1 shading's domain are composed here, as they
         // are for any other fill through a shading pattern.
         let clip = self.paint_clip(state, true);
-        self.note_colourants_without_a_plane(&state.fill_space);
+        self.note_colourants_without_a_plane(&state.fill_space, state.fill_pattern.as_ref());
         let transfer = self.mark_transfer(state, Painted::of(state, false));
         let paint = self.fill_paint(state);
         self.draw_mark(

@@ -99,7 +99,10 @@ The steps for an object, in the order a reader takes them:
    `FileBytes::whole`). There is deliberately no `Deref` from `FileBytes` to a slice, because a
    slice of the whole file is exactly what a reader of a large file must not need, because
    `CLAUDE.md` principle 2 asks that a 500-page document reach its first page no slower than a
-   5-page one. Step 2 is where the open still grows with the file, by the decode of its
+   5-page one. A reader is handed a window that grows until the parse examined nothing at its
+   end, and a window of nothing but white space moves to the run's last byte instead of growing
+   over it, because §7.2.3 reads the run as one character (ADR 8037). Step 2 is where the open
+   still grows with the file, by the decode of its
    cross-reference streams and the reading of its classic tables.
    `file.rs::read_file` still exists, returning the whole file as a `Vec<u8>`, for a caller that
    has to hold the bytes; a `FileBytes` takes such a `Vec` without copying it, and the

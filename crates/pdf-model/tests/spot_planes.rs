@@ -693,6 +693,88 @@ fn a_colourant_without_a_plane_is_in_the_pages_report() {
     );
 }
 
+/// The colourants of a page with [`MAX_SPOT_COLOURANTS`] inks named before LogoGreen, so that
+/// LogoGreen has no plane, with `resources` beside them and the content drawing `content`.
+fn past_the_planes(resources: &str, content: &str, extra: &[&str]) -> Vec<String> {
+    let many = inks(MAX_SPOT_COLOURANTS);
+    let mut objects = vec![LOGO_GREEN_TINT];
+    objects.extend_from_slice(extra);
+    separated(file(
+        "",
+        &format!(
+            "/ColorSpace << /A [/DeviceN [{many}] /DeviceCMYK {TINT}] /LG {LOGO_GREEN} >> \
+             {resources}"
+        ),
+        content,
+        &objects,
+    ))
+    .without_a_plane()
+    .iter()
+    .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+    .collect()
+}
+
+/// An image, a shading painted by `sh`, a path filled with a shading pattern and a stencil mask,
+/// each in LogoGreen past the planes, name it as a path's fill does.
+///
+/// An image's colours are in its own Table 87 `/ColorSpace` and a shading's in its own Table 77
+/// `/ColorSpace` — neither is the graphics state's — and §11.7.3's second bullet reverts a spot
+/// colour with no plane in them as in any other mark: "The spot colour shall be converted to its
+/// alternate colour space". A stencil "does not specify colours" (§8.9.6.2), so its colourant is the
+/// fill colour's. ADR 8038.
+#[test]
+fn an_image_a_shading_and_a_stencil_past_the_planes_name_their_colourant() {
+    let image = format!(
+        "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace {LOGO_GREEN} /Length 1 >>\nstream\n@\nendstream"
+    );
+    let shading = format!(
+        "<< /ShadingType 2 /ColorSpace {LOGO_GREEN} /Coords [0 0 20 0] /Extend [true true] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >>"
+    );
+    let stencil = "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ImageMask true \
+                   /Length 1 >>\nstream\n\0\nendstream";
+    let cases: [(&str, &str, &str); 4] = [
+        (
+            "an image",
+            "/XObject << /Im0 6 0 R >>",
+            "20 0 0 20 0 0 cm /Im0 Do",
+        ),
+        ("sh", "/Shading << /Sh0 6 0 R >>", "/Sh0 sh"),
+        (
+            "a shading pattern",
+            "/Pattern << /P0 << /PatternType 2 /Shading 6 0 R >> >>",
+            "/Pattern cs /P0 scn 0 0 20 20 re f",
+        ),
+        (
+            "a stencil",
+            "/XObject << /Im0 6 0 R >>",
+            "/LG cs 0.5 scn 20 0 0 20 0 0 cm /Im0 Do",
+        ),
+    ];
+    for (what, resources, content) in cases {
+        let object = match what {
+            "an image" => image.as_str(),
+            "a stencil" => stencil,
+            _ => shading.as_str(),
+        };
+        assert_eq!(
+            past_the_planes(resources, content, &[object]),
+            ["LogoGreen"],
+            "{what}"
+        );
+    }
+    // And one that paints in a colourant with a plane names nothing.
+    assert_eq!(
+        past_the_planes(
+            "/Shading << /Sh0 6 0 R >>",
+            "/Sh0 sh",
+            &[&shading.replace("/LogoGreen", "/Ink00")]
+        ),
+        [] as [String; 0]
+    );
+}
+
 /// A page whose group composites in one or three components is separated into one process plane
 /// in that space and the spot planes beside it, and LogoGreen passes through the page group —
 /// §11.7.3: "A spot colour retains its own identity; it shall not be subject to conversion to or

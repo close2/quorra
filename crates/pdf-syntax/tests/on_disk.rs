@@ -450,3 +450,47 @@ fn both_read_routes_compare_the_object_at_its_defined_nonzero_generation() {
     drop(disk);
     std::fs::remove_dir_all(directory).expect("fixture removed");
 }
+
+/// An object, and the cross-reference table itself, each named by an offset at the start of a
+/// long run of NUL read the same on disk as in memory: §7.2.3 makes NUL white space and treats
+/// the run as one character, so the window moves to the run's last byte rather than growing over
+/// it (ADR 8037), and every position it hands out — a stream's data, a repair's place — is the
+/// file's.
+#[test]
+fn offsets_into_a_run_of_white_space_read_the_same_on_disk_as_in_memory() {
+    const RUN: usize = 8 << 20;
+    let run = vec![0u8; RUN];
+    let mut stream = run.clone();
+    stream.extend_from_slice(b"3 0 obj\n<< /Length 5 >>\nstream\nhello\nendstream\nendobj\n");
+    let mut file = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for object in [CATALOG, PAGES, stream.as_slice()] {
+        offsets.push(file.len());
+        file.extend_from_slice(object);
+    }
+    let startxref = file.len();
+    file.extend_from_slice(&run);
+    file.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for offset in offsets {
+        file.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    file.extend_from_slice(
+        format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{startxref}\n%%EOF\n").as_bytes(),
+    );
+
+    let directory = scratch("white-space-runs");
+    let path = directory.join("runs.pdf");
+    std::fs::write(&path, &file).expect("the fixture is written");
+    assert_eq!(agree(&path), Ok(3));
+    let memory = Document::open(file.clone()).expect("opens in memory");
+    let disk = Document::open(FileBytes::on_disk(&path).expect("opens on disk")).expect("opens");
+    assert!(
+        !disk.was_recovered(),
+        "the table was read where startxref names it"
+    );
+    let stream = disk.get(ObjectId::new(3, 0));
+    assert_eq!(&*stream.as_stream().expect("a stream").data, b"hello");
+    assert_eq!(memory.repairs(), disk.repairs());
+    drop(disk);
+    std::fs::remove_dir_all(directory).expect("fixture removed");
+}

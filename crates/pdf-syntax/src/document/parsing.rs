@@ -26,15 +26,16 @@ impl Document {
     /// `Document::embedded_file_streams`. Nothing parsed here is cached.
     pub(super) fn parse_plain_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
         // The bytes from `offset`, which is the rest of the file in memory and a window that
-        // grows to what the parse examined on disk — the same slice either way, which is what
-        // keeps the object a function of the bytes alone (ADR 0809). The parser's positions are
-        // the window's, so the one it hands out is put back into the file's.
+        // grows to what the parse examined on disk — a slice that reads the same either way,
+        // which is what keeps the object a function of the bytes alone (ADR 0809, ADR 8037). The
+        // parser's positions are the slice's, so the ones it hands out are put back into the
+        // file's from `at`, where the slice starts.
         // The file's own buffer from `offset` where one holds it, so that a stream's data is a view
         // of the file rather than a copy (ADR 4593); a window of a file on disk has none.
         let buffer = self.bytes.shared_from(offset);
-        let (parsed, repairs) =
+        let (parsed, repairs, at) =
             self.bytes
-                .parse_from(offset, crate::file::FIRST_WINDOW, |input, _| {
+                .parse_from(offset, crate::file::FIRST_WINDOW, |input, at, _| {
                     let mut parser = Parser::at(input, 0, self.limits);
                     if let Some(buffer) = &buffer {
                         parser = parser.sharing(buffer.clone());
@@ -42,20 +43,20 @@ impl Document {
                     // An object that does not parse is `None` here; the reader that resolved its
                     // reference records it as `OBJECT_UNPARSABLE` (`Document::get`).
                     let parsed = parser.parse_indirect_object().ok().map(|(found, object)| {
-                        let data_at = parser.stream_data_at().map(|at| at.saturating_add(offset));
+                        let data_at = parser.stream_data_at().map(|data| data.saturating_add(at));
                         let padding = parser.stream_keyword_padding().map(|padding| {
                             crate::parser::KeywordPadding {
-                                keyword_end: padding.keyword_end.saturating_add(offset),
+                                keyword_end: padding.keyword_end.saturating_add(at),
                                 bytes: padding.bytes,
                             }
                         });
                         (found, object, data_at, padding)
                     });
-                    ((parsed, parser.repairs().to_vec()), parser.examined())
+                    ((parsed, parser.repairs().to_vec(), at), parser.examined())
                 });
         // Recorded whether or not the object parsed, and whichever object it turns out to be:
         // each is a place these bytes needed a repair to be read at all.
-        self.record_repairs(repairs, offset, None);
+        self.record_repairs(repairs, at, None);
         let (found, object, data_at, padding) = parsed?;
         let (object, padding) = self.with_stated_length(data_at, padding, object);
         if let Object::Stream(stream) = &object
@@ -89,16 +90,16 @@ impl Document {
     /// For `Document::scan_embedded_file_streams`, which reads every object for Table 43's file
     /// specifications — dictionaries — and nothing else.
     pub(super) fn parse_plain_dictionary_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
-        let (parsed, repairs) =
+        let (parsed, repairs, at) =
             self.bytes
-                .parse_from(offset, crate::file::FIRST_WINDOW, |input, _| {
+                .parse_from(offset, crate::file::FIRST_WINDOW, |input, at, _| {
                     let mut parser = Parser::at(input, 0, self.limits);
                     // not a repair: a stream, or an object that does not parse, is no file
                     // specification, and is `Document::get`'s to read or to record.
                     let parsed = parser.parse_indirect_object_short_of_data().ok().flatten();
-                    ((parsed, parser.repairs().to_vec()), parser.examined())
+                    ((parsed, parser.repairs().to_vec(), at), parser.examined())
                 });
-        self.record_repairs(repairs, offset, None);
+        self.record_repairs(repairs, at, None);
         parsed
     }
 
@@ -193,7 +194,7 @@ impl Document {
         }
         // Whether `endstream` follows the stated end, read from there: a small window that
         // grows over any whitespace before the keyword, as the parser's own check does.
-        let follows = self.bytes.parse_from(end, ENDSTREAM_WINDOW, |input, _| {
+        let follows = self.bytes.parse_from(end, ENDSTREAM_WINDOW, |input, _, _| {
             crate::parser::endstream_examined(input, 0)
         });
         if !follows {

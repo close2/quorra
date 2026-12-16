@@ -772,7 +772,7 @@ group inside a device page gives way to the device's components; a colourant who
 not parse has no plane; and a separation still given up is on the page's report
 (`Unsupported::SeparationGivenUp`). `examples/spot_depth --separate` names each.
 
-**What is left:** an image's samples or a shading's ramp in a colourant past the sixteen planes
-revert unnamed — the name is asked per painting operator of a path, a show-text operator and an
-image mask, and an image's or a shading's own space is parsed in `crate::image` and
-`crate::shading`, past the interpreter. Only a page naming more than forty-eight colourants reaches it.
+**What an image or a shading paints is named too** (ADR 8038): an image's Table 87 `/ColorSpace`, a
+shading's Table 77 `/ColorSpace` under `sh` and under a shading pattern's mark, and a plain stencil's
+fill colour are each asked where they paint, so a colourant past the sixteen planes is named on the
+page's report whatever mark painted it. **Nothing on this section is left.**

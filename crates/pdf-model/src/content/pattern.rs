@@ -155,6 +155,14 @@ pub(super) struct ShadingDefinition {
     initial: PatternInitial,
 }
 
+impl ShadingPattern {
+    /// Table 75's `/Shading` and the resources its `/ColorSpace` name resolves through: what a
+    /// mark painting the pattern asks for the colourants it paints (ADR 8038).
+    pub(super) fn stated_space(&self) -> (&Object, &Dictionary) {
+        (&self.definition.object, &self.definition.resources)
+    }
+}
+
 /// Which mark a tiling pattern is the colour of (ISO 32000-2 §8.7.2).
 ///
 /// > All patterns shall be treated as colours; ...

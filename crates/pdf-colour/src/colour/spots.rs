@@ -121,6 +121,14 @@ impl DeviceSpots {
         self.names().len().div_ceil(Plane::COLOURANTS)
     }
 
+    /// Whether the page named a colourant past the bound, so that some mark could paint one
+    /// with no plane: the question to ask before parsing a space only to put it to
+    /// [`DeviceSpots::without_a_plane`].
+    #[must_use]
+    pub fn has_colourants_without_a_plane(&self) -> bool {
+        self.0.as_ref().is_some_and(|set| !set.beyond.is_empty())
+    }
+
     /// The colourants a mark in `space` paints that the page named past the bound, and which
     /// therefore revert where the others have a plane — each named, for the mark's report.
     #[must_use]

@@ -145,7 +145,10 @@ impl Interpreter<'_> {
                     });
                 }
             } else if let Some(rule) = fill {
-                self.note_colourants_without_a_plane(&state.fill_space);
+                self.note_colourants_without_a_plane(
+                    &state.fill_space,
+                    state.fill_pattern.as_ref(),
+                );
                 let transfer = self.mark_transfer(state, Painted::of(state, false));
                 let paint = self.fill_paint(painting);
                 self.draw_painted_mark(
@@ -181,7 +184,10 @@ impl Interpreter<'_> {
                 );
                 self.take_stroke_record(&shared, state.transform, &state.stroke);
             } else if stroke.is_some() {
-                self.note_colourants_without_a_plane(&state.stroke_space);
+                self.note_colourants_without_a_plane(
+                    &state.stroke_space,
+                    state.stroke_pattern.as_ref(),
+                );
                 let transfer = self.mark_transfer(state, Painted::of(state, true));
                 let paint = self.stroke_paint(painting);
                 self.draw_painted_mark(

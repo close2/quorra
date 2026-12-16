@@ -147,10 +147,13 @@ impl Interpreter<'_> {
         let painting = GlyphPainting::read(state.text.render_mode, self.is_hidden(), state, parts);
         // Once per show-text operator, for the parts its glyphs paint (ADR 1311).
         if painting.fills {
-            self.note_colourants_without_a_plane(&state.fill_space);
+            self.note_colourants_without_a_plane(&state.fill_space, state.fill_pattern.as_ref());
         }
         if painting.strokes {
-            self.note_colourants_without_a_plane(&state.stroke_space);
+            self.note_colourants_without_a_plane(
+                &state.stroke_space,
+                state.stroke_pattern.as_ref(),
+            );
         }
         // Inside §11.7.4.4's first-bullet group "the fill and stroke shall be performed with an
         // alpha value of 1.0", so the two constants are lifted off the parts and on to the group

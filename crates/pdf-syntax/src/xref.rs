@@ -2063,7 +2063,7 @@ fn read_section(
         at: offset,
         limit: "MAX_XREF_ENTRIES",
     };
-    file.parse_from(offset, SECTION_WINDOW, |input, _| {
+    file.parse_from(offset, SECTION_WINDOW, |input, at, _| {
         // A classic table begins with the `xref` keyword.
         let mut lexer = crate::lexer::Lexer::at(input, 0);
         if lexer.next_token() == Some(crate::Token::Keyword(b"xref")) {
@@ -2074,7 +2074,7 @@ fn read_section(
                     Some(section) if section.entries.in_use_count() > budget => Err(past_budget()),
                     section => Ok(section.map(|mut section| {
                         section.parsed.extend_from_slice(lexer.repairs());
-                        section.placed_at(offset)
+                        section.placed_at(at)
                     })),
                 };
             return (section, lexer.examined());
@@ -2088,7 +2088,7 @@ fn read_section(
                     match read_xref_stream(stream, base, limits, budget) {
                         Some(StreamRead::Read(mut section)) => {
                             section.parsed.extend_from_slice(parser.repairs());
-                            Ok(Some((*section).placed_at(offset)))
+                            Ok(Some((*section).placed_at(at)))
                         }
                         Some(StreamRead::PastBudget) => Err(past_budget()),
                         None => Ok(None),
@@ -2474,7 +2474,7 @@ fn realigned(
 /// Reads the header alone — two integers and `obj` — rather than parsing the object, because
 /// the object may be an 800 KB image and the question is only what it calls itself.
 fn header_number_at(file: &FileBytes, offset: usize) -> Option<u32> {
-    file.parse_from(offset, HEADER_WINDOW, |input, _| {
+    file.parse_from(offset, HEADER_WINDOW, |input, _, _| {
         let mut lexer = crate::lexer::Lexer::at(input, 0);
         (header_number(&mut lexer), lexer.examined())
     })

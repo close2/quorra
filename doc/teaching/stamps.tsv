@@ -150,7 +150,7 @@ how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	27815b584c4b1e03
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing/template_widgets.rs	4ddcf9de1b847c2d
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/write.rs	26347368f749981d
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	e707ff10c9c360da
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	a8b114c2d16ef4c4
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	0a92669746f81787
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/signed_revision.rs	4b9337d44d579d2c
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	cb5eb48719861086
@@ -183,7 +183,7 @@ how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/substituted.rs	6fb
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/truetype.rs	118a3ed3799ce6f3
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/font.rs	29246870b6c794ad
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/run/text_ops.rs	7d62c3bfe846f43b
-how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/text/show.rs	4e9a49ad0ad12e95
+how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/text/show.rs	82caa72cea35871a
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/cff.rs	fe6af07600d77a7c
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/cff_budget_tests.rs	71fa6c333bb03f68
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/charstring_points.rs	e19140063e5505f4
@@ -202,7 +202,7 @@ how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	cd031d
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/font.rs	29246870b6c794ad
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/run/text_ops.rs	7d62c3bfe846f43b
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/text.rs	3e7b1424fcc6a731
-how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/text/show.rs	4e9a49ad0ad12e95
+how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/text/show.rs	82caa72cea35871a
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading.rs	b6968bde678e0f63
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/advances.rs	9ea50551210edda5
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/glyphs.rs	52747b965d7a4694
@@ -210,8 +210,8 @@ how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/loading/opening.rs
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/metrics.rs	8a0db7f855ce80cd
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-font/src/standard_metrics.rs	d1b03bbc09d36b29
 how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-model/src/content/text/placement.rs	b733f6ec74d0247a
-how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-model/src/content/text/show.rs	4e9a49ad0ad12e95
-how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-model/src/content/pattern.rs	b37e535f8ae8eb28
+how-a-glyph-reaches-the-screen.md	Stage 4	crates/pdf-model/src/content/text/show.rs	82caa72cea35871a
+how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-model/src/content/pattern.rs	33d77618b93436c7
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-model/src/content/text/end_object.rs	85f053fae5758026
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-model/src/content/text/glyph_painting.rs	f5bf907a5b179c43
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-model/src/content/text/paint.rs	a8755f0bb5fa9a21
@@ -237,7 +237,7 @@ how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/type1.rs	41
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content/text/paint.rs	a8755f0bb5fa9a21
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content/text/placement.rs	b733f6ec74d0247a
-how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content/text/show.rs	4e9a49ad0ad12e95
+how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content/text/show.rs	82caa72cea35871a
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-render/src/display_list.rs	f9452a3afa38ba66
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-cpu/src/lib.rs	2ecc9456d2e693d0
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-gpu/src/lib.rs	dd04aa41f1fd6f61
@@ -249,29 +249,29 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/jbig2.rs	c1
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/jpx.rs	be51179ad2b39d77
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-sandbox/src/lib.rs	b7ca55d77c71cc46
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/crypt.rs	ab1463cdb5530a8c
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document	54b29d949d68a971
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document	c83b1bf9c4e72bd1
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document.rs	3f9755cbbac3506e
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/file.rs	d34bb1cf89cc8d8b
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/file.rs	8b8759fc1dac743b
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/filter.rs	0acf851876ab0258
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/lexer.rs	c3f6ede32977e4b5
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/object.rs	1171d82e8e4346cb
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/parser.rs	c18eee97eca892a4
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	e707ff10c9c360da
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	a8b114c2d16ef4c4
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content/reader.rs	3c7a98255ba3105f
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	aed6885c98297541
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	b49cc5074fa93acd
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	5d5dacb220d416dd
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	2fe33d737fe7426e
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	bd80e4d5aafe7362
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	3c3e01e23196b6aa
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	da1156e2dfde81b0
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	cd031d6cdb728522
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour.rs	5dd26223f2ee4365
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour.rs	335e544a19f69dd8
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour_marks.rs	18ea85f76f08e942
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/font.rs	29246870b6c794ad
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/path.rs	ed23fa3966d9ccbf
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/pattern.rs	b37e535f8ae8eb28
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/path.rs	60ab8094df01ef2a
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/pattern.rs	33d77618b93436c7
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/reader.rs	3c7a98255ba3105f
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/run.rs	558f928b30804996
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/text.rs	3e7b1424fcc6a731
@@ -414,7 +414,7 @@ how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/font.rs	
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/report.rs	959a5b10f18c1d1b
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run	6b6e355cde71e1c1
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run.rs	558f928b30804996
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/text	e2f8a6c482e65cb3
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/text	ddc5b67960175126
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/tests/text_layer.rs	86270dbe611c8fe5
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	f940695a3d7b6236
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	d704f482819c8385
@@ -473,7 +473,7 @@ how-text-is-selected-and-copied.md	The whole walk	crates/pdf-font/src/loading/co
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/report.rs	959a5b10f18c1d1b
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/run.rs	558f928b30804996
-how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/text	e2f8a6c482e65cb3
+how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/text	ddc5b67960175126
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/structure.rs	e50d7dccf187c596
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/command.rs	181a00b0e6965538
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/open.rs	ed5cb2a827220bff

@@ -339,12 +339,25 @@ impl Interpreter<'_> {
     /// its alternate colour space there (§11.7.3's second bullet) and is named for it. Once per
     /// operator rather than per glyph, and inlined, so that every run without spot planes — every
     /// run a backend draws — pays one discriminant test per operator. ADR 1311 section 5.
+    ///
+    /// `pattern` is the part's pattern where its colour is one. A shading pattern's colours are in
+    /// the shading's own Table 77 `/ColorSpace` rather than in the part's `Pattern` space, so its
+    /// colourants are asked of that space; a tiling pattern's cell is a content stream whose own
+    /// operators ask for themselves.
     #[inline]
-    pub(super) fn note_colourants_without_a_plane(&mut self, space: &ColourSpace) {
+    pub(super) fn note_colourants_without_a_plane(
+        &mut self,
+        space: &ColourSpace,
+        pattern: Option<&super::pattern::PatternPaint>,
+    ) {
         if let Compositing::Subtractive(_, _, spots) = &self.compositing
             && !spots.is_empty()
         {
             self.record_colourants_without_a_plane(space);
+            if let Some(super::pattern::PatternPaint::Shading(shading)) = pattern {
+                let (object, resources) = shading.stated_space();
+                self.note_shading_colourants_without_a_plane(object, resources);
+            }
         }
     }
 
@@ -353,6 +366,68 @@ impl Interpreter<'_> {
     fn record_colourants_without_a_plane(&mut self, space: &ColourSpace) {
         let named = self.compositing.spots().without_a_plane(space);
         self.without_a_plane.extend(named);
+    }
+
+    /// The same, for a mark whose colours are in a space of its own rather than the graphics
+    /// state's: an image's §8.9.5.1 Table 87 `/ColorSpace`, and a shading's §8.7.4.3 Table 77
+    /// `/ColorSpace` for `sh` and for a shading pattern.
+    ///
+    /// Both are parsed past the interpreter, in `crate::image` and `crate::shading`, which is
+    /// why the interpreter reads the entry again here — and only where the page named a
+    /// colourant past the planes, so that every other run, separated or not, parses nothing
+    /// more than it did. A space that does not parse names no colourant; the image or the
+    /// shading reports it where it is built.
+    pub(super) fn note_stated_colourants_without_a_plane(
+        &mut self,
+        dict: &Dictionary,
+        resources: &Dictionary,
+    ) {
+        if self.compositing.spots().has_colourants_without_a_plane() {
+            let stated = self.document.get_key(dict, "ColorSpace");
+            if let Some(space) = ColourSpace::parse(self.document, &stated, resources) {
+                self.record_colourants_without_a_plane(&space);
+            }
+        }
+    }
+
+    /// [`Interpreter::note_colourants_without_a_plane`] for an image that was drawn: a stencil's
+    /// colourants are the fill colour's — §8.9.6.2's stencil "does not specify colours" — and any
+    /// other image's are its own Table 87 `/ColorSpace`'s (ADR 8038).
+    pub(super) fn note_image_colourants(
+        &mut self,
+        stencil: bool,
+        dict: &Dictionary,
+        resources: &Dictionary,
+        state: &GraphicsState,
+    ) {
+        if stencil {
+            self.note_colourants_without_a_plane(&state.fill_space, None);
+        } else {
+            self.note_stated_colourants_without_a_plane(dict, resources);
+        }
+    }
+
+    /// [`Interpreter::note_stated_colourants_without_a_plane`] for a shading as a resource
+    /// names it: a dictionary for types 1 to 3, a stream for the meshes (§8.7.4.5.1).
+    pub(super) fn note_shading_colourants_without_a_plane(
+        &mut self,
+        shading: &Object,
+        resources: &Dictionary,
+    ) {
+        if !self.compositing.spots().has_colourants_without_a_plane() {
+            return;
+        }
+        match self.document.resolve(shading) {
+            Object::Dictionary(dict) => {
+                self.note_stated_colourants_without_a_plane(&dict, resources);
+            }
+            Object::Stream(stream) => {
+                self.note_stated_colourants_without_a_plane(&stream.dict, resources);
+            }
+            // not a repair: a shading that is neither names no colourant, and `sh` or the
+            // pattern reports it where it is built.
+            _ => {}
+        }
     }
 
     /// Whether this run carries one of §10.8.3's spot planes (ADR 1311).
