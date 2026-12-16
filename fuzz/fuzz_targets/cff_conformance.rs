@@ -35,7 +35,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let judged = judge(program);
-    assert_eq!(judged, judge(program), "the verdict is a function of the bytes");
+    assert_eq!(
+        judged,
+        judge(program),
+        "the verdict is a function of the bytes"
+    );
     assert!(judged.departures.len() <= MOST_DEPARTURES);
     assert_eq!(
         judged.count(),
@@ -60,7 +64,10 @@ fuzz_target!(|data: &[u8]| {
         "the charstrings' verdict is a function of the bytes"
     );
     assert!(charstrings.departures.len() <= MOST_DEPARTURES);
-    assert!(charstrings.work <= FUZZ_BUDGET, "the work stays inside the budget");
+    assert!(
+        charstrings.work <= FUZZ_BUDGET,
+        "the work stays inside the budget"
+    );
     if let Reach::PastBudget { judged, glyphs } = charstrings.reach {
         assert_eq!(charstrings.work, FUZZ_BUDGET);
         assert!(judged < glyphs, "a judgement past the budget stopped short");

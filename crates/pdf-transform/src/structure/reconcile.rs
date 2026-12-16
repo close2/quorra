@@ -1,9 +1,9 @@
 //! Table 354's root entries and Table 353's mark information, reconciled across the sources
 //! (the module comment of [`super`] gives the three namespaces' rules).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_syntax::object::{Dictionary, Object};
+use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::{Carry, Host, LIST_VALUED};
 use crate::{Refusal, Warning};
@@ -11,7 +11,7 @@ use crate::{Refusal, Warning};
 impl Carry {
     /// Table 354's map- and list-valued entries for one source, reconciled into the merged root.
     ///
-    /// Nothing here refuses: the two maps' collisions are answered by the module comment's first
+    /// Nothing here refuses: the two maps' collisions are renamed by the module comment's first
     /// two rules, and only `/IDTree`'s is a refusal — which [`Carry::check_ids`] raises once the
     /// whole hierarchy is decided, so that it names both sources rather than whichever was second.
     pub(super) fn read_root(
@@ -22,75 +22,8 @@ impl Carry {
         warnings: &mut Vec<Warning>,
         source_of: &dyn Fn(usize) -> usize,
     ) {
-        for entry in ["RoleMap", "ClassMap"] {
-            let pairs = {
-                let Some(document) = host.source(at) else {
-                    return;
-                };
-                let Some(Object::Dictionary(dict)) = root.get(entry).map(|v| document.resolve(v))
-                else {
-                    continue;
-                };
-                dict.iter()
-                    .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
-                    .collect::<Vec<(Vec<u8>, Object)>>()
-            };
-            for (key, value) in pairs {
-                if entry == "RoleMap" {
-                    // §14.7.3's NOTE 1: "[t]he equivalence need not be exact; the role map merely
-                    // indicates an approximate analogy between types". So a name two sources map
-                    // differently keeps the first source's approximation, said out loud.
-                    if let Some(held) = self.role_map.get(&key) {
-                        if *held != value {
-                            warnings.push(Warning {
-                                source: source_of(at),
-                                page: None,
-                                detail: format!(
-                                    "§14.7.3: /RoleMap already maps /{} and an earlier source's \
-                                     mapping wins; the clause's NOTE 1 makes a role map \"an \
-                                     approximate analogy between types\", so this source's \
-                                     elements of that type keep the earlier equivalent",
-                                    String::from_utf8_lossy(&key).escape_debug()
-                                ),
-                            });
-                        }
-                        continue;
-                    }
-                    let carried = host.carry_value(at, &value);
-                    self.role_map.insert(key, carried);
-                    continue;
-                }
-                // §14.7.6.2 attaches a class's attributes to the element that names it, so a
-                // class two sources define differently is renamed rather than merged, and every
-                // carried element's `/C` follows the rename.
-                if self.class_map.get(&key).is_some_and(|held| *held == value) {
-                    continue;
-                }
-                let carried = host.carry_value(at, &value);
-                if self.class_map.contains_key(&key) {
-                    let taken: BTreeSet<Vec<u8>> = self.class_map.keys().cloned().collect();
-                    let renamed = crate::merge::free_key(&key, &taken);
-                    warnings.push(Warning {
-                        source: source_of(at),
-                        page: None,
-                        detail: format!(
-                            "§14.7.6.2: the attribute class /{} is already this document's with \
-                             other attributes, so this source's became /{}; every carried \
-                             element's /C was rewritten to match",
-                            String::from_utf8_lossy(&key).escape_debug(),
-                            String::from_utf8_lossy(&renamed).escape_debug()
-                        ),
-                    });
-                    self.class_renames
-                        .entry(at)
-                        .or_default()
-                        .insert(key, renamed.clone());
-                    self.class_map.insert(renamed, carried);
-                } else {
-                    self.class_map.insert(key, carried);
-                }
-            }
-        }
+        self.read_role_map(host, at, root, warnings, source_of);
+        self.read_class_map(host, at, root, warnings, source_of);
 
         for entry in LIST_VALUED {
             let items = {
@@ -207,6 +140,159 @@ impl Carry {
             }
             self.user_properties |= user_properties;
             self.suspects |= suspects;
+        }
+    }
+}
+
+impl Carry {
+    /// Table 354's `/RoleMap` for one source, merged into the output's: a key the output already
+    /// maps to something else is renamed for this source, and every name this source states for
+    /// it follows (ADR 7864).
+    ///
+    /// §14.7.3: "\[a] structure type shall always be mapped to its corresponding name in the role
+    /// map, if there is one". Keeping the first source's mapping for both would map this source's
+    /// type to a name its producer never gave it. The rename is safe for the reason the class
+    /// map's is: in the default namespace the only things that name a structure type are an
+    /// element's `/S` and the role map's own keys and values, so the set of names to rewrite is
+    /// closed. A key is renamed where its mapping, read through the renames already made, differs
+    /// from the output's, which is repeated until nothing more changes: a key whose value names a
+    /// renamed type maps to something else now too.
+    fn read_role_map(
+        &mut self,
+        host: &mut dyn Host,
+        at: usize,
+        root: &Dictionary,
+        warnings: &mut Vec<Warning>,
+        source_of: &dyn Fn(usize) -> usize,
+    ) {
+        let pairs = {
+            let Some(document) = host.source(at) else {
+                return;
+            };
+            let Some(Object::Dictionary(dict)) = root.get("RoleMap").map(|v| document.resolve(v))
+            else {
+                return;
+            };
+            dict.iter()
+                .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
+                .collect::<Vec<(Vec<u8>, Object)>>()
+        };
+        let mut renames: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+        let mut taken: BTreeSet<Vec<u8>> = self.role_map.keys().cloned().collect();
+        taken.extend(pairs.iter().map(|(key, _)| key.clone()));
+        // Each round renames at least one key or ends, so it ends within one round per key.
+        for _ in 0..=pairs.len() {
+            let mut renamed_any = false;
+            for (key, value) in &pairs {
+                if renames.contains_key(key) {
+                    continue;
+                }
+                let differs = self
+                    .role_map
+                    .get(key)
+                    .is_some_and(|held| *held != renamed_value(value, &renames));
+                if differs {
+                    let fresh = crate::merge::free_key(key, &taken);
+                    taken.insert(fresh.clone());
+                    renames.insert(key.clone(), fresh);
+                    renamed_any = true;
+                }
+            }
+            if !renamed_any {
+                break;
+            }
+        }
+        for (key, value) in pairs {
+            let value = renamed_value(&value, &renames);
+            let key = renames.get(&key).cloned().unwrap_or(key);
+            if self.role_map.contains_key(&key) {
+                // The same name mapped the same way: the entry is carried once.
+                continue;
+            }
+            let carried = host.carry_value(at, &value);
+            self.role_map.insert(key, carried);
+        }
+        for (from, to) in &renames {
+            warnings.push(Warning {
+                source: source_of(at),
+                page: None,
+                detail: format!(
+                    "§14.7.3: /RoleMap already maps /{} to another type, so this source's \
+                     became /{}; every carried element of this source whose /S named it was \
+                     rewritten to match",
+                    String::from_utf8_lossy(from).escape_debug(),
+                    String::from_utf8_lossy(to).escape_debug()
+                ),
+            });
+        }
+        if !renames.is_empty() {
+            self.role_renames.insert(at, renames);
+        }
+    }
+}
+
+/// A role map value with the renamed types it names rewritten: §14.7.3 makes each value a single
+/// name, the type the key's type is mapped to.
+fn renamed_value(value: &Object, renames: &BTreeMap<Vec<u8>, Vec<u8>>) -> Object {
+    value
+        .as_name()
+        .and_then(|name| renames.get(name.as_bytes()))
+        .map_or_else(|| value.clone(), |to| Object::Name(Name::new(&to[..])))
+}
+
+impl Carry {
+    /// Table 354's `/ClassMap` for one source, merged into the output's: the module comment's
+    /// second rule.
+    fn read_class_map(
+        &mut self,
+        host: &mut dyn Host,
+        at: usize,
+        root: &Dictionary,
+        warnings: &mut Vec<Warning>,
+        source_of: &dyn Fn(usize) -> usize,
+    ) {
+        let pairs = {
+            let Some(document) = host.source(at) else {
+                return;
+            };
+            let Some(Object::Dictionary(dict)) = root.get("ClassMap").map(|v| document.resolve(v))
+            else {
+                return;
+            };
+            dict.iter()
+                .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
+                .collect::<Vec<(Vec<u8>, Object)>>()
+        };
+        for (key, value) in pairs {
+            // §14.7.6.2 attaches a class's attributes to the element that names it, so a
+            // class two sources define differently is renamed rather than merged, and every
+            // carried element's `/C` follows the rename.
+            if self.class_map.get(&key).is_some_and(|held| *held == value) {
+                continue;
+            }
+            let carried = host.carry_value(at, &value);
+            if self.class_map.contains_key(&key) {
+                let taken: BTreeSet<Vec<u8>> = self.class_map.keys().cloned().collect();
+                let renamed = crate::merge::free_key(&key, &taken);
+                warnings.push(Warning {
+                    source: source_of(at),
+                    page: None,
+                    detail: format!(
+                        "§14.7.6.2: the attribute class /{} is already this document's with \
+                         other attributes, so this source's became /{}; every carried \
+                         element's /C was rewritten to match",
+                        String::from_utf8_lossy(&key).escape_debug(),
+                        String::from_utf8_lossy(&renamed).escape_debug()
+                    ),
+                });
+                self.class_renames
+                    .entry(at)
+                    .or_default()
+                    .insert(key, renamed.clone());
+                self.class_map.insert(renamed, carried);
+            } else {
+                self.class_map.insert(key, carried);
+            }
         }
     }
 }

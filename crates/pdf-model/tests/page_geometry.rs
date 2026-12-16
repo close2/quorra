@@ -698,3 +698,58 @@ fn inherited_crop_box_reaches_the_rendered_page_and_a_leaf_can_override_it() {
     assert!(marked(&explicit, 5, 15));
     assert!(!marked(&explicit, 15, 15));
 }
+
+/// A zero-area `/CropBox` stated on a page is read as absent, so the crop box an ancestor states
+/// is the page's, as §7.7.3.4 makes an absent one: "its value shall be inherited from an ancestor
+/// node". The clause inherits only what is omitted, and `[0 0 0 0]` is stated, so this is a repair
+/// and it is logged as one, once (ADR 7861). With no ancestor's box behind it the page has no crop
+/// box defined at all, and Table 31's default, the media box, is the crop.
+#[test]
+fn a_zero_area_crop_box_gives_way_to_the_ancestors() {
+    let page_of = |node: &str| {
+        let content = "0 g 0 0 10 10 re f";
+        let body = format!(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] {node} \
+             >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /CropBox [0 0 0 0] /Resources << >> \
+             /Contents 4 0 R >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n",
+            content.len().saturating_add(1)
+        );
+        let document = Document::open(assemble(&body)).expect("exact-xref fixture");
+        let page = pdf_model::Pages::new(&document).get(0).expect("one page");
+        let logged = document
+            .repairs()
+            .iter()
+            .filter(|repair| repair.class.name == "model/page-boundary-unusable")
+            .count();
+        (page, logged)
+    };
+
+    let (page, logged) = page_of("/CropBox [50 50 550 750]");
+    assert_eq!(
+        page.crop_box,
+        [50.0, 50.0, 550.0, 750.0],
+        "the ancestor's crop box"
+    );
+    assert_eq!(
+        page.display_box,
+        [50.0, 50.0, 550.0, 750.0],
+        "shown at that crop box"
+    );
+    assert!(page.crop_box_defined, "the ancestor defines one");
+    assert_eq!(logged, 1, "the empty box is a repair, logged once");
+
+    let (page, logged) = page_of("");
+    assert_eq!(
+        page.crop_box,
+        [0.0, 0.0, 600.0, 800.0],
+        "the media box, Table 31's default"
+    );
+    assert!(
+        !page.crop_box_defined,
+        "an empty box read as absent defines no crop box for Table 396 to style"
+    );
+    assert_eq!(logged, 1, "the empty box is a repair, logged once");
+}

@@ -50,6 +50,10 @@ pub(crate) struct Sheet {
     pub(crate) context: gtk4::PrintContext,
     /// What Table 22 bit 12 leaves of the job.
     pub(crate) fidelity: viewer_core::Fidelity,
+    /// Where on the context the page is painted, in points from its top-left corner: `x`, `y`,
+    /// width and height ([`placed_on_the_context`]); `None` for the context's corner at the
+    /// page's own size.
+    pub(crate) into: Option<[f64; 4]>,
 }
 
 /// What a page drawn for the printer does with its sheet: the operations of `GtkPrintOperation`
@@ -90,9 +94,19 @@ impl Spooling for Sheet {
     }
 
     fn paint(&self, raster: &pdf_render::Raster) -> Result<(), String> {
-        let scale = f64::from(sheet_of_context(&self.context, self.fidelity).scale);
-        paint_raster(&self.context.cairo_context(), raster, scale)
-            .map_err(|error| error.to_string())
+        let into = self.into.unwrap_or_else(|| {
+            // The raster is in printer pixels and the context in points, so the page at its own
+            // size is the raster divided by the job's scale.
+            let scale = f64::from(sheet_of_context(&self.context, self.fidelity).scale);
+            let factor = if scale > 0.0 { 1.0 / scale } else { 1.0 };
+            [
+                0.0,
+                0.0,
+                f64::from(raster.width) * factor,
+                f64::from(raster.height) * factor,
+            ]
+        });
+        paint_raster(&self.context.cairo_context(), raster, into).map_err(|error| error.to_string())
     }
 
     fn chosen(&self, pages: usize) -> Vec<usize> {
@@ -189,17 +203,20 @@ pub(crate) fn run_the_print_dialogue(
         operation.set_unit(gtk4::Unit::Points);
         operation.set_embed_page_setup(true);
         let said = Rc::clone(&side);
-        let by_page_size = the_paper_tab(
+        let (by_page_size, scaling) = the_paper_tab(
             &operation,
             held,
-            defaults.tray_by_page_size(),
+            (
+                defaults.tray_by_page_size(),
+                opening_scaling(defaults.scaling),
+            ),
             Rc::new(move |note: &str| said.say(note)),
         );
         let sized = Rc::clone(&side);
-        let last_sheet = Rc::new(std::cell::Cell::new(None));
-        operation.connect_request_page_setup(move |_, context, page, setup| {
-            if by_page_size.get() {
-                choose_the_paper_by_page(&*sized, context, page, setup, fidelity, &last_sheet);
+        let by_size = Rc::clone(&by_page_size);
+        operation.connect_request_page_setup(move |_, _, page, setup| {
+            if by_size.get() {
+                choose_the_paper_by_page(&*sized, page, setup);
             }
         });
         let begin = Rc::clone(&side);
@@ -235,12 +252,33 @@ pub(crate) fn run_the_print_dialogue(
             }
         });
         let draw = Rc::clone(&side);
+        let last_sheet: Rc<std::cell::Cell<Option<viewer_core::Sheet>>> = Rc::default();
         operation.connect_draw_page(move |operation, context, page| {
+            // A page on paper of its own size is placed at it, as the tray box asks; otherwise at
+            // the scaling the tab chose.
+            let mode = if by_page_size.get() {
+                viewer_host::printing::Scaling::ActualSize
+            } else {
+                scaling.get()
+            };
+            let extent = usize::try_from(page)
+                .ok()
+                .and_then(|index| draw.print_size(index));
+            let placed = placed_on_the_context(context, extent, mode, fidelity);
+            if let Some(note) = placed.overhangs.then(|| overhanging(page)) {
+                draw.say(&note);
+            }
+            // §12.5.6.22's media is the page's cell, so it reaches the viewer before the page is
+            // drawn wherever it changed — once for a run of pages of one size (ADR 7863).
+            if last_sheet.replace(Some(placed.sheet)) != Some(placed.sheet) {
+                draw.send(Command::Print(Printing::Paper(placed.sheet)));
+            }
             draw.draw(
                 Rc::new(Sheet {
                     operation: operation.clone(),
                     context: context.clone(),
                     fidelity,
+                    into: placed.into,
                 }),
                 page,
             );
@@ -267,41 +305,134 @@ pub(crate) fn run_the_print_dialogue(
 /// print system picks a tray by the paper a sheet asks for — so `request-page-setup`, which GTK
 /// emits before each page is drawn, sets this page's paper to the size `viewer_core::Query::PrintSize`
 /// answers, turned where the page is wider than tall ([`viewer_host::printing::paper_for_page`]).
-/// The page then lands on it at its own size.
-///
-/// **The sheet reaches the viewer before the page is drawn, where it changed**: §12.5.6.22 places
-/// a `FixedPrint` watermark against "the dimensions of the target media", and each page's media
-/// is now its own. A run of pages of one size states it once (ADR 2919).
-fn choose_the_paper_by_page(
-    window: &dyn PrintingWindow,
-    context: &gtk4::PrintContext,
-    page: i32,
-    setup: &gtk4::PageSetup,
-    fidelity: viewer_core::Fidelity,
-    last_sheet: &std::cell::Cell<Option<(f32, f32)>>,
-) {
+/// The page then lands on it at its own size, and `draw-page` sends the sheet that says so
+/// (ADRs 2919, 7863).
+fn choose_the_paper_by_page(window: &dyn PrintingWindow, page: i32, setup: &gtk4::PageSetup) {
     let Ok(index) = usize::try_from(page) else {
         return;
     };
     let Some(size) = window.print_size(index) else {
         return;
     };
-    let paper = viewer_host::printing::paper_for_page(size.width, size.height);
-    set_the_paper(setup, paper);
-    let (width, height) = paper.as_placed();
-    if last_sheet.replace(Some((width, height))) != Some((width, height)) {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a printer's resolution in dots per inch: hundreds, which an f32 resolves \
-                      exactly"
-        )]
-        let dpi = context.dpi_x() as f32;
-        window.send(Command::Print(Printing::Paper(viewer_core::Sheet {
-            media: Some([0.0, 0.0, width, height]),
-            scale: viewer_host::printing::scale_at(fidelity, Some(dpi)),
-            // The page on paper of its own size: §12.5.6.22's "usual case".
+    set_the_paper(
+        setup,
+        viewer_host::printing::paper_for_page(size.width, size.height),
+    );
+}
+
+/// One page placed on its print context: the sheet the viewer is told and the rectangle the
+/// raster is painted into.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OnTheContext {
+    /// §12.5.6.22's media and scale for this page ([`viewer_host::printing::placed`]).
+    sheet: viewer_core::Sheet,
+    /// Where the raster goes, in points from the context's top-left corner: `x`, `y`, width and
+    /// height; `None` for the context's corner at the page's own size.
+    into: Option<[f64; 4]>,
+    /// Whether the page is larger than the context at the scaling chosen, so that its edges are
+    /// cut — which is said, never left to be found on the paper.
+    overhangs: bool,
+}
+
+/// Where a page of `size` lands on `context` at `scaling`: centred, and scaled as the mode says.
+///
+/// **The placement is a choice, and it is this program's rather than the standard's.** Table 147's
+/// `/PrintScaling` names "the interactive PDF processor's default print scaling" and states none,
+/// and nothing in ISO 32000-2 says where on a sheet of paper a page goes; Qt's window and the
+/// windowless printer place by `print_job::sheet`'s arithmetic, which centres, so this one does too
+/// and the same document prints alike from all three (ADRs 1204, 4869, 7863). A page whose size the
+/// viewer cannot answer keeps the context's corner at its own size, which is
+/// [`sheet_of_context`]'s sheet.
+fn placed_on_the_context(
+    context: &gtk4::PrintContext,
+    size: Option<pdf_render::Size>,
+    scaling: viewer_host::printing::Scaling,
+    fidelity: viewer_core::Fidelity,
+) -> OnTheContext {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a sheet's dimensions in points and a printer's resolution in dots per inch: \
+                  hundreds each, which an f32 resolves exactly"
+    )]
+    let (width, height, dpi) = (
+        context.width() as f32,
+        context.height() as f32,
+        context.dpi_x() as f32,
+    );
+    placed_on(
+        (width, height),
+        size,
+        scaling,
+        viewer_host::printing::scale_at(fidelity, Some(dpi)),
+    )
+}
+
+/// [`placed_on_the_context`]'s arithmetic, on a context of `paper` points at `scale` pixels per
+/// point.
+fn placed_on(
+    paper: (f32, f32),
+    size: Option<pdf_render::Size>,
+    scaling: viewer_host::printing::Scaling,
+    scale: f32,
+) -> OnTheContext {
+    use viewer_host::printing::PagesPerSheet;
+
+    // [`sheet_of_context`]'s sheet: the context's corner, at the page's own size.
+    let corner = OnTheContext {
+        sheet: viewer_core::Sheet {
+            media: Some([0.0, 0.0, paper.0.max(0.0), paper.1.max(0.0)]),
+            scale,
             page_scale: 1.0,
-        })));
+        },
+        into: None,
+        overhangs: false,
+    };
+    let Some(page) = size.map(|size| (size.width, size.height)) else {
+        return corner;
+    };
+    let Some(cell) = viewer_host::printing::cell(paper, page, scaling, PagesPerSheet::One, 0)
+    else {
+        return corner;
+    };
+    // The cell's origin is its lower-left corner on paper whose origin is its own lower-left;
+    // cairo's runs down from the top-left.
+    let top = paper.1 - (cell.origin.1 + cell.extent.1);
+    OnTheContext {
+        sheet: viewer_host::printing::placed(paper, page, scaling, PagesPerSheet::One, scale),
+        into: Some([
+            f64::from(cell.origin.0),
+            f64::from(top),
+            f64::from(cell.extent.0),
+            f64::from(cell.extent.1),
+        ]),
+        overhangs: cell.extent.0 > paper.0 || cell.extent.1 > paper.1,
+    }
+}
+
+/// What the window says of page `page` (zero-based) where it is larger than the paper.
+fn overhanging(page: i32) -> String {
+    format!(
+        "page {} is larger than the paper at the scaling chosen, and is printed centred with its \
+         edges cut",
+        page.saturating_add(1)
+    )
+}
+
+/// The scaling the tab opens on for §12.2's `/PrintScaling`.
+///
+/// Table 147: `None` "indicates no page scaling", which is actual size. `AppDefault` is "the
+/// interactive PDF processor's default print scaling", and this program's is shrink to fit, as
+/// `viewer_host::printing::Scaling`'s own default says and Qt's dialogue opens on.
+fn opening_scaling(
+    scaling: pdf_model::viewer_preferences::PrintScaling,
+) -> viewer_host::printing::Scaling {
+    match scaling {
+        pdf_model::viewer_preferences::PrintScaling::NoScaling => {
+            viewer_host::printing::Scaling::ActualSize
+        }
+        pdf_model::viewer_preferences::PrintScaling::AppDefault => {
+            viewer_host::printing::Scaling::ShrinkToFit
+        }
     }
 }
 
@@ -669,9 +800,9 @@ fn print_settings(defaults: &viewer_host::PrintDefaults) -> gtk4::PrintSettings 
 /// §12.2's `/PrintScaling` as the percentage `GtkPrintSettings` states a scale in.
 ///
 /// Table 147: `None` "indicates no page scaling", which is GTK's 100. `AppDefault` is "the
-/// interactive PDF processor's default print scaling", and this host's is GTK's own default scale,
-/// which is 100 as well — so the two values print alike here, and what differs is only that a
-/// reader may change the second.
+/// interactive PDF processor's default print scaling", which this host states on its own tab as
+/// shrink to fit ([`opening_scaling`]); GTK's percentage, applied after it, is left at 100 for
+/// both, so what differs between them is the placement and not the toolkit's scale.
 fn percentage(scaling: pdf_model::viewer_preferences::PrintScaling) -> f64 {
     match scaling {
         pdf_model::viewer_preferences::PrintScaling::NoScaling
@@ -679,8 +810,14 @@ fn percentage(scaling: pdf_model::viewer_preferences::PrintScaling) -> f64 {
     }
 }
 
-/// The operation's own tab of GTK's print dialogue: §12.2, Table 147's tray box, and `/Enforce`'s
-/// hold where the reader's level obeys it. GTK gives an operation one custom tab, so both are on it.
+/// The operation's own tab of GTK's print dialogue: §12.2, Table 147's tray box, the page's
+/// scaling on the sheet, and `/Enforce`'s hold where the reader's level obeys it. GTK gives an
+/// operation one custom tab, so all three are on it.
+///
+/// **The scaling** is RFC 0004 §6's three modes, the ones Qt's dialogue offers, opening on
+/// `scaling` ([`opening_scaling`]) and read back at `custom-widget-apply` into the second cell this
+/// returns, which `draw-page` asks of each page. GTK's own percentage is a further scale the
+/// toolkit applies to the context after this placement, and stays the reader's (ADR 7863).
 ///
 /// **The tray box** is `/PickTrayByPDFSize`'s: "\[i]f PickTrayByPDFSize is true, the check box in
 /// the print dialogue associated with input paper tray shall be checked". GTK's own dialogue has no
@@ -713,10 +850,16 @@ fn percentage(scaling: pdf_model::viewer_preferences::PrintScaling) -> f64 {
 fn the_paper_tab(
     operation: &gtk4::PrintOperation,
     held: Option<pdf_model::viewer_preferences::PrintScaling>,
-    tray_by_page_size: bool,
+    (tray_by_page_size, scaling): (bool, viewer_host::printing::Scaling),
     say: Rc<dyn Fn(&str)>,
-) -> Rc<std::cell::Cell<bool>> {
+) -> (
+    Rc<std::cell::Cell<bool>>,
+    Rc<std::cell::Cell<viewer_host::printing::Scaling>>,
+) {
     let by_page_size = Rc::new(std::cell::Cell::new(false));
+    // A held `/PrintScaling` holds this choice too: the document's, whatever the tab shows.
+    let scaling = held.map_or(scaling, opening_scaling);
+    let chosen_scaling = Rc::new(std::cell::Cell::new(scaling));
     operation.set_custom_tab_label(Some(if held.is_some() {
         "Paper and scaling"
     } else {
@@ -733,6 +876,16 @@ fn the_paper_tab(
         let tray = gtk4::CheckButton::with_label(viewer_host::printing::TRAY_BY_PAGE_SIZE);
         tray.set_active(tray_by_page_size);
         tab.append(&tray);
+        let modes = gtk4::DropDown::from_strings(&SCALINGS.map(|(label, _)| label));
+        modes.set_selected(
+            SCALINGS
+                .iter()
+                .position(|(_, mode)| *mode == scaling)
+                .and_then(|at| u32::try_from(at).ok())
+                .unwrap_or_default(),
+        );
+        modes.set_sensitive(held.is_none());
+        tab.append(&modes);
         if held.is_some() {
             let note = gtk4::Label::new(Some(HELD_TAB));
             note.set_wrap(true);
@@ -751,8 +904,16 @@ fn the_paper_tab(
         Some(tab.upcast())
     });
     let chosen = Rc::clone(&by_page_size);
+    let chosen_mode = Rc::clone(&chosen_scaling);
     operation.connect_custom_widget_apply(move |operation, tab| {
         chosen.set(the_tray_box(tab).is_some_and(|tray| tray.is_active()));
+        if held.is_none()
+            && let Some((_, mode)) = the_scaling_box(tab)
+                .and_then(|modes| usize::try_from(modes.selected()).ok())
+                .and_then(|at| SCALINGS.get(at))
+        {
+            chosen_mode.set(*mode);
+        }
         if let Some(scaling) = held
             && let Some(settings) = operation.print_settings()
             && keep_the_scale(&settings, scaling)
@@ -760,7 +921,21 @@ fn the_paper_tab(
             say(SET_BACK);
         }
     });
-    by_page_size
+    (by_page_size, chosen_scaling)
+}
+
+/// The scalings [`the_paper_tab`] offers, in the order Qt's dialogue lists them.
+const SCALINGS: [(&str, viewer_host::printing::Scaling); 3] = [
+    ("Actual size", viewer_host::printing::Scaling::ActualSize),
+    ("Shrink to fit", viewer_host::printing::Scaling::ShrinkToFit),
+    ("Fit to page", viewer_host::printing::Scaling::FitToPage),
+];
+
+/// The scaling list on [`the_paper_tab`]'s tab: its second child.
+fn the_scaling_box(tab: &gtk4::Widget) -> Option<gtk4::DropDown> {
+    tab.first_child()?
+        .next_sibling()
+        .and_downcast::<gtk4::DropDown>()
 }
 
 /// The tray box on [`the_paper_tab`]'s tab: its first child.
@@ -891,10 +1066,10 @@ fn sheet_of_context(
         media: Some([0.0, 0.0, width.max(0.0), height.max(0.0)]),
         // §7.6.4.2's Table 22 bit 12: a withheld one draws the job at this module's own floor.
         scale: viewer_host::printing::scale_at(fidelity, Some(dpi)),
-        // This host places the page at the sheet's own corner and at its own size, which is
-        // §12.5.6.22's "usual case" and what `paint_raster` draws. GTK's dialogue owns its own
-        // page scaling, so a scale mode chosen there is the toolkit's and not one this program
-        // composed — and a placement this host did not make is not one it may claim (ADR 1204).
+        // The page at the context's corner at its own size: §12.5.6.22's "usual case", the sheet a
+        // job states before it knows a page's size. Each page's own placement is
+        // [`placed_on_the_context`]'s, and GTK's percentage is the toolkit's scale on top of it,
+        // which is not one this program composed (ADRs 1204, 7863).
         page_scale: 1.0,
     }
 }
@@ -918,14 +1093,14 @@ fn refused(fidelity: viewer_core::Fidelity) -> Option<&'static str> {
     viewer_host::printing::destination_refused(fidelity)
 }
 
-/// Paints one rasterised page into a print context's cairo surface.
+/// Paints one rasterised page into a print context's cairo surface, filling `into`: `x`, `y`,
+/// width and height in points from the context's top-left corner.
 ///
-/// **Two conversions and no third.** cairo's `ARgb32` is native-endian 32-bit words with the
+/// **Two conversions and a placement.** cairo's `ARgb32` is native-endian 32-bit words with the
 /// alpha premultiplied, and [`pdf_render::Raster`] is straight RGBA bytes, so each pixel is
-/// reordered and multiplied here; and the raster is in printer pixels while the context is in
-/// points, so it is scaled by the reciprocal of the job's scale. Nothing else is applied — no
-/// centring, no fitting — because the page is placed at the sheet's own origin, which is the
-/// placement §12.5.6.22's cancelled matrix assumes and `viewer_host::printing::sheet` states.
+/// reordered and multiplied here; and the raster, in printer pixels, is scaled onto the rectangle
+/// [`placed_on_the_context`] chose — the same placement the sheet sent to the viewer states, so
+/// §12.5.6.22's matrix and the paint cannot disagree.
 ///
 /// # Errors
 ///
@@ -933,7 +1108,7 @@ fn refused(fidelity: viewer_core::Fidelity) -> Option<&'static str> {
 fn paint_raster(
     cairo: &gtk4::cairo::Context,
     raster: &pdf_render::Raster,
-    scale: f64,
+    into: [f64; 4],
 ) -> Result<(), gtk4::cairo::Error> {
     let format = gtk4::cairo::Format::ARgb32;
     let Ok(width) = i32::try_from(raster.width) else {
@@ -993,11 +1168,12 @@ fn paint_raster(
     }
     let surface = gtk4::cairo::ImageSurface::create_for_data(data, format, width, height, stride)?;
     cairo.save()?;
-    // The raster is in printer pixels and the context is in points, so one pixel is one point
-    // divided by the job's scale — the same scale `viewer_host::printing::scale` gave the sheet,
-    // asked of the same reported resolution, so the two cannot drift apart.
-    let factor = if scale > 0.0 { 1.0 / scale } else { 1.0 };
-    cairo.scale(factor, factor);
+    let [x, y, across, down] = into;
+    cairo.translate(x, y);
+    // A raster with no pixels has no scale to fill a rectangle by, and paints nothing either way.
+    if width > 0 && height > 0 {
+        cairo.scale(across / f64::from(width), down / f64::from(height));
+    }
     cairo.set_source_surface(&surface, 0.0, 0.0)?;
     cairo.paint()?;
     cairo.restore()
@@ -1042,10 +1218,10 @@ mod tests {
         let operation = gtk4::PrintOperation::new();
         let said = Rc::new(RefCell::new(Vec::new()));
         let heard = Rc::clone(&said);
-        let by_page_size = the_paper_tab(
+        let (by_page_size, _) = the_paper_tab(
             &operation,
             held.then_some(PrintScaling::NoScaling),
-            tray,
+            (tray, viewer_host::printing::Scaling::ShrinkToFit),
             Rc::new(move |note: &str| heard.borrow_mut().push(note.to_owned())),
         );
         (operation, said, by_page_size)
@@ -1202,6 +1378,67 @@ mod tests {
         assert!((paper.width(gtk4::Unit::Points) - 200.0).abs() < 1e-6);
         assert!((paper.height(gtk4::Unit::Points) - 300.0).abs() < 1e-6);
         assert_eq!(setup.orientation(), gtk4::PageOrientation::Landscape);
+    }
+}
+
+/// Where a page lands on the context, without a printer (ADR 7863).
+#[cfg(test)]
+mod placement_tests {
+    use viewer_host::printing::Scaling;
+
+    use super::{opening_scaling, placed_on};
+
+    const A4: (f32, f32) = (595.0, 842.0);
+
+    fn size(width: f32, height: f32) -> pdf_render::Size {
+        pdf_render::Size { width, height }
+    }
+
+    /// Table 147's `/PrintScaling` absent is `AppDefault`, which opens on shrink to fit: an A3
+    /// page on A4 paper is drawn smaller and centred, and the sheet the viewer is told says so.
+    #[test]
+    fn an_a3_page_on_a4_paper_shrinks_and_is_centred() {
+        let scaling = opening_scaling(pdf_model::viewer_preferences::PrintScaling::AppDefault);
+        assert_eq!(scaling, Scaling::ShrinkToFit);
+        let placed = placed_on(A4, Some(size(842.0, 1191.0)), scaling, 2.0);
+        assert!(placed.sheet.page_scale < 1.0, "shrunk: {placed:?}");
+        assert!(!placed.overhangs, "nothing cut");
+        let [x, y, width, height] = placed.into.expect("a placement");
+        assert!(
+            (x * 2.0 + width - f64::from(A4.0)).abs() < 1e-3
+                && (y * 2.0 + height - f64::from(A4.1)).abs() < 1e-3,
+            "centred on both axes: {placed:?}"
+        );
+        assert!(
+            (placed.sheet.scale - 2.0 * placed.sheet.page_scale).abs() < 1e-6,
+            "the raster is drawn at the page's own scale"
+        );
+    }
+
+    /// `None` is "no page scaling": actual size, centred, and a page larger than the paper is
+    /// said to overhang rather than cut silently.
+    #[test]
+    fn no_scaling_keeps_the_size_and_says_when_it_overhangs() {
+        let scaling = opening_scaling(pdf_model::viewer_preferences::PrintScaling::NoScaling);
+        assert_eq!(scaling, Scaling::ActualSize);
+        let placed = placed_on(A4, Some(size(842.0, 1191.0)), scaling, 2.0);
+        assert!((placed.sheet.page_scale - 1.0).abs() < f32::EPSILON);
+        assert!(placed.overhangs, "the A3 page overhangs A4");
+        let fits = placed_on(A4, Some(size(595.0, 842.0)), scaling, 2.0);
+        assert_eq!(
+            fits.into,
+            Some([0.0, 0.0, 595.0, 842.0]),
+            "A4 on A4 fills it"
+        );
+        assert!(!fits.overhangs);
+    }
+
+    /// A page whose size the viewer did not answer keeps the context's corner at its own size.
+    #[test]
+    fn an_unknown_page_keeps_the_corner() {
+        let placed = placed_on(A4, None, Scaling::ShrinkToFit, 2.0);
+        assert_eq!(placed.into, None);
+        assert!((placed.sheet.page_scale - 1.0).abs() < f32::EPSILON);
     }
 }
 

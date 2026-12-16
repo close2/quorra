@@ -11,7 +11,13 @@
 //! - **An annotation whose `/Rect` meets the region** is removed with the `/Redact` annotations
 //!   (§12.5.2's `/Rect` is where it draws), and so is a popup whose `/Parent` is one of them.
 //!   Every removed annotation is written as the null object, so that no other reference to it — a
-//!   popup's `/Parent`, a reply's `/IRT`, a field's `/Kids`, an `OBJR` — copies it back in.
+//!   popup's `/Parent`, a reply's `/IRT`, a field's `/Kids`, an `OBJR` — copies it back in. The
+//!   `OBJR` itself is taken out of its element's `/K` ([`gone_items`], ADR 4429). **The
+//!   parent-tree entry under the removed annotation's `/StructParent` is left as the producer
+//!   wrote it**, and that is a choice: §14.7.5.4 asks the tree for "an entry for each object that
+//!   is a content item", which a key no remaining object states does not contradict, and a reader
+//!   reaches an entry only from an object's key. Taking it out would rewrite a producer's
+//!   number-tree leaf and its `/Limits`, which this removal otherwise never does (ADRs 3846, 7866).
 //! - **A field whose widget was removed** loses `/V`, `/RV` and `/DV`: the value is what the
 //!   widget drew in the region, and the default is the value a reset would draw there again.
 //! - **A structure element** marking a sequence the removal reached loses `/ActualText`, `/Alt`,

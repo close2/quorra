@@ -202,7 +202,7 @@ open time, because time-to-first-page is what a person perceives (`CLAUDE.md` pr
 is bounded in depth and in nodes visited, and a node met again beneath itself stands for no pages
 (ADR 1496). Where the tree cannot be walked and a scan of the file found page objects, `Pages::get`
 answers with the *n*-th recovered page instead, in ascending object number — a documented choice,
-because a file whose tree is gone has stated no order. A `Page` carries the inherited values already applied, and its `/Contents` — one
+because a file whose tree is gone has stated no order. A `/CropBox` a node states that encloses no area (`[0 0 0 0]`, as damaged files write it) is read as absent where the node states it, so the ancestor's box applies, or the media box where none does (`stated_crop_box`, ADR 7861). A `Page` carries the inherited values already applied, and its `/Contents` — one
 stream or an array of them, §7.7.3.3's Table 31 — is what stage 3 reads. The interpreter never
 assembles those parts into one buffer: `crates/pdf-model/src/content/reader.rs::ContentReader`
 (`for_page`) decodes them a window at a time and chains one part into the next.

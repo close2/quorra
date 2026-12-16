@@ -816,3 +816,72 @@ fn a_direct_element_the_removal_emptied_is_taken_out_of_its_parent() {
     };
     assert_eq!(kids.len(), 1, "only the P is left: {kids:?}");
 }
+
+/// §14.7.5.3 Table 358's `/Obj` is "( Required; shall be an indirect reference ) The referenced
+/// object": a `Link` element holds its text and an `OBJR` to a link annotation, and the region
+/// takes the annotation and not the text. The removed annotation is written as the null object,
+/// so an `OBJR` left in the element would name nothing; the element keeps its marked content and
+/// loses the object reference (ADR 4429). The parent-tree entry under the annotation's
+/// `/StructParent` is left as the producer wrote it, a key no object states (ADR 7866).
+#[test]
+fn an_object_reference_to_a_removed_annotation_leaves_its_element() {
+    let content = "/Link <</MCID 0>> BDC BT /F1 12 Tf 20 150 Td (KEEP) Tj ET EMC";
+    let objects = vec![
+        // 1
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R /MarkInfo << /Marked true >> >>"
+            .to_owned(),
+        // 2
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        // 3
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R \
+         >> >> /Contents 4 0 R /Annots [8 0 R 9 0 R] /StructParents 0 >>"
+            .to_owned(),
+        // 4
+        stream("", content),
+        // 5
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        // 6
+        "<< /Type /StructTreeRoot /K [7 0 R] /ParentTree << /Nums [0 [7 0 R] 1 7 0 R] >> \
+         /ParentTreeNextKey 2 >>"
+            .to_owned(),
+        // 7: the element, its text on the page outside the region and its link inside it.
+        "<< /Type /StructElem /S /Link /P 6 0 R /Pg 3 0 R /K [0 << /Type /OBJR /Obj 9 0 R >>] >>"
+            .to_owned(),
+        // 8
+        "<< /Type /Annot /Subtype /Redact /Rect [10 40 150 80] >>".to_owned(),
+        // 9
+        "<< /Type /Annot /Subtype /Link /Rect [20 50 100 70] /StructParent 1 \
+         /A << /S /URI /URI (https://example.invalid/) >> >>"
+            .to_owned(),
+    ];
+    let (_, out) = redact(assemble(&objects, ""));
+    let document = Document::open_with_limits(out, Limits::DEFAULT).expect("it opens");
+    let catalog = document.catalog().expect("a catalog");
+    let root = document.get_key(&catalog, "StructTreeRoot");
+    let top = document.get_key(root.as_dict().expect("a root"), "K");
+    let element = match top {
+        Object::Array(items) => document.resolve(&items[0]),
+        other => other,
+    };
+    let element = element.as_dict().expect("the Link element").clone();
+    let kids = match document.get_key(&element, "K") {
+        Object::Array(items) => items.to_vec(),
+        other => vec![other],
+    };
+    for kid in &kids {
+        if let Object::Dictionary(item) = document.resolve(kid) {
+            let named = document.get_key(&item, "Obj");
+            assert!(
+                !named.is_null(),
+                "an OBJR names an object that is now null: {kids:?}"
+            );
+        }
+    }
+    assert_eq!(
+        kids.iter()
+            .map(|kid| document.resolve(kid).as_integer())
+            .collect::<Vec<_>>(),
+        vec![Some(0)],
+        "the element holds its marked content alone"
+    );
+}

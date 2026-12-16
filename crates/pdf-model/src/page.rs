@@ -334,7 +334,7 @@ impl Inherited {
                 .or_else(|| self.resources.clone()),
             media_box,
             media_box_fault,
-            crop_box: stated_rectangle(document, &entry("CropBox"), node.id()).or(self.crop_box),
+            crop_box: stated_crop_box(document, &entry("CropBox"), node.id()).or(self.crop_box),
             rotate: stated_rotation(document, &entry("Rotate"), node.id()).or(self.rotate),
             cut_short: self.cut_short,
         }
@@ -352,6 +352,25 @@ fn stated_rectangle(document: &Document, entry: &Object, id: Option<ObjectId>) -
         document.record_repair(&repair::PAGE_BOUNDARY_UNUSABLE, site_of(id));
     }
     read
+}
+
+/// A `/CropBox` as the node at `id` states it, where it is a rectangle that encloses an area.
+///
+/// **A box enclosing no area is read as absent, and that is a repair**, logged as
+/// `PAGE_BOUNDARY_UNUSABLE` beside the box that is no rectangle at all. §7.7.3.4 inherits an
+/// attribute only where it "is omitted from a page object", and `[0 0 0 0]` — the form damaged
+/// files write — is stated rather than omitted; no clause says what a crop box that encloses
+/// nothing crops to. Reading it as absent makes it what an absent one is: "inherited from an
+/// ancestor node", or Table 31's default, the media box, where no ancestor states one. The
+/// ancestor's box is still the file's own statement of the page's crop, which a reader of the
+/// media box instead would set aside (ADR 7861).
+fn stated_crop_box(document: &Document, entry: &Object, id: Option<ObjectId>) -> Option<[f32; 4]> {
+    let stated = stated_rectangle(document, entry, id)?;
+    if has_area(stated) {
+        return Some(stated);
+    }
+    document.record_repair(&repair::PAGE_BOUNDARY_UNUSABLE, site_of(id));
+    None
 }
 
 /// A `/Rotate` as the node at `id` states it: Table 31 makes it an integer, so anything else is
@@ -2071,14 +2090,10 @@ fn build_page(
     // stated box gives way to the medium, and since the clip is still the empty box the page
     // shows nothing, which is what the clause makes of it.
     //
-    // A stated box with no area of its own — `[0 0 0 0]` is the form damaged files write — is no
-    // rectangle the clause could intersect, and is read as absent, as it always was.
-    if inherited.crop_box.is_some_and(|crop| !has_area(crop)) {
-        document.record_repair(&repair::PAGE_BOUNDARY_UNUSABLE, site_of(id));
-    }
+    // A stated box with no area of its own never reaches here: `stated_crop_box` read it as
+    // absent where the node stated it, so the ancestor's box, or the media box, stands in.
     let crop_exact = inherited
         .crop_box
-        .filter(|crop| has_area(*crop))
         .map_or(media_box, |crop| within_medium(crop, media_box));
     let crop_box = shown_area(crop_exact, media_box);
 

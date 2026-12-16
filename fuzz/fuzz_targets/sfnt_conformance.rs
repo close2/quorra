@@ -27,7 +27,12 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(judged, judge_within(data, FUZZ_BUDGET));
     assert!(judged.departures.len() <= MOST_DEPARTURES);
     assert_eq!(judged.count(), judged.departures.len() + judged.beyond);
-    assert!(judged.departures.iter().all(|departure| departure.at <= data.len()));
+    assert!(
+        judged
+            .departures
+            .iter()
+            .all(|departure| departure.at <= data.len())
+    );
     assert_eq!(judged.reach == Reach::PastBudget, judged.work > FUZZ_BUDGET);
     if let Some(cff) = &judged.cff {
         assert!(cff.end <= data.len());

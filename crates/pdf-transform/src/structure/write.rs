@@ -102,7 +102,7 @@ impl Carry {
 
     /// One rebuilt structure element: the source's entries, with the pruned hierarchy's own
     /// `/K`, `/P` and `/Pg`.
-    fn element(&self, host: &mut dyn Host, element: &Element) -> Object {
+    fn element(&mut self, host: &mut dyn Host, element: &Element) -> Object {
         let source = {
             let Some(document) = host.source(element.at) else {
                 return Object::Null;
@@ -126,18 +126,15 @@ impl Carry {
                 // numbers as well)". The revision numbers are integers between the names and are
                 // carried untouched; only a renamed class's name changes.
                 b"C" => {
-                    let renames = self.class_renames.get(&element.at);
-                    let rename = |value: &Object| match (value.as_name(), renames) {
-                        (Some(name), Some(renames)) => renames
-                            .get(name.as_bytes())
-                            .map_or_else(|| value.clone(), |to| Object::Name(Name::new(&to[..]))),
-                        _ => value.clone(),
-                    };
-                    let mapped = match value {
-                        Object::Array(items) => Object::Array(items.iter().map(rename).collect()),
-                        other => rename(other),
-                    };
-                    out.insert(key.clone(), mapped);
+                    out.insert(key.clone(), self.classes(element.at, value));
+                }
+                b"S" if source.get("NS").is_none() => {
+                    let typed = self.structure_type(host, element.at, value);
+                    out.insert(key.clone(), typed);
+                }
+                b"A" => {
+                    let carried = self.attributes(host, element.at, value);
+                    out.insert(key.clone(), carried);
                 }
                 b"Ref" => {
                     let items = host
@@ -351,5 +348,131 @@ impl Carry {
             .as_reference()
             .and_then(|id| self.placed.get(&(at, id)).copied())
             .map_or(Object::Null, Object::Reference)
+    }
+}
+
+impl Carry {
+    /// Table 355's `/A`, with every Table 384 `/Headers` string that names no element the output
+    /// holds taken out of it (ADR 7865).
+    ///
+    /// Table 384's `/Headers`: "each string shall be the element identifier (see the ID entry in
+    /// "Table 355 - Entries in a structure element dictionary") for a TH structure element that
+    /// shall be used as a header associated with this cell". A carry prunes the hierarchy to what
+    /// reaches the output's pages, so a header row on a page that was not carried is not written,
+    /// and the output's `/IDTree` — built from the kept elements — does not name it. A string
+    /// naming it would then name nothing in the derived document, so it goes with the element it
+    /// named, and the count is reported. An attribute object that loses a string is written
+    /// directly into the element, since another element may share the producer's.
+    pub(super) fn attributes(&mut self, host: &mut dyn Host, at: usize, value: &Object) -> Object {
+        let resolved = host.source(at).map(|document| document.resolve(value));
+        match resolved {
+            Some(Object::Array(items)) => {
+                let mut changed = false;
+                let mut rewritten: Vec<Object> = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    if let Some(dict) = self.without_unheld_headers(host, at, item) {
+                        changed = true;
+                        rewritten.push(Object::Dictionary(dict));
+                    } else {
+                        rewritten.push(host.carry_value(at, item));
+                    }
+                }
+                if changed {
+                    Object::Array(rewritten.into())
+                } else {
+                    host.carry_value(at, value)
+                }
+            }
+            Some(Object::Dictionary(_)) => self
+                .without_unheld_headers(host, at, value)
+                .map_or_else(|| host.carry_value(at, value), Object::Dictionary),
+            _ => host.carry_value(at, value),
+        }
+    }
+
+    /// The attribute object `item` written again without the `/Headers` strings that name no
+    /// element of source `at` the output keeps, or `None` where it states none such.
+    fn without_unheld_headers(
+        &mut self,
+        host: &mut dyn Host,
+        at: usize,
+        item: &Object,
+    ) -> Option<Dictionary> {
+        let (dict, headers) = {
+            let document = host.source(at)?;
+            let Object::Dictionary(dict) = document.resolve(item) else {
+                return None;
+            };
+            let Object::Array(headers) = document.get_key(&dict, "Headers") else {
+                return None;
+            };
+            (dict, headers)
+        };
+        let held = |header: &Object| match header {
+            Object::String(bytes) => self
+                .ids
+                .get(&bytes.to_vec())
+                .is_some_and(|(source, _)| *source == at),
+            // Not an identifier at all, which is not this carry's to judge.
+            _ => true,
+        };
+        let kept: Vec<Object> = headers
+            .iter()
+            .filter(|header| held(header))
+            .cloned()
+            .collect();
+        let taken = headers.len().saturating_sub(kept.len());
+        if taken == 0 {
+            return None;
+        }
+        self.dangling_headers = self
+            .dangling_headers
+            .saturating_add(u64::try_from(taken).unwrap_or(u64::MAX));
+        let mut out = Dictionary::new();
+        for (key, value) in dict.iter() {
+            if key.as_bytes() == b"Headers" {
+                if !kept.is_empty() {
+                    out.insert(key.clone(), Object::Array(kept.clone().into()));
+                }
+            } else {
+                out.insert(key.clone(), host.carry_value(at, value));
+            }
+        }
+        Some(out)
+    }
+}
+
+impl Carry {
+    /// Table 355's `/S`, "\[t]he structure type, a name object", renamed where §14.7.3's role map
+    /// renamed it for source `at` (ADR 7864). Asked only of an element with no `/NS`: one that
+    /// states a namespace is read through that namespace's own role map, which no rename touched.
+    fn structure_type(&self, host: &mut dyn Host, at: usize, value: &Object) -> Object {
+        let renamed = value.as_name().and_then(|name| {
+            self.role_renames
+                .get(&at)
+                .and_then(|renames| renames.get(name.as_bytes()))
+        });
+        renamed.map_or_else(
+            || host.carry_value(at, value),
+            |to| Object::Name(Name::new(&to[..])),
+        )
+    }
+}
+
+impl Carry {
+    /// Table 355's `/C`, each class name §14.7.6.2's class map renamed for source `at` written as
+    /// renamed; the revision numbers between the names are carried untouched.
+    fn classes(&self, at: usize, value: &Object) -> Object {
+        let renames = self.class_renames.get(&at);
+        let rename = |value: &Object| match (value.as_name(), renames) {
+            (Some(name), Some(renames)) => renames
+                .get(name.as_bytes())
+                .map_or_else(|| value.clone(), |to| Object::Name(Name::new(&to[..]))),
+            _ => value.clone(),
+        };
+        match value {
+            Object::Array(items) => Object::Array(items.iter().map(rename).collect()),
+            other => rename(other),
+        }
     }
 }

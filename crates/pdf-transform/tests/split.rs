@@ -721,3 +721,124 @@ fn a_piece_carries_no_web_capture_database() {
         );
     }
 }
+
+/// A two-page table whose header row is on page 1 and whose cell is on page 2, the cell naming
+/// the header by Table 384's `/Headers`.
+fn table_across_two_pages() -> Vec<u8> {
+    let content = "/TD << /MCID 0 >> BDC\nEMC\n";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R /MarkInfo << /Marked true >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 5 0 R /StructParents 0 >>"
+            .to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 5 0 R /StructParents 1 >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}endstream",
+            content.len()
+        ),
+        "<< /Type /StructTreeRoot /K [7 0 R] /ParentTree << /Nums [0 [11 0 R] 1 [13 0 R]] >> \
+         /ParentTreeNextKey 2 /IDTree << /Names [(h1) 11 0 R] >> >>"
+            .to_owned(),
+        "<< /Type /StructElem /S /Table /P 6 0 R /K [8 0 R 9 0 R] >>".to_owned(),
+        "<< /Type /StructElem /S /THead /P 7 0 R /K [10 0 R] >>".to_owned(),
+        "<< /Type /StructElem /S /TBody /P 7 0 R /K [12 0 R] >>".to_owned(),
+        "<< /Type /StructElem /S /TR /P 8 0 R /K [11 0 R] >>".to_owned(),
+        "<< /Type /StructElem /S /TH /P 10 0 R /Pg 3 0 R /K [0] /ID (h1) >>".to_owned(),
+        "<< /Type /StructElem /S /TR /P 9 0 R /K [13 0 R] >>".to_owned(),
+        "<< /Type /StructElem /S /TD /P 12 0 R /Pg 4 0 R /K [0] \
+         /A << /O /Table /Headers [(h1)] >> >>"
+            .to_owned(),
+    ];
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        let _ = write!(out, "{} 0 obj\n{body}\nendobj\n", index.saturating_add(1));
+    }
+    let xref_at = out.len();
+    let _ = write!(
+        out,
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len().saturating_add(1)
+    );
+    for offset in offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n",
+        objects.len().saturating_add(1)
+    );
+    out.into_bytes()
+}
+
+/// Table 384's `/Headers`: "each string shall be the element identifier … for a TH structure
+/// element". A split that does not carry the header row's page does not write its `TH`, and the
+/// output's `/IDTree` does not name it, so the cell's string naming it goes too and the report
+/// says so; split out the page that holds the header, and the cell's string stays (ADR 7865).
+#[test]
+fn a_header_cell_the_split_did_not_carry_leaves_the_cells_headers() {
+    let bytes = table_across_two_pages();
+    let headers_of_the_cell = |piece_bytes: Vec<u8>| -> Option<Vec<Vec<u8>>> {
+        let read = Document::open_with_limits(piece_bytes, Limits::DEFAULT).expect("opens");
+        let mut found = None;
+        for number in 1..64 {
+            let object = read.get(pdf_syntax::object::ObjectId {
+                number,
+                generation: 0,
+            });
+            let Object::Dictionary(dict) = object else {
+                continue;
+            };
+            if read
+                .get_key(&dict, "S")
+                .as_name()
+                .map(|name| name.as_bytes().to_vec())
+                != Some(b"TD".to_vec())
+            {
+                continue;
+            }
+            let attributes = read.get_key(&dict, "A");
+            let attributes = attributes.as_dict().expect("the cell's attribute object");
+            found = Some(match read.get_key(attributes, "Headers") {
+                Object::Array(items) => items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Object::String(bytes) => Some(bytes.to_vec()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            });
+        }
+        found
+    };
+
+    let (report, outputs) = split(&bytes, "2", Pieces::EachPage);
+    assert_eq!(
+        headers_of_the_cell(piece(&outputs, "piece-1.pdf")),
+        Some(Vec::new()),
+        "the cell is carried and names no header the piece does not hold"
+    );
+    let said: String = report
+        .warnings
+        .iter()
+        .map(|warning| warning.detail.clone())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        said.contains("§14.8.5.7: 1 /Headers string(s)"),
+        "the string taken out is reported: {said:?}"
+    );
+
+    let (_, outputs) = split(&bytes, "1-2", Pieces::Every(2));
+    assert_eq!(
+        headers_of_the_cell(piece(&outputs, "piece-1.pdf")),
+        Some(vec![b"h1".to_vec()]),
+        "where the header is carried, the cell still names it"
+    );
+}

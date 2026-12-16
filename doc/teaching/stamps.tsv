@@ -258,7 +258,7 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/parser.rs	b9eea6
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	e707ff10c9c360da
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content/reader.rs	3c7a98255ba3105f
-how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	1f753ec76c948902
+how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	aed6885c98297541
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	b49cc5074fa93acd
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	5d5dacb220d416dd
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	bd80e4d5aafe7362
@@ -331,7 +331,7 @@ how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra.rs	f05
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra/dispatch.rs	6821d14c5b52ff00
 how-a-page-lands-on-the-screen.md	Stage 7	doc/ui-boundary.md	8c8ba12e4ca013b5
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/content.rs	cd031d6cdb728522
-how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/page.rs	1f753ec76c948902
+how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/page.rs	aed6885c98297541
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/backend.rs	b49cc5074fa93acd
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/lib.rs	ef0a181dfef0386a
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-syntax/src/lib.rs	bbed62054940b79e

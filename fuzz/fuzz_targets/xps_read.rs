@@ -36,7 +36,10 @@ fuzz_target!(|bytes: &[u8]| {
                 assert!(list.clip(clip).is_some(), "a clip the list does not hold");
             }
             if let Some(mask) = command.mask() {
-                assert!(list.soft_mask(mask).is_some(), "a mask the list does not hold");
+                assert!(
+                    list.soft_mask(mask).is_some(),
+                    "a mask the list does not hold"
+                );
             }
         }
     }

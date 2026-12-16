@@ -28,6 +28,14 @@ impl Carry {
                 wrapper.children.len()
             ));
         }
+        if self.dangling_headers > 0 {
+            said(format!(
+                "§14.8.5.7: {} /Headers string(s) named a TH element the output does not hold, \
+                 whose identifier is therefore not in its /IDTree, and were taken out of their \
+                 cell's attributes",
+                self.dangling_headers
+            ));
+        }
         if self.dropped_items > 0 {
             said(format!(
                 "§14.7.5: {} content item(s) name a page the output does not hold and were \

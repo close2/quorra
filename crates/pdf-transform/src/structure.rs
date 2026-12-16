@@ -38,14 +38,17 @@
 //! Table 354's `/RoleMap`, `/ClassMap` and `/IDTree` are each a map whose keys two documents can
 //! both use. They are **not** one problem, and the clauses say why they are not:
 //!
-//! - **`/RoleMap` — the first source's mapping wins, and the collision is warned about by name.**
-//!   §14.7.3 makes the value "a single name identifying the target structure element type", so
-//!   two cannot be written; but its NOTE 1 says what the value *is*: "\[t]he equivalence need not
-//!   be exact; the role map merely indicates an approximate analogy between types, allowing PDF
-//!   processors to share nonstandard structure elements in a reasonable way." An approximation is
-//!   not an assertion two documents can contradict each other about, and a type left mapped to
-//!   the first source's nearest equivalent is still shared in a reasonable way — where refusing
-//!   would leave the reader with no structure at all.
+//! - **`/RoleMap` — a colliding type is renamed for the later source, and every element of that
+//!   source in the default namespace has its `/S` rewritten.** §14.7.3 is not permissive here:
+//!   "\[a] structure type shall always be mapped to its corresponding name in the role map, if
+//!   there is one". Its NOTE 1 calls the mapping "an approximate analogy between types", which
+//!   says how near a custom type is to its target and not that another document's analogy will
+//!   do: a source mapping `/Heading` to `/H1` merged after one mapping it to `/P` would otherwise
+//!   have its headings read as paragraphs. The set of things that name a structure type in the
+//!   default namespace is closed — an element's `/S`, and the role map's keys and values — which
+//!   is the condition the class map's rename below rests on too. A key whose value names a
+//!   renamed type is renamed as well, until nothing more changes (ADR 7864, superseding ADR 0834's
+//!   first-wins reading).
 //! - **`/ClassMap` — a colliding class is renamed, and every carried element's `/C` is
 //!   rewritten.** An attribute class is not an approximation: §14.7.6.2 makes the attributes
 //!   "attached to the given structure element", so an element given another source's `/Pa5` would
@@ -255,6 +258,10 @@ pub(crate) struct Carry {
     class_map: BTreeMap<Vec<u8>, Object>,
     /// Per source, the class names §14.7.6.2 made this carry rename: the old bytes to the new.
     class_renames: BTreeMap<usize, BTreeMap<Vec<u8>, Vec<u8>>>,
+    /// Per source, the structure types §14.7.3 made this carry rename in `/RoleMap`: the old
+    /// bytes to the new, which each of that source's elements in the default namespace follows in
+    /// its `/S`.
+    role_renames: BTreeMap<usize, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// Table 355's `/ID` for each kept element, for Table 354's `/IDTree`.
     ids: BTreeMap<Vec<u8>, (usize, ObjectId)>,
     /// Table 354's list-valued entries, concatenated across the sources that state them.
@@ -276,6 +283,9 @@ pub(crate) struct Carry {
     unplaceable: u64,
     /// Content items dropped because the page they name is not in the output.
     dropped_items: u64,
+    /// Table 384 `/Headers` strings taken out because they name an identifier no element the
+    /// output holds states ([`Carry::attributes`]).
+    dangling_headers: u64,
     /// Pages the output holds a second time, whose `/StructParents` is therefore not written.
     duplicated_pages: u64,
     /// The one `Document` Annex L puts the sources' PDF 2.0 `Document`s under, where it is needed.
@@ -343,6 +353,7 @@ impl Carry {
             role_map: BTreeMap::new(),
             class_map: BTreeMap::new(),
             class_renames: BTreeMap::new(),
+            role_renames: BTreeMap::new(),
             ids: BTreeMap::new(),
             lists: BTreeMap::new(),
             marked: true,
@@ -353,6 +364,7 @@ impl Carry {
             orphaned_items: 0,
             unplaceable: 0,
             dropped_items: 0,
+            dangling_headers: 0,
             duplicated_pages: 0,
             wrapper: None,
             languages: BTreeMap::new(),

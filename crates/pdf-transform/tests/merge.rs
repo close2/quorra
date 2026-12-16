@@ -901,10 +901,12 @@ fn an_attribute_class_two_sources_disagree_on_is_renamed_and_the_elements_follow
     );
 }
 
-/// §14.7.3's NOTE 1 makes a role map "an approximate analogy between types", so a name two
-/// sources map differently keeps the first source's mapping and the disagreement is warned about.
+/// §14.7.3: "\[a] structure type shall always be mapped to its corresponding name in the role
+/// map, if there is one". A name two sources map differently is renamed for the second, whose
+/// elements follow the rename, so each source's element is still read as its own producer mapped
+/// it — and the rename is said by name (ADR 7864).
 #[test]
-fn a_role_map_the_sources_disagree_on_keeps_the_first_and_says_so() {
+fn a_role_map_the_sources_disagree_on_is_renamed_for_the_second() {
     let first = tagged_document("A", "H1", "Start");
     let second = tagged_document("B", "P", "Start");
     let (report, merged) = merge(&[(&first, "1"), (&second, "1")], false).expect("it merges");
@@ -915,8 +917,8 @@ fn a_role_map_the_sources_disagree_on_keeps_the_first_and_says_so() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        said.contains("§14.7.3") && said.contains("/Title"),
-        "the disagreement is reported by name: {said:?}"
+        said.contains("§14.7.3") && said.contains("/Title (2)"),
+        "the rename is reported by name: {said:?}"
     );
     let read = Document::open_with_limits(merged, Limits::DEFAULT).expect("re-read");
     let catalog = read.catalog().expect("a catalog");
@@ -924,13 +926,40 @@ fn a_role_map_the_sources_disagree_on_keeps_the_first_and_says_so() {
     let root = root.as_dict().expect("a structure tree root");
     let roles = read.get_key(root, "RoleMap");
     let roles = roles.as_dict().expect("Table 354's /RoleMap");
-    assert_eq!(
-        read.get_key(roles, "Title")
+    let mapped = |key: &str| {
+        read.get_key(roles, key)
             .as_name()
-            .map(|name| name.as_bytes().to_vec()),
+            .map(|name| name.as_bytes().to_vec())
+    };
+    assert_eq!(
+        mapped("Title"),
         Some(b"H1".to_vec()),
-        "the first source's approximation wins"
+        "the first source's mapping"
     );
+    assert_eq!(
+        mapped("Title (2)"),
+        Some(b"P".to_vec()),
+        "the second's, renamed"
+    );
+    let ids = read.get_key(root, "IDTree");
+    let ids = ids.as_dict().expect("Table 354's /IDTree");
+    for (identifier, structure_type) in [("A", &b"Title"[..]), ("B", &b"Title (2)"[..])] {
+        let element = pdf_syntax::tree::lookup_unresolved(
+            ids,
+            &pdf_syntax::tree::TreeKey::Name(identifier.as_bytes()),
+            &|value| read.resolve(value),
+        )
+        .expect("each source's element is in the identifier tree");
+        let element = read.resolve(&element);
+        let element = element.as_dict().expect("a structure element");
+        assert_eq!(
+            read.get_key(element, "S")
+                .as_name()
+                .map(|name| name.as_bytes().to_vec()),
+            Some(structure_type.to_vec()),
+            "source {identifier}'s element names its own source's mapping"
+        );
+    }
 }
 
 /// The marked-content identifiers in a carried content stream are **not** rewritten, and this is
