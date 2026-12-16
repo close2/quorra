@@ -1,6 +1,7 @@
 //! The examples of XFA 3.3 chapter 25 (pages 1060–1149), each run through the evaluator, with
 //! the page its expected value is derived from beside it (ADR 2482). The chapter is cited and
-//! paraphrased; the scripts below are written out here, not copied as a listing.
+//! paraphrased, and quoted in the prose where a reading turns on its words; the scripts below are
+//! written out here, not copied as a listing.
 
 #![expect(
     clippy::panic,
@@ -9,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use pdf_formcalc::{Budget, Host, Segment, Stop, Value, run};
+use pdf_formcalc::{Budget, Host, HostError, Segment, Stop, Value, run};
 
 /// A form of named values: a path `A.B` is the key `A.B`, an occurrence `[n]` is part of the key,
 /// and `[*]` is every key that begins with the name and `[`.
@@ -32,14 +33,16 @@ impl Form {
 impl Host for Form {
     type Node = String;
 
-    fn resolve(&self, path: &[Segment]) -> Result<Vec<String>, String> {
+    fn resolve(&self, path: &[Segment]) -> Result<Vec<String>, HostError> {
         use pdf_formcalc::Occurrence;
         let name = path
             .iter()
             .map(|segment| segment.name.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        let last = path.last().ok_or("an empty path")?;
+        let last = path
+            .last()
+            .ok_or_else(|| HostError::Refused("an empty path".to_owned()))?;
         Ok(match last.occurrence {
             Occurrence::Every => self
                 .fields
@@ -69,7 +72,7 @@ impl Host for Form {
         self.fields.get(node).cloned().unwrap_or(Value::Null)
     }
 
-    fn assign(&mut self, node: &String, value: Value) -> Result<(), String> {
+    fn assign(&mut self, node: &String, value: Value) -> Result<(), HostError> {
         self.fields.insert(node.clone(), value);
         Ok(())
     }
@@ -391,4 +394,111 @@ fn nested_chains_are_refused_by_the_depth_of_their_operators_and_never_overflow_
         Ok(Value::Number(201.0)),
         "twenty-five levels of eight, two hundred deep, still run"
     );
+}
+
+#[test]
+fn a_foreach_with_no_arguments_does_not_parse() {
+    // Page 1073, production 96: `'foreach' Identifier 'in' '(' ArgumentList ')'`, whose
+    // `ArgumentList` (production 102) is at least one simple expression, and "The argument list
+    // cannot be empty". A function call's list is optional (production 100), and stays so.
+    assert!(matches!(
+        pdf_formcalc::parse::parse("foreach x in () do 1 endfor"),
+        Err(pdf_formcalc::parse::ParseError::Unexpected(_, _))
+    ));
+    assert!((number("foreach x in (1) do x endfor") - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn an_eight_digit_escape_is_one_character() {
+    // Page 1055, production 7: `'\' 'U'` and eight hexadecimal digits is an escaped character,
+    // and page 1054 takes "the longest possible sequence of characters as the next input
+    // element", so all eight are read: U+1F600 is one character.
+    assert_eq!(text(r#""\U0001F600""#), "\u{1F600}");
+    // Four digits followed by anything but four more are production 7's first alternative.
+    assert_eq!(text(r#""\U0041X""#), "AX");
+    assert_eq!(text(r#""\U004142""#), "A42");
+    // `\u` is the six characters page 1055's prose describes, whatever follows.
+    assert_eq!(text(r#""\u0001F600""#), "\u{1}F600");
+    // Eight digits past U+10FFFF name no character.
+    assert_eq!(
+        eval(r#""\U00110000""#),
+        Err(Stop::Parse(pdf_formcalc::parse::ParseError::Lex(
+            pdf_formcalc::lex::LexError::NoCharacter(1)
+        )))
+    );
+}
+
+#[test]
+fn break_and_continue_have_the_value_zero() {
+    // Pages 1071 and 1072: "The value of the break expression is always the value zero (0)", and
+    // the same of `continue`; page 1073 gives a loop "The value of the last expression list that
+    // was evaluated". The list that ended in one of them is worth 0.
+    let ends_in_continue = "foreach x in (1, 2) do if (x == 2) then continue endif x endfor";
+    assert_eq!(eval(ends_in_continue), Ok(Value::Number(0.0)));
+    let ends_in_break = "foreach x in (1, 2) do x if (x == 2) then break endif endfor";
+    assert_eq!(eval(ends_in_break), Ok(Value::Number(0.0)));
+    // A later iteration that completes gives the loop its own value again.
+    let continues_then_ends = "foreach x in (1, 2) do if (x == 1) then continue endif x endfor";
+    assert_eq!(eval(continues_then_ends), Ok(Value::Number(2.0)));
+    let in_a_while = "var i = 0 while (i < 3) do i = i + 1 if (i == 3) then break endif i endwhile";
+    assert_eq!(eval(in_a_while), Ok(Value::Number(0.0)));
+    let in_a_for = "for i = 1 upto 3 do if (i == 3) then continue endif i endfor";
+    assert_eq!(eval(in_a_for), Ok(Value::Number(0.0)));
+}
+
+#[test]
+fn has_value_reads_white_space_as_production_3() {
+    // Page 1117: "A non-blank value will contain characters other than white spaces", and page
+    // 1055's production 3 defines white space as tab, vertical tab, form feed and space.
+    assert!((number("HasValue(\"\t \u{b}\u{c}\")")).abs() < 1e-9);
+    // A NO-BREAK SPACE and an ideographic space are characters other than those.
+    assert!((number("HasValue(\"\u{a0}\")") - 1.0).abs() < 1e-9);
+    assert!((number("HasValue(\"\u{3000}\")") - 1.0).abs() < 1e-9);
+    // Production 4 defines line terminators apart from white space.
+    assert!((number("HasValue(\"\n\")") - 1.0).abs() < 1e-9);
+}
+
+/// A host whose every answer is one error, to see the stop each kind becomes.
+struct Failing(HostError);
+
+impl Host for Failing {
+    type Node = ();
+
+    fn resolve(&self, _: &[Segment]) -> Result<Vec<()>, HostError> {
+        match &self.0 {
+            HostError::Refused(_) => Ok(vec![()]),
+            other => Err(other.clone()),
+        }
+    }
+
+    fn value(&self, (): &()) -> Value {
+        Value::Null
+    }
+
+    fn assign(&mut self, (): &(), _: Value) -> Result<(), HostError> {
+        Err(self.0.clone())
+    }
+}
+
+#[test]
+fn a_host_s_error_stops_the_script_as_its_kind() {
+    let stop = |error: HostError| run("Item = 1", &mut Failing(error), Budget::CALCULATION);
+    assert_eq!(
+        stop(HostError::Refused("a subform holds no value".to_owned())),
+        Err(Stop::Refused("a subform holds no value".to_owned()))
+    );
+    assert_eq!(
+        stop(HostError::Exceeded(
+            "a run of more than 3 questions".to_owned()
+        )),
+        Err(Stop::HostLimit("a run of more than 3 questions".to_owned()))
+    );
+    assert_eq!(
+        stop(HostError::Unsupported(
+            "the class separator `.#`".to_owned()
+        )),
+        Err(Stop::Unsupported("the class separator `.#`".to_owned()))
+    );
+    let said = Stop::HostLimit("a run of more than 3 questions".to_owned()).to_string();
+    assert!(!said.contains("not evaluated"), "{said}");
 }

@@ -492,12 +492,21 @@ impl Parser {
         }))
     }
 
-    /// Production 96.
+    /// Production 96. Its `ArgumentList` is production 102's, at least one simple expression,
+    /// and it carries no `?` where production 100's function call does: page 1073 says "The
+    /// argument list cannot be empty", so a `)` straight after the `(` is refused here.
     fn foreach_expression(&mut self) -> Result<Expr, ParseError> {
         self.step();
         let variable = self.identifier()?;
         self.expect_keyword(Keyword::In)?;
         self.expect_punct(Punct::OpenParen)?;
+        if let Some(close) = self
+            .tokens
+            .get(self.at)
+            .filter(|token| token.kind == Kind::Punct(Punct::CloseParen))
+        {
+            return Err(unexpected(close));
+        }
         let arguments = self.arguments()?;
         self.expect_keyword(Keyword::Do)?;
         let body = self.list()?;

@@ -86,10 +86,21 @@ fn digits_from(bytes: &[u8], at: usize) -> usize {
     })
 }
 
+/// Production 3's `WhiteSpace` (XFA 3.3 page 1055): horizontal tab, vertical tab, form feed and
+/// space, and no other character.
+pub(crate) fn is_white_space(c: char) -> bool {
+    matches!(c, '\t' | '\u{b}' | '\u{c}' | ' ')
+}
+
+/// Production 4's `LineTerminator` (page 1055): linefeed and carriage return.
+pub(crate) fn is_line_terminator(c: char) -> bool {
+    matches!(c, '\n' | '\r')
+}
+
 /// The number `text` fully converts to, if it does. The offsets are `saturating_add`s of counts
 /// bounded by the slice's length, so the sums cannot wrap.
 fn numeric(text: &str) -> Option<f64> {
-    let text = text.trim_matches(|c| matches!(c, '\t' | '\u{b}' | '\u{c}' | ' ' | '\n' | '\r'));
+    let text = text.trim_matches(|c| is_white_space(c) || is_line_terminator(c));
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
     let bytes = unsigned.as_bytes();
     let integral = digits_from(bytes, 0);

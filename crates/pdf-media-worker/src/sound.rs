@@ -118,6 +118,22 @@ pub enum SoundError {
     /// An IEEE float WAVE sample that is not 32 bits.
     #[error("an IEEE float WAVE sample is 32 bits, and the sound states {0} bits")]
     FloatBits(u8),
+    /// `/C` channels of `/B` bits whose frames end on a byte boundary only every `unit` bytes, more
+    /// than one request carries, so that no run of whole frames is a request.
+    #[error(
+        "{channels} channels of {bits} bits end a frame on a byte boundary only every {unit} \
+         bytes, past the {limit} bytes one request carries"
+    )]
+    FrameUnit {
+        /// `/C`.
+        channels: u16,
+        /// `/B`.
+        bits: u8,
+        /// The fewest bytes that hold whole frames ([`SoundFormat::whole_frames_unit`]).
+        unit: u64,
+        /// The bytes of one request's run ([`crate::wire::MAX_RUN_BYTES`]).
+        limit: usize,
+    },
     /// A run whose whole frames hold more samples than one request may decode.
     #[error("{samples} samples are past the {limit} one request may decode")]
     PastTheLimit {
@@ -169,6 +185,22 @@ impl SoundFormat {
         }
         if self.encoding == Encoding::Float && self.bits != 32 {
             return Some(SoundError::FloatBits(self.bits));
+        }
+        // Table 305 bounds neither `/C` nor the frame `/C` × `/B` makes, and the host cuts a sound
+        // into runs of whole frames. A frame of a multiple of eight bits is at most 262,140 bytes
+        // (65,535 channels of 32 bits) and fits a run; a frame that is not reaches a byte boundary
+        // only after `frame_bits / gcd(frame_bits, 8)` bytes (65,535 channels of 31 bits: 2,031,585),
+        // which no run holds. Such a sound is refused here in its own entries, before any run is
+        // cut, rather than by the wire's size (ADR 8154).
+        let unit = self.whole_frames_unit();
+        let limit = crate::wire::MAX_RUN_BYTES;
+        if usize::try_from(unit).map_or(true, |unit| unit > limit) {
+            return Some(SoundError::FrameUnit {
+                channels: self.channels,
+                bits: self.bits,
+                unit,
+                limit,
+            });
         }
         None
     }
@@ -400,6 +432,56 @@ mod tests {
             channels: 1,
             bits,
             encoding,
+        }
+    }
+
+    /// ISO 32000-2 Table 305 states `/C` and `/B` without a bound on their product; the run a
+    /// request carries is `MAX_RUN_BYTES`. A format whose whole-frame unit passes it is refused in
+    /// its own entries, and every other format's unit fits a run: 65,535 channels of 31 bits is
+    /// 2,031,585 bits, odd, so whole frames end on a byte only every 2,031,585 bytes.
+    #[test]
+    fn every_format_the_refusal_admits_has_a_unit_inside_a_run() {
+        let widest_odd = SoundFormat {
+            channels: 65_535,
+            bits: 31,
+            ..mono(31, Encoding::Signed)
+        };
+        assert_eq!(
+            widest_odd.refusal(),
+            Some(SoundError::FrameUnit {
+                channels: 65_535,
+                bits: 31,
+                unit: 2_031_585,
+                limit: 262_144,
+            })
+        );
+        // 65,535 channels of 32 bits is a frame of 262,140 whole bytes, inside the run.
+        let widest_whole = SoundFormat {
+            channels: 65_535,
+            bits: 32,
+            ..mono(32, Encoding::Signed)
+        };
+        assert_eq!(widest_whole.refusal(), None);
+        assert_eq!(widest_whole.whole_frames_unit(), 262_140);
+        // 8,456 channels of 31 bits is 262,136 bits, eight times 32,767, a unit of 32,767 bytes;
+        // 8,457 is 262,167, odd, a unit of 262,167 bytes, past the run; 21,381 of 12 is 256,572,
+        // four times 64,143, a unit of 64,143 bytes.
+        let formats = [
+            (8_456_u16, 31_u8, true),
+            (8_457, 31, false),
+            (21_381, 12, true),
+        ];
+        for (channels, bits, admitted) in formats {
+            let format = SoundFormat {
+                channels,
+                bits,
+                ..mono(bits, Encoding::Signed)
+            };
+            assert_eq!(format.refusal().is_none(), admitted, "{format:?}");
+            if admitted {
+                let unit = usize::try_from(format.whole_frames_unit()).unwrap_or(usize::MAX);
+                assert!(unit <= crate::wire::MAX_RUN_BYTES, "{format:?}");
+            }
         }
     }
 

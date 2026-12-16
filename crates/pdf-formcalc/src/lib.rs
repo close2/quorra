@@ -5,7 +5,8 @@
 //! computes, and the assignments it made*. The crate holds no document and reads no file; RFC
 //! 0011 section 5's step 6 runs it in the confined script worker beside the ECMAScript engine,
 //! because what it evaluates is still a document's code (ADR 2482). XFA 3.3 is cited by page and
-//! paraphrased, never quoted.
+//! paraphrased; where a reading turns on the page's exact words they are quoted in the prose, never
+//! as a rustdoc blockquote, which the quotation gate reads as ISO 32000-2's.
 
 #![forbid(unsafe_code)]
 
@@ -14,5 +15,5 @@ pub mod lex;
 pub mod parse;
 pub mod value;
 
-pub use eval::{Budget, Host, Occurrence, Segment, Stop, run, run_counted};
+pub use eval::{Budget, Host, HostError, Occurrence, Segment, Stop, run, run_counted};
 pub use value::Value;

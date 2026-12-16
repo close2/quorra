@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+use crate::value::{is_line_terminator, is_white_space};
+
 /// One token and the byte offset in the source it begins at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
@@ -217,6 +219,9 @@ pub enum LexError {
     UnterminatedString(usize),
     /// A `\u` escape not followed by four hexadecimal digits, at this byte offset.
     BadEscape(usize),
+    /// A `\U` escape whose eight hexadecimal digits are past U+10FFFF, the last code point, at
+    /// this byte offset.
+    NoCharacter(usize),
     /// A number literal whose exponent has no digits, at this byte offset.
     BadNumber(usize),
 }
@@ -231,6 +236,10 @@ impl fmt::Display for LexError {
             Self::BadEscape(at) => write!(
                 f,
                 "escape at byte {at} is not followed by four hexadecimal digits"
+            ),
+            Self::NoCharacter(at) => write!(
+                f,
+                "escape at byte {at} names a code point past U+10FFFF, which is no character"
             ),
             Self::BadNumber(at) => write!(
                 f,
@@ -310,7 +319,7 @@ impl Lexer<'_> {
     /// end of its line.
     fn skip_insignificant(&mut self) {
         while let Some(c) = self.peek() {
-            if matches!(c, '\t' | '\u{b}' | '\u{c}' | ' ' | '\n' | '\r') {
+            if is_white_space(c) || is_line_terminator(c) {
                 self.bump();
             } else if c == ';' || (c == '/' && self.peek_second() == Some('/')) {
                 while self.peek().is_some_and(|c| c != '\n' && c != '\r') {
@@ -322,11 +331,14 @@ impl Lexer<'_> {
         }
     }
 
-    /// Productions 6 to 8. A doubled quote is a quote. The escape is the six characters page
-    /// 1055's prose describes, `\u` and four hexadecimal digits, with production 7's `\U` taken
-    /// as the same: production 7's eight-digit alternative names a character outside the Basic
-    /// Multilingual Plane, which production 2's character set leaves out, so it is read as a
-    /// four-digit escape followed by four characters.
+    /// Productions 6 to 8. A doubled quote is a quote. Page 1055's prose describes the escape as
+    /// six characters, `\u` and four hexadecimal digits; production 7 spells it `\U` and gives it
+    /// a second alternative of eight digits. Page 1054's rule, the longest sequence that forms an
+    /// input element, takes all eight where eight follow `\U` (ADR 8149). Production 2's set
+    /// bounds the characters a source is written in, and production 8 offers the escape beside
+    /// it, so the escape's value is the character it names, outside the Basic Multilingual Plane
+    /// included; a value past U+10FFFF names no character and is [`LexError::NoCharacter`].
+    /// `\u`, the prose's spelling, is always four digits.
     fn string(&mut self) -> Result<String, LexError> {
         let opened = self.at;
         self.bump();
@@ -341,17 +353,34 @@ impl Lexer<'_> {
                 Some('"') => return Ok(text),
                 Some('\\') if matches!(self.peek(), Some('u' | 'U')) => {
                     let escape = self.at.saturating_sub(1);
+                    let hex_after =
+                        self.source
+                            .get(self.at.saturating_add(1)..)
+                            .map_or(0, |rest| {
+                                rest.bytes()
+                                    .take(8)
+                                    .take_while(u8::is_ascii_hexdigit)
+                                    .count()
+                            });
+                    let width = if self.peek() == Some('U') && hex_after == 8 {
+                        8
+                    } else {
+                        4
+                    };
                     self.bump();
                     let digits = self
                         .source
-                        .get(self.at..self.at.saturating_add(4))
+                        .get(self.at..self.at.saturating_add(width))
                         .ok_or(LexError::BadEscape(escape))?;
                     if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
                         return Err(LexError::BadEscape(escape));
                     }
                     let unit =
                         u32::from_str_radix(digits, 16).map_err(|_| LexError::BadEscape(escape))?;
-                    self.advance(4);
+                    self.advance(width);
+                    if unit > u32::from(char::MAX) {
+                        return Err(LexError::NoCharacter(escape));
+                    }
                     // A lone surrogate is no character; it is kept as the replacement character
                     // rather than refusing the script, as a string literal has no other spelling
                     // of it.

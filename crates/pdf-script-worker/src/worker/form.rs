@@ -25,8 +25,8 @@ use std::io::Write;
 use std::rc::Rc;
 
 use pdf_formcalc::parse::Separator;
-use pdf_formcalc::{Budget, Host, Occurrence, Segment, Value, run_counted};
-use pdf_model::xfa::{FormLanguage, Occurrence as Wanted, Scalar, Step};
+use pdf_formcalc::{Budget, Host, HostError, Occurrence, Segment, Value, run_counted};
+use pdf_model::xfa::{FormError, FormLanguage, Occurrence as Wanted, Scalar, Step};
 use pdf_script::Budget as ScriptBudget;
 use pdf_script::xfa::{FormHost, FormRealm};
 
@@ -269,24 +269,37 @@ impl FormHost for Conversation {
     }
 }
 
+/// The `FormCalc` interpreter's questions. Each failure is told as its kind (ADR 8153): a
+/// separator or a DOM the form does not follow is unsupported, a bound of this side's or the
+/// activation's text is a ceiling, and the rest is the form's refusal, or the host's in its words.
 impl Host for Conversation {
     type Node = u32;
 
-    fn resolve(&self, path: &[Segment]) -> Result<Vec<u32>, String> {
+    fn resolve(&self, path: &[Segment]) -> Result<Vec<u32>, HostError> {
         if path.len() > MAX_PATH_STEPS {
-            return Err(format!("a reference of more than {MAX_PATH_STEPS} names"));
+            return Err(HostError::Exceeded(format!(
+                "a reference of more than {MAX_PATH_STEPS} names"
+            )));
         }
         let mut steps = Vec::with_capacity(path.len());
         for segment in path {
             match segment.separator {
                 Separator::First | Separator::Dot => {}
                 Separator::DotDot => {
-                    return Err("the descendant separator `..` (page 104)".to_owned());
+                    return Err(HostError::Unsupported(
+                        "the descendant separator `..` (page 104)".to_owned(),
+                    ));
                 }
-                Separator::DotHash => return Err("the class separator `.#` (page 96)".to_owned()),
+                Separator::DotHash => {
+                    return Err(HostError::Unsupported(
+                        "the class separator `.#` (page 96)".to_owned(),
+                    ));
+                }
             }
             if segment.name.len() > MAX_NAME_BYTES {
-                return Err(format!("a name of more than {MAX_NAME_BYTES} bytes"));
+                return Err(HostError::Exceeded(format!(
+                    "a name of more than {MAX_NAME_BYTES} bytes"
+                )));
             }
             steps.push(Step {
                 name: segment.name.clone(),
@@ -298,9 +311,13 @@ impl Host for Conversation {
                 },
             });
         }
-        match self.ask(&FormQuestion::Resolve(steps))? {
-            FormAnswer::Nodes(nodes) => nodes.map_err(|refusal| refusal.to_string()),
-            _ => Err(self.unexpected("a path")),
+        // A pipe's failure is recorded in `broken`, which `execute` reports in the outcome's place.
+        match self
+            .ask(&FormQuestion::Resolve(steps))
+            .map_err(HostError::Refused)?
+        {
+            FormAnswer::Nodes(nodes) => nodes.map_err(|error| host_error(&error)),
+            _ => Err(HostError::Refused(self.unexpected("a path"))),
         }
     }
 
@@ -323,10 +340,33 @@ impl Host for Conversation {
         }
     }
 
-    fn assign(&mut self, node: &u32, value: Value) -> Result<(), String> {
-        match self.ask(&FormQuestion::Write(*node, scalar(value)))? {
-            FormAnswer::Ack(done) => done.map_err(|refusal| refusal.to_string()),
-            _ => Err(self.unexpected("an assignment")),
+    fn assign(&mut self, node: &u32, value: Value) -> Result<(), HostError> {
+        match self
+            .ask(&FormQuestion::Write(*node, scalar(value)))
+            .map_err(HostError::Refused)?
+        {
+            FormAnswer::Ack(done) => done.map_err(|error| host_error(&error)),
+            _ => Err(HostError::Refused(self.unexpected("an assignment"))),
         }
+    }
+}
+
+/// The form's refusal, or the host's in its words, as the kind of host error it is: a DOM or a
+/// property the form does not follow is unsupported, the activation's text a ceiling, and the
+/// rest a refusal. The host's own bounds (`MAX_QUESTIONS`, `MAX_NODES`, `MAX_VALUE_BYTES`) come as
+/// [`FormError::Unasked`], whose sentence names the bound, so they are refusals that say so.
+fn host_error(refusal: &FormError) -> HostError {
+    let sentence = refusal.to_string();
+    match refusal {
+        FormError::QualifiedReference { .. } | FormError::Parent => {
+            HostError::Unsupported(sentence)
+        }
+        FormError::OutOfText => HostError::Exceeded(sentence),
+        FormError::EventObject
+        | FormError::EventValue { .. }
+        | FormError::Event(_)
+        | FormError::NoSuchContainer
+        | FormError::HoldsNoValue { .. }
+        | FormError::Unasked(_) => HostError::Refused(sentence),
     }
 }

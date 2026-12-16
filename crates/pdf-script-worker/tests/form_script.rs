@@ -438,6 +438,10 @@ fn a_script_that_puts_too_many_questions_is_ended_with_a_sentence() {
     view.activate_form_on_merge(&document);
     let said = view.script_reports().join("\n");
     assert!(said.contains("more than 10000 questions"), "{said}");
+    // The host's bound is a refusal of the question, told as one, and not a construct this
+    // program lacks (ADR 8153).
+    assert!(said.contains("question was refused"), "{said}");
+    assert!(!said.contains("is not evaluated by this program"), "{said}");
     assert_eq!(
         worker.spawns(),
         1,
@@ -481,6 +485,7 @@ fn a_script_that_assigns_megabytes_is_held_to_the_activations_text_limit() {
         said.contains("bytes limit") || said.contains("ran out of room for text"),
         "{said}"
     );
+    assert!(!said.contains("is not evaluated by this program"), "{said}");
     assert_eq!(shown(&view, &document, "Total").as_deref(), Some(""));
 }
 

@@ -13,7 +13,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::parse::{self, Accessor, Binary, Expr, For, Index, Separator, Unary};
-use crate::value::Value;
+use crate::value::{Value, is_white_space};
 
 /// The form a script reads and writes: the processing application's object model, as far as an
 /// accessor reaches it.
@@ -26,8 +26,9 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// A sentence naming the part of the path this host does not resolve.
-    fn resolve(&self, path: &[Segment]) -> Result<Vec<Self::Node>, String>;
+    /// [`HostError`]: the part of the path this host does not resolve, a ceiling of its own the
+    /// question passed, or the form's refusal.
+    fn resolve(&self, path: &[Segment]) -> Result<Vec<Self::Node>, HostError>;
 
     /// The value `node` holds.
     fn value(&self, node: &Self::Node) -> Value;
@@ -36,9 +37,40 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// A sentence naming why the node takes no value.
-    fn assign(&mut self, node: &Self::Node, value: Value) -> Result<(), String>;
+    /// [`HostError`]: why the node takes no value, or the ceiling the assignment passed.
+    fn assign(&mut self, node: &Self::Node, value: Value) -> Result<(), HostError>;
 }
+
+/// Why a [`Host`] did not answer, by kind, each a sentence in the host's words: a script that
+/// stopped on one is told to the reader as what it is, never as a feature this program lacks
+/// unless it is one (ADR 8153).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostError {
+    /// A construct of the reference the host does not resolve, by name: the descendant separator
+    /// `..`, the class separator `.#`, a DOM other than the form's. It becomes
+    /// [`Stop::Unsupported`].
+    Unsupported(String),
+    /// A ceiling of the host's that the question passed: how long a path or a name may be, how
+    /// much text an activation may assign. It becomes [`Stop::HostLimit`].
+    Exceeded(String),
+    /// The form refused the question, or the host did not put it to the form, and the sentence
+    /// says why: a container the form does not have, one that holds no value, a property the
+    /// event does not set, a run past the questions the host answers. It becomes
+    /// [`Stop::Refused`].
+    Refused(String),
+}
+
+impl fmt::Display for HostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported(what) | Self::Exceeded(what) | Self::Refused(what) => {
+                f.write_str(what)
+            }
+        }
+    }
+}
+
+impl std::error::Error for HostError {}
 
 /// One container of an accessor, its index evaluated.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +130,10 @@ pub enum Stop {
     Unsupported(String),
     /// A ceiling of the [`Budget`], by name.
     Exceeded(&'static str),
+    /// A ceiling of the [`Host`]'s, in its words ([`HostError::Exceeded`]).
+    HostLimit(String),
+    /// The form's refusal of a question, in the host's words ([`HostError::Refused`]).
+    Refused(String),
 }
 
 impl fmt::Display for Stop {
@@ -107,6 +143,8 @@ impl fmt::Display for Stop {
             Self::Exception(why) => write!(f, "the script raised an error: {why}"),
             Self::Unsupported(what) => write!(f, "{what} is not evaluated by this program"),
             Self::Exceeded(what) => write!(f, "the script exceeded its {what} budget"),
+            Self::HostLimit(what) => write!(f, "the script passed a limit of its host: {what}"),
+            Self::Refused(why) => write!(f, "the script's question was refused: {why}"),
         }
     }
 }
@@ -254,6 +292,15 @@ fn exception<T>(why: impl Into<String>) -> Flow<T> {
 
 fn unsupported<T>(what: impl Into<String>) -> Flow<T> {
     Err(Signal::Stop(Stop::Unsupported(what.into())))
+}
+
+/// A host's error as the stop of its kind.
+fn host_stop<T>(error: HostError) -> Flow<T> {
+    Err(Signal::Stop(match error {
+        HostError::Unsupported(what) => Stop::Unsupported(what),
+        HostError::Exceeded(what) => Stop::HostLimit(what),
+        HostError::Refused(why) => Stop::Refused(why),
+    }))
 }
 
 /// A user-defined function: its parameters, its body, and how many scopes were open where it
@@ -406,14 +453,23 @@ impl<H: Host> Evaluator<'_, H> {
 
     /// Page 1073: the body's value, while the condition promotes to true. A loop never entered
     /// is taken as 0, the value page 1073 gives the `foreach` that never enters.
+    ///
+    /// In all three loops a body that ends in `break` or `continue` gives the loop 0: pages 1071
+    /// and 1072 say "The value of the break expression is always the value zero (0)", and the same
+    /// of `continue`, and page 1073 gives a loop "The value of the last expression list that was
+    /// evaluated". The list that ended in one of them was evaluated as far as it, and its value is
+    /// the value of the expression it ended with (ADR 8150).
     fn while_expression(&mut self, condition: &Expr, body: &[Expr]) -> Flow<Value> {
         let mut last = Value::Number(0.0);
         while self.value(condition)?.boolean() {
             self.step()?;
             match self.block(body) {
                 Ok(value) => last = value,
-                Err(Signal::Break) => break,
-                Err(Signal::Continue) => {}
+                Err(Signal::Break) => {
+                    last = Value::Number(0.0);
+                    break;
+                }
+                Err(Signal::Continue) => last = Value::Number(0.0),
                 Err(stop) => return Err(stop),
             }
         }
@@ -447,8 +503,11 @@ impl<H: Host> Evaluator<'_, H> {
             self.step()?;
             match self.block(&each.body) {
                 Ok(value) => last = value,
-                Err(Signal::Break) => break,
-                Err(Signal::Continue) => {}
+                Err(Signal::Break) => {
+                    last = Value::Number(0.0);
+                    break;
+                }
+                Err(Signal::Continue) => last = Value::Number(0.0),
                 Err(stop) => return Err(stop),
             }
             let step = match &each.step {
@@ -494,8 +553,11 @@ impl<H: Host> Evaluator<'_, H> {
             self.declare(variable, value);
             match self.block(body) {
                 Ok(value) => last = value,
-                Err(Signal::Break) => break,
-                Err(Signal::Continue) => {}
+                Err(Signal::Break) => {
+                    last = Value::Number(0.0);
+                    break;
+                }
+                Err(Signal::Continue) => last = Value::Number(0.0),
                 Err(stop) => {
                     self.scopes.pop();
                     return Err(stop);
@@ -596,7 +658,7 @@ impl<H: Host> Evaluator<'_, H> {
     fn nodes(&mut self, accessor: &Accessor) -> Flow<Vec<H::Node>> {
         let steps = self.path(accessor)?;
         let segments = self.segments(&steps)?;
-        self.host.resolve(&segments).or_else(unsupported)
+        self.host.resolve(&segments).or_else(host_stop)
     }
 
     fn read(&mut self, accessor: &Accessor) -> Flow<Operand> {
@@ -636,7 +698,7 @@ impl<H: Host> Evaluator<'_, H> {
         if nodes.len() > 1 && target.steps.iter().any(|step| step.index == Index::Every) {
             return exception("an accessor naming every occurrence takes no single value");
         }
-        self.host.assign(node, value).or_else(unsupported)
+        self.host.assign(node, value).or_else(host_stop)
     }
 
     /// Page 1076: a built-in takes precedence over a user-defined function of the same name.
@@ -811,7 +873,10 @@ impl<H: Host> Evaluator<'_, H> {
             }
             other => self.value(other)?,
         };
-        let present = !value.is_null() && !value.text().trim().is_empty();
+        // "Characters other than white spaces" are read in the chapter's own term, production
+        // 3's four: a NO-BREAK SPACE or an ideographic space is a character, and so is a line
+        // terminator, which production 4 defines apart (ADR 8151).
+        let present = !value.is_null() && !value.text().chars().all(is_white_space);
         Ok(Value::Number(f64::from(u8::from(present))))
     }
 }

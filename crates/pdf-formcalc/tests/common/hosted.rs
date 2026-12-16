@@ -4,9 +4,9 @@
 //! include this file, so that what the census counts is what the test proves.
 
 use pdf_formcalc::parse::Separator;
-use pdf_formcalc::{Budget, Host, Occurrence, Segment, Stop, Value, run, run_counted};
+use pdf_formcalc::{Budget, Host, HostError, Occurrence, Segment, Stop, Value, run, run_counted};
 use pdf_model::xfa::{
-    Calculation, Form, FormLanguage, Occurrence as Wanted, Ran, Runner, Scalar, Step,
+    Calculation, Form, FormError, FormLanguage, Occurrence as Wanted, Ran, Runner, Scalar, Step,
 };
 
 /// A form and the container whose script runs.
@@ -18,15 +18,21 @@ struct Hosted<'f, 'a> {
 impl Host for Hosted<'_, '_> {
     type Node = usize;
 
-    fn resolve(&self, path: &[Segment]) -> Result<Vec<usize>, String> {
+    fn resolve(&self, path: &[Segment]) -> Result<Vec<usize>, HostError> {
         let mut steps = Vec::with_capacity(path.len());
         for segment in path {
             match segment.separator {
                 Separator::First | Separator::Dot => {}
                 Separator::DotDot => {
-                    return Err("the descendant separator `..` (page 104)".to_owned());
+                    return Err(HostError::Unsupported(
+                        "the descendant separator `..` (page 104)".to_owned(),
+                    ));
                 }
-                Separator::DotHash => return Err("the class separator `.#` (page 96)".to_owned()),
+                Separator::DotHash => {
+                    return Err(HostError::Unsupported(
+                        "the class separator `.#` (page 96)".to_owned(),
+                    ));
+                }
             }
             steps.push(Step {
                 name: segment.name.clone(),
@@ -38,11 +44,11 @@ impl Host for Hosted<'_, '_> {
                 },
             });
         }
-        // FormCalc's host answers in sentences, the words a script's exception carries: a form's
-        // typed refusal ends here, where the language takes it (ADR 6565).
+        // A form's typed refusal ends here, where the language takes it (ADR 6565), as the kind
+        // of host error it is (ADR 8153).
         self.form
             .resolve(self.here, &steps)
-            .map_err(|error| error.to_string())
+            .map_err(|error| host_error(&error))
     }
 
     fn value(&self, node: &usize) -> Value {
@@ -53,10 +59,29 @@ impl Host for Hosted<'_, '_> {
         }
     }
 
-    fn assign(&mut self, node: &usize, value: Value) -> Result<(), String> {
+    fn assign(&mut self, node: &usize, value: Value) -> Result<(), HostError> {
         self.form
             .set(*node, scalar(value))
-            .map_err(|error| error.to_string())
+            .map_err(|error| host_error(&error))
+    }
+}
+
+/// A form's refusal as the kind of host error it is, as the script worker's host classifies it:
+/// a DOM or a property the form does not follow is unsupported, the activation's text a ceiling,
+/// and the rest the form's refusal.
+fn host_error(error: &FormError) -> HostError {
+    let sentence = error.to_string();
+    match error {
+        FormError::QualifiedReference { .. } | FormError::Parent => {
+            HostError::Unsupported(sentence)
+        }
+        FormError::OutOfText => HostError::Exceeded(sentence),
+        FormError::EventObject
+        | FormError::EventValue { .. }
+        | FormError::Event(_)
+        | FormError::NoSuchContainer
+        | FormError::HoldsNoValue { .. }
+        | FormError::Unasked(_) => HostError::Refused(sentence),
     }
 }
 

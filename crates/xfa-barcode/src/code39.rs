@@ -23,6 +23,13 @@
 //!   order.
 //! - **The gap between characters.** Paragraph 5.2.2: at least one narrow element and at most three. This
 //!   crate writes the minimum, a narrow space.
+//! - **The length.** Paragraph 5.2.7: a message of the Department of Defense's symbology holds at
+//!   most 30 data characters "unless otherwise specified", and at most 32 encoded characters with
+//!   the start and stop delimiters; `logmars`, which names that standard, is held to
+//!   [`LOGMARS_MOST_CHARACTERS`]. Paragraph 4.1 calls the symbology "variable length", and
+//!   `code3Of9` is defined by ANSI/AIM BC1-1995, which is not held, so it is otherwise specified;
+//!   XFA 3.3 page 613 says the data "is not validated" against a template's `dataLength`. Its
+//!   bound, [`MOST_CHARACTERS`], is therefore this crate's own, derived in its comment (ADR 8152).
 //! - **The widths.** Paragraph 5.2: a narrow element of 0.190 mm to 1.016 mm, and a wide-to-narrow ratio of
 //!   2.2 to 3.0 below 0.381 mm and 2.0 to 3.0 from there up. XFA 3.3 page 440 states its own limits
 //!   for `code3of9` (0.191 mm to 1.25 mm, ratio 2.2 to 3.0) and for `logmars` (0.125 mm to
@@ -138,6 +145,29 @@ pub const EXTENDED: [&str; 128] = [
     "+X", "+Y", "+Z", "%P", "%Q", "%R", "%S", "%T", // 120-127
 ];
 
+/// MIL-STD-1189A paragraph 5.2.7: the encoded characters of one `logmars` message, the start and
+/// stop delimiters included, and so 30 of data.
+pub const LOGMARS_MOST_CHARACTERS: usize = 32;
+
+/// The encoded characters of one `code3Of9` or `code3Of9extended` symbol, the delimiters and the
+/// check character included: the most that fit across 200 inches, the largest page ISO 32000-1
+/// Annex C recommends (14,400 units of 1/72 inch), at the narrowest symbol XFA 3.3 page 440
+/// allows. A character is six narrow and three wide elements and a narrow gap, so at the least
+/// width of 0.191 mm and the least ratio of 2.2 it is 13.6 narrow widths, and *k* characters
+/// are 13.6*k* − 1 of them, the last having no gap; 5 080 mm is 26 596.9 narrow widths, and
+/// *k* = 1 955 is the largest *k* that fits. A longer symbol could be drawn on no page whole,
+/// and the bound keeps the work of one call, ten elements a character, to that page (ADR 8152).
+pub const MOST_CHARACTERS: usize = 1955;
+
+/// The encoded characters one symbol of `symbology` may hold, delimiters included.
+fn most_characters(symbology: Symbology) -> usize {
+    if symbology.name() == "logmars" {
+        LOGMARS_MOST_CHARACTERS
+    } else {
+        MOST_CHARACTERS
+    }
+}
+
 /// Whether this module encodes the symbology: `code3Of9`, `code3Of9extended`, and `logmars`,
 /// which names Code 39 by the standard that defines it (XFA 3.3 page 1565).
 #[must_use]
@@ -219,7 +249,10 @@ fn base_characters(symbology: Symbology, data: &str) -> Result<String, Refusal> 
 /// [`Refusal::Unencodable`] for a character outside MIL-STD-1189A paragraph 4.1's set (the delimiter
 /// included, which may not appear in the message), or for `code3Of9extended` outside ASCII;
 /// [`Refusal::Checksum`] for a `checksum` page 440 does not tick for `code3Of9` or
-/// `code3Of9extended`; and [`Refusal::NotBuilt`] for a symbology this module does not serve.
+/// `code3Of9extended`; [`Refusal::Capacity`] for a symbol of more encoded characters, delimiters
+/// and check character included, than [`LOGMARS_MOST_CHARACTERS`] for `logmars` or
+/// [`MOST_CHARACTERS`] for the others, its `codewords` the characters it would need; and
+/// [`Refusal::NotBuilt`] for a symbology this module does not serve.
 pub fn encode(symbology: Symbology, checksum: Checksum, data: &str) -> Result<Linear, Refusal> {
     if !serves(symbology) {
         return Err(Refusal::NotBuilt(symbology));
@@ -235,7 +268,23 @@ pub fn encode(symbology: Symbology, checksum: Checksum, data: &str) -> Result<Li
             });
         }
     };
+    let most = most_characters(symbology);
+    let framing = 2_usize.saturating_add(usize::from(with_check));
+    let capacity = |characters: usize| Refusal::Capacity {
+        symbology,
+        codewords: characters.saturating_add(framing),
+    };
+    // Each held character writes at least one base character, so data whose count alone is past
+    // the bound is refused before any of it is written.
+    let held = data.chars().count();
+    if held.saturating_add(framing) > most {
+        return Err(capacity(held));
+    }
     let mut message = base_characters(symbology, data)?;
+    // An extended character may write two; every base character is ASCII, one byte.
+    if message.len().saturating_add(framing) > most {
+        return Err(capacity(message.len()));
+    }
     if with_check {
         // Every base character was checked against the table, whose 43 data characters are VALUES.
         message.extend(check_character(&message));

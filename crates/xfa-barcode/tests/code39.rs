@@ -152,6 +152,70 @@ fn logmars_ignores_the_checksum() {
     }
 }
 
+/// MIL-STD-1189A paragraph 5.2.7: "The maximum number of encoded data characters in a single SDS
+/// message shall not exceed 30 data characters unless otherwise specified. The total number of
+/// encoded characters shall not exceed 32 characters including the start and stop characters".
+/// A `logmars` message of 30 data characters is drawn, and one of 31 is refused.
+#[test]
+fn a_logmars_message_is_held_to_thirty_data_characters() {
+    let logmars = Symbology::from_type("logmars").expect("a defined type");
+    assert!(xfa_barcode::encode(logmars, Checksum::None, &"A".repeat(30)).is_ok());
+    assert_eq!(
+        xfa_barcode::encode(logmars, Checksum::None, &"A".repeat(31)),
+        Err(Refusal::Capacity {
+            symbology: logmars,
+            codewords: 33
+        })
+    );
+}
+
+/// The `code3Of9` bound is derived by hand from XFA 3.3 page 440 and ISO 32000-1 Annex C, not
+/// from the constant: at a narrow width of 0.191 mm and a ratio of 2.2, a character with its gap is
+/// 6 + 3 × 2.2 + 1 = 13.6 narrow widths, *k* characters 13.6*k* − 1; 200 inches is 5 080 mm, and
+/// 13.6 × 1 955 − 1 = 26 587 narrow widths is 5 078.1 mm while 1 956 characters would be
+/// 5 080.7 mm. So 1 953 data characters and the two delimiters are drawn, and a megabyte is
+/// refused before any element is written.
+#[test]
+fn a_message_past_the_longest_symbol_is_refused() {
+    let longest = 1955;
+    assert_eq!(code39::MOST_CHARACTERS, longest);
+    assert!(code39::encode(code3of9(), Checksum::None, &"A".repeat(longest - 2)).is_ok());
+    assert_eq!(
+        code39::encode(code3of9(), Checksum::None, &"A".repeat(longest - 1)),
+        Err(Refusal::Capacity {
+            symbology: code3of9(),
+            codewords: longest + 1
+        })
+    );
+    assert_eq!(
+        code39::encode(code3of9(), Checksum::Auto, &"A".repeat(longest - 2)),
+        Err(Refusal::Capacity {
+            symbology: code3of9(),
+            codewords: longest + 1
+        })
+    );
+    assert!(matches!(
+        code39::encode(code3of9(), Checksum::None, &"A".repeat(1 << 20)),
+        Err(Refusal::Capacity { .. })
+    ));
+}
+
+/// An extended character outside the base set writes two base characters, and the bound counts
+/// the characters written: 977 lower-case letters are 1 954 of them, past the bound with the
+/// delimiters.
+#[test]
+fn an_extended_symbol_is_held_to_the_characters_it_writes() {
+    let extended = Symbology::from_type("code3Of9extended").expect("a defined type");
+    assert!(code39::encode(extended, Checksum::None, &"a".repeat(976)).is_ok());
+    assert_eq!(
+        code39::encode(extended, Checksum::None, &"a".repeat(977)),
+        Err(Refusal::Capacity {
+            symbology: extended,
+            codewords: 1956
+        })
+    );
+}
+
 /// The full-ASCII set: every one of the 128 characters is one base character or a shift and a
 /// letter, the 43 base data characters but `$`, `/`, `+` and `%` stand for themselves, and no two
 /// characters share an entry.

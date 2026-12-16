@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use libfuzzer_sys::fuzz_target;
-use pdf_formcalc::{Budget, Host, Occurrence, Segment, Stop, Value, run};
+use pdf_formcalc::{Budget, Host, HostError, Occurrence, Segment, Stop, Value, run};
 
 /// The most the two runs may take together: far above what the budget's steps cost even on a
 /// machine busy with builds, so that only a ceiling the evaluator failed to enforce reaches it.
@@ -54,7 +54,7 @@ struct Form {
 impl Host for Form {
     type Node = String;
 
-    fn resolve(&self, path: &[Segment]) -> Result<Vec<String>, String> {
+    fn resolve(&self, path: &[Segment]) -> Result<Vec<String>, HostError> {
         let name = path
             .iter()
             .map(|segment| segment.name.as_str())
@@ -87,7 +87,7 @@ impl Host for Form {
         self.fields.get(node).cloned().unwrap_or(Value::Null)
     }
 
-    fn assign(&mut self, node: &String, value: Value) -> Result<(), String> {
+    fn assign(&mut self, node: &String, value: Value) -> Result<(), HostError> {
         self.fields.insert(node.clone(), value);
         Ok(())
     }

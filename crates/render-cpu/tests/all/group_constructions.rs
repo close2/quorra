@@ -345,10 +345,20 @@ fn a_clipped_knockout_element_replaces_nothing_outside_its_clip() {
 ///
 /// The inner fill's right edge sits at x = 80.5, so device column 80 has coverage ½ and
 /// carries a quarter of each ink; the expectation is the same grid evaluated at
-/// `(¼, ¼, ¼, ¼)`, computed here from the scene's own space rather than copied from any
-/// output. That is the conversion the backend resolves through, so this pixel is checked
-/// for the quarter-ink composite it carries and not independently of the conversion; the
-/// half-ink pixel has the independent band of ADR 0251's 76.0.
+/// `(¼, ¼, ¼, ¼)`, computed from the scene's own space rather than copied from any output.
+/// That is the conversion the backend resolves through, so the pixel is also held to a figure
+/// derived by hand, as the half-ink pixel is held to ADR 0251's 76.0.
+///
+/// # The quarter-ink figure, by hand
+///
+/// The multilinear cube weights a corner holding *n* of the four inks by `(¼)ⁿ(¾)⁴⁻ⁿ`:
+/// 81, 27, 9, 3 and 1 of 256 for *n* = 0 to 4. The scene's corners
+/// (`test_scenes`' `PROCESS_INKS`, the fixture's own press) sum by *n* to paper's
+/// `(255, 255, 255)`, the four single inks' `(526, 446, 411)`, the six pairs' `(347, 284, 298)`,
+/// the four triples' `(88, 73, 59)` and registration's `(0, 0, 0)`. So red is
+/// `(81·255 + 27·526 + 9·347 + 3·88) / 256` = 38 244 / 256 = 149.4, green 35 472 / 256 =
+/// 138.6 and blue 34 611 / 256 = 135.2: `(149, 139, 135)` of 255. These move if the press's
+/// corners do, and with nothing else.
 #[test]
 fn a_group_with_its_own_blending_space_composites_in_it() {
     let list = test_scenes::group_in_its_own_blending_space();
@@ -395,6 +405,12 @@ fn a_group_with_its_own_blending_space_composites_in_it() {
         "a half-covered pixel carries a quarter of each ink through the same grid",
         pixel(&raster, 80, 50),
         [level(quarter[0]), level(quarter[1]), level(quarter[2]), 255],
+        2,
+    );
+    assert_close(
+        "and that grid's quarter is the hand-derived (149.4, 138.6, 135.2) of 255",
+        pixel(&raster, 80, 50),
+        [149, 139, 135, 255],
         2,
     );
 }

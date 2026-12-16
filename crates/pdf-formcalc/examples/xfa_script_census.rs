@@ -358,6 +358,8 @@ fn evaluate(document: &Document, resource: &Resource, counts: &mut Counts) {
                 )
             }
             Err(Stop::Exceeded(what)) => format!("exceeded the {what} budget"),
+            Err(Stop::HostLimit(what)) => format!("passed a limit of its host: {what}"),
+            Err(Stop::Refused(why)) => format!("its question was refused: {why}"),
         };
         *counts.outcomes.entry(outcome).or_default() += 1;
     }
