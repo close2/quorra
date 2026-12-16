@@ -421,6 +421,8 @@ const FLAG_NO_ZOOM: i64 = 1 << 3;
 const FLAG_NO_ROTATE: i64 = 1 << 4;
 /// `/F` bit 9: read [`FLAG_NO_VIEW`] the other way round while the pointer is on this annotation.
 const FLAG_TOGGLE_NO_VIEW: i64 = 1 << 8;
+/// `/F` bit 8: keep the annotation where it is and as it is, its contents aside.
+const FLAG_LOCKED: i64 = 1 << 7;
 
 /// Whether ISO 32000-2 §12.5.3's `NoZoom` is in force for one annotation.
 ///
@@ -1032,6 +1034,26 @@ pub(crate) fn hidden_by_optional_content(
         return false;
     };
     layers.visibility(document, oc) == crate::optional_content::Visibility::Hidden
+}
+
+/// Whether Table 167 bit 8, `Locked`, is set, under the change an import made to its `/F`.
+///
+/// ISO 32000-2 §12.5.3, Table 167, bit 8:
+///
+/// > (PDF 1.4) If set, do not allow the annotation to be deleted or its properties (including
+/// > position and size) to be modified by the user.
+///
+/// Unlike bit 7 the row makes no exception for a widget, so none is made here (ADR 8125).
+pub(crate) fn locked(
+    document: &Document,
+    annotation: &Dictionary,
+    view: crate::view::AnnotationView<'_>,
+) -> bool {
+    let stated = flags_as_stated(document, annotation);
+    let flags = view
+        .flags
+        .map_or(stated, |change| change.applied_to(stated));
+    flags & FLAG_LOCKED != 0
 }
 
 fn is_widget(document: &Document, annotation: &Dictionary) -> bool {

@@ -166,7 +166,7 @@ impl ViewState {
     ) -> Result<Written, E> {
         let mut update = Update::beside(document, self.modified);
         let mut withheld = Vec::new();
-        let (freed, still_reached) = self.write_filings(document, &mut update);
+        let (mut freed, still_reached) = self.write_filings(document, &mut update);
         let mut unappeared = self.write_additions(document, &mut update);
         self.write_imported_appearances(document, &mut update);
         unappeared.extend(self.write_retypings(document, &mut update));
@@ -259,6 +259,9 @@ impl ViewState {
         // After every `write_*` above, because each of them can write a `/V`, and §K.2's rule
         // is about the value the file ends up stating (ADR 2396).
         let (xfa_unkept, xfa_invalid) = Self::write_xfa_data(document, &mut update);
+        // Last of the annotation writers, so that a move translates whatever a retyping wrote and
+        // nothing written above survives for an object this frees.
+        freed.extend(self.write_rearrangements(document, &mut update));
         // Table 224's flag is written only for what this program could not write itself. §12.7.2
         // states what setting it admits — "[i]f such an object defines an appearance stream, the
         // appearance shall be consistent with the object's current value as a field" — so a
@@ -411,8 +414,11 @@ impl ViewState {
         if !self.added.is_empty() {
             operations.push(Operation::AnnotationCreated);
         }
-        if !self.retyped.is_empty() {
+        if !self.retyped.is_empty() || !self.moved.is_empty() {
             operations.push(Operation::AnnotationModified);
+        }
+        if !self.removed.is_empty() {
+            operations.push(Operation::AnnotationDeleted);
         }
         operations
     }
@@ -1214,6 +1220,71 @@ impl ViewState {
         }
         self.file_additions(document, update);
         unappeared
+    }
+
+    /// Writes every move and every deletion of an annotation the file states, and answers the
+    /// objects to mark free.
+    ///
+    /// A move is the annotation written again under its own number with every entry
+    /// `comments::translated` moves, its `/AP` as it was and Table 166's `/M` stamped (ADR 8126).
+    ///
+    /// A deletion is the page's `/Annots` written again without the entry — inline in the page or
+    /// referenced, each where it is, for [`Self::write_additions`]' reason — and the annotation
+    /// marked free, which is §7.5.6's sentence about what an update deletes:
+    ///
+    /// > Deleted objects shall be left unchanged in the PDF file, but shall be marked as deleted by
+    /// > means of their cross-reference entries.
+    ///
+    /// So the producer's bytes stay in the earlier revision, byte for byte, under what the person
+    /// removed (ADR 8125). A structure tree's `/OBJR` that named one then names a free object,
+    /// which §7.3.10 reads as null.
+    fn write_rearrangements(&self, document: &Document, update: &mut Update) -> Vec<ObjectId> {
+        for (annotation, by) in &self.moved {
+            let Some(dict) = update.current(document, *annotation) else {
+                continue;
+            };
+            let mut dict = super::comments::translated(document, &dict, *by);
+            update.stamp(&mut dict);
+            update.put(*annotation, Object::Dictionary(dict));
+        }
+        let mut by_page: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+        for (annotation, page) in &self.removed {
+            by_page.entry(*page).or_default().push(*annotation);
+        }
+        let mut freed = Vec::new();
+        for (page_id, gone) in by_page {
+            let kept = |entries: Vec<Object>| -> Object {
+                Object::Array(
+                    entries
+                        .into_iter()
+                        .filter(|entry| {
+                            entry
+                                .as_reference()
+                                .is_none_or(|reference| !gone.contains(&reference))
+                        })
+                        .collect(),
+                )
+            };
+            if let Some(mut page) = update.current(document, page_id) {
+                match page.get("Annots").cloned() {
+                    Some(Object::Reference(array)) => {
+                        if let Object::Array(entries) = update.current_object(document, array) {
+                            update.put(array, kept(entries.to_vec()));
+                        }
+                    }
+                    Some(Object::Array(entries)) => {
+                        page.insert(Name::new(&b"Annots"[..]), kept(entries.to_vec()));
+                        update.put(page_id, Object::Dictionary(page));
+                    }
+                    _ => {}
+                }
+            }
+            freed.extend(gone);
+        }
+        for annotation in &freed {
+            update.replacements.remove(annotation);
+        }
+        freed
     }
 
     /// Files every added annotation into the structure tree of a document that claims PDF/UA, in

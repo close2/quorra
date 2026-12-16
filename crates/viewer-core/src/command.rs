@@ -1445,6 +1445,27 @@ pub enum Edit {
         /// The state, which names its model.
         state: pdf_model::view::CommentState,
     },
+    /// Deletes an annotation from its page, with its popup and every reply in its thread, written
+    /// by §7.5.6's update as the page's `/Annots` without them and each object marked free
+    /// (`pdf_model::view::ViewState::remove_annotation`, ADR 8125). Table 167's bit 8, `Locked`,
+    /// is asked at the reader's level for annotating, never refused at the call; a popup, a widget
+    /// or an annotation on no page is said rather than deleted.
+    Delete {
+        /// The annotation deleted: the file's own, or one this session added.
+        annotation: ObjectId,
+    },
+    /// Moves an annotation by a pointer's drag, its appearance as it was: Table 166's `/Rect` and
+    /// every other entry that places it, translated in default user space
+    /// (`pdf_model::view::ViewState::move_annotation`, ADR 8126). Table 167's bit 8 is asked as
+    /// for [`Edit::Delete`].
+    Move {
+        /// The annotation moved.
+        annotation: ObjectId,
+        /// Where the drag began, in device pixels from the viewport's top-left corner.
+        from: (f32, f32),
+        /// Where it ended, likewise.
+        to: (f32, f32),
+    },
 }
 
 /// Where [`Edit::Attach`] puts a file: one of §7.11.4.1's two homes.

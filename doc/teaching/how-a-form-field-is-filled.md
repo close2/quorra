@@ -603,7 +603,9 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    The walk follows the one field typed into; the same update also carries, through their own
    writers in `writing.rs`, every annotation a person or an import added (`write_additions`, the
    host's `/M` only on what a person made or retyped, ADR 7989), a free text note
-   of the file's own that a person retyped (`write_retypings`), every field an import replaced
+   of the file's own that a person retyped (`write_retypings`), every annotation a person moved or
+   deleted (`write_rearrangements`: the annotation again under its own number, or the page's
+   `/Annots` without it and its objects marked free, ADRs 8125, 8126), every field an import replaced
    (`write_imported_values`), every field a reset set back (`write_resets`) and every §12.7.8.3.3
    template page an import added, written after the document's last page through the page-tree
    splice (`write_appended_pages`, ADR 6110) with copies of its annotations and its widgets'
@@ -619,7 +621,7 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    follow. A save with nothing to write appends nothing (`Written::unchanged`, ADR 4021).
 4. **The bytes are §7.5.6's.** `crates/pdf-syntax/src/write.rs::incremental_update_freeing` returns
    the whole file: the original bytes untouched, then the new objects, a cross-reference section for
-   them, and a trailer whose `/Prev` points at the old one. On `Event::Saved` every window writes
+   them and for any object the update frees, and a trailer whose `/Prev` points at the old one. On `Event::Saved` every window writes
    them beside the original, never over it, through one writer,
    `crates/viewer-host/src/saving.rs::saved` — `quorra` from
    `crates/viewer-ui/src/bin/quorra/files.rs::write_saved`, the toolkits from

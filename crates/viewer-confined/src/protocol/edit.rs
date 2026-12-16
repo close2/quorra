@@ -9,6 +9,10 @@ use viewer_core::{AttachHome, Edit};
 use super::error::ProtocolError;
 use super::wire::{Reader, Writer};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per variant of `viewer_core::Edit`, and the count is that enum's: splitting it would lose the compiler naming the edit nobody encoded, as `encode_answer`'s reason says"
+)]
 pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
     match edit {
         // §12.7.5.4's three shapes: a value is cleared, a string, or several chosen indices,
@@ -77,14 +81,7 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
                 .str(name)
                 .option_str(description.as_deref())
                 .option_str(mime.as_deref());
-            match home {
-                AttachHome::Document => {
-                    writer.u8(0);
-                }
-                AttachHome::Page { at } => {
-                    writer.u8(1).point(*at);
-                }
-            }
+            encode_home(writer, *home);
         }
         Edit::Detach { name } => {
             writer.u8(5).str(name);
@@ -120,10 +117,34 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
         Edit::State { to, state } => {
             writer.u8(10).object(*to).u8(state_code(*state));
         }
+        // An annotation deleted and moved (ADRs 8125, 8126).
+        Edit::Delete { annotation } => {
+            writer.u8(11).object(*annotation);
+        }
+        Edit::Move {
+            annotation,
+            from,
+            to,
+        } => {
+            writer.u8(12).object(*annotation).point(*from).point(*to);
+        }
     }
 }
 
-/// The three edits a commenting reader makes to a thread (ADR 8069), by [`encode_edit`]'s byte.
+/// One of §7.11.4.1's two homes, by one byte and the page's point where it is one.
+fn encode_home(writer: &mut Writer, home: AttachHome) {
+    match home {
+        AttachHome::Document => {
+            writer.u8(0);
+        }
+        AttachHome::Page { at } => {
+            writer.u8(1).point(at);
+        }
+    }
+}
+
+/// The five edits a commenting reader makes to a thread (ADRs 8069, 8125, 8126), by
+/// [`encode_edit`]'s byte.
 fn decode_comment(code: u8, reader: &mut Reader<'_>) -> Result<Edit, ProtocolError> {
     Ok(match code {
         8 => Edit::Note {
@@ -133,6 +154,14 @@ fn decode_comment(code: u8, reader: &mut Reader<'_>) -> Result<Edit, ProtocolErr
         9 => Edit::Reply {
             to: reader.object("the annotation a reply answers")?,
             text: reader.string("a reply's contents")?,
+        },
+        11 => Edit::Delete {
+            annotation: reader.object("the annotation deleted")?,
+        },
+        12 => Edit::Move {
+            annotation: reader.object("the annotation moved")?,
+            from: reader.point("where a move began")?,
+            to: reader.point("where a move ended")?,
         },
         _ => Edit::State {
             to: reader.object("the annotation a state is set on")?,
@@ -260,7 +289,7 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
             annotation: reader.object("a text note")?,
             text: reader.string("a text note's contents")?,
         },
-        code @ 8..=10 => decode_comment(code, reader)?,
+        code @ 8..=12 => decode_comment(code, reader)?,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what,

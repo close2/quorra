@@ -33,7 +33,15 @@ impl Interpreter<'_> {
                 let Some(dict) = resolved.as_dict() else {
                     continue;
                 };
-                let dict = dict.clone();
+                // What a person deleted is not drawn, and what they moved is drawn where they
+                // moved it (ADRs 8125, 8126).
+                let Some(dict) = self
+                    .view
+                    .as_shown(self.document, entry.as_reference(), dict)
+                    .map(std::borrow::Cow::into_owned)
+                else {
+                    continue;
+                };
                 self.draw_annotation(&dict, entry.as_reference(), page, base);
             }
         }
@@ -74,6 +82,13 @@ impl Interpreter<'_> {
             entries.iter().any(|entry| {
                 let resolved = self.document.resolve(entry);
                 resolved.as_dict().is_some_and(|dict| {
+                    if self
+                        .view
+                        .as_shown(self.document, entry.as_reference(), dict)
+                        .is_none()
+                    {
+                        return false;
+                    }
                     let view = self.view.annotation_on(page, entry.as_reference());
                     crate::annotation::no_zoom_in_force(self.document, dict, view)
                 })

@@ -85,6 +85,16 @@ impl Open {
             }
             crate::command::Edit::Reply { to, text } => Some(Done::Reply { to, text }),
             crate::command::Edit::State { to, state } => Some(Done::State { to, state }),
+            crate::command::Edit::Delete { annotation } => Some(Done::Delete { annotation }),
+            crate::command::Edit::Move { annotation, .. } => {
+                // The drag's two ends, already in the page's default user space: their
+                // difference is the translation.
+                let [from, to] = drag?;
+                Some(Done::Move {
+                    annotation,
+                    by: [to.0 - from.0, to.1 - from.1],
+                })
+            }
             crate::command::Edit::Note { text, .. } => {
                 // The page under the point, for `Attach`'s reason: a person put the note there.
                 let (index, (x, y)) = dropped?;
@@ -172,6 +182,7 @@ impl Open {
         self.view.clear_all_additions();
         self.view.clear_all_free_text();
         self.view.clear_all_attachments();
+        self.view.clear_all_rearrangements();
         for edit in log.iter().take(self.cursor) {
             self.apply(edit);
         }
@@ -266,6 +277,12 @@ impl Open {
             }
             Done::State { to, state } => {
                 let _ = self.view.set_state(&self.document, *to, *state);
+            }
+            Done::Delete { annotation } => {
+                let _ = self.view.remove_annotation(&self.document, *annotation);
+            }
+            Done::Move { annotation, by } => {
+                let _ = self.view.move_annotation(&self.document, *annotation, *by);
             }
         }
     }

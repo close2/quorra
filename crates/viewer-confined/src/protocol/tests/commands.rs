@@ -247,6 +247,15 @@ fn every_carried_command_round_trips() {
             to: ObjectId::new(21, 0),
             state: pdf_model::view::CommentState::NothingIndicated,
         }),
+        // An annotation deleted and moved (ADRs 8125, 8126).
+        Command::Edit(Edit::Delete {
+            annotation: ObjectId::new(21, 0),
+        }),
+        Command::Edit(Edit::Move {
+            annotation: ObjectId::new(21, 0),
+            from: (10.0, 20.0),
+            to: (-3.5, 40.25),
+        }),
         // §7.11.4's file in both of §7.11.4.1's homes, and out again: the bytes cross whole
         // (ADR 0814).
         Command::Edit(Edit::Attach {

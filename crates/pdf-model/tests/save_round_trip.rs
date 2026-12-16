@@ -298,6 +298,7 @@ fn reason(restriction: Restriction) -> String {
             "a signature's FieldMDP transform covers the field (§12.8.2.4)".to_owned()
         }
         Restriction::AnnotationLocked => "LockedContents (Table 167 bit 10)".to_owned(),
+        Restriction::AnnotationPropertiesLocked => "Locked (Table 167 bit 8)".to_owned(),
         Restriction::FieldReadOnly => "ReadOnly (Table 227 bit 1)".to_owned(),
         Restriction::AnnotationReadOnly => "ReadOnly (Table 167 bit 7)".to_owned(),
         Restriction::LayerLocked => "/Locked (§8.11.4.3's Table 99)".to_owned(),

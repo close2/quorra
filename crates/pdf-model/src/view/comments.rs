@@ -289,6 +289,8 @@ impl ViewState {
     ) -> Result<(ObjectId, [f32; 4]), ReplyRefusal> {
         let (page, answered) = if let Some(added) = self.added.iter().find(|added| added.id == to) {
             (added.page, added.dict.clone())
+        } else if self.removed.contains_key(&to) {
+            return Err(ReplyRefusal::NotOnAPage);
         } else {
             let page = page_holding(document, to).ok_or(ReplyRefusal::NotOnAPage)?;
             let dict = document
@@ -419,6 +421,339 @@ fn rect_object(rect: [f32; 4]) -> Object {
     Object::Array(
         rect.into_iter()
             .map(|edge| Object::Real(f64::from(edge)))
+            .collect(),
+    )
+}
+
+/// Why [`ViewState::remove_annotation`] or [`ViewState::move_annotation`] declined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RearrangeRefusal {
+    /// The object is no annotation any page of this document, as this viewing session shows it,
+    /// holds — never one, or one already deleted.
+    #[error("the annotation is on no page of this document as it now stands")]
+    NotOnAPage,
+    /// A popup annotation is asked to go on its own. Table 186's `/Parent` makes it the window of
+    /// another annotation, whose Table 172 `/Popup` would then name a deleted object; deleting the
+    /// annotation it belongs to takes the window with it.
+    #[error(
+        "a popup annotation is the window of its parent (ISO 32000-2 §12.5.6.14, Table 186 \
+         /Parent) — delete the annotation it belongs to"
+    )]
+    Popup,
+    /// A widget annotation is its form field's (§12.5.6.19), and a field's place in §12.7.4's
+    /// tree is the form's, so taking one away or moving it is an edit of the form and not this.
+    #[error(
+        "a widget annotation belongs to its form field (ISO 32000-2 §12.5.6.19), and the form \
+         is not changed by deleting or moving one"
+    )]
+    Widget,
+    /// The annotation files a file this session attached on the page: detaching the file takes
+    /// both away, and deleting the annotation alone would leave the file filed under nothing.
+    #[error("the annotation files a file attached this session — detach the file instead")]
+    Filed,
+    /// A move by a distance that is not a finite number.
+    #[error("a move by a distance that is not a finite number")]
+    NotFinite,
+}
+
+/// The entries Table 166 and the subtype tables state in the page's default user space as
+/// alternating horizontal and vertical coordinates, each moved with the annotation: Table 166's
+/// `/Rect`, Tables 168, 179 and 195's `/QuadPoints`, Table 177's `/CL`, Table 178's `/L`, Table
+/// 181's `/Vertices`, and Table 182's `/InkList` and `/Path`, whose elements are themselves arrays
+/// of coordinates. Table 177's and Table 180's `/RD` are differences between two rectangles, which
+/// a translation leaves as they are (ADR 8126).
+const PLACED: [&str; 7] = [
+    "Rect",
+    "QuadPoints",
+    "CL",
+    "L",
+    "Vertices",
+    "InkList",
+    "Path",
+];
+
+/// How many annotations one deletion follows threads through: `MAX_STATE_CHAIN`'s bound, for its
+/// reason.
+const MAX_REMOVAL: usize = 4096;
+
+impl ViewState {
+    /// Deletes an annotation from its page, with the popup that is its window and every reply in
+    /// its thread, and answers every annotation that went.
+    ///
+    /// ISO 32000-2 §7.5.6 names deleting among what an update records:
+    ///
+    /// > The contents of a PDF file can be updated incrementally without rewriting the entire
+    /// > file. When updating a PDF file incrementally, changes shall be appended to the end of the
+    /// > file, leaving its original contents intact.
+    ///
+    /// so the save writes the page's `/Annots` without them and marks each one the file states
+    /// free ([`ViewState::save`]), and the earlier revision keeps every byte of it. One this
+    /// session added is simply forgotten.
+    ///
+    /// **The thread goes with it**: Table 172's `/IRT` makes a reply "in reply to" this annotation
+    /// and Table 186's `/Parent` makes a popup its window, so each would otherwise name a deleted
+    /// object — and §12.5.6.2 shows replies only "together in the form of threaded comments",
+    /// which a deleted head leaves nowhere to show. A reply to a reply goes too, followed on this
+    /// page alone, where Table 172 puts every annotation of a thread.
+    ///
+    /// # Errors
+    ///
+    /// [`RearrangeRefusal`]: no page holds it, it is a popup or a widget, or it files a file
+    /// attached this session.
+    pub fn remove_annotation(
+        &mut self,
+        document: &Document,
+        annotation: ObjectId,
+    ) -> Result<Vec<ObjectId>, RearrangeRefusal> {
+        let (page, gone) = self.removal(document, annotation)?;
+        for id in &gone {
+            if let Some(at) = self.added.iter().position(|added| added.id == *id) {
+                self.added.remove(at);
+            } else {
+                self.removed.insert(*id, page);
+            }
+            self.moved.remove(id);
+            self.retyped.remove(id);
+        }
+        Ok(gone)
+    }
+
+    /// What [`Self::remove_annotation`] would delete, and the page it is on, asked without deleting
+    /// anything: what a host asks Table 167's bit 8 of, and what its edit log says before it logs
+    /// an entry that would do nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::remove_annotation`]'s.
+    pub fn removal(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+    ) -> Result<(ObjectId, Vec<ObjectId>), RearrangeRefusal> {
+        let (page, dict) = self.located(document, annotation)?;
+        match subtype(document, &dict).as_deref() {
+            Some(b"Popup") => return Err(RearrangeRefusal::Popup),
+            Some(b"Widget") => return Err(RearrangeRefusal::Widget),
+            _ => {}
+        }
+        let pages = crate::Pages::new(document);
+        let seen = pages
+            .index_of(page)
+            .and_then(|index| pages.get(index))
+            .map_or_default(|page| self.seen_on(document, &page));
+        let mut gone = vec![annotation];
+        // Each pass takes what names something already taken; a pass that takes nothing ends it,
+        // and the bound ends a file whose references go round without one.
+        for _ in 0..MAX_REMOVAL {
+            let before = gone.len();
+            for (id, dict) in &seen {
+                if gone.contains(id) {
+                    continue;
+                }
+                let names = |key: &str| {
+                    dict.get(key)
+                        .and_then(Object::as_reference)
+                        .is_some_and(|named| gone.contains(&named))
+                };
+                let window = seen.iter().any(|(owner, owner_dict)| {
+                    gone.contains(owner)
+                        && owner_dict.get("Popup").and_then(Object::as_reference) == Some(*id)
+                });
+                if names("IRT") || names("Parent") || window {
+                    gone.push(*id);
+                }
+            }
+            if gone.len() == before {
+                break;
+            }
+        }
+        if gone
+            .iter()
+            .any(|id| self.filed.iter().any(|filed| filed.annotation == Some(*id)))
+        {
+            return Err(RearrangeRefusal::Filed);
+        }
+        Ok((page, gone))
+    }
+
+    /// Moves an annotation by `by`, in the page's default user space: Table 166's `/Rect` and every
+    /// other entry that places it (`/QuadPoints`, `/Vertices` and the rest ADR 8126 lists), with its
+    /// appearance as it was.
+    ///
+    /// A translation leaves the rectangle's size as it was, so §12.5.5's Algorithm 8.1 maps the
+    /// appearance's bounding box onto the moved rectangle by the same scale as before and the
+    /// annotation looks as it did, where it now is: the stored `/AP` is kept rather than
+    /// constructed again. Table 167's bit 8 is what may forbid it, asked by the host
+    /// ([`crate::restriction::locked_in_place`]). A popup may be moved on its own, which is moving
+    /// its window; a markup annotation's window stays where its `/Rect` puts it.
+    ///
+    /// # Errors
+    ///
+    /// [`RearrangeRefusal::NotOnAPage`], [`RearrangeRefusal::Widget`] and
+    /// [`RearrangeRefusal::NotFinite`].
+    pub fn move_annotation(
+        &mut self,
+        document: &Document,
+        annotation: ObjectId,
+        by: [f32; 2],
+    ) -> Result<(), RearrangeRefusal> {
+        if let Some(refused) = self.move_refused(document, annotation, by) {
+            return Err(refused);
+        }
+        if let Some(added) = self.added.iter_mut().find(|added| added.id == annotation) {
+            added.dict = translated(document, &added.dict, by);
+            added.retyped = true;
+        } else {
+            let total = self.moved.entry(annotation).or_insert([0.0, 0.0]);
+            total[0] += by[0];
+            total[1] += by[1];
+        }
+        Ok(())
+    }
+
+    /// Why [`Self::move_annotation`] would decline, asked without moving anything.
+    #[must_use]
+    pub fn move_refused(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+        by: [f32; 2],
+    ) -> Option<RearrangeRefusal> {
+        if !by.iter().all(|distance| distance.is_finite()) {
+            return Some(RearrangeRefusal::NotFinite);
+        }
+        match self.located(document, annotation) {
+            Err(refused) => Some(refused),
+            Ok((_, dict)) if subtype(document, &dict).as_deref() == Some(b"Widget") => {
+                Some(RearrangeRefusal::Widget)
+            }
+            Ok(_) => None,
+        }
+    }
+
+    /// Whether Table 167's bit 8 is set on `annotation` as this session shows it: the file's own
+    /// `/F` under an import's change, or an added annotation's.
+    #[must_use]
+    pub fn annotation_locked_in_place(&self, document: &Document, annotation: ObjectId) -> bool {
+        let dict = match self.added.iter().find(|added| added.id == annotation) {
+            Some(added) => added.dict.clone(),
+            None => match document.get(annotation).as_dict() {
+                Some(dict) => dict.clone(),
+                None => return false,
+            },
+        };
+        crate::annotation::locked(document, &dict, self.annotation(annotation))
+    }
+
+    /// Every annotation the file states that a person deleted, with the page that held it.
+    pub fn removed(&self) -> impl Iterator<Item = (ObjectId, ObjectId)> + '_ {
+        self.removed.iter().map(|(id, page)| (*id, *page))
+    }
+
+    /// How far a person moved an annotation the file states, where they moved it.
+    #[must_use]
+    pub fn moved_by(&self, annotation: ObjectId) -> Option<[f32; 2]> {
+        self.moved.get(&annotation).copied()
+    }
+
+    /// Forgets every deletion and every move of an annotation the file states: the fourth of the
+    /// clears a replay starts from, beside [`Self::clear_all_additions`].
+    pub fn clear_all_rearrangements(&mut self) {
+        self.removed.clear();
+        self.moved.clear();
+    }
+
+    /// One of the page's annotations as this session shows it: `None` where a person deleted it,
+    /// and moved where they moved it. What every reader of the page's annotations as a person sees
+    /// them goes through, so that a deleted one is neither drawn nor pressed.
+    pub(crate) fn as_shown<'a>(
+        &self,
+        document: &Document,
+        annotation: Option<ObjectId>,
+        dict: &'a Dictionary,
+    ) -> Option<std::borrow::Cow<'a, Dictionary>> {
+        let Some(id) = annotation else {
+            return Some(std::borrow::Cow::Borrowed(dict));
+        };
+        if self.removed.contains_key(&id) {
+            return None;
+        }
+        Some(match self.moved.get(&id) {
+            Some(by) => std::borrow::Cow::Owned(translated(document, dict, *by)),
+            None => std::borrow::Cow::Borrowed(dict),
+        })
+    }
+
+    /// The page an annotation is on and its dictionary, as this session shows it.
+    fn located(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+    ) -> Result<(ObjectId, Dictionary), RearrangeRefusal> {
+        if let Some(added) = self.added.iter().find(|added| added.id == annotation) {
+            return Ok((added.page, added.dict.clone()));
+        }
+        if self.removed.contains_key(&annotation) {
+            return Err(RearrangeRefusal::NotOnAPage);
+        }
+        let page = page_holding(document, annotation).ok_or(RearrangeRefusal::NotOnAPage)?;
+        let dict = document
+            .get(annotation)
+            .as_dict()
+            .cloned()
+            .ok_or(RearrangeRefusal::NotOnAPage)?;
+        Ok((page, dict))
+    }
+}
+
+/// Table 166's `/Subtype`, as its bytes.
+fn subtype(document: &Document, dict: &Dictionary) -> Option<Vec<u8>> {
+    document
+        .get_key(dict, "Subtype")
+        .as_name()
+        .map(|name| name.as_bytes().to_vec())
+}
+
+/// `dict` with every entry [`PLACED`] names moved by `by`, each resolved and written direct.
+///
+/// A coordinate that is not a number is kept as it is: a translation has nothing to add to it,
+/// and the reader that draws the entry says what it makes of it.
+pub(crate) fn translated(document: &Document, dict: &Dictionary, by: [f32; 2]) -> Dictionary {
+    let mut out = dict.clone();
+    for key in PLACED {
+        let value = document.get_key(dict, key);
+        if let Object::Array(_) = value {
+            out.insert(
+                Name::new(key.as_bytes()),
+                translated_array(document, &value, by),
+            );
+        }
+    }
+    out
+}
+
+/// One array of alternating coordinates moved by `by`, or an array of such arrays each moved.
+fn translated_array(document: &Document, value: &Object, by: [f32; 2]) -> Object {
+    let Some(entries) = value.as_array() else {
+        return value.clone();
+    };
+    Object::Array(
+        entries
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| {
+                let entry = document.resolve(entry);
+                match &entry {
+                    Object::Array(_) => translated_array(document, &entry, by),
+                    _ => match entry.as_number() {
+                        Some(number) => {
+                            let offset = if at % 2 == 0 { by[0] } else { by[1] };
+                            Object::Real(number + f64::from(offset))
+                        }
+                        None => entry.clone(),
+                    },
+                }
+            })
             .collect(),
     )
 }

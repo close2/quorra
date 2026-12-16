@@ -53,7 +53,7 @@ pub use annotations::{
     annotation_at, annotation_interacts, annotation_present, hover_changes_appearance, link_at,
     press_changes_appearance,
 };
-pub use comments::{CommentState, ReplyRefusal};
+pub use comments::{CommentState, RearrangeRefusal, ReplyRefusal};
 pub use field_name::{
     FieldAddress, FieldTable, FieldTableIter, NameLinks, NameLinksReader, QualifiedName,
     UnwrittenLink,
@@ -377,6 +377,23 @@ pub struct ViewState {
     /// thing from never having touched it: the first draws nothing and the second draws Table
     /// 166's `/Contents`.
     retyped: BTreeMap<ObjectId, String>,
+    /// Annotations the file states that a person **deleted**, each with the page whose `/Annots`
+    /// held it.
+    ///
+    /// §7.5.6's third kind of change — objects "changed, replaced, or deleted" — and the only one
+    /// that writes no object of its own: the page's `/Annots` is written again without the entry,
+    /// and the annotation is marked free, so its bytes stay in the earlier revision under what the
+    /// person removed (ADR 8125). An annotation this session added is dropped from `added`
+    /// instead, since nothing of it was ever in the file.
+    removed: BTreeMap<ObjectId, ObjectId>,
+    /// How far a person moved each annotation the file states, in default user space, summed
+    /// over every move of it this viewing session.
+    ///
+    /// A translation rather than a rectangle, because Table 166's `/Rect` is not the only entry
+    /// that places an annotation: Table 179's `/QuadPoints`, Table 181's `/Vertices` and the others
+    /// [`comments::translated`] lists move with it, each in the page's default user space. An
+    /// annotation this session added is translated in `added` instead (ADR 8126).
+    moved: BTreeMap<ObjectId, [f32; 2]>,
     /// §7.11.4's embedded files a person **attached** this viewing session, in the order they did.
     ///
     /// The seventh thing in this struct that comes from outside the document, and the second
@@ -471,7 +488,7 @@ pub struct Added {
     /// comment was added by whoever wrote it in the other file: the reader's name is written only
     /// on what the reader made (ADR 4175).
     pub imported: bool,
-    /// Whether a person retyped an imported one in this viewing session.
+    /// Whether a person retyped or moved an imported one in this viewing session.
     ///
     /// Table 166's `/M` is "the date and time when the annotation was most recently modified",
     /// and importing a comment does not modify it: an imported one keeps its author's `/M` until
@@ -1276,6 +1293,8 @@ impl ViewState {
             structure: StructureReading::Asked,
             added: Vec::new(),
             retyped: BTreeMap::new(),
+            removed: BTreeMap::new(),
+            moved: BTreeMap::new(),
             filed: Vec::new(),
             unfiled: Vec::new(),
             modified: None,

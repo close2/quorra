@@ -809,6 +809,12 @@ pub(crate) fn restricted(
                 "this annotation is marked LockedContents (§12.5.3's Table 167, bit 10), so its \
                  contents, a form field's value among them, may not be changed — {tail}"
             ),
+            // Table 167's bit 8: "do not allow the annotation to be deleted or its properties
+            // (including position and size) to be modified by the user" (ADR 8125).
+            Restriction::AnnotationPropertiesLocked => format!(
+                "this annotation is marked Locked (§12.5.3's Table 167, bit 8), so it may not be \
+                 deleted, moved or resized — {tail}"
+            ),
             // §12.11.6, and the number is §12.11.3's: "if the penalty value exceeds 100 then the
             // PDF processor should not attempt to display or process the document." The sentence
             // names the total rather than only the fact, because the clause's own arithmetic is

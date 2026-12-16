@@ -828,6 +828,18 @@ pub(crate) enum Done {
         /// Table 174's state.
         state: pdf_model::view::CommentState,
     },
+    /// An annotation deleted, with its popup and its thread.
+    Delete {
+        /// The annotation named.
+        annotation: ObjectId,
+    },
+    /// An annotation moved, by a distance in the page's **default user space**.
+    Move {
+        /// The annotation moved.
+        annotation: ObjectId,
+        /// The translation.
+        by: [f32; 2],
+    },
 }
 
 impl Done {
@@ -869,7 +881,9 @@ impl Done {
             | Self::SetNoteText { .. }
             | Self::Note { .. }
             | Self::Reply { .. }
-            | Self::State { .. } => None,
+            | Self::State { .. }
+            | Self::Delete { .. }
+            | Self::Move { .. } => None,
         }
     }
 
@@ -887,7 +901,9 @@ impl Done {
             | Self::SetNoteText { .. }
             | Self::Note { .. }
             | Self::Reply { .. }
-            | Self::State { .. } => None,
+            | Self::State { .. }
+            | Self::Delete { .. }
+            | Self::Move { .. } => None,
         }
     }
 }

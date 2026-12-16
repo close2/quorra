@@ -47,6 +47,7 @@ mod polygon_polyline_spec_audit;
 mod popup_page_appearance_audit;
 mod print_intent;
 mod printed_annotations;
+mod rearranging;
 mod replacement;
 mod square_circle_spec_audit;
 mod stored_annotation_blend_spec_audit;

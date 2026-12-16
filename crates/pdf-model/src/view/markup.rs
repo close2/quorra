@@ -746,7 +746,8 @@ impl ViewState {
     }
 
     /// The page's annotations as a person sees them: its `/Annots`, each an indirect dictionary,
-    /// then what this viewing session added to it, in §12.5.5's painting order (ADR 7990).
+    /// then what this viewing session added to it, in §12.5.5's painting order (ADR 7990) — less
+    /// what a person deleted and moved where they moved it (ADRs 8125, 8126).
     ///
     /// What [`crate::popup::popups`] and [`crate::view::annotation_at`] read, so that a note an
     /// import placed has its window and takes a press before a save as it will after one.
@@ -762,7 +763,9 @@ impl ViewState {
             .flatten()
             .filter_map(|entry| {
                 let id = entry.as_reference()?;
-                Some((id, document.resolve(entry).as_dict()?.clone()))
+                let resolved = document.resolve(entry);
+                let shown = self.as_shown(document, Some(id), resolved.as_dict()?)?;
+                Some((id, shown.into_owned()))
             });
         let added = self
             .added_on(page.id)

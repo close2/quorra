@@ -612,13 +612,24 @@ pub enum Restriction {
     /// rather than a reading of it: `Locked` is "do not allow the annotation to be deleted or its
     /// properties (including position and size) to be modified by the user", and its row ends
     /// "\[h]owever, this flag does not restrict changes to the annotation's contents, such as the
-    /// value of a form field". So an annotation carrying bit 8 and not bit 10 may be typed into,
-    /// and nothing here consults bit 8.
+    /// value of a form field". So an annotation carrying bit 8 and not bit 10 may be typed into;
+    /// bit 8 is [`Restriction::AnnotationPropertiesLocked`], asked of a deletion or a move.
     ///
     /// That same sentence is why a field is asked too: a widget's contents include its field's
     /// value, so [`Operation::FillInForm`] asserts this where a widget of the field being filled
     /// sets bit 10 (ADR 3415).
     AnnotationLocked,
+    /// §12.5.3's Table 167 bit 8, `Locked`, asserted by an annotation being deleted or moved.
+    ///
+    /// > (PDF 1.4) If set, do not allow the annotation to be deleted or its properties (including
+    /// > position and size) to be modified by the user.
+    ///
+    /// [`Restriction::AnnotationLocked`]'s twin, and the two rows each say what the other does not
+    /// restrict, so neither is asked of the other's edits: bit 10's "does not restrict deletion
+    /// of the annotation or changes to other annotation properties, such as position and size".
+    /// Asserted against [`Operation::Annotate`] by [`locked_in_place`], beside what [`asserted`]
+    /// says of the document, so that one level decides both (ADR 8125).
+    AnnotationPropertiesLocked,
     /// Requirements §12.11.3's threshold does not admit a penalty for, as §12.11.6 states it:
     ///
     /// > If requirements cannot be met, as determined by the computation of the penalty value as
@@ -738,6 +749,31 @@ pub fn read_only(
 pub fn locked(view: &crate::view::ViewState, group: pdf_syntax::ObjectId) -> Vec<Restriction> {
     if view.group_locked(group) {
         vec![Restriction::LayerLocked]
+    } else {
+        Vec::new()
+    }
+}
+
+/// What Table 167's bit 8 asserts against [`Operation::Annotate`] for a deletion or a move of
+/// these annotations, as the view state stands: [`Restriction::AnnotationPropertiesLocked`] once
+/// where any of them sets it.
+///
+/// Not part of [`asserted`], because [`asserted`]'s annotation is the one whose *contents* are
+/// being changed, and bit 8 "does not restrict changes to the annotation's contents"; and because
+/// an import's `/F` change and an annotation this session added are the view state's (ADR 8125).
+/// Every annotation a deletion takes with it — its popup, its replies — is asked, since each is
+/// an annotation deleted.
+#[must_use]
+pub fn locked_in_place(
+    document: &Document,
+    view: &crate::view::ViewState,
+    annotations: &[pdf_syntax::ObjectId],
+) -> Vec<Restriction> {
+    if annotations
+        .iter()
+        .any(|annotation| view.annotation_locked_in_place(document, *annotation))
+    {
+        vec![Restriction::AnnotationPropertiesLocked]
     } else {
         Vec::new()
     }

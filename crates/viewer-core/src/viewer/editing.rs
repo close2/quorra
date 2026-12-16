@@ -339,7 +339,10 @@ impl Viewer {
             events.push(refused);
             return;
         }
-        let standing = self.standing(id, operation, field_of(&edit), annotation_of(&edit));
+        let standing = match rearranged(&edit) {
+            Some(annotation) => self.rearranging_standing(id, annotation),
+            None => self.standing(id, operation, field_of(&edit), annotation_of(&edit)),
+        };
         // Table 227's and Table 167's `ReadOnly`, asked at their own level beside the edit's own
         // operation: both are restrictions, and the stricter verdict is the one carried out
         // (ADR 4007).
@@ -353,32 +356,8 @@ impl Viewer {
             events.push(refused);
             return;
         }
-        // §12.5.6.6's rectangle and §12.5.6.15's point are measured in the viewport, and the map
-        // out of it needs the viewport's size and the display's scale — this type's rather than
-        // an open document's. Taken before the mutable borrow, because the two cannot be held at
-        // once.
-        let (drag, dropped) = match &edit {
-            crate::command::Edit::FreeText { from, to, .. } => {
-                let Some(open) = self.focused() else { return };
-                let (Some((_, from)), Some((_, to))) =
-                    (self.user_space(open, *from), self.user_space(open, *to))
-                else {
-                    return;
-                };
-                (Some([from, to]), None)
-            }
-            crate::command::Edit::Attach {
-                home: crate::command::AttachHome::Page { at },
-                ..
-            }
-            | crate::command::Edit::Note { at, .. } => {
-                let Some(open) = self.focused() else { return };
-                let Some(dropped) = self.user_space(open, *at) else {
-                    return;
-                };
-                (None, Some(dropped))
-            }
-            _ => (None, None),
+        let Some((drag, dropped)) = self.mapped(&edit) else {
+            return;
         };
         let Some(open) = self.focused_mut() else {
             return;
@@ -437,6 +416,51 @@ impl Viewer {
                 });
             }
         }
+    }
+
+    /// The viewport points an edit names, mapped into the page's default user space: a drag's two
+    /// ends and a dropped point, each `None` for an edit that names neither. `None` altogether where
+    /// a point the edit needs is on no page, or a move's ends are on two.
+    fn mapped(&self, edit: &crate::command::Edit) -> Option<Mapped> {
+        // §12.5.6.6's rectangle and §12.5.6.15's point are measured in the viewport, and the map
+        // out of it needs the viewport's size and the display's scale — this type's rather than
+        // an open document's. Taken before the mutable borrow, because the two cannot be held at
+        // once.
+        Some(match edit {
+            crate::command::Edit::FreeText { from, to, .. } => {
+                let open = self.focused()?;
+                let (Some((_, from)), Some((_, to))) =
+                    (self.user_space(open, *from), self.user_space(open, *to))
+                else {
+                    return None;
+                };
+                (Some([from, to]), None)
+            }
+            // A move's two ends, each into the page's default user space; a drag that leaves the
+            // page it began on moves nothing, since the two ends are then in two spaces.
+            crate::command::Edit::Move { from, to, .. } => {
+                let open = self.focused()?;
+                let (Some((from_page, from)), Some((to_page, to))) =
+                    (self.user_space(open, *from), self.user_space(open, *to))
+                else {
+                    return None;
+                };
+                if from_page != to_page {
+                    return None;
+                }
+                (Some([from, to]), None)
+            }
+            crate::command::Edit::Attach {
+                home: crate::command::AttachHome::Page { at },
+                ..
+            }
+            | crate::command::Edit::Note { at, .. } => {
+                let open = self.focused()?;
+                let dropped = self.user_space(open, *at)?;
+                (None, Some(dropped))
+            }
+            _ => (None, None),
+        })
     }
 
     /// [`Command::Answer`]: settles the edit [`Event::Asking`] held.
@@ -756,6 +780,30 @@ impl Viewer {
             Operation::ChangeReadOnly,
             Self::worded(id, Operation::ChangeReadOnly, level.verdict(restrictions)),
         ))
+    }
+
+    /// What the reader's level for annotating says of a deletion or a move of `annotation`: what
+    /// the document asserts against [`pdf_model::restriction::Operation::Annotate`], and Table
+    /// 167's bit 8 on every annotation the edit would take away or move, under the one level
+    /// (ADR 8125). Bit 10 is not asked, its row saying it "does not restrict deletion of the
+    /// annotation or changes to other annotation properties, such as position and size".
+    pub(super) fn rearranging_standing(&self, id: DocumentId, annotation: ObjectId) -> Standing {
+        use pdf_model::restriction::{Operation, asserted, locked_in_place};
+        let Some(open) = self.focused() else {
+            return Standing::Proceed;
+        };
+        let touched = open
+            .view
+            .removal(&open.document, annotation)
+            .map_or_else(|_| vec![annotation], |(_, gone)| gone);
+        let mut restrictions = asserted(&open.document, Operation::Annotate, None, None);
+        restrictions.extend(locked_in_place(&open.document, &open.view, &touched));
+        let level = self
+            .restrictions
+            .under(open.restrictions)
+            .level(Operation::Annotate)
+            .level();
+        Self::worded(id, Operation::Annotate, level.verdict(restrictions))
     }
 
     /// One verdict, worded for a person: [`Self::verdict_of`]'s second half, for a caller that
@@ -1196,6 +1244,10 @@ fn stricter(
     }
 }
 
+/// An edit's drag, already in default user space, and its dropped point with the page's index —
+/// what `Open::resolve` takes beside the edit.
+type Mapped = (Option<[(f32, f32); 2]>, Option<(usize, (f32, f32))>);
+
 /// Which of §7.6.4.1's operations an [`crate::Edit`] is.
 ///
 /// The one place a host's vocabulary is mapped onto the standard's, so that the two enums stay
@@ -1221,8 +1273,11 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
         // taking one out. `AttachHome` carries the argument. ADR 0814.
         //
         // A note, a reply and a state are text annotations added (§12.5.6.4), bit 6's again, and
-        // Table 257 level 3's "annotation creation" (ADR 8069).
+        // Table 257 level 3's "annotation creation" (ADR 8069). Deleting and moving one are its
+        // "deletion, and modification", and bit 6's "modify" (ADRs 8125, 8126).
         crate::command::Edit::Markup { .. }
+        | crate::command::Edit::Delete { .. }
+        | crate::command::Edit::Move { .. }
         | crate::command::Edit::FreeText { .. }
         | crate::command::Edit::SetFreeText { .. }
         | crate::command::Edit::SetNoteText { .. }
@@ -1289,6 +1344,23 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
                 to.number, to.generation
             )
         }
+        // A deletion or a move the model would decline, said before the log (ADRs 8125, 8126).
+        crate::command::Edit::Delete { annotation } => {
+            let refused = open.view.removal(&open.document, *annotation).err()?;
+            format!(
+                "annotation {} {}: {refused} — nothing was deleted",
+                annotation.number, annotation.generation
+            )
+        }
+        crate::command::Edit::Move { annotation, .. } => {
+            let refused = open
+                .view
+                .move_refused(&open.document, *annotation, [0.0, 0.0])?;
+            format!(
+                "annotation {} {}: {refused} — nothing was moved",
+                annotation.number, annotation.generation
+            )
+        }
         crate::command::Edit::Detach { name }
             if !open.view.attachment_named(&open.document, name) =>
         {
@@ -1319,8 +1391,20 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
         | crate::command::Edit::Note { .. }
         | crate::command::Edit::Reply { .. }
         | crate::command::Edit::State { .. }
+        | crate::command::Edit::Delete { .. }
+        | crate::command::Edit::Move { .. }
         | crate::command::Edit::Attach { .. }
         | crate::command::Edit::Detach { .. } => None,
+    }
+}
+
+/// The annotation a deletion or a move names, which [`Viewer::rearranging_standing`] asks Table
+/// 167's bit 8 of in place of [`annotation_of`]'s bit 10.
+fn rearranged(edit: &crate::command::Edit) -> Option<ObjectId> {
+    match edit {
+        crate::command::Edit::Delete { annotation }
+        | crate::command::Edit::Move { annotation, .. } => Some(*annotation),
+        _ => None,
     }
 }
 
@@ -1338,7 +1422,10 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
         //
         // A reply or a state answers an annotation without changing it: what it adds is an
         // annotation of its own, so Table 167's bit 10 on the one answered is not asked (ADR 8069).
+        // A deletion or a move changes no contents, and is asked bit 8 by `rearranged` instead.
         crate::command::Edit::SetField { .. }
+        | crate::command::Edit::Delete { .. }
+        | crate::command::Edit::Move { .. }
         | crate::command::Edit::ChooseFile { .. }
         | crate::command::Edit::Markup { .. }
         | crate::command::Edit::FreeText { .. }
