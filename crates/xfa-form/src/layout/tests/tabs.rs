@@ -143,7 +143,7 @@ fn example_2_17_with_a_rule_fills_the_room_with_one_rule() {
             let want = want.map(|(style, thickness)| LeaderRule {
                 style,
                 thickness,
-                from_margin: 5.0,
+                from_grid: 5.0,
             });
             assert_eq!(run.rule, want, "{leader}: {run:?}");
             if run.rule.is_some() {

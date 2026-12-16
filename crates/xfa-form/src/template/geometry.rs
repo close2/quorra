@@ -535,9 +535,6 @@ pub struct Para {
     /// and leader, in chapter 2's grammar (pages 61–64), which chapter 27's `xfa-tab-stops`
     /// shares (page 1208).
     pub tab_stops: Vec<TabStop>,
-    /// Whether a `tabStops` leader asks to be aligned to the page, which this layout lays on the
-    /// margin's grid instead and says so.
-    pub leader_to_page: bool,
 }
 
 impl Para {
@@ -607,8 +604,9 @@ impl Para {
                 }
             },
         };
-        // A stop's relative lengths are the container's font's ems, taken when it is laid out.
-        let (tab_stops, leader_to_page) = para
+        // A stop's relative lengths are the container's font's ems, taken when it is laid out;
+        // each leader carries its own alignment (`Leader::to_page`), which the layout places.
+        let (tab_stops, _) = para
             .attribute("tabStops")
             .map_or_else(Default::default, |value| tab_stops(value, Linear::ROOT));
         Self {
@@ -624,7 +622,6 @@ impl Para {
             widows,
             tab_default,
             tab_stops,
-            leader_to_page,
         }
     }
 }

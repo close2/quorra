@@ -172,6 +172,7 @@ impl Plan {
                         advance: width,
                         decoration: super::Decoration::default(),
                         rule: None,
+                        page_leader: None,
                     }
                 });
                 (

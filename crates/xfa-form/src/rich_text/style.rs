@@ -458,6 +458,9 @@ pub struct Leader {
     /// `leaderPatternWidth`, the least repetition width; the effective one is the larger of this
     /// and the pattern's own.
     pub width: Option<Linear>,
+    /// Whether its `leaderAlignment` is `page`: its cycles lie "as though it started at the right
+    /// edge of the page" (page 65), not on the margin's grid that `none` leaves to the processor.
+    pub to_page: bool,
 }
 
 /// A leader's pattern: chapter 2's `dots`, `rule` and `use-content` (`space` is no leader).
@@ -613,6 +616,11 @@ pub fn apply(
 
 /// The note a string stating `kerning-mode:pair` carries until a layout kerns it.
 pub const PAIR_KERNING: &str = "kerning-mode:pair";
+
+/// How a stops property's leader aligned to the page is noted, after the property's name: a
+/// field's appearance does not know the page's edge (page 65); the form's layout places it, by
+/// [`Leader::to_page`], and does not decline the note.
+pub(crate) const LEADER_TO_PAGE: &str = "'s leader alignment to the page";
 
 /// One character property, applied; `false` where the name is not one.
 fn character_property(
@@ -805,7 +813,7 @@ fn block_property(
             let (stops, page_aligned) = tab_stops(value, character.size);
             block.tab_stops = stops;
             if page_aligned {
-                unapplied.note(format!("{name}'s leader alignment to the page"));
+                unapplied.note(format!("{name}{LEADER_TO_PAGE}"));
             }
         }
         // Chapter 27's flow controls between content regions (pages 1192 to 1197): a field's
@@ -823,8 +831,9 @@ fn block_property(
 /// The grammar is chapter 2's: `[alignment] [leader] location`, repeated, the alignment `left` by
 /// default. `before` and `after` are the edges in the direction the text reads, which for text
 /// read left to right are `right` and `left`. A leader's `leaderAlignment` of `page` aligns its
-/// cycles as though the leader began at the page's right edge, an edge a field's appearance does
-/// not know; its cycles are laid on the margin's grid as `none`'s are, and the alignment is said.
+/// cycles as though the leader began at the page's right edge ([`Leader::to_page`]), which the
+/// form's layout places; a field's appearance does not know that edge, lays them on the margin's
+/// grid as `none`'s are, and says so by the answer's second half.
 pub(crate) fn tab_stops(value: &str, size: Linear) -> (Vec<TabStop>, bool) {
     let mut stops = Vec::new();
     let mut page_aligned = false;
@@ -887,7 +896,8 @@ pub(crate) fn tab_stops(value: &str, size: Linear) -> (Vec<TabStop>, bool) {
 }
 
 /// One `leader(…)` function: its pattern, read by chapter 2's tables (pages 63 and 64), then its
-/// optional `leaderAlignment` and `leaderPatternWidth`; and whether the alignment is `page`.
+/// optional `leaderAlignment` and `leaderPatternWidth`; and whether a leader that draws something
+/// is aligned to the page — a blank one has no cycles to align.
 ///
 /// `None` for the blank patterns — `space()`, a rule of style `none`, and content that is one
 /// space, which the chapter calls equivalent to `space()` — and for a pattern
@@ -943,7 +953,7 @@ fn read_leader(stated: &str, size: Linear) -> (Option<Leader>, bool) {
         "rule" => {
             let mut words = arguments.split_whitespace();
             let style = match words.next().map(str::to_ascii_lowercase).as_deref() {
-                Some("none") => return (None, page),
+                Some("none") => return (None, false),
                 Some("dashed") => RuleStyle::Dashed,
                 Some("dotted") => RuleStyle::Dotted,
                 // `solid`, and the three the chapter lets a processor render as solid.
@@ -959,13 +969,20 @@ fn read_leader(stated: &str, size: Linear) -> (Option<Leader>, bool) {
                 .trim()
                 .trim_matches(|quote| quote == '"' || quote == '\'');
             if content.is_empty() || content == " " {
-                return (None, page);
+                return (None, false);
             }
             LeaderPattern::Content(content.to_owned())
         }
-        _ => return (None, page),
+        _ => return (None, false),
     };
-    (Some(Leader { pattern, width }), page)
+    (
+        Some(Leader {
+            pattern,
+            width,
+            to_page: page,
+        }),
+        page,
+    )
 }
 
 /// `font-size`, against the parent's size.

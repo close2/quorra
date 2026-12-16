@@ -290,3 +290,45 @@ fn a_rule_leader_is_drawn_across_its_room_in_the_text_s_colour() {
         );
     }
 }
+
+/// A rule leader aligned to the page (page 65: "aligned as though it started at the right edge of
+/// the page"): the dashed rule of the test above, in a draw whose margin lies at 73, so that its
+/// room runs from 80.22 to the stop at 145. The letter page's right edge, 612, is a multiple of
+/// the four-point cycle, so the whole cycles start at 84 to 140 — where the margin's grid would
+/// start them at 81 to 141 (ADR 8013).
+#[test]
+fn a_rule_leader_aligned_to_the_page_counts_its_dashes_from_the_page_s_edge() {
+    let document = form(
+        LETTER,
+        "<draw name=\"D\" x=\"73pt\" y=\"1in\"><font typeface=\"Helvetica\" size=\"10pt\"/>\
+         <para tabStops=\"left leader(rule(dashed 1pt) page) 1in\"/><value><text>H\tH</text>\
+         </value></draw>",
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    assert_eq!(generated.declined, []);
+    let starts: Vec<f32> = generated
+        .list
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            Command::Fill {
+                path,
+                transform,
+                paint: Paint::Solid(_),
+                ..
+            } if near(transform.a, 1.0) => path.bounds(*transform).map(|bar| bar.min.x),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<f32> = (21..36_u8).map(|cycle| 4.0 * f32::from(cycle)).collect();
+    assert_eq!(starts.len(), expected.len(), "{starts:?}");
+    assert!(
+        starts
+            .iter()
+            .zip(&expected)
+            .all(|(at, want)| near(*at, *want)),
+        "{starts:?} is not {expected:?}"
+    );
+}

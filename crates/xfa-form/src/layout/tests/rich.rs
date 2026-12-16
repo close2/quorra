@@ -405,6 +405,6 @@ fn a_rule_leader_fills_its_room_in_rich_text() {
         rule.thickness.is_some_and(|thickness| near(thickness, 1.0)),
         "{rule:?}"
     );
-    assert!(near(rule.from_margin, 5.0), "{rule:?}");
+    assert!(near(rule.from_grid, 5.0), "{rule:?}");
     assert!(runs.get(1).is_some_and(|run| near(run.advance, 67.0)));
 }

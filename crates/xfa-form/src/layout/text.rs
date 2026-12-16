@@ -8,10 +8,11 @@
 //! it: Basic Latin's and Latin-1's printable characters and the soft hyphen, Latin Extended-A's
 //! letters, General Punctuation's hyphens, dashes, quotation marks, bullets and leaders (U+2010 to
 //! U+2027), its zero-width space, joiners and word joiner, U+FEFF, the breaking spaces, U+25CC and
-//! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Hebrew, the combining marks' blocks,
+//! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Hebrew, Arabic, Syriac, Thaana, the
+//! combining marks' blocks,
 //! the Brahmic scripts, Hangul, the CJK blocks with their punctuation, kana, ideographs and
-//! full-width forms, the South-East Asian scripts, and the blocks emoji are drawn from (ADRs 7942
-//! and 7981). Every rule from `LB7` to `LB31` is taken but `LB20`, which reads only `CB`, a class
+//! full-width forms, the South-East Asian scripts, and the blocks emoji are drawn from (ADRs 7942,
+//! 7981 and 8014). Every rule from `LB7` to `LB31` is taken but `LB20`, which reads only `CB`, a class
 //! no character it reads holds; `LB4` to `LB6` read the hard breaks, which end a record before
 //! this module sees it. [`unread_break_class`] names
 //! a character outside that set, so that the layout can decline a broken record that holds one
@@ -887,8 +888,8 @@ mod tests {
     }
 
     /// Every character of Basic Latin, Latin-1 and Latin Extended-A is read, the soft hyphen among
-    /// them; Greek, Cyrillic, Hebrew, Hangul, Devanagari, the CJK ideographs and the emoji are read,
-    /// Arabic is not.
+    /// them; Greek, Cyrillic, Hebrew, Arabic, Hangul, Devanagari, the CJK ideographs and the emoji
+    /// are read, Armenian is not.
     #[test]
     fn latin_1_and_extended_a_are_read_with_the_soft_hyphen() {
         for c in (' '..='~').chain('\u{A0}'..='\u{17F}') {
@@ -898,6 +899,7 @@ mod tests {
             '\u{3B1}',
             '\u{416}',
             '\u{5D0}',
+            '\u{627}',
             '\u{AC00}',
             '\u{915}',
             '\u{4E00}',
@@ -907,7 +909,7 @@ mod tests {
         ] {
             assert!(class(c).is_some(), "{c:?}");
         }
-        assert!(class('\u{627}').is_none());
+        assert!(class('\u{531}').is_none());
     }
 
     /// `LB7`, `LB8` and `LB11`: no break before a zero-width space, one after it even past spaces;
@@ -973,6 +975,35 @@ mod tests {
         assert_eq!(cut("\u{5D0}-\u{5D1}"), ["\u{5D0}-", "\u{5D1}"]);
         assert_eq!(cut("a/\u{5D0}"), ["a/\u{5D0}"]);
         assert_eq!(cut("a/b"), ["a/", "b"]);
+    }
+
+    /// Arabic, as `LineBreak.txt` 18.0.0 classes it, reads by the rules other scripts take: words
+    /// break at their spaces (`LB18`) and not within (`LB28`), a harakah (U+064E, `CM`) stays on
+    /// its letter (`LB9`); the Arabic-Indic digits hold to the percent sign (U+066A, `PO`), the
+    /// rial sign (U+FDFC, `PO`) and the Arabic comma (U+060C, `IS`) as `LB25` holds a number; the
+    /// Arabic full stop (U+06D4, `EX`) is held to what precedes it (`LB13`); and the ornate
+    /// parentheses, U+FD3F `OP` and U+FD3E `CL` as the file gives them for text read right to left,
+    /// hold what they enclose (`LB14`, `LB13`).
+    #[test]
+    fn arabic_breaks_at_its_spaces_and_holds_its_numbers() {
+        assert_eq!(
+            cut("\u{633}\u{644}\u{627}\u{645} \u{639}\u{644}\u{64A}\u{643}\u{645}"),
+            [
+                "\u{633}\u{644}\u{627}\u{645} ",
+                "\u{639}\u{644}\u{64A}\u{643}\u{645}"
+            ]
+        );
+        for text in [
+            "\u{643}\u{64E}\u{62A}\u{64E}\u{628}\u{64E}",
+            "\u{665}\u{660}\u{66A}",
+            "\u{661}\u{660}\u{660}\u{FDFC}",
+            "\u{661}\u{60C}\u{662}",
+            "\u{645}\u{631}\u{62D}\u{628}\u{627}\u{6D4}",
+            "\u{FD3F}\u{661}\u{662}\u{FD3E}",
+        ] {
+            assert_eq!(cut(text), [text], "{text:?}");
+            assert_eq!(super::unread_break_class(text), None, "{text:?}");
+        }
     }
 
     /// `LB26` keeps a Korean syllable block of conjoining jamos together, and an LV syllable with a

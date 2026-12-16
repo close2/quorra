@@ -135,3 +135,21 @@ pub(super) fn cycles(from: f64, to: f64, cycle: f64) -> Vec<f64> {
     }
     out
 }
+
+/// A leader's `pattern`, `own` wide, at each start of `starts`, whole repetitions `cycle` apart
+/// (page 64): one run of all of them where the pattern fills its repetition, a run for each where
+/// blank space pads it, as `(start, text)`.
+pub(super) fn repetitions(
+    pattern: &str,
+    own: f64,
+    cycle: f64,
+    starts: &[f64],
+) -> Vec<(f64, String)> {
+    if own >= cycle {
+        starts
+            .first()
+            .map_or_else(Vec::new, |&at| vec![(at, pattern.repeat(starts.len()))])
+    } else {
+        starts.iter().map(|&at| (at, pattern.to_owned())).collect()
+    }
+}

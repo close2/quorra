@@ -276,9 +276,9 @@ fn decorate(
 /// color"), with the choices ADR 1660 made for the same leader in a field's rich text, where the
 /// pages state none: the rule is centred on the baseline, as thick as an underline where the stop
 /// states no `ruleThickness`; a dash is two thicknesses long in a cycle of four, a dot a square
-/// one thickness across in a cycle of two; and the cycles are whole ones on a grid from the margin
-/// (page 65: "The XFA processor does not render these partial cycles"), so that leaders on
-/// different lines line up.
+/// one thickness across in a cycle of two; and the cycles are whole ones on the grid the layout
+/// names, from the margin or from the page's edge (page 65: "The XFA processor does not render
+/// these partial cycles"), so that leaders on different lines line up.
 fn leader_rule(
     list: &mut DisplayList,
     run: &layout::TextRun,
@@ -300,12 +300,12 @@ fn leader_rule(
     if to <= from {
         return;
     }
-    let margin = from - rule.from_margin;
+    let origin = from - rule.from_grid;
     let cycles = |cycle: f64, piece: f64| -> Vec<(f64, f64)> {
-        let mut index = ((from - margin) / cycle - CYCLE_SLACK).ceil();
+        let mut index = ((from - origin) / cycle - CYCLE_SLACK).ceil();
         let mut pieces = Vec::new();
-        while margin + (index + 1.0) * cycle <= to + CYCLE_SLACK && pieces.len() < MOST_CYCLES {
-            let at = margin + index * cycle;
+        while origin + (index + 1.0) * cycle <= to + CYCLE_SLACK && pieces.len() < MOST_CYCLES {
+            let at = origin + index * cycle;
             pieces.push((at, at + piece));
             index += 1.0;
         }

@@ -15,6 +15,7 @@ use crate::xml::parse;
 mod barcodes;
 mod flowed;
 mod leaders;
+mod page_aligned;
 mod page_sets;
 mod paginated;
 mod rich;
@@ -561,8 +562,9 @@ fn a_caption_s_text_wraps_in_its_reserve() {
 }
 
 /// What this slice does not set is declined by name: `radix` alignment (page 60), and a broken
-/// line holding a character whose UAX #14 class page 56's breaking does not read — here an Arabic
-/// letter. A tab (page 61), a hyphen, Basic Latin's punctuation and Greek are read.
+/// line holding a character whose UAX #14 class page 56's breaking does not read — here an
+/// Armenian letter. A tab (page 61), a hyphen, Basic Latin's punctuation, Greek and Arabic are
+/// read.
 #[test]
 fn radix_and_unread_break_classes_are_declined_by_name() {
     let (_, layout) = laid(
@@ -573,6 +575,8 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
          <draw name=\"Greek\" y=\"4in\" w=\"20pt\"><value><text>ab \u{3b1}\u{3b2} ef</text></value>\
          </draw>\
          <draw name=\"Arabic\" y=\"5in\" w=\"20pt\"><value><text>ab \u{627}\u{628} ef</text>\
+         </value></draw>\
+         <draw name=\"Armenian\" y=\"6in\" w=\"20pt\"><value><text>ab \u{531}\u{532} ef</text>\
          </value></draw>",
     );
     let objects: Vec<&str> = layout
@@ -580,7 +584,7 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
         .iter()
         .map(|remark| remark.object.as_str())
         .collect();
-    assert_eq!(objects, ["Radix", "Arabic"]);
+    assert_eq!(objects, ["Radix", "Armenian"]);
 }
 
 /// UAX #14 section 5.4 and XFA 3.3 page 66: a line broken after a soft hyphen shows a hyphenation

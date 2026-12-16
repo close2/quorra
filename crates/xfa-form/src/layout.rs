@@ -85,8 +85,8 @@
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
 //! layout does not read — rich text — an inline caption before a
-//! content that is not text, `radix` alignment, a tab stop's leader aligned to the page, and a
-//! broken line holding a character whose UAX #14 class page 56's breaking does
+//! content that is not text, `radix` alignment, a tab leader aligned to the page in rotated text,
+//! and a broken line holding a character whose UAX #14 class page 56's breaking does
 //! not read. A choice list displayed open (page 653) is placed closed and said to be; a check box with no `items` has no on value to read (page 759) and is said to be. A
 //! signature widget is its frame with no content (page 1517 leaves its content to the
 //! implementation) and is named in [`Layout::signatures`], because the signed state it displays
@@ -102,6 +102,7 @@
 use std::collections::BTreeMap;
 
 pub use barcode::{BarcodeRefusal, PlacedBarcode};
+use page_aligned::PageLeader;
 
 use crate::locale::LocaleSet;
 use crate::merge::{BoundItems, FormDom, FormNode, Property};
@@ -112,11 +113,6 @@ use crate::template::{
     Margin, Mark, Member, Para, Placement, Presence, Rgb, Shape, Strategy, Template, VAlign,
     Widget, measurement,
 };
-
-/// What a `tabStops` leader aligned to the page is declined by (page 65's `leaderAlignment`):
-/// this layout lays every leader's repetitions on its paragraph's margin.
-const LEADER_TO_PAGE: &str = "aligns a tab leader to the page (page 65), which this layout lays \
-                              on the paragraph's margin instead";
 
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
 /// declined with: pages 283–284 give `hAlign` in `lr-tb` and `rl-tb` parents only as examples
@@ -245,6 +241,9 @@ pub struct TextRun {
     /// run is that room: its text is empty, and the rule runs from [`Self::x`] across
     /// [`Self::advance`] on [`Self::baseline`] in the font's colour.
     pub rule: Option<LeaderRule>,
+    /// A tab leader aligned to the page whose room this run is, until the layout's last pass lays
+    /// its cycles on the page's grid (page 65, [`page_aligned`]); `None` in every finished layout.
+    pub(crate) page_leader: Option<PageLeader>,
 }
 
 /// A tab leader's rule (XFA 3.3 pages 63–64): `rule(ruleStyle [ruleThickness])`, "drawn in the
@@ -259,10 +258,12 @@ pub struct LeaderRule {
     /// `ruleThickness` in points, where the stop states one; where it states none the host draws
     /// the rule as thick as its underline.
     pub thickness: Option<f64>,
-    /// How far the room starts from the margin the stops are measured from: a dashed or dotted
-    /// rule's repetitions are counted from that margin, so that leaders on different lines line
-    /// up, as the text leaders' are (page 65's `leaderAlignment` `none`, ADR 1722).
-    pub from_margin: f64,
+    /// How far the room starts from the origin of the grid a dashed or dotted rule's repetitions
+    /// are counted on, so that leaders on different lines line up as the text leaders' do: the
+    /// margin the stops are measured from (page 65's `leaderAlignment` `none`, ADR 1722), or the
+    /// page's right edge, from which a leader aligned to the page lies to the left (`page`, ADR
+    /// 8013), so that this distance is then negative.
+    pub from_grid: f64,
 }
 
 /// The lines chapter 27's `text-decoration` draws with a run (page 1208): "Underlining is
@@ -489,6 +490,8 @@ fn lay_out_counting(
     if let Some(root) = run.form.iter().position(|node| node.parent.is_none()) {
         run.paginate(root)?;
     }
+    // Only now is every node where it stays, and so every page's edge known to its leaders.
+    page_aligned::align(&mut run.layout, template, metrics);
     Ok((run.layout, run.looked_at))
 }
 
@@ -1669,18 +1672,7 @@ impl Run<'_> {
 
     /// Declines `what` of the node copied from `source`, by its name.
     fn remark_on(&mut self, source: Source, what: &'static str) {
-        let object = match source {
-            Source::Container { template: at, .. } | Source::Laid(at) => {
-                self.template.get(at).map(label)
-            }
-            Source::Draw(at) => self.template.draw(at).map(|draw| {
-                // not a repair: a remark's label for a nameless draw is its class.
-                draw.name.clone().unwrap_or_else(|| "draw".to_owned())
-            }),
-            Source::PageArea(_) | Source::ContentArea(_) => None,
-        };
-        // not a repair: a flowing container's members are containers and draws, each named.
-        let object = object.unwrap_or_else(|| "?".to_owned());
+        let object = named(self.template, source);
         self.layout.declined.push(Remark { object, what });
     }
 
@@ -1702,14 +1694,11 @@ impl Run<'_> {
         if text.is_empty() {
             return None;
         }
-        let unset = [
-            (para.h_align == HAlign::Radix).then_some(
+        if para.h_align == HAlign::Radix {
+            self.declined(
+                object,
                 "aligns its text on the radix (page 60), which this layout does not set yet",
-            ),
-            (text.contains('\t') && para.leader_to_page).then_some(LEADER_TO_PAGE),
-        ];
-        for what in unset.into_iter().flatten() {
-            self.declined(object, what);
+            );
         }
         let room = limit.map(|limit| limit - para.margin_left - para.margin_right);
         let mut lines = Vec::new();
@@ -1865,6 +1854,7 @@ impl Run<'_> {
                         advance: placed.advance,
                         decoration: Decoration::default(),
                         rule: placed.rule,
+                        page_leader: placed.page_leader,
                     };
                     (run, paragraph)
                 }));
@@ -1893,6 +1883,7 @@ impl Run<'_> {
                     advance: line.advance,
                     decoration: Decoration::default(),
                     rule: None,
+                    page_leader: None,
                 },
                 paragraph,
             ));
@@ -1939,6 +1930,7 @@ impl Run<'_> {
                 advance,
                 decoration: Decoration::default(),
                 rule: None,
+                page_leader: None,
             });
             x += advance + spaces * blank;
         }
@@ -2052,9 +2044,6 @@ impl Run<'_> {
         para: &Para,
         limit: Option<f64>,
     ) -> Measured {
-        if para.leader_to_page {
-            self.declined(object, LEADER_TO_PAGE);
-        }
         let radix = self.radix(object);
         let mut unread_breaks = false;
         let block = rich::measure(
@@ -2556,6 +2545,21 @@ fn bound_item<'i>(items: &'i BoundItems, value: &str) -> Option<&'i str> {
     items.labels.get(at).map(String::as_str)
 }
 
+/// The name a remark gives the object `source` is a copy of: its container's or draw's name, or
+/// its class where it has none.
+fn named(template: &Template, source: Source) -> String {
+    let object = match source {
+        Source::Container { template: at, .. } | Source::Laid(at) => template.get(at).map(label),
+        Source::Draw(at) => template.draw(at).map(|draw| {
+            // not a repair: a remark's label for a nameless draw is its class.
+            draw.name.clone().unwrap_or_else(|| "draw".to_owned())
+        }),
+        Source::PageArea(_) | Source::ContentArea(_) => None,
+    };
+    // not a repair: a remark is made of containers and draws, each named; `?` stands for none.
+    object.unwrap_or_else(|| "?".to_owned())
+}
+
 /// A container's name, or its class where it has none (page 96's `#class`).
 fn label(container: &Container) -> String {
     // not a repair: a remark's label for a nameless container is its class, as page 96's `#class`
@@ -2568,6 +2572,7 @@ fn label(container: &Container) -> String {
 
 mod barcode;
 mod leaders;
+mod page_aligned;
 mod paginate;
 mod rich;
 mod table;

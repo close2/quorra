@@ -18,11 +18,11 @@ use std::borrow::Cow;
 
 use super::tabs::{self, Stops};
 use super::text;
-use super::{Decoration, LeaderRule, LineMetrics, TextMetrics, TextRun};
+use super::{Decoration, LeaderRule, LineMetrics, PageLeader, TextMetrics, TextRun};
 use crate::rich_text::markup::{self, Embed, ListIndent, Piece, ReadPast, RichText};
 use crate::rich_text::style::{
-    Align, Block as Formatting, Character, Kerning, Leader, LeaderPattern, Linear, NORMAL_STRETCH,
-    PAIR_KERNING, Spacing, TabStop, VerticalAlign,
+    Align, Block as Formatting, Character, Kerning, LEADER_TO_PAGE, Leader, LeaderPattern, Linear,
+    NORMAL_STRETCH, PAIR_KERNING, Spacing, TabStop, VerticalAlign,
 };
 use crate::template::{Font, HAlign, Para, VAlign};
 
@@ -87,13 +87,10 @@ pub(super) fn read(
         }
     }
     // Pair kerning is declined by its own name where a run states it, below, and each embedded
-    // object by its own resolution, above.
-    if rich
-        .unapplied
-        .0
-        .iter()
-        .any(|noted| *noted != PAIR_KERNING && !noted.contains("xfa:embed"))
-    {
+    // object by its own resolution, above; a leader aligned to the page is placed (ADR 8013).
+    if rich.unapplied.0.iter().any(|noted| {
+        *noted != PAIR_KERNING && !noted.contains("xfa:embed") && !noted.ends_with(LEADER_TO_PAGE)
+    }) {
         declined.push(
             "states a rich text property chapter 27 names (page 1187) that this reader does not \
              carry out",
@@ -213,6 +210,8 @@ struct Segment {
     /// The rule a leader draws across this segment, which is then the leader's room and holds no
     /// text.
     rule: Option<LeaderRule>,
+    /// The leader aligned to the page whose room this segment is, which then holds no text.
+    page: Option<PageLeader>,
 }
 
 /// One line of rich text, measured.
@@ -567,12 +566,14 @@ pub(super) struct PlainTabbed {
 }
 
 /// One run of a plain-text line that holds a tab: its characters, its offset from where the line
-/// starts, its advance, and the rule it carries where it is a rule leader's room.
+/// starts, its advance, and the rule or the page-aligned leader it carries where it is a leader's
+/// room.
 pub(super) struct TabbedRun {
     pub(super) text: String,
     pub(super) x: f64,
     pub(super) advance: f64,
     pub(super) rule: Option<LeaderRule>,
+    pub(super) page_leader: Option<PageLeader>,
 }
 
 /// A plain-text `record` that holds a tab, in `font`, laid out stop by stop as [`tabbed`] lays
@@ -619,6 +620,7 @@ pub(super) fn plain_tabbed(
                     x: segment.x,
                     advance: segment.advance,
                     rule: segment.rule,
+                    page_leader: segment.page,
                 })
                 .collect(),
             advance: line.advance,
@@ -639,7 +641,8 @@ pub(super) fn para_stops<'a>(para: &'a Para, font: &Font) -> Stops<'a> {
 /// `dots()` is drawn as the font's full stop, which page 63 permits ("free to draw the rule
 /// graphically or using text"). A rule is one run across the whole room, holding no text and
 /// carrying the rule, its thickness taken against the font's size (page 64: "a relative
-/// measurement"), which the host draws (ADR 7941).
+/// measurement"), which the host draws (ADR 7941). A leader aligned to the page is that one run
+/// for any pattern, carrying its [`PageLeader`], until its page's edge is known (ADR 8013).
 fn leader_runs(
     leader: &Leader,
     from: f64,
@@ -648,26 +651,30 @@ fn leader_runs(
     font: &Font,
     metrics: &dyn TextMetrics,
 ) -> Vec<Segment> {
+    if to <= from {
+        return Vec::new();
+    }
+    // The room as one run holding no text: a rule's, and a page-aligned leader's until its page
+    // is placed (ADR 8013).
+    let room = |rule: Option<LeaderRule>, page: Option<PageLeader>| Segment {
+        text: String::new(),
+        font: font.clone(),
+        x: from - indent,
+        advance: to - from,
+        decoration: Decoration::default(),
+        rule,
+        page,
+    };
     let pattern = match &leader.pattern {
         LeaderPattern::Dots => ".",
         LeaderPattern::Content(content) => content.as_str(),
         LeaderPattern::Rule { style, thickness } => {
-            if to <= from {
-                return Vec::new();
-            }
-            return vec![Segment {
-                text: String::new(),
-                font: font.clone(),
-                x: from - indent,
-                advance: to - from,
-                decoration: Decoration::default(),
-                rule: Some(LeaderRule {
-                    style: *style,
-                    thickness: thickness
-                        .map(|thickness| f64::from(thickness.at(points(font.size)))),
-                    from_margin: from,
-                }),
-            }];
+            let rule = LeaderRule {
+                style: *style,
+                thickness: thickness.map(|thickness| f64::from(thickness.at(points(font.size)))),
+                from_grid: from,
+            };
+            return vec![room(Some(rule), leader.to_page.then_some(PageLeader::Rule))];
         }
     };
     let own = metrics.advance(font, pattern);
@@ -677,27 +684,27 @@ fn leader_runs(
         .width
         .map_or(0.0, |width| f64::from(width.at(points(font.size))));
     let cycle = own.max(stated);
-    let starts = tabs::cycles(from, to, cycle);
-    let run = |at: f64, text: String| Segment {
-        advance: metrics.advance(font, &text),
-        text,
-        font: font.clone(),
-        x: at - indent,
-        decoration: Decoration::default(),
-        rule: None,
-    };
-    // A pattern that fills its repetition is one run of all of them; one padded with blank space
-    // is a run for each.
-    if own >= cycle {
-        starts
-            .first()
-            .map_or_else(Vec::new, |&at| vec![run(at, pattern.repeat(starts.len()))])
-    } else {
-        starts
-            .into_iter()
-            .map(|at| run(at, pattern.to_owned()))
-            .collect()
+    if leader.to_page {
+        let page = PageLeader::Text {
+            pattern: pattern.to_owned(),
+            own,
+            cycle,
+            from_margin: from,
+        };
+        return vec![room(None, Some(page))];
     }
+    tabs::repetitions(pattern, own, cycle, &tabs::cycles(from, to, cycle))
+        .into_iter()
+        .map(|(at, text)| Segment {
+            advance: metrics.advance(font, &text),
+            text,
+            font: font.clone(),
+            x: at - indent,
+            decoration: Decoration::default(),
+            rule: None,
+            page: None,
+        })
+        .collect()
 }
 
 impl Block {
@@ -736,6 +743,7 @@ impl Block {
                         advance: segment.advance,
                         decoration: segment.decoration,
                         rule: segment.rule,
+                        page_leader: segment.page,
                     },
                     line.paragraph,
                 ));
@@ -787,6 +795,7 @@ impl Record {
                 x: 0.0,
                 decoration: span.decoration,
                 rule: None,
+                page: None,
             })
             .collect()
     }
