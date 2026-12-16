@@ -301,8 +301,8 @@ fn a_raised_or_lowered_run_sits_on_its_own_baseline() {
 /// draw's is (pages 43 and 45, ADR 8134). Beside the content in a 30-point `reserve` (page 644)
 /// "ab " and the bold "cd" stand on one line, 8 down, and the content starts at 30. Above it, a
 /// 20-point paragraph makes the caption's region 20 tall, its run's baseline 16 down, and the
-/// content's line starts below the region, its baseline at 28. An inline caption of rich text and
-/// a caption holding an image are declined by name.
+/// content's line starts below the region, its baseline at 28. A caption holding an image is
+/// declined by name.
 #[test]
 fn a_caption_of_rich_text_is_set_in_its_region() {
     let (template, layout) = laid(&format!(
@@ -312,9 +312,6 @@ fn a_caption_of_rich_text_is_set_in_its_region() {
          <draw name=\"T\" y=\"1in\" w=\"100pt\"><caption placement=\"top\"><value>\
          <exData contentType=\"text/html\"><body {XHTML}><p style=\"font-size:20pt\">T</p>\
          </body></exData></value></caption><value><text>x</text></value></draw>\
-         <draw name=\"I\" y=\"2in\" w=\"100pt\"><caption placement=\"inline\"><value>\
-         <exData contentType=\"text/html\"><body {XHTML}><p>i</p></body></exData></value>\
-         </caption><value><text>x</text></value></draw>\
          <draw name=\"G\" y=\"3in\" w=\"100pt\"><caption><value><image/></value></caption>\
          <value><text>x</text></value></draw>"
     ));
@@ -328,13 +325,6 @@ fn a_caption_of_rich_text_is_set_in_its_region() {
     };
     assert_eq!(said("L"), Vec::<&str>::new());
     assert_eq!(said("T"), Vec::<&str>::new());
-    assert!(
-        said("I")
-            .iter()
-            .any(|what| what.contains("rich text inline")),
-        "{:?}",
-        layout.declined
-    );
     assert!(
         said("G").iter().any(|what| what.contains("an image")),
         "{:?}",
@@ -352,6 +342,37 @@ fn a_caption_of_rich_text_is_set_in_its_region() {
     runs_are(&top.text, &[("T", 0.0, 88.0), ("x", 0.0, 100.0)]);
     assert!(near(top.text[0].font.size, 20.0));
     sized(top, 100.0, 30.0);
+}
+
+/// Page 643: an inline caption "appears inline with, and prior to, the text content", rich text
+/// as plain (ADR 8175). A caption of two paragraphs, the second's last letter bold, ends on the
+/// content's first line: "Name" above, "N" and the bold "o" on the content's baseline, and the
+/// content beginning where they end — the plain caption's places, the field as tall as both lines.
+#[test]
+fn an_inline_caption_of_rich_text_ends_on_the_content_s_first_line() {
+    let (template, layout) = laid_with(
+        "",
+        &format!(
+            "<field name=\"M\" x=\"0\" y=\"0\"><font size=\"10pt\"/><caption \
+             placement=\"inline\"><font size=\"10pt\"/><value><exData contentType=\"text/html\">\
+             <body {XHTML}><p>Name</p><p>N<b>o</b></p></body></exData></value></caption></field>"
+        ),
+        "<A><M>abc</M></A>",
+    );
+    assert_eq!(layout.declined, []);
+    let field = named(&template, &layout, "M");
+    // "Name" is 20 wide, "No" 10 and "abc" 15, each line 10 tall in the test's metrics.
+    sized(field, 25.0, 20.0);
+    runs_are(
+        &field.text,
+        &[
+            ("Name", 0.0, 8.0),
+            ("N", 0.0, 18.0),
+            ("o", 5.0, 18.0),
+            ("abc", 10.0, 18.0),
+        ],
+    );
+    assert!(field.text[2].font.bold && !field.text[1].font.bold);
 }
 
 /// What chapter 27 admits and this layout does not set is declined by name and not drawn as
@@ -506,4 +527,54 @@ fn a_rule_leader_fills_its_room_in_rich_text() {
     );
     assert!(near(rule.from_grid, 5.0), "{rule:?}");
     assert!(runs.get(1).is_some_and(|run| near(run.advance, 67.0)));
+}
+
+/// Page 708: "When no data content is provided, the data content may be interpreted as
+/// representing a null value", so a field whose `exData` of `text/html` is empty, and whose data
+/// does not fill it, shows nothing and declines nothing.
+#[test]
+fn an_empty_ex_data_is_a_null_value() {
+    let (template, layout) = laid(
+        "<field name=\"F\" w=\"4in\" h=\"1in\"><value><exData contentType=\"text/html\"/></value>\
+         <ui><textEdit multiLine=\"1\"/></ui></field>",
+    );
+    assert_eq!(layout.declined, []);
+    assert_eq!(named(&template, &layout, "F").text, []);
+}
+
+/// Page 708: an `exData` of `text/plain` is "\[u]nadorned text", so a field holding one shows it
+/// as it shows a `text` value: the default page 182 initialises the field with.
+#[test]
+fn an_ex_data_of_plain_text_is_set_as_plain_text() {
+    let (template, layout) = laid(
+        "<field name=\"F\" w=\"4in\" h=\"1in\"><value><exData contentType=\"text/plain\">\
+         a &lt;b&gt; plain line</exData></value><ui><textEdit/></ui></field>",
+    );
+    assert_eq!(layout.declined, []);
+    let field = named(&template, &layout, "F");
+    let line: String = field.text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(line.trim_end(), "a <b> plain line");
+    assert!(field.text.iter().all(|run| !run.font.bold));
+}
+
+/// Page 708 defines `text/plain` and leaves "other text types" implementation-defined: an
+/// `exData` of `text/xml` with content is declined by name, and nothing is drawn in its place.
+#[test]
+fn an_ex_data_of_another_type_is_declined_by_name() {
+    let (template, layout) = laid(
+        "<field name=\"F\" w=\"4in\" h=\"1in\"><value><exData contentType=\"text/xml\">\
+         <a>words</a></exData></value><ui><textEdit/></ui></field>",
+    );
+    let declined: Vec<_> = layout
+        .declined
+        .iter()
+        .map(|remark| remark.object.as_str())
+        .collect();
+    assert_eq!(declined, ["F"]);
+    assert!(
+        layout.declined[0]
+            .what
+            .contains("neither text/plain nor text/html")
+    );
+    assert_eq!(named(&template, &layout, "F").text, []);
 }

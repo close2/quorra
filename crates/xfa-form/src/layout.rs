@@ -30,7 +30,7 @@
 //!   a `draw` of a geometric figure takes its minimum where it states no size (page 276);
 //! - **the caption** — a region beside, above or below the content, as wide or as tall as its
 //!   `reserve` or else its own text, cut from the nominal content region, its text set in it in
-//!   its own font (pages 278 and 643–644); an `inline` caption of one line takes no region and
+//!   its own font (pages 278 and 643–644); an `inline` caption, plain or rich, takes no region and
 //!   precedes the text content on its first line and baseline, the content's first line indented
 //!   by the caption's width as page 58 indents by `textIndent` (pages 643–644);
 //! - **the widget** — a field's widget fills its usable region; its own `margin` insets the value
@@ -84,8 +84,8 @@
 //!
 //! **What it does not place yet is said, never guessed.** A row outside a table (page 327) is
 //! declined by name and its cells placed left to right; content flowed past a container's
-//! bounded height is placed and declined, because page 280 splits it into the next content area
-//! (page 290); a break inside a positioned or tiled container, a break target or a leader named
+//! bounded height extends past it, which page 290 allows (ADR 8173); a break inside a positioned
+//! or tiled container, a break target or a leader named
 //! by a SOM expression, a subform set as a leader, an overflow target and a break decided by a
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures)
 //! and an angle that is not a multiple of 90 (page 732), placed unturned, are declined by name; so are the contents whose size this
@@ -116,8 +116,8 @@ use crate::rich_text::markup::{Embed, EmbedKind};
 use crate::rich_text::style::{RuleStyle, Underline};
 use crate::template::{
     Border, BoxModel, Caption, Class, Container, Draw, Figure, Fixed, Font, HAlign, ImageContent,
-    Margin, Mark, Member, Para, Placement, Presence, Rgb, Shape, Strategy, Template, VAlign,
-    Widget, measurement,
+    Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault, Shape, Strategy, Template,
+    VAlign, Widget, measurement,
 };
 
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
@@ -602,6 +602,31 @@ impl Measured {
     }
 }
 
+/// Where a caption's last line lies among the runs it was set as: how many runs end the set, and
+/// the line's baseline. An inline caption moves that line onto the content's first (page 643).
+#[derive(Debug, Clone, Copy, Default)]
+struct LastLine {
+    runs: usize,
+    baseline: f64,
+}
+
+impl LastLine {
+    /// The last line of plain text set as `set`: the runs on the lowest baseline, which end it,
+    /// since plain text is set line by line and raises no run.
+    fn of_plain(set: &[(TextRun, usize)]) -> Self {
+        let baseline = set
+            .iter()
+            .map(|(run, _)| run.baseline)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let runs = set
+            .iter()
+            .rev()
+            .take_while(|(run, _)| run.baseline >= baseline)
+            .count();
+        Self { runs, baseline }
+    }
+}
+
 /// A block of text measured in one font and paragraph: its lines, its font's reach, each line's
 /// height and the space between paragraphs, and the size it fills (pages 52, 61 and 800).
 struct Block {
@@ -931,26 +956,27 @@ impl Run<'_> {
         {
             let inline = caption.placement == Placement::Inline;
             let region = inset(if inline { usable } else { caption_region }, caption.margin);
-            let mut set = match block {
-                Measured::Plain(block) => self.set(block, region, caption.font, caption.para),
-                Measured::Rich(block) => block.set(region, caption.para),
+            let (mut set, last) = match block {
+                Measured::Plain(block) => {
+                    let set = self.set(block, region, caption.font, caption.para);
+                    let last = LastLine::of_plain(&set);
+                    (set, last)
+                }
+                Measured::Rich(block) => block.set_lines(region, caption.para),
             };
             // Page 643: an inline caption ends where the content's first line begins, and its
             // last line lies on that line's baseline, its earlier lines above it as set.
             if inline && let Some((first, _)) = content.as_ref().and_then(|set| set.first()) {
                 let start = first.x - caption.last + caption.margin.left;
-                let last_baseline = set
-                    .iter()
-                    .map(|(run, _)| run.baseline)
-                    .fold(f64::NEG_INFINITY, f64::max);
+                let from = set.len().saturating_sub(last.runs);
                 let left = set
                     .iter()
-                    .filter(|(run, _)| run.baseline >= last_baseline)
+                    .skip(from)
                     .map(|(run, _)| run.x)
                     .fold(f64::INFINITY, f64::min);
-                let drop = first.baseline - last_baseline;
-                for (run, _) in &mut set {
-                    if run.baseline >= last_baseline {
+                let drop = first.baseline - last.baseline;
+                for (index, (run, _)) in set.iter_mut().enumerate() {
+                    if index >= from {
                         run.x += start - left;
                     }
                     run.baseline += drop;
@@ -1219,7 +1245,7 @@ impl Run<'_> {
                     &container.rich_default,
                 ) {
                     // Page 182: the template's default where the data does not fill the field.
-                    (None, Some(written)) => {
+                    (None, RichDefault::Markup(written)) => {
                         return match self.rich(&label(container), written, font) {
                             Ok(content) => content,
                             Err(what) => {
@@ -1231,9 +1257,12 @@ impl Run<'_> {
                             }
                         };
                     }
-                    (None, None) => declined(
-                        "holds an exData value whose content type is not text/html (page 708), \
-                         which this layout does not read yet",
+                    // Page 708: an `exData` with no content may stand for a null value.
+                    (None, RichDefault::Null) => return Content::Nothing,
+                    (None, RichDefault::Unread) => declined(
+                        "holds an exData value whose content type is neither text/plain nor \
+                         text/html, or one of text/html that is not markup (page 708 leaves other \
+                         text types implementation-defined); this layout does not read it",
                     ),
                     // Pages 218–219: the data's rich text is read from the XML Data DOM, which
                     // the merge does not keep; its plain characters are not drawn in its place.
@@ -1540,7 +1569,15 @@ impl Run<'_> {
             members.push(at);
         }
         if let Some(flowed) = flowed {
-            self.finish_flow(object, flowed, (usable, content));
+            // Page 290: an object too tall for what is left of its region may be placed there
+            // "even though it does not fit, either clipping it or allowing it to extend past the
+            // limits of the region", deferred, or split into the next region. A container whose
+            // height is bounded has no next region of its own, so its members are placed past its
+            // extent, and pagination cuts them where the container's own container splits (page
+            // 290's "Splitting the container may split the contents"). Of clipping and extending,
+            // page 54 forbids clipping a field's content when it is printed, so extending is the
+            // one this layout takes everywhere (ADR 8173).
+            self.place_flowed(flowed, usable, content);
         }
     }
 
@@ -1570,28 +1607,6 @@ impl Run<'_> {
         };
         let filled = turn.map_or(extent, |turn| turn::footprint(extent, turn.matrix()));
         (turn, filled)
-    }
-
-    /// Places a flowing container's members once its own extent, usable region and content
-    /// region are known, and declines by `object`'s name what it flows past its height.
-    fn finish_flow(
-        &mut self,
-        object: &Object<'_>,
-        flowed: Flowed,
-        (usable, content): (Rect, Rect),
-    ) {
-        // Page 280: what will not fit in the container's remaining height is split (page 290)
-        // into the next content area. Pagination cuts the root subform's galley, through every
-        // container that grows to its members; one whose height is bounded keeps its extent,
-        // and the members past it are placed below it uncut.
-        if flowed.height > usable.h + 1e-6 {
-            self.declined(
-                object,
-                "flows more than its bounded height holds, which page 280 splits into the next \
-                 content area (page 290); this layout places the rest past its extent",
-            );
-        }
-        self.place_flowed(flowed, usable, content);
     }
 
     /// What the members of the node `at` fill (pages 264, 277 and 280): a flowing container's
@@ -2181,16 +2196,6 @@ impl Run<'_> {
             // Page 643's `value` "encloses a single unit of data content", and page 708's
             // `exData` of `text/html` is rich text: set as a draw's is, over the caption's own
             // `font` and `para` (pages 43 and 45, ADR 8134).
-            Fixed::Rich(written) if inline => {
-                if !written.trim().is_empty() {
-                    self.declined(
-                        object,
-                        "places a caption of rich text inline (page 643), which this layout \
-                         does not set yet",
-                    );
-                }
-                None
-            }
             Fixed::Rich(written) => match self.rich(&object.name, written, &caption.font) {
                 Ok(Content::Rich(read)) => {
                     Some(self.measure_rich(object, &read, &caption.font, &caption.para, limit))
@@ -2220,6 +2225,11 @@ impl Run<'_> {
         // line ends on the content's first line: its earlier lines stand above that line, `lead`
         // tall, and the content's first line begins where its last line ends, `last` in.
         let (lead, last) = match &block {
+            Some(Measured::Rich(block)) if inline => {
+                block.last_line().map_or((0.0, natural.0), |(lead, width)| {
+                    (lead, width + margin.left + margin.right)
+                })
+            }
             Some(Measured::Plain(block)) if inline => (
                 block.height - block.line_height,
                 block.lines.last().map_or(0.0, |line| line.advance)

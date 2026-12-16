@@ -302,19 +302,20 @@ fn an_exclusion_group_takes_its_parent_s_flow_unless_it_states_its_own() {
     at(named(&template, &layout, "R3"), IN, IN);
 }
 
-/// Page 280: content that will not fit the remaining height is split into the next content area
-/// (page 290); a container whose height is fixed keeps its extent, and what it flows past it is
-/// declined by name, the members still placed.
+/// Page 290: an object that does not fit what is left of its region may be placed "allowing it
+/// to extend past the limits of the region"; a container whose height is fixed keeps its extent,
+/// and what it flows past it is placed below, unclipped and undeclined (ADR 8173).
 #[test]
-fn flowing_past_a_bounded_height_is_declined_by_name() {
+fn flowing_past_a_bounded_height_extends_past_it() {
     let fixed = format!(
         "<subform name=\"S\" layout=\"tb\" h=\"1in\">{}{}</subform>",
         block("B", "1in", "1in"),
         block("C", "1in", "1in"),
     );
     let (template, layout) = laid(&fixed);
+    sized(named(&template, &layout, "S"), IN, IN);
     at(named(&template, &layout, "C"), 0.0, IN);
-    assert_eq!(declined(&layout), ["S"]);
+    assert_eq!(declined(&layout), Vec::<&str>::new());
 }
 
 /// Page 846: a `layout` the template grammar does not list is declined by name rather than

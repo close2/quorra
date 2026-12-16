@@ -724,6 +724,30 @@ impl Block {
     /// baseline — its tallest font's descent above the bottom of its height (ADR 7581) — each run
     /// where the line's measure put it.
     pub(super) fn set(self, region: super::Rect, para: &Para) -> Vec<(TextRun, usize)> {
+        self.set_lines(region, para).0
+    }
+
+    /// Its last line's lead and width, which an inline caption's text content makes room for
+    /// (page 643: "inline with, and prior to, the text content"): the height of the lines before
+    /// it with the space above it, and its advance between its paragraph's margins. `None` where
+    /// it holds no line.
+    pub(super) fn last_line(&self) -> Option<(f64, f64)> {
+        let last = self.lines.last()?;
+        Some((
+            self.height - last.height,
+            last.left + last.advance + last.right,
+        ))
+    }
+
+    /// The block set as [`Block::set`] sets it, with its last line's place among the runs: how
+    /// many runs end the set, and the line's own baseline, which a raised or lowered run's does
+    /// not state (page 1199).
+    pub(super) fn set_lines(
+        self,
+        region: super::Rect,
+        para: &Para,
+    ) -> (Vec<(TextRun, usize)>, super::LastLine) {
+        let mut last = super::LastLine::default();
         // not a repair: a body that states no `text-valign` leaves the `para`'s (page 45).
         let mut y = match self.v_align.unwrap_or(para.v_align) {
             VAlign::Top => region.y,
@@ -735,6 +759,10 @@ impl Block {
             y += line.above;
             let baseline = y + line.height - line.metrics.descent;
             y += line.height;
+            last = super::LastLine {
+                runs: line.segments.len(),
+                baseline,
+            };
             let left = region.x + line.left;
             let right = region.right() - line.right;
             let x = match line.align {
@@ -762,7 +790,7 @@ impl Block {
                 ));
             }
         }
-        runs
+        (runs, last)
     }
 }
 

@@ -583,12 +583,12 @@ pub struct Container {
     pub ui: Option<(String, Option<String>)>,
     /// Its `items` elements, each with whether it states `save="1"`, and their values in order.
     pub items: Vec<(bool, Vec<String>)>,
-    /// Whether its `value` holds `exData`, rich text whose data is markup.
+    /// Whether its `value` holds an `exData` that is not `text/plain`: rich text, whose data is
+    /// markup.
     pub(crate) rich: bool,
-    /// The markup of its `value`'s `exData` where its `contentType` is `text/html`, as the packet
-    /// writes it: the default page 182 initialises the field with where the data does not fill
-    /// it (page 45's Example 2.13).
-    pub(crate) rich_default: Option<String>,
+    /// What that `exData` holds: the default page 182 initialises the field with where the data
+    /// does not fill it (page 45's Example 2.13).
+    pub(crate) rich_default: RichDefault,
     /// Whether a person may enter rich text into it: its `ui`'s `textEdit`'s `allowRichText`
     /// (page 865), which is 0 where it is not stated and the `textEdit` holds no `exData`, and 1
     /// where it holds one. The schema gives `textEdit` no `exData` child, so a template that does
@@ -893,7 +893,7 @@ impl Template {
                 ui: None,
                 items: Vec::new(),
                 rich: false,
-                rich_default: None,
+                rich_default: RichDefault::Null,
                 entry: Entry::PlainTextOnly,
                 multi_line: false,
                 value_type: None,
@@ -1420,21 +1420,42 @@ fn read_ui(
     };
 }
 
-/// Whether the `value` at `value` holds an `exData`, and its markup where its `contentType` is
-/// `text/html` (pages 217 and 708) as the packet writes it: the field's rich default.
+/// What a rich field's `value`'s `exData` holds (page 708), the default page 182 initialises it
+/// with (ADR 8174).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RichDefault {
+    /// No content at all. Page 708: "When no data content is provided, the data content may be
+    /// interpreted as representing a null value", which a field shows as nothing.
+    Null,
+    /// The markup of an `exData` of `text/html`, as the packet writes it (pages 217 and 708).
+    Markup(String),
+    /// Content of another type, or of `text/html` that is not markup: page 708 defines
+    /// `text/plain` alone, and leaves "other text types" implementation-defined.
+    Unread,
+}
+
+/// Whether the `value` at `value` holds an `exData`, and what (page 708): an `exData` of
+/// `text/plain` is "\[u]nadorned text", the field's plain default; any other is rich text.
 fn read_ex_data(container: &mut Container, tree: &Tree, value: usize) {
-    let Some(ex_data) = tree.child(value, "exData") else {
-        container.rich_default = None;
+    container.rich = false;
+    container.rich_default = RichDefault::Null;
+    let Some((at, ex_data)) = tree
+        .child(value, "exData")
+        .and_then(|at| Some((at, tree.get(at)?)))
+    else {
         return;
     };
+    let content_type = ex_data.attribute("contentType").map(str::trim);
+    if content_type == Some("text/plain") {
+        return;
+    }
     container.rich = true;
-    let html = tree
-        .get(ex_data)
-        .and_then(|ex_data| ex_data.attribute("contentType"))
-        .map(str::trim);
-    container.rich_default = (html == Some("text/html"))
-        .then(|| tree.markup(ex_data).map(str::to_owned))
-        .flatten();
+    let markup = tree.markup(at).filter(|written| !written.trim().is_empty());
+    container.rich_default = match (content_type, markup) {
+        (Some("text/html"), Some(written)) => RichDefault::Markup(written.to_owned()),
+        (_, None) => RichDefault::Null,
+        (_, Some(_)) => RichDefault::Unread,
+    };
 }
 
 fn read_properties(
@@ -1483,7 +1504,7 @@ fn read_properties(
                 container.value_type = kind.map(|kind| kind.local.to_string());
                 // Page 182's default; rich text's markup is not a value this reader sets.
                 container.default = kind
-                    .filter(|kind| kind.local != "exData" && !kind.text.is_empty())
+                    .filter(|kind| !container.rich && !kind.text.is_empty())
                     .map(|kind| kind.text.clone());
                 container.digits = kind.map_or_default(|kind| Digits::of(kind, noted));
                 container.image = kind
