@@ -446,6 +446,10 @@ pub(super) fn reaches(
 ///
 /// The **last** match, because a page lists its annotations in painting order and the one on top
 /// is the one under the pointer.
+///
+/// **The annotations this viewing session added are tested after the page's own**, because
+/// §12.5.5 paints them after (`ViewState::added_on`): one an import placed takes a press as it
+/// would after a save and a reopen, which a person cannot tell apart (ADR 7990, review 2379-N04).
 #[must_use]
 pub fn annotation_at(
     document: &Document,
@@ -454,17 +458,8 @@ pub fn annotation_at(
     x: f32,
     y: f32,
 ) -> Option<ObjectId> {
-    let annotations = crate::annotation::page_annots(document, &page.dict);
-    let annotations = annotations.as_array()?;
     let mut found = None;
-    for annotation in annotations {
-        let Some(id) = annotation.as_reference() else {
-            continue;
-        };
-        let resolved = document.resolve(annotation);
-        let Some(dict) = resolved.as_dict() else {
-            continue;
-        };
+    for (id, dict) in view.seen_on(document, page) {
         // An annotation that renders no ink still has an activation region, which is what a
         // link is, so the gate is the interaction bits and not whether anything was drawn.
         if reaches(
@@ -472,7 +467,7 @@ pub fn annotation_at(
             document,
             page,
             Some(view),
-            (Some(id), dict),
+            (Some(id), &dict),
             (x, y),
         ) {
             found = Some(id);

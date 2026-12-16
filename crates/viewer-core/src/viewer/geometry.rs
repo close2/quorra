@@ -166,7 +166,7 @@ impl Viewer {
                     .filter(|popup| popup.open)
                     .filter_map(|popup| {
                         Some(PopupWindow {
-                            note: pdf_model::popup::retyped_by(&open.document, &popup),
+                            note: pdf_model::popup::retyped_by(&open.document, &open.view, &popup),
                             annotation: popup.annotation,
                             parent: popup.parent,
                             quad: self.device_quad(open, on_screen.page, popup.rect)?,

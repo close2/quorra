@@ -236,32 +236,30 @@ impl Popup {
 /// them; a table that enumerates four is a table that has said something about the fifth.
 #[must_use]
 pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -> Vec<Popup> {
-    let annotations = crate::annotation::page_annots(document, &page.dict);
-    let Some(annotations) = annotations.as_array() else {
+    // **The page as a person sees it is the file plus what this session added** (ADR 7990): an
+    // annotation an import placed is drawn after the page's `/Annots` (§12.5.5), so it is read
+    // here after them, and its `/Popup`, `/Parent` and `/IRT` — references to objects only this
+    // session holds — are followed through [`Seen`].
+    let seen = Seen::of(document, view);
+    let annotations = view.seen_on(document, page);
+    if annotations.is_empty() {
         return Vec::new();
-    };
+    }
     // Two passes, because the second needs to know which windows the page actually shows: the
     // first reads every window the file states and the second threads them.
     let mut read_windows: Vec<(Popup, Option<ObjectId>, usize)> = Vec::new();
     // Replies that state no window of their own, which are shown in their thread's or nowhere.
     let mut folded_only: Vec<(Popup, Option<ObjectId>, usize)> = Vec::new();
-    for entry in annotations {
-        let Some(id) = entry.as_reference() else {
-            continue;
-        };
-        let resolved = document.resolve(entry);
-        let Some(dict) = resolved.as_dict() else {
-            continue;
-        };
+    for (id, dict) in &annotations {
+        let (id, dict) = (*id, dict);
         let subtype = document.get_key(dict, "Subtype");
         let subtype = subtype.as_name().map(pdf_syntax::Name::as_bytes);
         if subtype != Some(b"Popup") && is_reply(document, dict) {
-            folded_only.extend(popupless_reply(document, view, id, dict));
+            folded_only.extend(popupless_reply(seen, view, id, dict));
             continue;
         }
         if subtype.is_some_and(opens_a_window) {
-            read_windows
-                .extend(own_window(document, page, view, id, dict).map(|own| (own, None, 0)));
+            read_windows.extend(own_window(seen, page, view, id, dict).map(|own| (own, None, 0)));
             continue;
         }
         if subtype != Some(b"Popup") {
@@ -270,7 +268,7 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         if !crate::annotation::displayed(document, dict, view.annotation(id)) {
             continue;
         }
-        let Some(mut popup) = read(document, id, dict) else {
+        let Some(mut popup) = read(seen, id, dict) else {
             continue;
         };
         // A script's `popupOpen` is a reader's act on the window, as a click is (ADR 1700), and
@@ -280,8 +278,8 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         }
         // A retyping of the note stands where its `/Contents` stood, and its `/RC` only where the
         // characters still agree (ADR 1721).
-        if let Some((note, text)) = retyped_note(document, dict, view) {
-            popup.rich = document
+        if let Some((note, text)) = retyped_note(seen, dict, view) {
+            popup.rich = seen
                 .get(note)
                 .as_dict()
                 .and_then(|source| rich::note(document, source, Some(text)));
@@ -289,9 +287,9 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         }
         // The annotation whose text the window shows — Table 186's `/Parent`, or the window
         // itself for the parentless case this clause's NOTE 3 describes.
-        let owner = document.get_key(dict, "Parent");
+        let owner = seen.linked(dict, "Parent");
         let owner = parent_or_self(document, &owner, dict);
-        let (host, depth) = thread_window(document, owner);
+        let (host, depth) = thread_window(seen, owner);
         read_windows.push((popup, host, depth));
     }
 
@@ -442,19 +440,20 @@ fn thread<K: Ord + Copy>(candidates: &[Threaded<K>]) -> Threads {
 /// [`opens_with_the_page`]'s reason. `None` for an annotation Table 171 makes no markup
 /// annotation, one that states a popup, and one §12.5.3's flags do not display.
 fn popupless_reply(
-    document: &Document,
+    seen: Seen<'_>,
     view: &crate::view::ViewState,
     id: ObjectId,
     reply: &Dictionary,
 ) -> Option<(Popup, Option<ObjectId>, usize)> {
     if reply.get("Popup").is_some()
-        || !crate::submission::is_markup(document, reply)
-        || crate::annotation::is_watermark(document, reply)
-        || !crate::annotation::displayed(document, reply, view.annotation(id))
+        || !crate::submission::is_markup(seen.document, reply)
+        || crate::annotation::is_watermark(seen.document, reply)
+        || !crate::annotation::displayed(seen.document, reply, view.annotation(id))
     {
         return None;
     }
-    let mut comment = read(document, id, reply)?;
+    let document = seen.document;
+    let mut comment = read(seen, id, reply)?;
     // not a repair: the viewer's own open state, where it holds one, stands before the file's
     // /Open; not a value the file states.
     comment.open = document
@@ -466,7 +465,7 @@ fn popupless_reply(
         comment.rich = rich::note(document, reply, Some(text));
         comment.text = Some(text.to_owned());
     }
-    let (host, depth) = thread_window(document, reply);
+    let (host, depth) = thread_window(seen, reply);
     Some((comment, host, depth))
 }
 
@@ -518,19 +517,20 @@ pub fn opens_a_window(subtype: &[u8]) -> bool {
 /// one, moved to the icon's left where it would cross the crop box's right edge and up where it
 /// would cross its bottom.
 fn own_window(
-    document: &Document,
+    seen: Seen<'_>,
     page: &Page,
     view: &crate::view::ViewState,
     id: ObjectId,
     note: &Dictionary,
 ) -> Option<Popup> {
+    let document = seen.document;
     if note.get("IRT").is_some()
-        || popup_of(document, note).is_some()
+        || popup_through(seen, note).is_some()
         || !crate::annotation::displayed(document, note, view.annotation(id))
     {
         return None;
     }
-    let mut window = read(document, id, note)?;
+    let mut window = read(seen, id, note)?;
     if let Some(open) = view.popup_opened(id) {
         window.open = open;
     }
@@ -584,9 +584,10 @@ const MAX_THREAD: usize = 64;
 /// `/Popup` is one of the clause's group attributes, so each step reads it through
 /// [`crate::markup::group_source`]: a `/RT /Group` subordinate's window is the primary's, and the
 /// climb stops there because a group member is not a reply.
-fn thread_window(document: &Document, annotation: &Dictionary) -> (Option<ObjectId>, usize) {
+fn thread_window(seen: Seen<'_>, annotation: &Dictionary) -> (Option<ObjectId>, usize) {
+    let document = seen.document;
     let window_of = |dict: &Dictionary| {
-        crate::markup::group_source(document, dict)
+        seen.group_source(dict)
             .get("Popup")
             .and_then(pdf_syntax::Object::as_reference)
     };
@@ -598,7 +599,7 @@ fn thread_window(document: &Document, annotation: &Dictionary) -> (Option<Object
             break;
         }
         let above_id = node.get("IRT").and_then(pdf_syntax::Object::as_reference);
-        let Some(next) = document.get_key(&node, "IRT").as_dict().cloned() else {
+        let Some(next) = seen.linked(&node, "IRT").as_dict().cloned() else {
             break;
         };
         node = next;
@@ -665,10 +666,28 @@ fn is_reply(document: &Document, annotation: &Dictionary) -> bool {
 /// is what [`popups`] folds by, so the two answers cannot disagree.
 #[must_use]
 pub fn popup_of(document: &Document, annotation: &Dictionary) -> Option<ObjectId> {
-    if crate::annotation::is_watermark(document, annotation) {
+    popup_through(Seen::file(document), annotation)
+}
+
+/// [`popup_of`] as a person's view holds the page: an annotation this session added is followed
+/// through its links to the objects the same session added (ADR 7990), which `viewer-core` needs
+/// where a click toggles the window of a note an import placed.
+#[must_use]
+pub fn popup_in_view(
+    document: &Document,
+    view: &crate::view::ViewState,
+    annotation: ObjectId,
+) -> Option<ObjectId> {
+    let seen = Seen::of(document, view);
+    popup_through(seen, seen.get(annotation).as_dict()?)
+}
+
+/// [`popup_of`]'s reading, through `seen`.
+fn popup_through(seen: Seen<'_>, annotation: &Dictionary) -> Option<ObjectId> {
+    if crate::annotation::is_watermark(seen.document, annotation) {
         return None;
     }
-    thread_window(document, annotation).0
+    thread_window(seen, annotation).0
 }
 
 /// Reads one popup dictionary, or `None` where its `/Rect` states no rectangle — or where its
@@ -693,11 +712,12 @@ fn parent_or_self<'a>(
     dict
 }
 
-fn read(document: &Document, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
+fn read(seen: Seen<'_>, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
+    let document = seen.document;
     let parent = dict
         .get("Parent")
         .and_then(pdf_syntax::Object::as_reference);
-    let resolved = document.get_key(dict, "Parent");
+    let resolved = seen.linked(dict, "Parent");
     if resolved
         .as_dict()
         .is_some_and(|parent| crate::annotation::is_watermark(document, parent))
@@ -710,14 +730,14 @@ fn read(document: &Document, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
     // subordinate in a group "the corresponding entries in the subordinate annotations shall be
     // ignored" and the primary's are what this window shows. 213 of ISO 32000-2's own popups hang
     // off a subordinate, and the erratum text a reader is looking for is in the primary.
-    let source = crate::markup::group_source(document, source);
+    let source = seen.group_source(source);
     let rect = rectangle(document, dict)?;
     let contents = text(document, &source, "Contents");
     Some(Popup {
         annotation: id,
         parent,
         rect,
-        open: opens_with_the_page(document, dict, resolved.as_dict()),
+        open: opened_with_the_page(seen, dict, resolved.as_dict()),
         title: text(document, &source, "T"),
         // Table 166's `/Contents` first, and Table 172's `/RC` only where there is none: NOTE 1
         // makes the two "textually equivalent" where both are present, and the plain string is
@@ -741,16 +761,16 @@ fn read(document: &Document, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
 /// Table 186's `/Parent` names the note, or — for §12.5.6.2's subordinate, whose `Contents` is a
 /// group attribute — its `/IRT` names the primary whose text the window shows instead.
 fn retyped_note<'a>(
-    document: &Document,
+    seen: Seen<'_>,
     popup: &Dictionary,
     view: &'a crate::view::ViewState,
 ) -> Option<(ObjectId, &'a str)> {
     let parent = popup
         .get("Parent")
         .and_then(pdf_syntax::Object::as_reference)?;
-    let resolved = document.get(parent);
+    let resolved = seen.get(parent);
     let owner = resolved.as_dict()?;
-    let note = match crate::markup::group_source(document, owner) {
+    let note = match seen.group_source(owner) {
         std::borrow::Cow::Borrowed(_) => parent,
         std::borrow::Cow::Owned(_) => owner
             .get("IRT")
@@ -789,6 +809,12 @@ pub(crate) fn opens_with_the_page(
     popup: &Dictionary,
     parent: Option<&Dictionary>,
 ) -> bool {
+    opened_with_the_page(Seen::file(document), popup, parent)
+}
+
+/// [`opens_with_the_page`]'s reading, through `seen`.
+fn opened_with_the_page(seen: Seen<'_>, popup: &Dictionary, parent: Option<&Dictionary>) -> bool {
+    let document = seen.document;
     if is_open(document, popup) {
         return true;
     }
@@ -797,7 +823,7 @@ pub(crate) fn opens_with_the_page(
             .get_key(parent, "Subtype")
             .as_name()
             .is_some_and(|subtype| subtype.as_bytes() == b"Text")
-            && is_open(document, &crate::markup::group_source(document, parent))
+            && is_open(document, &seen.group_source(parent))
     })
 }
 
@@ -811,17 +837,22 @@ pub(crate) fn opens_with_the_page(
 /// `/IRT` names, since that is whose text the window shows. `None` for any other markup
 /// annotation's window, whose text this program does not retype.
 #[must_use]
-pub fn retyped_by(document: &Document, window: &Popup) -> Option<ObjectId> {
+pub fn retyped_by(
+    document: &Document,
+    view: &crate::view::ViewState,
+    window: &Popup,
+) -> Option<ObjectId> {
+    let seen = Seen::of(document, view);
     // not a repair: a popup with no /Parent stands for itself (Table 186's NOTE 3), not a default
     // value.
     let owner = window.parent.unwrap_or(window.annotation);
-    let resolved = document.get(owner);
+    let resolved = seen.get(owner);
     let dict = resolved.as_dict()?;
-    let note = match crate::markup::group_source(document, dict) {
+    let note = match seen.group_source(dict) {
         std::borrow::Cow::Borrowed(_) => owner,
         std::borrow::Cow::Owned(_) => dict.get("IRT").and_then(pdf_syntax::Object::as_reference)?,
     };
-    retypable(document, note).then_some(note)
+    retypable(document, view, note).then_some(note)
 }
 
 /// Whether a person may retype this annotation's text as a note's (`ViewState::set_note_text`):
@@ -829,18 +860,86 @@ pub fn retyped_by(document: &Document, window: &Popup) -> Option<ObjectId> {
 /// of the attributes whose "corresponding entries in the subordinate annotations shall be
 /// ignored" (ADR 1721).
 #[must_use]
-pub fn retypable(document: &Document, annotation: ObjectId) -> bool {
-    let resolved = document.get(annotation);
+pub fn retypable(document: &Document, view: &crate::view::ViewState, annotation: ObjectId) -> bool {
+    let seen = Seen::of(document, view);
+    let resolved = seen.get(annotation);
     resolved.as_dict().is_some_and(|dict| {
         document
             .get_key(dict, "Subtype")
             .as_name()
             .is_some_and(|subtype| subtype.as_bytes() == b"Text")
-            && matches!(
-                crate::markup::group_source(document, dict),
-                std::borrow::Cow::Borrowed(_)
-            )
+            && matches!(seen.group_source(dict), std::borrow::Cow::Borrowed(_))
     })
+}
+
+/// The objects a window is read through: the annotations this viewing session added, then the
+/// file's (ADR 7990, review 2379-N04).
+///
+/// An annotation an import placed links to its popup, its parent and the annotation it replies to
+/// by references to objects the session allocated and §7.5.6's update has not written yet, so the
+/// document alone resolves each of them to nothing — and a window read that way never opens. A
+/// person's view of the document after an edit is the document plus the log beside it
+/// (`pdf_syntax::Document` stays immutable), so the links are followed through both. Only the
+/// three links are: every other entry of an added annotation is direct, which is how an import
+/// carries it.
+#[derive(Clone, Copy)]
+struct Seen<'a> {
+    document: &'a Document,
+    added: &'a [crate::view::Added],
+}
+
+impl<'a> Seen<'a> {
+    /// The file alone, for a caller that holds no view.
+    fn file(document: &'a Document) -> Self {
+        Self {
+            document,
+            added: &[],
+        }
+    }
+
+    /// The file and what `view` added to it.
+    fn of(document: &'a Document, view: &'a crate::view::ViewState) -> Self {
+        Self {
+            document,
+            added: view.additions(),
+        }
+    }
+
+    /// The object under `id`: an addition's dictionary, or the file's object.
+    fn get(self, id: ObjectId) -> pdf_syntax::Object {
+        self.added.iter().find(|added| added.id == id).map_or_else(
+            || self.document.get(id),
+            |added| pdf_syntax::Object::Dictionary(added.dict.clone()),
+        )
+    }
+
+    /// `dict`'s entry under `key`, a reference followed through [`Self::get`].
+    fn linked(self, dict: &Dictionary, key: &str) -> pdf_syntax::Object {
+        match dict.get(key) {
+            Some(pdf_syntax::Object::Reference(id)) => self.get(*id),
+            _ => self.document.get_key(dict, key),
+        }
+    }
+
+    /// [`crate::markup::group_source`], with the group's primary reached through [`Self::get`].
+    fn group_source(self, annotation: &Dictionary) -> std::borrow::Cow<'_, Dictionary> {
+        match annotation.get("IRT") {
+            Some(pdf_syntax::Object::Reference(id))
+                if self.added.iter().any(|added| added.id == *id) =>
+            {
+                let rt = self.document.get_key(annotation, "RT");
+                match self.get(*id) {
+                    pdf_syntax::Object::Dictionary(primary)
+                        if rt.as_name().map(pdf_syntax::Name::as_bytes) == Some(b"Group") =>
+                    {
+                        std::borrow::Cow::Owned(primary)
+                    }
+                    _ => std::borrow::Cow::Borrowed(annotation),
+                }
+            }
+            _ => crate::markup::group_source(self.document, annotation),
+        }
+    }
 }
 
 /// A note's text as this program writes it into Table 166's `/Contents`: every paragraph break a

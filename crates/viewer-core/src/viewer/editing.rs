@@ -1261,7 +1261,7 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
         // §12.5.6.4's note is the one annotation whose text a window retypes; any other is
         // said rather than logged as an entry that changed nothing (ADR 1726).
         crate::command::Edit::SetNoteText { annotation, .. }
-            if !pdf_model::popup::retypable(&open.document, *annotation) =>
+            if !pdf_model::popup::retypable(&open.document, &open.view, *annotation) =>
         {
             format!(
                 "annotation {} {} is not a text note whose own text a popup window shows \

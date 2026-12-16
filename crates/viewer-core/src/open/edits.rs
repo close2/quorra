@@ -343,13 +343,12 @@ impl Open {
         let Some(page) = self.shown_page() else {
             return false;
         };
-        let object = self.document.get(annotation);
-        let Some(dict) = object.as_dict() else {
-            return false;
-        };
         // Either end of Table 172's `/Popup`: a click lands on the *markup* annotation, and a
-        // host with a close button on the window has the popup itself.
-        let popup = pdf_model::popup::popup_of(&self.document, dict).unwrap_or(annotation);
+        // host with a close button on the window has the popup itself. Read as the view holds the
+        // page, so that a note an import placed this session opens as it will after a save
+        // (ADR 7990).
+        let popup = pdf_model::popup::popup_in_view(&self.document, &self.view, annotation)
+            .unwrap_or(annotation);
         let Some(state) = pdf_model::popup::popups(&self.document, page, &self.view)
             .iter()
             .find(|window| window.annotation == popup)

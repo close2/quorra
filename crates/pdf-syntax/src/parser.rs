@@ -333,12 +333,25 @@ impl<'a> Parser<'a> {
     ///
     /// Requires lookahead of two tokens, and must restore the cursor when they turn out
     /// not to form a reference — `[1 2 3]` would otherwise lose elements.
+    ///
+    /// **Three tokens `N G R` are a reference whatever their size.** Errata Collection issue
+    /// #379's grammar for the two numbers states no upper bound, so `90 70000 R` is a reference
+    /// and not the integer 90 followed by two stray tokens. ISO 32000-2 §7.5.4 bounds what one
+    /// can name — "The maximum generation number is 65,535", so no object is ever defined past it
+    /// — and an object number that is negative or past `u32` is one this reader holds nothing
+    /// under, since [`Self::parse_object_header`] refuses it in a definition. §7.3.10 then gives
+    /// the value:
+    ///
+    /// > An indirect reference to an undefined object shall not be considered an error by a PDF
+    /// > processor; it shall be treated as a reference to the null object.
+    ///
+    /// so the reference reads as the null object, which in a dictionary is an absent entry
+    /// (§7.3.7), and the reading is logged because the numbers are outside §7.5.4's range.
     fn integer_or_reference(&mut self, first: i64) -> Object {
         let rewind = self.lexer.position();
         // Looked ahead on the lexer itself and taken back unless it is a reference
         // ([`crate::lexer::Lexer::mark`], ADR 3561).
         let mark = self.lexer.mark();
-        let mut out_of_range = false;
 
         if let Some(Token::Integer(generation)) = self.lexer.next_token()
             && let Some(Token::Keyword(b"R")) = self.lexer.next_token()
@@ -356,17 +369,10 @@ impl<'a> Parser<'a> {
                 }
                 return Object::Reference(ObjectId::new(number, generation));
             }
-            out_of_range = true;
+            self.lexer.note(&repair::REFERENCE_OUT_OF_RANGE, rewind);
+            return Object::Null;
         }
         self.lexer.restore(mark);
-        if out_of_range {
-            self.lexer.note(&repair::REFERENCE_OUT_OF_RANGE, rewind);
-        }
-        // Falling through covers both "not a reference" and a reference whose number or
-        // generation is out of range: the latter cannot name a real object, so it is
-        // treated as the integer it lexically is, leaving the following tokens to be
-        // reported where they appear.
-
         self.lexer.seek(rewind);
         Object::Integer(first)
     }
@@ -534,9 +540,26 @@ impl<'a> Parser<'a> {
                         expected: "a key or '>>' (§7.3.7); this keyword ends the object",
                     });
                 }
-                // A non-name where a key belongs. Skipped rather than fatal: files with a
-                // stray value between entries are recoverable, and the alternative loses
-                // the whole dictionary.
+                // An array or a dictionary where a key belongs: a stray *value*, skipped whole.
+                //
+                // §7.3.7 makes an entry "a key which is a name", so the value this opener begins
+                // is no entry of this dictionary, and nothing inside it is either. Skipping the
+                // opener alone would read the inner `/B 2` of `<< /A 1 [ /B 2 ] /C 3 >>` as an
+                // entry no producer wrote, and let an inner `>>` close this body early, losing
+                // every entry after it. The value is read by the same reading every value gets,
+                // so tokenising stays continuous from the `<<` (ADR 0787's argument), and one that
+                // does not read ends this body where it failed, as a failing entry value does.
+                Token::ArrayOpen | Token::DictOpen => {
+                    let at = self.lexer.position();
+                    if let Err(error) = self.parse_object_from(token) {
+                        break Some(error);
+                    }
+                    self.lexer.note(&repair::KEY_NOT_A_NAME, at);
+                }
+                // Any other non-name where a key belongs is one token whole — a number, a string,
+                // a keyword, a stray `]` — and is skipped rather than fatal: files with a stray
+                // value between entries are recoverable, and the alternative loses the whole
+                // dictionary.
                 _ => self
                     .lexer
                     .note(&repair::KEY_NOT_A_NAME, self.lexer.position()),
@@ -1184,5 +1207,87 @@ mod tests {
 
         assert_eq!(dict.get("F"), None);
         assert_eq!(dict.len(), 1);
+    }
+
+    /// Parses `source` as one object and names every repair class the reading logged.
+    fn parsed(source: &str) -> (crate::SyntaxResult<Object>, Vec<&'static str>) {
+        let mut parser = Parser::at(source.as_bytes(), 0, Limits::default());
+        let object = parser.parse_object();
+        let logged = parser
+            .repairs()
+            .iter()
+            .map(|repair| repair.class.name)
+            .collect();
+        (object, logged)
+    }
+
+    /// §7.3.7: an array or a dictionary where a key belongs is a stray value, and nothing inside
+    /// it is an entry of the dictionary around it.
+    ///
+    /// The pair is the point (trap 8): the same entries with the stray value taken out read as
+    /// the two entries, and with it in they still read as those two — never as the inner `/B`,
+    /// and never cut short at the inner `>>`.
+    #[test]
+    fn a_value_where_a_key_belongs_is_skipped_whole() {
+        let clean = dictionary("<< /A 1 /C 3 >>");
+        assert_eq!(clean.len(), 2);
+
+        for source in ["<< /A 1 [ /B 2 ] /C 3 >>", "<< /A 1 << /B 2 >> /C 3 >>"] {
+            let (object, logged) = parsed(source);
+            let Ok(Object::Dictionary(dict)) = object else {
+                panic!("{source}: expected a dictionary, got {object:?}");
+            };
+            assert_eq!(dict, clean, "{source}: the stray value's /B is no entry");
+            assert_eq!(logged, ["syntax/key-not-a-name"], "{source}");
+        }
+    }
+
+    /// A stray value that does not itself read ends the dictionary where it failed, as a failing
+    /// entry value does: the reading does not resynchronise (ADR 0787).
+    #[test]
+    fn a_stray_value_that_does_not_read_refuses_the_dictionary() {
+        let (object, _) = parsed("<< /A 1 [ /B . ] /C 3 >>");
+        assert!(object.is_err(), "{object:?}");
+    }
+
+    /// §7.5.4's "maximum generation number is 65,535" and §7.3.10's "treated as a reference to the
+    /// null object": `90 70000 R` is a reference that names nothing, so it is null — an absent entry
+    /// in a dictionary (§7.3.7) and a null element in an array — and never the integer 90.
+    ///
+    /// The conforming half reads the same three tokens with the generation in range as the
+    /// reference it is.
+    #[test]
+    fn a_reference_past_the_range_reads_as_null_and_not_as_its_object_number() {
+        let (conforming, logged) = parsed("<< /Rotate 90 65535 R /B 1 >>");
+        let Ok(Object::Dictionary(conforming)) = conforming else {
+            panic!("{conforming:?}");
+        };
+        assert_eq!(
+            conforming.get("Rotate"),
+            Some(&Object::Reference(crate::ObjectId::new(90, 65_535)))
+        );
+        assert!(logged.is_empty(), "{logged:?}");
+
+        let (object, logged) = parsed("<< /Rotate 90 70000 R /B 1 >>");
+        let Ok(Object::Dictionary(dict)) = object else {
+            panic!("{object:?}");
+        };
+        assert_eq!(dict.get("Rotate"), None);
+        assert_eq!(dict.get("B"), Some(&Object::Integer(1)));
+        assert_eq!(dict.len(), 1);
+        assert_eq!(logged, ["syntax/reference-out-of-range"]);
+
+        for source in ["[90 70000 R 4]", "[4294967296 0 R 4]", "[-1 0 R 4]"] {
+            let (object, logged) = parsed(source);
+            let Ok(Object::Array(items)) = object else {
+                panic!("{source}: {object:?}");
+            };
+            assert_eq!(
+                items.to_vec(),
+                [Object::Null, Object::Integer(4)],
+                "{source}"
+            );
+            assert_eq!(logged, ["syntax/reference-out-of-range"], "{source}");
+        }
     }
 }

@@ -42,6 +42,7 @@ impl ViewState {
                     page,
                     dict,
                     imported: false,
+                    retyped: false,
                 });
                 Some(id)
             }

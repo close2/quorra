@@ -158,6 +158,7 @@ impl ViewState {
                 page,
                 dict,
                 imported: true,
+                retyped: false,
             });
             outcome.annotations = outcome.annotations.saturating_add(1);
         }
@@ -348,6 +349,7 @@ impl ViewState {
             page,
             dict,
             imported: false,
+            retyped: false,
         });
         Some(id)
     }
@@ -465,6 +467,7 @@ impl ViewState {
             page,
             dict,
             imported: false,
+            retyped: false,
         });
         self.set_free_text(document, id, text);
         Some(id)
@@ -523,6 +526,7 @@ impl ViewState {
             );
             // An import's `/RC` says what the person just replaced (ADR 5560).
             added.dict.remove("RC");
+            added.retyped = true;
             return true;
         }
         let Some(dict) = document.get(annotation).as_dict().cloned() else {
@@ -563,6 +567,24 @@ impl ViewState {
     /// hands over, the `/Contents` this program provides separates paragraphs as the clause asks
     /// (ADR 5533).
     pub fn set_note_text(&mut self, document: &Document, annotation: ObjectId, text: &str) -> bool {
+        // A note this session added holds its text in its own dictionary, as an added free text
+        // annotation does (`Self::set_free_text`): one an import placed is retyped there, and
+        // then carries the host's `/M` (ADR 7989, ADR 7990).
+        if self.added.iter().any(|added| added.id == annotation) {
+            if !crate::popup::retypable(document, self, annotation) {
+                return false;
+            }
+            let Some(added) = self.added.iter_mut().find(|added| added.id == annotation) else {
+                return false;
+            };
+            added.dict.insert(
+                Name::new(&b"Contents"[..]),
+                super::writing::contents_string(text),
+            );
+            added.dict.remove("RC");
+            added.retyped = true;
+            return true;
+        }
         let Some(dict) = document.get(annotation).as_dict().cloned() else {
             return false;
         };
@@ -721,6 +743,31 @@ impl ViewState {
         self.added
             .iter()
             .filter(move |added| Some(added.page) == page)
+    }
+
+    /// The page's annotations as a person sees them: its `/Annots`, each an indirect dictionary,
+    /// then what this viewing session added to it, in §12.5.5's painting order (ADR 7990).
+    ///
+    /// What [`crate::popup::popups`] and [`crate::view::annotation_at`] read, so that a note an
+    /// import placed has its window and takes a press before a save as it will after one.
+    pub(crate) fn seen_on(
+        &self,
+        document: &Document,
+        page: &crate::Page,
+    ) -> Vec<(ObjectId, Dictionary)> {
+        let annotations = crate::annotation::page_annots(document, &page.dict);
+        let stated = annotations
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let id = entry.as_reference()?;
+                Some((id, document.resolve(entry).as_dict()?.clone()))
+            });
+        let added = self
+            .added_on(page.id)
+            .map(|added| (added.id, added.dict.clone()));
+        stated.chain(added).collect()
     }
 
     /// Every annotation a person added, in order.

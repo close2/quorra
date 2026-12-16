@@ -32,6 +32,7 @@ mod file_attachment_icon_audit;
 mod free_text_annotation_spec_audit;
 mod free_text_own_table_audit;
 mod freetext_cloud_border_spec_audit;
+mod imported_comments;
 mod ink_annotation_spec_audit;
 mod line_caption_spec_audit;
 mod line_ending_endpoint_spec_audit;

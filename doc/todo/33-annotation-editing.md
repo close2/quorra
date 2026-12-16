@@ -4,7 +4,8 @@ Status: **markup is built** (ADR 0196), **a window types into a field** (ADR 020
 where the next character goes** (ADR 0211), **a click places it and a drag selects** (ADR 0225),
 **§12.5.6.6's free text is built** (ADR 0238), and so are **the *file's* own free text annotation**
 (ADR 0304), **Table 177's callout line** (ADR 0329) and **§12.5.4's border** (ADR 0432). What is
-left is a flag that waits on a verb this program does not have.
+left is five reader verbs — a text note, a reply, a review state, a deletion and a move — planned
+in section 4 (ADR 7991), and a flag that waits on the last two.
 Priority: 33
 Clauses: §12.5.6.6, §12.5.6.10, §12.7.4.3, §7.5.6, §14.8.2.5
 Code: `crates/viewer-core/src/command.rs` (`Edit`), `crates/pdf-model/src/view.rs`,
@@ -130,7 +131,8 @@ Three things worth keeping here:
 
 - **Table 167 bit 8, `Locked`, is still read by nothing**, and now for a reason that is a property
   of the code rather than a prediction: it restricts *deleting* an annotation and *moving* one, and
-  this program does neither. The day either lands, the §12.5.3 row is the one to revisit.
+  this program does neither. The day either lands (section 4's verbs 4 and 5), the §12.5.3 row is
+  the one to revisit.
 
 ## 2. ~~A caret~~ — **done** (ADR 0211)
 
@@ -183,6 +185,64 @@ keeping here:
   a drag and this walks the structure tree.
 
 `31-accessibility-host.md` needs the same map and now has it.
+
+## 4. The five verbs a commenting reader has — **planned** (review 2379-N05, ADR 7991)
+
+A reader can mark up a selection, draw a free text box, attach a file and retype a note. It cannot
+yet do the five things every commenting tool does with a thread another tool wrote: place a note,
+answer it, accept or reject it, remove it, or move it. Each is one §7.5.6 incremental update of the
+kind `write_additions` and `write_retypings` already write — new objects appended, and a changed
+object written again under its own number — so none of them touches `pdf_syntax::Document` and
+none invents a mark beyond what Table 166 asks of an annotation a person made.
+
+In the order to build them, each with the test that closes it:
+
+1. **Place a text note** (§12.5.6.4). `Edit::Note { page, at, text }` → `ViewState::add_note`, an
+   `Added` Text annotation whose `/Rect` is the icon's size at the point, `/Name /Note`, `/Contents`
+   the text, and a `/Popup` placed by `own_window`'s rule so that its window is the one the page
+   already opens (§12.5.6.14). It is `add_free_text` without the layout: §12.5.6.4 draws the icon
+   whatever the note says, so the appearance is `write_added_appearance`'s icon, and Table 172's
+   `/Popup` on a person's markup — left out of review 2379 on purpose — is written here, where a
+   `/Contents` finally exists for a window to show. Test: place, save, reopen; one Text annotation,
+   its `/Popup` whose `/Parent` is it, and `Query::Popups` shows its text before and after.
+2. **Reply** (Table 172 `/IRT`, `/RT` absent, which is `R`). `Edit::Reply { to, text }` → the same
+   `Added` Text annotation as 1, on the page of `to`, with `/IRT` to `to` and no `/Popup` of its own:
+   §12.5.6.2's "shall not display replies to an annotation individually but together in the form of
+   threaded comments" is what `popups`' threading already does with a popupless reply. Test: the
+   review's — reply "ok" to a Text note, save, reopen; `/IRT` names the note and the thread shows it.
+3. **Set a review or marked state** (§12.5.6.3, Tables 174 and 175). `Edit::State { to, model, state }`
+   → the reply of 2 with `/StateModel` and `/State`. It is the same writer as 2 with two more entries,
+   so it lands with 2 or right after it — with one condition 2 does not have. §12.5.6.3: "The T
+   entry ... shall specify the user", and the state is set "for the specified user", so a state
+   reply is the one annotation this program writes that *requires* Table 172's `/T`. ADR 4175 makes
+   the author a host preference, empty by default; where it is empty the verb is refused out loud,
+   naming the preference, rather than written without the entry the clause requires. Clearing a
+   state another person set is that person's to clear (the state is per user); this reader sets its
+   own, which is why a reader that cannot write the reply cannot answer one either. Test: `Accepted`
+   on a note under an author, save, reopen; the reply carries `/T`, `/IRT`, both entries; and with
+   no author the edit is refused with the reason.
+4. **Delete** (§7.5.6's third case: "changed, replaced, or deleted"). `Edit::Delete { annotation }`
+   → a log entry `ViewState::removed`, and a save that rewrites the page's `/Annots` without the
+   annotation, its Table 172 `/Popup` and its whole reply chain (the reverse of the `/Annots` append
+   `write_additions` already does, at the array's own place: inline or referenced), and writes each
+   removed object as a free entry, so the producer's objects stay in the earlier revision byte for
+   byte. An annotation this session added is simply dropped from `added`. **Table 167 bit 8,
+   `Locked`, gates it**, read through `crate::restriction::asserted` so that a host's level applies
+   (`CLAUDE.md`'s four levels) rather than a refusal at the call. It also lifts ADR 4176's
+   "until it can replace": a refused import of a name the page holds can then replace the holder.
+   Test: the review's — delete a producer's note with a popup and one reply; after the save the
+   page's `/Annots` holds none of the three, and the earlier revision still holds all three.
+5. **Move or resize** (Table 166 `/Rect`, Table 167 `Locked` again). `Edit::Move { annotation, rect }`
+   → the changed annotation written again with its new `/Rect` (and `/QuadPoints`, `/Vertices` or
+   `/CL` translated with it, each in its own table's coordinates), its `/AP` kept where the move is a
+   translation, since §12.5.5 maps the form's `/BBox` into `/Rect` by Algorithm 8.1, and regenerated
+   by the existing appearance writers where the size changed. The last because it alone needs a
+   pointer gesture in every host.
+
+**What all five share** is a stamp: each is something a person made or changed, so each carries
+Table 166's `/M` from the host's clock (`Update::stamp`) and, where the person named themselves,
+Table 172's `/T` (ADR 4175); none of them stamps what they did not touch (ADR 7989). And when 4 and
+5 land, the §12.5.3 row's `Locked` entry above stops being "read by nothing".
 
 ## Far, and deliberately so
 

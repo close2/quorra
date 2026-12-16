@@ -469,6 +469,13 @@ pub struct Added {
     /// comment was added by whoever wrote it in the other file: the reader's name is written only
     /// on what the reader made (ADR 4175).
     pub imported: bool,
+    /// Whether a person retyped an imported one in this viewing session.
+    ///
+    /// Table 166's `/M` is "the date and time when the annotation was most recently modified",
+    /// and importing a comment does not modify it: an imported one keeps its author's `/M` until
+    /// a person here changes it, and then carries the host's instant like anything a person made
+    /// (ADR 7989). Always `false` for what the reader made, which is stamped regardless.
+    pub retyped: bool,
 }
 
 /// §7.11.4's embedded file a person is putting into the document, and where.

@@ -1149,9 +1149,13 @@ impl ViewState {
             let mut dict = added.dict.clone();
             dict.insert(Name::new(&b"P"[..]), Object::Reference(added.page));
             // Table 166's `/M`, for [`Update::stamp`]'s reason and at [`Self::write_retypings`]'s
-            // site: an annotation a person made this viewing session was most recently modified
-            // when the host says it was.
-            update.stamp(&mut dict);
+            // site: an annotation a person made or retyped this viewing session was most recently
+            // modified when the host says it was. An imported one nobody here changed was most
+            // recently modified when its author says, so its own `/M` is written as it came
+            // (review 2379-N03, ADR 7989).
+            if !added.imported || added.retyped {
+                update.stamp(&mut dict);
+            }
             // Table 172's `/T`, where the reader named themselves, on what the reader made
             // (ADR 4175); [`Self::set_annotation_author`] has the clause.
             if let Some(author) = self.author.as_deref()

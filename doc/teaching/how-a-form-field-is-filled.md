@@ -601,7 +601,8 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    and Table 224's `/NeedAppearances` is set for exactly that case (ADR 1159); a Table 231 bit 14
    password field's value is not written at all, and the person is told (`Written::withheld`).
    The walk follows the one field typed into; the same update also carries, through their own
-   writers in `writing.rs`, every annotation a person added (`write_additions`), a free text note
+   writers in `writing.rs`, every annotation a person or an import added (`write_additions`, the
+   host's `/M` only on what a person made or retyped, ADR 7989), a free text note
    of the file's own that a person retyped (`write_retypings`), every field an import replaced
    (`write_imported_values`), every field a reset set back (`write_resets`) and every §12.7.8.3.3
    template page an import added, written after the document's last page through the page-tree

@@ -390,8 +390,8 @@ classes! {
 
     /// `N G R` with a number or generation outside its range.
     REFERENCE_OUT_OF_RANGE = "syntax/reference-out-of-range", "ISO 32000-2 §7.3.10",
-        "an indirect reference whose object or generation number is out of range was read as \
-         separate integers";
+        "an indirect reference whose object number is past this reader's range or whose \
+         generation number is past §7.5.4's 65,535 was read as a reference to the null object";
     /// `N G R` or `N G obj` whose number is written with a sign or a leading zero.
     OBJECT_NUMBER_SPELLING = "syntax/object-number-spelling", "ISO 32000-2 §7.3.10",
         "an object or generation number written with a sign or a leading zero, outside the \
@@ -401,7 +401,7 @@ classes! {
         "a key written twice in one dictionary was read once, at its first entry";
     /// A dictionary entry whose key is not a name.
     KEY_NOT_A_NAME = "syntax/key-not-a-name", "ISO 32000-2 §7.3.7",
-        "a dictionary entry whose key is not a name was skipped";
+        "a value written where a dictionary key belongs, which is not a name, was skipped whole";
     /// The `stream` keyword's end-of-line marker padded, or a CARRIAGE RETURN alone.
     STREAM_KEYWORD_LINE_ENDING = "syntax/stream-keyword-line-ending", "ISO 32000-2 §7.3.8.1",
         "the stream keyword's end-of-line marker, padded or a CARRIAGE RETURN alone, was \
