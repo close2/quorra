@@ -29,6 +29,7 @@ impl Interpreter<'_> {
         let Machine {
             state,
             stack,
+            refused_saves,
             text_object,
             in_text,
             ..
@@ -42,10 +43,22 @@ impl Interpreter<'_> {
                     self.charge_saved_state(state.saved_bytes());
                     stack.push((state.clone(), text_object.matrix, text_object.line));
                 } else {
+                    // Remembered so that its own `Q` restores nothing, rather than the state the
+                    // level outside it saved (ADR 8061).
+                    *refused_saves = refused_saves.saturating_add(1);
                     self.note(Unsupported::LimitReached {
                         limit: "MAX_STATE_DEPTH",
                     });
                 }
+            }
+            // A refused `q`'s `Q` (ISO 32000-2 §8.4.2). Its "former value" is the state at the
+            // refused `q`, which the bound is there not to hold, and the entry on top of the stack
+            // is the level outside's: popping it ended that level before its own content had
+            // drawn. So this `Q` restores nothing, and what the refused level changed stays in
+            // force until the enclosing level's `Q` restores what that level saved — the nearest
+            // state this reader holds that the file's nesting names (ADR 8061).
+            Operator::Restore if *refused_saves > 0 => {
+                *refused_saves = refused_saves.saturating_sub(1);
             }
             Operator::Restore => {
                 if let Some((previous, matrix, line)) = stack.pop() {

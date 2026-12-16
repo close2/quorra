@@ -229,6 +229,9 @@ pub struct Type3Font {
     /// second method asks about, and a producer that calls its procedure `/colon` has said which
     /// character it draws. See [`Type3Font::text`] for the two methods that follow this one.
     to_unicode: pdf_font::tounicode::ToUnicode,
+    /// Whether this is [`Self::metrics_only`]'s form of a font [`Self::read`] refused: the widths
+    /// and the matrix they are read through, and no glyph description.
+    metrics_only: bool,
 }
 
 impl Type3Font {
@@ -337,7 +340,51 @@ impl Type3Font {
             first_char,
             resources: document.get_key(dict, "Resources").as_dict().cloned(),
             to_unicode: pdf_font::to_unicode(document, dict),
+            metrics_only: false,
         })
+    }
+
+    /// The metrics of a Type 3 font [`Self::read`] refused for want of glyph descriptions or of
+    /// an encoding ([`Type3Error::NoCharProcs`], [`Type3Error::NoEncoding`]): its widths through
+    /// its `/FontMatrix`, and no glyph to draw.
+    ///
+    /// ISO 32000-2 §9.4.4:
+    ///
+    /// > After the glyph is painted, the text matrix shall be updated according to the glyph
+    /// > displacement and any spacing parameters that apply.
+    ///
+    /// and Table 110's `/Widths` state that displacement for every code the font shows: "These
+    /// widths shall be interpreted in glyph space as specified by `FontMatrix`". Neither needs a
+    /// glyph description or a code-to-name mapping, so a font refused for lacking those still states where the next glyph goes, and
+    /// the line after it stays where its producer put it — as an outline font whose program this
+    /// reader refused does (`pdf_font::LoadedFont::metrics_only`, ADR 1094; ADR 8064).
+    ///
+    /// `None` where `/FontMatrix` is absent or has no inverse: then no glyph space is stated for
+    /// the widths to be read in, and guessing the common one is what [`Type3Error::NoFontMatrix`]
+    /// declines.
+    #[must_use]
+    pub fn metrics_only(document: &Document, dict: &Dictionary) -> Option<Self> {
+        let font_matrix = matrix(document, dict)?;
+        font_matrix.invert()?;
+        let (first_char, widths) = widths(document, dict);
+        Some(Self {
+            font_matrix,
+            encoding: BTreeMap::new(),
+            char_procs: Dictionary::new(),
+            char_procs_damage: None,
+            widths,
+            first_char,
+            resources: None,
+            to_unicode: pdf_font::tounicode::ToUnicode::default(),
+            metrics_only: true,
+        })
+    }
+
+    /// Whether this is [`Self::metrics_only`]'s form: a refused font that advances and draws
+    /// nothing.
+    #[must_use]
+    pub fn is_metrics_only(&self) -> bool {
+        self.metrics_only
     }
 
     /// What was lost where this font's `/CharProcs` is only the part the file states readably.
@@ -884,6 +931,7 @@ mod tests {
             first_char: 97,
             resources: None,
             to_unicode: pdf_font::tounicode::ToUnicode::parse(&[]),
+            metrics_only: false,
         };
         let thousandths = Type3Font {
             font_matrix: Transform::new(0.001, 0.0, 0.0, 0.001, 0.0, 0.0),
@@ -911,6 +959,7 @@ mod tests {
             first_char: 0,
             resources: None,
             to_unicode: pdf_font::tounicode::ToUnicode::parse(&[]),
+            metrics_only: false,
         };
         let mut zero = String::new();
         assert!(font.text(0, &mut zero));

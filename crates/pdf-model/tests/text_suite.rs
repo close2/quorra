@@ -63,6 +63,7 @@ mod truetype_standard_fill_spec_audit;
 mod type1;
 mod type3;
 mod type3_image_restrictions_spec_audit;
+mod type3_refused_advance;
 mod type3_residual_audit;
 mod type3_shape_state_restoration;
 mod type3_spec_audit;

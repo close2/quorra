@@ -67,6 +67,19 @@ pub(super) struct Machine {
     /// holding them in a stack of their own would let the two go out of step on a stream
     /// whose `q` is inside a text object and whose `Q` is outside it. ADR 0421.
     pub(super) stack: Vec<(GraphicsState, Transform, Transform)>,
+    /// How many `q` operators past `MAX_STATE_DEPTH` are still open: refused, so they saved
+    /// nothing, and each is owed the `Q` that matches it.
+    ///
+    /// ISO 32000-2 §8.4.2 pairs the two operators on one stack:
+    ///
+    /// > - The q operator shall push a copy of the entire graphics state onto the stack.
+    /// > - The Q operator shall restore the entire graphics state to its former value by popping it from the stack.
+    ///
+    /// A refused `q` pushed nothing, so the `Q` that matches it has nothing of its own to pop,
+    /// and the entry on top belongs to the level outside. Counting the refusals is what keeps
+    /// every other `Q` paired with its own `q` (ADR 8061). A run never begins with one open: a
+    /// divided stream declines before its spine reaches the bound (`divide.rs`).
+    pub(super) refused_saves: usize,
     /// The path being built.
     pub(super) path: Path,
     /// Where the current subpath began.
@@ -118,6 +131,7 @@ impl Machine {
             initial_bytes,
             state,
             stack,
+            refused_saves: 0,
             path: Path::new(),
             start: Point::new(0.0, 0.0),
             current: Point::new(0.0, 0.0),

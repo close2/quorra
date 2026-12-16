@@ -197,7 +197,9 @@ reads the code back, `place_in_text_layer` builds the text rendering matrix and 
    once the group is drawn, except for a redaction, whose walk of the content counts the group's codes with the page's
    (`crates/pdf-model/src/content/transparency/soft_mask.rs`, ADR 7821).
 
-   Two kinds of code are read back as nothing. A font refused to metrics only is
+   Two kinds of code are read back as nothing. A font refused to metrics only — a program
+   `pdf-font` would not read, or a Type 3 font with no `/CharProcs` or no `/Encoding`, kept as
+   its `/Widths` through its `/FontMatrix` (ADR 8064) — is
    `show.rs::advance_through_a_refused_font`'s: it moves the text matrix by each code's advance and
    makes neither characters nor a box. And a code shown inside a Type 3 glyph's own description is
    that glyph's implementation, not the page's text, so `readback.rs::read_back` answers nothing for

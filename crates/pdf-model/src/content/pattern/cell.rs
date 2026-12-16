@@ -61,7 +61,8 @@ impl Interpreter<'_> {
     /// §8.7.3.1, §11.6.7).
     ///
     /// §8.7.3.1's second step installs the state the parent content stream began with
-    /// ([`super::initial::PatternInitial`]'s `stream`), and §11.6.7 says which of its parameters do not carry:
+    /// ([`Tiling::starts_from`], taken at the `scn` from [`super::initial::PatternInitial`]'s
+    /// `stream`), and §11.6.7 says which of its parameters do not carry:
     ///
     /// > As always for transparency groups, those parameters related to transparency (blend
     /// > mode, soft mask, and alpha constant) shall be initialised to their standard default
@@ -71,8 +72,8 @@ impl Interpreter<'_> {
     /// form invoked under `/AIS true` reads its own constants as shape (§11.6.4.4). The clip is
     /// the caller's: a cell is bounded by the painted area and Table 74's box, both inside the
     /// parent stream's own clip.
-    fn cell_state(&self, to_page: Transform) -> GraphicsState {
-        let mut cell = (*self.pattern_initial.stream).clone();
+    fn cell_state(tiling: &Tiling, to_page: Transform) -> GraphicsState {
+        let mut cell = (*tiling.starts_from).clone();
         cell.transform = to_page;
         cell.blend = BlendMode::Normal;
         cell.soft_mask = None;
@@ -103,7 +104,7 @@ impl Interpreter<'_> {
         to_page: Transform,
         outer: Option<ClipId>,
     ) -> (Option<ClipId>, AlphaSourcesSeen) {
-        let mut cell = self.cell_state(to_page);
+        let mut cell = Self::cell_state(tiling, to_page);
         // Table 74: "These boundaries shall be used to clip the pattern cell." The box is in
         // pattern space, so it travels with the cell's own offset, and it sits *inside* the
         // path's clip rather than replacing it — a cell is bounded by both. A file whose box
@@ -117,7 +118,31 @@ impl Interpreter<'_> {
         // *does* try to set a colour — it is the second of the clause's two circumstances, and
         // the colour operators inside it "shall be ignored" exactly as they are inside a `d1`
         // glyph description.
+        //
+        // A *coloured* cell is the opposite case, and it clears the restriction rather than
+        // inheriting it (ADR 8062). Inside a `d1` glyph description the flags are up, and a glyph
+        // painted with a pattern the page selected reaches this cell through its own fill. §8.6.8
+        // gives the restriction's purpose — it "occurs when defining graphical figures whose
+        // colours shall be specified separately each time they are used" — and reaches "all other
+        // content streams invoked from within the same glyph description". This stream is not one:
+        // the glyph did not invoke it, the colour it was painted with did, and that colour is what
+        // Table 111 says paints a `d1` glyph — "Its colour shall be determined by the graphics
+        // state in effect each time this glyph is painted by a text-showing operator". §8.7.3.2
+        // says what that colour is for a coloured pattern:
+        //
+        // > In the course of painting the pattern cell, the pattern's content stream explicitly
+        // > sets the colour of each graphical element it paints.
+        //
+        // So the cell's own colour operators, images and transparency constants run, as a soft
+        // mask's group does inside a glyph for the same reason (ADR 0173). The glyph's other
+        // marks — `glyph_depth`, which keeps a description's own text out of the readback — are
+        // left as they are: the cell still paints the glyph.
         let saved_uncoloured = self.uncoloured;
+        let saved_shape_only = self.shape_only_glyph;
+        if tiling.tint.is_none() {
+            self.uncoloured = false;
+            self.shape_only_glyph = false;
+        }
         if let Some(source) = &tiling.tint {
             let binding = Rc::new(super::TintBinding {
                 source: source.clone(),
@@ -161,6 +186,7 @@ impl Interpreter<'_> {
         self.leave_ledger_frame();
         self.base = outer_base;
         self.uncoloured = saved_uncoloured;
+        self.shape_only_glyph = saved_shape_only;
         (box_clip, reading)
     }
 

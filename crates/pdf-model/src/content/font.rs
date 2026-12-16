@@ -41,14 +41,14 @@ impl Font {
     /// Whether this font carries the document's metrics and no glyphs at all.
     ///
     /// True for a font `pdf-font` refused and [`pdf_font::LoadedFont::metrics_only`] then built
-    /// from the dictionary's own widths. A Type 3 font is never one: its glyphs are content
-    /// streams this crate runs, so a `/CharProcs` it cannot read is `crate::type3`'s to report
-    /// and Table 110 puts its widths in a glyph space `/FontMatrix` defines rather than in the
-    /// thousandths §9.2.4 states.
+    /// from the dictionary's own widths, and for a Type 3 font `crate::type3` refused and
+    /// [`crate::type3::Type3Font::metrics_only`] built the same way — its widths read through
+    /// the glyph space its `/FontMatrix` defines rather than in the thousandths §9.2.4 states
+    /// (ADR 8064).
     pub(super) fn is_metrics_only(&self) -> bool {
         match self {
             Self::Program(font) => font.is_metrics_only(),
-            Self::Type3(_) => false,
+            Self::Type3(font) => font.is_metrics_only(),
         }
     }
 
@@ -1132,7 +1132,16 @@ impl Interpreter<'_> {
                         self.note(Unsupported::Font {
                             detail: error.to_string(),
                         });
-                        None
+                        // Refused, and still positioned: §9.4.4's displacement is the
+                        // dictionary's `/Widths` through its `/FontMatrix`, which the refusals for
+                        // want of `/CharProcs` or `/Encoding` leave stated, so the codes this font
+                        // cannot draw still move the pen and the next font's glyphs stay where the
+                        // producer put them (ADR 8064). A font with no usable matrix states no
+                        // glyph space for its widths and keeps no advance.
+                        dict.and_then(|dict| {
+                            crate::type3::Type3Font::metrics_only(self.document, dict)
+                        })
+                        .map(|font| Font::Type3(Arc::new(font)))
                     }
                     None => None,
                 }

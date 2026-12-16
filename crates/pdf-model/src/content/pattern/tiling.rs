@@ -47,6 +47,18 @@ pub(in crate::content) struct Tiling {
     /// Maps pattern space to page space, through the parent content stream's default space
     /// (§8.7.2).
     pub(super) to_page: Transform,
+    /// The graphics state the pattern's parent content stream began with, which the cell starts
+    /// from (ISO 32000-2 §8.7.3.1's second step).
+    ///
+    /// Taken here, at the `scn` that selects the pattern, from the stream the `scn` runs in —
+    /// the same stream [`Self::to_page`] is placed from through `Interpreter::base` — rather than
+    /// at the paint. §8.7.2 makes the parent stream one stream for both: the matrix maps "to the
+    /// default coordinate system of the pattern's parent content stream", and the state installed
+    /// is the one "in effect at the beginning of the pattern's parent content stream". A pattern
+    /// selected on a page and painted in a form or a Type 3 glyph that inherits the colour is
+    /// still the page's pattern, so its cell starts from the page's beginning state and not the
+    /// form's (ADR 8063).
+    pub(super) starts_from: Rc<GraphicsState>,
     /// The colour an uncoloured pattern is poured through, if it is uncoloured.
     ///
     /// `/PaintType 2` cells carry no colour of their own; the colour comes from `scn`.
@@ -241,6 +253,7 @@ impl Interpreter<'_> {
             step,
             bbox: cell_box,
             to_page,
+            starts_from: Rc::clone(&self.pattern_initial.stream),
             tint,
         }))
     }
