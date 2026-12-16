@@ -255,6 +255,105 @@ fn an_embedded_field_inserts_its_formatted_value() {
     );
 }
 
+/// Page 1199's *Baseline Adjustment*, after Example 27.17: a run is "raised for a positive
+/// measurement or lowered for a negative measurement in relation to the calculated baseline for
+/// the surrounding line of text", its size unchanged, and page 1191 derives the line's spacing
+/// "from the tallest object on any given line" (ADR 8133). In the fixed-pitch host a 10-point
+/// run reaches 8 above its baseline and 2 below. The first line's run lowered by 3 reaches 5
+/// below, so the line is 13 tall, its baseline 8 down and the lowered run's 11; the second's
+/// raised by 3 reaches 11 above, so its baseline lies 11 below the line's top at 24 and the
+/// raised run's at 21. Page 1205's `sup` raises by 31% of the 10 points and sets 66% of them:
+/// 5.28 above its own baseline, 3.1 above the line's, so that line's baseline lies 8.38 down.
+#[test]
+fn a_raised_or_lowered_run_sits_on_its_own_baseline() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"V\" w=\"4in\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p>a <span style=\"vertical-align:-3pt\">low</span> b<br/>c \
+         <span style=\"vertical-align:+3pt\">high</span> d</p></body></exData></value></draw>\
+         <draw name=\"S\" y=\"1in\" w=\"4in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p>x<sup>3</sup></p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let draw = named(&template, &layout, "V");
+    runs_are(
+        &draw.text,
+        &[
+            ("a ", 0.0, 8.0),
+            ("low", 10.0, 11.0),
+            (" b", 25.0, 8.0),
+            ("c ", 0.0, 24.0),
+            ("high", 10.0, 21.0),
+            (" d", 30.0, 24.0),
+        ],
+    );
+    // Page 1199: "The font size of the text is not affected."
+    assert!(draw.text.iter().all(|run| near(run.font.size, 10.0)));
+    sized(draw, 288.0, 26.0);
+    let sup = named(&template, &layout, "S");
+    // The draw lies an inch down the page.
+    runs_are(&sup.text, &[("x", 0.0, 80.38), ("3", 5.0, 77.28)]);
+    assert!(near(sup.text[1].font.size, 6.6));
+    sized(sup, 288.0, 10.38);
+}
+
+/// Page 643: a caption's `value` "encloses a single unit of data content", and an `exData` of
+/// `text/html` there is rich text (page 708), set over the caption's own `font` and `para` as a
+/// draw's is (pages 43 and 45, ADR 8134). Beside the content in a 30-point `reserve` (page 644)
+/// "ab " and the bold "cd" stand on one line, 8 down, and the content starts at 30. Above it, a
+/// 20-point paragraph makes the caption's region 20 tall, its run's baseline 16 down, and the
+/// content's line starts below the region, its baseline at 28. An inline caption of rich text and
+/// a caption holding an image are declined by name.
+#[test]
+fn a_caption_of_rich_text_is_set_in_its_region() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"L\" w=\"100pt\"><caption placement=\"left\" reserve=\"30pt\"><value>\
+         <exData contentType=\"text/html\"><body {XHTML}><p>ab <b>cd</b></p></body></exData>\
+         </value></caption><value><text>x</text></value></draw>\
+         <draw name=\"T\" y=\"1in\" w=\"100pt\"><caption placement=\"top\"><value>\
+         <exData contentType=\"text/html\"><body {XHTML}><p style=\"font-size:20pt\">T</p>\
+         </body></exData></value></caption><value><text>x</text></value></draw>\
+         <draw name=\"I\" y=\"2in\" w=\"100pt\"><caption placement=\"inline\"><value>\
+         <exData contentType=\"text/html\"><body {XHTML}><p>i</p></body></exData></value>\
+         </caption><value><text>x</text></value></draw>\
+         <draw name=\"G\" y=\"3in\" w=\"100pt\"><caption><value><image/></value></caption>\
+         <value><text>x</text></value></draw>"
+    ));
+    let said = |object: &str| -> Vec<&str> {
+        layout
+            .declined
+            .iter()
+            .filter(|remark| remark.object == object)
+            .map(|remark| remark.what)
+            .collect()
+    };
+    assert_eq!(said("L"), Vec::<&str>::new());
+    assert_eq!(said("T"), Vec::<&str>::new());
+    assert!(
+        said("I")
+            .iter()
+            .any(|what| what.contains("rich text inline")),
+        "{:?}",
+        layout.declined
+    );
+    assert!(
+        said("G").iter().any(|what| what.contains("an image")),
+        "{:?}",
+        layout.declined
+    );
+    let left = named(&template, &layout, "L");
+    runs_are(
+        &left.text,
+        &[("ab ", 0.0, 8.0), ("cd", 15.0, 8.0), ("x", 30.0, 8.0)],
+    );
+    assert!(!left.text[0].font.bold && left.text[1].font.bold);
+    sized(left, 100.0, 10.0);
+    let top = named(&template, &layout, "T");
+    // The draw lies an inch down the page.
+    runs_are(&top.text, &[("T", 0.0, 88.0), ("x", 0.0, 100.0)]);
+    assert!(near(top.text[0].font.size, 20.0));
+    sized(top, 100.0, 30.0);
+}
+
 /// What chapter 27 admits and this layout does not set is declined by name and not drawn as
 /// though it were plain text: pair kerning (page 1203), rich text a
 /// field takes from its data (pages 218–219: the markup is in the XML Data DOM), and markup that

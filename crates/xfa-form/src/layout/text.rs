@@ -10,9 +10,10 @@
 //! U+2027), its zero-width space, joiners and word joiner, U+FEFF, the breaking spaces, U+25CC and
 //! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic,
 //! Syriac, Thaana, N'Ko, Ethiopic, Samaritan, Mandaic, Cherokee, the Canadian syllabics, Ogham,
-//! Runic, Mongolian, the combining marks' blocks, the Brahmic scripts, Hangul, the CJK blocks with
+//! Runic, Mongolian, Tifinagh, Vai, Bamum, Osmanya, Pahawh Hmong, Miao, Tangut, Khitan, Nyiakeng
+//! Puachue Hmong, Wancho, Adlam, the combining marks' blocks, the Brahmic scripts, Hangul, the CJK blocks with
 //! their punctuation, kana, ideographs and full-width forms, the South-East Asian scripts, and the
-//! blocks emoji are drawn from (ADRs 7942, 7981, 8014, 8054 and 8094), and U+FFFC, `CB`. Every rule from `LB7` to `LB31` is taken; `LB4` to `LB6`
+//! blocks emoji are drawn from (ADRs 7942, 7981, 8014, 8054, 8094 and 8135), and U+FFFC, `CB`. Every rule from `LB7` to `LB31` is taken; `LB4` to `LB6`
 //! read the hard breaks, which end a record before this module sees it. [`unread_break_class`] names
 //! a character outside that set, so that the layout can decline a broken record that holds one
 //! rather than present a guess as UAX #14 (ADR 7925).
@@ -897,8 +898,9 @@ mod tests {
 
     /// Every character of Basic Latin, Latin-1 and Latin Extended-A is read, the soft hyphen among
     /// them; Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic, N'Ko, Ethiopic, Samaritan,
-    /// Mandaic, Cherokee, the Canadian syllabics, Ogham, Runic, Mongolian, Hangul, Devanagari, the
-    /// CJK ideographs, the emoji and U+FFFC are read, Tifinagh is not.
+    /// Mandaic, Cherokee, the Canadian syllabics, Ogham, Runic, Mongolian, Tifinagh, Vai, Bamum,
+    /// Tangut, Khitan, Adlam, Hangul, Devanagari, the CJK ideographs, the emoji and U+FFFC are
+    /// read, Glagolitic is not.
     #[test]
     fn latin_1_and_extended_a_are_read_with_the_soft_hyphen() {
         for c in (' '..='~').chain('\u{A0}'..='\u{17F}') {
@@ -921,6 +923,12 @@ mod tests {
             '\u{16A0}',
             '\u{1820}',
             '\u{11660}',
+            '\u{2D30}',
+            '\u{A500}',
+            '\u{A6A0}',
+            '\u{17000}',
+            '\u{18B00}',
+            '\u{1E900}',
             '\u{FFFC}',
             '\u{AC00}',
             '\u{915}',
@@ -931,7 +939,7 @@ mod tests {
         ] {
             assert!(class(c).is_some(), "{c:?}");
         }
-        assert!(class('\u{2D30}').is_none());
+        assert!(class('\u{2C00}').is_none());
     }
 
     /// `LB7`, `LB8` and `LB11`: no break before a zero-width space, one after it even past spaces;
@@ -1109,6 +1117,51 @@ mod tests {
             "\u{18B0}\u{18B1}",
             "\u{AB70}\u{AB71}",
             "\u{11AB0}\u{11AB1}",
+        ] {
+            assert_eq!(cut(text), [text], "{text:?}");
+            assert_eq!(super::unread_break_class(text), None, "{text:?}");
+        }
+    }
+
+    /// Tifinagh, Vai, Bamum, Tangut, Khitan Small Script and the Ideographic Symbols and
+    /// Punctuation, as `LineBreak.txt` 18.0.0 classes them (ADR 8135): the Tifinagh separator mark
+    /// (U+2D70) and the Vai comma (U+A60D), both `BA`, hold to what precedes and break after
+    /// (`LB21`, then `LB31`: "Break everywhere else."); the Vai full stop (U+A60E, `EX`) holds to
+    /// the syllable before it (`LB13`) and breaks after; letters of `AL`, Tifinagh, Vai, Bamum and
+    /// Khitan among them, do not break from each other (`LB28`); a Tifinagh consonant joiner
+    /// (U+2D7F) and a Bamum combining mark (U+A6F0), both `CM`, stay on their letters (`LB9`);
+    /// Tangut ideographs and components (`ID`) break between any two (`LB31`); the Tangut
+    /// iteration mark (U+16FE0, `NS`) holds to the ideograph before it (`LB21`), and so does a
+    /// Vietnamese alternate reading mark (U+16FF0, `CM`, `LB9`); and the Khitan small script
+    /// filler (U+16FE4, `GL`) holds on each side (`LB12`, `LB12a`).
+    #[test]
+    fn the_scripts_from_tifinagh_to_khitan_break_by_their_classes() {
+        assert_eq!(
+            cut("\u{2D30}\u{2D31}\u{2D70}\u{2D32}\u{2D33}"),
+            ["\u{2D30}\u{2D31}\u{2D70}", "\u{2D32}\u{2D33}"]
+        );
+        assert_eq!(
+            cut("\u{A500}\u{A501}\u{A60D}\u{A502}\u{A503}"),
+            ["\u{A500}\u{A501}\u{A60D}", "\u{A502}\u{A503}"]
+        );
+        assert_eq!(
+            cut("\u{A500}\u{A501}\u{A60E}\u{A502}"),
+            ["\u{A500}\u{A501}\u{A60E}", "\u{A502}"]
+        );
+        assert_eq!(
+            cut("\u{17000}\u{17001}\u{18800}\u{18D00}"),
+            ["\u{17000}", "\u{17001}", "\u{18800}", "\u{18D00}"]
+        );
+        assert_eq!(
+            cut("\u{17000}\u{16FE0}\u{17001}\u{16FF0}\u{17002}"),
+            ["\u{17000}\u{16FE0}", "\u{17001}\u{16FF0}", "\u{17002}"]
+        );
+        for text in [
+            "\u{2D30}\u{2D7F}\u{2D31}",
+            "\u{A6A0}\u{A6F0}\u{A6A1}",
+            "\u{A6A0}\u{A6A1}\u{16800}\u{16801}",
+            "\u{18B00}\u{18B01}\u{18B02}",
+            "\u{18B00}\u{16FE4}\u{18B01}",
         ] {
             assert_eq!(cut(text), [text], "{text:?}");
             assert_eq!(super::unread_break_class(text), None, "{text:?}");

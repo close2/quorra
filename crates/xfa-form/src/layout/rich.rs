@@ -9,10 +9,11 @@
 //! with [`super::text`]'s one algorithm, measuring each run in its own font. Each run carries its
 //! underline and line through (page 1208), which the host draws (ADR 7845), and advances each
 //! tab to its stop, filling the room it crosses with the stop's leader (pages 61–65 and 1205–1208,
-//! ADR 7869), a rule leader as a run that carries its rule (ADR 7941). What the subset admits and
-//! this module does not set is declined by name rather than drawn as plain text: a raised or
-//! lowered run, spaced, scaled or stretched glyphs, pair kerning, a list, a justified rich line
-//! and a property chapter 27 names that the reader does not carry out (ADR 7798).
+//! ADR 7869), a rule leader as a run that carries its rule (ADR 7941), and a raised or lowered
+//! run on its own baseline (page 1199, ADR 8133). What the subset admits and this module does not
+//! set is declined by name rather than drawn as plain text: spaced, scaled or stretched glyphs,
+//! pair kerning, a list, a justified rich line and a property chapter 27 names that the reader
+//! does not carry out (ADR 7798).
 
 use std::borrow::Cow;
 
@@ -129,12 +130,6 @@ pub(super) fn read(
 /// What `character` states that this module does not set, each by name.
 fn unset(character: &Character) -> Vec<&'static str> {
     let mut unset = Vec::new();
-    if character.rise != Linear::default() {
-        unset.push(
-            "raises or lowers rich text (vertical-align, sub or sup, page 1197), which this \
-             layout does not set yet",
-        );
-    }
     let spaced = character.letter_spacing != Spacing::Length(Linear::default());
     #[expect(
         clippy::float_cmp,
@@ -212,6 +207,9 @@ struct Segment {
     rule: Option<LeaderRule>,
     /// The leader aligned to the page whose room this segment is, which then holds no text.
     page: Option<PageLeader>,
+    /// How far its baseline lies above the line's: chapter 27's *Baseline Adjustment* (page
+    /// 1199), zero for a leader, which page 63 sets on the line's own baseline.
+    rise: f64,
 }
 
 /// One line of rich text, measured.
@@ -345,7 +343,16 @@ pub(super) fn measure(
                 let line_metrics = line
                     .segments
                     .iter()
-                    .map(|segment| metrics.line(&segment.font))
+                    .map(|segment| {
+                        // Page 1191 derives a line's spacing "from the tallest object on any
+                        // given line"; a raised run reaches as far above the baseline as it is
+                        // raised, and a lowered one as far below (ADR 8133).
+                        let own = metrics.line(&segment.font);
+                        LineMetrics {
+                            ascent: own.ascent + segment.rise,
+                            descent: own.descent - segment.rise,
+                        }
+                    })
                     // not a repair: a line holding no characters is as tall as its paragraph's
                     //   own font, chapter 27's strut.
                     .reduce(|a, b| LineMetrics {
@@ -607,6 +614,7 @@ pub(super) fn plain_tabbed(
         to: text.len(),
         font: font.clone(),
         decoration: Decoration::default(),
+        rise: 0.0,
     }];
     let record = Record { text, spans, tabs };
     tabbed(&record, metrics, stops, room, indent, radix, font)
@@ -664,6 +672,7 @@ fn leader_runs(
         decoration: Decoration::default(),
         rule,
         page,
+        rise: 0.0,
     };
     let pattern = match &leader.pattern {
         LeaderPattern::Dots => ".",
@@ -703,6 +712,7 @@ fn leader_runs(
             decoration: Decoration::default(),
             rule: None,
             page: None,
+            rise: 0.0,
         })
         .collect()
 }
@@ -739,7 +749,10 @@ impl Block {
                         text: segment.text,
                         font: segment.font,
                         x: x + segment.x,
-                        baseline,
+                        // Page 1199: "raised for a positive measurement or lowered for a
+                        // negative measurement in relation to the calculated baseline for the
+                        // surrounding line of text"; the page's y runs downward.
+                        baseline: baseline - segment.rise,
                         advance: segment.advance,
                         decoration: segment.decoration,
                         rule: segment.rule,
@@ -774,6 +787,8 @@ struct Span {
     to: usize,
     font: Font,
     decoration: Decoration,
+    /// How far its baseline lies above the line's, in points (page 1199).
+    rise: f64,
 }
 
 impl Record {
@@ -796,6 +811,7 @@ impl Record {
                 decoration: span.decoration,
                 rule: None,
                 page: None,
+                rise: span.rise,
             })
             .collect()
     }
@@ -847,6 +863,9 @@ fn records(pieces: &[Piece], root: &Font) -> Vec<Record> {
                             underline: character.underline,
                             line_through: character.line_through,
                         },
+                        // Page 1199: the measurement is the baseline's distance above the
+                        // surrounding line's, and a percentage or an em is of the run's own size.
+                        rise: f64::from(character.rise.at(points(root.size))),
                     });
                 }
             }

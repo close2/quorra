@@ -931,7 +931,10 @@ impl Run<'_> {
         {
             let inline = caption.placement == Placement::Inline;
             let region = inset(if inline { usable } else { caption_region }, caption.margin);
-            let mut set = self.set(block, region, caption.font, caption.para);
+            let mut set = match block {
+                Measured::Plain(block) => self.set(block, region, caption.font, caption.para),
+                Measured::Rich(block) => block.set(region, caption.para),
+            };
             // Page 643: an inline caption ends where the content's first line begins, and its
             // last line lies on that line's baseline, its earlier lines above it as set.
             if inline && let Some((first, _)) = content.as_ref().and_then(|set| set.first()) {
@@ -1464,7 +1467,7 @@ impl Run<'_> {
             Content::Text(text) => self
                 .measure(object, text, object.font, para, limit)
                 .map(Measured::Plain),
-            Content::Rich(read) => Some(self.measure_rich(object, read, para, limit)),
+            Content::Rich(read) => Some(self.measure_rich(object, read, object.font, para, limit)),
             Content::Box(..) | Content::Barcode(_) | Content::Nothing => None,
         };
         // Pages 53–54: a widget's natural size is its content's and its own margins.
@@ -2079,12 +2082,13 @@ impl Run<'_> {
         Ok(self.displayed(index, container, items.as_ref(), ui, &value))
     }
 
-    /// Rich text measured for `object`, its lines broken in `limit` as plain text's are (pages 56
-    /// and 58).
+    /// Rich text measured for `object` over `font` — its own, or its caption's — its lines broken
+    /// in `limit` as plain text's are (pages 56 and 58).
     fn measure_rich(
         &mut self,
         object: &Object<'_>,
         read: &rich::Read,
+        font: &Font,
         para: &Para,
         limit: Option<f64>,
     ) -> Measured {
@@ -2093,7 +2097,7 @@ impl Run<'_> {
         let block = rich::measure(
             read,
             self.metrics,
-            object.font,
+            font,
             para,
             limit,
             radix,
@@ -2138,8 +2142,9 @@ impl Run<'_> {
 
     /// `object`'s caption as page 643 places it, where it has one that takes part in layout
     /// (page 732): its region's size, its natural size and its text, wrapped where the object
-    /// may be no wider than `widest` across its content region. An `inline` caption, and a
-    /// caption content this layout does not set, are declined by name.
+    /// may be no wider than `widest` across its content region, its text plain or rich. An
+    /// `inline` caption before a content that is not text, and a caption content this layout
+    /// does not set, are declined by name.
     fn caption<'o>(&mut self, object: &Object<'o>, widest: Option<f64>) -> Option<Captioned<'o>> {
         let caption = object.caption?;
         if matches!(caption.presence, Presence::Hidden | Presence::Inactive) {
@@ -2159,31 +2164,54 @@ impl Run<'_> {
             });
             return None;
         }
+        // Page 644: a caption beside the content is as wide as its `reserve`, and one above or
+        // below it as wide as the content region; page 56 wraps its text there. Page 644: an
+        // inline caption's `reserve` is ignored; it is set on one line.
+        let region = match caption.placement {
+            Placement::Left | Placement::Right => caption.reserve,
+            Placement::Inline => None,
+            Placement::Top | Placement::Bottom => widest,
+        };
+        let limit = region.map(|w| w - caption.margin.left - caption.margin.right);
         let block = match &caption.content {
-            Fixed::Text(text) | Fixed::Typed(_, text) => {
-                // Page 644: a caption beside the content is as wide as its `reserve`, and one
-                // above or below it as wide as the content region; page 56 wraps its text there.
-                // Page 644: an inline caption's `reserve` is ignored; it is set on one line.
-                let region = match caption.placement {
-                    Placement::Left | Placement::Right => caption.reserve,
-                    Placement::Inline => None,
-                    Placement::Top | Placement::Bottom => widest,
-                };
-                let limit = region.map(|w| w - caption.margin.left - caption.margin.right);
-                self.measure(object, text, &caption.font, &caption.para, limit)
-            }
+            Fixed::Text(text) | Fixed::Typed(_, text) => self
+                .measure(object, text, &caption.font, &caption.para, limit)
+                .map(Measured::Plain),
             Fixed::Empty => None,
-            Fixed::Rich(_) | Fixed::Image | Fixed::Figure(_) | Fixed::Unknown(_) => {
-                self.layout.declined.push(Remark {
-                    object: object.name.clone(),
-                    what: "holds a caption whose content is not text, which this layout does not \
-                           set yet",
-                });
+            // Page 643's `value` "encloses a single unit of data content", and page 708's
+            // `exData` of `text/html` is rich text: set as a draw's is, over the caption's own
+            // `font` and `para` (pages 43 and 45, ADR 8134).
+            Fixed::Rich(written) if inline => {
+                if !written.trim().is_empty() {
+                    self.declined(
+                        object,
+                        "places a caption of rich text inline (page 643), which this layout \
+                         does not set yet",
+                    );
+                }
+                None
+            }
+            Fixed::Rich(written) => match self.rich(&object.name, written, &caption.font) {
+                Ok(Content::Rich(read)) => {
+                    Some(self.measure_rich(object, &read, &caption.font, &caption.para, limit))
+                }
+                Ok(_) => None,
+                Err(what) => {
+                    self.declined(object, what);
+                    None
+                }
+            },
+            Fixed::Image | Fixed::Figure(_) | Fixed::Unknown(_) => {
+                self.declined(
+                    object,
+                    "holds a caption whose content is an image, a figure or an element the \
+                     value grammar does not list, which this layout does not set yet",
+                );
                 None
             }
         };
         let margin = caption.margin;
-        let (text_w, text_h) = block.as_ref().map_or((0.0, 0.0), |b| (b.width, b.height));
+        let (text_w, text_h) = block.as_ref().map_or((0.0, 0.0), Measured::size);
         let natural = (
             text_w + margin.left + margin.right,
             text_h + margin.top + margin.bottom,
@@ -2192,7 +2220,7 @@ impl Run<'_> {
         // line ends on the content's first line: its earlier lines stand above that line, `lead`
         // tall, and the content's first line begins where its last line ends, `last` in.
         let (lead, last) = match &block {
-            Some(block) if inline => (
+            Some(Measured::Plain(block)) if inline => (
                 block.height - block.line_height,
                 block.lines.last().map_or(0.0, |line| line.advance)
                     + caption.para.margin_left
@@ -2355,7 +2383,7 @@ struct Captioned<'a> {
     /// Inline: the width of its last line, its margins included, by which the content's first
     /// line is indented; its natural width for every other placement.
     last: f64,
-    block: Option<Block>,
+    block: Option<Measured>,
     font: &'a Font,
     para: &'a Para,
     margin: Margin,
