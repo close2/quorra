@@ -1226,8 +1226,9 @@ glyph without contours ending at its header among what both admit (ADR 8077); an
 `crates/pdf-font/src/sfnt_followed.rs` takes from the same pages the values a restatement may write —
 fields each page derives from others, a bit both set to zero, the zero bearing OpenType's `hmtx`
 page gives a glyph with no contours, the last `cmap` segment both pages give as mapping 0xFFFF to
-glyph 0, and the last `loca` entry both pages have end the last glyph's data, which is `glyf`'s (ADRs
-7557, 7621, 7622, 7677, 7678, 8045 and 8078).
+glyph 0, the last `loca` entry both pages have end the last glyph's data, which is `glyf`'s, and the
+directory's one record for each table with every tag byte in 0x20 to 0x7E (ADRs 7557, 7621, 7622,
+7677, 7678, 8045, 8078 and 8110).
 
 ## MIL-STD-1189A — Code 39, the symbology `xfa-barcode` encodes for `code3Of9` and `logmars`
 

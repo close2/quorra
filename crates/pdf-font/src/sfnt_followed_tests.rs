@@ -782,3 +782,36 @@ fn a_last_loca_entry_past_glyf_padding_or_unstatable_stays_refused() {
         Err(NotFollowed::Departs(departure)) if departure.fault == Fault::LocaPastGlyf(3)
     ));
 }
+
+/// OpenType's directory holds "one for each top-level table in the font", and every byte of a tag
+/// lies in 0x20 to 0x7E. A `numTables` one past the records, so that the last "record" is the
+/// first table's first sixteen bytes — a tag beginning 0x00 and a range past the program's end —
+/// is laid out again with the records the tables have; a table past the end under a tag stays
+/// refused (`a_table_past_the_end_is_refused_by_name`) (ADR 8110).
+#[test]
+fn a_record_past_num_tables_true_count_inside_a_table_is_left_out() {
+    let mut font = conforming();
+    let count = u16::from_be_bytes([font[4], font[5]]);
+    put(&mut font, 4, &be16(count + 1));
+    assert!(faults(&font).contains(&Fault::TableOutside));
+    assert_eq!(restated(&font), conforming());
+}
+
+/// Both `cmap` pages size format 4's four arrays by `segCountX2` and give `length` as the
+/// subtable's length in bytes, so a last subtable whose `length` ends before those arrays, the
+/// arrays inside the table, states its extent twice and `length` is the one the arrays contradict:
+/// it is written as the bytes the table holds, every code asked again (ADR 8111).
+#[test]
+fn a_last_format_4_length_short_of_its_arrays_is_written_as_the_tables_end() {
+    let mut short = cmap();
+    let segments = usize::from(u16::from_be_bytes([short[18], short[19]]) / 2);
+    let arrays = 16 + 8 * segments;
+    put(
+        &mut short,
+        14,
+        &be16(u16::try_from(arrays - 2).expect("small")),
+    );
+    let stated = program(&with_cmap(&short), |_| {});
+    assert!(cut_short(&stated));
+    assert_eq!(restated(&stated), conforming());
+}

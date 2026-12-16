@@ -22,8 +22,11 @@
 //!   every other table's bytes, a departure inside one included.
 //! - **What `pdf_font::sfnt_conformance::with_format_followed` restates** — the search fields,
 //!   records out of tag order, a table off its four-byte boundary, padding that is not zero, each
-//!   table's checksum and `checkSumAdjustment` — is written: every table's bytes copied unchanged
-//!   under a directory laid out again, so no glyph, no metric and no mapping changes. Neither
+//!   table's checksum and `checkSumAdjustment`, and a `numTables` counting records past the tables
+//!   whose every record past them names bytes past the program's end under no tag from inside a
+//!   table, which OpenType's directory, "one for each top-level table in the font", does not
+//!   count (ADR 8110) — is written: every table's bytes copied unchanged under a directory laid
+//!   out again, so no glyph, no metric and no mapping changes. Neither
 //!   invents a mark: each field states a value both texts derive from the tables. With them, two
 //!   values inside a table no reader reads: a composite's flag bit 4, which both `glyf` pages have
 //!   set to zero, cleared and every other bit of the outline kept (ADR 7621); and `cmap`'s encoding
@@ -31,7 +34,8 @@
 //!   the subtables in turn changes (ADR 7622). And six that change no glyph drawn and no
 //!   advance: a format 4 subtable's search fields derived from its segment count (ADR 7678); the
 //!   last format 4 subtable's `length` past the end of `cmap` cut to the table's end, where its
-//!   arrays lie inside the table (ADR 7886); a format 4 subtable's `reservedPad` written as the
+//!   arrays lie inside the table (ADR 7886), and one short of its own four arrays written as the
+//!   table's end where they lie inside it (ADR 8111); a format 4 subtable's `reservedPad` written as the
 //!   zero both `cmap` pages give it (ADR 7909); a format 4 subtable's last segment, 0xFFFF to
 //!   0xFFFF with `idDelta` 1, whose `idRangeOffset` lands outside the subtable written with that
 //!   offset 0, both `cmap` pages giving that segment as the one mapping 0xFFFF to glyph 0 (ADR
@@ -73,11 +77,13 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      6.2.10.2) require it to follow. This conversion restates such a program only where every \
      table keeps its bytes but for values no reader draws by: the font directory laid out again, \
      its search fields derived, its records in tag order, each table on a four-byte boundary \
-     padded with zeros, every checksum and checkSumAdjustment summed, a composite glyph's \
+     padded with zeros, every checksum and checkSumAdjustment summed, a numTables counting \
+     records past the tables lowered to the records the tables have where each record past them \
+     names bytes past the program's end under no tag from inside a table, a composite glyph's \
      reserved flag bit 4 cleared, the cmap table's encoding records sorted where no glyph a \
      code reaches changes, a format 4 cmap subtable's search fields derived from its segment \
-     count, the last format 4 cmap subtable's length past the end of the table cut to the \
-     table's end where its arrays lie inside it, a format 4 cmap subtable's reservedPad written \
+     count, the last format 4 cmap subtable's length past the end of the table, or short of its \
+     own arrays, written as the table's end where its arrays lie inside it, a format 4 cmap subtable's reservedPad written \
      as zero, a format 4 cmap subtable's last segment from 0xFFFF to 0xFFFF with an idDelta of 1 \
      written with an idRangeOffset of 0 where its own lands outside the subtable, which maps \
      0xFFFF to glyph 0 as both texts give that segment, the loca table's last entry written as \

@@ -16,7 +16,12 @@
 //! - **a table's checksum** that is not the sum of its 32-bit words, and **`head`'s
 //!   `checkSumAdjustment`** that is not 0xB1B0AFBA less the whole program's sum (OpenType,
 //!   *Calculating checksums*). A producer that leaves both at 0, the commonest departure a corpus
-//!   shows (ADR 7429), states two numbers each text defines as sums, and nothing else.
+//!   shows (ADR 7429), states two numbers each text defines as sums, and nothing else;
+//! - **records past `numTables`' true count** (ADR 8110): a tail of records each naming bytes past
+//!   the program's end, under a tag with a byte outside the 0x20 to 0x7E OpenType's *Data types*
+//!   gives every tag, and standing inside a table an earlier record names. Each is that table's
+//!   bytes, not a record: OpenType's directory has "one for each top-level table in the font", so
+//!   the count the records state is the count of those before them, and they are left out.
 //!
 //! None of them is read to draw a glyph: a reader finds a table by its tag and reads the bytes its
 //! record gives, and every offset inside a table — `loca`'s into `glyf`, a `cmap` subtable's, a
@@ -52,7 +57,9 @@
 //!   table's, or padding, never the subtable's. `length` is written as the bytes the table holds from
 //!   the subtable's offset, and every code is asked of the subtable before and after
 //!   ([`NotFollowed::CmapLengthDraws`]): `read-fonts` bounds `glyphIdArray` by the table, not by the
-//!   field, so no glyph moves.
+//!   field, so no glyph moves. So is a last subtable's `length` short of the four arrays its own
+//!   `segCountX2` sizes, where they lie inside the table (ADR 8111): the subtable states its extent
+//!   twice, the arrays are whole in the table, and `length` is the one they contradict.
 //! - **A format 4 subtable's `reservedPad` other than zero** (ADR 7909). Both `cmap` pages name the
 //!   field between `endCode` and `startCode` reserved and give it the value zero; no reader takes a
 //!   segment or a glyph from it. It is written as zero, every other byte of `cmap` proved the
@@ -180,9 +187,10 @@ pub enum NotFollowed {
     /// A format 4 subtable whose `length` was cut to the end of `cmap` reads another glyph for
     /// this code.
     #[error(
-        "the 'cmap' table's format 4 subtable states a length past the end of the table (the \
-         'cmap' pages of the TrueType Reference Manual's chapter 6 and of the OpenType \
-         specification), and the length cut to the table's end reads another glyph for code {0}, \
+        "the 'cmap' table's format 4 subtable states a length past the end of the table or short \
+         of its own arrays (the 'cmap' pages of the TrueType Reference Manual's chapter 6 and of \
+         the OpenType specification), and the length written as the table's end reads another \
+         glyph for code {0}, \
          so the length is kept as the program's"
     )]
     CmapLengthDraws(u32),
@@ -213,6 +221,15 @@ pub enum NotFollowed {
          kept as the program's"
     )]
     GlyfEndDraws(String),
+    /// With the records past the directory's true count left out, a glyph is not drawn as from
+    /// the program.
+    #[error(
+        "the table directory's numTables counts records past the tables it holds, each naming \
+         bytes past the program's end under no tag and standing inside a table (the OpenType \
+         specification's font file chapter), and with them left out {0}, so the count is kept \
+         as the program's"
+    )]
+    RecordsDraw(String),
     /// A glyph drawn from the restatement is not drawn as from the program.
     #[error(
         "the program with the bearings its 'hmtx' table omits written as zero draws otherwise: {0}"
@@ -265,10 +282,12 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             let terminals = terminal_sites(data, &judged.departures);
             let cmap_at = cmap_offset(data);
             let glyf_end = glyf_end_site(data, &judged.departures);
+            let held = records_held(data, &judged.departures);
             if let Some(kept) = judged.departures.iter().find(|departure| {
                 !restated_here(departure)
                     && !at_terminal(departure, cmap_at, &terminals)
                     && !at_glyf_end(departure, glyf_end)
+                    && !past_held(departure, held)
             }) {
                 return Err(NotFollowed::Departs(kept.clone()));
             }
@@ -279,6 +298,7 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
                 pads: cmap_sites(data, &judged.departures, CmapFault::ReservedPad),
                 terminals,
                 glyf_end,
+                held,
             };
             let restated =
                 laid_out_again(data, &sites)?.ok_or_else(|| NotFollowed::Departs(first.clone()))?;
@@ -292,6 +312,10 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             }
             if sites.glyf_end.is_some() {
                 last_glyph_drawn(data, &restated)?;
+            }
+            if sites.held.is_some() {
+                crate::as_read::sfnt_draws_alike(data, &restated)
+                    .map_err(|apart| NotFollowed::RecordsDraw(apart.to_string()))?;
             }
             if let Some(code) = first_code_drawn_otherwise(data, &restated) {
                 return Err(NotFollowed::CmapOrderDraws(code));
@@ -387,6 +411,9 @@ struct Sites<'a> {
     /// `loca`'s last entry, where it reaches past `glyf` only into the zeros that pad it (ADR
     /// 8078).
     glyf_end: Option<GlyfEnd>,
+    /// How many records the directory holds, where the records past them to `numTables` are no
+    /// table's (ADR 8110).
+    held: Option<usize>,
 }
 
 /// `loca`'s last entry and the value it is written as (ADR 8078).
@@ -398,6 +425,70 @@ struct GlyfEnd {
     long: bool,
     /// `glyf`'s length, which the entry is written as.
     length: usize,
+}
+
+/// How many records the directory holds, where the judge found a table past the program's end and
+/// every record from that count to `numTables` is no table's (ADR 8110): its range lies past the
+/// program's end, its tag holds a byte outside the 0x20 to 0x7E OpenType's *Data types* gives a
+/// tag ("Each byte within the array must have a value in the range 0x20 to 0x7E"), and its sixteen
+/// bytes lie inside a table a record before it names. Such a record is that table's bytes read as
+/// one: OpenType's `tableRecords` is "one for each top-level table in the font", and the tables
+/// the program holds are named by the records before it. `None` for any other table past the end,
+/// which stays refused by name.
+fn records_held(data: &[u8], departures: &[Departure]) -> Option<usize> {
+    /// A table record's length in the directory.
+    const RECORD: usize = 16;
+    /// Where the table records start.
+    const RECORDS_AT: usize = 12;
+
+    if !departures
+        .iter()
+        .any(|departure| departure.fault == Fault::TableOutside)
+    {
+        return None;
+    }
+    let records = sfnt_records(data)?;
+    // not a repair: a program longer than `u64` holds no record past its end to leave out.
+    let end = u64::try_from(data.len()).ok()?;
+    let inside = |&(_, offset, length): &([u8; 4], u64, u64)| {
+        offset.checked_add(length).is_some_and(|last| last <= end)
+    };
+    let held = records.iter().position(|record| !inside(record))?;
+    let (kept, past) = records.split_at(held);
+    let no_record = |index: usize, (tag, _, _): &([u8; 4], u64, u64)| {
+        let Some(at) = held
+            .checked_add(index)
+            .and_then(|index| index.checked_mul(RECORD))
+            .and_then(|at| at.checked_add(RECORDS_AT))
+            // not a repair: a record past `u64` is not left out, and the departure stays refused.
+            .and_then(|at| u64::try_from(at).ok())
+        else {
+            return false;
+        };
+        tag.iter().any(|byte| !(0x20..=0x7E).contains(byte))
+            && kept.iter().any(|&(_, offset, length)| {
+                offset <= at
+                    && at
+                        .checked_add(16)
+                        .zip(offset.checked_add(length))
+                        .is_some_and(|(record_end, table_end)| record_end <= table_end)
+            })
+    };
+    (held > 0
+        && past
+            .iter()
+            .enumerate()
+            .all(|(index, record)| !inside(record) && no_record(index, record)))
+    .then_some(held)
+}
+
+/// Whether `departure` is a table past the end at a record past the `held` ones (ADR 8110).
+fn past_held(departure: &Departure, held: Option<usize>) -> bool {
+    departure.fault == Fault::TableOutside
+        && held
+            .and_then(|held| held.checked_mul(16))
+            .and_then(|at| at.checked_add(12))
+            .is_some_and(|first| departure.at >= first)
 }
 
 /// `loca`'s last entry, where the judge found it past `glyf` and it reaches no further than the
@@ -632,9 +723,12 @@ fn at_terminal(
 ///
 /// [`NotFollowed::TableTwice`] and [`NotFollowed::BearingUnstated`].
 fn laid_out_again(data: &[u8], sites: &Sites<'_>) -> Result<Option<Vec<u8>>, NotFollowed> {
-    let Some(records) = sfnt_records(data) else {
+    let Some(mut records) = sfnt_records(data) else {
         return Ok(None);
     };
+    if let Some(held) = sites.held {
+        records.truncate(held);
+    }
     let mut tables = BTreeMap::new();
     for (tag, offset, length) in records {
         // not a repair: a record past `usize` lays nothing out (`Ok(None)`), and the caller refuses
@@ -837,8 +931,8 @@ fn searches_derived<'a>(cmap: Cow<'a, [u8]>, sites: &[usize]) -> Cow<'a, [u8]> {
 }
 
 /// `cmap` with the `length` of each format 4 subtable `sites` names written as the bytes the table
-/// holds from the subtable's offset, where the length stated runs past the table's end, no
-/// encoding record names a subtable after it, and the four arrays its `segCountX2` sizes lie inside
+/// holds from the subtable's offset, where the length stated runs past the table's end (ADR 7886)
+/// or ends before the four arrays (ADR 8111), no encoding record names a subtable after it, and the four arrays its `segCountX2` sizes lie inside
 /// the table (ADR 7886); the bytes as they are elsewhere, for the judge to name again. Whether each
 /// `glyphIdArray` entry an `idRangeOffset` reaches lies inside is the judge's to say of the table
 /// written.
@@ -866,11 +960,12 @@ fn lengths_cut<'a>(cmap: Cow<'a, [u8]>, sites: &[usize]) -> Cow<'a, [u8]> {
         let Some(cut) = held.checked_sub(site) else {
             continue;
         };
-        if !last
-            || format != Some(4)
-            || stated.is_none_or(|stated| stated <= cut)
-            || arrays.is_none_or(|arrays| arrays > cut)
-        {
+        // A length past the table's end (ADR 7886), or short of the arrays the subtable's own
+        // `segCountX2` sizes (ADR 8111): either way the arrays, inside the table, are the subtable's.
+        let departs = stated
+            .zip(arrays)
+            .is_some_and(|(stated, arrays)| stated > cut || stated < arrays);
+        if !last || format != Some(4) || !departs || arrays.is_none_or(|arrays| arrays > cut) {
             continue;
         }
         // not a repair: `cut` is below the 16-bit length stated, so it fits the field.
@@ -1009,7 +1104,7 @@ fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
 /// search fields, lengths and pads `sites` names, `numberOfHMetrics` lowered to the glyph count,
 /// and zeros after `hmtx`'s bytes.
 fn same_tables(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> bool {
-    let (Some(before), Some(after)) = (tables_of(data), tables_of(restated)) else {
+    let (Some(before), Some(after)) = (tables_held(data, sites.held), tables_of(restated)) else {
         return false;
     };
     let glyphs = before.get(b"maxp").and_then(|maxp| be16(maxp, NUM_GLYPHS));
@@ -1122,8 +1217,17 @@ fn metrics_restated(data: &[u8], restated: &[u8]) -> bool {
 
 /// Each table's bytes by its tag; `None` where a record lies outside the program or a tag repeats.
 pub(super) fn tables_of(data: &[u8]) -> Option<BTreeMap<[u8; 4], &[u8]>> {
+    tables_held(data, None)
+}
+
+/// [`tables_of`] over the first `held` records, or every record where `held` is `None` (ADR 8110).
+fn tables_held(data: &[u8], held: Option<usize>) -> Option<BTreeMap<[u8; 4], &[u8]>> {
+    let mut records = sfnt_records(data)?;
+    if let Some(held) = held {
+        records.truncate(held);
+    }
     let mut tables = BTreeMap::new();
-    for (tag, offset, length) in sfnt_records(data)? {
+    for (tag, offset, length) in records {
         // not a repair: a record past `usize` reads no tables (`None`), which refuses the
         // restatement.
         let at = usize::try_from(offset).ok()?;
