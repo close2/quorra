@@ -1051,10 +1051,11 @@ fn the_turn_path_stays_inside_its_bands() {
     );
     assert!(tally.failures.is_empty(), "{}", tally.failures.join("\n"));
     // **A run that judged none of its banded figures is not a pass** (review 2346, Q03; ADR
-    // 3958): it measured the machine, and it ends in a status of its own so the train can tell it
-    // from a green run as well as from a red one.
+    // 3958): it measured the machine, and it fails with a line of its own so the train can tell it
+    // from a green run as well as from a red one. A failed test rather than an exit, so the other
+    // `#[ignore]`d tests of this binary still run and still count (ADR 8101).
     if tally.banded > 0 && tally.judged == 0 {
-        not_judged::exit(
+        not_judged::fail(
             "turn path",
             &format!(
                 "0 of {} banded figures judged: {}",

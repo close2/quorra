@@ -186,6 +186,8 @@ impl Viewer {
     pub(super) fn adopt(&self, open: &mut Open) {
         // The reader's level for the document's read-only flags, on the same rule (ADR 4007).
         super::reach_read_only(open, self.restrictions);
+        // And for Table 99's `/Locked`, which a script's layer switch is asked under (ADR 8103).
+        super::reach_locked_layers(open, self.restrictions);
         // §8.10.4's target documents are the reader's policy rather than any document's, so a
         // document opened after `Command::References` gets the same supply as one opened before
         // it — `Command::Restrict`'s rule for every host-supplied value.

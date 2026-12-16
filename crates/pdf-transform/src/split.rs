@@ -191,7 +191,8 @@ pub const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"
 /// `/Base` is what relative URI actions resolve against: the links cross, so the base they
 /// resolve against does. §7.12's `/Extensions` names the developer extensions the document's
 /// content uses, and the content crosses byte for byte. `/NeedsRendering` is a claim about
-/// the `/XFA` packet, and `/AcroForm` crosses whole with it (ADR 3970).
+/// the `/XFA` packet, and crosses where `/AcroForm` carries the packet: not where the piece leaves
+/// a field behind, whose data the packet holds (§K.1, [`carry_form`], ADR 8104).
 const CARRIED: [&str; 11] = [
     "Version",
     "Extensions",
@@ -977,7 +978,7 @@ fn assemble<'a>(
             .map_err(|error| error.to_string())?;
     }
 
-    let mut root = build_catalog(&mut piece, job, tree);
+    let mut root = build_catalog(&mut piece, job, tree, name, warnings);
     let mut settlement = pdfua::Settlement::Unclaimed;
     if let Some(packet) = job.packet {
         let (packet, settled) = pdfua::settle_packet(packet, &heading_loss(&piece, job));
@@ -1192,7 +1193,13 @@ fn build_page(piece: &mut Piece<'_>, source: ObjectId, tree: ObjectId) -> Object
 }
 
 /// The piece's catalog: its page tree, and the entries [`CARRIED`] names.
-fn build_catalog(piece: &mut Piece<'_>, job: &Job<'_>, tree: ObjectId) -> Dictionary {
+fn build_catalog(
+    piece: &mut Piece<'_>,
+    job: &Job<'_>,
+    tree: ObjectId,
+    name: &str,
+    warnings: &mut Vec<Warning>,
+) -> Dictionary {
     let source_catalog = job.document.catalog().unwrap_or_default();
     let mut root = Dictionary::new();
     root.insert(
@@ -1200,15 +1207,39 @@ fn build_catalog(piece: &mut Piece<'_>, job: &Job<'_>, tree: ObjectId) -> Dictio
         Object::Name(Name::new(&b"Catalog"[..])),
     );
     root.insert(Name::new(&b"Pages"[..]), Object::Reference(tree));
+    let mut xfa_left = false;
     for key in CARRIED {
         if let Some(value) = source_catalog.get(key) {
+            // A claim about a packet the piece does not carry is not the piece's to make.
+            if key == "NeedsRendering" && xfa_left {
+                continue;
+            }
             let carried = if key == "AcroForm" {
-                carry_form(piece, job, value)
+                let (carried, left) = carry_form(piece, job, value);
+                xfa_left = left;
+                carried
             } else {
                 piece.carry(value, 0)
             };
             root.insert(Name::new(key.as_bytes()), carried);
         }
+    }
+    if xfa_left {
+        warnings.push(Warning {
+            source: job.plan.source,
+            page: None,
+            detail: format!(
+                "{name}: §K.1: the source's /XFA packet holds the data of every field, and this \
+                 piece leaves fields behind, so it carries no /XFA{}; the annex makes the \
+                 AcroForm the consistent copy — \"[t]he other entries in the interactive form \
+                 dictionary shall be consistent with the information in the XFA resource\"",
+                if source_catalog.get("NeedsRendering").is_some() {
+                    " and no /NeedsRendering"
+                } else {
+                    ""
+                }
+            ),
+        });
     }
     // §14.7.2 locates the whole construct: the structure tree root is "located by means of the
     // StructTreeRoot entry in the document catalog dictionary".
@@ -1235,13 +1266,23 @@ fn build_catalog(piece: &mut Piece<'_>, job: &Job<'_>, tree: ObjectId) -> Dictio
 /// since the source's object says the other thing: Table 224's `/Fields` and `/CO` lose the
 /// fields whose widgets are all on pages left behind (ADR 4023), and `/SigFlags` changes where
 /// every signature went and bit 2 with them ([`Unsigning::flags`]).
-fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> Object {
+///
+/// **And `/XFA` is left where a field is** (ADR 8104): Annex K.1's packet is the form's other
+/// copy, its `datasets` holding every field's value, so a piece that carried it whole would carry
+/// the values of the fields its pages left behind, which A1227 forbids, and two copies of the form
+/// that disagree about which fields exist. The annex makes the `AcroForm` the copy that stands — "the
+/// other entries in the interactive form dictionary shall be consistent with the information in
+/// the XFA resource" — which is the reading `merge` takes for the same reason. Pruning the
+/// packet's own nodes instead would be a rewrite of the producer's XML that this verb does not
+/// make. The second value says the packet was left.
+fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> (Object, bool) {
     let resolved = job.document.resolve(value);
     let Some(form) = resolved.as_dict() else {
-        return piece.carry(value, 0);
+        return (piece.carry(value, 0), false);
     };
     let mut edited = form.clone();
     let mut changed = false;
+    let mut xfa_left = false;
     for key in ["Fields", "CO"] {
         let stated = job.document.get_key(form, key);
         let Some(entries) = stated.as_array() else {
@@ -1256,6 +1297,9 @@ fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> Object {
                 edited.insert(Name::new(key.as_bytes()), Object::Array(kept.into()));
             }
             changed = true;
+            if key == "Fields" && edited.remove("XFA").is_some() {
+                xfa_left = true;
+            }
         }
     }
     if let Some(stated) = job.document.get_key(form, "SigFlags").as_integer() {
@@ -1266,9 +1310,9 @@ fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> Object {
         }
     }
     if !changed {
-        return piece.carry(value, 0);
+        return (piece.carry(value, 0), false);
     }
-    piece.carry(&Object::Dictionary(edited), 0)
+    (piece.carry(&Object::Dictionary(edited), 0), xfa_left)
 }
 
 /// The warning naming every entry of the source's catalog a piece does not state.
@@ -1281,7 +1325,12 @@ fn name_what_was_left(job: &Job<'_>, root: &Dictionary, name: &str, warnings: &m
     let (listed, unlisted): (Vec<String>, Vec<String>) = source_catalog
         .iter()
         .map(|(key, _)| String::from_utf8_lossy(key.as_bytes()).into_owned())
-        .filter(|key| root.get(key).is_none() && !RECONCILED.contains(&key.as_str()))
+        // A `CARRIED` key the piece does not state was left on purpose, and said where it was.
+        .filter(|key| {
+            root.get(key).is_none()
+                && !RECONCILED.contains(&key.as_str())
+                && !CARRIED.contains(&key.as_str())
+        })
         .partition(|key| NOT_CARRIED.contains(&key.as_str()));
     if !listed.is_empty() {
         warnings.push(Warning {

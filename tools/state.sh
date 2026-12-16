@@ -21,8 +21,9 @@
 #   TURN_WATCH="22060 personwithdog" tools/state.sh turn   # and those rows' in-band figures too
 #
 # Exit status is the worst of the commands it ran, so a round may trust a zero. A clock gate that
-# judged none of its figures exits 3 (`not_judged.rs`, ADR 3958); this script exits 3 only when
-# that is the worst it saw, so a 3 says "nothing failed, and something judged nothing".
+# judged none of its figures fails that one test with a line of its own (`not_judged.rs`, ADR 3958,
+# ADR 8101), which `judged_nothing` below reads; this script exits 3 only when that is the worst it
+# saw, so a 3 says "nothing failed, and something judged nothing".
 #
 # Every section reads and none writes: a command that counts may not write, because six rounds edit
 # one worktree at once and the merge fast-forwards from it (ADR 1487, `tools/conformance/tests/
@@ -49,6 +50,21 @@ not_judged=0
 
 heading() { printf '\n== %s ==\n%s\n\n' "$1" "$2"; }
 
+# Whether a test run's output, on standard input, is a run that judged nothing and failed nothing
+# else (ADR 8101): at least one test failed with `not_judged.rs`'s `<gate>: the run is NOT JUDGED —`
+# message, and the harness's `test result:` lines count no more failed tests than there are such
+# messages. A gate's unjudged run is a failed test rather than an exit, so the binary's other tests
+# ran and are counted here, and one of them failing makes the run a failure (review 2387, Y24).
+# `tools/batch.sh` asks the same question through `--judged-nothing`.
+judged_nothing() {
+    local output marked failed
+    output=$(cat)
+    marked=$(printf '%s\n' "$output" | grep -c ': the run is NOT JUDGED — ') || true
+    failed=$(printf '%s\n' "$output" | sed -n 's/^test result: FAILED\. [0-9]* passed; \([0-9]*\) failed;.*/\1/p' |
+        awk '{ sum += $1 } END { print sum + 0 }')
+    [ "$marked" -gt 0 ] && [ "$failed" -le "$marked" ]
+}
+
 # Runs a command, remembers a failure, and prints the lines matching an extended regexp.
 # The regexp is the only editorialising this script does: it chooses which of the gate's own
 # lines are the summary, and it never rewrites one.
@@ -63,12 +79,13 @@ run() {
     # non-zero exit that set `status` and printed nothing would let a reader of the printed state
     # see every gate's summary line and not the one that had failed.
     #
-    # A clock gate's 3 with its `NOT JUDGED` line is neither a pass nor a failure of the program:
-    # it is said by name on the section's own line, and kept apart from `status` so that a later
-    # section's real failure is not hidden behind it, nor it behind a later pass (review 2346, Q03).
-    if [ $code -eq 3 ] && printf '%s\n' "$output" | grep -q ': NOT JUDGED — '; then
+    # A clock gate's run that judged nothing, and failed nothing besides, is neither a pass nor a
+    # failure of the program: it is said by name on the section's own line, and kept apart from
+    # `status` so that a later section's real failure is not hidden behind it, nor it behind a later
+    # pass (review 2346, Q03). Read only from a failed run (ADR 8101).
+    if [ $code -ne 0 ] && printf '%s\n' "$output" | judged_nothing; then
         not_judged=1
-        printf '  ✗ the gate exited 3: NOT JUDGED — it judged none of its figures\n'
+        printf '  ✗ the gate exited %s: NOT JUDGED — it judged none of its figures\n' "$code"
     elif [ $code -ne 0 ]; then
         status=$code
         failed=1
@@ -2051,8 +2068,11 @@ case ${1-} in
 --walk-worker) shift; walk_worker "$@"; exit 0 ;;
 --batch-figures) batch_figures; exit 0 ;;
 --outside-paths) outside_paths; exit 0 ;;
+# A test run's output on standard input: exit 0 where it judged nothing and failed nothing else.
+--judged-nothing) judged_nothing; exit $? ;;
 # One `run` of a command, exiting as the script would after it: how
-# `tools/conformance/tests/state_sections.rs` asks what a verdict of 3 becomes (ADR 3958).
+# `tools/conformance/tests/state_sections.rs` asks what a run that judged nothing becomes (ADR
+# 3958, ADR 8101).
 --run-one)
     shift
     run "${1:?--run-one takes a title}" "${2:?and a filter}" "${@:4}"

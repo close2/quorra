@@ -528,17 +528,46 @@ fn one_run_filtered(filter: &str, script: &str) -> (Option<i32>, String) {
 }
 
 /// **A clock gate that judged nothing is neither green nor a failure, and says so by name**
-/// (review 2346, Q03; ADR 3958). The turn gate's "33 figures banded, 0 judged" exited 0 and the
-/// train read it as a pass; `not_judged.rs` now ends such a run with 3 and a `NOT JUDGED` line,
-/// and this is what the script makes of the pair. A 3 without the line is an ordinary failure, so a
-/// gate cannot be read as unjudged by its status alone.
+/// (review 2346, Q03; ADR 3958, ADR 8101). The turn gate's "33 figures banded, 0 judged" exited 0
+/// and the train read it as a pass; `not_judged.rs` now fails that one test with a `the run is NOT
+/// JUDGED` message, and this is what the script makes of the run. The other tests of the binary
+/// ran, and one of them failing beside it makes the run a failure (review 2387, Y24): a sibling's
+/// failure is never folded into a verdict of "judged nothing". A bare `NOT JUDGED` line — one
+/// figure's — never stands for the run's.
 #[test]
-fn a_gate_that_judged_nothing_exits_three_and_is_named_not_judged() {
-    let (code, said) = one_run("echo 'gate: NOT JUDGED — 0 of 33 judged'; exit 3");
+fn a_gate_that_judged_nothing_is_named_not_judged_and_a_sibling_failure_is_not_hidden() {
+    let unjudged = "echo \"thread 'gate' panicked at gate.rs:1:1:\"; \
+                    echo 'gate: the run is NOT JUDGED — 0 of 33 judged'";
+    let (code, said) = one_run(&format!(
+        "{unjudged}; echo 'test result: FAILED. 2 passed; 1 failed; 0 ignored'; exit 101"
+    ));
     assert_eq!(code, Some(3), "{said}");
     assert!(
-        said.contains("✗ the gate exited 3: NOT JUDGED"),
+        said.contains("✗ the gate exited 101: NOT JUDGED"),
         "the section names it: {said}"
+    );
+
+    let (code, said) = one_run(&format!(
+        "{unjudged}; echo 'test result: FAILED. 1 passed; 2 failed; 0 ignored'; exit 101"
+    ));
+    assert_eq!(
+        code,
+        Some(101),
+        "a sibling that failed beside it fails the run: {said}"
+    );
+    assert!(
+        !said.contains("✗ the gate exited 101: NOT JUDGED"),
+        "{said}"
+    );
+
+    let (code, said) = one_run(
+        "echo 'gate: NOT JUDGED — one figure'; \
+         echo 'test result: FAILED. 0 passed; 1 failed; 0 ignored'; exit 101",
+    );
+    assert_eq!(
+        code,
+        Some(101),
+        "one figure's line is not the run's: {said}"
     );
 
     let (code, said) = one_run("echo 'gate: 2 outside'; exit 3");

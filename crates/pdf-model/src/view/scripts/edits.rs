@@ -416,13 +416,24 @@ impl ViewState {
     /// interface", and its next sentence leaves the rest to the processor: one "may allow the
     /// states of optional content groups to be changed by means other than the user interface,
     /// such as ECMAScript". This program takes the narrower reading for a document's scripts — a
-    /// script reaches what the person reading could do by hand (RFC 0008 section 4.2) — so the
-    /// change goes through [`ViewState::set_group`], and a locked group stays as it is.
+    /// script reaches what the person reading could do by hand (RFC 0008 section 4.2) — and the
+    /// person's reach past a lock is the reader's level for
+    /// [`crate::restriction::Operation::SwitchLockedLayer`] (ADR 4008), so the script's switch is
+    /// asked under the same level (ADR 8103): made at `off`, made and said at `warn`, and left with
+    /// the reason at `on` and at `ask`, because a script's assignment has nobody to put the
+    /// question to and is not held for an answer. A state no host gave a level keeps the lock.
     fn switch_layer(&mut self, document: &Document, number: u32, generation: u16, on: bool) {
+        use crate::restriction::{Level, Verdict};
+
         let group = ObjectId { number, generation };
-        if self.set_group(group, on) {
-            return;
-        }
+        let verdict = self
+            .locked_layer_level
+            // not a repair: the state no host spoke to keeps Table 99's lock, as
+            //   `ReadOnlyReach::Obeyed` keeps the read-only flags (ADR 4007).
+            .unwrap_or(Level::On)
+            .verdict(crate::restriction::locked(self, group));
+        let warned = matches!(verdict, Verdict::Warn(_));
+        let past_the_lock = matches!(verdict, Verdict::Proceed | Verdict::Warn(_));
         let name = self
             .optional_content
             .as_ref()
@@ -430,6 +441,16 @@ impl ViewState {
             // not a repair: a label this program writes into its own report, not a value the file
             //   states.
             .unwrap_or_else(|| format!("object {number}"));
+        let switched_to = if on { "on" } else { "off" };
+        if past_the_lock && self.set_group_past_lock(group, on) {
+            if warned {
+                self.report(format!(
+                    "a script set the layer {name:?} {switched_to}, which Table 99's /Locked \
+                     names; the reader's level for switching a locked layer is warn (ADR 8103)"
+                ));
+            }
+            return;
+        }
         let already = self
             .optional_content
             .as_ref()
@@ -438,19 +459,98 @@ impl ViewState {
         if already {
             return;
         }
-        let why = if self
-            .optional_content
-            .as_ref()
-            .is_some_and(|content| content.is_locked(group))
-        {
-            "Table 99's /Locked names it, and a script switches only what the person reading \
-             could switch by hand (ADR 1626)"
-        } else {
-            "it is not a group whose state this document's configuration lets a switch change"
+        let why = match verdict {
+            Verdict::Ask(_) => {
+                "Table 99's /Locked names it, and the reader's level asks before such a switch, \
+                 which a script's assignment cannot be held for (ADR 8103)"
+            }
+            Verdict::Refuse(_) => {
+                "Table 99's /Locked names it, and a script switches only what the person reading \
+                 could switch by hand (ADR 1626)"
+            }
+            Verdict::Proceed | Verdict::Warn(_) => {
+                "it is not a group whose state this document's configuration lets a switch change"
+            }
         };
         self.report(format!(
-            "a script set the layer {name:?} {}, and it stays as it was: {why}",
-            if on { "on" } else { "off" }
+            "a script set the layer {name:?} {switched_to}, and it stays as it was: {why}"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::restriction::Level;
+    use crate::view::ViewState;
+    use crate::xfa::tests_support::document;
+    use pdf_syntax::{Document, ObjectId};
+
+    const LOCKED: ObjectId = ObjectId {
+        number: 3,
+        generation: 0,
+    };
+
+    /// One group, on, which Table 99's `/Locked` names.
+    fn a_locked_group() -> Document {
+        document(&[
+            "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [3 0 R] \
+             /D << /Locked [3 0 R] >> >> >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            "<< /Type /OCG /Name (locked) >>",
+        ])
+    }
+
+    /// A script's `OCG.state = false` on the locked group under `level`, or under no level: the
+    /// group's state after it, and what the script's reports say.
+    fn switched_off_under(level: Option<Level>) -> (Option<bool>, Vec<String>) {
+        let doc = a_locked_group();
+        let mut state = ViewState::of(&doc);
+        if let Some(level) = level {
+            state.reach_locked_layers(level);
+        }
+        state.switch_layer(&doc, LOCKED.number, LOCKED.generation, false);
+        (
+            state.optional_content().and_then(|oc| oc.state(LOCKED)),
+            state.script_reports().to_vec(),
+        )
+    }
+
+    /// **A script switches a locked layer exactly where the person reading could** (review 2388,
+    /// Y14; ADR 8103): RFC 0008 section 4.2's rule, under the reader's level for Table 99's
+    /// `/Locked` (ADR 4008). At `off`, the default a viewer opens with (`doc/questions/A1156`), the
+    /// person's panel switches it, so the script's assignment does, saying nothing; at `warn` it
+    /// switches and is said; at `on` it is refused; at `ask` there is nobody to ask, so it stays and
+    /// says why. A state no host gave a level keeps the lock.
+    #[test]
+    fn a_script_s_layer_switch_meets_the_reader_s_level_for_a_locked_group() {
+        let (state, said) = switched_off_under(Some(Level::Off));
+        assert_eq!(state, Some(false), "{said:?}");
+        assert!(said.is_empty(), "{said:?}");
+
+        let (state, said) = switched_off_under(Some(Level::Warn));
+        assert_eq!(state, Some(false), "{said:?}");
+        assert!(
+            said.iter()
+                .any(|line| line.contains("level for switching a locked layer is warn")),
+            "{said:?}"
+        );
+
+        for level in [Some(Level::On), None] {
+            let (state, said) = switched_off_under(level);
+            assert_eq!(state, Some(true), "{level:?}: {said:?}");
+            assert!(
+                said.iter()
+                    .any(|line| line.contains("Table 99's /Locked names it, and a script switches")),
+                "{level:?}: {said:?}"
+            );
+        }
+
+        let (state, said) = switched_off_under(Some(Level::Ask));
+        assert_eq!(state, Some(true), "{said:?}");
+        assert!(
+            said.iter()
+                .any(|line| line.contains("the reader's level asks")),
+            "{said:?}"
+        );
     }
 }

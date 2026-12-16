@@ -105,6 +105,14 @@ impl ViewState {
         true
     }
 
+    /// Says which level the reader set for
+    /// [`crate::restriction::Operation::SwitchLockedLayer`], so that a script's `OCG.state` is
+    /// asked under it as a person's switch is (ADR 8103). The level is the host's; this state only
+    /// carries it, as [`Self::reach_read_only`] carries the read-only one.
+    pub fn reach_locked_layers(&mut self, level: crate::restriction::Level) {
+        self.locked_layer_level = Some(level);
+    }
+
     /// Whether the configuration applied names this group in Table 99's `/Locked`.
     #[must_use]
     pub fn group_locked(&self, group: ObjectId) -> bool {

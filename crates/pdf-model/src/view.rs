@@ -292,6 +292,11 @@ pub struct ViewState {
     /// property of the host rather than of the document, as `paper` is, and `false` until a host
     /// says otherwise, so a state no host touched obeys the file (ADR 4007).
     past_read_only: ReadOnlyReach,
+    /// The reader's level for [`crate::restriction::Operation::SwitchLockedLayer`], which a
+    /// script's layer switch is asked under, as a person's is (ADR 8103). A property of the host,
+    /// as `past_read_only` is; `None` until a host says, and a state no host spoke to keeps Table
+    /// 99's lock against a script.
+    locked_layer_level: Option<crate::restriction::Level>,
     /// Whether §10.8.3's separation simulation is what the output being produced is to look like.
     ///
     /// The sixth thing in this struct that is a property of the *host* rather than of the
@@ -1279,6 +1284,7 @@ impl ViewState {
             purpose: Purpose::View,
             paper: None,
             past_read_only: ReadOnlyReach::Obeyed,
+            locked_layer_level: None,
             separation_simulation: false,
             guidelines: false,
             null_font_substitute: false,

@@ -139,7 +139,8 @@
 //!
 //! Without the script worker beside the test binary the script stage is printed `NOT MEASURED`
 //! with the line that builds it, and counted, as a missing `valgrind` is; without the example, its
-//! count is printed `NOT COUNTED` the same way.
+//! count is printed `NOT COUNTED` the same way. A counted figure its row bands and the run could
+//! not count — no `valgrind`, or no example — ends the run `NOT JUDGED` (ADR 8102).
 //!
 //! `PDFVIEWER_LAUNCH_WARM_CORES` makes the cold arm's children keep their cores busy first as
 //! well, the warm arm's method (ADR 1621): an instrument for whether a cold figure is the idle
@@ -4248,6 +4249,9 @@ fn the_launch_path_stays_inside_its_bands() {
     let mut absent = 0_usize;
     let mut measured_documents = 0_usize;
     let mut uncounted = 0_usize;
+    // Each banded counted figure that was not counted, by row and name: a band this run was asked to
+    // hold and did not judge (review 2387, Y25; ADR 8102).
+    let mut uncounted_banded: Vec<String> = Vec::new();
     let mut unmeasured_scripts = 0_usize;
     if !callgrind_is_here() {
         println!(
@@ -4549,6 +4553,12 @@ fn the_launch_path_stays_inside_its_bands() {
                          --features engine --bins --example {FIRST_RUN_PROGRAM}` builds it"
                     );
                     uncounted = uncounted.saturating_add(1);
+                    if row.script_first_run_kinstructions.band().is_some() {
+                        uncounted_banded.push(format!(
+                            "{}: script_first_run_kinstructions, no {FIRST_RUN_PROGRAM} example",
+                            row.path
+                        ));
+                    }
                     None
                 };
                 match counted_stage {
@@ -4601,7 +4611,21 @@ fn the_launch_path_stays_inside_its_bands() {
                 "{}: the counted open has nowhere to write a profile",
                 row.path
             )),
-            (false, _) => uncounted = uncounted.saturating_add(1),
+            (false, _) => {
+                uncounted = uncounted.saturating_add(1);
+                for (figure, pin) in [
+                    ("open_kinstructions", row.open_kinstructions),
+                    ("frame_kinstructions", row.frame_kinstructions),
+                    (
+                        "script_first_run_kinstructions",
+                        row.script_first_run_kinstructions,
+                    ),
+                ] {
+                    if pin.band().is_some() {
+                        uncounted_banded.push(format!("{}: {figure}, no valgrind", row.path));
+                    }
+                }
+            }
         }
 
         match warm {
@@ -5196,17 +5220,29 @@ fn the_launch_path_stays_inside_its_bands() {
         "the launch path moved:\n  {}",
         complaints.join("\n  ")
     );
-    // **Clocks asked for and none judged is not a pass** (review 2346, Q03; ADR 3958). The
-    // counted figures passed above, and they are half of what the run was asked; the other half
-    // measured the machine, so the run ends in the status that says so rather than in 0.
+    // **What the run was asked to judge and did not is not a pass** (review 2346, Q03; ADR 3958;
+    // ADR 8102). A counted figure is the same number on any machine at any load, so one whose
+    // check states a band and whose tool was not here — `valgrind`, or the example that counts the
+    // script stage — is a band the run was asked to hold and left unjudged, whatever else held.
+    // Clocks asked for and none judged measured the machine. Either way the run ends in the
+    // failure that says so rather than in a pass, after every assertion above, so a figure outside
+    // its band is still an ordinary failure.
+    let mut unjudged_reasons = Vec::new();
+    if !uncounted_banded.is_empty() {
+        unjudged_reasons.push(format!(
+            "{} banded counted figure(s) not counted: {}",
+            uncounted_banded.len(),
+            uncounted_banded.join("; ")
+        ));
+    }
     if clocks && clock_figures > 0 && clocks_judged == 0 {
-        not_judged::exit(
-            "launch-path",
-            &format!(
-                "{CLOCK_FIGURES} is set and 0 of the {clock_figures} clock figures were judged \
-                 ({for_load} of them for load); the counted figures held their bands"
-            ),
-        );
+        unjudged_reasons.push(format!(
+            "{CLOCK_FIGURES} is set and 0 of the {clock_figures} clock figures were judged \
+             ({for_load} of them for load)"
+        ));
+    }
+    if !unjudged_reasons.is_empty() {
+        not_judged::fail("launch-path", &unjudged_reasons.join("; and "));
     }
 }
 

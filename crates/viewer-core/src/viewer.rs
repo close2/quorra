@@ -353,6 +353,16 @@ fn reach_read_only(open: &mut Open, window: crate::RestrictionPolicy) {
     }
 }
 
+/// Says to a document's view state the reader's level for Table 99's `/Locked`, so that a script's
+/// layer switch is asked under it as the person's switch from a layer panel is (ADR 8103).
+fn reach_locked_layers(open: &mut Open, window: crate::RestrictionPolicy) {
+    let level = window
+        .under(open.restrictions)
+        .level(pdf_model::restriction::Operation::SwitchLockedLayer)
+        .level();
+    open.view.reach_locked_layers(level);
+}
+
 /// A file held for §7.6.4.1's password, with the two names it is about.
 #[derive(Debug)]
 struct Hold {
@@ -535,6 +545,7 @@ impl Viewer {
                 let window = self.restrictions;
                 for open in self.documents.values_mut() {
                     reach_read_only(open, window);
+                    reach_locked_layers(open, window);
                 }
             }
             Command::Copy => self.copy(events),

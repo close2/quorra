@@ -340,6 +340,12 @@ run() {
         ! printf '%s\n' "$out" | grep -qE 'test result: [a-z]+\. [1-9][0-9]* passed'; then
         rc=98; out+=$'\nran zero tests — a green line that checked nothing (ADR 1392)'
     fi
+    # A clock gate that judged nothing fails one test with a line of its own, so the binary's other
+    # tests still run (ADR 8101); where no other test failed, its line says 3, the status a run that
+    # judged nothing has always had here (ADR 3958), rather than the harness's failure.
+    if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | "$wt/tools/state.sh" --judged-nothing; then
+        rc=3
+    fi
     # `pdf-model`'s corpus walk held by its `slow` entries alone is read under ADR 7997 (the owner's
     # A2460) before its line is written: each entry released by its user-instruction count against
     # `main`'s build, or held, on a line of its own, and the gate's line ends in their summary. Any

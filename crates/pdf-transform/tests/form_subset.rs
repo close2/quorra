@@ -472,3 +472,95 @@ fn a_collision_on_a_field_no_output_page_shows_does_not_refuse() {
         "{refused:?}"
     );
 }
+
+/// A two-page hybrid form: `f1` on page 1 holding `one` and `f2` on page 2 holding `secret`, with
+/// Annex K's `/XFA` packet beside the `AcroForm`, whose `datasets` holds both values, and the
+/// catalog's `/NeedsRendering false` about it.
+fn hybrid_form() -> Vec<u8> {
+    let datasets = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+                    <xfa:data><form1><f1>one</f1><f2>secret</f2></form1></xfa:data>\
+                    </xfa:datasets>";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /NeedsRendering false /AcroForm << \
+         /Fields [5 0 R 6 0 R] /XFA [(datasets) 8 0 R] /DA (/Helv 0 Tf 0 g) >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 7 0 R /Annots [5 0 R] >>\nendobj\n\
+         4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 7 0 R /Annots [6 0 R] >>\nendobj\n\
+         5 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (f1) /V (one) \
+         /Rect [10 10 190 40] /F 4 /P 3 0 R >>\nendobj\n\
+         6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (f2) /V (secret) \
+         /Rect [10 10 190 40] /F 4 /P 4 0 R >>\nendobj\n\
+         7 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n\
+         8 0 obj\n<< /Length {} >>\nstream\n{datasets}\nendstream\nendobj\n",
+        datasets.len()
+    );
+    with_cross_reference(&body)
+}
+
+/// **A piece of a hybrid form carries no `/XFA` packet holding the fields it left behind**
+/// (review 2388, Y16; ADR 8104): A1227 keeps the values of unselected pages' fields out of a
+/// piece, and the `datasets` packet holds every field's value, so where a field is left the packet
+/// is left with it — and `/NeedsRendering`, a claim about the packet — with §K.1's warning that
+/// the `AcroForm` is the copy that stands. A piece that keeps every field keeps the packet.
+#[test]
+fn a_piece_of_a_hybrid_form_carries_no_packet_holding_the_fields_it_left() {
+    let (report, bytes) = split(&hybrid_form(), "1");
+    let piece = open(bytes);
+    assert_eq!(names(&piece), ["f1"]);
+    let catalog = piece.catalog().expect("a catalog");
+    assert!(catalog.get("NeedsRendering").is_none(), "{catalog:?}");
+    let form = piece.get_key(&catalog, "AcroForm");
+    let form = form.as_dict().expect("the form crosses");
+    assert!(form.get("XFA").is_none(), "{form:?}");
+    let size = piece
+        .trailer()
+        .get("Size")
+        .and_then(Object::as_integer)
+        .and_then(|size| u32::try_from(size).ok())
+        .expect("a /Size");
+    for number in 1..size {
+        let object = piece.get(ObjectId {
+            number,
+            generation: 0,
+        });
+        let held = match &object {
+            Object::Stream(stream) => piece
+                .decoded_stream_data(stream)
+                .expect("every stream decodes")
+                .to_vec(),
+            other => format!("{other:?}").into_bytes(),
+        };
+        assert!(
+            !held.windows(6).any(|window| window == b"secret"),
+            "object {number} holds page 2's value"
+        );
+    }
+    let warned: Vec<&str> = report
+        .warnings
+        .iter()
+        .map(|warning| warning.detail.as_str())
+        .filter(|detail| detail.contains("§K.1"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{:?}", report.warnings);
+    assert!(warned[0].contains("no /NeedsRendering"), "{}", warned[0]);
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|warning| !warning.detail.contains("§K.1")
+                && warning.detail.contains("NeedsRendering")),
+        "{:?}",
+        report.warnings
+    );
+
+    let (_, bytes) = split(&hybrid_form(), "1-2");
+    let whole = open(bytes);
+    let catalog = whole.catalog().expect("a catalog");
+    let form = whole.get_key(&catalog, "AcroForm");
+    assert!(
+        form.as_dict().is_some_and(|form| form.get("XFA").is_some()),
+        "every field kept keeps the packet"
+    );
+}
