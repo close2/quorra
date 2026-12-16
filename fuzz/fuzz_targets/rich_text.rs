@@ -15,11 +15,68 @@
 //! The input is split at its first NUL byte: markup before it, style after, so that one input
 //! varies both and the seeds can state each. Properties: no panic, no unbounded loop and no
 //! unbounded allocation, as `variable_text`'s, whose layout this one's falls back to.
+//!
+//! **The reader invents no text** (review 2366, Z02's second property). Where the markup and the
+//! style are UTF-8 they are also read through [`pdf_model::span::spans`] — the public reading of
+//! the same XHTML and CSS readers into the runs a script holds — and every character of every run
+//! that is not white space is asserted to be a subsequence of the markup's characters as
+//! [`readable`] states them. White space is left out of the comparison because the reader is
+//! entitled to change it: XFA 3.3's white space compression turns a line end into a space,
+//! `xfa-spacerun` a no-break space into a space, and a `br`, a paragraph end and a tab count each
+//! write a `\r` or a `\t` no character of the markup spells. The layout's own lines are not
+//! public, and the runs they are cut from are these (ADR 7966).
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use pdf_syntax::{Document, Limits};
+
+/// The markup's characters as a reader may meet them: each one as written, and before each `&`
+/// the one character its reference names, where it names one — XML 1.0's five, its numeric
+/// references, and XHTML's `&nbsp;` (`xfa_form::rich_text::markup`'s `unescaped`). Both readings of
+/// every reference are kept, so the property holds whichever one the reader takes; the tags'
+/// characters are kept as well, which can only make the property weaker, never false.
+fn readable(markup: &str) -> Vec<char> {
+    let mut out = Vec::with_capacity(markup.len());
+    for (at, letter) in markup.char_indices() {
+        if letter == '&'
+            && let Some(rest) = markup.get(at.saturating_add(1)..)
+            && let Some(end) = rest.find(';')
+            && let Some(named) = referenced(rest.get(..end).unwrap_or_default())
+        {
+            out.push(named);
+        }
+        out.push(letter);
+    }
+    out
+}
+
+/// The character a reference's name stands for, where it stands for one.
+fn referenced(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some('\u{a0}'),
+        _ => {
+            let written = name.strip_prefix('#')?;
+            let (digits, radix) = written
+                .strip_prefix('x')
+                .map_or((written, 10), |hex| (hex, 16));
+            char::from_u32(u32::from_str_radix(digits, radix).ok()?)
+        }
+    }
+}
+
+/// Whether every character of `needle` occurs in `haystack`, in order.
+fn is_subsequence(needle: impl Iterator<Item = char>, haystack: &[char]) -> bool {
+    let mut rest = haystack.iter();
+    needle
+        .into_iter()
+        .all(|wanted| rest.any(|letter| *letter == wanted))
+}
 
 /// Writes bytes as a §7.3.4.3 hexadecimal string's digits, so that the fuzzer's bytes cannot
 /// close the string or the dictionary around it.
@@ -88,6 +145,22 @@ fuzz_target!(|bytes: &[u8]| {
         ),
         None => (bytes, &[][..]),
     };
+    if let Ok(text) = std::str::from_utf8(markup) {
+        let default_style = std::str::from_utf8(style)
+            .ok()
+            .filter(|style| !style.is_empty());
+        if let Some(runs) = pdf_model::span::spans(text, default_style, 12.0) {
+            let haystack = readable(text);
+            let read = runs
+                .iter()
+                .flat_map(|run| run.text.chars())
+                .filter(|letter| !letter.is_whitespace());
+            assert!(
+                is_subsequence(read, &haystack),
+                "the runs read out of {text:?} state a character its markup does not"
+            );
+        }
+    }
     let Ok(document) = Document::open_with_limits(document_around(markup, style), Limits::DEFAULT)
     else {
         return;

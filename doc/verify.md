@@ -656,6 +656,8 @@ cd fuzz && cargo +nightly fuzz run rich_text     -- -max_total_time=600 -rss_lim
   # (Table 228, Table 177, XFA 3.3's grammar): the XHTML before the input's first NUL and the CSS after, as a rich text field's
   # `/V` and `/DS` and a free text annotation's `/RC` and `/DS`, the page interpreted. Seeded by
   # `fuzz/seed_rich_text.py` from the rich text tests' markup and styles (review 2366, Z02; ADR 7776).
+  # A UTF-8 input is also read through `pdf_model::span::spans`, and its runs' characters, white space
+  # left out, must be a subsequence of the markup's (Z02's second property; ADR 7966).
 cd fuzz && cargo +nightly fuzz run forms_data    -- -runs=50000   # §12.7.8's FDF, §7.9.4's dates
   # **Seeded with FDF files** by `fuzz/seed_forms_data.py`: a corpus of dates alone never opens a
   # document, so its runs never reach `FormsData::read` (ADR 1423).
