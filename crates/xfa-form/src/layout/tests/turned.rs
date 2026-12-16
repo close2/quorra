@@ -204,16 +204,97 @@ fn an_angle_that_is_not_a_multiple_of_ninety_is_declined_by_name() {
     );
 }
 
-/// Page 286: a member of a flow is flowed along its turned axes, which this layout declines by
-/// name; it is placed, and drawn, unturned, never turned where it was placed unturned.
+/// Page 286, Example 8.16: "Flowing layout accommodates rotated containers by using the adjusted
+/// axes of the container to determine layout". Two fields 100 mm wide, 30 mm and 20 mm tall,
+/// each turned a quarter in an `lr-tb` subform, cover 30 mm and 20 mm across and 100 mm down
+/// turned, and the flow sets those boxes side by side from the region's top-left corner: the
+/// first at x 0–30 mm, the second at x 30–50 mm, both from y 0 to 100 mm. The subform grows to
+/// the boxes, 50 by 100 mm.
 #[test]
-fn a_turned_member_of_a_flow_is_not_turned_where_it_is_declined() {
+fn example_8_16_flows_turned_fields_by_their_turned_boxes() {
     let (template, layout) = laid(
-        "<subform name=\"S\" layout=\"tb\"><field name=\"F\" rotate=\"90\" w=\"1in\" \
-         h=\"1in\"/></subform>",
+        "<subform name=\"MySubform\" layout=\"lr-tb\"><field name=\"FieldA\" rotate=\"90\" \
+         w=\"100mm\" h=\"30mm\"/><field name=\"FieldB\" rotate=\"90\" w=\"100mm\" \
+         h=\"20mm\"/></subform>",
     );
-    assert_eq!(named(&template, &layout, "F").turn, None);
-    assert_eq!(declined(&layout).len(), 1, "{:?}", layout.declined);
+    covers(
+        drawn(&template, &layout, "FieldA"),
+        (0.0, 0.0, 30.0 * MM, 100.0 * MM),
+    );
+    covers(
+        drawn(&template, &layout, "FieldB"),
+        (30.0 * MM, 0.0, 20.0 * MM, 100.0 * MM),
+    );
+    covers(
+        named(&template, &layout, "MySubform").extent,
+        (0.0, 0.0, 50.0 * MM, 100.0 * MM),
+    );
+    assert!(declined(&layout).is_empty(), "{:?}", layout.declined);
+}
+
+/// Page 286 in a `tb` flow (page 280: each member below the last): a 2-by-0.5-inch draw turned
+/// three quarters covers 0.5 inch across and 2 down, so the 1-inch draw after it starts 2 inches
+/// down, not 0.5.
+#[test]
+fn a_top_to_bottom_flow_stacks_a_turned_member_by_its_turned_height() {
+    let (template, layout) = laid(
+        "<subform name=\"S\" layout=\"tb\"><draw name=\"T\" rotate=\"270\" w=\"2in\" \
+         h=\"0.5in\"/><draw name=\"U\" w=\"1in\" h=\"1in\"/></subform>",
+    );
+    covers(
+        drawn(&template, &layout, "T"),
+        (0.0, 0.0, 0.5 * IN, 2.0 * IN),
+    );
+    covers(drawn(&template, &layout, "U"), (0.0, 2.0 * IN, IN, IN));
+    assert!(declined(&layout).is_empty(), "{:?}", layout.declined);
+}
+
+/// Page 286 in an `rl-tb` flow, whose lines run from the right (page 282): a 2-by-1-inch draw
+/// turned a quarter covers 1 inch across and 2 down, so in a 4-inch subform it lies at x 3–4.
+#[test]
+fn a_right_to_left_flow_sets_a_turned_member_from_the_right_by_its_turned_width() {
+    let (template, layout) = laid(
+        "<subform name=\"S\" layout=\"rl-tb\" w=\"4in\"><draw name=\"T\" rotate=\"90\" \
+         w=\"2in\" h=\"1in\"/></subform>",
+    );
+    covers(
+        drawn(&template, &layout, "T"),
+        (3.0 * IN, 0.0, IN, 2.0 * IN),
+    );
+    assert!(declined(&layout).is_empty(), "{:?}", layout.declined);
+}
+
+/// Pages 286 and 329: a table lays its cells out by page 286's adjusted axes, so a turned cell is
+/// measured, and then allotted, as it lies turned. A 1.5-by-0.5-inch draw turned a quarter covers
+/// 0.5 across and 1.5 down, so its row is 1.5 inches tall (page 329: "the height of the tallest
+/// cell in the row"); its column is the stated 2 inches. Allotted 2 inches across and 1.5 down
+/// turned, it is 1.5 wide and 2 tall in its own coordinates. The unturned cell beside it fills
+/// the second column, x 2–3, the row's height.
+#[test]
+fn a_turned_cell_is_measured_and_allotted_by_its_turned_box() {
+    let (template, layout) = laid(
+        "<subform name=\"T\" layout=\"table\" columnWidths=\"2in 1in\"><subform name=\"R\" \
+         layout=\"row\"><draw name=\"C\" rotate=\"90\" w=\"1.5in\" h=\"0.5in\"/><draw \
+         name=\"D\" w=\"1in\" h=\"0.5in\"/></subform></subform>",
+    );
+    let turned = named(&template, &layout, "C");
+    covers(
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            ..turned.extent
+        },
+        (0.0, 0.0, 1.5 * IN, 2.0 * IN),
+    );
+    covers(
+        drawn(&template, &layout, "C"),
+        (0.0, 0.0, 2.0 * IN, 1.5 * IN),
+    );
+    covers(
+        drawn(&template, &layout, "D"),
+        (2.0 * IN, 0.0, IN, 1.5 * IN),
+    );
+    assert!(declined(&layout).is_empty(), "{:?}", layout.declined);
 }
 
 /// Pages 290–291: pagination cuts by where content lies on the page, and "\[t]ext within rotated

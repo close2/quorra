@@ -30,7 +30,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Flow, Flowed, LayoutError, Remark, Run, Source};
+use super::{Flow, Flowed, LayoutError, Remark, Run, Source, Turn};
 use crate::template::BoxModel;
 
 /// The most columns one table is given.
@@ -75,6 +75,31 @@ pub(super) struct Cell {
     pub(super) x: f64,
     pub(super) w: f64,
     pub(super) h: f64,
+}
+
+impl Cell {
+    /// `model` with the allotment as its fixed `w` and `h` (pages 275 and 329). A cell turned a
+    /// quarter or three quarters lies across its row (page 286's "adjusted axes"), so its own
+    /// width is the row's height and its own height its columns' width.
+    pub(super) fn allotted(&self, model: &BoxModel) -> BoxModel {
+        let across = matches!(
+            Turn::of(model.rotate, (0.0, 0.0)),
+            Ok(Some(Turn {
+                quarters: 1 | 3,
+                ..
+            }))
+        );
+        let (w, h) = if across {
+            (self.h, self.w)
+        } else {
+            (self.w, self.h)
+        };
+        BoxModel {
+            w: Some(w),
+            h: Some(h),
+            ..model.clone()
+        }
+    }
 }
 
 /// The tables, rows and cells being laid out against a plan, each by its layout node.
@@ -268,8 +293,10 @@ impl Run<'_> {
             .map(|&row| {
                 self.children_of(row)
                     .filter_map(|cell| {
+                        // Page 286: a turned cell is measured by the box it covers turned.
                         let node = self.nodes.get(cell)?;
-                        Some((node.extent.w, node.extent.h, self.col_span(node.source)))
+                        let natural = node.footprint();
+                        Some((natural.w, natural.h, self.col_span(node.source)))
                     })
                     .collect()
             })
@@ -350,7 +377,7 @@ impl Run<'_> {
         let mut placed = Vec::with_capacity(members.len());
         let (mut x, mut width, mut height) = (0.0_f64, 0.0_f64, 0.0_f64);
         for &member in members {
-            let Some(extent) = self.nodes.get(member).map(|node| node.extent) else {
+            let Some(extent) = self.nodes.get(member).map(super::Node::footprint) else {
                 continue;
             };
             let along = self.aligning.cells.remove(&member).map_or(x, |cell| cell.x);

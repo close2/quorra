@@ -190,14 +190,15 @@ fn a_leader_aligned_to_the_page_in_turned_text_takes_the_edge_that_corresponds()
     }
 }
 
-/// Content whose stated turn the layout does not build is laid unturned (page 286's turned member
-/// of a flow, declined where it is placed), so it has no corresponding edge: the leader keeps its
+/// Content whose stated turn the layout does not build is laid unturned (an angle that is not a
+/// multiple of 90, which page 732 does not allow, declined where it is placed), so it has no
+/// corresponding edge: the leader keeps its
 /// margin's grid — the cycles from where "1" ends, 5 further on — and the alignment is declined by
 /// name.
 #[test]
 fn a_leader_aligned_to_the_page_in_text_laid_unturned_is_declined() {
     let (template, layout) = laid(
-        "<subform layout=\"tb\"><draw name=\"T\" rotate=\"90\" w=\"6in\" h=\"1in\"><para \
+        "<subform layout=\"tb\"><draw name=\"T\" rotate=\"45\" w=\"6in\" h=\"1in\"><para \
          tabStops=\"left leader(dots() page) 1cm\"/><value><text>1\tabcd</text></value></draw>\
          </subform>",
     );

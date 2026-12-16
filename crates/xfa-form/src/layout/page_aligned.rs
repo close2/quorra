@@ -16,10 +16,9 @@
 //! is aligned as though it starts at the top of the page." The text is set unturned in its own
 //! coordinates and turned as it is drawn ([`super::Page::matrix`], ADR 8053), so the corresponding
 //! edge is the page's edge its lines run toward, and the grid's origin is where that edge crosses
-//! the line, in the text's own coordinates. Content whose stated turn the layout did not build — a
-//! turned member of a flow (page 286), an angle page 732 does not allow, each declined where it is
-//! placed — is laid unturned and has no corresponding edge: its leader keeps its paragraph's margin
-//! grid and is declined by name.
+//! the line, in the text's own coordinates. Content whose stated turn the layout did not build — an
+//! angle page 732 does not allow, declined where it is placed — is laid unturned and has no
+//! corresponding edge: its leader keeps its paragraph's margin grid and is declined by name.
 
 use super::{
     Decoration, Layout, Matrix, Node, Rect, Remark, Source, TextMetrics, TextRun, named, tabs,

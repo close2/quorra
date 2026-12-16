@@ -564,7 +564,7 @@ fn a_caption_s_text_wraps_in_its_reserve() {
 
 /// What this slice does not set is declined by name: `radix` alignment (page 60), and a broken
 /// line holding a character whose UAX #14 class page 56's breaking does not read — here a
-/// Samaritan letter. A tab (page 61), a hyphen, Basic Latin's punctuation, Greek, Arabic and
+/// Tifinagh letter. A tab (page 61), a hyphen, Basic Latin's punctuation, Greek, Arabic and
 /// Armenian are read.
 #[test]
 fn radix_and_unread_break_classes_are_declined_by_name() {
@@ -579,7 +579,7 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
          </value></draw>\
          <draw name=\"Armenian\" y=\"6in\" w=\"20pt\"><value><text>ab \u{531}\u{532} ef</text>\
          </value></draw>\
-         <draw name=\"Samaritan\" y=\"7in\" w=\"20pt\"><value><text>ab \u{800}\u{801} ef</text>\
+         <draw name=\"Tifinagh\" y=\"7in\" w=\"20pt\"><value><text>ab \u{2D30}\u{2D31} ef</text>\
          </value></draw>",
     );
     let objects: Vec<&str> = layout
@@ -587,7 +587,7 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
         .iter()
         .map(|remark| remark.object.as_str())
         .collect();
-    assert_eq!(objects, ["Radix", "Samaritan"]);
+    assert_eq!(objects, ["Radix", "Tifinagh"]);
 }
 
 /// UAX #14 section 5.4 and XFA 3.3 page 66: a line broken after a soft hyphen shows a hyphenation

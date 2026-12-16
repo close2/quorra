@@ -331,14 +331,3 @@ fn an_unlisted_layout_is_declined_by_name() {
             .all(|node| !matches!(node.source, super::super::Source::Draw(_)))
     );
 }
-
-/// Page 286: a rotated member is flowed along the turned axes, which this layout does not turn,
-/// so it is declined by name.
-#[test]
-fn a_rotated_member_of_a_flow_is_declined_by_name() {
-    let (_, layout) = laid(
-        "<subform name=\"S\" layout=\"lr-tb\"><field name=\"FieldA\" rotate=\"90\" w=\"1in\" \
-         h=\"1in\"/><field name=\"FieldB\" rotate=\"360\" w=\"1in\" h=\"1in\"/></subform>",
-    );
-    assert_eq!(declined(&layout), ["FieldA"]);
-}

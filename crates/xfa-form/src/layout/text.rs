@@ -9,10 +9,10 @@
 //! letters, General Punctuation's hyphens, dashes, quotation marks, bullets and leaders (U+2010 to
 //! U+2027), its zero-width space, joiners and word joiner, U+FEFF, the breaking spaces, U+25CC and
 //! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic,
-//! Syriac, Thaana, N'Ko, Ethiopic, the combining marks' blocks,
-//! the Brahmic scripts, Hangul, the CJK blocks with their punctuation, kana, ideographs and
-//! full-width forms, the South-East Asian scripts, and the blocks emoji are drawn from (ADRs 7942,
-//! 7981, 8014 and 8054), and U+FFFC, `CB`. Every rule from `LB7` to `LB31` is taken; `LB4` to `LB6`
+//! Syriac, Thaana, N'Ko, Ethiopic, Samaritan, Mandaic, Cherokee, the Canadian syllabics, Ogham,
+//! Runic, Mongolian, the combining marks' blocks, the Brahmic scripts, Hangul, the CJK blocks with
+//! their punctuation, kana, ideographs and full-width forms, the South-East Asian scripts, and the
+//! blocks emoji are drawn from (ADRs 7942, 7981, 8014, 8054 and 8094), and U+FFFC, `CB`. Every rule from `LB7` to `LB31` is taken; `LB4` to `LB6`
 //! read the hard breaks, which end a record before this module sees it. [`unread_break_class`] names
 //! a character outside that set, so that the layout can decline a broken record that holds one
 //! rather than present a guess as UAX #14 (ADR 7925).
@@ -896,8 +896,9 @@ mod tests {
     }
 
     /// Every character of Basic Latin, Latin-1 and Latin Extended-A is read, the soft hyphen among
-    /// them; Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic, N'Ko, Ethiopic, Hangul,
-    /// Devanagari, the CJK ideographs, the emoji and U+FFFC are read, Samaritan is not.
+    /// them; Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic, N'Ko, Ethiopic, Samaritan,
+    /// Mandaic, Cherokee, the Canadian syllabics, Ogham, Runic, Mongolian, Hangul, Devanagari, the
+    /// CJK ideographs, the emoji and U+FFFC are read, Tifinagh is not.
     #[test]
     fn latin_1_and_extended_a_are_read_with_the_soft_hyphen() {
         for c in (' '..='~').chain('\u{A0}'..='\u{17F}') {
@@ -912,6 +913,14 @@ mod tests {
             '\u{627}',
             '\u{7CA}',
             '\u{1200}',
+            '\u{800}',
+            '\u{840}',
+            '\u{13A0}',
+            '\u{1401}',
+            '\u{1681}',
+            '\u{16A0}',
+            '\u{1820}',
+            '\u{11660}',
             '\u{FFFC}',
             '\u{AC00}',
             '\u{915}',
@@ -922,7 +931,7 @@ mod tests {
         ] {
             assert!(class(c).is_some(), "{c:?}");
         }
-        assert!(class('\u{800}').is_none());
+        assert!(class('\u{2D30}').is_none());
     }
 
     /// `LB7`, `LB8` and `LB11`: no break before a zero-width space, one after it even past spaces;
@@ -1051,6 +1060,55 @@ mod tests {
             "\u{7CA}\u{7EB}\u{7CB}",
             "\u{7FE}\u{7C1}\u{7C2}",
             "\u{7C1}\u{7F8}\u{7C2}",
+        ] {
+            assert_eq!(cut(text), [text], "{text:?}");
+            assert_eq!(super::unread_break_class(text), None, "{text:?}");
+        }
+    }
+
+    /// Samaritan, Mandaic, Cherokee, the Canadian syllabics, Ogham, Runic and Mongolian, as
+    /// `LineBreak.txt` 18.0.0 classes them (ADR 8094): the Ogham space mark (U+1680) and the Runic
+    /// single punctuation (U+16EB), both `BA`, break after them and not before (`LB21`); the
+    /// Canadian syllabics hyphen (U+1400, `HH`) holds to the word before it and breaks after it
+    /// (`LB21`); the Mongolian todo soft hyphen (U+1806) and a Mongolian birga (U+11660), both `BB`,
+    /// break before them and hold to what follows (`LB21`); the Ogham feather marks (U+169B `OP`,
+    /// U+169C `CL`) hold to the letters they enclose (`LB13`, `LB14`); a Samaritan mark (U+0816,
+    /// `CM`) and a Mongolian free variation selector (U+180B, `CM`) stay on their letters (`LB9`);
+    /// and the Mongolian vowel separator (U+180E, `GL`) holds on each side (`LB12`, `LB12a`).
+    #[test]
+    fn the_scripts_from_samaritan_to_mongolian_break_by_their_classes() {
+        assert_eq!(
+            cut("\u{1681}\u{1682}\u{1680}\u{1683}\u{1684}"),
+            ["\u{1681}\u{1682}\u{1680}", "\u{1683}\u{1684}"]
+        );
+        assert_eq!(
+            cut("\u{16A0}\u{16A2}\u{16EB}\u{16A6}\u{16A8}"),
+            ["\u{16A0}\u{16A2}\u{16EB}", "\u{16A6}\u{16A8}"]
+        );
+        assert_eq!(
+            cut("\u{1401}\u{1402}\u{1400}\u{1403}\u{1404}"),
+            ["\u{1401}\u{1402}\u{1400}", "\u{1403}\u{1404}"]
+        );
+        assert_eq!(
+            cut("\u{1820}\u{1821}\u{1806}\u{1822}\u{1823}"),
+            ["\u{1820}\u{1821}", "\u{1806}\u{1822}\u{1823}"]
+        );
+        assert_eq!(
+            cut("\u{1820}\u{11660}\u{1821}"),
+            ["\u{1820}", "\u{11660}\u{1821}"]
+        );
+        assert_eq!(
+            cut("\u{13A0}\u{13A1} \u{840}\u{841} \u{800}\u{801}"),
+            ["\u{13A0}\u{13A1} ", "\u{840}\u{841} ", "\u{800}\u{801}"]
+        );
+        for text in [
+            "\u{169B}\u{1681}\u{1682}\u{169C}",
+            "\u{800}\u{816}\u{801}",
+            "\u{1820}\u{180B}\u{1821}",
+            "\u{1820}\u{180E}\u{1821}",
+            "\u{18B0}\u{18B1}",
+            "\u{AB70}\u{AB71}",
+            "\u{11AB0}\u{11AB1}",
         ] {
             assert_eq!(cut(text), [text], "{text:?}");
             assert_eq!(super::unread_break_class(text), None, "{text:?}");
