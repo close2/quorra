@@ -552,6 +552,26 @@ fn format_4_search_fields_other_than_derived_are_derived() {
     assert_eq!(restated(&stated), conforming());
 }
 
+/// Both `cmap` pages give format 4's `reservedPad`, between `endCode` and `startCode`, the value
+/// zero, and no reader takes a segment from it: `F001u_3_7j.pdf`'s (3, 1) subtable states another,
+/// which is written as zero, every other byte kept.
+#[test]
+fn a_format_4_reserved_pad_other_than_zero_is_written_as_zero() {
+    let mut stated = cmap();
+    // The subtable starts at byte 12; `reservedPad` follows the 14 bytes of its fields and the
+    // two `endCode` entries.
+    put(&mut stated, 30, &[0x12, 0x34]);
+    let stated = program(&with_cmap(&stated), |_| {});
+    assert!(faults(&stated).iter().any(|fault| matches!(
+        fault,
+        Fault::Cmap {
+            what: CmapFault::ReservedPad,
+            ..
+        }
+    )));
+    assert_eq!(restated(&stated), conforming());
+}
+
 /// A `numberOfHMetrics` above the glyph count over a table holding fewer pairs than it states is
 /// not lowered: a reader that reads the pairs whole reads none there, and lowering the count would
 /// give every glyph an advance that reader never read. The judge's departure stays.

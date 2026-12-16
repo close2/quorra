@@ -84,6 +84,20 @@ fn program(private: &str, fixed: &[u8]) -> (Vec<u8>, Portions) {
 
 /// [`program`] with `a` as glyph `A`'s charstring.
 fn program_drawing(private: &str, fixed: &[u8], a: &[u8]) -> (Vec<u8>, Portions) {
+    program_calling(private, fixed, &[], a)
+}
+
+/// [`program_drawing`] with `subrs` as its `Subrs` entries, from 0 (section 2.4's
+/// `dup <index> <n> RD <bytes> NP`, each encrypted as a charstring is).
+fn program_calling(private: &str, fixed: &[u8], subrs: &[&[u8]], a: &[u8]) -> (Vec<u8>, Portions) {
+    let mut entries = format!("/Subrs {} array\n", subrs.len()).into_bytes();
+    for (index, body) in subrs.iter().enumerate() {
+        let bytes = encrypt(&[&[0u8; 4][..], body].concat(), 4330);
+        entries.extend(format!("dup {index} {} RD ", bytes.len()).into_bytes());
+        entries.extend_from_slice(&bytes);
+        entries.extend_from_slice(b" NP\n");
+    }
+    entries.extend_from_slice(b"ND\n");
     let plain = [
         &b"\xa5\x5a\x00\xff"[..],
         b"dup /Private 8 dict dup begin\n\
@@ -91,7 +105,8 @@ fn program_drawing(private: &str, fixed: &[u8], a: &[u8]) -> (Vec<u8>, Portions)
           /ND{noaccess def}executeonly def\n\
           /NP{noaccess put}executeonly def\n",
         private.as_bytes(),
-        b"/Subrs 0 array\nND\n2 index /CharStrings 2 dict dup begin\n",
+        &entries,
+        b"2 index /CharStrings 2 dict dup begin\n",
         &glyph(".notdef", &plain_glyph(250)),
         &glyph("A", a),
         b"end\nend\nreadonly put\nnoaccess put\n\
@@ -360,6 +375,88 @@ fn a_charstring_departure_not_restated_is_refused_by_name() {
         Err(NotFollowed::Runs(departure)) => {
             assert_eq!(departure.fault, RunFault::DotsectionUnpaired, "{departure}");
         }
+        other => panic!("expected a refusal, found {other:?}"),
+    }
+}
+
+/// Section 6.4's `callsubr` (10) and `return` (11).
+const CALLSUBR: u8 = 10;
+const RETURN: u8 = 11;
+
+/// [`rectangle`] split where its `0 500 hsbw` ends: the opening, and the outline after it, which
+/// ends `closepath endchar`.
+fn rectangle_split() -> (Vec<u8>, Vec<u8>) {
+    let whole = rectangle();
+    let opening = [number(0), number(500), vec![HSBW]].concat().len();
+    let (head, tail) = whole.split_at(opening);
+    (head.to_vec(), tail.to_vec())
+}
+
+/// Chapter 8, page 67: a charstring subroutine ends with `return`. `issue3207r.pdf`'s Janson
+/// Text Bold holds `Subrs` 170, the outline of `E` and `F` after their sidebearings, ending
+/// `closepath endchar return`, and each glyph calls it as its last command: the entry is written
+/// ending `closepath return` and each glyph gains `endchar` after the call, so the commands run as
+/// they ran and every outline is drawn as it was.
+#[test]
+fn a_subroutine_that_finishes_the_glyph_is_written_ending_with_return() {
+    let (opening, outline) = rectangle_split();
+    let entry = [outline.as_slice(), &[RETURN]].concat();
+    let a = [opening.as_slice(), &number(0), &[CALLSUBR]].concat();
+    let (data, portions) = program_calling(PRIVATE, &zeros(), &[&entry], &a);
+    assert!(judge(&data, portions).conforms());
+    let found = charstrings::judge(&data, portions);
+    assert!(
+        found.departures.iter().all(|departure| departure.fault
+            == RunFault::SubroutineWithoutReturn
+            && departure.subr == Some(0)),
+        "{:?}",
+        found.departures
+    );
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("a departure to restate");
+    assert_eq!(restated.hints.returning, 1);
+    assert_eq!(restated.hints.trailing, 0);
+    assert_eq!(restated.hints.stem_threes, 0);
+    assert!(runs_whole(&restated).conforms());
+    let before = Program::parse(&data).expect("the source parses");
+    let after = Program::parse(&restated.program).expect("the restatement parses");
+    let glyph = before
+        .glyph_names()
+        .iter()
+        .position(|name| name == "A")
+        .and_then(|at| u16::try_from(at).ok())
+        .expect("A is held");
+    assert_eq!(
+        super::glyphs_given::outline(&before, glyph).expect("drawn before"),
+        super::glyphs_given::outline(&after, glyph).expect("drawn after"),
+    );
+}
+
+/// The same entry called where the glyph states commands after the call: those commands never
+/// ran, and with the entry returning they would, so the program is refused by the departure.
+#[test]
+fn a_finishing_subroutine_called_before_other_commands_is_refused_by_name() {
+    let (opening, outline) = rectangle_split();
+    let entry = [outline.as_slice(), &[RETURN]].concat();
+    let a = [
+        opening.as_slice(),
+        &number(0),
+        &[CALLSUBR],
+        &number(100),
+        &number(0),
+        &[21],
+    ]
+    .concat();
+    let (data, portions) = program_calling(PRIVATE, &zeros(), &[&entry], &a);
+    match with_format_followed(&data, portions) {
+        Err(NotFollowed::Runs(departure)) => assert!(
+            matches!(
+                departure.fault,
+                RunFault::SubroutineWithoutReturn | RunFault::AfterEndchar
+            ),
+            "{departure}"
+        ),
         other => panic!("expected a refusal, found {other:?}"),
     }
 }

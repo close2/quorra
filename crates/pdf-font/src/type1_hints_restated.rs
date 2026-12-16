@@ -22,10 +22,23 @@
 //! - **Bytes after the `endchar` that ends a glyph's charstring** (page 51: `endchar` "must be the
 //!   last command in a character's outline definition"). No interpreter reads them, so removing
 //!   them loses nothing; [`HintsRestated::trailing`] counts the glyphs.
+//! - **A `Subrs` entry that finishes the glyph instead of returning** (ADR 7909). Chapter 8 (page
+//!   67) has a charstring subroutine end with `return`; an entry whose last command is `endchar`,
+//!   with at most a `return` after it that nothing reaches, ends the glyph from inside the call.
+//!   Where every charstring that calls such an entry by a literal index calls it as its own last
+//!   command, the entry is written ending with `return` in the `endchar`'s place and each glyph
+//!   calling it gains the `endchar` after its call: the commands run in the order they ran, the
+//!   one `return` between them aside, which moves nothing. An entry whose last command is a call
+//!   of such an entry finishes the glyph the same way, and is written ending with `return` after
+//!   that call. [`HintsRestated::returning`] counts the entries.
 //!
-//! Every other departure is left to the caller to refuse by name. A restated charstring keeps the
+//! Every other departure is left to the caller to refuse by name: an entry that runs out without
+//! `return` or `endchar`, one called where commands follow the call, one reached only by an index
+//! the charstring computes. A restated charstring keeps the
 //! `lenIV` random bytes it opened with, so only its own bytes and the count before `RD` change
 //! (section 2.4); the caller judges the whole program again and draws every glyph from both.
+
+use std::collections::BTreeSet;
 
 use super::glyphs_given::{Blob, blobs, charstring_closed, charstring_opened};
 
@@ -37,6 +50,9 @@ const HSTEM3: u16 = 0x0c02;
 /// Pages 50 and 51: `endchar`, and `seac`, which ends a charstring as `endchar` does.
 const ENDCHAR: u16 = 14;
 const SEAC: u16 = 0x0c06;
+/// Section 6.4 and chapter 8: `callsubr` and `return`.
+const CALLSUBR: u16 = 10;
+const RETURN: u16 = 11;
 /// Section 6.2: the escape byte that opens a two-byte command.
 const ESCAPE: u8 = 12;
 
@@ -47,8 +63,18 @@ pub(super) struct Wanted {
     pub(super) horizontal: bool,
     /// Every `vstem3` written as three `vstem`s.
     pub(super) vertical: bool,
+    /// How the charstrings' ends are restated.
+    pub(super) endings: Endings,
+}
+
+/// The restatements of where a charstring ends (section 6.4's `endchar`, chapter 8's `return`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Endings {
     /// Bytes after a glyph's `endchar` removed.
     pub(super) trailing: bool,
+    /// Every `Subrs` entry that finishes the glyph written ending with `return`, and the
+    /// `endchar` after each call of it.
+    pub(super) returning: bool,
 }
 
 /// What a restatement changed.
@@ -59,20 +85,38 @@ pub struct HintsRestated {
     pub stem_threes: usize,
     /// The glyph charstrings whose bytes after `endchar` were removed.
     pub trailing: usize,
+    /// The `Subrs` entries that finished the glyph, written ending with `return` (chapter 8).
+    pub returning: usize,
 }
 
 impl HintsRestated {
     /// Whether nothing was restated.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.stem_threes == 0 && self.trailing == 0
+        self.stem_threes == 0 && self.trailing == 0 && self.returning == 0
     }
 }
 
 /// The decrypted text after its random bytes, `text`, with its charstrings restated as `wanted`
 /// says; `None` where a command to restate does not stand on six literal numbers or would write
-/// overlapping zones, or a charstring does not decode.
+/// overlapping zones, a `Subrs` entry to end with `return` cannot be, or a charstring does not
+/// decode.
 pub(super) fn restated(text: &[u8], wanted: Wanted) -> Option<(Vec<u8>, HintsRestated)> {
+    let (text, mut done) = if wanted.horizontal || wanted.vertical || wanted.endings.trailing {
+        stems_restated(text, wanted)?
+    } else {
+        (text.to_vec(), HintsRestated::default())
+    };
+    if !wanted.endings.returning {
+        return Some((text, done));
+    }
+    let (text, returning) = returned(&text)?;
+    done.returning = returning;
+    Some((text, done))
+}
+
+/// [`restated`]'s stems and trailing bytes.
+fn stems_restated(text: &[u8], wanted: Wanted) -> Option<(Vec<u8>, HintsRestated)> {
     let mut written = Vec::with_capacity(text.len().saturating_add(256));
     let mut done = HintsRestated::default();
     let mut from = 0;
@@ -81,6 +125,7 @@ pub(super) fn restated(text: &[u8], wanted: Wanted) -> Option<(Vec<u8>, HintsRes
         data,
         glyph,
         len_iv,
+        ..
     } in blobs(text)
     {
         let (plain, leading) = charstring_opened(text.get(data.clone())?, len_iv)?;
@@ -88,17 +133,169 @@ pub(super) fn restated(text: &[u8], wanted: Wanted) -> Option<(Vec<u8>, HintsRes
         let Some(new_body) = charstring_restated(body, glyph, wanted, &mut done)? else {
             continue;
         };
-        let mut new_plain = plain.get(..leading)?.to_vec();
-        new_plain.extend_from_slice(&new_body);
-        let stored = charstring_closed(&new_plain, len_iv);
-        written.extend_from_slice(text.get(from..count.start)?);
-        written.extend_from_slice(stored.len().to_string().as_bytes());
-        written.extend_from_slice(text.get(count.end..data.start)?);
-        written.extend_from_slice(&stored);
-        from = data.end;
+        from = rewritten(
+            text,
+            from,
+            (&count, &data),
+            (plain.as_slice(), leading, len_iv),
+            &new_body,
+            &mut written,
+        )?;
     }
     written.extend_from_slice(text.get(from..)?);
     Some((written, done))
+}
+
+/// Writes `text` from `from` up to the charstring at `data`, then the charstring as `new_body`
+/// under its own `leading` bytes and encryption, with the count before `RD` it now takes
+/// (section 2.4); the byte after the charstring, from which the caller copies on.
+fn rewritten(
+    text: &[u8],
+    from: usize,
+    (count, data): (&std::ops::Range<usize>, &std::ops::Range<usize>),
+    (plain, leading, len_iv): (&[u8], usize, i64),
+    new_body: &[u8],
+    written: &mut Vec<u8>,
+) -> Option<usize> {
+    let mut new_plain = plain.get(..leading)?.to_vec();
+    new_plain.extend_from_slice(new_body);
+    let stored = charstring_closed(&new_plain, len_iv);
+    written.extend_from_slice(text.get(from..count.start)?);
+    written.extend_from_slice(stored.len().to_string().as_bytes());
+    written.extend_from_slice(text.get(count.end..data.start)?);
+    written.extend_from_slice(&stored);
+    Some(data.end)
+}
+
+/// How a charstring's commands end, a `Subrs` entry's one trailing `return` set aside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// With `endchar`, the item at this place.
+    Endchar(usize),
+    /// With `callsubr` of a literal index, the call at this place.
+    Calls(i64, usize),
+    /// Otherwise.
+    Other,
+}
+
+/// How `items` end; a trailing `return` is looked past in a `Subrs` entry, `subr`.
+fn ending(items: &[Item], subr: bool) -> Ending {
+    let last = match items.split_last() {
+        Some((Item::Command(RETURN, _), rest)) if subr => rest.len().checked_sub(1),
+        _ => items.len().checked_sub(1),
+    };
+    let Some(last) = last else {
+        return Ending::Other;
+    };
+    match (
+        last.checked_sub(1).and_then(|before| items.get(before)),
+        items.get(last),
+    ) {
+        (_, Some(Item::Command(ENDCHAR, _))) => Ending::Endchar(last),
+        (Some(Item::Number(index, _)), Some(Item::Command(CALLSUBR, _))) => {
+            Ending::Calls(*index, last)
+        }
+        _ => Ending::Other,
+    }
+}
+
+/// `text` with every `Subrs` entry that finishes the glyph written ending with `return`, and
+/// `endchar` after each glyph's call of one, as the module comment's fourth item says; with how
+/// many entries. `None` where no entry finishes the glyph, a charstring does not decode, or one
+/// calls such an entry by a literal index anywhere but as its last command.
+fn returned(text: &[u8]) -> Option<(Vec<u8>, usize)> {
+    let found = blobs(text);
+    let mut opened = Vec::with_capacity(found.len());
+    for blob in &found {
+        let (plain, leading) = charstring_opened(text.get(blob.data.clone())?, blob.len_iv)?;
+        let parsed = items(plain.get(leading..)?)?;
+        opened.push((plain, leading, parsed));
+    }
+    // An entry ending with a call of one that finishes the glyph finishes it too: grown until
+    // a pass adds none, at most once for each entry.
+    let mut finishing = BTreeSet::new();
+    loop {
+        let before = finishing.len();
+        for (blob, (_, _, parsed)) in found.iter().zip(&opened) {
+            let Some(index) = blob.subr.filter(|_| !blob.glyph) else {
+                continue;
+            };
+            match ending(parsed, true) {
+                Ending::Endchar(_) => {
+                    finishing.insert(index);
+                }
+                Ending::Calls(called, _) if finishing.contains(&called) => {
+                    finishing.insert(index);
+                }
+                Ending::Calls(..) | Ending::Other => {}
+            }
+        }
+        if finishing.len() == before {
+            break;
+        }
+    }
+    if finishing.is_empty() {
+        return None;
+    }
+    let mut written = Vec::with_capacity(text.len().saturating_add(found.len()));
+    let mut from = 0;
+    let mut returning = 0usize;
+    for (blob, (plain, leading, parsed)) in found.iter().zip(&opened) {
+        let entry = blob.subr.filter(|_| !blob.glyph);
+        let ends = ending(parsed, entry.is_some());
+        // A call of a finishing entry anywhere but last leaves commands after it that ran never
+        // and would run now.
+        let last_call = match ends {
+            Ending::Calls(_, at) => Some(at),
+            Ending::Endchar(_) | Ending::Other => None,
+        };
+        for (at, pair) in parsed.windows(2).enumerate() {
+            if let [Item::Number(called, _), Item::Command(CALLSUBR, _)] = pair
+                && finishing.contains(called)
+                && last_call != at.checked_add(1)
+            {
+                return None;
+            }
+        }
+        let body = plain.get(*leading..)?;
+        let new_body = match (entry, ends) {
+            (Some(index), Ending::Endchar(at)) if finishing.contains(&index) => {
+                let Item::Command(_, range) = parsed.get(at)? else {
+                    return None;
+                };
+                [body.get(..range.start)?, &[byte(RETURN)?]].concat()
+            }
+            (Some(index), Ending::Calls(_, at)) if finishing.contains(&index) => {
+                let Item::Command(_, range) = parsed.get(at)? else {
+                    return None;
+                };
+                [body.get(..range.end)?, &[byte(RETURN)?]].concat()
+            }
+            (None, Ending::Calls(called, _)) if blob.glyph && finishing.contains(&called) => {
+                [body, &[byte(ENDCHAR)?]].concat()
+            }
+            _ => continue,
+        };
+        if entry.is_some() {
+            returning = returning.saturating_add(1);
+        }
+        from = rewritten(
+            text,
+            from,
+            (&blob.count, &blob.data),
+            (plain.as_slice(), *leading, blob.len_iv),
+            &new_body,
+            &mut written,
+        )?;
+    }
+    written.extend_from_slice(text.get(from..)?);
+    Some((written, returning))
+}
+
+/// A one-byte command's byte (section 6.2: commands 0 to 31 but the escape are one byte).
+fn byte(command: u16) -> Option<u8> {
+    // not a repair: only `return` and `endchar`, 11 and 14, are asked, and each fits a byte.
+    u8::try_from(command).ok()
 }
 
 /// A number or command of a charstring, by byte range (section 6.2).
@@ -215,7 +412,7 @@ fn charstring_restated(
                 operands.clear();
                 if matches!(*command, ENDCHAR | SEAC)
                     && glyph
-                    && wanted.trailing
+                    && wanted.endings.trailing
                     && range.end < body.len()
                 {
                     done.trailing = done.trailing.saturating_add(1);

@@ -762,10 +762,11 @@ pub enum Rewrite {
     /// Every embedded Type 1 program that departed from Adobe Type 1 Font Format's structure only
     /// by leaving out a Private dictionary entry the specification gives the one value of, or by a
     /// fixed-content portion other than its 512 zeros and `cleartomark`, states them as the
-    /// specification gives them.
+    /// specification gives them; a `Subrs` entry that finished the glyph with `endchar` ends with
+    /// `return`, the `endchar` after each call of it.
     ///
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
-    /// Table 124; every glyph draws the outline it drew (ADR 7325).
+    /// Table 124; every glyph draws the outline it drew (ADRs 7325 and 7910).
     Type1FontFormatFollowed,
     /// Every embedded TrueType or OpenType program that departed from the sfnt format only in its
     /// font directory — its search fields, the order of its records, a table off its four-byte
@@ -1912,7 +1913,9 @@ impl Rewrite {
                 "an embedded Type 1 program that left out a Private dictionary entry Adobe Type 1 \
                  Font Format gives the one value of (an empty BlueValues, MinFeature, password), \
                  or held other bytes where the 512 zeros and cleartomark stand, states them as \
-                 the specification gives them, so every glyph it draws is unchanged"
+                 the specification gives them, and a subroutine that finished the glyph with \
+                 endchar ends with return, the endchar after each call of it, so every glyph it \
+                 draws is unchanged"
             }
             Self::SfntFontFormatFollowed => {
                 "an embedded TrueType or OpenType program whose font directory departed from the \
@@ -1921,7 +1924,8 @@ impl Rewrite {
                  checksums) states that directory, every table's bytes copied unchanged but for a \
                  composite glyph's reserved flag bit 4, cleared, the cmap table's encoding \
                  records, sorted by platform and encoding, and the last format 4 subtable's \
-                 length past the table's end, cut to it, and an OpenType program's CFF table \
+                 length past the table's end, cut to it, and a format 4 subtable's reservedPad, \
+                 written as zero, and an OpenType program's CFF table \
                  restated as a bare CFF program is, so every glyph it draws is unchanged"
             }
             Self::FontSubtypeStated => {

@@ -29,6 +29,10 @@
 //!   producer's numbers, and the bytes no interpreter reads removed. No outline moves; the first
 //!   drops the counter control the command asked for, a hint, at the loss `counter-control-hint`,
 //!   which [`Followed::drops_counter_control`] tells the decision about.
+//! - **A `Subrs` entry that finishes the glyph with `endchar`**, where chapter 8 has a subroutine
+//!   end with `return`, which `pdf_font::type1::with_format_followed` restates too (ADR 7910): the
+//!   entry written ending with `return` and each glyph calling it last given the `endchar` after
+//!   the call, so the commands run as they ran and no outline moves.
 //! - **Every other departure is refused by name**, with the section it breaks: what such a program
 //!   states — a `BlueScale` past section 5.6's restriction, zones closer than section 5.8 allows,
 //!   a real where Figure 2b gives an integer, a `lenIV` no edition defines, a charstring read and
@@ -55,7 +59,9 @@ const NOT_FOLLOWED: &str = "an embedded Type 1 program departs from the structur
      it (its section 5.3's empty BlueValues, its section 5.13's MinFeature and password), a \
      fixed-content portion written as the 512 zeros and cleartomark its section 2.3 gives, an \
      hstem3 or vstem3 breaking its section 6.4's restrictions written as the three zones it \
-     declares, and bytes after a glyph's endchar removed. This program departs \
+     declares, bytes after a glyph's endchar removed, and a subroutine finishing the glyph with \
+     endchar written ending with return where every glyph calls it last, the endchar after the \
+     call. This program departs \
      otherwise, at the place the cause names, and the value it states there is the producer's, so \
      choosing another would be this converter's decision rather than its producer's";
 

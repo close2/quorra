@@ -178,7 +178,8 @@ fn wanted(found: &[charstrings::Departure]) -> Result<Wanted, NotFollowed> {
                     wanted.vertical = true;
                 }
             }
-            RunFault::AfterEndchar if departure.subr.is_none() => wanted.trailing = true,
+            RunFault::AfterEndchar if departure.subr.is_none() => wanted.endings.trailing = true,
+            RunFault::SubroutineWithoutReturn => wanted.endings.returning = true,
             _ => return Err(NotFollowed::Runs(departure.clone())),
         }
     }

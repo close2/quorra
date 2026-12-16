@@ -53,6 +53,10 @@
 //!   the subtable's offset, and every code is asked of the subtable before and after
 //!   ([`NotFollowed::CmapLengthDraws`]): `read-fonts` bounds `glyphIdArray` by the table, not by the
 //!   field, so no glyph moves.
+//! - **A format 4 subtable's `reservedPad` other than zero** (ADR 7909). Both `cmap` pages name the
+//!   field between `endCode` and `startCode` reserved and give it the value zero; no reader takes a
+//!   segment or a glyph from it. It is written as zero, every other byte of `cmap` proved the
+//!   source's, and a simple font's codes asked again ([`NotFollowed::CmapOrderDraws`]).
 //! - **`numberOfHMetrics` above the glyph count** (ADR 7677): it is lowered to the count, so every
 //!   glyph keeps the pair at its own index; the pairs past it, which no glyph reads, stay in `hmtx`.
 //! - **`hmtx` ending inside its bearings** (ADR 7677), where every advance is held and every glyph
@@ -198,7 +202,7 @@ fn restated_here(departure: &Departure) -> bool {
         }
         | Fault::CmapOrder
         | Fault::Cmap {
-            what: CmapFault::SearchFields | CmapFault::Cut(4),
+            what: CmapFault::SearchFields | CmapFault::Cut(4) | CmapFault::ReservedPad,
             ..
         } => true,
         Fault::TableShort { .. } => departure.table == Some(*b"hmtx"),
@@ -231,6 +235,7 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
                 reserved: &reserved,
                 searches: cmap_sites(data, &judged.departures, CmapFault::SearchFields),
                 lengths: cmap_sites(data, &judged.departures, CmapFault::Cut(4)),
+                pads: cmap_sites(data, &judged.departures, CmapFault::ReservedPad),
             };
             let restated =
                 laid_out_again(data, &sites)?.ok_or_else(|| NotFollowed::Departs(first.clone()))?;
@@ -324,6 +329,9 @@ struct Sites<'a> {
     /// Where in `cmap` each format 4 subtable starts whose `length` does not lie inside the table
     /// (ADR 7886).
     lengths: Vec<usize>,
+    /// Where in `cmap` each format 4 subtable's `reservedPad` stands, where it is not zero (ADR
+    /// 7909).
+    pads: Vec<usize>,
 }
 
 /// Where in `cmap` the judge found `what` in a subtable: each departure's place in the program,
@@ -350,7 +358,7 @@ fn cmap_sites(data: &[u8], departures: &[Departure], what: CmapFault) -> Vec<usi
 
 /// Every table of `data`, its bytes as its record gives them, laid out under a directory of their
 /// own in ascending order of tag; `glyf` with bit 4 cleared in the flag words `sites` names, `cmap`
-/// with its records sorted and the format 4 search fields `sites` names derived, `hhea`'s
+/// with its records sorted and the format 4 search fields, lengths and pads `sites` names written, `hhea`'s
 /// `numberOfHMetrics` lowered to the glyph count where it is above it, and `hmtx` given a zero
 /// bearing for each glyph with no outline it omits one for. `Ok(None)` where a record does not lie
 /// inside the program or the directory does not lay out.
@@ -375,9 +383,12 @@ fn laid_out_again(data: &[u8], sites: &Sites<'_>) -> Result<Option<Vec<u8>>, Not
         };
         let bytes = match &tag {
             b"glyf" => components_cleared(bytes, sites.reserved),
-            b"cmap" => lengths_cut(
-                searches_derived(records_sorted(bytes), &sites.searches),
-                &sites.lengths,
+            b"cmap" => pads_cleared(
+                lengths_cut(
+                    searches_derived(records_sorted(bytes), &sites.searches),
+                    &sites.lengths,
+                ),
+                &sites.pads,
             ),
             _ => Cow::Borrowed(bytes),
         };
@@ -608,6 +619,25 @@ fn lengths_cut<'a>(cmap: Cow<'a, [u8]>, sites: &[usize]) -> Cow<'a, [u8]> {
     written
 }
 
+/// `cmap` with each format 4 `reservedPad` `sites` names written as zero, the value both `cmap`
+/// pages give it (ADR 7909); a site inside the encoding records, or past the table's end, is left
+/// to be judged again.
+fn pads_cleared<'a>(cmap: Cow<'a, [u8]>, sites: &[usize]) -> Cow<'a, [u8]> {
+    let Some((records_end, _)) = encoding_records(&cmap) else {
+        return cmap;
+    };
+    let mut written = cmap;
+    for &site in sites.iter().filter(|&&site| site >= records_end) {
+        if let Some(place) = site
+            .checked_add(2)
+            .and_then(|end| written.to_mut().get_mut(site..end))
+        {
+            place.fill(0);
+        }
+    }
+    written
+}
+
 /// The format 4 subtable at `site` in `cmap`, as `read-fonts` reads it: to the table's end.
 fn format_4(cmap: &[u8], site: usize) -> Option<Cmap4<'_>> {
     cmap.get(site..)
@@ -654,7 +684,7 @@ fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
 
 /// Whether `restated` holds the tags `data` holds, each table the same bytes but for what the
 /// restatement writes: `head`'s `checkSumAdjustment`, bit 4 of the `glyf` flag words `sites`
-/// names, the order of `cmap`'s records and the format 4 search fields `sites` names,
+/// names, the order of `cmap`'s records and the format 4 search fields, lengths and pads `sites` names,
 /// `numberOfHMetrics` lowered to the glyph count, and zeros after `hmtx`'s bytes.
 fn same_tables(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> bool {
     let (Some(before), Some(after)) = (tables_of(data), tables_of(restated)) else {
@@ -722,7 +752,7 @@ fn only_bit_4_cleared(before: &[u8], after: &[u8], reserved: &[usize]) -> bool {
 }
 
 /// Whether `after` is `before` with its encoding records in ascending order of platform and
-/// encoding, the same records, the format 4 search fields and lengths `sites` names written, and
+/// encoding, the same records, the format 4 search fields, lengths and pads `sites` names written, and
 /// every other byte the same.
 fn only_records_sorted(before: &[u8], after: &[u8], sites: &Sites<'_>) -> bool {
     let (Some((end, was)), Some((after_end, is))) =
@@ -738,9 +768,12 @@ fn only_records_sorted(before: &[u8], after: &[u8], sites: &Sites<'_>) -> bool {
     end == after_end
         && before.len() == after.len()
         && before.get(..4) == after.get(..4)
-        && lengths_cut(
-            searches_derived(Cow::Borrowed(before), &sites.searches),
-            &sites.lengths,
+        && pads_cleared(
+            lengths_cut(
+                searches_derived(Cow::Borrowed(before), &sites.searches),
+                &sites.lengths,
+            ),
+            &sites.pads,
         )
         .get(end..)
             == after.get(end..)

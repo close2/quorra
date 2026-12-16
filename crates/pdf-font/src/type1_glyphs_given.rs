@@ -477,6 +477,8 @@ pub(super) struct Blob {
     /// Whether a `/name` stands before it, which makes it a `CharStrings` entry; a `Subrs` entry
     /// has its index there (section 2.4's `dup <index> <n> RD`).
     pub(super) glyph: bool,
+    /// That index, where an integer stands before it: the `Subrs` entry the charstring is.
+    pub(super) subr: Option<i64>,
     /// The `lenIV` in force where it is read (section 5.12).
     pub(super) len_iv: i64,
 }
@@ -504,6 +506,10 @@ pub(super) fn blobs(plain: &[u8]) -> Vec<Blob> {
                 count: count.clone(),
                 data: data.clone(),
                 glyph: matches!(before, Some(Token::Name(_))),
+                subr: match &before {
+                    Some(Token::Int(index, _)) => Some(*index),
+                    _ => None,
+                },
                 len_iv,
             }),
             _ => {}
