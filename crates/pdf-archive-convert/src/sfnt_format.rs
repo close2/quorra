@@ -35,10 +35,15 @@
 //!   zero both `cmap` pages give it (ADR 7909); a format 4 subtable's last segment, 0xFFFF to
 //!   0xFFFF with `idDelta` 1, whose `idRangeOffset` lands outside the subtable written with that
 //!   offset 0, both `cmap` pages giving that segment as the one mapping 0xFFFF to glyph 0 (ADR
-//!   8045); a `numberOfHMetrics` above the glyph count lowered to it, every pair kept in `hmtx`; and a zero
-//!   bearing appended to `hmtx` for each glyph with no outline it omits one for, which OpenType's
-//!   `hmtx` page has be zero (ADR 7677). A missing bearing of a glyph with an outline, or a
-//!   missing advance, is refused: the program states no value for it.
+//!   8045); a `numberOfHMetrics` above the glyph count lowered to it, every pair kept in `hmtx`;
+//!   and a zero bearing appended to `hmtx` for each glyph with no outline it omits one for, which
+//!   OpenType's `hmtx` page has be zero (ADR 7677). A missing bearing of a glyph with an outline,
+//!   or a missing advance, is refused: the program states no value for it. And one that gives the
+//!   last glyph the range its own fields hold: `loca`'s last entry written as `glyf`'s length where
+//!   it reaches past `glyf` only into the zeros padding it to its four-byte boundary, both `loca`
+//!   pages having that entry end the last glyph's data, which is `glyf`'s (ADR 8078). Every glyph
+//!   the source draws is drawn alike; the last, and each composite naming it, which a reader
+//!   bounding a glyph by its table could not read, draws.
 //! - **An `OpenType` program's `CFF ` table** is restated as `super::compact_layout` restates a
 //!   bare CFF program (ADRs 7277, 7726 and 7757), by the same two `pdf_font::cff` restatements,
 //!   and written back in place of the program's under a directory laid out again, every glyph
@@ -75,7 +80,9 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      table's end where its arrays lie inside it, a format 4 cmap subtable's reservedPad written \
      as zero, a format 4 cmap subtable's last segment from 0xFFFF to 0xFFFF with an idDelta of 1 \
      written with an idRangeOffset of 0 where its own lands outside the subtable, which maps \
-     0xFFFF to glyph 0 as both texts give that segment, a numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
+     0xFFFF to glyph 0 as both texts give that segment, the loca table's last entry written as \
+     the glyf table's length where it reaches past it only into the zeros that pad it, a \
+     numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
      and a zero side bearing written for each glyph with no outline whose bearing hmtx omits; and \
      an OpenType program's CFF table restated as a bare CFF program is. \
      This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so choosing another would be \

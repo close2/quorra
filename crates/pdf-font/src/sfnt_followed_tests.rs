@@ -727,3 +727,58 @@ fn a_format_4_length_past_the_table_whose_arrays_run_past_it_is_refused() {
         )
     ));
 }
+
+/// The fixture's tables with glyph 2 a triangle carrying `instructions` bytes of instructions and
+/// no pad byte, and `loca`'s last entry `stated` bytes into `glyf`, which ends after glyph 2.
+fn with_last_glyph(instructions: u16, stated: usize) -> Vec<([u8; 4], Vec<u8>)> {
+    let mut last = super::tests::triangle();
+    last.pop();
+    put(&mut last, 12, &be16(instructions));
+    for at in 0..usize::from(instructions) {
+        last.insert(14 + at, 0);
+    }
+    let (glyf, mut loca) = outlines(&last);
+    put(
+        &mut loca,
+        6,
+        &be16(u16::try_from(stated / 2).expect("a fixture's offset fits")),
+    );
+    tables()
+        .into_iter()
+        .map(|(tag, body)| match &tag {
+            b"glyf" => (tag, glyf.clone()),
+            b"loca" => (tag, loca.clone()),
+            _ => (tag, body),
+        })
+        .collect()
+}
+
+/// Both `loca` pages: the last entry ends the last glyph's data. A last entry reaching past
+/// `glyf` only into the zeros that pad it to its four-byte boundary, the last glyph's fields
+/// ending at `glyf`'s length, is written as that length, and nothing else changes (ADR 8078).
+#[test]
+fn a_last_loca_entry_reaching_into_glyf_padding_is_written_as_its_length() {
+    // The triangle is 30 bytes and glyph 2 is 29 and three of instructions, so `glyf` is 62
+    // bytes, two short of its boundary, and `loca` says 64.
+    let font = program(&with_last_glyph(3, 64), |_| {});
+    assert_eq!(faults(&font), [Fault::LocaPastGlyf(3)]);
+    assert_eq!(restated(&font), program(&with_last_glyph(3, 62), |_| {}));
+}
+
+/// Past the boundary, the bytes are another table's or none, and the entry stays the program's;
+/// so it does where `glyf`'s length is one a short `loca` cannot state.
+#[test]
+fn a_last_loca_entry_past_glyf_padding_or_unstatable_stays_refused() {
+    let past = program(&with_last_glyph(3, 66), |_| {});
+    assert!(matches!(
+        with_format_followed(&past),
+        Err(NotFollowed::Departs(departure)) if departure.fault == Fault::LocaPastGlyf(3)
+    ));
+    // Four instruction bytes make glyph 2 33 bytes long and `glyf` 63: an odd length a short
+    // `loca` cannot state, so the entry stays the program's.
+    let odd = program(&with_last_glyph(4, 64), |_| {});
+    assert!(matches!(
+        with_format_followed(&odd),
+        Err(NotFollowed::Departs(departure)) if departure.fault == Fault::LocaPastGlyf(3)
+    ));
+}

@@ -55,7 +55,7 @@ pub(super) fn hhea() -> Vec<u8> {
 /// A triangle: one contour ending at point 2, no instructions, three on-curve points with
 /// two-byte coordinates; then two padding bytes, so the next glyph starts on an even offset as a
 /// short `loca` requires.
-fn triangle() -> Vec<u8> {
+pub(super) fn triangle() -> Vec<u8> {
     let mut glyph = Vec::new();
     glyph.extend(be16(1)); // numberOfContours
     glyph.extend([0u8; 8]); // the bounding box
@@ -336,6 +336,36 @@ fn a_glyph_whose_instructions_run_past_its_range_departs() {
         faults(&program(&tables, |_| {})),
         [Fault::Glyph {
             glyph: 0,
+            what: GlyphFault::Cut
+        }]
+    );
+}
+
+/// Both `glyf` pages: a glyph without contours may end at its header, OpenType's asking no data
+/// past it and the Manual's none at all (ADR 8077); data past the header is read whole, so
+/// instructions it states and does not hold are cut short.
+#[test]
+fn a_glyph_without_contours_may_end_at_its_header() {
+    let with_glyph_2 = |description: &[u8]| {
+        let (glyf, loca) = outlines(description);
+        let tables: Vec<_> = tables()
+            .into_iter()
+            .map(|(tag, body)| match &tag {
+                b"glyf" => (tag, glyf.clone()),
+                b"loca" => (tag, loca.clone()),
+                _ => (tag, body),
+            })
+            .collect();
+        program(&tables, |_| {})
+    };
+    let judged = judge(&with_glyph_2(&[0; 10]));
+    assert!(judged.conforms(), "{:?}", judged.departures);
+    let mut instructed = [0; 12];
+    put(&mut instructed, 10, &be16(4));
+    assert_eq!(
+        faults(&with_glyph_2(&instructed)),
+        [Fault::Glyph {
+            glyph: 2,
             what: GlyphFault::Cut
         }]
     );

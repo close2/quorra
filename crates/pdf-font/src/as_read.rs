@@ -247,6 +247,26 @@ pub(crate) enum Apart {
     Unread(skrifa::raw::ReadError),
 }
 
+/// Whether every glyph `before` draws is drawn by `after` point for point as `before` draws it,
+/// and every glyph `before` does not draw is drawn by `after` at all, through `skrifa` as
+/// [`sfnt_draws_alike`] draws: the proof for a restatement that gave a glyph range the program's
+/// own reading could not read, which reaches that glyph and every composite naming it. `Err`
+/// names the first glyph that does neither.
+pub(crate) fn sfnt_draws_alike_or_newly(before: &[u8], after: &[u8]) -> Result<(), Apart> {
+    let before = skrifa::FontRef::new(before).map_err(Apart::Unread)?;
+    let after = skrifa::FontRef::new(after).map_err(Apart::Unread)?;
+    let glyphs = before.maxp().map_err(Apart::Unread)?.num_glyphs();
+    if after.maxp().map_err(Apart::Unread)?.num_glyphs() != glyphs {
+        return Err(Apart::Count);
+    }
+    (0..glyphs)
+        .find(|glyph| match sfnt_points(&before, *glyph) {
+            Some(drawn) => sfnt_points(&after, *glyph) != Some(drawn),
+            None => sfnt_points(&after, *glyph).is_none(),
+        })
+        .map_or(Ok(()), |glyph| Err(Apart::Glyph(glyph)))
+}
+
 /// Every point and command of a glyph's outline as its bits, so that two readings compare exactly.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Points(Vec<(u8, u32, u32)>);

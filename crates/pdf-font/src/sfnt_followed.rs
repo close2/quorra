@@ -1,7 +1,7 @@
 //! An sfnt program restated to follow the font directory the TrueType Reference Manual and the
 //! OpenType specification give it, where the restatement changes no byte a reader takes a glyph
 //! from (ADR 7557), and values inside a table that no reader draws by restated with it (ADRs 7621,
-//! 7622, 7677, 7678, 7886, 7909 and 8045).
+//! 7622, 7677, 7678, 7886, 7909, 8045 and 8078).
 //!
 //! [`super::judge`] names each departure of a program from the two texts. Six kinds of them are
 //! the directory's own: the fields that say where each table is and what it sums to, all of which
@@ -66,6 +66,14 @@
 //!   as 0; every other code of the subtable is asked of it before and after, and 0xFFFF must reach
 //!   glyph 0 ([`NotFollowed::CmapTerminalDraws`]). A segment with another `idDelta`, or another
 //!   segment, is refused: its glyph would be this module's choice.
+//! - **`loca`'s last entry reaching past `glyf` into the zeros that pad it** (ADR 8078), no further
+//!   than `glyf`'s four-byte boundary and into no other table. Both `loca` pages have that entry
+//!   end the last glyph's data, which is `glyf`'s, and both font file chapters lay the zeros after
+//!   a table as padding, not as the table's; the entry is written as `glyf`'s length and the
+//!   program judged again, which reads the last glyph whole inside the table or refuses it.
+//!   `skrifa` reads no glyph whose range runs past its table, so the source's last glyph, and each
+//!   composite naming it, draws nothing; every glyph the source draws is drawn alike and every
+//!   other drawn ([`NotFollowed::GlyfEndDraws`]).
 //! - **`numberOfHMetrics` above the glyph count** (ADR 7677): it is lowered to the count, so every
 //!   glyph keeps the pair at its own index; the pairs past it, which no glyph reads, stay in `hmtx`.
 //! - **`hmtx` ending inside its bearings** (ADR 7677), where every advance is held and every glyph
@@ -91,15 +99,16 @@
 //!
 //! # What is proved
 //!
-//! Every table of the restatement is compared with the program's, byte for byte, with five
+//! Every table of the restatement is compared with the program's, byte for byte, with six
 //! exceptions each proved for what it is: `head`'s `checkSumAdjustment`; in `glyf`, bit 4 of each
 //! flag word the judge found it set in, and nothing else; `cmap`'s records, which must be the
 //! program's records sorted, every byte past them the same but the search fields the judge named,
 //! derived, the lengths it named, cut, with every code of a cut subtable mapped as before, and the
 //! last segments' `idRangeOffset` it named written as 0, with 0xFFFF mapped to glyph 0 and every
-//! other code as before;
-//! `hhea`'s `numberOfHMetrics`, written as the glyph count below the one stated; and
-//! `hmtx`, the program's bytes followed by zeros alone, after which every glyph is drawn through
+//! other code as before; `loca`'s last entry, written as `glyf`'s length, and nothing else of
+//! `loca`, after which every glyph is drawn as above; `hhea`'s `numberOfHMetrics`, written as the
+//! glyph count below the one stated; and `hmtx`, the program's bytes followed by zeros alone,
+//! after which every glyph is drawn through
 //! `skrifa` and compared point for point (ADR 3642's proof). The restatement is then judged again:
 //! a restatement that changed a byte a reader reads, or left a departure, is refused rather than
 //! written.
@@ -195,6 +204,15 @@ pub enum NotFollowed {
          program states no bearing for it"
     )]
     BearingUnstated(u16),
+    /// With `loca`'s last entry written as `glyf`'s length, a glyph before the last is not drawn
+    /// as from the program, or the last does not draw.
+    #[error(
+        "the 'loca' table's last entry reaches past the 'glyf' table into the zeros that pad it \
+         (the 'loca' pages of the TrueType Reference Manual's chapter 6 and of the OpenType \
+         specification), and with the entry written as the table's length {0}, so the entry is \
+         kept as the program's"
+    )]
+    GlyfEndDraws(String),
     /// A glyph drawn from the restatement is not drawn as from the program.
     #[error(
         "the program with the bearings its 'hmtx' table omits written as zero draws otherwise: {0}"
@@ -246,8 +264,11 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
         Some(first) => {
             let terminals = terminal_sites(data, &judged.departures);
             let cmap_at = cmap_offset(data);
+            let glyf_end = glyf_end_site(data, &judged.departures);
             if let Some(kept) = judged.departures.iter().find(|departure| {
-                !restated_here(departure) && !at_terminal(departure, cmap_at, &terminals)
+                !restated_here(departure)
+                    && !at_terminal(departure, cmap_at, &terminals)
+                    && !at_glyf_end(departure, glyf_end)
             }) {
                 return Err(NotFollowed::Departs(kept.clone()));
             }
@@ -257,6 +278,7 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
                 lengths: cmap_sites(data, &judged.departures, CmapFault::Cut(4)),
                 pads: cmap_sites(data, &judged.departures, CmapFault::ReservedPad),
                 terminals,
+                glyf_end,
             };
             let restated =
                 laid_out_again(data, &sites)?.ok_or_else(|| NotFollowed::Departs(first.clone()))?;
@@ -267,6 +289,9 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
                 && let Err(apart) = crate::as_read::sfnt_draws_alike(data, &restated)
             {
                 return Err(NotFollowed::DrawsOtherwise(apart.to_string()));
+            }
+            if sites.glyf_end.is_some() {
+                last_glyph_drawn(data, &restated)?;
             }
             if let Some(code) = first_code_drawn_otherwise(data, &restated) {
                 return Err(NotFollowed::CmapOrderDraws(code));
@@ -359,6 +384,135 @@ struct Sites<'a> {
     /// Where in `cmap` each format 4 subtable starts whose last segment is the missing glyph's and
     /// whose `idRangeOffset` lands outside it, and where that `idRangeOffset` stands (ADR 8045).
     terminals: Vec<(usize, usize)>,
+    /// `loca`'s last entry, where it reaches past `glyf` only into the zeros that pad it (ADR
+    /// 8078).
+    glyf_end: Option<GlyfEnd>,
+}
+
+/// `loca`'s last entry and the value it is written as (ADR 8078).
+#[derive(Debug, Clone, Copy)]
+struct GlyfEnd {
+    /// Where the entry stands in `loca`.
+    entry: usize,
+    /// Whether `loca` is in its long format.
+    long: bool,
+    /// `glyf`'s length, which the entry is written as.
+    length: usize,
+}
+
+/// `loca`'s last entry, where the judge found it past `glyf` and it reaches no further than the
+/// four-byte boundary that ends `glyf`'s padding, every byte between them zero and no other
+/// table's (ADR 8078): both `loca` pages have the entry end the last glyph's data, and the
+/// bytes past `glyf`'s length are the padding both texts lay after a table, not the table's.
+/// `None` for any other departure of `loca`, which stays refused.
+fn glyf_end_site(data: &[u8], departures: &[Departure]) -> Option<GlyfEnd> {
+    let departure = departures
+        .iter()
+        .find(|departure| matches!(departure.fault, Fault::LocaPastGlyf(_)))?;
+    let Fault::LocaPastGlyf(following) = departure.fault else {
+        return None;
+    };
+    let records = sfnt_records(data)?;
+    let tables = tables_of(data)?;
+    // not a repair: a record past `usize` locates no table, and the departure stays refused.
+    let place = |tag: &[u8; 4]| -> Option<(usize, usize)> {
+        let (_, offset, length) = records.iter().find(|(found, ..)| found == tag)?;
+        Some((
+            usize::try_from(*offset).ok()?,
+            usize::try_from(*length).ok()?,
+        ))
+    };
+    let (loca_at, _) = place(b"loca")?;
+    let (glyf_at, length) = place(b"glyf")?;
+    let glyphs = be16(table_of_bytes(&tables, *b"maxp")?, NUM_GLYPHS)?;
+    let long = match be16(table_of_bytes(&tables, *b"head")?, INDEX_TO_LOC_FORMAT)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let glyph = glyphs.checked_sub(1)?;
+    let entry = following.checked_mul(if long { 4 } else { 2 })?;
+    let (_, stated) = located(table_of_bytes(&tables, *b"loca")?, long, usize::from(glyph))?;
+    let (padding_at, reached) = (glyf_at.checked_add(length)?, glyf_at.checked_add(stated)?);
+    let padding = data.get(padding_at..reached)?;
+    let others_clear = records.iter().all(|(tag, offset, extent)| {
+        tag == b"glyf"
+            || usize::try_from(*offset).is_ok_and(|at| {
+                at >= reached
+                    || usize::try_from(*extent)
+                        // not a repair: a record past `usize` is no table ending before the
+                        // padding, and the site stands only where every record is read.
+                        .ok()
+                        .and_then(|extent| at.checked_add(extent))
+                        .is_some_and(|end| end <= padding_at)
+            })
+    });
+    (following == usize::from(glyphs)
+        && departure.at == loca_at.checked_add(entry)?
+        && stated > length
+        && stated <= length.checked_next_multiple_of(4)?
+        && (long || length % 2 == 0)
+        && padding.iter().all(|&byte| byte == 0)
+        && others_clear)
+        .then_some(GlyfEnd {
+            entry,
+            long,
+            length,
+        })
+}
+
+/// Whether `departure` is `loca`'s last entry past `glyf` that `end` restates.
+fn at_glyf_end(departure: &Departure, end: Option<GlyfEnd>) -> bool {
+    end.is_some() && matches!(departure.fault, Fault::LocaPastGlyf(_))
+}
+
+/// A table of `tables` by its tag.
+fn table_of_bytes<'t>(tables: &BTreeMap<[u8; 4], &'t [u8]>, tag: [u8; 4]) -> Option<&'t [u8]> {
+    tables.get(&tag).copied()
+}
+
+/// `loca` with its last entry written as `glyf`'s length where `end` names it (ADR 8078).
+fn loca_ended(loca: &[u8], end: Option<GlyfEnd>) -> Cow<'_, [u8]> {
+    let Some(end) = end else {
+        return Cow::Borrowed(loca);
+    };
+    let mut written = loca.to_vec();
+    let value: Option<Vec<u8>> = if end.long {
+        u32::try_from(end.length)
+            // not a repair: a length past the entry's width is not written, `loca` stays as it
+            // was, and the judge, asked again, refuses it.
+            .ok()
+            .map(|value| value.to_be_bytes().to_vec())
+    } else {
+        u16::try_from(end.length / 2)
+            // not a repair: as above, for the short format's halved length.
+            .ok()
+            .map(|value| value.to_be_bytes().to_vec())
+    };
+    let width = if end.long { 4 } else { 2 };
+    match (
+        value,
+        written.get_mut(end.entry..end.entry.saturating_add(width)),
+    ) {
+        (Some(value), Some(field)) => field.copy_from_slice(&value),
+        // not a repair: nothing written, and the program is judged again as it stands.
+        _ => return Cow::Borrowed(loca),
+    }
+    Cow::Owned(written)
+}
+
+/// Whether `after` is `before` with, at most, `loca`'s last entry written as `end` gives it.
+fn only_end_written(before: &[u8], after: &[u8], end: Option<GlyfEnd>) -> bool {
+    loca_ended(before, end).as_ref() == after
+}
+
+/// Every glyph the program draws drawn from the restatement as from the program, and every glyph
+/// it does not draw — the last, whose range ran past `glyf`, and each composite naming it — drawn
+/// from the restatement, whose last glyph the judge, asked again, has read whole inside the table
+/// (ADR 8078).
+fn last_glyph_drawn(data: &[u8], restated: &[u8]) -> Result<(), NotFollowed> {
+    crate::as_read::sfnt_draws_alike_or_newly(data, restated)
+        .map_err(|apart| NotFollowed::GlyfEndDraws(apart.to_string()))
 }
 
 /// Where in `cmap` the judge found `what` in a subtable: each departure's place in the program,
@@ -494,6 +648,7 @@ fn laid_out_again(data: &[u8], sites: &Sites<'_>) -> Result<Option<Vec<u8>>, Not
         };
         let bytes = match &tag {
             b"glyf" => components_cleared(bytes, sites.reserved),
+            b"loca" => loca_ended(bytes, sites.glyf_end),
             b"cmap" => terminals_cleared(
                 pads_cleared(
                     lengths_cut(
@@ -850,8 +1005,9 @@ fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
 
 /// Whether `restated` holds the tags `data` holds, each table the same bytes but for what the
 /// restatement writes: `head`'s `checkSumAdjustment`, bit 4 of the `glyf` flag words `sites`
-/// names, the order of `cmap`'s records and the format 4 search fields, lengths and pads `sites` names,
-/// `numberOfHMetrics` lowered to the glyph count, and zeros after `hmtx`'s bytes.
+/// names, `loca`'s last entry where `sites` names it, the order of `cmap`'s records and the format 4
+/// search fields, lengths and pads `sites` names, `numberOfHMetrics` lowered to the glyph count,
+/// and zeros after `hmtx`'s bytes.
 fn same_tables(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> bool {
     let (Some(before), Some(after)) = (tables_of(data), tables_of(restated)) else {
         return false;
@@ -862,6 +1018,7 @@ fn same_tables(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> bool {
             after.get(tag).is_some_and(|written| match tag {
                 b"head" => without_adjustment(bytes) == without_adjustment(written),
                 b"glyf" => only_bit_4_cleared(bytes, written, sites.reserved),
+                b"loca" => only_end_written(bytes, written, sites.glyf_end),
                 b"cmap" => only_records_sorted(bytes, written, sites),
                 b"hhea" => bytes == written || only_count_lowered(bytes, written, glyphs),
                 b"hmtx" => only_zeros_appended(bytes, written),

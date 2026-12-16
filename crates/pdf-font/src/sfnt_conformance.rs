@@ -36,7 +36,8 @@
 //! - **`loca`** and **`glyf`**: one offset more than there are glyphs, in the format `head` names,
 //!   ascending and inside `glyf`; each glyph description read whole inside its range — a simple
 //!   glyph's contour ends increasing, its instructions, flags with bit 7 clear and no repeat past the
-//!   last point, and its coordinates; a composite's components with flag bit 4 clear, each naming a
+//!   last point, and its coordinates, where a glyph without contours may end at its header, as
+//!   OpenType's page asks nothing past it and the Manual's nothing at all (ADR 8077); a composite's components with flag bit 4 clear, each naming a
 //!   glyph the program holds, their arguments, scales and instructions — and no composite reaching
 //!   itself through its components.
 //! - **`cmap`**: version 0; encoding records inside the table, in ascending order of platform and
@@ -87,6 +88,9 @@ pub const BUDGET: u64 = 50_000_000;
 
 /// The most departures one program records; past it they are counted.
 pub const MOST_DEPARTURES: usize = 64;
+
+/// A glyph description's header: `numberOfContours` and the bounding box (both `glyf` pages).
+const GLYPH_HEADER: usize = 10;
 
 /// `checkSumAdjustment`'s offset inside `head`.
 const CHECKSUM_ADJUSTMENT: usize = 8;
@@ -1294,6 +1298,12 @@ impl<'d> Reading<'d> {
         let contours = be16(description, 0).ok_or(GlyphFault::Cut)?;
         if contours & 0x8000 != 0 {
             return self.composite(description, glyphs);
+        }
+        // Both `glyf` pages end a glyph without contours at its header: OpenType's asks no data
+        // past it, the Manual's none at all (ADR 8077), so a description of the header alone is
+        // whole, and its `instructionLength` is not cut.
+        if contours == 0 && description.len() == GLYPH_HEADER {
+            return Ok(Vec::new());
         }
         let contours = usize::from(contours);
         let mut points = 0usize;
