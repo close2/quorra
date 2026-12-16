@@ -25,7 +25,7 @@
 //! ([`written`]). ADR 1634 is the subset and the mapping; ADR 1635 is which entry wins when two
 //! disagree and what a changed value regenerates.
 
-mod layout;
+pub(crate) mod layout;
 pub mod span;
 
 // Chapter 27's reader lives in `xfa-form`, which lays out an XFA template's rich text with it and

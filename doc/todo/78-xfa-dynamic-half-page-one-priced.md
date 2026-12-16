@@ -328,9 +328,12 @@ the producer's page and what held it back otherwise.
 and shared with `pdf_model::rich_text` by re-export; a `draw`'s and a field's default `exData` of
 `text/html` (pages 45, 182, 217–220, 708) laid out as runs each in its markup's typeface, size, weight,
 posture and colour, paragraphs by their alignment, margins, indent, line height and page 61's spacing,
-lines broken by ADR 7581's algorithm measuring each run in its own font. A decoration, a raised run,
-spaced, scaled or stretched glyphs, kerning, tabs, lists, justified rich lines, body margins above or
-below, malformed markup and rich text from a field's data are declined by name.
+lines broken by ADR 7581's algorithm measuring each run in its own font. Each run's underline and line
+through (page 1208) drawn by the host in its colour (ADR 7845); an embedded object named by a
+same-document `#ID` URI replaced by that field's displayed value (pages 221, 228 and 1222; ADR 7845).
+A raised run, spaced, scaled or stretched glyphs, kerning, tabs, lists, justified rich lines, body
+margins above or below, an embedded object named any other way, malformed markup and rich text from a
+field's data are declined by name.
 
 **The next slices, in order** — the order section 5's census printed on 2026-12-15, most documents held
 back first:

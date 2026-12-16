@@ -177,3 +177,56 @@ fn a_border_and_a_figure_are_drawn_from_the_layout() {
     expected.push("stroke");
     assert_eq!(kinds, expected);
 }
+
+/// Page 1208: rich text's underline and line through are drawn in the text's colour after its
+/// glyphs, as wide as the run. Where each lies is the program's choice (ADR 7845, the constants
+/// of [`crate::rich_text`]'s layout): "Hi" in 10-point Helvetica, 9.44 points wide (§9.2.4), is
+/// underlined from a point below its baseline (a tenth of an em) to half a point below that (a
+/// twentieth), and struck through from 2.8 points above the baseline (0.28 em).
+#[test]
+fn rich_text_s_decoration_is_drawn_under_and_through_its_run() {
+    let document = form(
+        LETTER,
+        "<draw name=\"D\" x=\"1in\" y=\"1in\"><font typeface=\"Helvetica\" size=\"10pt\"/>\
+         <value><exData contentType=\"text/html\"><body xmlns=\"http://www.w3.org/1999/xhtml\">\
+         <p><span style=\"text-decoration:underline line-through\">Hi</span></p></body>\
+         </exData></value></draw>",
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    assert_eq!(generated.declined, []);
+    let rules: Vec<pdf_render::Rect> = generated
+        .list
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            Command::Fill {
+                path,
+                transform,
+                paint: Paint::Solid(colour),
+                ..
+            } if near(transform.a, 1.0) => {
+                assert_eq!(*colour, Color::BLACK);
+                path.bounds(*transform)
+            }
+            _ => None,
+        })
+        .collect();
+    let baseline = 11.0 * IN - (IN + 10.0);
+    let expected = [
+        (baseline - 1.5, baseline - 1.0),
+        (baseline + 2.8, baseline + 3.3),
+    ];
+    assert_eq!(rules.len(), expected.len(), "{rules:?}");
+    for (rule, (bottom, top)) in rules.iter().zip(expected) {
+        assert!(
+            near(rule.min.x, IN) && near(rule.max.x, IN + 9.44),
+            "{rule:?}"
+        );
+        assert!(
+            near(rule.min.y, bottom) && near(rule.max.y, top),
+            "{rule:?}"
+        );
+    }
+}

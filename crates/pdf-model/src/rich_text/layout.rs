@@ -46,17 +46,17 @@ const TAG_GAP: f32 = 6.0;
 /// is drawn at the baseline in the text's colour (page 1208) and CSS2 section 16.3.1 leaves its
 /// position and thickness to the reader; a tenth of an em clears the baseline of a Latin face and
 /// stays above its descenders' depth.
-const UNDERLINE_BELOW: f32 = 0.1;
+pub(crate) const UNDERLINE_BELOW: f32 = 0.1;
 
 /// How thick a decoration line is, in ems: the same choice's other number.
-const DECORATION_THICKNESS: f32 = 0.05;
+pub(crate) const DECORATION_THICKNESS: f32 = 0.05;
 
 /// How far below the first a double underline's second line sits, in ems.
-const SECOND_UNDERLINE_BELOW: f32 = 0.1;
+pub(crate) const SECOND_UNDERLINE_BELOW: f32 = 0.1;
 
 /// Where a line through sits above the baseline, in ems: about half a Latin face's x-height,
 /// which is where the line crosses the lower-case letters it strikes.
-const LINE_THROUGH_ABOVE: f32 = 0.28;
+pub(crate) const LINE_THROUGH_ABOVE: f32 = 0.28;
 
 /// One layout job.
 pub(crate) struct Request<'a> {
@@ -891,6 +891,9 @@ fn encode(request: &Request, styles: &Styles, faces: &mut Faces, shaping: &Shapi
                         cursor,
                     )));
                 }
+                // A PDF field's rich text has no XFA form to resolve an embedded object in; the
+                // reader notes it as unapplied, and the span's own content follows (ADR 1660).
+                Piece::Embed(_) => {}
                 Piece::Break => {
                     let consumes = at < last;
                     items.push(Item::Break {
@@ -2907,7 +2910,7 @@ pub(crate) fn one_style(document: &Document, request: &Request) -> Result<OneSty
         .and_then(|paragraph| {
             paragraph.pieces.iter().find_map(|piece| match piece {
                 Piece::Text(_, style) => Some(style.clone()),
-                Piece::Break | Piece::Tab(_) => None,
+                Piece::Break | Piece::Tab(_) | Piece::Embed(_) => None,
             })
         })
         .or_else(|| first.map(|paragraph| paragraph.strut.clone()))

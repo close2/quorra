@@ -6,18 +6,19 @@
 //! by, which [`crate::rich_text`] holds. This module carries out what that subset states for a
 //! run's typeface, size, weight, posture and colour, and for a paragraph's alignment, margins,
 //! first-line indent, line height and the space between paragraphs; it breaks a paragraph's lines
-//! with [`super::text`]'s one algorithm, measuring each run in its own font. What the subset
+//! with [`super::text`]'s one algorithm, measuring each run in its own font. Each run carries its
+//! underline and line through (page 1208), which the host draws (ADR 7845). What the subset
 //! admits and this module does not set is declined by name rather than drawn as plain text: a
-//! decoration, a raised or lowered run, spaced, scaled or stretched glyphs, pair kerning, a tab,
-//! a list, a justified rich line and a property chapter 27 names that the reader does not carry
-//! out (ADR 7798).
+//! raised or lowered run, spaced, scaled or stretched glyphs, pair kerning, a tab, a list, a
+//! justified rich line and a property chapter 27 names that the reader does not carry out
+//! (ADR 7798).
 
 use super::text;
-use super::{LineMetrics, TextMetrics, TextRun};
-use crate::rich_text::markup::{self, ListIndent, Piece, ReadPast, RichText};
+use super::{Decoration, LineMetrics, TextMetrics, TextRun};
+use crate::rich_text::markup::{self, Embed, ListIndent, Piece, ReadPast, RichText};
 use crate::rich_text::style::{
     Align, Block as Formatting, Character, Kerning, Linear, NORMAL_STRETCH, PAIR_KERNING, Spacing,
-    Underline, VerticalAlign,
+    VerticalAlign,
 };
 use crate::template::{Font, HAlign, Para, VAlign};
 
@@ -29,8 +30,14 @@ pub(super) struct Read {
 }
 
 /// `written` read as rich text over the object's `font` (pages 43 and 45: the font the markup
-/// does not override is the containing element's). `Err` names why nothing of it is laid out.
-pub(super) fn read(written: &str, font: &Font) -> Result<Read, &'static str> {
+/// does not override is the containing element's), each embedded object replaced by the text
+/// `embedded` resolves it to, in the span's style (page 1222), or by nothing where `embedded`
+/// names why it is not resolved. `Err` names why nothing of it is laid out.
+pub(super) fn read(
+    written: &str,
+    font: &Font,
+    embedded: &mut dyn FnMut(&Embed) -> Result<String, &'static str>,
+) -> Result<Read, &'static str> {
     let root = Character {
         families: vec![font.typeface.clone()],
         // Chapter 27's sizes are points (page 1200); XFA's `size` is too (page 743).
@@ -47,7 +54,7 @@ pub(super) fn read(written: &str, font: &Font) -> Result<Read, &'static str> {
     let (rich, read_past) = markup::parse_noting(written, None, root);
     // Pages 217 and 220: rich text is markup with one outer element; what is not well formed is
     // not laid out as though it were plain characters, which would show its tags.
-    let Some(rich) = rich.filter(|_| !read_past.contains(&ReadPast::Malformed)) else {
+    let Some(mut rich) = rich.filter(|_| !read_past.contains(&ReadPast::Malformed)) else {
         return Err(
             "holds rich text (exData, page 708) that is not well-formed XHTML, which this layout \
              does not set",
@@ -60,19 +67,33 @@ pub(super) fn read(written: &str, font: &Font) -> Result<Read, &'static str> {
              27), which this layout does not set as absent",
         );
     }
-    // Pair kerning is declined by its own name where a run states it, below.
-    for noted in rich
+    // Page 1222: "the referenced data is inserted at the point where the external reference
+    // appears", and page 221 formats it by its picture clauses, which `embedded` does.
+    for paragraph in &mut rich.paragraphs {
+        let pieces = std::mem::take(&mut paragraph.pieces);
+        for piece in pieces {
+            match piece {
+                Piece::Embed(embed) => match embedded(&embed) {
+                    Ok(text) if text.is_empty() => {}
+                    Ok(text) => paragraph.pieces.push(Piece::Text(text, embed.style)),
+                    Err(what) => declined.push(what),
+                },
+                other => paragraph.pieces.push(other),
+            }
+        }
+    }
+    // Pair kerning is declined by its own name where a run states it, below, and each embedded
+    // object by its own resolution, above.
+    if rich
         .unapplied
         .0
         .iter()
-        .filter(|noted| *noted != PAIR_KERNING)
+        .any(|noted| *noted != PAIR_KERNING && !noted.contains("xfa:embed"))
     {
-        declined.push(if noted.contains("xfa:embed") {
-            "holds an embedded object (xfa:embed, page 221), which this layout does not place yet"
-        } else {
+        declined.push(
             "states a rich text property chapter 27 names (page 1187) that this reader does not \
-             carry out"
-        });
+             carry out",
+        );
     }
     for paragraph in &rich.paragraphs {
         if paragraph.tag.is_some() || paragraph.list != ListIndent::None {
@@ -94,7 +115,7 @@ pub(super) fn read(written: &str, font: &Font) -> Result<Read, &'static str> {
                 Piece::Tab(_) => declined.push(
                     "holds a rich text tab (page 1205), whose stops this layout does not set yet",
                 ),
-                Piece::Break => {}
+                Piece::Break | Piece::Embed(_) => {}
             }
         }
     }
@@ -118,12 +139,6 @@ pub(super) fn read(written: &str, font: &Font) -> Result<Read, &'static str> {
 /// What `character` states that this module does not set, each by name.
 fn unset(character: &Character) -> Vec<&'static str> {
     let mut unset = Vec::new();
-    if character.underline != Underline::None || character.line_through {
-        unset.push(
-            "underlines or strikes through rich text (page 1208), which this layout does not \
-             draw yet",
-        );
-    }
     if character.rise != Linear::default() {
         unset.push(
             "raises or lowers rich text (vertical-align, sub or sup, page 1197), which this \
@@ -203,6 +218,7 @@ struct Segment {
     text: String,
     font: Font,
     advance: f64,
+    decoration: Decoration,
 }
 
 /// One line of rich text, measured.
@@ -318,7 +334,12 @@ pub(super) fn measure(
             for (start, end) in broken {
                 let indent = if first { resolved.indent } else { 0.0 };
                 first = false;
-                let segments = record.segments(metrics, start, end);
+                let units_end = record.text.get(start..end).map_or(end, |line| {
+                    start.saturating_add(line.trim_end_matches(text::breaks_after).len())
+                });
+                // The white space a line ends in is not drawn, so it carries no decoration
+                // (CSS 2.1 section 16.6.1 removes it, and with it the underline beneath it).
+                let segments = record.segments(metrics, start, units_end);
                 let line_metrics = segments
                     .iter()
                     .map(|segment| metrics.line(&segment.font))
@@ -329,9 +350,6 @@ pub(super) fn measure(
                         descent: a.descent.max(b.descent),
                     })
                     .unwrap_or_else(|| metrics.line(&strut));
-                let units_end = record.text.get(start..end).map_or(end, |line| {
-                    start.saturating_add(line.trim_end_matches(text::breaks_after).len())
-                });
                 // Page 61: the greater of the font's line height and the stated one.
                 let height = resolved
                     .line_height
@@ -406,6 +424,7 @@ impl Block {
                         x,
                         baseline,
                         advance,
+                        decoration: segment.decoration,
                     },
                     line.paragraph,
                 ));
@@ -420,7 +439,15 @@ impl Block {
 /// line break) — and the font of each byte range of it.
 struct Record {
     text: String,
-    spans: Vec<(usize, usize, Font)>,
+    spans: Vec<Span>,
+}
+
+/// One byte range of a record set in one font, with the lines its markup draws with it.
+struct Span {
+    from: usize,
+    to: usize,
+    font: Font,
+    decoration: Decoration,
 }
 
 impl Record {
@@ -428,9 +455,9 @@ impl Record {
     fn advance(&self, metrics: &dyn TextMetrics, start: usize, end: usize) -> f64 {
         self.spans
             .iter()
-            .filter_map(|(from, to, font)| {
-                let part = self.text.get((*from).max(start)..(*to).min(end))?;
-                Some(metrics.advance(font, part))
+            .filter_map(|span| {
+                let part = self.text.get(span.from.max(start)..span.to.min(end))?;
+                Some(metrics.advance(&span.font, part))
             })
             .sum()
     }
@@ -439,12 +466,13 @@ impl Record {
     fn segments(&self, metrics: &dyn TextMetrics, start: usize, end: usize) -> Vec<Segment> {
         self.spans
             .iter()
-            .filter_map(|(from, to, font)| {
-                let part = self.text.get((*from).max(start)..(*to).min(end))?;
+            .filter_map(|span| {
+                let part = self.text.get(span.from.max(start)..span.to.min(end))?;
                 (!part.is_empty()).then(|| Segment {
                     text: part.to_owned(),
-                    font: font.clone(),
-                    advance: metrics.advance(font, part),
+                    font: span.font.clone(),
+                    advance: metrics.advance(&span.font, part),
+                    decoration: span.decoration,
                 })
             })
             .collect()
@@ -463,17 +491,26 @@ fn records(pieces: &[Piece], root: &Font) -> Vec<Record> {
                 if let Some(record) = records.last_mut() {
                     let from = record.text.len();
                     record.text.push_str(characters);
-                    record
-                        .spans
-                        .push((from, record.text.len(), font_of(character, root)));
+                    record.spans.push(Span {
+                        from,
+                        to: record.text.len(),
+                        font: font_of(character, root),
+                        // Page 1208: the decoration is the span's own, drawn by the host in the
+                        // run's colour.
+                        decoration: Decoration {
+                            underline: character.underline,
+                            line_through: character.line_through,
+                        },
+                    });
                 }
             }
             Piece::Break => records.push(Record {
                 text: String::new(),
                 spans: Vec::new(),
             }),
-            // A tab is declined by name when the text is read.
-            Piece::Tab(_) => {}
+            // A tab is declined by name when the text is read, and an embedded object is
+            // replaced by its text there.
+            Piece::Tab(_) | Piece::Embed(_) => {}
         }
     }
     records

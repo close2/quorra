@@ -106,6 +106,9 @@ pub fn spans(markup: &str, default_style: Option<&str>, root_size: f32) -> Optio
                 Piece::Text(text, character) => {
                     out.push(span_of(text, character, alignment, root_size));
                 }
+                // A PDF field's rich text has no XFA form to resolve an embedded object in; the
+                // reader notes it as unapplied, and the span's own content follows (ADR 1660).
+                Piece::Embed(_) => {}
                 Piece::Break => {
                     if out.len() == first {
                         out.push(span_of("", &paragraph.strut, alignment, root_size));

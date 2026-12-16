@@ -2,7 +2,8 @@
 //! page named, in the fixed-pitch host's measures.
 
 use super::{laid, laid_with, named, near, sized};
-use crate::layout::TextRun;
+use crate::layout::{Decoration, TextRun};
+use crate::rich_text::style::Underline;
 
 const XHTML: &str = "xmlns=\"http://www.w3.org/1999/xhtml\"";
 
@@ -99,7 +100,7 @@ fn paragraphs_keep_their_alignment_size_colour_and_spacing() {
 
 /// Page 58's line breaking measures each run in its own font: a larger word moves to the next
 /// line where the smaller text around it would have fitted, and the line holding it is as tall
-/// as it (page 61).
+/// as it (page 61). The white space a broken line ends in is not drawn (CSS 2.1 section 16.6.1).
 #[test]
 fn a_line_is_broken_by_each_runs_own_measure() {
     let (template, layout) = laid(&format!(
@@ -110,18 +111,125 @@ fn a_line_is_broken_by_each_runs_own_measure() {
     let draw = named(&template, &layout, "W");
     runs_are(
         &draw.text,
-        &[
-            ("aa ", 0.0, 8.0),
-            ("bbb", 0.0, 26.0),
-            (" ", 30.0, 26.0),
-            ("cc", 0.0, 38.0),
-        ],
+        &[("aa", 0.0, 8.0), ("bbb", 0.0, 26.0), ("cc", 0.0, 38.0)],
     );
     sized(draw, 40.0, 40.0);
 }
 
+/// Page 1208's Examples 27.29 and 27.30: each span's `text-decoration` travels with its run for
+/// the host to draw — an underline, a line through and an underline together, and a double
+/// underline broken at word boundaries — and the text around them carries none. A line broken
+/// inside an underlined span ends at its last character: the white space it ends in is not drawn
+/// (CSS 2.1 section 16.6.1), so no underline reaches past the word.
+#[test]
+fn a_decoration_travels_with_its_run() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"D\" w=\"4in\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p>The <span style=\"text-decoration:underline\">second</span> and \
+         <span style=\"text-decoration:line-through underline\">fourth</span> \
+         <span style=\"text-decoration:double word\">two words</span></p></body></exData>\
+         </value></draw>\
+         <draw name=\"B\" y=\"1in\" w=\"30pt\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p><span style=\"text-decoration:underline\">aaa bbb</span></p></body>\
+         </exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let decorated = |name: &str| -> Vec<(String, Decoration)> {
+        named(&template, &layout, name)
+            .text
+            .iter()
+            .map(|run| (run.text.clone(), run.decoration))
+            .collect()
+    };
+    let plain = Decoration::default();
+    let under = |underline| Decoration {
+        underline,
+        line_through: false,
+    };
+    assert_eq!(
+        decorated("D"),
+        [
+            ("The ".to_owned(), plain),
+            ("second".to_owned(), under(Underline::Single)),
+            (" and ".to_owned(), plain),
+            (
+                "fourth".to_owned(),
+                Decoration {
+                    underline: Underline::Single,
+                    line_through: true,
+                }
+            ),
+            (" ".to_owned(), plain),
+            ("two words".to_owned(), under(Underline::DoubleWord)),
+        ]
+    );
+    assert_eq!(
+        decorated("B"),
+        [
+            ("aaa".to_owned(), under(Underline::Single)),
+            ("bbb".to_owned(), under(Underline::Single)),
+        ]
+    );
+}
+
+/// Page 222's Example 5.9, its reference written as a same-document URI and the hidden field a
+/// date: its value 2024-01-31 is inserted where the span stands, formatted by its picture (page
+/// 221) as page 164's Rule 3 displays it. A SOM expression, a URI outside the document and an id no
+/// container states are each declined by name and insert nothing (page 1222).
+#[test]
+fn an_embedded_field_inserts_its_formatted_value() {
+    let embed = |name: &str, y: &str, kind: &str, reference: &str| {
+        format!(
+            "<field name=\"{name}\" y=\"{y}\" w=\"6in\"><value><exData contentType=\"text/html\">\
+             <body {XHTML} xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><p>You owe us \
+             <span xfa:embedType=\"{kind}\" xfa:embed=\"{reference}\" \
+             xfa:embedMode=\"formatted\"/>! Please pay by then.</p></body>\
+             </exData></value><ui><textEdit allowRichText=\"1\"/></ui></field>"
+        )
+    };
+    let (template, layout) = laid_with(
+        "",
+        &format!(
+            "{}{}{}{}<field name=\"DUE\" id=\"owing\" presence=\"hidden\">\
+             <ui><dateTimeEdit/></ui><value><date/></value><format>\
+             <picture>date{{DD.MM.YYYY}}</picture></format></field>",
+            embed("NOTICE", "0in", "uri", "#owing"),
+            embed("S", "1in", "som", "DUE"),
+            embed("U", "2in", "uri", "http://example.org/owing"),
+            embed("I", "3in", "uri", "#nowhere"),
+        ),
+        "<A><DUE>2024-01-31</DUE></A>",
+    );
+    let line = |name: &str| -> String {
+        named(&template, &layout, name)
+            .text
+            .iter()
+            .map(|run| run.text.as_str())
+            .collect()
+    };
+    assert_eq!(line("NOTICE"), "You owe us 31.01.2024! Please pay by then.");
+    assert_eq!(line("S"), "You owe us ! Please pay by then.");
+    let said = |object: &str, words: &str| {
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.object == object && remark.what.contains(words))
+    };
+    assert!(said("S", "SOM expression"), "{:?}", layout.declined);
+    assert!(said("U", "outside the document"), "{:?}", layout.declined);
+    assert!(said("I", "no container"), "{:?}", layout.declined);
+    assert!(
+        !layout
+            .declined
+            .iter()
+            .any(|remark| remark.object == "NOTICE"),
+        "{:?}",
+        layout.declined
+    );
+}
+
 /// What chapter 27 admits and this layout does not set is declined by name and not drawn as
-/// though it were plain text: a decoration (page 1208), pair kerning (page 1203), rich text a
+/// though it were plain text: pair kerning (page 1203), rich text a
 /// field takes from its data (pages 218–219: the markup is in the XML Data DOM), and markup that
 /// holds a reference no entity defines, which is not well formed (pages 217 and 220).
 #[test]
@@ -129,10 +237,7 @@ fn what_rich_text_does_not_set_is_declined_by_name() {
     let (_, layout) = laid_with(
         "",
         &format!(
-            "<draw name=\"U\" w=\"2in\"><value><exData contentType=\"text/html\"><body {XHTML}>\
-             <p><span style=\"text-decoration:underline\">u</span></p></body></exData></value>\
-             </draw>\
-             <draw name=\"K\" y=\"3in\" w=\"2in\"><value><exData contentType=\"text/html\">\
+            "<draw name=\"K\" y=\"3in\" w=\"2in\"><value><exData contentType=\"text/html\">\
              <body {XHTML}><p style=\"kerning-mode:pair\">k</p></body></exData></value></draw>\
              <draw name=\"M\" y=\"1in\" w=\"2in\"><value><exData contentType=\"text/html\">\
              <body {XHTML}><p>a &copy; b</p></body></exData></value></draw>\
@@ -147,7 +252,6 @@ fn what_rich_text_does_not_set_is_declined_by_name() {
             .iter()
             .any(|remark| remark.object == object && remark.what.contains(words))
     };
-    assert!(said("U", "underlines"), "{:?}", layout.declined);
     assert!(said("M", "not well-formed"), "{:?}", layout.declined);
     assert!(said("D", "from its data"), "{:?}", layout.declined);
     // Pair kerning (page 1203) is said once, by its own name.

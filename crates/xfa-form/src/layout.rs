@@ -105,6 +105,8 @@ pub use barcode::{BarcodeRefusal, PlacedBarcode};
 
 use crate::locale::LocaleSet;
 use crate::merge::{BoundItems, FormDom, FormNode, Property};
+use crate::rich_text::markup::{Embed, EmbedKind};
+use crate::rich_text::style::Underline;
 use crate::template::{
     Border, BoxModel, Caption, Class, Container, Draw, Figure, Fixed, Font, HAlign, ImageContent,
     Margin, Mark, Member, Para, Placement, Presence, Rgb, Shape, Strategy, Template, VAlign,
@@ -232,6 +234,20 @@ pub struct TextRun {
     pub baseline: f64,
     /// How far it advances, as the host measured it.
     pub advance: f64,
+    /// The lines drawn with it: rich text's `text-decoration` (chapter 27, page 1208); plain text
+    /// states none.
+    pub decoration: Decoration,
+}
+
+/// The lines chapter 27's `text-decoration` draws with a run (page 1208): "Underlining is
+/// rendered on the baseline in the same color as the associated text." The chapter states no
+/// line's offset or thickness, and the host that draws the run chooses them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Decoration {
+    /// The underline: none, single or double, continuous or broken at word boundaries.
+    pub underline: Underline,
+    /// Whether a line strikes through the run.
+    pub line_through: bool,
 }
 
 /// One node of the layout: an object placed on a page.
@@ -362,6 +378,10 @@ pub struct Remark {
     /// What was said.
     pub what: &'static str,
 }
+
+/// An embedded object that names a container whose text is not a plain value (page 1222).
+const EMBED_UNREAD: &str = "names an embedded object that is not a field of plain text (xfa:embed, \
+                            page 1222), whose text this layout does not take";
 
 /// A check box whose items data binds (page 212): its on and off values are the template's.
 const CHECK_BOX_BOUND_ITEMS: &str = "receives its items from data by bindItems (XFA 3.3 page 212), \
@@ -1783,6 +1803,7 @@ impl Run<'_> {
                     x,
                     baseline,
                     advance: line.advance,
+                    decoration: Decoration::default(),
                 },
                 paragraph,
             ));
@@ -1827,6 +1848,7 @@ impl Run<'_> {
                 x,
                 baseline,
                 advance,
+                decoration: Decoration::default(),
             });
             x += advance + spaces * blank;
         }
@@ -1840,7 +1862,7 @@ impl Run<'_> {
         if written.trim().is_empty() {
             return Ok(Content::Nothing);
         }
-        let read = rich::read(written, font)?;
+        let read = rich::read(written, font, &mut |embed| self.embedded(embed))?;
         for &what in &read.declined {
             self.layout.declined.push(Remark {
                 object: object.to_owned(),
@@ -1848,6 +1870,87 @@ impl Run<'_> {
             });
         }
         Ok(Content::Rich(Box::new(read)))
+    }
+
+    /// The text an embedded object inserts (page 1222), or why none is inserted.
+    ///
+    /// Page 1222 names two kinds of reference and defines neither further. A URI that is only a
+    /// fragment, `#ID`, is a same-document reference (RFC 3986 section 4.4), and the template's
+    /// own `#ID` form — `usehref`'s, page 228: "When a URI is not supplied the prototype is in the
+    /// referencing document" — names the element whose `id` is `ID`; it is read so here, the
+    /// field with that `id` inserting its value as it is displayed: page 221 has the data
+    /// "formatted according to any relevant format picture clauses". The value is plain text,
+    /// which states no styling for `embedMode` to keep or ignore. Any other URI is outside the
+    /// document, which the renderer never fetches (pages 549–550 make it an automatic external
+    /// reference, resolved only where trusted), and a SOM expression is declined by name, as
+    /// every other this layout meets.
+    fn embedded(&mut self, embed: &Embed) -> Result<String, &'static str> {
+        let id = match (embed.kind, embed.reference.strip_prefix('#')) {
+            (Some(EmbedKind::Uri), Some(id)) => id,
+            (Some(EmbedKind::Uri), None) => {
+                return Err(
+                    "names an embedded object by a URI outside the document (xfa:embed, page \
+                     1222), which is never fetched: the renderer opens no path and no connection",
+                );
+            }
+            (Some(EmbedKind::Som), _) => {
+                return Err(
+                    "names an embedded object by a SOM expression (xfa:embed, page 1222), which \
+                     this layout does not evaluate",
+                );
+            }
+            (None, _) => {
+                return Err(
+                    "names an embedded object without an xfa:embedType of som or uri (page \
+                     1222), so its reference is not read",
+                );
+            }
+        };
+        let Some(index) = (0..self.template.container_count()).find(|&index| {
+            self.template
+                .get(index)
+                .is_some_and(|container| container.paging.id.as_deref() == Some(id))
+        }) else {
+            return Err(
+                "names an embedded object by an id no container of the template states (xfa:embed, \
+                 page 1222), so nothing is inserted",
+            );
+        };
+        let Some(container) = self.template.get(index) else {
+            return Err(EMBED_UNREAD);
+        };
+        if container.class != Class::Field {
+            return Err(EMBED_UNREAD);
+        }
+        if container.rich {
+            return Err(
+                "names an embedded field of rich text (xfa:embed, page 1222), whose markup this \
+                 layout does not insert yet",
+            );
+        }
+        let Some(node) = self.form.iter().find(|node| node.template == index) else {
+            return Err(
+                "names an embedded field the merge made no instance of (xfa:embed, page 1222), so \
+                 nothing is inserted",
+            );
+        };
+        let ui = container.ui.as_ref().map(|(ui, _)| ui.as_str());
+        if !matches!(
+            ui,
+            None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList")
+        ) {
+            return Err(EMBED_UNREAD);
+        }
+        // Page 182: a field with no value shows nothing, and inserts nothing.
+        let Some(value) = copied_value(&node.properties)
+            .or(node.value.as_deref())
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(String::new());
+        };
+        let value = value.to_owned();
+        let items = node.items.clone();
+        Ok(self.displayed(index, container, items.as_ref(), ui, &value))
     }
 
     /// Rich text measured for `object`, its lines broken in `limit` as plain text's are (pages 56

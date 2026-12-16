@@ -69,7 +69,7 @@ impl RichText {
                     // A paragraph holding nothing but a break is an empty line, which the
                     // separator above already ends.
                     Piece::Break if at < last => out.push('\r'),
-                    Piece::Break | Piece::Tab(_) => {}
+                    Piece::Break | Piece::Tab(_) | Piece::Embed(_) => {}
                 }
             }
         }
@@ -123,6 +123,35 @@ pub enum Piece {
     /// `xfa-tab-count`: advance by this many tab stops (*Tab Stops*, page 1206). It states no
     /// character of its own, so [`RichText::text`] spells nothing for it.
     Tab(u16),
+    /// A `span`'s embedded object (*Embedded Object Specifications*, page 1222), whose text a
+    /// processor inserts here: the span's own content follows it. Its text is not the markup's,
+    /// so [`RichText::text`] spells nothing for it.
+    Embed(Embed),
+}
+
+/// An embedded object as a `span` names it (page 1222): "Such external references are resolved
+/// during the rendering process and the referenced data is inserted at the point where the
+/// external reference appears."
+#[derive(Debug, Clone, PartialEq)]
+pub struct Embed {
+    /// `xfa:embed`: the reference, as written.
+    pub reference: String,
+    /// `xfa:embedType`, where it states one the chapter names.
+    pub kind: Option<EmbedKind>,
+    /// `xfa:embedMode`'s `raw`: the inserted object's own styling is ignored. `formatted`, the
+    /// other value, keeps it.
+    pub raw: bool,
+    /// The style the span sets the inserted text in.
+    pub style: Character,
+}
+
+/// `xfa:embedType`'s two values (page 1222).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedKind {
+    /// `som`: "The value of xfa:embed is a SOM expression."
+    Som,
+    /// `uri`: "The value of xfa:embed is a URI."
+    Uri,
 }
 
 /// Reads a rich text string, with a default style string applied beneath it.
@@ -443,13 +472,8 @@ impl Walk {
             }
             self.push(Piece::Tab(count));
         }
-        if element.attribute("xfa", "embed").is_some() {
-            // *Embedded Object Specifications* (page 1222): a SOM expression names a node of a
-            // form's XFA object model, which a PDF field does not have, and a URI is data from
-            // outside the file, which a renderer with no network does not fetch. Neither is
-            // formatting, so the span is drawn as what it holds — a choice — and the text it
-            // would have inserted is said (ADR 1660).
-            self.unapplied.note("an embedded object (xfa:embed)");
+        if let Some(reference) = element.attribute("xfa", "embed") {
+            self.embed(element, reference, &block, &character);
         }
         match kind {
             Kind::Container => {
@@ -599,6 +623,33 @@ impl Walk {
         self.trim_end();
         self.push(Piece::Break);
         self.after_space = true;
+    }
+
+    /// A `span`'s embedded object, kept where it stands (*Embedded Object Specifications*, page
+    /// 1222).
+    fn embed(&mut self, element: &Pending, reference: &str, block: &Block, character: &Character) {
+        // *Embedded Object Specifications* (page 1222): the object is inserted where the
+        // span stands, which an XFA layout resolves against its form. A PDF field's rich
+        // text has no XFA object model to resolve it in, so its readers draw the span as
+        // what it holds — a choice — and the text it would have inserted is said (ADR 1660).
+        self.unapplied.note("an embedded object (xfa:embed)");
+        let kind = match element.attribute("xfa", "embedtype").map(str::trim) {
+            Some(kind) if kind.eq_ignore_ascii_case("som") => Some(EmbedKind::Som),
+            Some(kind) if kind.eq_ignore_ascii_case("uri") => Some(EmbedKind::Uri),
+            _ => None,
+        };
+        let raw = element
+            .attribute("xfa", "embedmode")
+            .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("raw"));
+        if self.current.is_none() {
+            self.start_paragraph(block.clone(), character.clone());
+        }
+        self.push(Piece::Embed(Embed {
+            reference: reference.trim().to_owned(),
+            kind,
+            raw,
+            style: character.clone(),
+        }));
     }
 
     fn push(&mut self, piece: Piece) {
@@ -1463,6 +1514,7 @@ mod tests {
                         Piece::Text(text, _) => text.clone(),
                         Piece::Break => "<br>".to_owned(),
                         Piece::Tab(count) => format!("<tab {count}>"),
+                        Piece::Embed(embed) => format!("<embed {}>", embed.reference),
                     })
                     .collect()
             })
@@ -1510,7 +1562,7 @@ mod tests {
             .iter()
             .filter_map(|piece| match piece {
                 Piece::Text(_, style) => Some((style.bold(), style.italic)),
-                Piece::Break | Piece::Tab(_) => None,
+                Piece::Break | Piece::Tab(_) | Piece::Embed(_) => None,
             })
             .collect();
         // b and the bold span merge into one run, as do i and the italic span.
@@ -1532,7 +1584,7 @@ mod tests {
             .iter()
             .filter_map(|piece| match piece {
                 Piece::Text(_, style) => Some((style.size.at(0.0), style.rise.at(0.0))),
-                Piece::Break | Piece::Tab(_) => None,
+                Piece::Break | Piece::Tab(_) | Piece::Embed(_) => None,
             })
             .collect();
         let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
@@ -1593,7 +1645,7 @@ mod tests {
                 Piece::Text(_, style) => {
                     Some((style.size.at(0.0), style.colour, style.families.clone()))
                 }
-                Piece::Break | Piece::Tab(_) => None,
+                Piece::Break | Piece::Tab(_) | Piece::Embed(_) => None,
             })
             .collect();
         assert_eq!(

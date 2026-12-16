@@ -251,6 +251,9 @@ fn handed_over(rich: &RichText) -> RichNote {
             for piece in &paragraph.pieces {
                 match piece {
                     Piece::Text(text, style) => runs.push(run(text.clone(), style)),
+                    // A PDF field's rich text has no XFA form to resolve an embedded object in; the
+                    // reader notes it as unapplied, and the span's own content follows (ADR 1660).
+                    Piece::Embed(_) => {}
                     Piece::Break => match runs.last_mut() {
                         Some(last) => last.text.push('\n'),
                         None => runs.push(run("\n".to_owned(), &paragraph.strut)),

@@ -170,6 +170,7 @@ impl Plan {
                         x,
                         baseline,
                         advance: width,
+                        decoration: super::Decoration::default(),
                     }
                 });
                 (

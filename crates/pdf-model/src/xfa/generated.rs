@@ -35,7 +35,8 @@
 use std::sync::Arc;
 
 use pdf_render::{
-    BlendMode, Color, Command, DisplayList, FillRule, Paint, Point, Rect, Size, Transform,
+    BlendMode, Color, Command, DisplayList, FillRule, Paint, Path, PathCommand, Point, Rect, Size,
+    Transform,
 };
 use pdf_syntax::Document;
 use xfa_form::layout::{self, Layout, LayoutError, Remark};
@@ -148,10 +149,12 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
             let paint = Paint::Solid(colour(run.font.colour));
             let size = run.font.size;
             let mut pen = run.x;
+            let mut words = Words::new(run.decoration.underline.by_word());
             for character in run.text.chars() {
                 let Some(code) = fonts.code(&run.font, &face, character) else {
                     continue;
                 };
+                words.at(pen, character.is_whitespace());
                 if let Some(outline) = face.font.outline(code) {
                     list.push(glyph(
                         outline,
@@ -168,6 +171,14 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
                 }
                 pen += f64::from(face.font.advance(code)) * size;
             }
+            decorate(
+                &mut list,
+                run,
+                &words.ended(pen),
+                (run.x, pen),
+                height,
+                &paint,
+            );
         }
     }
     Ok(Converted {
@@ -178,8 +189,112 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
     })
 }
 
+/// The stretches of a run an underline is drawn under: the whole run, or each word of it where
+/// the underline breaks at word boundaries (chapter 27's `word` and `double word`, page 1208).
+struct Words {
+    by_word: bool,
+    spans: Vec<(f64, f64)>,
+    open: Option<f64>,
+}
+
+impl Words {
+    fn new(by_word: bool) -> Self {
+        Self {
+            by_word,
+            spans: Vec::new(),
+            open: None,
+        }
+    }
+
+    /// A character drawn at `pen`: white space closes the word before it.
+    fn at(&mut self, pen: f64, space: bool) {
+        if space && self.by_word {
+            if let Some(from) = self.open.take() {
+                self.spans.push((from, pen));
+            }
+        } else if self.open.is_none() {
+            self.open = Some(pen);
+        }
+    }
+
+    /// The stretches, the run ending at `pen`.
+    fn ended(mut self, pen: f64) -> Vec<(f64, f64)> {
+        if let Some(from) = self.open.take() {
+            self.spans.push((from, pen));
+        }
+        self.spans
+    }
+}
+
+/// `run`'s underline and line through, filled in its colour: page 1208 has underlining "rendered
+/// on the baseline in the same color as the associated text" and states no line's offset or
+/// thickness. These are the program's one choice for chapter 27's decorations (ADR 1634, the
+/// constants beside [`crate::rich_text`]'s layout): the underline's top a tenth of an em below
+/// the baseline, a second line a tenth of an em below the first, a line through at 0.28 em above
+/// the baseline, each a twentieth of an em thick (ADR 7845).
+fn decorate(
+    list: &mut DisplayList,
+    run: &layout::TextRun,
+    words: &[(f64, f64)],
+    whole: (f64, f64),
+    height: f64,
+    paint: &Paint,
+) {
+    use crate::rich_text::layout::{
+        DECORATION_THICKNESS, LINE_THROUGH_ABOVE, SECOND_UNDERLINE_BELOW, UNDERLINE_BELOW,
+    };
+    let size = run.font.size;
+    let thickness = f64::from(DECORATION_THICKNESS) * size;
+    // The list is y up from the page's bottom; the layout's baseline is y down from its top.
+    let base = height - run.baseline;
+    let mut rule = |(from, to): (f64, f64), top: f64| {
+        if to <= from {
+            return;
+        }
+        let corners = [
+            (from, top),
+            (to, top),
+            (to, top - thickness),
+            (from, top - thickness),
+        ];
+        let mut path = Path::new();
+        for (at, (x, y)) in corners.into_iter().enumerate() {
+            let corner = Point::new(narrow(x), narrow(y));
+            path.push(if at == 0 {
+                PathCommand::MoveTo(corner)
+            } else {
+                PathCommand::LineTo(corner)
+            });
+        }
+        path.push(PathCommand::Close);
+        list.push(Command::Fill {
+            path: Arc::new(path),
+            transform: Transform::new(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            fill_rule: FillRule::NonZero,
+            paint: paint.clone(),
+            clip: None,
+            mask: None,
+            blend: BlendMode::Normal,
+        });
+    };
+    let underline = run.decoration.underline;
+    for line in 0..underline.lines() {
+        let depth =
+            f64::from(SECOND_UNDERLINE_BELOW).mul_add(f64::from(line), f64::from(UNDERLINE_BELOW));
+        for &span in words {
+            rule(span, base - depth * size);
+        }
+    }
+    if run.decoration.line_through {
+        rule(
+            whole,
+            base + f64::from(LINE_THROUGH_ABOVE) * size + thickness,
+        );
+    }
+}
+
 /// A glyph's outline, in ems, filled by the non-zero rule as §9.7.2's glyphs are.
-fn glyph(path: Arc<pdf_render::Path>, transform: Transform, paint: Paint) -> Command {
+fn glyph(path: Arc<Path>, transform: Transform, paint: Paint) -> Command {
     Command::Fill {
         path,
         transform,
