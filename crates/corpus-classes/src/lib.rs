@@ -31,7 +31,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use pdf_syntax::{Document, FileBytes, Limits, Object, SyntaxError};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
@@ -220,27 +219,35 @@ pub fn sampled(documents: Vec<PathBuf>, most: usize) -> Vec<PathBuf> {
 /// The password is the sweep's own: a document a sweep can open because it knows the word for it
 /// is *encrypted* there and would be *locked* to a reader that does not, and a class that does not
 /// say what the sweep meets is a class the sweep's report cannot be read by.
+///
+/// A file whose metadata or bytes cannot be read is [`Class::Unopenable`]: a sweep that met it
+/// would open nothing either, and a document with no class would fall out of a sampled root (no
+/// class is under quota) and stand in a whole one as a row with nothing to group it by.
+///
+/// The encryption classes are told apart by [`SyntaxError`]'s variants and never by its sentence,
+/// so that a reworded message moves no document between classes: §7.6.5's public-key handler
+/// asking for a certificate (`RecipientRequired`) is the password handler's `PasswordRequired`,
+/// a document a person would be asked about, and is [`Class::Locked`]; only
+/// `UnsupportedEncryption` says no password or certificate would help.
 #[must_use]
 pub fn classify(path: &Path, password: &str) -> Vec<Class> {
     let mut classes = Vec::new();
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return classes;
-    };
-    let Ok(bytes) = FileBytes::on_disk(path) else {
+    let (Ok(metadata), Ok(bytes)) = (std::fs::metadata(path), FileBytes::on_disk(path)) else {
+        classes.push(Class::Unopenable);
         return classes;
     };
     let document = match Document::open_with_password(bytes, Limits::DEFAULT, password) {
         Ok(document) => document,
-        Err(SyntaxError::PasswordRequired) => {
+        Err(SyntaxError::PasswordRequired | SyntaxError::RecipientRequired) => {
             classes.push(Class::Locked);
             return classes;
         }
-        Err(error) => {
-            classes.push(if error.to_string().contains("encrypt") {
-                Class::EncryptionUnread
-            } else {
-                Class::Unopenable
-            });
+        Err(SyntaxError::UnsupportedEncryption { .. }) => {
+            classes.push(Class::EncryptionUnread);
+            return classes;
+        }
+        Err(_) => {
+            classes.push(Class::Unopenable);
             return classes;
         }
     };
@@ -321,20 +328,20 @@ pub fn population(
             sampled(documents, choice.sample_per_root)
         };
         let classified = sample.len();
-        let verdicts = Mutex::new(Vec::new());
-        sample.par_iter().for_each(|path| {
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let classes = classify(path, &password_for(&name));
-            if let Ok(mut verdicts) = verdicts.lock() {
-                verdicts.push((path.clone(), name, classes));
-            }
-        });
-        let mut verdicts = verdicts.into_inner().unwrap_or_default();
-        verdicts.sort_by(|left, right| left.0.cmp(&right.0));
+        // Collected rather than pushed under a lock: rayon's `collect` keeps the sample's sorted
+        // order and has no poisoned state in which a verdict could be dropped without a word.
+        let verdicts: Vec<(PathBuf, String, Vec<Class>)> = sample
+            .par_iter()
+            .map(|path| {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let classes = classify(path, &password_for(&name));
+                (path.clone(), name, classes)
+            })
+            .collect();
         let mut taken: BTreeMap<Class, usize> = BTreeMap::new();
         let before = chosen.len();
         for (path, name, classes) in verdicts {

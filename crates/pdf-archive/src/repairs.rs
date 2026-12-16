@@ -241,6 +241,7 @@ pub static MAPPING: &[Mapped] = &[
     base("model/rich-text-malformed"),
     base("model/rich-text-attribute-unusable"),
     base("model/xfa-template-attribute-unusable"),
+    base("model/xfa-content-area-size-absent"),
     // A packet's undefined reference: the conversion keeps a producer's packet but for the
     // schemas it rewrites, so a reference elsewhere crosses as written and the output's own check
     // refuses by the class's name (ADR 3752).

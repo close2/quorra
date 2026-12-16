@@ -49,9 +49,15 @@ use crate::xml::{Element, Tree};
 /// an exhaustive match, so a reading added here is a class added there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Noted {
-    /// An `occur` bound, a `fracDigits` or a `leadDigits` that does not read as the integer its
-    /// grammar gives it was read as absent, the grammar's default standing in its place.
+    /// An attribute that does not read as the value its grammar gives it — an `occur` bound, a
+    /// `fracDigits` or a `leadDigits`, a measurement, an `anchorType`, a `rotate`, a font's size,
+    /// a `color`'s `value`, a `scriptTest` and the like — was read as absent, the grammar's
+    /// default standing in its place.
     AttributeUnusable,
+    /// A `contentArea` stating no `w` or no `h`, which page 264 makes mandatory, was given its
+    /// minimum or zero in its place: page 265's recovery from a template that breaks a
+    /// "mandatory", and so a reading of something the template does not say.
+    ContentAreaSizeAbsent,
 }
 
 /// The container classes this module reads, by their element names in XFA 3.3's template grammar.

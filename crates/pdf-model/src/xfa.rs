@@ -692,6 +692,7 @@ fn record_template_repairs(document: &Document, id: ObjectId, noted: Vec<Noted>)
     for noted in noted {
         let class = match noted {
             Noted::AttributeUnusable => &crate::repair::XFA_TEMPLATE_ATTRIBUTE_UNUSABLE,
+            Noted::ContentAreaSizeAbsent => &crate::repair::XFA_CONTENT_AREA_SIZE_ABSENT,
         };
         document.record_repair(class, pdf_syntax::Site::Object(id));
     }

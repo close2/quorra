@@ -485,3 +485,101 @@ fn a_rejections_reason_is_cut_as_a_thrown_values_text_is() {
         sentence.chars().count()
     );
 }
+
+/// Page 413: "this.y can be referred to simply as y". The members the realm offers on `this` are
+/// reached by their names alone, read and assigned as `this.<name>` is, ahead of a container
+/// SOM's search would find by that name (ADR 8006).
+#[test]
+fn a_naked_member_of_the_current_container_is_its_own() {
+    let (mut realm, host) = (realm(), Receipt::new());
+    let units: Rc<dyn FormHost> = Rc::clone(&host) as Rc<dyn FormHost>;
+    let ran = realm.run("rawValue * 2", 1, units, Budget::FIELD_EVENT.steps);
+    assert_eq!(ran.outcome, Ok(Scalar::Number(10.0)));
+    assert_eq!(
+        run(&mut realm, &host, "isNull").outcome,
+        Ok(Scalar::Number(1.0)),
+        "Total holds nothing"
+    );
+    assert_eq!(
+        run(
+            &mut realm,
+            &host,
+            "resolveNodes('$').length + (resolveNode('Units') === null)"
+        )
+        .outcome,
+        Ok(Scalar::Number(2.0)),
+        "resolveNode from Total, which has no child called Units"
+    );
+    assert_eq!(
+        run(&mut realm, &host, "rawValue = 7; rawValue").outcome,
+        Ok(Scalar::Number(7.0))
+    );
+    assert_eq!(
+        host.assigned.borrow().as_slice(),
+        &[(3, Scalar::Number(7.0))]
+    );
+}
+
+/// A container's number and a list's index are held by the realm against the object's identity,
+/// so a script can neither find one on the object, nor rewrite it, nor hand a list to a
+/// container's method as its `this` or the other way round (ADR 8007).
+#[test]
+fn no_script_reads_or_rewrites_a_containers_number() {
+    let (mut realm, host) = (realm(), Receipt::new());
+    for script in [
+        "Reflect.ownKeys(Detail).length === 0",
+        "Object.getOwnPropertySymbols(xfa.resolveNodes('Detail.Row[*]')).length === 0",
+        "Object.defineProperty(Units, Reflect.ownKeys(Units)[0] || 'x', {value: 9}); \
+         Units.rawValue === 5",
+    ] {
+        assert_eq!(
+            run(&mut realm, &host, script).outcome,
+            Ok(Scalar::Number(1.0)),
+            "{script}"
+        );
+    }
+    for (script, named) in [
+        (
+            "xfa.resolveNode.call(xfa.resolveNodes('Nothing'), '$')",
+            "a container's method called on something that is not one",
+        ),
+        (
+            "Detail.resolveNodes('Row[*]').item.call(Detail, 0)",
+            "a list's item called on something that is not a list",
+        ),
+    ] {
+        let refused = run(&mut realm, &host, script).outcome.expect_err(script);
+        assert!(refused.contains(named), "{script}: {refused}");
+    }
+}
+
+/// A run is charged every slice it polled, the last included, and a refusal its script caught
+/// does not wipe the count: the activation's steps are drawn down by every run (page 380, ADR
+/// 8008).
+#[test]
+fn every_run_reports_the_steps_it_spent() {
+    let (mut realm, host) = (realm(), Receipt::new());
+    let ran = run(&mut realm, &host, "1 + 1");
+    assert_eq!(ran.outcome, Ok(Scalar::Number(2.0)));
+    assert!(
+        ran.steps > 0 && ran.steps <= Budget::FIELD_EVENT.steps,
+        "{}",
+        ran.steps
+    );
+    let ran = run(
+        &mut realm,
+        &host,
+        "for (var i = 0; i < 5000; i++); try { Units.formattedValue } catch (e) {} 1",
+    );
+    let refused = ran.outcome.expect_err("the caught refusal is the run's");
+    assert!(refused.contains("formattedValue"), "{refused}");
+    assert!(ran.steps >= 4096, "{}", ran.steps);
+
+    let short: Rc<dyn FormHost> = Rc::clone(&host) as Rc<dyn FormHost>;
+    let ran = realm.run("1 + 1", 3, short, 10);
+    assert_eq!(ran.outcome, Ok(Scalar::Number(2.0)));
+    assert_eq!(
+        ran.steps, 10,
+        "a run that finished is charged what it was handed at most"
+    );
+}

@@ -10,7 +10,10 @@
 //! member is refused by name rather than read as `undefined` (trap 5):
 //!
 //! - `this` is the script's container (page 415), and a *naked reference* (page 413) — a name the
-//!   script does not declare — is the container SOM's search finds from it (page 114). A name the
+//!   script does not declare — is a member `this` offers (`rawValue`, `isNull`, `resolveNode`,
+//!   `resolveNodes`), read and assigned as `this.<name>` is, or else the container SOM's search
+//!   finds from it (page 114); the member comes first, as SOM looks at the current container
+//!   before any other node (ADR 8006). A name the
 //!   engine itself defines (`Math`, `Number`, `parseInt` …) is the engine's, which is this module's
 //!   choice where the page states no precedence; a name of the script's own is its own unless a
 //!   container answers it, and then assigning to it is refused, since a container is set through
@@ -42,7 +45,7 @@
 //! value is read, under the same wall budget, as the document realm's do (ADR 4517).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
@@ -54,8 +57,8 @@ use boa_engine::object::builtins::JsProxy;
 use boa_engine::optimizer::OptimizerOptions;
 use boa_engine::property::{Attribute, PropertyKey};
 use boa_engine::{
-    Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
-    NativeFunction, Script, Source, js_string,
+    Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue, NativeFunction, Script,
+    Source, js_string,
 };
 use pdf_model::xfa::{Occurrence, Scalar, Step};
 
@@ -122,8 +125,6 @@ pub struct FormRealm {
     this: JsObject,
     /// The budget every run is held to.
     budget: Budget,
-    /// The key a container object's number is read under, which no script is handed.
-    key: JsSymbol,
     /// How long a run waited on a person, which is always nothing here: a form's script asks no
     /// question.
     waited: Rc<Cell<Duration>>,
@@ -136,17 +137,25 @@ struct Run {
     host: Rc<dyn FormHost>,
     /// What each naked reference named, asked once a run.
     names: RefCell<BTreeMap<String, Option<u32>>>,
+    /// The container the run's script is the script of, whose members a naked name reaches
+    /// (page 413).
+    here: u32,
     /// The object handed out for each container.
     nodes: RefCell<BTreeMap<u32, JsObject>>,
+    /// The container each container object and its proxy's target are, by the object's identity.
+    ///
+    /// Held here rather than on the object, so that nothing a script can enumerate, redefine or
+    /// pass as another object's `this` carries a container's number (ADR 8007).
+    numbers: RefCell<HashMap<JsObject, u32>>,
     /// The containers each list holds.
     lists: RefCell<Vec<Vec<u32>>>,
+    /// The index in `lists` of each list object handed out, by the object's identity.
+    listed_as: RefCell<HashMap<JsObject, usize>>,
     /// How many container numbers the lists hold between them.
     listed: Cell<usize>,
     /// The first sentence the object model refused with, which the run's outcome carries even
     /// where the script caught it: what the script computed rests on a reading it was refused.
     refused: RefCell<Option<String>>,
-    /// The key a container object's number is read under; no script holds it.
-    key: JsSymbol,
 }
 
 impl FormRealm {
@@ -185,8 +194,6 @@ impl FormRealm {
             .borrow_mut()
             .take()
             .ok_or_else(|| "the engine made no object for the global code's this".to_owned())?;
-        let key = JsSymbol::new(Some(js_string!("container")))
-            .ok_or_else(|| "the engine has no symbol left to make".to_owned())?;
         let builtins: BTreeSet<String> = context
             .global_object()
             .own_property_keys(&mut context)
@@ -203,7 +210,6 @@ impl FormRealm {
             context,
             this,
             budget,
-            key,
             waited,
             jobs,
         })
@@ -228,12 +234,14 @@ impl FormRealm {
         }
         self.context.insert_data(Run {
             host,
+            here,
             names: RefCell::new(BTreeMap::new()),
             nodes: RefCell::new(BTreeMap::new()),
+            numbers: RefCell::new(HashMap::new()),
             lists: RefCell::new(Vec::new()),
+            listed_as: RefCell::new(HashMap::new()),
             listed: Cell::new(0),
             refused: RefCell::new(None),
-            key: self.key.clone(),
         });
         self.jobs.clear();
         let ran = self.evaluate(script, here, steps_left);
@@ -251,8 +259,9 @@ impl FormRealm {
                 over,
                 format!("the script was stopped: {}", exceeded.sentence()),
             ),
-            (Err((steps, sentence)), None, _) => refused(steps, sentence),
-            (Ok(_), None, Some(sentence)) => refused(0, sentence),
+            (Err((steps, sentence)), None, _) | (Ok((steps, _)), None, Some(sentence)) => {
+                refused(steps, sentence)
+            }
             (Ok((steps, value)), None, None) => FormRan {
                 steps,
                 outcome: value,
@@ -287,12 +296,19 @@ impl FormRealm {
         };
         self.waited.set(Duration::ZERO);
         let started = Instant::now();
+        // Every poll is charged a whole slice, the last as well as those before it: the engine
+        // says only that a slice ran out, never how much of the last one a script used, so the
+        // count is rounded up to the slice rather than down to nothing. A run that finished is
+        // charged no more than it was handed, since finishing is the proof it stayed inside it
+        // (ADR 8008).
         let mut spent = 0_u64;
         let mut waker = TaskContext::from_waker(Waker::noop());
         let completion = {
             let mut evaluation = pin!(parsed.evaluate_async_with_budget(&mut self.context, SLICE));
             loop {
-                match evaluation.as_mut().poll(&mut waker) {
+                let polled = evaluation.as_mut().poll(&mut waker);
+                spent = spent.saturating_add(u64::from(SLICE));
+                match polled {
                     Poll::Ready(Ok(value)) => break Ok(value),
                     Poll::Ready(Err(error)) => match ending_of(&error, &budget) {
                         Ending::Exceeded(exceeded) => {
@@ -301,10 +317,14 @@ impl FormRealm {
                                 format!("the script was stopped: {}", exceeded.sentence()),
                             ));
                         }
-                        _ => break Err((spent, format!("the script threw: {}", sentence(&error)))),
+                        _ => {
+                            break Err((
+                                spent.min(budget.steps),
+                                format!("the script threw: {}", sentence(&error)),
+                            ));
+                        }
                     },
                     Poll::Pending => {
-                        spent = spent.saturating_add(u64::from(SLICE));
                         if spent > budget.steps {
                             return Err((
                                 over,
@@ -347,7 +367,10 @@ impl FormRealm {
             }
             other => {
                 let why = other.sentence().unwrap_or_default();
-                return Err((spent, format!("a job the script enqueued ended it: {why}")));
+                return Err((
+                    spent.min(budget.steps),
+                    format!("a job the script enqueued ended it: {why}"),
+                ));
             }
         }
         // A job left unrun is work the script's value may rest on, reported as a refusal is
@@ -356,6 +379,7 @@ impl FormRealm {
         {
             run.refused.borrow_mut().get_or_insert(note);
         }
+        let spent = spent.min(budget.steps);
         let completion = completion?;
         Ok((spent, scalar(&completion, &mut self.context)))
     }
@@ -556,28 +580,53 @@ fn naked(name: &str, context: &Context) -> JsResult<Option<u32>> {
     Ok(first)
 }
 
-/// `has` of the scope: whether a name is a container's.
+/// Whether `name` is a member the realm offers on a container ([`OFFERED`]).
+///
+/// XFA 3.3 page 413: a property of `this` may be referred to by its name alone, and is then
+/// resolved by SOM's rules, which look at the current container before any other node. So a naked
+/// member is the current container's, ahead of a container elsewhere called by the same name —
+/// the precedence `this.<name>` has in [`node_get`], where a member is read before a child
+/// (ADR 8006).
+fn is_member(name: &str) -> bool {
+    matches!(name, "rawValue" | "isNull" | "resolveNode" | "resolveNodes")
+}
+
+/// `has` of the scope: whether a name is a member of the current container or a container.
 fn scope_has(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let Some(name) = args.get(1).and_then(key_name) else {
         return Ok(false.into());
     };
+    if is_member(&name) {
+        return Ok(true.into());
+    }
     Ok(naked(&name, context)?.is_some().into())
 }
 
-/// `get` of the scope: the container a name is.
+/// `get` of the scope: the current container's member, or the container a name is.
 fn scope_get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let Some(name) = args.get(1).and_then(key_name) else {
         return Ok(JsValue::undefined());
     };
+    if is_member(&name) {
+        let here = node_object(run_of(context)?.here, context)?;
+        return here.get(js_string!(name.as_str()), context);
+    }
     match naked(&name, context)? {
         Some(node) => Ok(node_object(node, context)?.into()),
         None => Ok(JsValue::undefined()),
     }
 }
 
-/// `set` of the scope: a container is never assigned by its name.
+/// `set` of the scope: a naked `rawValue` is the current container's, which [`node_set`] takes;
+/// a container is never assigned by its name.
 fn scope_set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let name = args.get(1).and_then(key_name).unwrap_or_default();
+    if is_member(&name) {
+        let here = node_object(run_of(context)?.here, context)?;
+        let value = args.get(2).cloned().unwrap_or_default();
+        here.set(js_string!(name.as_str()), value, true, context)?;
+        return Ok(true.into());
+    }
     Err(refuse(
         format!(
             "{name} names a container of the form, which a script sets through its rawValue \
@@ -599,29 +648,31 @@ fn node_object(node: u32, context: &mut Context) -> JsResult<JsObject> {
             context,
         ));
     }
-    let key = run.key.clone();
     let target = JsObject::with_null_proto();
-    target.set(key, JsValue::from(node), false, context)?;
-    let proxy: JsObject = JsProxy::builder(target)
+    let proxy: JsObject = JsProxy::builder(target.clone())
         .get(node_get)
         .set(node_set)
         .build(context)?
         .into();
-    run_of(context)?
-        .nodes
-        .borrow_mut()
-        .insert(node, proxy.clone());
+    let run = run_of(context)?;
+    run.nodes.borrow_mut().insert(node, proxy.clone());
+    let mut numbers = run.numbers.borrow_mut();
+    numbers.insert(target, node);
+    numbers.insert(proxy.clone(), node);
     Ok(proxy)
 }
 
-/// The container number a container object's target holds.
-fn number_of(target: &JsValue, context: &mut Context) -> JsResult<u32> {
-    let key = run_of(context)?.key.clone();
-    let held = target
+/// The container `object` is, where it is a container object or its proxy's target.
+fn container_of(object: &JsValue, context: &Context) -> JsResult<Option<u32>> {
+    let run = run_of(context)?;
+    Ok(object
         .as_object()
-        .map(|object| object.get(key, context))
-        .transpose()?;
-    number_of_value(held.as_ref()).ok_or_else(|| {
+        .and_then(|object| run.numbers.borrow().get(&object).copied()))
+}
+
+/// The container a trap's target is.
+fn number_of(target: &JsValue, context: &mut Context) -> JsResult<u32> {
+    container_of(target, context)?.ok_or_else(|| {
         JsNativeError::typ()
             .with_message("not a container of the form")
             .into()
@@ -629,18 +680,24 @@ fn number_of(target: &JsValue, context: &mut Context) -> JsResult<u32> {
 }
 
 /// The container `this` is, for a method of one.
+///
+/// A method reached by a naked name (`resolveNode(...)`) is called with the `with` statement's
+/// object as its `this` (ECMA-262's `WithBaseObject`), which is the scope of naked references:
+/// page 413 makes that call `this.resolveNode(...)`, so the scope stands for the current container.
 fn this_container(this: &JsValue, context: &mut Context) -> JsResult<u32> {
-    let key = run_of(context)?.key.clone();
-    let held = this
+    if let Some(node) = container_of(this, context)? {
+        return Ok(node);
+    }
+    if this
         .as_object()
-        .map(|object| object.get(key, context))
-        .transpose()?;
-    number_of_value(held.as_ref()).ok_or_else(|| {
-        refuse(
-            "a container's method called on something that is not one".to_owned(),
-            context,
-        )
-    })
+        .is_some_and(|object| is_global(&object, SCOPE, context))
+    {
+        return Ok(run_of(context)?.here);
+    }
+    Err(refuse(
+        "a container's method called on something that is not one".to_owned(),
+        context,
+    ))
 }
 
 /// A number read back as a container's.
@@ -664,14 +721,8 @@ const OFFERED: &str = "rawValue, isNull, resolveNode and resolveNodes";
 fn node_get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     // A trap is called on its handler, and the target is its first argument.
     let target = &args.first().cloned().unwrap_or_default();
-    let key = args.get(1).cloned().unwrap_or_default();
-    let Some(name) = key_name(&key) else {
-        // The key a container's number is read under answers it; any other symbol is nothing.
-        if let Some(symbol) = key.as_symbol()
-            && symbol == run_of(context)?.key
-        {
-            return Ok(JsValue::from(number_of(target, context)?));
-        }
+    // A symbol names nothing a container offers.
+    let Some(name) = args.get(1).and_then(key_name) else {
         return Ok(JsValue::undefined());
     };
     let node = number_of(target, context)?;
@@ -807,12 +858,17 @@ fn resolved(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult
 
 /// Whether `object` is `xfa`.
 fn this_is_xfa(object: &JsObject, context: &mut Context) -> bool {
+    is_global(object, "xfa", context)
+}
+
+/// Whether `object` is the global property `name`.
+fn is_global(object: &JsObject, name: &str, context: &mut Context) -> bool {
     context
         .global_object()
-        .get(js_string!("xfa"), context)
+        .get(js_string!(name), context)
         .ok()
         .and_then(|value| value.as_object())
-        .is_some_and(|xfa| JsObject::equals(&xfa, object))
+        .is_some_and(|global| JsObject::equals(&global, object))
 }
 
 /// `resolveNode`: the one container a SOM expression names, or null (page 107).
@@ -846,21 +902,20 @@ fn resolve_nodes(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
     }
     run.listed.set(listed);
     let length = found.len();
+    let Ok(length) = u32::try_from(length) else {
+        return Err(refuse(
+            "a list past what a number names".to_owned(),
+            context,
+        ));
+    };
     let index = {
         let mut lists = run.lists.borrow_mut();
         lists.push(found);
         lists.len().saturating_sub(1)
     };
     let list = JsObject::with_object_proto(context.intrinsics());
-    let (Ok(length), Ok(index)) = (u32::try_from(length), u32::try_from(index)) else {
-        return Err(refuse(
-            "a list past what a number names".to_owned(),
-            context,
-        ));
-    };
+    run.listed_as.borrow_mut().insert(list.clone(), index);
     list.set(js_string!("length"), JsValue::from(length), false, context)?;
-    let key = run_of(context)?.key.clone();
-    list.set(key, JsValue::from(index), false, context)?;
     let item = method(context, "item", list_item);
     list.set(js_string!("item"), item, false, context)?;
     Ok(list.into())
@@ -868,7 +923,17 @@ fn resolve_nodes(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
 
 /// A list's `item(i)`: its `i`th container, or null past its end.
 fn list_item(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let index = this_container(this, context)?;
+    let listed = {
+        let run = run_of(context)?;
+        this.as_object()
+            .and_then(|object| run.listed_as.borrow().get(&object).copied())
+    };
+    let Some(index) = listed else {
+        return Err(refuse(
+            "a list's item called on something that is not a list".to_owned(),
+            context,
+        ));
+    };
     let at = args
         .first()
         .cloned()
@@ -877,9 +942,7 @@ fn list_item(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResul
     let node = {
         let run = run_of(context)?;
         let lists = run.lists.borrow();
-        let list = usize::try_from(index)
-            .ok()
-            .and_then(|index| lists.get(index));
+        let list = lists.get(index);
         number_of_value(Some(&JsValue::from(at)))
             .and_then(|at| usize::try_from(at).ok())
             .and_then(|at| list.and_then(|list| list.get(at).copied()))

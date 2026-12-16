@@ -853,7 +853,8 @@ pub struct ContentArea {
     /// Its `id`, which a break's `#` target names (page 360).
     pub id: Option<String>,
     /// Its position and size; `w` and `h` are mandatory (page 264), and where one is absent its
-    /// minimum stands in for it, then zero, the inference page 265 allows.
+    /// minimum stands in for it, then zero, the inference page 265 allows, and it is noted as
+    /// [`Noted::ContentAreaSizeAbsent`].
     pub box_model: BoxModel,
 }
 
@@ -862,8 +863,11 @@ impl ContentArea {
     pub(crate) fn read(tree: &Tree, at: usize, element: &Element, noted: &mut Vec<Noted>) -> Self {
         let mut box_model = BoxModel::read(tree, at, element, noted);
         // Page 265: an absent mandatory size is inferred from context or taken as zero, so that
-        // processing continues; the minimum is the context the element itself states.
-        // not a repair: page 265 lets an absent size be inferred from context or taken as zero.
+        // processing continues; the minimum is the context the element itself states. It is a
+        // recovery from a template that breaks page 264's "mandatory", so it is noted.
+        if box_model.w.is_none() || box_model.h.is_none() {
+            note(noted, Noted::ContentAreaSizeAbsent);
+        }
         box_model.w = Some(box_model.w.unwrap_or(box_model.min_w));
         box_model.h = Some(box_model.h.unwrap_or(box_model.min_h));
         Self {
@@ -1049,5 +1053,25 @@ mod tests {
         assert!((landscape.height - 210.0 * 72.0 / 25.4).abs() < 1e-9);
         assert_eq!(medium("s"), None);
         assert_eq!(medium("n"), None);
+    }
+
+    /// Pages 264 and 265: a `contentArea`'s `w` and `h` are mandatory, and one that states no
+    /// `h` is given its minimum in its place and noted, while one stating both is not.
+    #[test]
+    fn a_content_area_without_a_size_is_noted() {
+        let read = |area: &str| {
+            let xdp = format!(
+                "<template><subform name=\"A\"><pageSet><pageArea>{area}</pageArea></pageSet>\
+                 </subform></template>"
+            );
+            let tree = parse(xdp.as_bytes()).expect("well formed");
+            Template::read_noting(&tree, 0)
+        };
+        let (template, noted) = read("<contentArea w=\"1in\" minH=\"2in\"/>");
+        assert_eq!(noted, [Noted::ContentAreaSizeAbsent]);
+        let area = template.content_area(0).expect("the content area is read");
+        assert_eq!(area.box_model.h, Some(2.0 * POINTS_PER_INCH));
+        let (_, noted) = read("<contentArea w=\"1in\" h=\"1in\"/>");
+        assert!(noted.is_empty(), "{noted:?}");
     }
 }

@@ -240,8 +240,10 @@ pub(crate) fn time(text: &str) -> Option<(Time, Option<&str>)> {
     };
     let stated = match zone {
         None | Some("Z") => true,
-        Some(offset) => {
-            let offset = &offset[1..];
+        // Page 1046's zone is `Z` alone or a sign and its hours: a `Z` with more after it is
+        // none of them.
+        Some(signed) => {
+            let offset = signed.strip_prefix(['+', '-'])?;
             let (hours, minutes) = if colons {
                 match offset.split_once(':') {
                     Some((h, m)) => (h, Some(m)),
@@ -437,5 +439,17 @@ mod tests {
         // 22 July 2004 was a Thursday, page 1172's `E` example answering 5.
         assert_eq!(weekday(2004, 7, 22), 5);
         assert_eq!(weekday(2000, 1, 1), 7);
+    }
+
+    /// Page 1046's zone is `Z`, `+HH[MM]` or `-HH[MM]`: a `Z` followed by an offset is none of
+    /// the three, and neither is an offset without its sign.
+    #[test]
+    fn a_zone_that_is_neither_z_nor_signed_is_refused() {
+        for not in ["192045.321Z0100", "19:20:45Z01", "192045Z+01"] {
+            assert!(!is_time(not), "{not}");
+        }
+        for zoned in ["192045.321+0100", "19:20:45-01:00", "192045Z"] {
+            assert!(is_time(zoned), "{zoned}");
+        }
     }
 }

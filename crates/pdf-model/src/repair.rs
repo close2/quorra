@@ -303,13 +303,18 @@ classes! {
 
     // ---- an XFA template, §12.7.3's `/XFA` and the XFA 3.3 grammar it names ------------------
 
-    /// An attribute of an XFA template's `occur` or of a value's content element that does not
-    /// read as the number its grammar gives it.
+    /// An attribute of an XFA template that does not read as the value its grammar gives it.
     XFA_TEMPLATE_ATTRIBUTE_UNUSABLE = "model/xfa-template-attribute-unusable",
         "ISO 32000-2 §12.7.3",
-        "an occur min or max, or a fracDigits or leadDigits, in an XFA template that does not read \
-         as the integer its grammar gives it was read as absent, the grammar's default standing \
-         in its place";
+        "an attribute of an XFA template that does not read as the value its grammar gives it (an \
+         occur bound, a fracDigits or leadDigits, a measurement, an anchor, a rotation, a font \
+         size, a colour) was read as absent, the grammar's default standing in its place";
+    /// An XFA template's `contentArea` stating no `w` or no `h`, both mandatory.
+    XFA_CONTENT_AREA_SIZE_ABSENT = "model/xfa-content-area-size-absent",
+        "ISO 32000-2 §12.7.3",
+        "a contentArea of an XFA template that states no w or no h, which XFA 3.3 makes \
+         mandatory, was given its stated minimum or zero in its place, the inference XFA 3.3 \
+         allows so that processing continues";
     /// A `locale` of an XFA `localeSet` packet stating no `name`.
     XFA_LOCALE_NAME_ABSENT = "model/xfa-locale-name-absent", "ISO 32000-2 §12.7.3",
         "a locale of an XFA localeSet packet with no name, which XFA 3.3 says must be supplied, was \

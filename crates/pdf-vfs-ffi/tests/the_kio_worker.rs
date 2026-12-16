@@ -49,12 +49,42 @@ fn present(program: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
+/// The variable whose presence accepts a run with no session bus, in which `KDirNotify`'s
+/// announcements are not judged.
+const WITHOUT_BUS: &str = "PDFVIEWER_KIO_WITHOUT_BUS";
+
 /// The sentence `cmake` prints when a `find_package` found nothing.
 ///
 /// Told apart from every other configure failure on purpose: a missing package is this machine's
 /// business and a syntax error in `kio/CMakeLists.txt` is ours.
 fn a_package_is_missing(said: &str) -> bool {
     said.contains("Could not find a package configuration file") || said.contains("Could NOT find")
+}
+
+/// Whether `dbus-run-session` is here to give the harness a private session bus.
+///
+/// KIO's change notification travels on the session bus, which a test machine need not have
+/// running; `dbus-run-session` gives the harness and every worker KIO starts for it a private
+/// one (review 2395's F08). A machine that built the plugin has KIO, and KIO's own packages
+/// bring the bus; one without it fails here by name, because a pass that dropped the
+/// announcements' assertions would say they were checked. A machine where that is known and
+/// accepted says so in `WITHOUT_BUS`, and the run then prints that they were not judged
+/// (ADR 8009).
+fn session_bus() -> bool {
+    let bus = present("dbus-run-session");
+    if !bus {
+        assert!(
+            std::env::var_os(WITHOUT_BUS).is_some(),
+            "no dbus-run-session on this machine (Debian's dbus-daemon package), so KDirNotify's \
+             announcements cannot be heard; install it, or set {WITHOUT_BUS}=1 to accept a run \
+             that does not judge them"
+        );
+        println!(
+            "not judged: KDirNotify's announcements, since {WITHOUT_BUS} accepts a machine with no \
+             dbus-run-session"
+        );
+    }
+    bus
 }
 
 #[test]
@@ -124,13 +154,7 @@ fn kio_loads_the_plugin_browses_the_tree_and_writes_two_verbs_through_it() {
     let scratch = build.join("scratch.pdf");
     std::fs::copy(&document, &scratch).expect("a scratch copy the write verbs may change");
 
-    // KIO's change notification travels on the session bus, which a test machine need not have
-    // running; `dbus-run-session` gives the harness and every worker KIO starts for it a private
-    // one, and its absence is said rather than passed over (review 2395's F08).
-    let bus = present("dbus-run-session");
-    if !bus {
-        println!("no dbus-run-session on this machine: KDirNotify's announcements go unheard");
-    }
+    let bus = session_bus();
     let drive = |level: &str, scratch: &Path| {
         let mut command = if bus {
             let mut wrapped = Command::new("dbus-run-session");
