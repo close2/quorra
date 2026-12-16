@@ -1919,8 +1919,9 @@ impl Rewrite {
                  one the TrueType Reference Manual and the OpenType specification derive from its \
                  tables (search fields, record order, four-byte alignment, zero padding, \
                  checksums) states that directory, every table's bytes copied unchanged but for a \
-                 composite glyph's reserved flag bit 4, cleared, and the cmap table's encoding \
-                 records, sorted by platform and encoding, and an OpenType program's CFF table \
+                 composite glyph's reserved flag bit 4, cleared, the cmap table's encoding \
+                 records, sorted by platform and encoding, and the last format 4 subtable's \
+                 length past the table's end, cut to it, and an OpenType program's CFF table \
                  restated as a bare CFF program is, so every glyph it draws is unchanged"
             }
             Self::FontSubtypeStated => {

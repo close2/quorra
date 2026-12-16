@@ -2,7 +2,8 @@
 //! [`super::tests::program`] builds to both texts, and one per kind it refuses, with the refusal
 //! that names it; then the two values inside a table restated with the directory, composite flag
 //! bit 4 (ADR 7621), `cmap`'s record order (ADR 7622), `hmtx`'s missing bearings and
-//! `numberOfHMetrics` (ADR 7677) and format 4's search fields (ADR 7678).
+//! `numberOfHMetrics` (ADR 7677), format 4's search fields (ADR 7678) and format 4's length past
+//! the table (ADR 7886).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -564,5 +565,81 @@ fn a_count_above_the_pairs_hmtx_holds_is_not_lowered() {
         with_format_followed(&above),
         Err(NotFollowed::Departs(departure))
             if departure.fault == Fault::HorizontalMetricsCount { stated: 5, glyphs: 3 }
+    ));
+}
+
+/// The fixture's `cmap` with its one format 4 subtable, at byte 12, stating a `length` `beyond`
+/// bytes past what the table holds from its offset.
+fn cmap_with_length_past_its_end(beyond: usize) -> Vec<u8> {
+    let mut stated = cmap();
+    let held = stated.len() - 12;
+    put(
+        &mut stated,
+        14,
+        &be16(u16::try_from(held + beyond).expect("small")),
+    );
+    stated
+}
+
+/// Whether the judge finds a format 4 subtable cut short in `font`.
+fn cut_short(font: &[u8]) -> bool {
+    faults(font).iter().any(|fault| {
+        matches!(
+            fault,
+            Fault::Cmap {
+                what: CmapFault::Cut(4),
+                ..
+            }
+        )
+    })
+}
+
+/// Both `cmap` pages count a subtable's offset from the table's start and give `length` as the
+/// subtable's length in bytes, so the bytes past the table's end are not the subtable's: the last
+/// subtable's `length` running six bytes past `cmap`, every array of its segments inside the table,
+/// is written as the bytes the table holds, every other byte kept.
+#[test]
+fn a_last_format_4_length_past_the_table_is_cut_to_its_end() {
+    let stated = program(&with_cmap(&cmap_with_length_past_its_end(6)), |_| {});
+    assert!(cut_short(&stated));
+    assert_eq!(restated(&stated), conforming());
+}
+
+/// A subtable with another after it in the table is not cut: the table's end is not its end, and
+/// the bytes between are the next subtable's. The judge's departure stays.
+#[test]
+fn a_format_4_length_past_the_table_with_a_subtable_after_it_is_refused() {
+    let subtables = [subtable_mapping_a_to(1), subtable_mapping_a_to(2)];
+    // The first subtable starts at byte 20, after two records; its `length` is made to run six
+    // bytes past the table, over the whole of the second.
+    let mut cmap = cmap_of(&[(0, 3, 0), (3, 1, 1)], &subtables);
+    let past = cmap.len() - 20 + 6;
+    put(&mut cmap, 22, &be16(u16::try_from(past).expect("small")));
+    let stated = program(&with_cmap(&cmap), |_| {});
+    assert!(cut_short(&stated));
+    assert!(matches!(
+        with_format_followed(&stated),
+        Err(NotFollowed::Departs(departure)) if matches!(
+            departure.fault,
+            Fault::Cmap { what: CmapFault::Cut(4), .. }
+        )
+    ));
+}
+
+/// A `length` past the table over a subtable whose arrays the table does not hold whole is not cut:
+/// what the segments read past the table is not in the program. The judge's departure stays.
+#[test]
+fn a_format_4_length_past_the_table_whose_arrays_run_past_it_is_refused() {
+    let mut stated = cmap_with_length_past_its_end(6);
+    // Twice the segment count, at byte 6 of the subtable, raised past what the table holds.
+    put(&mut stated, 18, &be16(200));
+    let stated = program(&with_cmap(&stated), |_| {});
+    assert!(cut_short(&stated));
+    assert!(matches!(
+        with_format_followed(&stated),
+        Err(NotFollowed::Departs(departure)) if matches!(
+            departure.fault,
+            Fault::Cmap { what: CmapFault::Cut(4), .. }
+        )
     ));
 }

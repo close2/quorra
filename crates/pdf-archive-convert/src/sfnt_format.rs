@@ -28,8 +28,10 @@
 //!   values inside a table no reader reads: a composite's flag bit 4, which both `glyf` pages have
 //!   set to zero, cleared and every other bit of the outline kept (ADR 7621); and `cmap`'s encoding
 //!   records sorted by platform and encoding, each subtable kept, where no code's glyph asked of
-//!   the subtables in turn changes (ADR 7622). And three that change no glyph drawn and no
-//!   advance: a format 4 subtable's search fields derived from its segment count (ADR 7678); a
+//!   the subtables in turn changes (ADR 7622). And four that change no glyph drawn and no
+//!   advance: a format 4 subtable's search fields derived from its segment count (ADR 7678); the
+//!   last format 4 subtable's `length` past the end of `cmap` cut to the table's end, where its
+//!   arrays lie inside the table (ADR 7886); a
 //!   `numberOfHMetrics` above the glyph count lowered to it, every pair kept in `hmtx`; and a zero
 //!   bearing appended to `hmtx` for each glyph with no outline it omits one for, which OpenType's
 //!   `hmtx` page has be zero (ADR 7677). A missing bearing of a glyph with an outline, or a
@@ -66,7 +68,8 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      padded with zeros, every checksum and checkSumAdjustment summed, a composite glyph's \
      reserved flag bit 4 cleared, the cmap table's encoding records sorted where no glyph a \
      code reaches changes, a format 4 cmap subtable's search fields derived from its segment \
-     count, a numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
+     count, the last format 4 cmap subtable's length past the end of the table cut to the \
+     table's end where its arrays lie inside it, a numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
      and a zero side bearing written for each glyph with no outline whose bearing hmtx omits; and \
      an OpenType program's CFF table restated as a bare CFF program is. \
      This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so choosing another would be \

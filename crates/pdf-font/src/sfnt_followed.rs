@@ -1,7 +1,7 @@
 //! An sfnt program restated to follow the font directory the TrueType Reference Manual and the
 //! OpenType specification give it, where the restatement changes no byte a reader takes a glyph
 //! from (ADR 7557), and values inside a table that no reader draws by restated with it (ADRs 7621,
-//! 7622, 7677 and 7678).
+//! 7622, 7677, 7678 and 7886).
 //!
 //! [`super::judge`] names each departure of a program from the two texts. Six kinds of them are
 //! the directory's own: the fields that say where each table is and what it sums to, all of which
@@ -44,6 +44,15 @@
 //! - **A format 4 subtable's `searchRange`, `entrySelector` and `rangeShift`** not as its
 //!   `segCountX2` derives them (ADR 7678): both `cmap` pages define the three from that count, as
 //!   the directory's from the table count, and they are written so at the subtable's own place.
+//! - **A format 4 subtable's `length` running past the end of `cmap`** (ADR 7886), where the
+//!   subtable is the last in the table and every array its segments read — the four of
+//!   `segCountX2`'s entries and each `glyphIdArray` entry an `idRangeOffset` reaches — lies inside
+//!   the table. Both `cmap` pages count a subtable's offset from the table's start and give
+//!   `length` as the subtable's length in bytes; the bytes past the table's end are the next
+//!   table's, or padding, never the subtable's. `length` is written as the bytes the table holds from
+//!   the subtable's offset, and every code is asked of the subtable before and after
+//!   ([`NotFollowed::CmapLengthDraws`]): `read-fonts` bounds `glyphIdArray` by the table, not by the
+//!   field, so no glyph moves.
 //! - **`numberOfHMetrics` above the glyph count** (ADR 7677): it is lowered to the count, so every
 //!   glyph keeps the pair at its own index; the pairs past it, which no glyph reads, stay in `hmtx`.
 //! - **`hmtx` ending inside its bearings** (ADR 7677), where every advance is held and every glyph
@@ -73,7 +82,8 @@
 //! exceptions each proved for what it is: `head`'s `checkSumAdjustment`; in `glyf`, bit 4 of each
 //! flag word the judge found it set in, and nothing else; `cmap`'s records, which must be the
 //! program's records sorted, every byte past them the same but the search fields the judge named,
-//! derived; `hhea`'s `numberOfHMetrics`, written as the glyph count below the one stated; and
+//! derived, and the lengths it named, cut, with every code of a cut subtable mapped as before;
+//! `hhea`'s `numberOfHMetrics`, written as the glyph count below the one stated; and
 //! `hmtx`, the program's bytes followed by zeros alone, after which every glyph is drawn through
 //! `skrifa` and compared point for point (ADR 3642's proof). The restatement is then judged again:
 //! a restatement that changed a byte a reader reads, or left a departure, is refused rather than
@@ -82,7 +92,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use skrifa::raw::tables::cmap::Cmap;
+use skrifa::raw::tables::cmap::{Cmap, Cmap4};
 use skrifa::raw::{FontData, FontRead};
 
 use super::{
@@ -95,6 +105,9 @@ use crate::truetype::in_turn;
 
 /// A component's flag bit 4, which the Manual's `glyf` page calls obsolete and OpenType's reserves.
 const COMPONENT_BIT_4: u8 = 0x10;
+
+/// Where a format 4 subtable's `length` stands in it (both texts' `cmap` pages).
+const SUBTABLE_LENGTH: usize = 2;
 
 /// Why a program is not restated.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -140,6 +153,15 @@ pub enum NotFollowed {
          program's"
     )]
     CmapOrderDraws(u32),
+    /// A format 4 subtable whose `length` was cut to the end of `cmap` reads another glyph for
+    /// this code.
+    #[error(
+        "the 'cmap' table's format 4 subtable states a length past the end of the table (the \
+         'cmap' pages of the TrueType Reference Manual's chapter 6 and of the OpenType \
+         specification), and the length cut to the table's end reads another glyph for code {0}, \
+         so the length is kept as the program's"
+    )]
+    CmapLengthDraws(u32),
     /// `hmtx` omits the bearing of a glyph with an outline, which positions that outline for a
     /// reader that places a glyph by it.
     #[error(
@@ -176,7 +198,7 @@ fn restated_here(departure: &Departure) -> bool {
         }
         | Fault::CmapOrder
         | Fault::Cmap {
-            what: CmapFault::SearchFields,
+            what: CmapFault::SearchFields | CmapFault::Cut(4),
             ..
         } => true,
         Fault::TableShort { .. } => departure.table == Some(*b"hmtx"),
@@ -207,7 +229,8 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             }
             let sites = Sites {
                 reserved: &reserved,
-                searches: search_sites(data, &judged.departures),
+                searches: cmap_sites(data, &judged.departures, CmapFault::SearchFields),
+                lengths: cmap_sites(data, &judged.departures, CmapFault::Cut(4)),
             };
             let restated =
                 laid_out_again(data, &sites)?.ok_or_else(|| NotFollowed::Departs(first.clone()))?;
@@ -221,6 +244,9 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             }
             if let Some(code) = first_code_drawn_otherwise(data, &restated) {
                 return Err(NotFollowed::CmapOrderDraws(code));
+            }
+            if let Some(code) = first_code_cut_otherwise(data, &restated, &sites.lengths) {
+                return Err(NotFollowed::CmapLengthDraws(code));
             }
             Some(restated)
         }
@@ -295,11 +321,14 @@ struct Sites<'a> {
     /// Where in `cmap` each format 4 subtable's `searchRange` stands, where the three search fields
     /// depart (ADR 7678).
     searches: Vec<usize>,
+    /// Where in `cmap` each format 4 subtable starts whose `length` does not lie inside the table
+    /// (ADR 7886).
+    lengths: Vec<usize>,
 }
 
-/// Where in `cmap` the judge found a format 4 subtable's search fields departing: each
-/// departure's place in the program, less the table's.
-fn search_sites(data: &[u8], departures: &[Departure]) -> Vec<usize> {
+/// Where in `cmap` the judge found `what` in a subtable: each departure's place in the program,
+/// less the table's.
+fn cmap_sites(data: &[u8], departures: &[Departure], what: CmapFault) -> Vec<usize> {
     // not a repair: a program with no readable `cmap` record has no search fields to derive, and
     // the judge names what departs instead.
     let cmap_at = sfnt_records(data)
@@ -310,15 +339,7 @@ fn search_sites(data: &[u8], departures: &[Departure]) -> Vec<usize> {
     };
     let mut sites: Vec<usize> = departures
         .iter()
-        .filter(|departure| {
-            matches!(
-                departure.fault,
-                Fault::Cmap {
-                    what: CmapFault::SearchFields,
-                    ..
-                }
-            )
-        })
+        .filter(|departure| matches!(&departure.fault, Fault::Cmap { what: found, .. } if *found == what))
         .filter_map(|departure| departure.at.checked_sub(cmap_at))
         .collect();
     // Two records naming one subtable find its fields twice; they are written once.
@@ -354,7 +375,10 @@ fn laid_out_again(data: &[u8], sites: &Sites<'_>) -> Result<Option<Vec<u8>>, Not
         };
         let bytes = match &tag {
             b"glyf" => components_cleared(bytes, sites.reserved),
-            b"cmap" => searches_derived(records_sorted(bytes), &sites.searches),
+            b"cmap" => lengths_cut(
+                searches_derived(records_sorted(bytes), &sites.searches),
+                &sites.lengths,
+            ),
             _ => Cow::Borrowed(bytes),
         };
         if tables.insert(tag, bytes).is_some() {
@@ -532,6 +556,83 @@ fn searches_derived<'a>(cmap: Cow<'a, [u8]>, sites: &[usize]) -> Cow<'a, [u8]> {
     written
 }
 
+/// `cmap` with the `length` of each format 4 subtable `sites` names written as the bytes the table
+/// holds from the subtable's offset, where the length stated runs past the table's end, no
+/// encoding record names a subtable after it, and the four arrays its `segCountX2` sizes lie inside
+/// the table (ADR 7886); the bytes as they are elsewhere, for the judge to name again. Whether each
+/// `glyphIdArray` entry an `idRangeOffset` reaches lies inside is the judge's to say of the table
+/// written.
+fn lengths_cut<'a>(cmap: Cow<'a, [u8]>, sites: &[usize]) -> Cow<'a, [u8]> {
+    let Some((records_end, records)) = encoding_records(&cmap) else {
+        return cmap;
+    };
+    let offsets: Vec<usize> = records
+        .iter()
+        .filter_map(|record| record.get(4..).and_then(|offset| offset.first_chunk::<4>()))
+        // not a repair: an offset past `usize` is read as after every site, so no subtable before
+        // it is taken for the table's last and cut.
+        .map(|offset| usize::try_from(u32::from_be_bytes(*offset)).unwrap_or(usize::MAX))
+        .collect();
+    let held = cmap.len();
+    let mut written = cmap;
+    for &site in sites.iter().filter(|&&site| site >= records_end) {
+        let last = offsets.iter().all(|&offset| offset <= site);
+        let format = be16(&written, site);
+        let stated = be16(&written, site.saturating_add(SUBTABLE_LENGTH)).map(usize::from);
+        let segments =
+            be16(&written, site.saturating_add(6)).map(|doubled| usize::from(doubled / 2));
+        // The fixed fields, the four arrays of `segments` entries and `reservedPad`.
+        let arrays = segments.and_then(|segments| segments.checked_mul(8)?.checked_add(16));
+        let Some(cut) = held.checked_sub(site) else {
+            continue;
+        };
+        if !last
+            || format != Some(4)
+            || stated.is_none_or(|stated| stated <= cut)
+            || arrays.is_none_or(|arrays| arrays > cut)
+        {
+            continue;
+        }
+        // not a repair: `cut` is below the 16-bit length stated, so it fits the field.
+        let Ok(cut) = u16::try_from(cut) else {
+            continue;
+        };
+        let field = site.saturating_add(SUBTABLE_LENGTH);
+        if let Some(place) = field
+            .checked_add(2)
+            .and_then(|end| written.to_mut().get_mut(field..end))
+        {
+            place.copy_from_slice(&cut.to_be_bytes());
+        }
+    }
+    written
+}
+
+/// The format 4 subtable at `site` in `cmap`, as `read-fonts` reads it: to the table's end.
+fn format_4(cmap: &[u8], site: usize) -> Option<Cmap4<'_>> {
+    cmap.get(site..)
+        // not a repair: a subtable `read-fonts` cannot read maps no code, which is that reader's
+        // own answer, before the cut as after it.
+        .and_then(|subtable| Cmap4::read(FontData::new(subtable)).ok())
+}
+
+/// The first code a format 4 subtable at one of `sites` maps to another glyph in `restated` than in
+/// `data`, every code of the subtable's 16 bits asked through `read-fonts`.
+fn first_code_cut_otherwise(data: &[u8], restated: &[u8], sites: &[usize]) -> Option<u32> {
+    if sites.is_empty() {
+        return None;
+    }
+    let before = tables_of(data)?.get(b"cmap").copied()?;
+    let after = tables_of(restated)?.get(b"cmap").copied()?;
+    sites.iter().find_map(|&site| {
+        let (was, is) = (format_4(before, site), format_4(after, site));
+        (0..=u32::from(u16::MAX)).find(|&code| {
+            was.as_ref().and_then(|was| was.map_codepoint(code))
+                != is.as_ref().and_then(|is| is.map_codepoint(code))
+        })
+    })
+}
+
 /// The first of a simple font's codes whose glyph, asked of every subtable in the order the
 /// records list them ([`in_turn`]), `restated` answers otherwise than `data`.
 fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
@@ -565,7 +666,7 @@ fn same_tables(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> bool {
             after.get(tag).is_some_and(|written| match tag {
                 b"head" => without_adjustment(bytes) == without_adjustment(written),
                 b"glyf" => only_bit_4_cleared(bytes, written, sites.reserved),
-                b"cmap" => only_records_sorted(bytes, written, &sites.searches),
+                b"cmap" => only_records_sorted(bytes, written, sites),
                 b"hhea" => bytes == written || only_count_lowered(bytes, written, glyphs),
                 b"hmtx" => only_zeros_appended(bytes, written),
                 _ => bytes == written,
@@ -621,9 +722,9 @@ fn only_bit_4_cleared(before: &[u8], after: &[u8], reserved: &[usize]) -> bool {
 }
 
 /// Whether `after` is `before` with its encoding records in ascending order of platform and
-/// encoding, the same records, the format 4 search fields `searches` names derived, and every
-/// other byte the same.
-fn only_records_sorted(before: &[u8], after: &[u8], searches: &[usize]) -> bool {
+/// encoding, the same records, the format 4 search fields and lengths `sites` names written, and
+/// every other byte the same.
+fn only_records_sorted(before: &[u8], after: &[u8], sites: &Sites<'_>) -> bool {
     let (Some((end, was)), Some((after_end, is))) =
         (encoding_records(before), encoding_records(after))
     else {
@@ -637,7 +738,12 @@ fn only_records_sorted(before: &[u8], after: &[u8], searches: &[usize]) -> bool 
     end == after_end
         && before.len() == after.len()
         && before.get(..4) == after.get(..4)
-        && searches_derived(Cow::Borrowed(before), searches).get(end..) == after.get(end..)
+        && lengths_cut(
+            searches_derived(Cow::Borrowed(before), &sites.searches),
+            &sites.lengths,
+        )
+        .get(end..)
+            == after.get(end..)
         && keys(&was) == keys(&is)
         && is
             .windows(2)

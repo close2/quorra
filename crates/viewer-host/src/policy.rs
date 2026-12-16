@@ -463,7 +463,7 @@ pub fn may_choose_file(control: Option<&crate::form::ControlKind>) -> Result<(),
 /// read ([`ReadRefusal::Unreadable`]), or names one over [`CHOSEN_FILE_LIMIT`]
 /// ([`ReadRefusal::OverTheLimit`]).
 pub fn read_chosen(pathname: &str) -> Result<Vec<u8>, ReadRefusal> {
-    CHOSEN_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    CHOSEN_READS.with(|reads| reads.set(reads.get().saturating_add(1)));
     if pathname.is_empty() {
         return Err(ReadRefusal::Unnamed);
     }
@@ -487,19 +487,27 @@ pub fn read_chosen(pathname: &str) -> Result<Vec<u8>, ReadRefusal> {
     std::fs::read(path).map_err(unreadable)
 }
 
-/// How many times this process has asked [`read_chosen`] for a file, refusals included.
-static CHOSEN_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// How many times this thread has asked [`read_chosen`] for a file, refusals included.
+    static CHOSEN_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
-/// How many times this process has asked [`read_chosen`] for a file, a refusal counting as one.
+/// How many times the calling thread has asked [`read_chosen`] for a file, a refusal counting as
+/// one.
 ///
 /// ADR 1216's rule is one read per field a person finishes with, never one per keystroke, and
 /// ADR 3021 §1 found two windows breaking it with nothing to show it: each refused prefix was
 /// said, and each prefix that happened to name a file was read in silence. This is the count a
-/// window's test reads to hold the rule, and it is a process's because the read is the
-/// filesystem's, whichever window asked for it.
+/// window's test reads to hold the rule.
+///
+/// It is the calling thread's rather than the process's (ADR 7885). Every route to
+/// [`read_chosen`] — `commit_of`, `TypedPaths::commit` and the windows above them — hands the
+/// bytes it read back to its caller, so the read is made on the thread that asked for it and a
+/// thread's count misses none of its own reads. A process's count also took in the reads of every
+/// other test running beside the one asking, which `cargo test` runs on threads of one process.
 #[must_use]
 pub fn chosen_reads() -> usize {
-    CHOSEN_READS.load(std::sync::atomic::Ordering::Relaxed)
+    CHOSEN_READS.with(std::cell::Cell::get)
 }
 
 /// The document a **person** chose or named, held open where the core reads it.
