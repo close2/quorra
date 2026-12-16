@@ -91,8 +91,8 @@ pub(crate) fn canonicalize(
             "its value is {length} characters, past the {MAX_VALUE} this reader parses under a picture"
         ));
     }
-    for alternative in split_unquoted(picture, '|') {
-        let clauses = clauses(alternative.trim(), hint, locale, locales, Purpose::Parse)?;
+    for alternative in alternatives(picture, locale, locales)? {
+        let clauses = clauses(&alternative, hint, locale, locales, Purpose::Parse)?;
         if let Some(canonical) = parse_clauses(&clauses, input)? {
             return Ok(Some(canonical));
         }
@@ -121,13 +121,50 @@ pub(crate) fn format(
             picture.len()
         ));
     }
-    for alternative in split_unquoted(picture, '|') {
-        let clauses = clauses(alternative.trim(), hint, locale, locales, Purpose::Format)?;
+    for alternative in alternatives(picture, locale, locales)? {
+        let clauses = clauses(&alternative, hint, locale, locales, Purpose::Format)?;
         if let Some(formatted) = format::pieces(&clauses, value) {
             return Ok(Some(formatted));
         }
     }
     Ok(None)
+}
+
+/// The picture's alternatives (page 1159), a predefined clause that stands alone in its
+/// alternative replaced by its locale pattern's own alternatives, each read in the predefined
+/// clause's category and locale.
+///
+/// Page 1156 carries the predefined clauses in the `localeSet`, whose patterns are picture
+/// clauses ("The data-content is interpreted as the format of a number pattern", page 955), and a
+/// picture clause may be alternates (page 1155's "picture-clause|picture-clause"), as a locale's
+/// currency pattern `$z,zz9.99|($z,zz9.99)` is. A pattern whose alternatives a predefined clause
+/// shares its alternative with — literals or other clauses beside it — has no one reading as a
+/// sequence, and is read as one clause, which refuses the `|` by name.
+fn alternatives(picture: &str, locale: &str, locales: &LocaleSet) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for alternative in split_unquoted(picture, '|') {
+        let alternative = alternative.trim();
+        if let Some((Some(Some(category)), Some(sub), named, used)) = opener(alternative)
+            && alternative.get(used..) == Some("}")
+            && let Some((keyword, _)) = KEYWORDS.iter().find(|(_, c)| *c == Some(category))
+        {
+            // not a repair: a clause that names no locale of its own is read in the ambient one,
+            //   as `clauses` reads it.
+            let clause_locale = named.unwrap_or(locale);
+            let body = predefined(Some(category), sub, clause_locale, locales)?;
+            let parts = split_unquoted(&body, '|');
+            if parts.len() > 1 {
+                out.extend(
+                    parts
+                        .into_iter()
+                        .map(|part| format!("{keyword}({clause_locale}){{{}}}", part.trim())),
+                );
+                continue;
+            }
+        }
+        out.push(alternative.to_owned());
+    }
+    Ok(out)
 }
 
 /// What a picture is read for. Chapter 26 holds a picture read for parsing to stricter rules
@@ -383,9 +420,19 @@ fn predefined(
             };
             let pattern = locales.pattern(locale, Patterns::Number, name)?;
             Ok(if integer {
-                // not a repair: taking the text before the first period of a locale pattern, not a
-                // value the file states.
-                pattern.split('.').next().unwrap_or(pattern).to_owned()
+                // Page 1156: "The integer part of it is used for num.integer formatting" — each
+                // alternative without its radix and the fraction digits after it, the symbols
+                // that follow them (a closing bracket, a sign) kept.
+                split_unquoted(pattern, '|')
+                    .into_iter()
+                    .map(|part| match part.split_once('.') {
+                        Some((whole, after)) => {
+                            whole.to_owned() + after.trim_start_matches(['8', '9', 'z', 'Z'])
+                        }
+                        None => part.to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|")
             } else {
                 pattern.to_owned()
             })
@@ -1795,5 +1842,44 @@ mod tests {
         let refused = canonicalize("date.medium{}", None, "en_US", &locales, "1")
             .expect_err("the body is past the bound");
         assert!(refused.contains("predefined body"), "{refused}");
+    }
+
+    /// A locale's currency pattern that is two alternatives (page 1155's "picture-clause|picture-
+    /// clause"), as an `en_US` `localeSet` writes it: `num.currency{}` formats a positive value by
+    /// the first and a negative one by the second, whose brackets page 1178 writes around it, and
+    /// parses each back; `num.integer{}` takes each alternative's integer part (page 1156).
+    #[test]
+    fn a_predefined_pattern_of_alternatives_is_read_as_alternatives() {
+        let text = "<localeSet><locale name=\"en_US\"><numberPatterns>\
+            <numberPattern name=\"currency\">$z,zz9.99|($z,zz9.99)</numberPattern>\
+            <numberPattern name=\"numeric\">z,zz9.zzz|(z,zz9.zzz)</numberPattern>\
+            </numberPatterns><numberSymbols><numberSymbol name=\"decimal\">.</numberSymbol>\
+            <numberSymbol name=\"grouping\">,</numberSymbol>\
+            <numberSymbol name=\"minus\">-</numberSymbol></numberSymbols><currencySymbols>\
+            <currencySymbol name=\"symbol\">$</currencySymbol></currencySymbols></locale>\
+            </localeSet>";
+        let tree = parse(text.as_bytes()).expect("well formed");
+        let locales = LocaleSet::read(Some((&tree, 0)), None);
+        let written = |picture: &str, value: &str| {
+            format(picture, None, "en_US", &locales, value).expect("a picture this reads")
+        };
+        assert_eq!(
+            written("num.currency{}", "1234.5").as_deref(),
+            Some("$1,234.50")
+        );
+        assert_eq!(
+            written("num.currency{}", "-1234.5").as_deref(),
+            Some("($1,234.50)")
+        );
+        assert_eq!(
+            written("num.integer{}", "-1234").as_deref(),
+            Some("(1,234)")
+        );
+        let read = |input: &str| {
+            canonicalize("num.currency{}", None, "en_US", &locales, input)
+                .expect("a picture this reads")
+        };
+        assert_eq!(read("$1,234.50").as_deref(), Some("1234.50"));
+        assert_eq!(read("($1,234.50)").as_deref(), Some("-1234.50"));
     }
 }

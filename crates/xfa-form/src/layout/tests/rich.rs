@@ -1,9 +1,11 @@
 //! Rich text laid out (pages 43–46, 61 and 217–220; chapter 27), each expected value from the
 //! page named, in the fixed-pitch host's measures.
 
-use super::{laid, laid_with, named, near, sized};
+use super::{laid, laid_with, laid_with_in, named, near, sized};
 use crate::layout::{Decoration, TextRun};
+use crate::locale::LocaleSet;
 use crate::rich_text::style::Underline;
+use crate::xml::parse;
 
 const XHTML: &str = "xmlns=\"http://www.w3.org/1999/xhtml\"";
 
@@ -172,9 +174,9 @@ fn a_decoration_travels_with_its_run() {
     );
 }
 
-/// Page 222's Example 5.9, its reference written as a same-document URI and the hidden field a
-/// date: its value 2024-01-31 is inserted where the span stands, formatted by its picture (page
-/// 221) as page 164's Rule 3 displays it. A SOM expression, a URI outside the document and an id no
+/// Page 222's Example 5.9, its reference written as a same-document URI: the hidden field's value
+/// 52981.89 is inserted where the span stands, formatted by its picture `s$zz,zz9.99` (page 221)
+/// as page 164's Rule 3 displays it, so the line reads as page 222 prints it. A SOM expression, a URI outside the document and an id no
 /// container states are each declined by name and insert nothing (page 1222).
 #[test]
 fn an_embedded_field_inserts_its_formatted_value() {
@@ -187,18 +189,28 @@ fn an_embedded_field_inserts_its_formatted_value() {
              </exData></value><ui><textEdit allowRichText=\"1\"/></ui></field>"
         )
     };
-    let (template, layout) = laid_with(
+    // Page 158 has a form carry its locales resolved: the picture's currency symbol, grouping
+    // separator and radix are en_US's.
+    let locales = "<localeSet><locale name=\"en_US\"><numberSymbols>\
+                   <numberSymbol name=\"decimal\">.</numberSymbol>\
+                   <numberSymbol name=\"grouping\">,</numberSymbol>\
+                   <numberSymbol name=\"minus\">-</numberSymbol></numberSymbols>\
+                   <currencySymbols><currencySymbol name=\"symbol\">$</currencySymbol>\
+                   </currencySymbols></locale></localeSet>";
+    let tree = parse(locales.as_bytes()).expect("well formed");
+    let (template, layout) = laid_with_in(
         "",
         &format!(
-            "{}{}{}{}<field name=\"DUE\" id=\"owing\" presence=\"hidden\">\
-             <ui><dateTimeEdit/></ui><value><date/></value><format>\
-             <picture>date{{DD.MM.YYYY}}</picture></format></field>",
+            "{}{}{}{}<field name=\"AMOUNT_OWING\" id=\"owing\" presence=\"hidden\">\
+             <ui><numericEdit/></ui><value><decimal/></value><format>\
+             <picture>s$zz,zz9.99</picture></format></field>",
             embed("NOTICE", "0in", "uri", "#owing"),
-            embed("S", "1in", "som", "DUE"),
+            embed("S", "1in", "som", "AMOUNT_OWING"),
             embed("U", "2in", "uri", "http://example.org/owing"),
             embed("I", "3in", "uri", "#nowhere"),
         ),
-        "<A><DUE>2024-01-31</DUE></A>",
+        "<A><AMOUNT_OWING>52981.89</AMOUNT_OWING></A>",
+        &LocaleSet::read(Some((&tree, 0)), None),
     );
     let line = |name: &str| -> String {
         named(&template, &layout, name)
@@ -207,7 +219,7 @@ fn an_embedded_field_inserts_its_formatted_value() {
             .map(|run| run.text.as_str())
             .collect()
     };
-    assert_eq!(line("NOTICE"), "You owe us 31.01.2024! Please pay by then.");
+    assert_eq!(line("NOTICE"), "You owe us $52,981.89! Please pay by then.");
     assert_eq!(line("S"), "You owe us ! Please pay by then.");
     let said = |object: &str, words: &str| {
         layout
@@ -257,4 +269,122 @@ fn what_rich_text_does_not_set_is_declined_by_name() {
     // Pair kerning (page 1203) is said once, by its own name.
     assert!(said("K", "kerns"), "{:?}", layout.declined);
     assert!(!said("K", "chapter 27 names"), "{:?}", layout.declined);
+}
+
+/// Example 27.26 (page 1206): `tab-interval:0.5in` sets a default stop every 36 points, and
+/// `xfa-tab-count` advances by that many stops from where the text has reached — "A " ends at
+/// 10, two stops on is 72; "B " ends at 82, one stop on is 108.
+#[test]
+fn example_27_26s_tab_count_advances_by_default_stops() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"T\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"tab-interval:0.5in\">A \n<span style=\"xfa-tab-count:2\" />B \n\
+         <span style=\"xfa-tab-count:1\" />C</p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    runs_are(
+        &named(&template, &layout, "T").text,
+        &[("A", 0.0, 8.0), ("B", 72.0, 8.0), ("C", 108.0, 8.0)],
+    );
+}
+
+/// Examples 27.27 and 27.28 (page 1207): left stops place a name's left edge at the stop, a
+/// `br` restarts the cursor at the margin; a decimal stop puts the radix character's left edge at
+/// the stop ("left-aligned with the tab stop position") and the right edge of a number without
+/// one there.
+#[test]
+fn examples_27_27_and_27_28s_left_and_decimal_stops() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"L\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"tab-stops:left 0.5in left 2in\">\
+         <span style=\"xfa-tab-count:1\" />Charles <span style=\"xfa-tab-count:1\" />Porter<br />\
+         <span style=\"xfa-tab-count:1\" />Alice <span style=\"xfa-tab-count:1\" />Crawford</p>\
+         </body></exData></value></draw>\
+         <draw name=\"D\" y=\"2in\" w=\"6in\" h=\"2in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"font-family:courier;tab-stops:decimal 0.5in\">\
+         <span style=\"xfa-tab-count:1\" />1.2345<br /><span style=\"xfa-tab-count:1\" />99<br />\
+         <span style=\"xfa-tab-count:1\" />-.033<br />\
+         <span style=\"xfa-tab-count:1\" />$ 17.60 plus tax</p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    runs_are(
+        &named(&template, &layout, "L").text,
+        &[
+            ("Charles", 36.0, 8.0),
+            ("Porter", 144.0, 8.0),
+            ("Alice", 36.0, 18.0),
+            ("Crawford", 144.0, 18.0),
+        ],
+    );
+    // Five points a character: the radix after one, none, nothing and four characters.
+    runs_are(
+        &named(&template, &layout, "D").text,
+        &[
+            ("1.2345", 31.0, 152.0),
+            ("99", 26.0, 162.0),
+            ("-.033", 31.0, 172.0),
+            ("$ 17.60 plus tax", 16.0, 182.0),
+        ],
+    );
+}
+
+/// Example 2.17 (page 63) as `xfa-tab-stops`, which shares its grammar (page 1208): the room
+/// before a left stop 1cm in is filled with dots, whole repetitions on the margin's grid, "1....
+/// abcd"; a right stop puts the text's right edge at it and a centre stop its middle; and a
+/// stop the `para` states serves rich text that states none (page 1206: the container-level
+/// counterpart).
+#[test]
+fn a_leader_fills_the_room_and_right_and_centre_stops_place_their_edges() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"Dots\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"xfa-tab-stops:left leader(dots()) 1cm\">1<span \
+         style=\"xfa-tab-count:1\" />abcd</p></body></exData></value></draw>\
+         <draw name=\"RC\" y=\"1in\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"tab-stops:right 2in center 4in\"><span \
+         style=\"xfa-tab-count:1\" />right<span style=\"xfa-tab-count:1\" />mid</p></body>\
+         </exData></value></draw>\
+         <draw name=\"P\" y=\"2in\" w=\"6in\" h=\"1in\"><para tabDefault=\"1in\"/><value>\
+         <exData contentType=\"text/html\"><body {XHTML}><p>a<span \
+         style=\"xfa-tab-count:1\" />b</p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    // 1cm is 28.35 points: dots at 5, 10, 15 and 20, the one at 25 not whole before the stop.
+    runs_are(
+        &named(&template, &layout, "Dots").text,
+        &[
+            ("1", 0.0, 8.0),
+            ("....", 5.0, 8.0),
+            ("abcd", 28.346_456_7, 8.0),
+        ],
+    );
+    runs_are(
+        &named(&template, &layout, "RC").text,
+        &[("right", 119.0, 80.0), ("mid", 280.5, 80.0)],
+    );
+    runs_are(
+        &named(&template, &layout, "P").text,
+        &[("a", 0.0, 152.0), ("b", 72.0, 152.0)],
+    );
+}
+
+/// A rule leader is declined by name, its room left blank, and the text still reaches its stop.
+#[test]
+fn a_rule_leader_is_declined_by_name() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"R\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"xfa-tab-stops:left leader(rule(solid)) 1in\">1<span \
+         style=\"xfa-tab-count:1\" />a</p></body></exData></value></draw>"
+    ));
+    assert!(
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.object == "R" && remark.what.contains("rule leader")),
+        "{:?}",
+        layout.declined
+    );
+    runs_are(
+        &named(&template, &layout, "R").text,
+        &[("1", 0.0, 8.0), ("a", 72.0, 8.0)],
+    );
 }

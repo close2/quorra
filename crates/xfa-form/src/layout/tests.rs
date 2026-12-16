@@ -44,6 +44,11 @@ impl TextMetrics for Pitch {
 /// `body`, a root subform's content, inside a template whose one page area holds a content area
 /// at the origin, laid out over `data` (a `datasets` packet's `xfa:data` content, or none).
 fn laid_with(root: &str, body: &str, data: &str) -> (Template, Layout) {
+    laid_with_in(root, body, data, &LocaleSet::default())
+}
+
+/// [`laid_with`] in `locales`, the form's `localeSet`.
+fn laid_with_in(root: &str, body: &str, data: &str, locales: &LocaleSet) -> (Template, Layout) {
     let xdp = format!(
         "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template><subform name=\"A\" {root}>\
          <pageSet><pageArea name=\"X\"><medium short=\"8.5in\" long=\"11in\"/>\
@@ -52,7 +57,7 @@ fn laid_with(root: &str, body: &str, data: &str) -> (Template, Layout) {
          xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data>{data}</xfa:data>\
          </xfa:datasets></xdp:xdp>"
     );
-    laid_xdp(&xdp)
+    laid_xdp_in(&xdp, locales)
 }
 
 fn laid(body: &str) -> (Template, Layout) {
@@ -60,11 +65,15 @@ fn laid(body: &str) -> (Template, Layout) {
 }
 
 fn laid_xdp(xdp: &str) -> (Template, Layout) {
+    laid_xdp_in(xdp, &LocaleSet::default())
+}
+
+fn laid_xdp_in(xdp: &str, locales: &LocaleSet) -> (Template, Layout) {
     let tree = parse(xdp.as_bytes()).expect("well formed");
     let root = tree.first("template").expect("a template");
     let template = Template::read(&tree, root);
     let form = FormDom::from_xdp(xdp.as_bytes()).expect("merges");
-    let layout = lay_out(&template, &form, &LocaleSet::default(), &Pitch).expect("lays out");
+    let layout = lay_out(&template, &form, locales, &Pitch).expect("lays out");
     (template, layout)
 }
 

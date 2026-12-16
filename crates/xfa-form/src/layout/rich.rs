@@ -7,18 +7,20 @@
 //! run's typeface, size, weight, posture and colour, and for a paragraph's alignment, margins,
 //! first-line indent, line height and the space between paragraphs; it breaks a paragraph's lines
 //! with [`super::text`]'s one algorithm, measuring each run in its own font. Each run carries its
-//! underline and line through (page 1208), which the host draws (ADR 7845). What the subset
-//! admits and this module does not set is declined by name rather than drawn as plain text: a
-//! raised or lowered run, spaced, scaled or stretched glyphs, pair kerning, a tab, a list, a
-//! justified rich line and a property chapter 27 names that the reader does not carry out
-//! (ADR 7798).
+//! underline and line through (page 1208), which the host draws (ADR 7845), and advances each
+//! tab to its stop, filling the room it crosses with the stop's leader (pages 61–65 and 1205–1208,
+//! ADR 7869). What the subset admits and this module does not set is declined by name rather than
+//! drawn as plain text: a raised or lowered run, spaced, scaled or stretched glyphs, pair kerning,
+//! a rule leader, a list, a justified rich line and a property chapter 27 names that the reader
+//! does not carry out (ADR 7798).
 
+use super::tabs::{self, Stops};
 use super::text;
 use super::{Decoration, LineMetrics, TextMetrics, TextRun};
 use crate::rich_text::markup::{self, Embed, ListIndent, Piece, ReadPast, RichText};
 use crate::rich_text::style::{
-    Align, Block as Formatting, Character, Kerning, Linear, NORMAL_STRETCH, PAIR_KERNING, Spacing,
-    VerticalAlign,
+    Align, Block as Formatting, Character, Kerning, Leader, LeaderPattern, Linear, NORMAL_STRETCH,
+    PAIR_KERNING, Spacing, TabStop, VerticalAlign,
 };
 use crate::template::{Font, HAlign, Para, VAlign};
 
@@ -99,9 +101,8 @@ pub(super) fn read(
         if paragraph.tag.is_some() || paragraph.list != ListIndent::None {
             declined.push("holds a rich text list (page 1209), which this layout does not set yet");
         }
-        if paragraph.block.tab_interval.is_some() || !paragraph.block.tab_stops.is_empty() {
-            declined
-                .push("states rich text tab stops (page 1205), which this layout does not set yet");
+        if ruled(&paragraph.block.tab_stops) {
+            declined.push(RULE_LEADER);
         }
         if matches!(
             paragraph.block.align,
@@ -110,17 +111,13 @@ pub(super) fn read(
             declined.push("justifies rich text (page 1190), which this layout does not spread yet");
         }
         for piece in &paragraph.pieces {
-            match piece {
-                Piece::Text(_, character) => declined.extend(unset(character)),
-                Piece::Tab(_) => declined.push(
-                    "holds a rich text tab (page 1205), whose stops this layout does not set yet",
-                ),
-                Piece::Break | Piece::Embed(_) => {}
+            if let Piece::Text(_, character) = piece {
+                declined.extend(unset(character));
             }
         }
     }
-    if rich.body.tab_interval.is_some() || !rich.body.tab_stops.is_empty() {
-        declined.push("states rich text tab stops (page 1205), which this layout does not set yet");
+    if ruled(&rich.body.tab_stops) {
+        declined.push(RULE_LEADER);
     }
     if rich.body.margins[0] != Linear::default() || rich.body.margins[2] != Linear::default() {
         declined.push(
@@ -134,6 +131,20 @@ pub(super) fn read(
     declined.sort_unstable();
     declined.dedup();
     Ok(Read { rich, declined })
+}
+
+/// What a tab stop whose leader is a rule is declined by: chapter 2 has the rule drawn "in the
+/// current text color" (page 63), a line this layout's runs of characters cannot carry.
+pub(super) const RULE_LEADER: &str = "fills a tab's room with a rule leader (page 63), which this \
+                                      layout does not draw yet; the room is left blank";
+
+/// Whether any of `stops` fills its room with a rule.
+pub(super) fn ruled(stops: &[TabStop]) -> bool {
+    stops.iter().any(|stop| {
+        stop.leader
+            .as_ref()
+            .is_some_and(|leader| matches!(leader.pattern, LeaderPattern::Rule { .. }))
+    })
 }
 
 /// What `character` states that this module does not set, each by name.
@@ -159,9 +170,6 @@ fn unset(character: &Character) -> Vec<&'static str> {
     }
     if character.kerning != Kerning::None {
         unset.push("kerns rich text by its pairs (page 1203), which this layout does not set yet");
-    }
-    if character.tab_count > 0 {
-        unset.push("holds a rich text tab (page 1205), whose stops this layout does not set yet");
     }
     unset
 }
@@ -213,10 +221,11 @@ fn points(size: f64) -> f32 {
     points
 }
 
-/// One run of a line: characters in one font.
+/// One run of a line: characters in one font, `x` past where the line starts.
 struct Segment {
     text: String,
     font: Font,
+    x: f64,
     advance: f64,
     decoration: Decoration,
 }
@@ -301,14 +310,16 @@ fn resolve(formatting: &Formatting, body: &Formatting, para: &Para, size: f64) -
 }
 
 /// `read` measured: each paragraph's records broken into lines no wider than `limit` less the
-/// paragraph's margins, where there is a limit (pages 56 and 58). `unread_breaks` is set where a
-/// broken record holds a character whose own UAX #14 opportunities are not taken.
+/// paragraph's margins, where there is a limit (pages 56 and 58), a record that holds a tab laid
+/// out stop by stop ([`tabbed`]). `radix` is the character a decimal stop aligns. `unread_breaks`
+/// is set where a broken record holds a character whose own UAX #14 opportunities are not taken.
 pub(super) fn measure(
     read: &Read,
     metrics: &dyn TextMetrics,
     font: &Font,
     para: &Para,
     limit: Option<f64>,
+    radix: char,
     unread_breaks: &mut bool,
 ) -> Block {
     let rich = &read.rich;
@@ -317,6 +328,15 @@ pub(super) fn measure(
     for (index, paragraph) in rich.paragraphs.iter().enumerate() {
         let strut = font_of(&paragraph.strut, font);
         let resolved = resolve(&paragraph.block, &rich.body, para, strut.size);
+        // Page 45: the markup's stops and interval where it states them, the `para`'s otherwise
+        // (pages 61 and 1206 make them the container-level counterparts).
+        let stated: &[TabStop] = if paragraph.block.tab_stops.is_empty() {
+            &para.tab_stops
+        } else {
+            &paragraph.block.tab_stops
+        };
+        let interval = paragraph.block.tab_interval.or(para.tab_default);
+        let stops = Stops::new(stated, interval, points(strut.size));
         // Page 61: between lines of different paragraphs the greater of the one's space below
         // and the other's above; nothing above the first.
         let mut above = previous_below.map_or(0.0, |below| below.max(resolved.above));
@@ -324,23 +344,22 @@ pub(super) fn measure(
         let room = limit.map(|limit| limit - resolved.left - resolved.right);
         let mut first = true;
         for record in records(&paragraph.pieces, font) {
-            let advance = |start: usize, end: usize| record.advance(metrics, start, end);
             let indent = if first { resolved.indent } else { 0.0 };
-            let broken = match room {
-                Some(room) => text::break_measured(&record.text, room - indent, room, &advance),
-                None => vec![(0, record.text.len())],
+            let built = if record.tabs.is_empty() {
+                let built = untabbed(&record, metrics, room, indent, resolved.align);
+                *unread_breaks |=
+                    built.len() > 1 && text::unread_break_class(&record.text).is_some();
+                built
+            } else {
+                let laid = tabbed(&record, metrics, &stops, room, indent, radix, &strut);
+                *unread_breaks |=
+                    laid.len() > 1 && text::unread_break_class(&record.text).is_some();
+                laid
             };
-            *unread_breaks |= broken.len() > 1 && text::unread_break_class(&record.text).is_some();
-            for (start, end) in broken {
-                let indent = if first { resolved.indent } else { 0.0 };
-                first = false;
-                let units_end = record.text.get(start..end).map_or(end, |line| {
-                    start.saturating_add(line.trim_end_matches(text::breaks_after).len())
-                });
-                // The white space a line ends in is not drawn, so it carries no decoration
-                // (CSS 2.1 section 16.6.1 removes it, and with it the underline beneath it).
-                let segments = record.segments(metrics, start, units_end);
-                let line_metrics = segments
+            first = false;
+            for line in built {
+                let line_metrics = line
+                    .segments
                     .iter()
                     .map(|segment| metrics.line(&segment.font))
                     // not a repair: a line holding no characters is as tall as its paragraph's
@@ -357,16 +376,16 @@ pub(super) fn measure(
                         stated.max(line_metrics.height())
                     });
                 lines.push(Line {
-                    segments,
+                    segments: line.segments,
                     paragraph: index,
-                    advance: advance(start, end),
-                    reach: advance(start, units_end),
+                    advance: line.advance,
+                    reach: line.reach,
                     metrics: line_metrics,
                     height,
                     above,
-                    left: resolved.left + indent,
+                    left: resolved.left + line.indent,
                     right: resolved.right,
-                    align: resolved.align,
+                    align: line.align,
                 });
                 above = 0.0;
             }
@@ -390,11 +409,223 @@ pub(super) fn measure(
     }
 }
 
+/// A record that holds no tab broken into lines (pages 56 and 58): the first no wider than `room`
+/// less `indent`, the rest no wider than `room`, each at its paragraph's `align`ment, its runs
+/// one after another.
+fn untabbed(
+    record: &Record,
+    metrics: &dyn TextMetrics,
+    room: Option<f64>,
+    indent: f64,
+    align: HAlign,
+) -> Vec<Built> {
+    let advance = |start: usize, end: usize| record.advance(metrics, start, end);
+    let broken = match room {
+        Some(room) => text::break_measured(&record.text, room - indent, room, &advance),
+        None => vec![(0, record.text.len())],
+    };
+    let mut built = Vec::with_capacity(broken.len());
+    for (start, end) in broken {
+        let units_end = record.text.get(start..end).map_or(end, |line| {
+            start.saturating_add(line.trim_end_matches(text::breaks_after).len())
+        });
+        // The white space a line ends in is not drawn, so it carries no decoration
+        // (CSS 2.1 section 16.6.1 removes it, and with it the underline beneath it).
+        let mut segments = record.segments(metrics, start, units_end);
+        let mut x = 0.0;
+        for segment in &mut segments {
+            segment.x = x;
+            x += segment.advance;
+        }
+        built.push(Built {
+            segments,
+            indent: if built.is_empty() { indent } else { 0.0 },
+            advance: advance(start, end),
+            reach: advance(start, units_end),
+            align,
+        });
+    }
+    built
+}
+
+/// One line of a record before it is placed: its runs, each at its offset from where the line
+/// starts, the indent it starts at from the paragraph's margin, how far it advances and how far
+/// its last unit reaches, and its alignment.
+struct Built {
+    segments: Vec<Segment>,
+    indent: f64,
+    advance: f64,
+    reach: f64,
+    align: HAlign,
+}
+
+/// A record that holds a tab laid out stop by stop (pages 61–62 and 1205–1207, ADR 7869): the text
+/// before the first tab from where the line starts, `indent` in from the margin; each tab advancing
+/// by its count of `stops` from where the text before it ends (page 1206), the text after it set
+/// against the stop it reaches by the stop's alignment, and the room it crosses filled with the
+/// stop's leader (page 63). Text that passes `room` breaks as any record does, the rest of the
+/// line its first line's room, and a line after a break starts again at the margin, as a `br`
+/// restarts the cursor (page 1207).
+///
+/// Two choices the chapters leave open (ADR 7869): a tab whose text's first unit would pass the
+/// room starts a new line at the margin rather than splitting the unit at the stop, and a line
+/// that holds a tab is set from its margin whatever the paragraph's alignment, its stops being
+/// distances from that margin.
+fn tabbed(
+    record: &Record,
+    metrics: &dyn TextMetrics,
+    stops: &Stops<'_>,
+    room: Option<f64>,
+    indent: f64,
+    radix: char,
+    strut: &Font,
+) -> Vec<Built> {
+    let fresh = |indent: f64| Built {
+        segments: Vec::new(),
+        indent,
+        advance: 0.0,
+        reach: 0.0,
+        align: HAlign::Left,
+    };
+    let mut built = Vec::new();
+    let mut line = fresh(indent);
+    // Where the text has reached, from the margin (page 1207: "The cursor position starts at the
+    // left margin").
+    let mut cursor = indent;
+    let starts = std::iter::once(0).chain(record.tabs.iter().map(|tab| tab.at));
+    let ends = record
+        .tabs
+        .iter()
+        .map(|tab| tab.at)
+        .chain(std::iter::once(record.text.len()));
+    for (group, (start, end)) in starts.zip(ends).enumerate() {
+        // not a repair: `start` and `end` are the record's own tab positions, character
+        //   boundaries of its text, not values the file states.
+        let part = record.text.get(start..end).unwrap_or_default();
+        let advance = |from: usize, to: usize| {
+            record.advance(
+                metrics,
+                start.saturating_add(from),
+                start.saturating_add(to),
+            )
+        };
+        let units = part.trim_end_matches(text::breaks_after).len();
+        if let Some(tab) = group.checked_sub(1).and_then(|at| record.tabs.get(at)) {
+            let reach = advance(0, units);
+            let to_radix = part.find(radix).map(|at| advance(0, at));
+            if let Some(stop) = stops.advance(cursor, tab.count) {
+                let x = tabs::place(&stop, cursor, reach, to_radix);
+                let first_unit = part
+                    .find(text::breaks_after)
+                    .map_or(reach, |at| advance(0, at));
+                if room.is_some_and(|room| x + first_unit > room) && !line.segments.is_empty() {
+                    built.push(std::mem::replace(&mut line, fresh(0.0)));
+                    cursor = 0.0;
+                } else {
+                    if let Some(leader) = stop.leader {
+                        let font = record.font_at(start, strut);
+                        line.segments.extend(leader_runs(
+                            leader,
+                            cursor,
+                            x,
+                            line.indent,
+                            &font,
+                            metrics,
+                        ));
+                    }
+                    cursor = x;
+                }
+            }
+        }
+        if part.is_empty() {
+            continue;
+        }
+        let broken = match room {
+            Some(room) => text::break_measured(part, room - cursor, room, &advance),
+            None => vec![(0, part.len())],
+        };
+        for (piece, (from, to)) in broken.into_iter().enumerate() {
+            if piece > 0 {
+                built.push(std::mem::replace(&mut line, fresh(0.0)));
+                cursor = 0.0;
+            }
+            let units_to = part.get(from..to).map_or(to, |text| {
+                from.saturating_add(text.trim_end_matches(text::breaks_after).len())
+            });
+            let mut x = cursor - line.indent;
+            for mut segment in record.segments(
+                metrics,
+                start.saturating_add(from),
+                start.saturating_add(units_to),
+            ) {
+                segment.x = x;
+                x += segment.advance;
+                line.segments.push(segment);
+            }
+            if units_to > from {
+                line.reach = x;
+            }
+            cursor += advance(from, to);
+            line.advance = cursor - line.indent;
+        }
+    }
+    built.push(line);
+    built
+}
+
+/// A leader's runs across `from` to `to`, distances from the margin, as offsets from a line that
+/// starts `indent` in: its pattern in `font` at each whole repetition [`tabs::cycles`] lays down,
+/// a repetition being the larger of the pattern's own width and `leaderPatternWidth` (page 64).
+/// `dots()` is drawn as the font's full stop, which page 63 permits ("free to draw the rule
+/// graphically or using text"); a rule is declined by name when the text is read.
+fn leader_runs(
+    leader: &Leader,
+    from: f64,
+    to: f64,
+    indent: f64,
+    font: &Font,
+    metrics: &dyn TextMetrics,
+) -> Vec<Segment> {
+    let pattern = match &leader.pattern {
+        LeaderPattern::Dots => ".",
+        LeaderPattern::Content(content) => content.as_str(),
+        LeaderPattern::Rule { .. } => return Vec::new(),
+    };
+    let own = metrics.advance(font, pattern);
+    // not a repair: a leader that states no `leaderPatternWidth` repeats at its pattern's own
+    //   width (page 64).
+    let stated = leader
+        .width
+        .map_or(0.0, |width| f64::from(width.at(points(font.size))));
+    let cycle = own.max(stated);
+    let starts = tabs::cycles(from, to, cycle);
+    let run = |at: f64, text: String| Segment {
+        advance: metrics.advance(font, &text),
+        text,
+        font: font.clone(),
+        x: at - indent,
+        decoration: Decoration::default(),
+    };
+    // A pattern that fills its repetition is one run of all of them; one padded with blank space
+    // is a run for each.
+    if own >= cycle {
+        starts
+            .first()
+            .map_or_else(Vec::new, |&at| vec![run(at, pattern.repeat(starts.len()))])
+    } else {
+        starts
+            .into_iter()
+            .map(|at| run(at, pattern.to_owned()))
+            .collect()
+    }
+}
+
 impl Block {
     /// The block set in `region` (pages 58–61): `text-valign`, or the `para`'s `vAlign`, places
     /// it in the region's height; each line lies between its paragraph's margins and is placed
     /// there by its alignment, each run at the advance of the runs before it, on the line's
-    /// baseline — its tallest font's descent above the bottom of its height (ADR 7581).
+    /// baseline — its tallest font's descent above the bottom of its height (ADR 7581) — each run
+    /// where the line's measure put it.
     pub(super) fn set(self, region: super::Rect, para: &Para) -> Vec<(TextRun, usize)> {
         // not a repair: a body that states no `text-valign` leaves the `para`'s (page 45).
         let mut y = match self.v_align.unwrap_or(para.v_align) {
@@ -409,26 +640,24 @@ impl Block {
             y += line.height;
             let left = region.x + line.left;
             let right = region.right() - line.right;
-            let mut x = match line.align {
+            let x = match line.align {
                 HAlign::Right => right - line.reach,
                 HAlign::Center => left + (right - left - line.reach) / 2.0,
                 // A justified rich line is declined by name when it is read, and set at the left.
                 HAlign::Left | HAlign::Justify | HAlign::JustifyAll | HAlign::Radix => left,
             };
             for segment in line.segments {
-                let advance = segment.advance;
                 runs.push((
                     TextRun {
                         text: segment.text,
                         font: segment.font,
-                        x,
+                        x: x + segment.x,
                         baseline,
-                        advance,
+                        advance: segment.advance,
                         decoration: segment.decoration,
                     },
                     line.paragraph,
                 ));
-                x += advance;
             }
         }
         runs
@@ -436,10 +665,18 @@ impl Block {
 }
 
 /// One record of a paragraph — the characters between two `br`s (page 56: a record ends at a
-/// line break) — and the font of each byte range of it.
+/// line break) — the font of each byte range of it, and its tabs.
 struct Record {
     text: String,
     spans: Vec<Span>,
+    tabs: Vec<Tab>,
+}
+
+/// A tab in a record: the byte it stands before and how many stops it advances by (page 1206's
+/// `xfa-tab-count`).
+struct Tab {
+    at: usize,
+    count: u16,
 }
 
 /// One byte range of a record set in one font, with the lines its markup draws with it.
@@ -471,11 +708,23 @@ impl Record {
                 (!part.is_empty()).then(|| Segment {
                     text: part.to_owned(),
                     font: span.font.clone(),
+                    x: 0.0,
                     advance: metrics.advance(&span.font, part),
                     decoration: span.decoration,
                 })
             })
             .collect()
+    }
+
+    /// The font of the text at byte `at` — the text after a tab there, or where nothing follows
+    /// it the text before — and `strut`, the paragraph's own, where the record holds none. Page
+    /// 1208 sets a leader on the baseline of the text that precedes and follows it.
+    fn font_at(&self, at: usize, strut: &Font) -> Font {
+        self.spans
+            .iter()
+            .find(|span| span.to > at)
+            .or_else(|| self.spans.last())
+            .map_or_else(|| strut.clone(), |span| span.font.clone())
     }
 }
 
@@ -484,6 +733,7 @@ fn records(pieces: &[Piece], root: &Font) -> Vec<Record> {
     let mut records = vec![Record {
         text: String::new(),
         spans: Vec::new(),
+        tabs: Vec::new(),
     }];
     for piece in pieces {
         match piece {
@@ -507,10 +757,18 @@ fn records(pieces: &[Piece], root: &Font) -> Vec<Record> {
             Piece::Break => records.push(Record {
                 text: String::new(),
                 spans: Vec::new(),
+                tabs: Vec::new(),
             }),
-            // A tab is declined by name when the text is read, and an embedded object is
-            // replaced by its text there.
-            Piece::Tab(_) | Piece::Embed(_) => {}
+            Piece::Tab(count) => {
+                if let Some(record) = records.last_mut() {
+                    record.tabs.push(Tab {
+                        at: record.text.len(),
+                        count: *count,
+                    });
+                }
+            }
+            // An embedded object is replaced by its text when the text is read.
+            Piece::Embed(_) => {}
         }
     }
     records

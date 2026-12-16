@@ -23,6 +23,7 @@
 use crate::xml::{Element, Tree};
 
 use super::{Noted, Presence, note};
+use crate::rich_text::style::{Linear, TabStop, tab_stops};
 
 /// Points in an inch (XFA 3.3 page 37: a point is exactly 1/72 inch).
 const POINTS_PER_INCH: f64 = 72.0;
@@ -527,6 +528,16 @@ pub struct Para {
     /// `widows`: the fewest lines of a paragraph a split carries below itself (pages 291 and
     /// 803); zero, its default, means one.
     pub widows: u32,
+    /// `tabDefault`: the distance between default tab stops, where it states one (page 802:
+    /// "The default is not to set default tab stops").
+    pub tab_default: Option<Linear>,
+    /// `tabStops`: the stops at stated distances from the left margin, each with its alignment
+    /// and leader, in chapter 2's grammar (pages 61–64), which chapter 27's `xfa-tab-stops`
+    /// shares (page 1208).
+    pub tab_stops: Vec<TabStop>,
+    /// Whether a `tabStops` leader asks to be aligned to the page, which this layout lays on the
+    /// margin's grid instead and says so.
+    pub leader_to_page: bool,
 }
 
 impl Para {
@@ -579,6 +590,27 @@ impl Para {
             }),
         };
         let (orphans, widows) = (lines("orphans"), lines("widows"));
+        // Page 802: an absent or empty `tabDefault` sets no default stops.
+        let tab_default = match para.attribute("tabDefault").map(str::trim) {
+            None | Some("") => None,
+            Some(value) => match measurement(value) {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "a tab interval in points is far inside f32's range and precision"
+                )]
+                Some(points) if points > 0.0 => Some(Linear::points(points as f32)),
+                // not a repair: a zero interval states no stops, which is the default's meaning.
+                Some(_) => None,
+                None => {
+                    note(noted, Noted::AttributeUnusable);
+                    None
+                }
+            },
+        };
+        // A stop's relative lengths are the container's font's ems, taken when it is laid out.
+        let (tab_stops, leader_to_page) = para
+            .attribute("tabStops")
+            .map_or_else(Default::default, |value| tab_stops(value, Linear::ROOT));
         Self {
             h_align,
             v_align,
@@ -590,6 +622,9 @@ impl Para {
             text_indent,
             orphans,
             widows,
+            tab_default,
+            tab_stops,
+            leader_to_page,
         }
     }
 }

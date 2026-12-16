@@ -825,7 +825,7 @@ fn block_property(
 /// read left to right are `right` and `left`. A leader's `leaderAlignment` of `page` aligns its
 /// cycles as though the leader began at the page's right edge, an edge a field's appearance does
 /// not know; its cycles are laid on the margin's grid as `none`'s are, and the alignment is said.
-fn tab_stops(value: &str, size: Linear) -> (Vec<TabStop>, bool) {
+pub(crate) fn tab_stops(value: &str, size: Linear) -> (Vec<TabStop>, bool) {
     let mut stops = Vec::new();
     let mut page_aligned = false;
     let mut leader: Option<Leader> = None;

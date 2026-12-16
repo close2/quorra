@@ -113,6 +113,11 @@ use crate::template::{
     Widget, measurement,
 };
 
+/// What a `tabStops` leader aligned to the page is declined by (page 64's `leaderAlignment`):
+/// this layout lays every leader's repetitions on its paragraph's margin.
+const LEADER_TO_PAGE: &str = "aligns a tab leader to the page (page 64), which this layout lays \
+                              on the paragraph's margin instead";
+
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
 /// declined with: pages 283–284 give `hAlign` in `lr-tb` and `rl-tb` parents only as examples
 /// whose results are figures, and no sentence of the text says where such a member lies.
@@ -1962,6 +1967,13 @@ impl Run<'_> {
         para: &Para,
         limit: Option<f64>,
     ) -> Measured {
+        if rich::ruled(&para.tab_stops) {
+            self.declined(object, rich::RULE_LEADER);
+        }
+        if para.leader_to_page {
+            self.declined(object, LEADER_TO_PAGE);
+        }
+        let radix = self.radix(object);
         let mut unread_breaks = false;
         let block = rich::measure(
             read,
@@ -1969,12 +1981,36 @@ impl Run<'_> {
             object.font,
             para,
             limit,
+            radix,
             &mut unread_breaks,
         );
         if unread_breaks {
             self.declined(object, UNREAD_BREAKS);
         }
         Measured::Rich(block)
+    }
+
+    /// The radix character a decimal tab stop aligns in `object`'s text: the decimal symbol of the
+    /// locale its nearest container states, or of the prevailing one (page 62: "“.” or “,”
+    /// depending upon the locale"). Chapter 27 leaves the choice to the implementation for rich
+    /// text (page 1207: "The determination of the appropriate radix character for the locale is
+    /// implementation-defined"), and a `draw`, which names no container here, takes the
+    /// prevailing locale's (ADR 7869).
+    fn radix(&self, object: &Object<'_>) -> char {
+        let stated = match object.source {
+            Source::Container { template, .. } | Source::Laid(template) => {
+                self.template.locale(template)
+            }
+            Source::PageArea(_) | Source::ContentArea(_) | Source::Draw(_) => None,
+        };
+        let locale = self.locales.prevailing(stated);
+        // not a repair: page 1207 leaves the radix to the implementation, and where the
+        //   `localeSet` states no decimal symbol the one page 62 names first stands for it.
+        self.locales
+            .symbol(&locale, false, "decimal")
+            .ok()
+            .and_then(|symbol| symbol.chars().next())
+            .unwrap_or('.')
     }
 
     /// Records that `object` holds `what`, which this layout does not place.
@@ -2453,6 +2489,7 @@ mod leaders;
 mod paginate;
 mod rich;
 mod table;
+mod tabs;
 
 #[cfg(test)]
 mod tests;
