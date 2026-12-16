@@ -52,8 +52,8 @@ const GENEROUS: u64 = 1 << 30;
 ///
 /// At one cell per device pixel the producer's cell centres coincide with the pixel
 /// centres, so the pattern's bilinear filter reads each texel exactly and only eight-bit
-/// quantisation remains. The old fixed 128-cell grid is eleven levels away at the waves'
-/// inflections, so the two regimes cannot be confused.
+/// quantisation remains. A fixed 128-cell grid is up to six levels away (5.6, at the waves'
+/// crests and troughs), so the two regimes cannot be confused.
 const TOLERANCE: i32 = 3;
 
 /// The channel values the closed form gives at the centre of device pixel `(x, y)`.
@@ -76,8 +76,9 @@ fn at(raster: &Raster, x: u32, y: u32) -> (u8, u8, u8) {
 
 /// §8.7.4.5.2's "the colour at every point in the domain", checked against the arithmetic.
 ///
-/// The sample points walk across the waves, so among them are points near the inflections
-/// where linear interpolation between the old grid's cells is furthest from the function.
+/// The sample points walk across the waves, so among them are points near the crests and
+/// troughs, where linear interpolation between a 128-cell grid's cells is furthest from the
+/// function.
 #[test]
 fn a_sampled_shading_carries_the_functions_value_at_each_device_pixel() {
     let list = sampled_shading();

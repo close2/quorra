@@ -82,7 +82,8 @@ impl MediaWorker {
 
     /// [`Self::decode_mp4_video_timed`] begun at the last sync sample presented at or before
     /// `from` rather than at the track's start — where a paused clip resumes (ADR 3555). A sync
-    /// sample is one "from which decoding may start" without what came before it, so the pictures
+    /// sample (ISO/IEC 14496-12 section 3.1.16) starts a new independent sequence of samples, so
+    /// decoding from it needs nothing that came before it, and the pictures
     /// from it on are the stream's own; those presented before `from` are still handed on, and the
     /// caller drops them. A `from` of zero decodes the whole track.
     ///

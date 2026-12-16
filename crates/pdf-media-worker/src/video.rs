@@ -12,9 +12,10 @@
 //!
 //! The decoder answers each access unit in decoding order with the picture it decoded. ITU-T H.264
 //! outputs pictures in increasing picture order count between instantaneous decoding refreshes
-//! (Annex C's bumping process, C.4.5), and holds at most `max_dec_frame_buffering` of them, which
-//! Annex A's level limits (A.3.1, A.3.2) bound at sixteen frames for every level. ITU-T H.264 is not
-//! held in `doc/`; these are cited, not quoted. So a session holds pictures until it holds more
+//! (Annex C's bumping process, C.4.5.3), and holds at most `max_dec_frame_buffering` of them, which
+//! Annex A's level limits (A.3.1 item h, A.3.2 item f) bound by `MaxDpbFrames`, itself at most
+//! sixteen for every level. Rec. ITU-T H.264 (V16) (06/2026) is held as
+//! `doc/ITU-T-H.264-202606.pdf` (ADR 3537); these clauses are cited, not quoted. So a session holds pictures until it holds more
 //! than [`REORDER_FRAMES`], then outputs the one of lowest order count; at an IDR access unit and
 //! at the stream's end it outputs every picture it holds, in order. Holding the bound rather than
 //! the stream's own `max_num_reorder_frames` costs latency and memory and never order; a stream

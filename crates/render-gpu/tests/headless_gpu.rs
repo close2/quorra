@@ -1117,8 +1117,9 @@ fn cpu_and_gpu_agree_on_a_shadings_background() {
 
     // Agreement about a page with no wash on it would be agreement about nothing, so the CPU
     // raster is checked against the clause where the wash is the only thing that can be. Page
-    // (15, 15) is inside the top-left quadrant's fill and left of the axial band's start, which
-    // Table 77 makes the background and `/Extend [false false]` leaves unpainted without it.
+    // Device pixel (15, 15) is page (15, 185), inside the top-left quadrant's fill and left of
+    // the mesh's first vertex at x = 20.5, a point no triangle reaches, which Table 77's
+    // `/Background` paints and nothing else would.
     let at = (15 * cpu.width as usize + 15) * 4;
     let pixel = &cpu.data[at..at + 4];
     // `WASH` is rgb(0, 0.6, 0.6): a red of nothing, a green and blue of 153 to a level.

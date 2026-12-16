@@ -1,5 +1,6 @@
 //! The two group constructions ADR 0327 gives the oracle, each against the clause's own
-//! arithmetic.
+//! arithmetic where the page's blend and averaging are concerned, and against the scene's
+//! own sixteen-corner space where an absolute level is.
 //!
 //! `CLAUDE.md` keeps `render-cpu` as the correctness oracle, and neither construction is
 //! drawn by the other two backends — both refuse each by name, and the refusals are tested
@@ -345,7 +346,9 @@ fn a_clipped_knockout_element_replaces_nothing_outside_its_clip() {
 /// The inner fill's right edge sits at x = 80.5, so device column 80 has coverage ½ and
 /// carries a quarter of each ink; the expectation is the same grid evaluated at
 /// `(¼, ¼, ¼, ¼)`, computed here from the scene's own space rather than copied from any
-/// output.
+/// output. That is the conversion the backend resolves through, so this pixel is checked
+/// for the quarter-ink composite it carries and not independently of the conversion; the
+/// half-ink pixel has the independent band of ADR 0251's 76.0.
 #[test]
 fn a_group_with_its_own_blending_space_composites_in_it() {
     let list = test_scenes::group_in_its_own_blending_space();

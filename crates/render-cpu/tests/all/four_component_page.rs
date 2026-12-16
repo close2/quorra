@@ -1,8 +1,11 @@
 //! §11.4.7's page composited in a four-component blending colour space, on the oracle.
 //!
 //! `CLAUDE.md` keeps `render-cpu` as the correctness oracle, so the numbers the other
-//! backends are held to are established here — against the clause's own arithmetic rather
-//! than against a golden file. ISO 32000-2 §11.4.7:
+//! backends are held to are established here. What a pixel is checked against is two things.
+//! The blend and the averaging come from the clause's arithmetic, below. The absolute levels
+//! come from the sixteen corners of `test_scenes`'s `PROCESS_INKS`, the fixture's own table of
+//! process inks, which is a choice and not something a clause states: the levels move if those
+//! corners move, and the arithmetic does not. ISO 32000-2 §11.4.7:
 //!
 //! > All page-level compositing shall be done in the default blending colour space of the
 //! > page, and the entire result shall then, if the colour spaces are not equivalent, be

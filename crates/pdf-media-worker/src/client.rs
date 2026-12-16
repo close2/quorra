@@ -323,8 +323,13 @@ impl MediaWorker {
         }
         let at_most = samples.checked_div(u64::from(format.channels));
         let unit = usize::try_from(format.whole_frames_unit()).unwrap_or(usize::MAX);
-        // At most `MAX_RUN_BYTES`, cut on a frame: a unit is at most 65,535 channels of 32 bits,
-        // 262,140 bytes, under the run's 262,144, so one unit always fits.
+        // At most `MAX_RUN_BYTES`, cut on a whole number of units. A unit is the fewest bytes
+        // that hold whole frames, `frame_bits / gcd(frame_bits, 8)` of them. When the frame is a
+        // multiple of eight bits the unit is `frame_bits / 8` bytes, at most 262,140 (65,535
+        // channels of 32 bits), under the run's 262,144, so it fits. A frame that is not (65,535
+        // channels of 31 bits is 2,031,585 bits, a unit of 2,031,585 bytes) can make the unit pass
+        // 262,144; the run is then that one unit, and the wire's size limit refuses it in the
+        // wire's terms, not in Table 305's.
         let run_len = MAX_RUN_BYTES
             .checked_div(unit)
             .unwrap_or(1)

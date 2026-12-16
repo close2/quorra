@@ -1457,11 +1457,14 @@ pub fn patch_mesh() -> DisplayList {
 /// across each axis of the unit domain, red across and green down, over a constant blue.
 ///
 /// Twelve is chosen against the grid this scene used to be resolved at: interpolating a
-/// wave of twelve periods linearly between 128 samples is off by up to
-/// `(1/127)²/8 × (24π)² ≈ 0.044` of full scale — eleven eight-bit levels — where sampling
-/// it at one cell per device pixel of [`sampled_shading`]'s 400-pixel domain is off by under
-/// a level. A defect that resolves the grid anywhere but at the device is that many levels
-/// from the closed form, which is what makes the scene's exact-value tests able to fail.
+/// wave of twelve periods linearly between 128 samples (127 intervals of width `h = 1/127`)
+/// is off by up to `h²/8 × max|f″|`, and `f = 0.5 + 0.5 sin(24πv)` has `|f″| = 0.5 (24π)² |sin|`,
+/// so the bound is `(1/127)²/8 × 0.5 × (24π)² ≈ 0.022` of full scale — about six eight-bit
+/// levels (5.6) — reached at the crests and troughs, where `|sin| = 1`, and zero at the
+/// inflections, where `f″` is zero. Sampling it at one cell per device pixel of
+/// [`sampled_shading`]'s 400-pixel domain is off by under a level (`h = 1/400`, 0.57). A
+/// defect that resolves the grid anywhere but at the device can be that many levels from the
+/// closed form, which is what makes the scene's exact-value tests able to fail.
 #[must_use]
 pub fn sampled_colour_at(x: f32, y: f32) -> Color {
     let wave = |v: f32| 0.5 + 0.5 * (v * 12.0 * std::f32::consts::TAU).sin();
@@ -1555,7 +1558,7 @@ pub const SAMPLED_PAGE: f32 = 420.0;
 ///
 /// The unit domain is drawn across 400 of the page's 420 units, which is the magnitude
 /// where a grid fixed when the display list was built stops being the function: at 128
-/// cells the waves of [`sampled_colour_at`] interpolate eleven levels wrong, and at one
+/// cells the waves of [`sampled_colour_at`] interpolate up to six levels wrong, and at one
 /// cell per device pixel they are exact to a level. The filled shape ends in a diagonal
 /// edge, so the comparison also covers the pixels where the two constructions the backends
 /// use — a padded pattern on the CPU, an image clipped to the path on raster — meet
@@ -1653,9 +1656,11 @@ pub fn shading_background_stroked() -> DisplayList {
     shading_background_painted(Mark::Through)
 }
 
-/// The device row through the middle of each [`shading_background_stroked`] stroke at scale 1, top
-/// row of quadrants then bottom: the strokes run along page y = 52.5 and 147.5, the middles of the
-/// quadrants' squares, which are the centres of rows 52 and 147.
+/// The device row through the middle of each [`shading_background_stroked`] stroke at scale 1, the
+/// page's upper row of quadrants (the mesh and the sampled shading) then its lower one (the axial
+/// and the radial): the strokes run along page y = 147.5 and 52.5, the middles of the quadrants'
+/// squares, and a device row counts down from the page's top, so they are the centres of rows 52
+/// and 147.
 pub const BACKGROUND_STROKES: [u32; 2] = [52, 147];
 
 /// [`WASH`] as the eight-bit RGB a backend paints it: 0, 0.6 and 0.6 of 255.
@@ -1666,7 +1671,8 @@ fn shading_background_painted(mark: Mark) -> DisplayList {
     let mut list = DisplayList::new(Size::new(200.0, 200.0));
     let ramp = || pdf_render::Ramp::sample(|t| Color::rgb(1.0 - t, 0.0, t));
 
-    // Top left: an axial band 32.5 units wide inside an 85-unit square, extended at neither
+    // Bottom left (page y runs upward, so the squares at y 10 to 95 are the lower row): an axial
+    // band 32.5 units wide inside an 85-unit square, extended at neither
     // end, so the wash is everything to the left of x = 33.5 and right of x = 66.
     list.push(mark.painting(
         (10.0, 10.0, 95.0, 95.0),
@@ -1683,7 +1689,7 @@ fn shading_background_painted(mark: Mark) -> DisplayList {
         })),
     ));
 
-    // Top right: two nested circles, neither end extended, so the wash is the square minus
+    // Bottom right: two nested circles, neither end extended, so the wash is the square minus
     // the outer disc. Nested rather than a cone on purpose — this is the geometry a gradient
     // library *can* express, and it is therefore the quadrant that would catch a backend
     // keeping its own gradient and losing the wash.
@@ -1704,8 +1710,9 @@ fn shading_background_painted(mark: Mark) -> DisplayList {
         })),
     ));
 
-    // Bottom left: two triangles covering the left half of the square, so the wash is its
-    // right half plus the sliver above and below the mesh's own extent.
+    // Top left (the squares at y 105 to 190 are the upper row): two triangles covering the left
+    // half of the square, so the wash is its right half plus the sliver above and below the
+    // mesh's own extent.
     let corner = |x: f32, y: f32| Point::new(x, y);
     let red = Color::rgb(1.0, 0.0, 0.0);
     let blue = Color::rgb(0.0, 0.0, 1.0);
@@ -1740,7 +1747,7 @@ fn shading_background_painted(mark: Mark) -> DisplayList {
         })),
     ));
 
-    // Bottom right: the unit domain carried onto a 55-unit square inside an 85-unit one, so
+    // Top right: the unit domain carried onto a 55-unit square inside an 85-unit one, so
     // the wash is the border around it. §8.7.4.5.2 is the clause that states this quadrant
     // outright — points inside the box and outside the transformed domain "shall be painted
     // with the shading's background colour".
