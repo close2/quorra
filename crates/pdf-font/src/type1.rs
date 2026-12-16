@@ -28,6 +28,7 @@ use std::sync::OnceLock;
 use skrifa::GlyphId;
 use skrifa::outline::OutlinePen;
 use skrifa::raw::ps::cs::CommandSink;
+use skrifa::raw::ps::transform::FontMatrix;
 use skrifa::raw::ps::type1::Type1Font;
 use skrifa::raw::types::Fixed;
 
@@ -138,7 +139,7 @@ pub struct Program {
     /// does not read as `read-fonts` reads it.
     stored: OnceLock<Option<glyphs_given::Stored>>,
     /// The stated matrix the tree carries every outline through itself, where `read-fonts` read the
-    /// program at a plain scale because the matrix's fourth element is zero (`type1_matrix.rs`).
+    /// program at a plain scale because the stated matrix is any other (`type1_matrix.rs`).
     composed: Option<matrix::Composed>,
     /// The `/FontMatrix`'s scale as the cleartext states it, read once at parse (`stated_scale`
     /// in `type1_matrix.rs`); what [`Self::units_per_em`] carries where the dependency's integer
@@ -172,18 +173,23 @@ impl Program {
     ///
     /// See [`Type1Error`].
     pub fn parse(data: &[u8]) -> Result<Self, Type1Error> {
-        let (font, composed) = match Type1Font::new(data) {
-            Ok(font) => (font, None),
-            Err(error) => match matrix::recompose(data) {
-                matrix::Reading::Composed { restated, composed } => (
-                    Type1Font::new(&restated).map_err(|_| malformed(&error))?,
-                    Some(composed),
-                ),
-                matrix::Reading::Singular(matrix) => {
-                    return Err(Type1Error::SingularMatrix { matrix });
+        let (font, composed) = match matrix::recompose(data) {
+            matrix::Reading::Composed { restated, composed } => {
+                let font = Type1Font::new(&restated).map_err(|e| malformed(&e))?;
+                if font.matrix() == FontMatrix::IDENTITY {
+                    (font, Some(composed))
+                } else {
+                    // not a repair: the dependency read another `/FontMatrix` than the array
+                    // restated, so the program is read as it reads it.
+                    (Type1Font::new(data).map_err(|e| malformed(&e))?, None)
                 }
-                matrix::Reading::Other => return Err(malformed(&error)),
-            },
+            }
+            matrix::Reading::Singular(matrix) => {
+                return Err(Type1Error::SingularMatrix { matrix });
+            }
+            matrix::Reading::Plain | matrix::Reading::Unread => {
+                (Type1Font::new(data).map_err(|e| malformed(&e))?, None)
+            }
         };
         Ok(Self {
             font,
@@ -438,7 +444,7 @@ impl Program {
             && self
                 .units_per_em()
                 .is_ok_and(|units| units.to_bits() == 1000.0_f32.to_bits())
-            && self.font.matrix() == skrifa::raw::ps::transform::FontMatrix::IDENTITY
+            && self.font.matrix() == FontMatrix::IDENTITY
     }
 
     /// One glyph's advance across the page, in the units [`Self::units_per_em`] counts: the

@@ -225,10 +225,11 @@ name starts being answered from the machine in more than the one case above.
   reaches a construction `read-fonts`' Type 2 evaluator draws wrong (ADR 4027, said in stage 3),
   and otherwise runs the evaluator into a pen. A face this program substituted is not walked.
 - **A Type 1 program** goes to `crates/pdf-font/src/type1.rs::draw`, over the program parsed once
-  when the font loaded. A program whose `/FontMatrix` has a zero fourth element — a quarter turn —
-  is one `read-fonts` refuses, so `crates/pdf-font/src/type1_matrix.rs` has it read at a plain
-  scale and carries each point through the stated matrix itself; a matrix with no inverse is
-  refused by name (ADR 7662).
+  when the font loaded. Its `/FontMatrix` is read once, all six elements, by
+  `crates/pdf-font/src/type1_matrix.rs`: `read-fonts` refuses a zero fourth element (a quarter
+  turn) and keeps a translation only in whole units, so it is handed only a plain scale
+  `[s 0 0 s 0 0]`, and any other matrix is read at that scale with each point carried through
+  the stated matrix here; a matrix with no inverse is refused by name (ADRs 7662 and 7813).
 - **An `sfnt`** — TrueType's `glyf` or OpenType's `CFF ` table — goes to `skrifa`'s outline
   collection, drawn unhinted at the em; ADR 0727's hint-reliant family alone is drawn through a
   hinting instance (`hinting`, a `OnceLock`, built only for such a face), and a hinted draw that
@@ -314,7 +315,7 @@ flowchart TD
 `crates/pdf-font/src/embed/reach.rs`,
 `crates/pdf-font/src/loading.rs`, `crates/pdf-font/src/metrics.rs`,
 `crates/pdf-font/src/substituted.rs`, `crates/pdf-font/src/cff_budget_tests.rs`, the `read-fonts`
-and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710 and 7806. Redraw it when a program kind gains an evaluator of this tree's
+and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710, 7806 and 7813. Redraw it when a program kind gains an evaluator of this tree's
 own, when the budget stops being the evaluator's, or when a substitute stops being re-wound.
 
 ## Stage 3 — the outline is kept, and a refused glyph is said out loud (`pdf-font`, `pdf-model`)

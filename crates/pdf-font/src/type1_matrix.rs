@@ -1,23 +1,27 @@
-//! A Type 1 program's `/FontMatrix` whose fourth element is zero, composed here around a read at a
-//! plain scale (review 2345, T03; ADR 7662).
+//! A Type 1 program's `/FontMatrix`, read here from the six elements the cleartext writes and
+//! composed around a read at a plain scale (review 2345, T03; ADRs 7662 and 7813).
 //!
 //! # The reading
 //!
 //! ISO 32000-2 §9.6.2.1 NOTE 1 leaves the program's format to the Adobe Type 1 Font Format, whose
 //! section 2.4 entry makes the `/FontMatrix` the transformation from character space to the space
-//! the glyph is shown in, and states no element of it that has to be non-zero. The tree already
-//! reads the matrix that way: an outline is the charstring's path carried through it, and a width
-//! is the vector (`wx`, 0) carried through it (`Program::horizontal_scale`). A quarter turn,
-//! `[0 0.001 -0.001 0 0 0]`, is such a transformation, and it has an inverse, so a glyph drawn
-//! through it is drawn as the producer specified — turned. Nothing in either text sets it apart.
+//! the glyph is shown in, and states no element of it that has to be non-zero. §9.2.4 carries a
+//! glyph's description through that matrix into text space whole, its translation with it. The
+//! tree reads the matrix that way: an outline is the charstring's path carried through it, and a
+//! width is the vector (`wx`, 0) carried through it (`Program::horizontal_scale`). A quarter turn,
+//! `[0 0.001 -0.001 0 0 0]`, is such a transformation, and so is `[0.001 0 0 0.001 0.0005 0]`, which
+//! moves every glyph half a unit across. Nothing in either text sets either apart.
 //!
-//! `read-fonts` normalises a Type 1 matrix by its fourth element and refuses the program where
-//! that element is zero, while its CFF reader, for the same matrix, normalises by the second
-//! element instead. So where the dependency refuses such a program, the tree reads it again with
-//! the matrix restated as the plain scale `[s 0 0 s 0 0]`, `s` the magnitude of the second element,
-//! and carries every point of the outline through the stated matrix divided by `s` itself. The
-//! units per em the dependency then reports is `1 / s`, so a caller's division by it gives the
-//! outline the whole stated matrix, exactly as an ordinary matrix's normalisation does.
+//! `read-fonts` keeps less than that. It normalises a Type 1 matrix by its fourth element and
+//! refuses the program where that element is zero, while its CFF reader, for the same matrix,
+//! normalises by the second element instead; it keeps the translation only in whole charstring
+//! units, rounded toward negative infinity; and it keeps a point it carries through a matrix other
+//! than the identity only in whole units. So the tree hands it only the one matrix it reads
+//! exactly, the plain scale `[s 0 0 s 0 0]`: a program stating any other is read again with the
+//! matrix restated as that scale, `s` the magnitude of the fourth element (of the second where the
+//! fourth is zero), and every point of the outline is carried through the stated matrix divided by
+//! `s` here. The units per em the dependency then reports is `1 / s`, so a caller's division by it
+//! gives the outline the whole stated matrix, all six elements, as the format states it.
 //!
 //! # A matrix with no inverse
 //!
@@ -51,11 +55,14 @@ impl Composed {
     }
 }
 
-/// What a refused program's `/FontMatrix` says.
+/// What a program's `/FontMatrix` says, read from its cleartext before the dependency reads it.
 #[derive(Debug)]
 pub(super) enum Reading {
-    /// The fourth element is zero and the matrix has an inverse: the program restated at the
-    /// plain scale, and the matrix the outline is carried through afterwards.
+    /// A plain scale, `[s 0 0 s 0 0]` with `s` positive: the one matrix the dependency reads with
+    /// nothing lost, since it normalises by `s` to the identity and keeps no translation.
+    Plain,
+    /// Any other matrix with an inverse: the program restated at the plain scale, and the stated
+    /// matrix the outline is carried through afterwards.
     Composed {
         /// The program with its `/FontMatrix` restated as `[s 0 0 s 0 0]`.
         restated: Vec<u8>,
@@ -64,28 +71,51 @@ pub(super) enum Reading {
     },
     /// The matrix has no inverse; the array as the program writes it.
     Singular(String),
-    /// Neither: the dependency's refusal is about something else, and stands.
-    Other,
+    /// The cleartext states no `/FontMatrix` this file reads: the dependency's reading is the only
+    /// one there is.
+    Unread,
 }
 
-/// Reads the cleartext `/FontMatrix` of a program the dependency refused, and says what follows.
+/// Reads the cleartext `/FontMatrix` and says how the program is to be read.
+///
+/// The dependency keeps a translation only in whole charstring units, rounded toward negative
+/// infinity after it divides the matrix by its scale, and keeps a point it carries through a
+/// matrix other than the identity only in whole units; so every matrix but the plain scale is read
+/// here, from the six elements as written, and the dependency is handed the plain scale alone
+/// (ADR 7813).
 pub(super) fn recompose(data: &[u8]) -> Reading {
     let Some(stated) = Stated::find(data) else {
-        return Reading::Other;
+        return Reading::Unread;
     };
     let [xx, yx, xy, yy, tx, ty] = stated.values;
     if xx * yy - yx * xy == 0.0 {
         return Reading::Singular(stated.written(data));
     }
-    if yy != 0.0 {
-        return Reading::Other;
+    #[expect(
+        clippy::float_cmp,
+        reason = "exactly the plain scale is the one matrix the dependency reads with nothing \
+                  lost; a scale apart by any margin is another matrix, and is composed here"
+    )]
+    let square = yy > 0.0 && xx == yy;
+    if square && yx == 0.0 && xy == 0.0 && tx == 0.0 && ty == 0.0 {
+        return Reading::Plain;
     }
-    // The determinant is `-yx xy`, so the second element is not zero here, and neither is `scale`.
-    let magnitude = stated.tokens[1].trim_start_matches(['-', '+']);
-    let scale = yx.abs();
+    // The dependency's own axis: the fourth element, or the second where the fourth is zero, in
+    // which case the determinant is `-yx xy` and the second is not zero either.
+    let (axis, scale) = if yy == 0.0 {
+        (1, yx.abs())
+    } else {
+        (3, yy.abs())
+    };
+    // not a repair: the axis is one of the six tokens `find` read, so this is never taken.
+    let Some(token) = stated.tokens.get(axis) else {
+        return Reading::Unread;
+    };
+    let magnitude = token.trim_start_matches(['-', '+']);
     let plain = format!("[{magnitude} 0 0 {magnitude} 0 0]");
+    // not a repair: a program whose array cannot be restated is read as the dependency reads it.
     let Some(restated) = stated.replaced(data, plain.as_bytes()) else {
-        return Reading::Other;
+        return Reading::Unread;
     };
     #[expect(
         clippy::cast_possible_truncation,
@@ -151,11 +181,15 @@ impl<'a> Stated<'a> {
             }
             let array = at.checked_add(key.len())?;
             let (open, close, tokens) = array_after(text, array)?;
-            // not a repair: an element that is not a number means no matrix is read, and the dependency's own refusal of the program stands.
+            // not a repair: an element that is not a number means no matrix is read, and the dependency's own reading of the program stands.
             let values = tokens.map(|token| token.parse::<f64>().ok());
             let values = [
                 values[0]?, values[1]?, values[2]?, values[3]?, values[4]?, values[5]?,
             ];
+            // not a repair: an element that is not finite is no number the format writes, so no matrix is read here.
+            if !values.iter().all(|value| value.is_finite()) {
+                return None;
+            }
             return Some(Self {
                 span: (start.checked_add(open)?, start.checked_add(close)?),
                 tokens,
@@ -180,13 +214,13 @@ impl<'a> Stated<'a> {
         out.extend_from_slice(data.get(self.span.1..)?);
         if is_pfb(data) {
             let old = self.span.1.checked_sub(self.span.0)?;
-            // not a repair: a segment header that does not read means no matrix is read, and the dependency's own refusal of the program stands.
+            // not a repair: a segment header that does not read means no matrix is read, and the dependency's own reading of the program stands.
             let length = u32::from_le_bytes(data.get(2..6)?.try_into().ok()?);
             let length = usize::try_from(length)
                 .ok()?
                 .checked_sub(old)?
                 .checked_add(array.len())?;
-            // not a repair: a length past 32 bits means no matrix is read, and the dependency's own refusal of the program stands.
+            // not a repair: a length past 32 bits means no matrix is read, and the dependency's own reading of the program stands.
             out.get_mut(2..6)?
                 .copy_from_slice(&u32::try_from(length).ok()?.to_le_bytes());
         }
@@ -203,7 +237,7 @@ fn is_pfb(data: &[u8]) -> bool {
 /// Where the cleartext section lies in the program's bytes.
 fn cleartext(data: &[u8]) -> Option<(usize, usize)> {
     if is_pfb(data) {
-        // not a repair: a segment header that does not read means no matrix is read, and the dependency's own refusal of the program stands.
+        // not a repair: a segment header that does not read means no matrix is read, and the dependency's own reading of the program stands.
         let length = u32::from_le_bytes(data.get(2..6)?.try_into().ok()?);
         let end = 6usize.checked_add(usize::try_from(length).ok()?)?;
         return (end <= data.len()).then_some((6, end));
@@ -224,7 +258,7 @@ fn array_after(text: &[u8], at: usize) -> Option<(usize, usize, [&str; 6])> {
     };
     let inner = open.checked_add(1)?;
     let close = inner.checked_add(text.get(inner..)?.iter().position(|&b| b == closing)?)?;
-    // not a repair: an array that is not text means no matrix is read, and the dependency's own refusal of the program stands.
+    // not a repair: an array that is not text means no matrix is read, and the dependency's own reading of the program stands.
     let body = std::str::from_utf8(text.get(inner..close)?).ok()?;
     let mut tokens = body.split_ascii_whitespace();
     let elements = [
@@ -494,6 +528,128 @@ mod tests {
                 "({x}, {y})"
             );
         }
+    }
+
+    /// `[0.001 0 0 0.001 0.0505 -0.0203]`: a translation of 50.5 units across and 20.3 down at
+    /// 1000 units per em, neither a whole number of units.
+    const FRACTIONAL_SHIFT: &str = "[0.001 0 0 0.001 0.0505 -0.0203]";
+
+    #[test]
+    fn the_dependency_keeps_a_translation_only_in_whole_units() {
+        // The defect this module reads around (ADR 7813, `doc/patches/read-fonts-type1-matrix-
+        // translation.md`): `read_font_matrix` divides the offsets by the scale and shifts away
+        // their fraction, so 50.5 becomes 50 and -20.3 becomes -21, a whole unit stored as one
+        // 16.16 step. When this fails the dependency reads the translation whole, and the
+        // restatement for a translated plain scale can go.
+        let data = stating(FRACTIONAL_SHIFT);
+        let matrix = skrifa::raw::ps::type1::Type1Font::new(&data)
+            .expect("the dependency reads the fixture")
+            .matrix();
+        assert_eq!(
+            (matrix.dx.to_bits(), matrix.dy.to_bits()),
+            (50, -21),
+            "{matrix:?}"
+        );
+    }
+
+    /// Every point of `points` within a thousandth of a unit of `want`'s.
+    fn near(points: &[(f32, f32)], want: &[(f32, f32)]) -> bool {
+        points.len() == want.len()
+            && points
+                .iter()
+                .zip(want)
+                .all(|((x, y), (wx, wy))| (x - wx).abs() < 1e-3 && (y - wy).abs() < 1e-3)
+    }
+
+    #[test]
+    fn a_translation_of_a_fraction_of_a_unit_is_drawn_as_stated() {
+        // (100, 0) + (50.5, -20.3) and (100, 100) + (50.5, -20.3); the dependency's own reading
+        // draws (150, -21) and (150, 79).
+        let (units, points) = drawn(&stating(FRACTIONAL_SHIFT));
+        assert_eq!(units, 1000.0);
+        assert!(
+            near(&points, &[(150.5, -20.3), (150.5, 79.7)]),
+            "{points:?}"
+        );
+    }
+
+    #[test]
+    fn a_translation_is_carried_at_any_scale() {
+        // At 0.0005 a unit the offsets 0.0101 and 0.00005 are 20.2 and 0.1 units, 2000 to the em.
+        let (units, points) = drawn(&stating("[0.0005 0 0 0.0005 0.0101 0.00005]"));
+        assert_eq!(units, 2000.0);
+        assert!(near(&points, &[(120.2, 0.1), (120.2, 100.1)]), "{points:?}");
+    }
+
+    #[test]
+    fn a_page_draws_the_glyph_at_the_translation_its_program_states() {
+        // The same program embedded as a simple font's `/FontFile`: the loader's outline is in
+        // ems, the charstring's points plus the translation over 1000 units per em.
+        let data = stating(FRACTIONAL_SHIFT);
+        let font_object = b"1 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Fixture \
+            /FirstChar 65 /LastChar 65 /Widths [500] \
+            /FontDescriptor << /Type /FontDescriptor /FontName /Fixture /Flags 32 \
+            /FontFile 2 0 R >> >>\nendobj\n";
+        let mut stream = format!("2 0 obj\n<< /Length {} >>\nstream\n", data.len()).into_bytes();
+        stream.extend_from_slice(&data);
+        stream.extend_from_slice(b"\nendstream\nendobj\n");
+        let (document, dict) = crate::fixture::document_of(&[font_object, &stream]);
+        let font = crate::loading::LoadedFont::load(&document, &dict, "F1")
+            .expect("the fixture font loads");
+        assert!(!font.is_substituted(), "the embedded program is drawn");
+        let outline = font
+            .outline(crate::Code::single_byte(0x41))
+            .expect("code 0x41 reaches A");
+        let mut points = Vec::new();
+        for command in outline.commands() {
+            match command {
+                pdf_render::PathCommand::MoveTo(p)
+                | pdf_render::PathCommand::LineTo(p)
+                | pdf_render::PathCommand::CurveTo(_, _, p) => {
+                    points.push((p.x * 1000.0, p.y * 1000.0));
+                }
+                pdf_render::PathCommand::Close => {}
+            }
+        }
+        assert!(
+            near(&points, &[(150.5, -20.3), (150.5, 79.7)]),
+            "{points:?}"
+        );
+    }
+
+    #[test]
+    fn a_translation_under_a_unit_is_not_the_default_matrix() {
+        // 0.0004 of text space is 0.4 units, which the dependency's reading drops to 0 and so to
+        // the identity; the written CFF's default matrix would draw every glyph 0.4 units left.
+        let identity = SystemInfo {
+            registry: b"Adobe".to_vec(),
+            ordering: b"Identity".to_vec(),
+            supplement: 0,
+        };
+        let data = stating("[0.001 0 0 0.001 0.0004 0]");
+        assert!(!Program::parse(&data).expect("reads").has_default_matrix());
+        assert!(matches!(
+            as_cid_keyed_cff(&data, &identity),
+            Err(Type1Error::NotWritten { detail }) if detail.contains("FontMatrix")
+        ));
+    }
+
+    #[test]
+    fn a_translation_does_not_move_a_width() {
+        // A width is the vector (wx, 0) carried through the matrix (§9.2.4, "its horizontal
+        // displacement"), and a vector takes no translation: 500 units at 0.0005 a unit is a
+        // quarter of an em, whatever the fifth element says.
+        let data = stating("[0.0005 0 0 0.001 0.0503 0]");
+        let program = Program::parse(&data).expect("reads");
+        assert_eq!(program.horizontal_scale(), Some(0.5));
+        let a = program
+            .glyph_names()
+            .iter()
+            .position(|name| name == "A")
+            .and_then(|glyph| u16::try_from(glyph).ok())
+            .expect("the program holds A");
+        let em = crate::restate::type1_advance(&data, a).expect("an advance");
+        assert!((em - 0.25).abs() < 1e-6, "{em}");
     }
 
     #[test]

@@ -2411,9 +2411,9 @@ note = "A simple font's codes are one byte each — `Code::single_byte`, against
 clause = "9.6.2"
 title = "Type 1 fonts"
 status = "implemented"
-code = ["crates/pdf-font/src/cff.rs", "crates/pdf-font/src/type1.rs", "crates/pdf-font/src/loading.rs", "crates/pdf-font/src/loading/advances.rs", "crates/pdf-font/src/loading/opening.rs", "crates/pdf-font/src/loading/substitution.rs"]
-test = ["crates/pdf-font/src/loading.rs::a_simple_fonts_subtype_selects_nothing", "crates/pdf-model/tests/type1.rs::a_symbolic_type1_program_draws_what_no_substitute_could"]
-note = "Type 1 and MMType1 dictionaries are read and their programs drawn in both of the formats §9.9's Table 124 allows for them: the Compact Font Format of `/FontFile3 /Type1C`, and the original format of `/FontFile`. Both are name-keyed, which is why one encoding algorithm serves both (§9.6.5.2, `crate::name_keyed`)."
+code = ["crates/pdf-font/src/cff.rs", "crates/pdf-font/src/type1.rs", "crates/pdf-font/src/type1_matrix.rs", "crates/pdf-font/src/loading.rs", "crates/pdf-font/src/loading/advances.rs", "crates/pdf-font/src/loading/opening.rs", "crates/pdf-font/src/loading/substitution.rs"]
+test = ["crates/pdf-font/src/loading.rs::a_simple_fonts_subtype_selects_nothing", "crates/pdf-model/tests/type1.rs::a_symbolic_type1_program_draws_what_no_substitute_could", "crates/pdf-font/src/type1_matrix.rs::a_page_draws_the_glyph_at_the_translation_its_program_states", "crates/pdf-font/src/type1_matrix.rs::a_translation_under_a_unit_is_not_the_default_matrix"]
+note = "Type 1 and MMType1 dictionaries are read and their programs drawn in both of the formats §9.9's Table 124 allows for them: the Compact Font Format of `/FontFile3 /Type1C`, and the original format of `/FontFile`. Both are name-keyed, which is why one encoding algorithm serves both (§9.6.5.2, `crate::name_keyed`). An original-format program's `/FontMatrix` is read once, all six elements as the cleartext writes them, by `type1_matrix.rs`: `read-fonts` is handed only a plain scale, the one matrix it reads with nothing lost, and any other — a translation, a skew, a flip, a quarter turn — is carried through by the tree, so a translation of a fraction of a unit draws where §9.2.4's glyph-to-text-space transformation puts it (ADR 7813)."
 
 [[clause]]
 clause = "9.6.2.1"
