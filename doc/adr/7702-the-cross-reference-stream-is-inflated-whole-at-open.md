@@ -1,5 +1,7 @@
 # 7702 — The cross-reference stream is inflated whole at open, by measurement
 
+> **Amended by ADR 7829 (session 2953): weighed again on ITU-T H.264, where page one asks for the stream's fifth record, and still not built: the bound on a stream's decode cannot be kept exact by a partial inflate.**
+
 Session 2937, a measure round. Status: **accepted; nothing built**. Rows: §7.4.4 and §7.5.8
 (`implemented`, unchanged). Context: ADR 7485, whose lookup reads one record and whose decode stays
 whole; ADR 7414 item 3; ADR 7701, the predictor's loop measured beside this; `doc/todo/42` item 1.

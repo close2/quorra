@@ -267,8 +267,10 @@ of the 33 stream-table documents in `doc/`, so it would not. **A classic table i
 its layout** (ADR 7749): the window is sized from the subsection's count once it runs out, rather
 than doubled and read again, and an entry that keeps §7.5.4's 20 bytes exactly is read by them and
 any other is tokenised. Every classic-table open in `doc/` fell, by 12 % to 83 %; the hybrid ITU-T
-H.264's open is now mostly its `/XRefStm`'s inflate, where page one's furthest record is the stream's
-fourth, so ADR 7702's partial inflate would pay there and its costs are what the next round weighs.
+H.264's open is now mostly its `/XRefStm`'s inflate, where page one asks for the stream's fifth record.
+**ADR 7829 weighed the partial inflate on it and did not build it**: it would take up to 42.9 M of
+H.264's 72.0 M and at most 0.15 M from any row of the launch set, and a decode stopped early cannot
+know a stream is past `Limits::max_stream_len`, which today refuses the section.
 
 **The floor this paragraph quoted was four hundred and eighty rounds old, and its *ranking* was
 what had rotted** — the total having been re-taken in the meantime and the composition not. It read
