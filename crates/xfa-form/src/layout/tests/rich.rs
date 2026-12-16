@@ -100,6 +100,21 @@ fn paragraphs_keep_their_alignment_size_colour_and_spacing() {
     assert_eq!(draw.text[0].font.colour, [0, 0, 0]);
 }
 
+/// UAX #14 section 5.4 and XFA 3.3 page 66 in rich text: the hyphenation mark a soft hyphen shows
+/// where the line breaks after it is set in the run that holds the soft hyphen (ADR 7981), and a
+/// soft hyphen ending a run the line does not break after shows nothing.
+#[test]
+fn a_soft_hyphen_shows_its_mark_in_its_own_run() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"S\" w=\"40pt\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p>Sil<b>ben\u{AD}</b>trennung Wort<i>\u{AD}</i>teil</p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let draw = named(&template, &layout, "S");
+    let texts: Vec<&str> = draw.text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["Sil", "ben-", "trennung", "Wort", "teil"]);
+}
+
 /// Page 58's line breaking measures each run in its own font: a larger word moves to the next
 /// line where the smaller text around it would have fitted, and the line holding it is as tall
 /// as it (page 61). The white space a broken line ends in is not drawn (CSS 2.1 section 16.6.1).

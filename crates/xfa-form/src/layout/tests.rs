@@ -561,7 +561,7 @@ fn a_caption_s_text_wraps_in_its_reserve() {
 }
 
 /// What this slice does not set is declined by name: `radix` alignment (page 60), and a broken
-/// line holding a character whose UAX #14 class page 56's breaking does not read — here a Hebrew
+/// line holding a character whose UAX #14 class page 56's breaking does not read — here an Arabic
 /// letter. A tab (page 61), a hyphen, Basic Latin's punctuation and Greek are read.
 #[test]
 fn radix_and_unread_break_classes_are_declined_by_name() {
@@ -572,7 +572,7 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
          <draw name=\"Plain\" y=\"3in\" w=\"20pt\"><value><text>ab cd, ef.</text></value></draw>\
          <draw name=\"Greek\" y=\"4in\" w=\"20pt\"><value><text>ab \u{3b1}\u{3b2} ef</text></value>\
          </draw>\
-         <draw name=\"Hebrew\" y=\"5in\" w=\"20pt\"><value><text>ab \u{5d0}\u{5d1} ef</text>\
+         <draw name=\"Arabic\" y=\"5in\" w=\"20pt\"><value><text>ab \u{627}\u{628} ef</text>\
          </value></draw>",
     );
     let objects: Vec<&str> = layout
@@ -580,7 +580,29 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
         .iter()
         .map(|remark| remark.object.as_str())
         .collect();
-    assert_eq!(objects, ["Radix", "Hebrew"]);
+    assert_eq!(objects, ["Radix", "Arabic"]);
+}
+
+/// UAX #14 section 5.4 and XFA 3.3 page 66: a line broken after a soft hyphen shows a hyphenation
+/// mark there (U+002D, ADR 7981), and a soft hyphen the line does not break at shows nothing and
+/// takes no room — fourteen characters fill 70 points, which the fifteen with the soft hyphen
+/// would pass.
+#[test]
+fn a_soft_hyphen_shows_a_mark_only_where_the_line_breaks() {
+    let (template, layout) = laid(
+        "<draw name=\"Broken\" w=\"40pt\"><value><text>Silben\u{AD}trennung</text></value>\
+         </draw><draw name=\"Whole\" y=\"1in\" w=\"70pt\"><value><text>Silben\u{AD}trennung\
+         </text></value></draw>",
+    );
+    assert_eq!(layout.declined, []);
+    assert_eq!(
+        texts(named(&template, &layout, "Broken")),
+        ["Silben-", "trennung"]
+    );
+    assert_eq!(
+        texts(named(&template, &layout, "Whole")),
+        ["Silbentrennung"]
+    );
 }
 
 /// The node budget stops a layout that would pass it (principle 3).

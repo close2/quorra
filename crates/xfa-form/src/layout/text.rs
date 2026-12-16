@@ -5,16 +5,20 @@
 //! words to Unicode Standard Annex 14, while asking every implementation to support a locale of
 //! Basic Latin and Latin-1. This module carries out UAX #14's rules (revision 57, Unicode 18.0.0)
 //! over the characters whose `Line_Break` class it reads, each class as `LineBreak.txt` assigns
-//! it: Basic Latin's and Latin-1's printable characters but the soft hyphen, Latin Extended-A's
+//! it: Basic Latin's and Latin-1's printable characters and the soft hyphen, Latin Extended-A's
 //! letters, General Punctuation's hyphens, dashes, quotation marks, bullets and leaders (U+2010 to
-//! U+2027), the breaking spaces and U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, the
-//! combining marks' blocks, the CJK blocks with their punctuation, kana, ideographs and full-width
-//! forms, and the South-East Asian scripts Thai, Lao, Myanmar, Khmer, Tai Le, New Tai Lue, Tai
-//! Tham and Tai Viet (ADR 7942). Rules `LB4` to `LB6`, `LB8`, `LB8a`, `LB11`, `LB20`, `LB21a`,
-//! `LB21b`, `LB26`, `LB27`, `LB28a`, `LB30a` and `LB30b` name only classes no character it reads
-//! holds, and are left out. [`unread_break_class`] names a character outside that set, so that
-//! the layout can decline a broken record that holds one rather than present a guess as UAX #14
-//! (ADR 7925).
+//! U+2027), its zero-width space, joiners and word joiner, U+FEFF, the breaking spaces, U+25CC and
+//! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Hebrew, the combining marks' blocks,
+//! the Brahmic scripts, Hangul, the CJK blocks with their punctuation, kana, ideographs and
+//! full-width forms, the South-East Asian scripts, and the blocks emoji are drawn from (ADRs 7942
+//! and 7981). Every rule from `LB7` to `LB31` is taken but `LB20`, which reads only `CB`, a class
+//! no character it reads holds; `LB4` to `LB6` read the hard breaks, which end a record before
+//! this module sees it. [`unread_break_class`] names
+//! a character outside that set, so that the layout can decline a broken record that holds one
+//! rather than present a guess as UAX #14 (ADR 7925).
+//!
+//! A line that breaks after a soft hyphen shows a hyphenation mark there, and a soft hyphen
+//! anywhere else shows nothing ([`shown`], ADR 7981).
 //!
 //! Page 58 places units on a line until the next unit, not white space, cannot be placed without
 //! going beyond the margin, so a line keeps the white space it ends with; a word wider than the
@@ -22,6 +26,8 @@
 //! beyond it.
 
 mod classes;
+
+use std::borrow::Cow;
 
 use super::TextMetrics;
 use crate::template::Font;
@@ -98,6 +104,40 @@ enum Class {
     Ideographic,
     /// `NS`, a nonstarter, and `CJ` resolved to it by `LB1`.
     Nonstarter,
+    /// `ZW`, the zero-width space.
+    ZeroWidthSpace,
+    /// `ZWJ`, the zero-width joiner. `LB9` and `LB10` treat it as `CM`.
+    ZeroWidthJoiner,
+    /// `WJ`, the word joiner and the zero-width no-break space.
+    WordJoiner,
+    /// `HL`, a Hebrew letter.
+    HebrewLetter,
+    /// `JL`, a Hangul leading consonant.
+    LeadingJamo,
+    /// `JV`, a Hangul vowel.
+    VowelJamo,
+    /// `JT`, a Hangul trailing consonant.
+    TrailingJamo,
+    /// `H2`, a Hangul syllable of a leading consonant and a vowel.
+    HangulLv,
+    /// `H3`, a Hangul syllable of a leading consonant, a vowel and a trailing consonant.
+    HangulLvt,
+    /// `AK`, an aksara: a base of a Brahmic orthographic syllable that can follow a virama.
+    Aksara,
+    /// `AP`, an aksara that precedes the base of its syllable.
+    AksaraPrebase,
+    /// `AS`, an aksara that starts a syllable but cannot follow a virama.
+    AksaraStart,
+    /// `VI`, a virama that joins the aksara after it.
+    Virama,
+    /// `VF`, a virama that ends a syllable.
+    ViramaFinal,
+    /// `EB`, an emoji base.
+    EmojiBase,
+    /// `EM`, an emoji modifier.
+    EmojiModifier,
+    /// `RI`, a regional indicator.
+    RegionalIndicator,
 }
 
 /// `c`'s class as `LineBreak.txt` 18.0.0 assigns it, `None` for a character this module does not
@@ -105,13 +145,12 @@ enum Class {
 /// criteria outside the scope of this algorithm", and "\[i]n the absence of such criteria" by its
 /// table, which this layout takes: `AI` to `AL`, as it reads no East Asian context; `CJ` to `NS`;
 /// `SA` to `CM` where its general category is `Mn` or `Mc` and to `AL` otherwise, as it holds no
-/// dictionary of the South-East Asian scripts' words. The soft hyphen (`HH`) is not read: a break
-/// there shows a hyphen that the text does not hold, which this layout does not draw.
+/// dictionary of the South-East Asian scripts' words. U+200C ZERO WIDTH NON-JOINER is `CM`.
 fn class(c: char) -> Option<Class> {
     use Class::{
-        After, Alphabetic, Before, Both, Close, CloseParenthesis, Exclamation, Glue, Hyphen,
-        HyphenMinus, Infix, Inseparable, Numeric, Open, Postfix, Prefix, Quote, QuoteFinal,
-        QuoteInitial, Solidus, Space,
+        After, Alphabetic, Before, Both, Close, CloseParenthesis, Combining, Exclamation, Glue,
+        Hyphen, HyphenMinus, Infix, Inseparable, Numeric, Open, Postfix, Prefix, Quote, QuoteFinal,
+        QuoteInitial, Solidus, Space, WordJoiner, ZeroWidthJoiner, ZeroWidthSpace,
     };
     Some(match c {
         ' ' => Space,
@@ -139,7 +178,12 @@ fn class(c: char) -> Option<Class> {
         '\u{AB}' | '\u{2018}' | '\u{201B}' | '\u{201C}' | '\u{201F}' => QuoteInitial,
         '\u{BB}' | '\u{2019}' | '\u{201D}' => QuoteFinal,
         '\u{B4}' => Before,
-        '\u{2010}' => Hyphen,
+        '\u{AD}' | '\u{2010}' => Hyphen,
+        '\u{200B}' => ZeroWidthSpace,
+        '\u{200C}' => Combining,
+        '\u{200D}' => ZeroWidthJoiner,
+        '\u{2060}' | '\u{FEFF}' => WordJoiner,
+        '\u{AC00}'..='\u{D7A3}' => hangul_syllable(c),
         '\u{2014}' => Both,
         '\u{2024}'..='\u{2026}' => Inseparable,
         '#'
@@ -159,9 +203,63 @@ fn class(c: char) -> Option<Class> {
         | '\u{C0}'..='\u{17F}'
         | '\u{2015}'..='\u{2017}'
         | '\u{2020}'..='\u{2023}'
+        | DOTTED_CIRCLE
         | '\u{25CF}' => Alphabetic,
         _ => return classes::listed(c),
     })
+}
+
+/// U+25CC DOTTED CIRCLE, `AL`, which `LB28a` names beside the aksaras: "the class \[◌] contains
+/// the single character U+25CC DOTTED CIRCLE".
+const DOTTED_CIRCLE: char = '\u{25CC}';
+
+/// A precomposed Hangul syllable's class: `H2` for an LV syllable, `H3` for an LVT. The Unicode
+/// Standard's section 3.12 composes the 11 172 syllables from U+AC00 in order, 28 trailing
+/// consonants (the first none) to each leading consonant and vowel, so a syllable is LV exactly
+/// where its index from U+AC00 is a multiple of 28; `LineBreak.txt` 18.0.0 lists the same
+/// classes, which the script that generated [`classes`] checked one by one.
+fn hangul_syllable(c: char) -> Class {
+    if u32::from(c).saturating_sub(0xAC00) % 28 == 0 {
+        Class::HangulLv
+    } else {
+        Class::HangulLvt
+    }
+}
+
+/// The soft hyphen, U+00AD, class `HH`: "an invisible format character that merely indicates a
+/// preferred intraword line break position" (UAX #14 section 5.4).
+const SOFT_HYPHEN: char = '\u{AD}';
+
+/// The hyphenation mark a line shows where it breaks after a soft hyphen: U+002D HYPHEN-MINUS, a
+/// choice (ADR 7981). XFA 3.3 page 66 indicates hyphenation by "a hyphenation mark affixed to the
+/// end (in the current flow direction) of the line where the leading part of the word is
+/// located" without naming the character, and UAX #14 section 5.4 leaves the mark's shape "as
+/// appropriate for the situation"; U+002D is the one every simple font's encoding holds.
+const HYPHENATION_MARK: char = '-';
+
+/// `part` as it is drawn and measured: without its soft hyphens, which show nothing, but with
+/// [`HYPHENATION_MARK`] in place of one that ends it where `broken_after` says the line breaks
+/// right after `part`. UAX #14 section 5.4: "If the line is broken at that point, then whatever
+/// mechanism is appropriate for intraword line breaks should be invoked, just as if the line break
+/// had been triggered by another hyphenation mechanism", which for XFA is page 66's mark.
+pub(super) fn shown(part: &str, broken_after: bool) -> Cow<'_, str> {
+    if !part.contains(SOFT_HYPHEN) {
+        return Cow::Borrowed(part);
+    }
+    let mut out: String = part.chars().filter(|&c| c != SOFT_HYPHEN).collect();
+    if broken_after && part.ends_with(SOFT_HYPHEN) {
+        out.push(HYPHENATION_MARK);
+    }
+    Cow::Owned(out)
+}
+
+/// Whether a line of `record` that ends at byte `end` breaks there, rather than ending with the
+/// record: `end` is inside the record and no white space follows it, which a line keeps.
+pub(super) fn breaks_at(record: &str, end: usize) -> bool {
+    record
+        .get(end..)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|next| !breaks_after(next))
 }
 
 /// Whether `c` is East Asian in `LB19a`'s and `LB30`'s sense (`$EastAsian`, `East_Asian_Width`
@@ -172,30 +270,33 @@ fn east_asian(c: char) -> bool {
 }
 
 /// `record` broken into lines (pages 56 and 58): the first no wider than `first_room`, each
-/// after it no wider than `room`, white space ending a line kept on it. A record with no text is
-/// one empty line.
+/// after it no wider than `room`, white space ending a line kept on it, and each as it is
+/// [`shown`]. A record with no text is one empty line.
 pub(super) fn break_record<'r>(
     metrics: &dyn TextMetrics,
     font: &Font,
     record: &'r str,
     first_room: f64,
     room: f64,
-) -> Vec<&'r str> {
-    let advance = |start: usize, end: usize| {
+) -> Vec<Cow<'r, str>> {
+    let line = |start: usize, end: usize| {
         record
             .get(start..end)
-            .map_or(0.0, |part| metrics.advance(font, part))
+            .map(|part| shown(part, breaks_at(record, end)))
+    };
+    let advance = |start: usize, end: usize| {
+        line(start, end).map_or(0.0, |part| metrics.advance(font, &part))
     };
     break_measured(record, first_room, room, &advance)
         .into_iter()
-        .filter_map(|(start, end)| record.get(start..end))
+        .filter_map(|(start, end)| line(start, end))
         .collect()
 }
 
 /// [`break_record`] for a record whose characters are not all in one font: `advance(start, end)`
 /// measures the bytes `start..end` of `record`, each in its own font, and the lines come back as
 /// byte ranges. Rich text's runs are broken by this (pages 43 and 58), so that one algorithm
-/// places a word whatever its styles.
+/// places a word whatever its styles. `advance` measures the bytes as they are [`shown`].
 pub(super) fn break_measured(
     record: &str,
     first_room: f64,
@@ -257,11 +358,11 @@ fn fit(rest: &str, room: f64, advance: &dyn Fn(usize) -> f64) -> usize {
     // Page 58: a word too wide for the region is broken between characters. The prefixes'
     // advances are taken to grow with their length, which a host's kerning does not undo by a
     // whole character, so a binary search finds the longest that fits. A combining mark stays
-    // with the character it combines with, as `LB9` keeps it.
+    // with the character it combines with, and a joiner with the character before it, as `LB9` keeps them.
     let boundaries: Vec<usize> = rest
         .char_indices()
         .skip(1)
-        .filter(|&(_, c)| class(c) != Some(Class::Combining))
+        .filter(|&(_, c)| !matches!(class(c), Some(Class::Combining | Class::ZeroWidthJoiner)))
         .map(|(at, _)| at)
         .chain([rest.len()])
         .collect();
@@ -302,12 +403,18 @@ fn opportunities(text: &str) -> impl Iterator<Item = usize> + '_ {
 
 /// A text's characters classified for UAX #14, with what the rules that read through a run look
 /// back to, found once for the whole text so that no boundary walks back over a run again. The
-/// characters are those the rules after `LB10` read: a combining mark `LB9` joins to the
-/// character before it is not one of them, and no break falls before it.
+/// characters are those the rules after `LB10` read: a combining mark or a joiner `LB9` joins to
+/// the character before it is not one of them, and no break falls before it.
 struct Classified {
     /// Each character's byte offset.
     offsets: Vec<usize>,
+    /// Each character, the base where `LB9` joined marks to it.
+    characters: Vec<char>,
     classes: Vec<Class>,
+    /// Whether each follows a zero-width joiner directly, joined or not (`LB8a`).
+    joined: Vec<bool>,
+    /// For each character, how many regional indicators end at it in a row (`LB30a`).
+    indicators: Vec<usize>,
     /// Whether each is East Asian ([`east_asian`]).
     wide: Vec<bool>,
     /// For each character, the last at or before it that is not `SP` (`X SP*`).
@@ -321,28 +428,46 @@ impl Classified {
     fn new(text: &str) -> Self {
         let mut out = Self {
             offsets: Vec::new(),
+            characters: Vec::new(),
             classes: Vec::new(),
+            joined: Vec::new(),
+            indicators: Vec::new(),
             wide: Vec::new(),
             unspaced: Vec::new(),
             unseparated: Vec::new(),
         };
         let (mut unspaced, mut unseparated) = (None, None);
+        let mut after_joiner = false;
         for (at, c) in text.char_indices() {
             // not a repair: LB1 resolves a character of no known class (`XX`) to `AL`; a broken
             //   record holding one is declined by name.
             let mut class = class(c).unwrap_or(Class::Alphabetic);
             let mut wide = east_asian(c);
-            if class == Class::Combining {
-                // LB9: "Treat X (CM | ZWJ)* as if it were X", X any class but `BK`, `CR`, `LF`,
-                //   `NL`, `SP` and `ZW`, of which this module reads `SP` alone.
-                if out.classes.last().is_some_and(|&last| last != Class::Space) {
+            let mut character = c;
+            let joined = std::mem::replace(&mut after_joiner, class == Class::ZeroWidthJoiner);
+            if matches!(class, Class::Combining | Class::ZeroWidthJoiner) {
+                // LB9: "Treat ZWJ as if it were CM. Treat X (CM | ZWJ)* as if it were X", X any
+                //   class but `BK`, `CR`, `LF`, `NL`, `SP` and `ZW`, of which this module reads
+                //   `SP` and `ZW`.
+                if out
+                    .classes
+                    .last()
+                    .is_some_and(|&last| !matches!(last, Class::Space | Class::ZeroWidthSpace))
+                {
                     continue;
                 }
                 // LB10: "Treat any remaining CM or ZWJ as if it had the properties of U+0041 A
-                //   LATIN CAPITAL LETTER A", `AL` and East Asian width `Na`.
+                //   LATIN CAPITAL LETTER A, that is, Line_Break=AL, General_Category=Lu,
+                //   East_Asian_Width=Na, Extended_Pictographic=N".
                 class = Class::Alphabetic;
                 wide = false;
+                character = 'A';
             }
+            let indicators = if class == Class::RegionalIndicator {
+                out.indicators.last().map_or(1, |run| run.saturating_add(1))
+            } else {
+                0
+            };
             let index = out.classes.len();
             if class != Class::Space {
                 unspaced = Some(index);
@@ -351,7 +476,10 @@ impl Classified {
                 unseparated = Some(index);
             }
             out.offsets.push(at);
+            out.characters.push(character);
             out.classes.push(class);
+            out.joined.push(joined);
+            out.indicators.push(indicators);
             out.wide.push(wide);
             out.unspaced.push(unspaced);
             out.unseparated.push(unseparated);
@@ -396,9 +524,12 @@ impl Classified {
     )]
     fn allowed(&self, k: usize) -> bool {
         use Class::{
-            After, Alphabetic, Before, Both, Close, CloseParenthesis, Exclamation, Glue, Hyphen,
-            HyphenMinus, Ideographic, Infix, Inseparable, Nonstarter, Numeric, Open, Postfix,
-            Prefix, Quote, QuoteFinal, QuoteInitial, Solidus, Space,
+            After, Aksara, AksaraPrebase, AksaraStart, Alphabetic, Before, Both, Close,
+            CloseParenthesis, EmojiBase, EmojiModifier, Exclamation, Glue, HangulLv, HangulLvt,
+            HebrewLetter, Hyphen, HyphenMinus, Ideographic, Infix, Inseparable, LeadingJamo,
+            Nonstarter, Numeric, Open, Postfix, Prefix, Quote, QuoteFinal, QuoteInitial,
+            RegionalIndicator, Solidus, Space, TrailingJamo, Virama, ViramaFinal, VowelJamo,
+            WordJoiner, ZeroWidthSpace,
         };
         let (Some(before), Some(after)) = (self.class(k.checked_sub(1)), self.class(Some(k)))
         else {
@@ -406,9 +537,22 @@ impl Classified {
         };
         let next = self.class(k.checked_add(1));
         let quote = |class: Option<Class>| matches!(class, Some(Quote | QuoteInitial | QuoteFinal));
+        let letter = |class: Option<Class>| matches!(class, Some(Alphabetic | HebrewLetter));
         let (spaced_from, past_spaces) = self.past_spaces(k);
-        // LB7: `× SP`.
-        if after == Space {
+        // LB7: `× SP`, `× ZW`.
+        if matches!(after, Space | ZeroWidthSpace) {
+            return false;
+        }
+        // LB8: `ZW SP* ÷`.
+        if past_spaces == Some(ZeroWidthSpace) {
+            return true;
+        }
+        // LB8a: `ZWJ ×`.
+        if self.joined.get(k) == Some(&true) {
+            return false;
+        }
+        // LB11: `× WJ`, `WJ ×`.
+        if before == WordJoiner || after == WordJoiner {
             return false;
         }
         // LB12: `GL ×`. LB12a: `[^SP HY HH] × GL`.
@@ -427,7 +571,9 @@ impl Classified {
         if past_spaces == Some(QuoteInitial)
             && spaced_from.is_some_and(|p| {
                 let preceding = self.class(p.checked_sub(1));
-                p == 0 || quote(preceding) || matches!(preceding, Some(Open | Glue | Space))
+                p == 0
+                    || quote(preceding)
+                    || matches!(preceding, Some(Open | Glue | Space | ZeroWidthSpace))
             })
         {
             return false;
@@ -439,7 +585,17 @@ impl Classified {
                 || quote(next)
                 || matches!(
                     next,
-                    Some(Space | Glue | Close | CloseParenthesis | Exclamation | Infix | Solidus)
+                    Some(
+                        Space
+                            | Glue
+                            | WordJoiner
+                            | Close
+                            | CloseParenthesis
+                            | Exclamation
+                            | Infix
+                            | Solidus
+                            | ZeroWidthSpace
+                    )
                 ))
         {
             return false;
@@ -480,8 +636,12 @@ impl Classified {
         }
         // LB20a: `( sot | BK | CR | LF | NL | SP | ZW | CB | GL ) ( HY | HH ) × ( AL | HL )`.
         if matches!(before, HyphenMinus | Hyphen)
-            && after == Alphabetic
-            && (k < 2 || matches!(self.class(k.checked_sub(2)), Some(Space | Glue)))
+            && letter(Some(after))
+            && (k < 2
+                || matches!(
+                    self.class(k.checked_sub(2)),
+                    Some(Space | ZeroWidthSpace | Glue)
+                ))
         {
             return false;
         }
@@ -493,14 +653,25 @@ impl Classified {
         {
             return false;
         }
+        // LB21a: `HL (HY | HH) × [^HL]`.
+        if matches!(before, HyphenMinus | Hyphen)
+            && after != HebrewLetter
+            && self.class(k.checked_sub(2)) == Some(HebrewLetter)
+        {
+            return false;
+        }
+        // LB21b: `SY × HL`.
+        if before == Solidus && after == HebrewLetter {
+            return false;
+        }
         // LB23: `(AL | HL) × NU`, `NU × (AL | HL)`. LB23a: `PR × (ID | EB | EM)`, `(ID | EB | EM)
         //   × PO`. LB24: `(PR | PO) × (AL | HL)`, `(AL | HL) × (PR | PO)`.
         if matches!(
             (before, after),
-            (Alphabetic, Numeric | Prefix | Postfix)
-                | (Numeric | Prefix | Postfix, Alphabetic)
-                | (Prefix, Ideographic)
-                | (Ideographic, Postfix)
+            (Alphabetic | HebrewLetter, Numeric | Prefix | Postfix)
+                | (Numeric | Prefix | Postfix, Alphabetic | HebrewLetter)
+                | (Prefix, Ideographic | EmojiBase | EmojiModifier)
+                | (Ideographic | EmojiBase | EmojiModifier, Postfix)
         ) {
             return false;
         }
@@ -529,15 +700,71 @@ impl Classified {
         {
             return false;
         }
+        // LB26: `JL × (JL | JV | H2 | H3)`, `(JV | H2) × (JV | JT)`, `(JT | H3) × JT`.
+        if matches!(
+            (before, after),
+            (LeadingJamo, LeadingJamo | VowelJamo | HangulLv | HangulLvt)
+                | (VowelJamo | HangulLv, VowelJamo | TrailingJamo)
+                | (TrailingJamo | HangulLvt, TrailingJamo)
+        ) {
+            return false;
+        }
+        // LB27: `(JL | JV | JT | H2 | H3) × PO`, `PR × (JL | JV | JT | H2 | H3)`.
+        let korean = |class: Class| {
+            matches!(
+                class,
+                LeadingJamo | VowelJamo | TrailingJamo | HangulLv | HangulLvt
+            )
+        };
+        if (korean(before) && after == Postfix) || (before == Prefix && korean(after)) {
+            return false;
+        }
         // LB28: `(AL | HL) × (AL | HL)`. LB29: `IS × (AL | HL)`.
-        if matches!((before, after), (Alphabetic | Infix, Alphabetic)) {
+        if matches!(before, Alphabetic | HebrewLetter | Infix) && letter(Some(after)) {
+            return false;
+        }
+        // LB28a: `AP × (AK | [◌] | AS)`, `(AK | [◌] | AS) × (VF | VI)`, `(AK | [◌] | AS) VI × (AK
+        //   | [◌])`, `(AK | [◌] | AS) × (AK | [◌] | AS) VF`.
+        let aksara = |index: Option<usize>| {
+            matches!(self.class(index), Some(Aksara | AksaraStart))
+                || index.and_then(|index| self.characters.get(index)) == Some(&DOTTED_CIRCLE)
+        };
+        let previous = k.checked_sub(1);
+        if (before == AksaraPrebase && aksara(Some(k)))
+            || (aksara(previous) && matches!(after, ViramaFinal | Virama))
+            || (before == Virama
+                && aksara(k.checked_sub(2))
+                && (after == Aksara || self.characters.get(k) == Some(&DOTTED_CIRCLE)))
+            || (aksara(previous) && aksara(Some(k)) && next == Some(ViramaFinal))
+        {
             return false;
         }
         // LB30: `(AL | HL | NU) × [OP-$EastAsian]`, `[CP-$EastAsian] × (AL | HL | NU)`.
-        if (matches!(before, Alphabetic | Numeric) && after == Open && !self.is_wide(Some(k)))
+        if (matches!(before, Alphabetic | HebrewLetter | Numeric)
+            && after == Open
+            && !self.is_wide(Some(k)))
             || (before == CloseParenthesis
-                && matches!(after, Alphabetic | Numeric)
-                && !self.is_wide(k.checked_sub(1)))
+                && matches!(after, Alphabetic | HebrewLetter | Numeric)
+                && !self.is_wide(previous))
+        {
+            return false;
+        }
+        // LB30a: `sot (RI RI)* RI × RI`, `[^RI] (RI RI)* RI × RI` — no break inside a pair, the
+        //   indicators counted in a row from the first.
+        if before == RegionalIndicator
+            && after == RegionalIndicator
+            && previous
+                .and_then(|index| self.indicators.get(index))
+                .is_some_and(|run| run % 2 == 1)
+        {
+            return false;
+        }
+        // LB30b: `EB × EM`, `[\p{Extended_Pictographic}&\p{Cn}] × EM`.
+        if after == EmojiModifier
+            && (before == EmojiBase
+                || previous
+                    .and_then(|index| self.characters.get(index))
+                    .is_some_and(|&c| classes::unassigned_pictographic(c)))
         {
             return false;
         }
@@ -580,7 +807,7 @@ pub(super) fn units(line: &str) -> Vec<(&str, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{class, opportunities};
+    use super::{Class, class, opportunities};
 
     /// `text` cut at each opportunity UAX #14 allows.
     fn cut(text: &str) -> Vec<&str> {
@@ -659,20 +886,154 @@ mod tests {
         assert_eq!(cut("say \"x\" now"), ["say ", "\"x\" ", "now"]);
     }
 
-    /// Characters whose class is not read are none of Basic Latin's, Latin-1's but the soft
-    /// hyphen, or Latin Extended-A's; Greek, Cyrillic and the CJK ideographs are read, Hebrew and
-    /// Hangul are not.
+    /// Every character of Basic Latin, Latin-1 and Latin Extended-A is read, the soft hyphen among
+    /// them; Greek, Cyrillic, Hebrew, Hangul, Devanagari, the CJK ideographs and the emoji are read,
+    /// Arabic is not.
     #[test]
-    fn latin_1_and_extended_a_are_read_and_the_soft_hyphen_is_not() {
+    fn latin_1_and_extended_a_are_read_with_the_soft_hyphen() {
         for c in (' '..='~').chain('\u{A0}'..='\u{17F}') {
-            assert_eq!(class(c).is_none(), c == '\u{AD}', "{c:?}");
-        }
-        for c in ['\u{3B1}', '\u{416}', '\u{4E00}', '\u{3042}', '\u{20000}'] {
             assert!(class(c).is_some(), "{c:?}");
         }
-        for c in ['\u{5D0}', '\u{AC00}'] {
-            assert!(class(c).is_none(), "{c:?}");
+        for c in [
+            '\u{3B1}',
+            '\u{416}',
+            '\u{5D0}',
+            '\u{AC00}',
+            '\u{915}',
+            '\u{4E00}',
+            '\u{3042}',
+            '\u{20000}',
+            '\u{1F600}',
+        ] {
+            assert!(class(c).is_some(), "{c:?}");
         }
+        assert!(class('\u{627}').is_none());
+    }
+
+    /// `LB7`, `LB8` and `LB11`: no break before a zero-width space, one after it even past spaces;
+    /// no break on either side of a word joiner or a zero-width no-break space, even after a space
+    /// or between ideographs.
+    #[test]
+    fn a_zero_width_space_opens_a_break_and_a_word_joiner_closes_one() {
+        assert_eq!(cut("ab\u{200B}cd"), ["ab\u{200B}", "cd"]);
+        assert_eq!(cut("ab\u{200B}  cd"), ["ab\u{200B}  ", "cd"]);
+        assert_eq!(cut("ab \u{200B}cd"), ["ab \u{200B}", "cd"]);
+        assert_eq!(cut("ab \u{2060}cd"), ["ab \u{2060}cd"]);
+        assert_eq!(
+            cut("\u{6F22}\u{FEFF}\u{5B57}"),
+            ["\u{6F22}\u{FEFF}\u{5B57}"]
+        );
+    }
+
+    /// `LB8a`: "A ZWJ will prevent breaks between most pairs of characters. This behavior is used to
+    /// prevent breaks within emoji zwj sequences" — two ideographs joined, an emoji sequence, and
+    /// section 5.1's U+0021 with a joiner in place of its mark, which `LB9` treats as `EX` but which
+    /// no longer breaks before the letter after it.
+    #[test]
+    fn a_zero_width_joiner_holds_what_follows_it() {
+        assert_eq!(
+            cut("\u{6F22}\u{200D}\u{5B57}"),
+            ["\u{6F22}\u{200D}\u{5B57}"]
+        );
+        assert_eq!(
+            cut("\u{1F468}\u{200D}\u{1F469}"),
+            ["\u{1F468}\u{200D}\u{1F469}"]
+        );
+        assert_eq!(cut("x!\u{200D}y"), ["x!\u{200D}y"]);
+    }
+
+    /// The soft hyphen is `HH` (`LineBreak.txt` 18.0.0): `LB21`'s `× HH` holds it to the word
+    /// before it and `LB31` breaks after it; a line broken there shows the hyphenation mark, and
+    /// one that is not shows nothing (UAX #14 section 5.4, XFA 3.3 page 66, ADR 7981).
+    #[test]
+    fn a_soft_hyphen_breaks_after_and_shows_a_mark_only_there() {
+        assert_eq!(cut("Silben\u{AD}trennung"), ["Silben\u{AD}", "trennung"]);
+        assert_eq!(super::shown("Silben\u{AD}", true), "Silben-");
+        assert_eq!(super::shown("Silben\u{AD}", false), "Silben");
+        assert_eq!(super::shown("Sil\u{AD}ben\u{AD}tren", true), "Silbentren");
+        assert!(super::breaks_at("ab\u{AD}cd", 4));
+        assert!(!super::breaks_at("ab\u{AD} cd", 4));
+        assert!(!super::breaks_at("ab\u{AD}", 4));
+    }
+
+    /// Hebrew words break at their spaces (`LB18`) and not within (`LB28`); `LB21a` holds a hyphen
+    /// after a Hebrew letter to a following letter of another script, while one between Hebrew
+    /// letters breaks after; `LB21b` holds a solidus to a Hebrew letter after it, as no rule holds
+    /// it to a Latin one.
+    #[test]
+    fn hebrew_holds_its_hyphen_to_another_script_and_its_solidus() {
+        assert_eq!(
+            cut("\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD}"),
+            [
+                "\u{5E9}\u{5DC}\u{5D5}\u{5DD} ",
+                "\u{5E2}\u{5D5}\u{5DC}\u{5DD}"
+            ]
+        );
+        assert_eq!(cut("\u{5D0}\u{5D1}-ab"), ["\u{5D0}\u{5D1}-ab"]);
+        assert_eq!(cut("\u{5D0}-\u{5D1}"), ["\u{5D0}-", "\u{5D1}"]);
+        assert_eq!(cut("a/\u{5D0}"), ["a/\u{5D0}"]);
+        assert_eq!(cut("a/b"), ["a/", "b"]);
+    }
+
+    /// `LB26` keeps a Korean syllable block of conjoining jamos together, and an LV syllable with a
+    /// trailing jamo; `LB27` holds a block to a postfix after it and a prefix before it; precomposed
+    /// syllables break between them as ideographs do (`LB31`). The syllables' arithmetic gives
+    /// U+AC00 and U+AC1C `H2` and U+AC01 `H3`, as `LineBreak.txt` lists them.
+    #[test]
+    fn hangul_keeps_its_syllable_blocks_together() {
+        assert_eq!(cut("\u{D55C}\u{AE00}"), ["\u{D55C}", "\u{AE00}"]);
+        assert_eq!(
+            cut("\u{1112}\u{1161}\u{11AB}\u{1100}"),
+            ["\u{1112}\u{1161}\u{11AB}", "\u{1100}"]
+        );
+        assert_eq!(cut("\u{D558}\u{11AB}"), ["\u{D558}\u{11AB}"]);
+        assert_eq!(cut("\u{D55C}%"), ["\u{D55C}%"]);
+        assert_eq!(cut("$\u{D55C}"), ["$\u{D55C}"]);
+        assert_eq!(class('\u{AC00}'), Some(Class::HangulLv));
+        assert_eq!(class('\u{AC01}'), Some(Class::HangulLvt));
+        assert_eq!(class('\u{AC1C}'), Some(Class::HangulLv));
+    }
+
+    /// `LB28a` keeps a Brahmic orthographic syllable together: a Balinese aksara, its virama and
+    /// the aksara after it, where two aksaras without a virama break apart (`LB31`); U+25CC with a
+    /// virama; Batak aksaras before a final virama; a Brahmi prebase before its aksara. Devanagari
+    /// letters and signs are `AL` and `CM`, so a word holds no break and breaks at its spaces.
+    #[test]
+    fn a_brahmic_orthographic_syllable_holds_together() {
+        assert_eq!(
+            cut("\u{1B13}\u{1B44}\u{1B13}"),
+            ["\u{1B13}\u{1B44}\u{1B13}"]
+        );
+        assert_eq!(cut("\u{1B13}\u{1B13}"), ["\u{1B13}", "\u{1B13}"]);
+        assert_eq!(cut("\u{25CC}\u{1B44}"), ["\u{25CC}\u{1B44}"]);
+        assert_eq!(
+            cut("\u{1BC0}\u{1BC2}\u{1BF2}"),
+            ["\u{1BC0}\u{1BC2}\u{1BF2}"]
+        );
+        assert_eq!(cut("\u{11003}\u{11013}"), ["\u{11003}\u{11013}"]);
+        assert_eq!(
+            cut(
+                "\u{928}\u{92E}\u{938}\u{94D}\u{924}\u{947} \u{926}\u{941}\u{928}\u{93F}\u{92F}\u{93E}"
+            ),
+            [
+                "\u{928}\u{92E}\u{938}\u{94D}\u{924}\u{947} ",
+                "\u{926}\u{941}\u{928}\u{93F}\u{92F}\u{93E}"
+            ]
+        );
+    }
+
+    /// `LB30a` breaks between regional indicators only after a pair, so flags stay whole; `LB30b`
+    /// holds an emoji modifier to an emoji base and to an unassigned pictograph, and not to an
+    /// ideographic emoji that is no base (`LB31`).
+    #[test]
+    fn flags_and_modified_emoji_stay_whole() {
+        assert_eq!(
+            cut("\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}\u{1F1EE}"),
+            ["\u{1F1E9}\u{1F1EA}", "\u{1F1EB}\u{1F1F7}", "\u{1F1EE}"]
+        );
+        assert_eq!(cut("\u{1F44D}\u{1F3FD}"), ["\u{1F44D}\u{1F3FD}"]);
+        assert_eq!(cut("\u{1FAFB}\u{1F3FD}"), ["\u{1FAFB}\u{1F3FD}"]);
+        assert_eq!(cut("\u{1F600}\u{1F3FD}"), ["\u{1F600}", "\u{1F3FD}"]);
     }
 
     /// The table's ranges are in order and apart, so that a binary search finds each code point's
@@ -685,6 +1046,7 @@ mod tests {
                 .map(|&(first, last, _)| (first, last))
                 .collect::<Vec<_>>(),
             super::classes::WIDE.to_vec(),
+            super::classes::UNASSIGNED_PICTOGRAPHIC.to_vec(),
         ] {
             for pair in ranges.windows(2) {
                 if let [(first, last), (next, _)] = pair {

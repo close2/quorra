@@ -14,6 +14,8 @@
 //! lowered run, spaced, scaled or stretched glyphs, pair kerning, a list, a justified rich line
 //! and a property chapter 27 names that the reader does not carry out (ADR 7798).
 
+use std::borrow::Cow;
+
 use super::tabs::{self, Stops};
 use super::text;
 use super::{Decoration, LeaderRule, LineMetrics, TextMetrics, TextRun};
@@ -767,33 +769,38 @@ struct Span {
 }
 
 impl Record {
-    /// The advance of the bytes `start..end`, each span measured in its own font.
+    /// The advance of the bytes `start..end`, each span measured in its own font as it is shown.
     fn advance(&self, metrics: &dyn TextMetrics, start: usize, end: usize) -> f64 {
-        self.spans
-            .iter()
-            .filter_map(|span| {
-                let part = self.text.get(span.from.max(start)..span.to.min(end))?;
-                Some(metrics.advance(&span.font, part))
-            })
+        self.shown(start, end)
+            .map(|(span, part)| metrics.advance(&span.font, &part))
             .sum()
     }
 
-    /// The bytes `start..end` as runs, one for each span they cross.
+    /// The bytes `start..end` as runs, one for each span they cross that shows something.
     fn segments(&self, metrics: &dyn TextMetrics, start: usize, end: usize) -> Vec<Segment> {
-        self.spans
-            .iter()
-            .filter_map(|span| {
-                let part = self.text.get(span.from.max(start)..span.to.min(end))?;
-                (!part.is_empty()).then(|| Segment {
-                    text: part.to_owned(),
-                    font: span.font.clone(),
-                    x: 0.0,
-                    advance: metrics.advance(&span.font, part),
-                    decoration: span.decoration,
-                    rule: None,
-                })
+        self.shown(start, end)
+            .filter(|(_, part)| !part.is_empty())
+            .map(|(span, part)| Segment {
+                advance: metrics.advance(&span.font, &part),
+                text: part.into_owned(),
+                font: span.font.clone(),
+                x: 0.0,
+                decoration: span.decoration,
+                rule: None,
             })
             .collect()
+    }
+
+    /// The part of each span the bytes `start..end` cross, as it is [`text::shown`]: the line
+    /// breaks after `end` where `end` is inside the record, at no tab, and before no white
+    /// space.
+    fn shown(&self, start: usize, end: usize) -> impl Iterator<Item = (&Span, Cow<'_, str>)> {
+        let broken = !self.tabs.iter().any(|tab| tab.at == end) && text::breaks_at(&self.text, end);
+        self.spans.iter().filter_map(move |span| {
+            let to = span.to.min(end);
+            let part = self.text.get(span.from.max(start)..to)?;
+            Some((span, text::shown(part, broken && to == end)))
+        })
     }
 
     /// The font of the text at byte `at` — the text after a tab there, or where nothing follows

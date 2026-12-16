@@ -113,9 +113,9 @@ use crate::template::{
     Widget, measurement,
 };
 
-/// What a `tabStops` leader aligned to the page is declined by (page 64's `leaderAlignment`):
+/// What a `tabStops` leader aligned to the page is declined by (page 65's `leaderAlignment`):
 /// this layout lays every leader's repetitions on its paragraph's margin.
-const LEADER_TO_PAGE: &str = "aligns a tab leader to the page (page 64), which this layout lays \
+const LEADER_TO_PAGE: &str = "aligns a tab leader to the page (page 65), which this layout lays \
                               on the paragraph's margin instead";
 
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
@@ -1737,11 +1737,11 @@ impl Run<'_> {
                         let first_room = if first { room - para.text_indent } else { room };
                         text::break_record(self.metrics, font, record, first_room, room)
                     }
-                    None => vec![record],
+                    None => vec![text::shown(record, false)],
                 };
                 unread_breaks |= broken.len() > 1 && text::unread_break_class(record).is_some();
                 for line in broken {
-                    let advance = self.metrics.advance(font, line);
+                    let advance = self.metrics.advance(font, &line);
                     let units = line.trim_end_matches(text::breaks_after);
                     let reach = if units.len() == line.len() {
                         advance
@@ -1749,7 +1749,7 @@ impl Run<'_> {
                         self.metrics.advance(font, units)
                     };
                     lines.push(Line {
-                        text: line.to_owned(),
+                        text: line.into_owned(),
                         advance,
                         reach,
                         first: lines.len() == start,
