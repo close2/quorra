@@ -446,16 +446,23 @@ impl LoadedFont {
     /// one case left is a `CMap` stating more codes than that walk will visit.
     #[must_use]
     pub fn addresses_characters(&self) -> bool {
-        self.addressable_codes().is_some()
+        self.codes_by_meaning().is_some()
     }
 
     /// The code that draws a character, for a font this crate can address that way.
     ///
     /// The inverse of [`Self::text`], and deliberately built *by running it*: every code the
-    /// font defines is asked what it means and what glyph it reaches, and a character is
-    /// answered with the first code that both means it and has a glyph. That construction is
-    /// what makes the answer trustworthy — a code this returns is a code that draws the
-    /// character asked for, because the two directions traverse the same tables.
+    /// font defines is asked what it means, and a character is answered with the first of the
+    /// codes meaning it that reaches a glyph. That construction is what makes the answer
+    /// trustworthy — a code this returns is a code that draws the character asked for, because
+    /// the two directions traverse the same tables.
+    ///
+    /// **Only the character asked for is asked which glyph it reaches** (ADR 7901). For a
+    /// substituted font that question may search this machine's fonts once per character the
+    /// stand-in face does not draw (ADR 3067), so asking it of every code a `CMap` states — up to
+    /// `MAX_ADDRESSABLE_CODES` — made the cost of encoding a field's few characters the
+    /// codespace's size times the machine's catalogue. The answer is the same either way: the
+    /// meanings are kept in the walk's order, and the first that draws is the one returned.
     ///
     /// Needed by ISO 32000-2 §12.7.4.3, where a processor writes the content stream itself: a
     /// field's value arrives as a §7.9.2.2 text string and has to leave as bytes in the
@@ -463,10 +470,15 @@ impl LoadedFont {
     /// document already wrote.
     #[must_use]
     pub fn code_for(&self, character: char) -> Option<Code> {
-        self.addressable_codes()?.get(&character).copied()
+        self.codes_by_meaning()?
+            .get(&character)?
+            .iter()
+            .copied()
+            .find(|&code| self.glyph_for(code).is_some())
     }
 
-    /// The codes this font can be addressed by, keyed by the character each one draws.
+    /// The codes this font can be addressed by, keyed by the one character each means, in the
+    /// order the walk met them; which of them reaches a glyph is [`Self::code_for`]'s question.
     ///
     /// Two populations, and which one a font has is the whole of the difference between a
     /// simple font and a composite one. A simple font's codes are the 256 §9.7.1 gives it —
@@ -478,15 +490,15 @@ impl LoadedFont {
     /// [`MAX_ADDRESSABLE_CODES`]. Nothing is answered from a table that stopped early, because a
     /// caller cannot tell "no code for this character" from "the search gave up" and would
     /// report the first while the second is true.
-    pub(super) fn addressable_codes(&self) -> Option<&BTreeMap<char, Code>> {
+    pub(super) fn codes_by_meaning(&self) -> Option<&BTreeMap<char, Vec<Code>>> {
         self.codes_by_character
-            .get_or_init(|| self.build_addressable_codes())
+            .get_or_init(|| self.build_codes_by_meaning())
             .as_ref()
     }
 
-    /// Builds the table [`Self::addressable_codes`] hands out, once.
-    fn build_addressable_codes(&self) -> Option<BTreeMap<char, Code>> {
-        let mut map = BTreeMap::new();
+    /// Builds the table [`Self::codes_by_meaning`] hands out, once.
+    fn build_codes_by_meaning(&self) -> Option<BTreeMap<char, Vec<Code>>> {
+        let mut map: BTreeMap<char, Vec<Code>> = BTreeMap::new();
         let mut meaning = String::new();
         let mut consider = |code: Code| {
             meaning.clear();
@@ -500,10 +512,7 @@ impl LoadedFont {
             let (Some(single), None) = (characters.next(), characters.next()) else {
                 return;
             };
-            if self.glyph_for(code).is_none() {
-                return;
-            }
-            map.entry(single).or_insert(code);
+            map.entry(single).or_default().push(code);
         };
         match self.cmap() {
             None => {

@@ -42,8 +42,8 @@ fuzz_target!(|data: &[u8]| {
     );
     assert!(judged.departures.len() <= MOST_DEPARTURES);
     assert_eq!(
-        judged.count(),
-        judged.departures.len() + judged.beyond,
+        Some(judged.count()),
+        judged.departures.len().checked_add(judged.beyond),
         "the count is the list and the ones past it"
     );
     if judged.beyond > 0 {

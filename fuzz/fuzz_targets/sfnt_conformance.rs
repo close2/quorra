@@ -26,7 +26,11 @@ fuzz_target!(|data: &[u8]| {
     let judged = judge_within(data, FUZZ_BUDGET);
     assert_eq!(judged, judge_within(data, FUZZ_BUDGET));
     assert!(judged.departures.len() <= MOST_DEPARTURES);
-    assert_eq!(judged.count(), judged.departures.len() + judged.beyond);
+    assert_eq!(
+        Some(judged.count()),
+        judged.departures.len().checked_add(judged.beyond),
+        "the count is the list and the ones past it"
+    );
     assert!(
         judged
             .departures

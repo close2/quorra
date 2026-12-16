@@ -165,7 +165,7 @@ pub(crate) enum GlyphNameOrigin {
 /// same way.
 pub const NOTDEF_GLYPH: u16 = 0;
 
-/// How many codes [`LoadedFont::addressable_codes`] will walk before declining a font.
+/// How many codes [`LoadedFont::codes_by_meaning`] will walk before declining a font.
 ///
 /// **A bound rather than a rule, and it is measured rather than picked.** §9.7.5.2's Table 116
 /// says of `Identity-H` that "\[i]t maps 2-byte character codes ranging from 0 to 65,535", which
@@ -1088,16 +1088,17 @@ pub struct LoadedFont {
     /// The program's CFF subroutines already proven to need no walk, so that one many glyphs
     /// share is walked once per font (`embed::reach::CleanSubrs`, ADR 4027).
     clean_subrs: Mutex<crate::embed::reach::CleanSubrs>,
-    /// The inverse of the code-to-character mapping, built on first use by [`Self::code_for`].
+    /// The inverse of the code-to-character mapping, built on first use by [`Self::code_for`]:
+    /// each character with every code that means it, in the walk's order.
     ///
     /// Lazy rather than built at load time because nothing on a page needs it: only a
     /// constructed appearance (§12.7.4.3) writes a string this crate has to encode, and a
     /// document may load hundreds of fonts without containing one form field.
     ///
     /// `None` inside the cell is the answer for a font that cannot be addressed this way at all
-    /// — see [`Self::addressable_codes`] — and is cached like any other, because the walk that
+    /// — see [`Self::codes_by_meaning`] — and is cached like any other, because the walk that
     /// establishes it is the expensive one.
-    codes_by_character: OnceLock<Option<BTreeMap<char, Code>>>,
+    codes_by_character: OnceLock<Option<BTreeMap<char, Vec<Code>>>>,
     /// Each code's character through the Adobe Glyph List, resolved once.
     ///
     /// §9.10.2's second method — a glyph name looked up in the AGL — runs for every character
@@ -2074,10 +2075,13 @@ mod tests {
                     continue;
                 };
                 let simple = matches!(font.mapping, CodeMapping::Named(_));
-                let Some(table) = font.addressable_codes() else {
+                let Some(table) = font.codes_by_meaning() else {
                     continue;
                 };
-                for (&character, &code) in table {
+                for &character in table.keys() {
+                    let Some(code) = font.code_for(character) else {
+                        continue;
+                    };
                     let mut back = String::new();
                     assert!(
                         font.text(code, &mut back),

@@ -28,8 +28,9 @@
               fixture of a dozen tables"
 )]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use pdf_font::LoadedFont;
 use pdf_syntax::{Document, ObjectId};
@@ -123,9 +124,19 @@ fn sfnt(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+/// Every character this fixture machine has been asked to find a face for, over the process.
+fn asked() -> &'static Mutex<BTreeSet<char>> {
+    static ASKED: OnceLock<Mutex<BTreeSet<char>>> = OnceLock::new();
+    ASKED.get_or_init(Mutex::default)
+}
+
 /// The broker of this fixture machine: the `skip`th of its faces that maps every character asked.
 fn ask(request: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let (_, wanted, skip) = pdf_font::provider::decode_request(request)?;
+    asked()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .extend(wanted.iter().copied());
     let (name, face) = faces()
         .iter()
         .filter(|(_, face)| {
@@ -269,5 +280,48 @@ fn a_font_whose_script_no_face_draws_still_draws_what_a_face_does() {
         font.uncovered_character(codes[1]),
         Some('\u{d55c}'),
         "no face on this machine maps 한, and the code says so"
+    );
+}
+
+/// Encoding a character searches this machine for that character, and for no other (ADR 7901).
+///
+/// `UniJIS-UTF16-H` addresses every two-byte code, so §9.10.2 gives this font tens of thousands of
+/// characters the kana face does not draw, and each is a search of the machine (ADR 3067). The
+/// table `code_for` answers from once asked every code which glyph it reaches: a field of two
+/// letters searched the machine for every one of those characters, which is what the `assembly`
+/// fuzz target met as a merge spending seconds constructing one widget's appearance. The count is
+/// the claim — the characters the broker was asked for stay within the ones this file's tests
+/// show, whichever ran first in this process, and the samples each collection's face is chosen by.
+///
+/// **Calibrated** (trap 13): with `build_codes_by_meaning` keeping only the codes that reach a
+/// glyph, as it once did, the broker is asked for every character the kana face lacks and the
+/// assertion fails.
+#[test]
+fn encoding_a_character_searches_the_machine_for_that_character_alone() {
+    pdf_font::substitute::no_machine_fonts();
+    pdf_font::provider::faces_come_from(ask);
+    let font = japanese_font();
+    assert!(font.addresses_characters());
+    for character in ['Q', 'z'] {
+        let code = font
+            .code_for(character)
+            .unwrap_or_else(|| panic!("{character:?} has a code through the Latin face"));
+        assert!(
+            font.glyph_index(code).is_some_and(|glyph| glyph != 0),
+            "{character:?}'s code reaches a glyph"
+        );
+    }
+    // What every test here shows, and the two collections' samples.
+    let shown: BTreeSet<char> = "This MessageAQz\u{3042}\u{d55c}".chars().collect();
+    let asked = asked()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let beyond: Vec<char> = asked.difference(&shown).copied().collect();
+    assert!(
+        beyond.is_empty(),
+        "the machine was searched for {} characters nobody asked to encode, the first {:?}",
+        beyond.len(),
+        beyond.iter().take(8).collect::<Vec<_>>()
     );
 }
