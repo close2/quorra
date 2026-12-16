@@ -115,7 +115,7 @@ impl Viewer {
             // a search's (ADR 3285).
             if !open.readbacks.holds(page)
                 && let Some((text, order)) = open.readback(page).map(|readback| {
-                    let order = crate::select::Order::of(&readback.text, &readback.placed);
+                    let order = open.order_of(&readback.text, &readback.placed);
                     (Arc::<str>::from(readback.text.as_str()), Arc::new(order))
                 })
             {
@@ -127,10 +127,8 @@ impl Viewer {
         }
         let open = self.documents.get(&id)?;
         let read = crate::open::interpret(open, page)?;
-        let order = Arc::new(crate::select::Order::of(
-            &read.interpretation.text,
-            &read.interpretation.text_layer,
-        ));
+        let order =
+            Arc::new(open.order_of(&read.interpretation.text, &read.interpretation.text_layer));
         let text: Arc<str> = Arc::from(read.interpretation.text);
         if let Some(open) = self.documents.get_mut(&id) {
             open.readbacks.put(page, &text, &order);
@@ -203,7 +201,7 @@ impl Viewer {
         let Some(readback) = open.readback(open.page_index) else {
             return Vec::new();
         };
-        let order = crate::select::Order::of(&readback.text, &readback.placed);
+        let order = open.order_of(&readback.text, &readback.placed);
         crate::select::find(&readback.text, needle, &order)
             .into_iter()
             .map(|range| self.device_quads(open, open.page_index, range))

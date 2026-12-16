@@ -540,8 +540,7 @@ impl Viewer {
             // A read that left §14.9's structure unread has a provisional readback, which the cache
             // a search reads from must not hold: the search reads such a page whole (ADR 3285).
             if !interpretation.structure_deferred {
-                let order =
-                    crate::select::Order::of(&interpretation.text, &interpretation.text_layer);
+                let order = open.order_of(&interpretation.text, &interpretation.text_layer);
                 open.readbacks.put(
                     page,
                     &Arc::from(interpretation.text.as_str()),

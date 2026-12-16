@@ -411,7 +411,7 @@ pub(crate) fn find(text: &str, needle: &str, order: &Order) -> Vec<(usize, usize
 /// over whatever a producer's `/ToUnicode` maps to; the ranges this answers index that text.
 #[must_use]
 pub fn find_in_text(text: &str, needle: &str) -> Vec<(usize, usize)> {
-    find(text, needle, &Order::of(text, &[]))
+    find(text, needle, &Order::of(text, &[], false))
 }
 
 /// One order of a needle's characters, and which stored orders it may be matched against.
@@ -540,11 +540,15 @@ pub(crate) struct Order {
     /// The bytes §8.11 hid, which a search compares past rather than against (ADR 7125). Carried
     /// here because this is the page's evidence a cached readback keeps beside its text.
     pub(crate) hidden: Hidden,
+    /// Whether the document claims §14.8.1's conventions, which is what decides what a hard
+    /// hyphen at a line's end is (ADR 7825).
+    tagged: bool,
 }
 
 impl Order {
-    /// The stored order of every right-to-left run `placed` shows of `text`.
-    pub(crate) fn of(text: &str, placed: &[Placed]) -> Self {
+    /// The stored order of every right-to-left run `placed` shows of `text`, on a page of a
+    /// document that does or does not claim §14.8.1's conventions (`tagged`).
+    pub(crate) fn of(text: &str, placed: &[Placed], tagged: bool) -> Self {
         /// One run being gathered: its range, its last glyph's box and its running vote.
         struct Run {
             span: Range<usize>,
@@ -560,6 +564,7 @@ impl Order {
             return Self {
                 runs: Vec::new(),
                 hidden,
+                tagged,
             };
         }
         let mut runs = Vec::new();
@@ -599,7 +604,56 @@ impl Order {
             finish(run, &mut runs);
         }
         runs.sort_by_key(|(span, _)| span.start);
-        Self { runs, hidden }
+        Self {
+            runs,
+            hidden,
+            tagged,
+        }
+    }
+
+    /// `text`'s bytes `range` as a copy takes them: without what §8.11 hid, and with each run the
+    /// page stored in display order put back in reading order (ADR 7824).
+    ///
+    /// [`find`] matches the needle against the stored order and never rewrites the readback,
+    /// because a match is a range of it (ADR 1465). A copy is a new string, so it can be what the
+    /// search matched: a word found as typed pastes as typed. Each run is reordered by Unicode
+    /// Standard Annex #9's rule L2 over the levels a right-to-left paragraph resolves for it —
+    /// the rule [`spellings`] applies to the needle, applied back — so digits and a Latin word
+    /// inside it keep reading left to right. What lies outside a run — a number or a Latin word
+    /// before its first right-to-left glyph or after its last — keeps its stored place: where it
+    /// belongs is the line's paragraph direction, which an untagged page does not state, and
+    /// [`find`] admits both for the same reason. The units reordered are the page's codes (`placed`'s
+    /// spans), not characters: a code whose `/ToUnicode` names a lam and an alef names them in
+    /// the order they are read, as §14.8.2.5.3 reverses "the characters as found in the show
+    /// string operator" per code and not inside one. The standard states nothing about a copy of
+    /// text an untagged page stored in display order, so this is a choice.
+    pub(crate) fn reading_text<'t>(
+        &self,
+        text: &'t str,
+        placed: &[Placed],
+        range: Range<usize>,
+    ) -> std::borrow::Cow<'t, str> {
+        let displayed: Vec<Range<usize>> = self
+            .runs
+            .iter()
+            .filter(|(_, stored)| *stored == Stored::Display)
+            .map(|(span, _)| span.start.max(range.start)..span.end.min(range.end))
+            .filter(|run| run.start < run.end)
+            .collect();
+        if displayed.is_empty() {
+            return self.hidden.text(text, range);
+        }
+        let mut out = String::with_capacity(range.len());
+        let mut at = range.start;
+        for run in displayed {
+            out.push_str(&self.hidden.text(text, at..run.start));
+            for unit in units_in_reading_order(text, placed, run.clone()) {
+                out.push_str(&self.hidden.text(text, unit));
+            }
+            at = run.end;
+        }
+        out.push_str(&self.hidden.text(text, at..range.end));
+        std::borrow::Cow::Owned(out)
     }
 
     /// How the run holding byte `at` was stored, where a run holds it and its glyphs decided.
@@ -616,6 +670,47 @@ impl Order {
             .saturating_mul(size_of::<(Range<usize>, Stored)>())
             .saturating_add(self.hidden.heap_bytes())
     }
+}
+
+/// The units of `run` — each code's text, and each character between codes — in the order a run
+/// stored in display order is read: Unicode Standard Annex #9's rule L2 over the levels a
+/// right-to-left paragraph gives the run, each unit at the level of its first byte. Rule L2
+/// reverses runs of levels, and the same levels reversed again come back, so the rule that spells
+/// a typed needle in display order reads a displayed run back in reading order.
+fn units_in_reading_order(text: &str, placed: &[Placed], run: Range<usize>) -> Vec<Range<usize>> {
+    let piece = text.get(run.clone()).unwrap_or_default();
+    // A boundary inside a code's own text is not a place to cut: the code is one unit.
+    let inside = |at: usize| {
+        placed
+            .iter()
+            .any(|entry| entry.span.start < at && at < entry.span.end)
+    };
+    let mut units: Vec<Range<usize>> = Vec::new();
+    for (offset, character) in piece.char_indices() {
+        let at = run.start.saturating_add(offset);
+        let end = at.saturating_add(character.len_utf8());
+        match units.last_mut() {
+            Some(unit) if inside(at) => unit.end = end,
+            _ => units.push(at..end),
+        }
+    }
+    let Some(paragraphs) = shaping::Paragraphs::with_direction(piece, Some(true)) else {
+        return units;
+    };
+    let levels = paragraphs.line_levels(0..piece.len());
+    let by_unit: Vec<u8> = units
+        .iter()
+        .map(|unit| {
+            levels
+                .get(unit.start.saturating_sub(run.start))
+                .copied()
+                .unwrap_or(1)
+        })
+        .collect();
+    shaping::visual_order(&by_unit)
+        .into_iter()
+        .filter_map(|index| units.get(index).cloned())
+        .collect()
 }
 
 /// The bytes of a readback whose codes ISO 32000-2 §8.11 hid: what a copy leaves out and a search
@@ -784,6 +879,9 @@ fn vote(previous: [f32; 8], quad: [f32; 8]) -> i64 {
 /// > soft hyphen , mapped to the Unicode value U+00AD
 const SOFT_HYPHEN: char = '\u{00ad}';
 
+/// §14.8.2.3 NOTE 1's hard hyphen, U+002D HYPHEN-MINUS.
+const HARD_HYPHEN: char = '-';
+
 /// The byte length of a case-insensitive match at the start of `text`, if there is one.
 ///
 /// Whitespace is the one place the two sides are not compared unit for unit: a run of it in the
@@ -830,7 +928,22 @@ fn matches_at(
     let mut wanted = needle.iter().copied().peekable();
     let mut page = Cursor::new(text, offset, order, scratch);
     let mut started = false;
+    let mut after_letter = false;
     loop {
+        // A hard hyphen dividing a word at a line's end, on a page whose document does not claim
+        // §14.8.1: skipped with the break after it, as the soft hyphen below is (ADR 7825).
+        if !order.tagged
+            && after_letter
+            && page.peek() == Some(HARD_HYPHEN)
+            && wanted.peek() != Some(&HARD_HYPHEN)
+            && page.divides_a_line()
+        {
+            page.next();
+            while page.peek().is_some_and(char::is_whitespace) {
+                page.next();
+            }
+            continue;
+        }
         // §14.8.2.3, before either branch: the character and the break it introduced are not part
         // of the word, so neither side of the comparison should see them.
         if page.peek() == Some(SOFT_HYPHEN) && wanted.peek() != Some(&SOFT_HYPHEN) {
@@ -873,6 +986,7 @@ fn matches_at(
         } else {
             let have = page.next()?;
             wanted.next_if_eq(&have)?;
+            after_letter = have.is_alphabetic();
             // A soft hyphen the needle states — pasted from a copy, which keeps it — is still
             // followed on the page by the break its division introduced, which [`rejoined`] took
             // out of the copy; so it is skipped here too, unless the needle asks for a separator
@@ -959,6 +1073,22 @@ impl<'t, 'o, 's> Cursor<'t, 'o, 's> {
             );
         }
         self.scratch.units.get(self.taken).copied()
+    }
+
+    /// Whether the character just peeked ends a line in the middle of a word: what follows it is
+    /// whitespace holding a line break, then a lowercase letter, which continues a word rather than
+    /// starting a sentence or a list item (ADR 7825). Read off the stored text as it stands; a
+    /// hidden character inside the whitespace is whitespace like any other.
+    fn divides_a_line(&self) -> bool {
+        let mut line_break = false;
+        for (_, character) in self.characters.clone() {
+            if character == '\n' {
+                line_break = true;
+            } else if !character.is_whitespace() {
+                return line_break && character.is_lowercase();
+            }
+        }
+        false
     }
 
     fn next(&mut self) -> Option<char> {
@@ -1133,8 +1263,9 @@ mod tests {
     /// the rejoining is this crate's decision rather than a requirement it states (ADR 1100).
     ///
     /// Four cases, and the last three are the calibration (`doc/traps/instruments-and-reports.md`
-    /// trap 13): a hard hyphen is **not** folded, a needle that states a soft hyphen still wants
-    /// one, and a soft hyphen does not turn two separate words into one match.
+    /// trap 13): a hard hyphen is **not** folded where the document claims §14.8.1, a needle that
+    /// states a soft hyphen still wants one, and a soft hyphen does not turn two separate words
+    /// into one match.
     #[test]
     fn a_word_a_soft_hyphen_divided_is_found_whole() {
         assert_eq!(
@@ -1143,10 +1274,12 @@ mod tests {
             "the character and the break it introduced are not part of the word, and the range \
              still covers both halves so that a highlight shows the whole of what matched"
         );
+        let hard = "well\u{2d}\nknown";
         assert_eq!(
-            find("well\u{2d}\nknown", "wellknown"),
+            find_ordered(hard, "wellknown", &Order::of(hard, &[], true)),
             vec![],
-            "NOTE 1's hard hyphen is a different character and stays"
+            "NOTE 1's hard hyphen is a different character, and where the document claims \
+             §14.8.1 it stays"
         );
         assert_eq!(
             find("soft\u{ad}ly", "soft\u{ad}ly"),
@@ -1249,9 +1382,14 @@ mod tests {
     /// A page's readback with one glyph per character, ten units wide, on one line: placed left
     /// to right in the order shown when `display` is true, right to left otherwise.
     fn page(text: &str, display: bool) -> (String, Order) {
+        let placed = placed_one_per_character(text, display);
+        (text.to_owned(), Order::of(text, &placed, false))
+    }
+
+    /// [`page`]'s glyph boxes: one per character, ten units wide, on one line.
+    fn placed_one_per_character(text: &str, display: bool) -> Vec<Placed> {
         let count = text.chars().count();
-        let placed: Vec<Placed> = text
-            .char_indices()
+        text.char_indices()
             .enumerate()
             .map(|(index, (at, character))| {
                 let slot = if display {
@@ -1270,8 +1408,7 @@ mod tests {
                     presence: Presence::Shown,
                 }
             })
-            .collect();
-        (text.to_owned(), Order::of(text, &placed))
+            .collect()
     }
 
     /// `ArabicCIDTrueType.pdf`'s own shape, by hand: "العربية" shown left to right as the
@@ -1472,7 +1609,7 @@ mod tests {
                 }
             })
             .collect();
-        let order = Order::of(stored, &placed);
+        let order = Order::of(stored, &placed, false);
         let typed = "\u{639}\u{631}\u{628}";
         assert_eq!(find_ordered(stored, typed, &order), vec![(0, stored.len())]);
         assert_eq!(
@@ -1520,7 +1657,7 @@ mod tests {
                 presence: Presence::Shown,
             },
         ];
-        let order = Order::of(text, &placed);
+        let order = Order::of(text, &placed, false);
         // Typed "اب": the first line shows it in display order, the second in reading order.
         let typed = "\u{627}\u{628}";
         assert_eq!(find_ordered(text, typed, &order), vec![(0, 4)]);
@@ -1592,7 +1729,7 @@ mod tests {
     #[test]
     fn a_search_finds_nothing_hidden_and_reads_a_phrase_across_a_hidden_section() {
         let (text, placed) = hidden_middle();
-        let order = Order::of(&text, &placed);
+        let order = Order::of(&text, &placed, false);
         assert_eq!(find_ordered(&text, "hidden", &order), Vec::new());
         assert_eq!(find_ordered(&text, "after", &order), vec![(14, 19)]);
         // The screen shows `before after`, and so does the search.
@@ -1632,5 +1769,98 @@ mod tests {
         }
         assert_eq!(Hidden::of(&text, &placed), Hidden::default());
         assert_eq!(quads_for(&placed, (0, text.len())).len(), 1);
+    }
+
+    /// On a page whose document makes no §14.8.1 claim, a hard hyphen at a line's end before a
+    /// lowercase letter is a division, and the word is found by its own spelling, its range
+    /// covering both halves (ADR 7825). The calibration: the claim keeps the hyphen; a hyphen
+    /// inside a line, or before a capital, or a needle that states it, is compared as written;
+    /// and a match never starts on the hyphen.
+    #[test]
+    fn a_hard_hyphen_at_a_line_end_divides_a_word_on_an_untagged_page() {
+        let text = "trans-\nparency group";
+        let untagged = Order::of(text, &[], false);
+        let tagged = Order::of(text, &[], true);
+        assert_eq!(find_ordered(text, "transparency", &untagged), vec![(0, 14)]);
+        assert_eq!(
+            find_ordered(text, "transparency group", &untagged),
+            vec![(0, 20)]
+        );
+        assert_eq!(find_ordered(text, "transparency", &tagged), vec![]);
+        assert_eq!(
+            find_ordered(text, "trans-", &untagged),
+            vec![(0, 6)],
+            "a needle that states the hyphen is compared against it"
+        );
+        assert_eq!(
+            find_ordered(text, "parency", &untagged),
+            vec![(7, 14)],
+            "a match starts on a letter, never on the hyphen before it"
+        );
+        let one_line = "well-known";
+        assert_eq!(
+            find_ordered(one_line, "wellknown", &Order::of(one_line, &[], false)),
+            vec![],
+            "a hyphen inside a line is the word's own"
+        );
+        let capital = "Hamburg-\nAltona";
+        assert_eq!(
+            find_ordered(capital, "hamburgaltona", &Order::of(capital, &[], false)),
+            vec![],
+            "a capital after the break begins a word of its own"
+        );
+    }
+
+    /// A run stored in display order copies in reading order, with a number inside the run still
+    /// reading left to right (Unicode Standard Annex #9's rule L2, applied back); a code whose
+    /// text is two letters keeps them in its own order; and a run stored in reading order, or a
+    /// page with no right-to-left run, copies as stored (ADR 7824).
+    #[test]
+    fn a_run_stored_in_display_order_is_copied_in_reading_order() {
+        let typed = "\u{633}\u{644}\u{627}\u{645}";
+        let displayed: String = typed.chars().rev().collect();
+        let (text, order) = page(&displayed, true);
+        let placed = placed_one_per_character(&text, true);
+        assert_eq!(order.reading_text(&text, &placed, 0..text.len()), typed);
+
+        // "ا 12 ب" displayed in a right-to-left line is `ب 12 ا`: the run is from its first
+        // right-to-left glyph to its last, and the number inside it reads left to right.
+        let stored = "\u{628} 12 \u{627}";
+        let (text, order) = page(stored, true);
+        let placed = placed_one_per_character(&text, true);
+        assert_eq!(
+            order.reading_text(&text, &placed, 0..text.len()),
+            "\u{627} 12 \u{628}"
+        );
+
+        // One code reading back as lam and alef, shown left of a seen: the pair is one unit.
+        let text = "\u{644}\u{627}\u{633}";
+        let lam_alef = 0..4;
+        let placed = vec![
+            Placed {
+                span: lam_alef,
+                quad: [0.0, 0.0, 10.0, 0.0, 10.0, 12.0, 0.0, 12.0],
+                presence: Presence::Shown,
+            },
+            Placed {
+                span: 4..6,
+                quad: [10.0, 0.0, 20.0, 0.0, 20.0, 12.0, 10.0, 12.0],
+                presence: Presence::Shown,
+            },
+        ];
+        let order = Order::of(text, &placed, false);
+        assert_eq!(
+            order.reading_text(text, &placed, 0..text.len()),
+            "\u{633}\u{644}\u{627}"
+        );
+
+        let (text, order) = page(typed, false);
+        let placed = placed_one_per_character(&text, false);
+        assert_eq!(order.reading_text(&text, &placed, 0..text.len()), typed);
+        let latin = "plain text";
+        assert_eq!(
+            Order::of(latin, &[], false).reading_text(latin, &[], 0..latin.len()),
+            latin
+        );
     }
 }

@@ -32,6 +32,7 @@ mod ccitt_bound;
 mod ccitt_eob_rows_spec_audit;
 mod colour_transform;
 mod dct_components;
+mod dct_stencil;
 mod decode_ahead;
 mod decode_arrays;
 mod decode_element_types_audit;

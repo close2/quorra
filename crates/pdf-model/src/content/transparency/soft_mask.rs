@@ -442,6 +442,10 @@ impl Interpreter<'_> {
         self.enter_ledger_frame(crate::content::ledger::Route::SoftMask, None);
         let outer_stream = self.enter_mask_group_site(request.group_id);
         let admitted = self.one_colour.admitted;
+        // Nothing the group shows is text of the page (§11.6.5.1, `ReadingMark`), so what its
+        // run reads back is put back off once both halves are drawn — unless the host walks the
+        // content against the layer and counts the group's codes with the page's.
+        let reading = (!self.view.mask_text_counted()).then(|| self.reading_mark());
         self.run(&content, &group_resources, &inner);
         // §11.4.7's second raster, where the mask group's blending colour space has four
         // components: the same content stream interpreted again in the black component, with
@@ -457,6 +461,9 @@ impl Interpreter<'_> {
         // `Y`, which is a function of all four however opaque the marks are.
         let (mut commands, mut black) =
             self.mask_halves(request, &content, &group_resources, &inner, mark, admitted);
+        if let Some(reading) = reading {
+            self.rewind_reading(reading);
+        }
         self.stream = outer_stream;
         self.leave_ledger_frame();
         self.base = saved_base;

@@ -227,7 +227,12 @@ impl Interpreter<'_> {
         let codes = font.decode(bytes);
         if !codes.is_empty() {
             let to_page = text.matrix.then(state.transform);
-            self.separate_text(&font, to_page, size, scale, space, codes.len());
+            let run = super::readback::ShowRun {
+                codes: &codes,
+                char_spacing: state.text.char_spacing,
+                word_spacing: state.text.word_spacing,
+            };
+            self.separate_text(&font, to_page, size, scale, space, &run);
         }
 
         for &code in &codes {

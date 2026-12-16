@@ -1047,6 +1047,9 @@ pub(super) fn inconsistent_entries(
                 "an image mask states /BitsPerComponent {bits}, where Table 87 admits only 1"
             ));
         }
+        if let Some(detail) = stencil_of_eight_bit_samples(document, dict) {
+            return Some(detail);
+        }
         let pair = decode.map(|items| {
             items
                 .iter()
@@ -1088,6 +1091,32 @@ pub(super) fn inconsistent_entries(
         format!(
             "/Decode has {not_numbers} entries that are not numbers, where Table 87 states \
              an array of numbers"
+        )
+    })
+}
+
+/// Names an image mask whose filter delivers samples of eight bits: a `DCTDecode` stencil.
+///
+/// ISO 32000-2 §8.9.6.2 makes a stencil's samples one bit — "an image mask … is a monochrome image
+/// in which each sample is specified by a single bit" — and Table 87 says what a `DCTDecode`
+/// filter delivers: "a `CCITTFaxDecode` or `JBIG2Decode` filter shall always deliver 1-bit
+/// samples, a `RunLengthDecode` or `DCTDecode` filter shall always deliver 8-bit samples". So the two entries are
+/// inconsistent with each other, and §8.9.5.1 says what that is: "Attempting to use an image dictionary whose entries are inconsistent with each other or with
+/// the current colour space shall cause an error." Refused by name rather than read as a stencil
+/// by a threshold of this program's choosing, and never painted as the grey picture the frame is
+/// (ADR 7826). `JPXDecode` is not this case: §7.4.9 states its stencil, "a single colour channel
+/// with 1-bit samples". `RunLengthDecode` is named in the same sentence and not refused here: its
+/// output is bytes whatever the image, and reading a one-bit mask packed eight to the byte from it
+/// is what every other byte filter's output is (ADR 7826 records it as a question left).
+pub(super) fn stencil_of_eight_bit_samples(
+    document: &Document,
+    dict: &Dictionary,
+) -> Option<String> {
+    let codec = super::mask::image_codec(document, dict)?;
+    matches!(codec.as_str(), "DCTDecode" | "DCT").then(|| {
+        format!(
+            "an image mask is coded with /{codec}, which Table 87 says shall always deliver \
+             8-bit samples, where §8.9.6.2 makes a stencil's samples one bit each"
         )
     })
 }

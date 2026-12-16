@@ -635,11 +635,11 @@ impl Viewer {
 
         let Some(id) = self.focused else { return };
         let Some(open) = self.focused() else { return };
-        let Some(selected) = self.selected(open) else {
+        let Some(selected) = Self::copied_text(open) else {
             return;
         };
         // §14.8.2.3's divisions undone as the logical copy undoes them (ADR 1971).
-        let page_order = crate::select::rejoined(&selected.text).into_owned();
+        let page_order = crate::select::rejoined(&selected).into_owned();
         if page_order.is_empty() {
             return;
         }

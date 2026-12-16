@@ -7,7 +7,7 @@
 
 use crate::optional_content::{Audience, Purpose};
 
-use super::{Magnified, StructureReading, TargetMedia, ViewState, WidgetAppearances};
+use super::{Magnified, MaskText, StructureReading, TargetMedia, ViewState, WidgetAppearances};
 
 impl ViewState {
     /// Whether §12.7's form widgets are drawn on the page, or left to the host.
@@ -328,6 +328,33 @@ impl ViewState {
     #[must_use]
     pub fn form_entry_allowance(&self) -> Option<u64> {
         self.form_entry_allowance
+    }
+
+    /// Keeps the codes a soft mask's group shows in the page's text and its layer, where they are
+    /// otherwise not the page's text (ISO 32000-2 §11.6.5.1, ADR 7821).
+    ///
+    /// For a host that reads the content streams beside the interpreter and holds the two to one
+    /// count of codes: a redaction walks a mask's group because the marks it shows are traces of
+    /// what the region held (§12.5.6.23), and takes each code's box from the layer. It is the
+    /// host's setting, never a document's. `false` until a host says otherwise. Returns whether
+    /// the answer moved.
+    pub fn count_mask_text(&mut self, counted: bool) -> bool {
+        let wanted = if counted {
+            MaskText::Counted
+        } else {
+            MaskText::Dropped
+        };
+        if self.mask_text == wanted {
+            return false;
+        }
+        self.mask_text = wanted;
+        true
+    }
+
+    /// Whether a mask group's codes stay in the text layer; see [`Self::count_mask_text`].
+    #[must_use]
+    pub fn mask_text_counted(&self) -> bool {
+        self.mask_text == MaskText::Counted
     }
 
     /// Whether §14.9's structure-element statements are left unread; see

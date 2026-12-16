@@ -87,6 +87,16 @@ enum StructureReading {
     Deferred,
 }
 
+/// Whether a soft mask's group's codes stay in the page's text layer
+/// ([`ViewState::count_mask_text`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MaskText {
+    /// Put back off once the group is drawn: nothing a mask shows is text of the page.
+    Dropped,
+    /// Kept, for a host that walks the content against the layer (ADR 7821).
+    Counted,
+}
+
 /// The document state a viewer holds and §12.6.4's actions change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewState {
@@ -325,6 +335,11 @@ pub struct ViewState {
     /// A property of the host rather than of the document, as `paper` is, and `None` until a host
     /// says otherwise — the interactive viewer never does, so ADR 1809 holds there (ADR 6709).
     form_entry_allowance: Option<u64>,
+    /// Whether a soft mask's group keeps the codes it shows in the page's text layer, as a host
+    /// that walks the content stream against the layer needs; see [`Self::count_mask_text`].
+    ///
+    /// A property of the host, `false` until a host says otherwise (ADR 7821).
+    mask_text: MaskText,
     /// The players the host has, which §13.2.2's viability is judged for (ADR 3350).
     players: crate::media::Players,
     /// What the host's windows can do for a clip shown here (ADR 3585).
@@ -1242,6 +1257,7 @@ impl ViewState {
             guidelines: false,
             null_font_substitute: false,
             form_entry_allowance: None,
+            mask_text: MaskText::Dropped,
             players: crate::media::Players::HandOff,
             screens: crate::media::Screens {
                 windows: false,

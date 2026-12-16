@@ -72,6 +72,9 @@ pub(in crate::content) struct WordGaps {
     /// Whether the next line break [`Interpreter::separate_text`](crate::content::Interpreter::separate_text) would infer is withheld, because
     /// the replacement just written removed the hyphen that ended its line (ADR 1948).
     pub(super) joins_next_line: bool,
+    /// Where the last show operation of the page's began, on the page: the start of the run a
+    /// backward step is measured against (ADR 7823).
+    pub(super) run_start: Option<(f32, f32)>,
 }
 
 /// One step [`Interpreter::separate_text`](crate::content::Interpreter::separate_text) measured along a line, in text space.
@@ -152,6 +155,7 @@ impl WordGaps {
         self.steps.truncate(len);
         self.last_separator = None;
         self.joins_next_line = false;
+        self.run_start = None;
     }
 
     /// Each font's threshold, as a share of the space its steps were measured against.

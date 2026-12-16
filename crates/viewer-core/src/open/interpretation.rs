@@ -119,6 +119,17 @@ impl Open {
         self.on(page)?.readback(self)
     }
 
+    /// The stored order of `text`, a readback of this document's whose codes `placed` places,
+    /// with the document's §14.8.1 claim beside it ([`crate::select::Order`]).
+    pub(crate) fn order_of(
+        &self,
+        text: &str,
+        placed: &[pdf_model::content::Placed],
+    ) -> crate::select::Order {
+        let tagged = pdf_model::structure::MarkInfo::read(&self.document).marked;
+        crate::select::Order::of(text, placed, tagged)
+    }
+
     /// What is selected, as a range of each page's own readback, in page order.
     ///
     /// **This is where a selection stops being two points and becomes text**, and it is one

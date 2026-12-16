@@ -169,8 +169,31 @@ impl Interpreter<'_> {
     /// separates words, and §14.8.2.6.2 calls any such reading a heuristic. [`NOMINAL_SPACE_EM`] is
     /// the space a font stating none is read with, and the share of it a gap has to exceed is the
     /// font's own, decided by [`Self::settle_word_gaps`].
+    ///
+    /// **The font's own space is its single-byte code 32, and only a font that has one states
+    /// one** (ADR 7822). ISO 32000-2 §9.3.3 is the one clause that names a code the space, and it
+    /// names it for exactly these fonts:
+    ///
+    /// > Word spacing shall be applied to every occurrence of the single-byte character code
+    /// > 32 in a string when using a simple font (including Type 3) or a composite font that
+    /// > defines code 32 as a single-byte code.
+    ///
+    /// So the byte 32 is decoded through the font's own code map, and a composite font whose
+    /// codespace has no one-byte range — Identity-H, and every `CMap` like it — states no space
+    /// and is read with [`NOMINAL_SPACE_EM`]. Asked of such a font as a one-byte code, the advance
+    /// would be whatever CID the partial code fell to, usually CID 0's `/DW` of a whole em, and
+    /// every word gap under half an em would have read as kerning.
     pub(super) fn space(font: &Font, size: f32) -> f32 {
-        let stated = font.advance(Code::single_byte(32));
+        // One decode of one byte per show operator: the font's code map is what knows whether
+        // the byte is a whole code, and the show already decodes its own string the same way.
+        // A byte that only begins a longer code comes back one byte long and outside every
+        // codespace range (§9.7.6.3), which is not a code the font defines.
+        let stated = font
+            .decode(&[32])
+            .first()
+            .copied()
+            .filter(|code| code.in_codespace() && code.takes_word_spacing())
+            .map_or(0.0, |code| font.advance(code));
         let space_em = if stated > 0.0 {
             stated
         } else {
@@ -231,6 +254,21 @@ impl Interpreter<'_> {
     /// `XObject`'s `/Matrix` or an annotation's placement changed it the step is still between two
     /// points of one space — two runs that each start their own `BT` at `Tm`'s identity, side by
     /// side on the page, are side by side here too.
+    ///
+    /// **A step backward along the line is a word gap where the two runs do not touch** (ADR
+    /// 7823). Right-to-left text stored in reading order places each word to the left of the
+    /// one before it, and a line drawn out of order steps back to its start; the pen then lands
+    /// behind where the last run *began*, and what lies between the two is the distance from the
+    /// end of this run to the start of that one — measured along the line, in the same text
+    /// space as a forward step, from where [`WordGaps::run_start`] says the last run began and
+    /// how far [`ShowRun::advance`] says this one reaches. Where the two overlap — a run
+    /// overprinted on itself, or a glyph struck twice to look bold — nothing is written. The
+    /// standard states no word break for either case (§14.8.2.6.2 calls any such reading a
+    /// heuristic), so this is a choice, and the forward rule's threshold decides it.
+    /// Vertical writing keeps the forward rule alone: no script in it runs backward. A run of no
+    /// width, a mark on its neighbour, states no gap; and inside a `/ReversedChars` sequence a
+    /// break is stated by the producer (§14.8.2.5.3's example writes it into the strings), so
+    /// none is inferred.
     pub(super) fn separate_text(
         &mut self,
         font: &Font,
@@ -238,7 +276,7 @@ impl Interpreter<'_> {
         size: f32,
         scale: f32,
         space: f32,
-        run: usize,
+        run: &ShowRun<'_>,
     ) {
         // Not from inside a Type 3 glyph description, for `read_back`'s reason: its text is the
         // glyph's implementation, and a gap from the page's last glyph to a position inside the
@@ -252,6 +290,7 @@ impl Interpreter<'_> {
         let joins_line = std::mem::take(&mut self.word_gaps.joins_next_line);
         // The text-space origin under the map is simply its translation.
         let here = (to_page.e, to_page.f);
+        let previous_start = self.word_gaps.run_start.replace(here);
         let Some((last_x, last_y)) = self.text_cursor else {
             return;
         };
@@ -274,24 +313,43 @@ impl Interpreter<'_> {
             self.text.push('\n');
             self.inferred_separators = self.inferred_separators.saturating_add(1);
         } else if along > 0.0 {
-            let provisional = if along > space * LEAST_WORD_GAP_SHARE {
-                let at = self.text.len();
-                self.word_gaps.last_separator = Some(at);
-                self.text.push(' ');
-                self.inferred_separators = self.inferred_separators.saturating_add(1);
-                Provisional::At(at)
-            } else {
-                Provisional::None
-            };
-            let font = self.word_gaps.font_index(font);
-            self.word_gaps.steps.push(Step {
-                font,
-                along,
-                space,
-                run,
-                provisional,
-            });
+            self.measured_gap(font, along, space, run.codes.len());
+        } else if !vertical
+            && self.reversed_chars == 0
+            && let Some(start) = previous_start
+        {
+            let (back_x, _) =
+                Self::text_space_step(to_page, scale, (start.0 - here.0, start.1 - here.1));
+            let reach = run.advance(font, size);
+            // A run that reaches nowhere — a combining mark of no width — has no end to measure
+            // from: it sits on its neighbour and states no gap.
+            let gap = back_x.mul_add(forward, -reach);
+            if reach > 0.0 && gap > 0.0 {
+                self.measured_gap(font, gap, space, run.codes.len());
+            }
         }
+    }
+
+    /// Records a gap of `along` before a run of `codes` codes, with a provisional space where it
+    /// passes the least share of `space` any threshold can be.
+    fn measured_gap(&mut self, font: &Font, along: f32, space: f32, codes: usize) {
+        let provisional = if along > space * LEAST_WORD_GAP_SHARE {
+            let at = self.text.len();
+            self.word_gaps.last_separator = Some(at);
+            self.text.push(' ');
+            self.inferred_separators = self.inferred_separators.saturating_add(1);
+            Provisional::At(at)
+        } else {
+            Provisional::None
+        };
+        let font = self.word_gaps.font_index(font);
+        self.word_gaps.steps.push(Step {
+            font,
+            along,
+            space,
+            run: codes,
+            provisional,
+        });
     }
 
     /// Cuts the readback to `len` bytes, and forgets the provisional spaces cut with it.
@@ -437,5 +495,40 @@ impl Interpreter<'_> {
         if self.glyph_depth == 0 {
             self.text_cursor = Some((to_page.e, to_page.f));
         }
+    }
+}
+
+/// The codes one show operator draws, and the spacing §9.4.4 adds after each: what
+/// [`Interpreter::separate_text`] needs to know how far the run reaches before it is drawn.
+pub(super) struct ShowRun<'c> {
+    /// The run's codes, as the font decoded them.
+    pub(super) codes: &'c [Code],
+    /// `Tc`, added after every glyph.
+    pub(super) char_spacing: f32,
+    /// `Tw`, added after a single-byte code 32 alone (§9.3.3).
+    pub(super) word_spacing: f32,
+}
+
+impl ShowRun<'_> {
+    /// How far the run moves the pen in writing mode 0, in text space with `Th` taken out and
+    /// along the direction the line reads: §9.4.4's `tx = (w0 × Tfs + Tc + Tw) × Th` summed over
+    /// the codes, without the `Th`, signed as [`Interpreter::separate_text`]'s `along` is.
+    ///
+    /// Asked only on a backward step, so the codes are walked a second time only there.
+    fn advance(&self, font: &Font, size: f32) -> f32 {
+        let forward = if size < 0.0 { -1.0 } else { 1.0 };
+        let tx: f32 = self
+            .codes
+            .iter()
+            .map(|&code| {
+                let word = if code.takes_word_spacing() {
+                    self.word_spacing
+                } else {
+                    0.0
+                };
+                font.advance(code).mul_add(size, self.char_spacing + word)
+            })
+            .sum();
+        tx * forward
     }
 }

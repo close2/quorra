@@ -1681,6 +1681,8 @@ pub(super) fn interpret_allowed(
 ) -> Interpretation {
     let mut state = pdf_model::view::ViewState::of(document);
     state.set_form_entry_allowance(form_entries);
+    // The walk enters a soft mask's group at its `gs` and takes each code's box from the layer.
+    state.count_mask_text(true);
     pdf_model::content::interpret_with(document, page, &state)
 }
 

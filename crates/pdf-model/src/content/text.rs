@@ -195,15 +195,35 @@ mod tests {
 
     /// The interpretation of a one-page document whose content stream is `content`, in `font`.
     fn interpretation_in(font: &str, content: &str) -> crate::Interpretation {
-        let body = format!(
+        interpretation_of("<< /Font << /F1 5 0 R >> >>", &[font.to_owned()], content)
+    }
+
+    /// A stream object's text: `dictionary`'s entries with `/Length` added, then `data`.
+    fn stream(dictionary: &str, data: &str) -> String {
+        format!(
+            "<< {dictionary} /Length {} >>\nstream\n{data}\nendstream",
+            data.len() + 1
+        )
+    }
+
+    /// The interpretation of a one-page document whose content stream is `content`, whose page
+    /// states `resources`, and whose objects from 5 on are `objects`, in order.
+    fn interpretation_of(
+        resources: &str,
+        objects: &[String],
+        content: &str,
+    ) -> crate::Interpretation {
+        let mut body = format!(
             "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
              2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
              3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
-             /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n\
-             4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
-             5 0 obj\n{font}\nendobj\n",
-            content.len() + 1,
+             /Resources {resources} /Contents 4 0 R >>\nendobj\n\
+             4 0 obj\n{}\nendobj\n",
+            stream("", content),
         );
+        for (number, object) in (5..).zip(objects) {
+            let _ = write!(body, "{number} 0 obj\n{object}\nendobj\n");
+        }
         let mut out = String::from("%PDF-1.7\n");
         let mut offsets = Vec::new();
         let mut cursor = out.len();
@@ -439,6 +459,88 @@ mod tests {
         assert_eq!(
             readback("BT /F1 20 Tf 50 100 Td [(a) -150 (b) -120 (a)] TJ ET"),
             "a ba"
+        );
+    }
+
+    /// Helvetica, the font every fixture below that does not name its own is shown in.
+    const HELVETICA: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+
+    /// ISO 32000-2 §11.6.5.1: a soft mask's group gives "mask values" and nothing else, so the
+    /// word a luminosity mask is made of shapes the fill under it and is not text of the page —
+    /// neither in the readback nor in the layer a person selects from (ADR 7821).
+    #[test]
+    fn text_inside_a_soft_mask_group_is_not_read_back() {
+        let group = stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+             /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Font << /F1 5 0 R >> >>",
+            "1 g BT /F1 24 Tf 20 100 Td (MASK) Tj ET",
+        );
+        let read = interpretation_of(
+            "<< /Font << /F1 5 0 R >> /ExtGState << /GS1 << /SMask << /Type /Mask \
+             /S /Luminosity /G 6 0 R >> >> >> >>",
+            &[HELVETICA.to_owned(), group],
+            "q /GS1 gs 0 0 200 200 re f Q BT /F1 20 Tf 20 40 Td (page) Tj ET",
+        );
+        assert_eq!(read.text, "page");
+        assert_eq!(
+            read.text_layer.len(),
+            4,
+            "one quadrilateral per code of the page's"
+        );
+    }
+
+    /// §9.3.3 names the single-byte code 32 the space "when using a simple font … or a composite
+    /// font that defines code 32 as a single-byte code", and Identity-H defines none: its font
+    /// states no space, so a gap is measured against the quarter em a font stating none is read
+    /// with, not against CID 0's `/DW` of a whole em. `-333` is a third of an em, a word gap;
+    /// `-100` is a tenth, under half the quarter em, and is not (ADR 7822).
+    #[test]
+    fn an_identity_h_font_measures_its_word_gaps_against_no_space() {
+        let to_unicode = stream(
+            "",
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def \
+             /CMapName /Adobe-Identity-UCS def /CMapType 2 def \
+             1 begincodespacerange <0000> <FFFF> endcodespacerange \
+             6 beginbfchar <0001> <0077> <0002> <006F> <0003> <0072> <0004> <0064> \
+             <0005> <0075> <0006> <0070> endbfchar \
+             endcmap CMapName currentdict /CMap defineresource pop end end",
+        );
+        let objects = [
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Subset /Encoding /Identity-H \
+             /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Subset \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+             /FontDescriptor 8 0 R /DW 1000 /W [1 [500 500 500 500 500 500]] >>"
+                .to_owned(),
+            to_unicode,
+            "<< /Type /FontDescriptor /FontName /Subset /Flags 4 /FontBBox [0 -200 1000 800] \
+             /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>"
+                .to_owned(),
+        ];
+        let read = interpretation_of(
+            "<< /Font << /F1 5 0 R >> >>",
+            &objects,
+            "BT /F1 20 Tf 10 100 Td [<0001000200030004> -333 <00050006> -100 <0005>] TJ ET",
+        );
+        assert_eq!(read.text, "word upu");
+    }
+
+    /// Right-to-left words stored in reading order: each run is placed to the left of the one
+    /// before it. `(cd)` is 12.672 wide at `12 Tf` and starts 30 left of `(ab)`, so 17.3 lies
+    /// between its end and the start of `(ab)` — a word gap. Moved back 5 instead, it overlaps
+    /// `(ab)`, which is text struck twice rather than two words, and nothing is written
+    /// (ADR 7823).
+    #[test]
+    fn a_backward_step_clear_of_the_last_run_is_a_word_gap() {
+        assert_eq!(
+            readback("BT /F1 12 Tf 150 100 Td (ab) Tj -30 0 Td (cd) Tj ET"),
+            "ab cd"
+        );
+        assert_eq!(
+            readback("BT /F1 12 Tf 150 100 Td (ab) Tj -5 0 Td (ab) Tj ET"),
+            "abab"
         );
     }
 }

@@ -152,7 +152,12 @@ reads the code back, `place_in_text_layer` builds the text rendering matrix and 
    > Both the glyph's shape and its displacement (horizontal or vertical) shall be interpreted in text space.
 
    A step across the line by more than half the font size is a line break, and one along it wider
-   than a quarter of the font's space leaves a **provisional** space. The `-250` before
+   than a quarter of the font's space leaves a **provisional** space. A step *back* along the line
+   is measured from the end of this string to the start of the last one, and leaves a space by the
+   same rule where the two do not overlap — right-to-left words stored in reading order (ADR 7823);
+   a string of no width and anything inside `/ReversedChars` leaves none.
+   The font's space is its single-byte code 32 only where its code map has one; an Identity-H font
+   has none and is read with a quarter em (ADR 7822). The `-250` before
    `(druckt eine Seiten\255)` moves the pen 3 units at 12 points; Helvetica's space is 0.278 em,
    3.336 units, so the step is 0.9 of a space and the readback gets " ".
 3. **Each code becomes characters.** `crates/pdf-font/src/loading/codes.rs::text` takes §9.10.2's
@@ -185,6 +190,12 @@ reads the code back, `place_in_text_layer` builds the text rendering matrix and 
    `Presence::HiddenByOptionalContent`, and a mode 3 code is `Shown`, because §9.3.6's invisible text
    is content the page shows. Stage 3 reads that field to keep a pointer off what the screen does not
    show (ADR 7125).
+
+   Text drawn inside a soft mask's group is read back as nothing as well: §11.6.5.1 takes only the
+   group's mask values from it, so what a luminosity mask is made of shapes the picture and is not
+   text of the page, and the readback, its layer and its marked content are put back where they stood
+   once the group is drawn, except for a redaction, whose walk of the content counts the group's codes with the page's
+   (`crates/pdf-model/src/content/transparency/soft_mask.rs`, ADR 7821).
 
    Two kinds of code are read back as nothing. A font refused to metrics only is
    `show.rs::advance_through_a_refused_font`'s: it moves the text matrix by each code's advance and
@@ -388,7 +399,7 @@ drag. No host computes a character.
    4 to 11 of page 1.
 4. **The range becomes text and shapes.** `crates/viewer-core/src/viewer/geometry.rs::selected`
    answers `Query::Selection` with `Selected`: the text, borrowed from the page's readback where it
-   is one page's — here `Drucker` — and the shapes from
+   is one page's — here `Drucker`, as the page stored it; a copy's reading order is stage 5's — and the shapes from
    `crates/viewer-core/src/select.rs::quads_for`, merged by `joins` into one quadrilateral per run
    of a line: two glyphs join where their left edges stand at the same height — the descent corner
    and the ascent corner each agree — and the second begins no further along than the first ends
@@ -581,7 +592,10 @@ become an ask and the page's text on the boundary is a reading, not a copy
 2. **The text is taken before the policy is asked.**
    `crates/viewer-core/src/viewer/editing.rs::copy` takes the selection in both orders at once — page
    order through `crates/viewer-core/src/select.rs::rejoined`, over stage 3's text with what optional
-   content hid already left out, and logical order through stage 4 —
+   content hid already left out and each right-to-left run the page stored in display order put in
+   reading order (`crates/viewer-core/src/viewer/geometry.rs::copied_text`, `Order::reading_text`, ADR 7824),
+   and logical order through stage 4, which takes the structure's pieces of the stored text and does
+   not reorder them —
    because under the `ask` level the answer may come after the person has dragged elsewhere, and a
    `yes` must release what they were asked about. Then the standing of `Operation::Extract` decides:
    refused (`Event::Refused`), granted (`Event::Copied`), granted with a warning, or held as
@@ -657,8 +671,9 @@ of RFC 0010 — or when the soft hyphen's division stops being undone at the cop
 ## What the walk leaves out
 
 The walk follows one word across one page. It does not follow: a search, which reads the same
-readback with its own rules for case, presentation forms, marks and right-to-left words
-(`crates/viewer-core/src/select.rs::find`, `Command::Find`; ADR 1100, ADR 1465, ADR 1477); a page
+readback with its own rules for case, presentation forms, marks, right-to-left words and a hyphen that
+divides a word at a line's end on a page that does not claim §14.8.1
+(`crates/viewer-core/src/select.rs::find`, `Command::Find`; ADR 1100, ADR 1465, ADR 1477, ADR 7825); a page
 whose producer stored its characters reversed (`/ReversedChars`, §14.8.2.5.3) or writes vertically
 (§9.7.4.3); a selection across pages, whose parts `selected` joins with a line break; §12.5.6.10's
 markup over a selection (`Edit::Markup`), which reads the same `Open::spans`; the accessibility

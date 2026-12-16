@@ -352,6 +352,12 @@ fn explicit_entry(document: &Document, dict: &Dictionary, stream: &Arc<Stream>) 
         ));
     }
 
+    // A stencil whose filter delivers eight-bit samples is refused where it is drawn, and so it
+    // marks no image it is named the mask of (ADR 7826).
+    if let Some(detail) = super::dispatch::stencil_of_eight_bit_samples(document, mask_dict) {
+        return MaskEntry::Unusable(format!("/Mask is unusable: {detail}"));
+    }
+
     // Table 87 forbids the line above's image mask a mask of its own, twice over — of
     // `/ImageMask`:
     //

@@ -27,21 +27,38 @@ use super::{GroupBody, GroupRun, TransparencyGroup};
 /// count), `unsupported` (keyed, so a duplicate report collapses), and the display list's
 /// clip and soft-mask tables (the second run's commands reference the entries it registered).
 pub(super) struct ReadbackMark {
+    reading: ReadingMark,
+    glyphs: usize,
+    codes_without_a_glyph: usize,
+    codes_reaching_a_blank_glyph: usize,
+    codes_without_a_vertical_form: usize,
+    glyph_coverage: std::collections::BTreeMap<String, crate::content::Coverage>,
+    text_operations: usize,
+}
+
+/// Where the accumulators a *reader* of the page gets stood: the text, its layer and word gaps,
+/// the marked content around it, and the counts that describe the text rather than the picture.
+///
+/// The part of [`ReadbackMark`] a soft mask's group puts back after its first run as well
+/// (ADR 7821). ISO 32000-2 §11.6.5.1 uses the group for its mask values and nothing else:
+///
+/// > The mask values shall be derived from those of a transparency group, using one of the two
+/// > methods described in 11.5.2, "Deriving a soft mask from group alpha" and 11.5.3, "Deriving
+/// > a soft mask from group luminosity".
+///
+/// So nothing the group shows is text of the page. Its glyphs still decide pixels, through the
+/// mask, so the counts of glyphs drawn and missed stay with the picture and are not wound back.
+#[derive(Clone, Copy)]
+pub(super) struct ReadingMark {
     text: usize,
     text_layer: usize,
     described: usize,
     artifacts: usize,
     marked: usize,
     associated: usize,
-    glyphs: usize,
-    codes_without_a_glyph: usize,
-    codes_reaching_a_blank_glyph: usize,
-    codes_without_a_vertical_form: usize,
     codes_without_a_character: crate::content::UnnamedCodes,
-    glyph_coverage: std::collections::BTreeMap<String, crate::content::Coverage>,
     inferred_separators: usize,
     word_gaps: usize,
-    text_operations: usize,
     reversed_chars: usize,
     text_cursor: Option<(f32, f32)>,
 }
@@ -50,28 +67,46 @@ impl<'a> Interpreter<'a> {
     /// Records where every readback accumulator stands. See [`ReadbackMark`].
     pub(super) fn readback_mark(&self) -> ReadbackMark {
         ReadbackMark {
+            reading: self.reading_mark(),
+            glyphs: self.glyphs,
+            codes_without_a_glyph: self.codes_without_a_glyph,
+            codes_reaching_a_blank_glyph: self.codes_reaching_a_blank_glyph,
+            codes_without_a_vertical_form: self.codes_without_a_vertical_form,
+            glyph_coverage: self.glyph_coverage.clone(),
+            text_operations: self.text_operations,
+        }
+    }
+
+    /// Puts the readback back where [`Interpreter::readback_mark`] recorded it.
+    pub(super) fn rewind_readback(&mut self, mark: ReadbackMark) {
+        self.rewind_reading(mark.reading);
+        self.glyphs = mark.glyphs;
+        self.codes_without_a_glyph = mark.codes_without_a_glyph;
+        self.codes_reaching_a_blank_glyph = mark.codes_reaching_a_blank_glyph;
+        self.codes_without_a_vertical_form = mark.codes_without_a_vertical_form;
+        self.glyph_coverage = mark.glyph_coverage;
+        self.text_operations = mark.text_operations;
+    }
+
+    /// Records where the reader's accumulators stand. See [`ReadingMark`].
+    pub(super) fn reading_mark(&self) -> ReadingMark {
+        ReadingMark {
             text: self.text.len(),
             text_layer: self.text_layer.len(),
             described: self.described.len(),
             artifacts: self.artifacts.len(),
             marked: self.marked.len(),
             associated: self.associated.len(),
-            glyphs: self.glyphs,
-            codes_without_a_glyph: self.codes_without_a_glyph,
-            codes_reaching_a_blank_glyph: self.codes_reaching_a_blank_glyph,
-            codes_without_a_vertical_form: self.codes_without_a_vertical_form,
             codes_without_a_character: self.codes_without_a_character,
-            glyph_coverage: self.glyph_coverage.clone(),
             inferred_separators: self.inferred_separators,
             word_gaps: self.word_gaps.len(),
-            text_operations: self.text_operations,
             reversed_chars: self.reversed_chars,
             text_cursor: self.text_cursor,
         }
     }
 
-    /// Puts the readback back where [`Interpreter::readback_mark`] recorded it.
-    pub(super) fn rewind_readback(&mut self, mark: ReadbackMark) {
+    /// Puts the reader's accumulators back where [`Interpreter::reading_mark`] recorded them.
+    pub(super) fn rewind_reading(&mut self, mark: ReadingMark) {
         self.text.truncate(mark.text);
         self.word_gaps.truncate(mark.word_gaps);
         self.text_layer.truncate(mark.text_layer);
@@ -79,14 +114,8 @@ impl<'a> Interpreter<'a> {
         self.artifacts.truncate(mark.artifacts);
         self.marked.truncate(mark.marked);
         self.associated.truncate(mark.associated);
-        self.glyphs = mark.glyphs;
-        self.codes_without_a_glyph = mark.codes_without_a_glyph;
-        self.codes_reaching_a_blank_glyph = mark.codes_reaching_a_blank_glyph;
-        self.codes_without_a_vertical_form = mark.codes_without_a_vertical_form;
         self.codes_without_a_character = mark.codes_without_a_character;
-        self.glyph_coverage = mark.glyph_coverage;
         self.inferred_separators = mark.inferred_separators;
-        self.text_operations = mark.text_operations;
         self.reversed_chars = mark.reversed_chars;
         self.text_cursor = mark.text_cursor;
     }

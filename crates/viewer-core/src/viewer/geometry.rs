@@ -50,6 +50,34 @@ impl Viewer {
         })
     }
 
+    /// The selection's text as a copy takes it: [`Self::selected`]'s pages joined the same way,
+    /// with each right-to-left run a page stored in display order put in reading order
+    /// ([`crate::select::Order::reading_text`], ADR 7824).
+    ///
+    /// Not [`Self::selected`]'s text itself, which is a slice of the readback wherever it can be
+    /// ([`Selected::text`]): a copy is a new string, and the order it is read in is the copy's.
+    pub(super) fn copied_text(open: &Open) -> Option<String> {
+        let spans = open.spans();
+        if spans.is_empty() {
+            return None;
+        }
+        let mut text = String::new();
+        for (index, (page, range)) in spans.iter().enumerate() {
+            if index > 0 {
+                text.push('\n');
+            }
+            if let Some(readback) = open.readback(*page) {
+                let order = open.order_of(&readback.text, &readback.placed);
+                text.push_str(&order.reading_text(
+                    &readback.text,
+                    &readback.placed,
+                    range.0..range.1,
+                ));
+            }
+        }
+        Some(text)
+    }
+
     /// The focused annotation's `/Rect` on the screen, for a host that draws a focus ring.
     ///
     /// The same mapping [`Self::device_quads`] uses and deliberately not a second copy of it in a
