@@ -2,8 +2,8 @@
 //! [`super::tests::program`] builds to both texts, and one per kind it refuses, with the refusal
 //! that names it; then the two values inside a table restated with the directory, composite flag
 //! bit 4 (ADR 7621), `cmap`'s record order (ADR 7622), `hmtx`'s missing bearings and
-//! `numberOfHMetrics` (ADR 7677), format 4's search fields (ADR 7678) and format 4's length past
-//! the table (ADR 7886).
+//! `numberOfHMetrics` (ADR 7677), format 4's search fields (ADR 7678), format 4's length past
+//! the table (ADR 7886) and format 4's last segment reaching outside the subtable (ADR 8045).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -570,6 +570,70 @@ fn a_format_4_reserved_pad_other_than_zero_is_written_as_zero() {
         }
     )));
     assert_eq!(restated(&stated), conforming());
+}
+
+/// The fixture's `cmap` with its format 4 subtable's last `idRangeOffset`, at byte 42, written as
+/// `offset`, and the last `idDelta`, at byte 38, as `delta`: the subtable starts at byte 12, and
+/// its four arrays of two entries follow its 14 bytes of fields, `reservedPad` after the first.
+fn cmap_with_last_segment(delta: u16, offset: u16) -> Vec<u8> {
+    let mut stated = cmap();
+    put(&mut stated, 38, &be16(delta));
+    put(&mut stated, 42, &be16(offset));
+    stated
+}
+
+/// Whether `departure` is a format 4 `idRangeOffset` landing outside its subtable.
+fn reaches_outside(departure: &super::Departure) -> bool {
+    matches!(
+        departure.fault,
+        Fault::Cmap {
+            what: CmapFault::RangeOffset(4),
+            ..
+        }
+    )
+}
+
+/// The last segment, 0xFFFF to 0xFFFF with `idDelta` 1, whose `idRangeOffset` lands outside the
+/// subtable — 0xFFFF, as five corpus programs state it, or just past the subtable's end, as
+/// `ThuluthFeatures`' (1, 4) subtable does — is written with `idRangeOffset` 0: both `cmap` pages
+/// give that segment as the one mapping 0xFFFF to glyph 0, which its `idDelta` of 1 then states
+/// (ADR 8045). Every other byte is the fixture's.
+#[test]
+fn a_last_segments_range_offset_outside_the_subtable_is_written_as_zero() {
+    for offset in [0xFFFF, 2] {
+        let stated = program(&with_cmap(&cmap_with_last_segment(1, offset)), |_| {});
+        assert!(
+            judge(&stated).departures.iter().any(reaches_outside),
+            "{offset}"
+        );
+        assert_eq!(restated(&stated), conforming(), "{offset}");
+    }
+}
+
+/// The last segment with an `idDelta` other than 1 keeps its `idRangeOffset` refused by name:
+/// written as 0, the offset would send 0xFFFF to a glyph other than the missing one, which the
+/// texts do not give this segment and the producer did not state.
+#[test]
+fn a_last_segment_with_another_delta_keeps_its_range_offset_refused() {
+    let stated = program(&with_cmap(&cmap_with_last_segment(2, 0xFFFF)), |_| {});
+    assert!(matches!(
+        with_format_followed(&stated),
+        Err(NotFollowed::Departs(departure)) if reaches_outside(&departure)
+    ));
+}
+
+/// A segment other than the last whose `idRangeOffset` lands outside the subtable is refused by
+/// name: its codes are characters, and which glyph each meant is not in the subtable.
+#[test]
+fn a_range_offset_outside_the_subtable_in_another_segment_is_refused() {
+    let mut stated = cmap();
+    // The first segment's `idRangeOffset`, at byte 40.
+    put(&mut stated, 40, &be16(0xFFFF));
+    let stated = program(&with_cmap(&stated), |_| {});
+    assert!(matches!(
+        with_format_followed(&stated),
+        Err(NotFollowed::Departs(departure)) if reaches_outside(&departure)
+    ));
 }
 
 /// A `numberOfHMetrics` above the glyph count over a table holding fewer pairs than it states is
