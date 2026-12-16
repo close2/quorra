@@ -572,8 +572,10 @@ pattern whose zero-length dash falls exactly on an open subpath's end paints a d
 cap, by §8.4.3.6 and §8.5.3.2; `tiny-skia`'s dasher would stop short of it and `kurbo`'s would
 not, so `crates/pdf-render/src/dash_end.rs::extended_to_a_zero_dash_at_the_end` extends the path
 by a straight step for all three, and each backend's zero-length-dash route calls it
-(`zero_length_dashes` in `render-cpu` and `render-gpu`, `dash` in `render-raster`), ADR 2570. The
-running example's stroke is solid, so the function answers `None` and the path goes to each
+(`zero_length_dashes` in `render-cpu` and `render-gpu`, `dash` in `render-raster`), ADR 2570.
+`render-cpu`'s route measures the path at the device's resolution, as its other dashing does, so a
+dot along a magnified curve lands at its arc length (ADR 7893). The running example's stroke is
+solid, so the function answers `None` and the path goes to each
 stroker untouched.
 
 ```mermaid
@@ -608,7 +610,7 @@ flowchart TD
 `crates/render-raster/src/scene/outlines.rs`, `crates/render-raster/src/stroke.rs`,
 `crates/render-gpu/src/scene.rs`, `crates/render-raster/src/cache.rs`,
 `crates/render-cpu/src/scan.rs`, `crates/pdf-model/src/content/text/end_object.rs`,
-`crates/pdf-model/src/content/pattern.rs` and ADRs 0735 and 2570. Redraw it when the display list grows a
+`crates/pdf-model/src/content/pattern.rs` and ADRs 0735, 2570 and 7893. Redraw it when the display list grows a
 glyph item or a glyph atlas, when a backend gains or loses an outline cache, or when the
 zero-length-dash rule moves out of `pdf-render`.
 

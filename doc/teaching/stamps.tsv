@@ -219,7 +219,7 @@ how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-render/src/dash_end.rs	2ca3
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-render/src/display_list.rs	f9452a3afa38ba66
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/fill.rs	99adfcc62d8101c5
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/scan.rs	a38785bfc3926fe3
-how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/stroke.rs	329458978f3e9118
+how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/stroke.rs	634457e32d078aa5
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-gpu/src/scene.rs	b5ed6301fa015dfc
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/cache.rs	1a86fc2934c61e53
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/fills.rs	b46ec018dd13046d

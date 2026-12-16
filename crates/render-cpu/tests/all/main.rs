@@ -69,3 +69,4 @@ mod transparent_degenerate_spec_audit;
 mod window_on_the_page_grid;
 mod zero_area_clip;
 mod zero_area_fill;
+mod zero_dash_along_a_curve;

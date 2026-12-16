@@ -26,9 +26,10 @@
 //!   nothing, their contents binding in their parent's place;
 //! - **`bind`'s four values** (pages 176 and 199–200, page 349 for dynamic forms): `once`,
 //!   `none`, `global` (a data value outside the record, which several fields may share) and
-//!   `dataRef` (a SOM expression naming the data, which may name a node already bound, and
-//!   which makes the node it names, with its absent ancestors, where it matches nothing: page
-//!   199);
+//!   `dataRef` (a SOM expression naming the data, which may name a node already bound, binds a
+//!   node of its container's kind, and makes the node it names, with its absent ancestors,
+//!   where it matches nothing: page 199; an unqualified one is searched up the data tree by
+//!   page 114's order, and `parent` climbs by page 103's);
 //! - **attributes matched** (page 202's step 3): once the walk is done, a field or exclusion
 //!   group still unbound binds an attribute of a data value named as it is — the data loader
 //!   makes each attribute in the document range a data value (pages 126 and 134–135), and every
@@ -937,6 +938,43 @@ impl<'a> Data<'a> {
         named
     }
 
+    /// The node whose children an unqualified SOM expression's first term `name` is searched
+    /// among, from the data group `scope`, by XFA 3.3 page 114's order: "1. Children of the
+    /// container 2. The container and siblings of the container 3. The parent of the container
+    /// and siblings of the parent", and so on "recursively up to the root". Each step of that
+    /// order is the children of one more ancestor, so the answer is the nearest of `scope` and
+    /// its ancestors with a child so named, the root `xfa:data` the last asked: the data this
+    /// merge reads ends there. The first level that holds a match is the one taken, whatever
+    /// the later terms find under it: the reference "fails if it finds a match for the first
+    /// term in the expression but fails to find a match for some subsequent term". Where no
+    /// level holds one, `scope` is answered, under which nothing is named, so page 199 makes the
+    /// node there, where a reference relative to its container puts it.
+    ///
+    /// The term counts an attribute where it is the expression's only one, as a reference's last
+    /// step does (pages 181 and 202).
+    fn unqualified_start(&self, scope: DataNode, name: &str, with_attributes: bool) -> DataNode {
+        let mut at = Some(scope);
+        while let Some(node) = at {
+            if !self.named(node, name, with_attributes).is_empty() {
+                return node;
+            }
+            if node == DataNode::Element(self.root) {
+                break;
+            }
+            at = self.parent_of(node);
+        }
+        scope
+    }
+
+    /// The node `parent` names from `node`: "back up the tree one level" (page 103). The root
+    /// `xfa:data`'s parent is `xfa:datasets`, outside the data this merge reads.
+    fn climb(&self, node: DataNode) -> Result<DataNode, &'static str> {
+        if node == DataNode::Element(self.root) {
+            return Err(OUTSIDE_THE_DATA);
+        }
+        self.parent_of(node).ok_or(OUTSIDE_THE_DATA)
+    }
+
     /// Makes a data node under `parent`, after its other children (pages 199 and 210), with
     /// default properties.
     fn create(&mut self, parent: DataNode, name: &str, group: bool) -> DataNode {
@@ -1121,7 +1159,10 @@ fn steps(rest: &str) -> Result<Vec<(&str, Index)>, &'static str> {
         };
         // A step names a node by its XML name, which starts with a letter or `_`: anything
         // else (`#` for a class, an empty step, a `$` or `!` inside) is grammar not followed.
-        if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        // `parent` is a property and not a list of nodes, so an index on it is too.
+        if !name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            || (name == PARENT && !matches!(index, Index::First))
+        {
             return Err(OUTSIDE_THE_GRAMMAR);
         }
         steps.push((name, index));
@@ -1129,9 +1170,54 @@ fn steps(rest: &str) -> Result<Vec<(&str, Index)>, &'static str> {
     Ok(steps)
 }
 
+/// The step that climbs: "every object except the xfa object has a property called parent",
+/// and naming it in a SOM expression goes "back up the tree one level" (XFA 3.3 page 103).
+const PARENT: &str = "parent";
+
+/// What follows `head` in `reference` where `head` is its whole first term: empty where the
+/// reference is `head` alone, and `.rest` where more follows; `None` where it does not start so.
+fn after<'r>(reference: &'r str, head: &str) -> Option<&'r str> {
+    let rest = reference.strip_prefix(head)?;
+    (rest.is_empty() || rest.starts_with('.')).then_some(rest)
+}
+
+/// The steps of what [`after`] answered: none for a head alone, else those after its dot.
+fn steps_after(rest: &str) -> Result<Vec<(&str, Index)>, &'static str> {
+    match rest.strip_prefix('.') {
+        None if rest.is_empty() => Ok(Vec::new()),
+        None => Err(OUTSIDE_THE_GRAMMAR),
+        Some(rest) => steps(rest),
+    }
+}
+
 /// A `dataRef` in SOM grammar the merge does not follow (page 199).
 const OUTSIDE_THE_GRAMMAR: &str = "a data reference in SOM grammar this merge does not follow \
-                                   (`..`, a class, or a step with no name; page 199)";
+                                   (`..`, a class, an index on `parent`, or a step with no \
+                                   name; page 199)";
+
+/// A `bind match="dataRef"` stating no `ref`.
+const NO_REFERENCE: &str = "a `bind` whose match is `dataRef` and which states no `ref`, so no \
+                            SOM expression names its data (page 199)";
+
+/// A relative `dataRef` with no data group bound above its container to be relative to. Where
+/// there is data the root subform binds the record whatever it is named (page 182), so every
+/// container has one; the case is answered by name rather than as an empty resolution.
+const NO_SCOPE: &str = "a relative data reference (`$.` or an unqualified name) under no bound \
+                        data group, so the search pages 114 and 199 start from has no start";
+
+/// A `dataRef` naming data nodes, none of them of the kind its container binds.
+const OF_THE_OTHER_KIND: &str = "a data reference naming only data nodes of the other kind (a \
+                                 data value for a subform, a data group for a field): page 199 \
+                                 binds a node \"of the appropriate type\" and makes one where \
+                                 none matches, and a node made beside a same-named one of the \
+                                 other kind would take an index among them that the page does \
+                                 not state";
+
+/// A `dataRef` matching nothing that climbs by `parent` out of a node it would make.
+const CLIMBS_OUT_OF_A_MADE_NODE: &str = "a data reference matching nothing that climbs by \
+                                         `parent` (page 103) out of a node it would make: page \
+                                         199 makes the node an expression names, and a step \
+                                         after the climb names one beside the node just made";
 
 /// A `dataRef` rooted outside `xfa.datasets.data`.
 const OUTSIDE_THE_DATA: &str = "a data reference to a node outside `xfa.datasets.data`, which \
@@ -1599,7 +1685,21 @@ impl<'t, 'd> Merge<'t, 'd> {
             let reference = reference.clone();
             let want_group = binds_a_group(c);
             return match self.resolve(parent, &reference) {
-                Ok(found) => {
+                Ok(named) => {
+                    // Page 199: the container binds "any data node of the appropriate type", a
+                    // data group for a subform and a data value for a field (page 200), so the
+                    // nodes of the other kind are not among its candidates.
+                    let found: Vec<DataNode> = self.data.as_ref().map_or_default(|data| {
+                        named
+                            .iter()
+                            .copied()
+                            .filter(|&n| data.is_group(n) == want_group)
+                            .collect()
+                    });
+                    if found.is_empty() && !named.is_empty() {
+                        self.decline(container, OF_THE_OTHER_KIND);
+                        return (None, None);
+                    }
                     let pick = self.data.as_ref().and_then(|data| {
                         found
                             .iter()
@@ -1795,11 +1895,12 @@ impl<'t, 'd> Merge<'t, 'd> {
     }
 
     /// A `dataRef`'s SOM expression read (pages 177 and 199–200): the node it starts from —
-    /// `xfa:data` for `$data.` or its long forms `xfa.datasets.data.` and `!data.` (page 125),
-    /// the current record for `$record.` and an adjacent one for `$record[n].` (page 247), the
-    /// data group in scope for `$.` or a bare name — and its steps, each a name with `[n]` or
-    /// `[*]`. `None` where it starts from nothing: no data, or
-    /// no data group in scope.
+    /// `xfa:data` for `$data` or its long forms `xfa.datasets.data` and `!data` (page 125), the
+    /// current record for `$record` and an adjacent one for `$record[n]` (page 247), the data
+    /// group in scope for `$`, and for an unqualified expression the node page 114's search
+    /// finds its first term under ([`Data::unqualified_start`]) — and its steps, each a name with
+    /// `[n]` or `[*]`, or `parent`. Each start may stand alone, naming itself. `None` where there
+    /// is no data.
     fn reference<'r>(
         &self,
         parent: usize,
@@ -1809,39 +1910,50 @@ impl<'t, 'd> Merge<'t, 'd> {
             return Ok(None);
         };
         let reference = reference.trim();
-        let (start, rest) = if let Some(rest) = reference
-            .strip_prefix("$data.")
-            .or_else(|| reference.strip_prefix("xfa.datasets.data."))
-            .or_else(|| reference.strip_prefix("!data."))
+        if reference.is_empty() {
+            return Err(NO_REFERENCE);
+        }
+        let scope = || self.scopes(parent).first().copied().ok_or(NO_SCOPE);
+        let (start, rest) = if let Some(rest) = after(reference, "$data")
+            .or_else(|| after(reference, "xfa.datasets.data"))
+            .or_else(|| after(reference, "!data"))
         {
-            (Some(DataNode::Element(data.root)), rest)
-        } else if let Some(rest) = reference.strip_prefix("$record.") {
-            (Some(DataNode::Element(data.record)), rest)
+            (DataNode::Element(data.root), rest)
+        } else if let Some(rest) = after(reference, "$record") {
+            (DataNode::Element(data.record), rest)
         } else if let Some(rest) = reference.strip_prefix("$record[") {
             // Page 247: `$record[-1]` names the previous record, `$record[+1]` the next.
-            let (offset, rest) = rest.split_once("].").ok_or(OUTSIDE_THE_GRAMMAR)?;
+            let (offset, rest) = rest.split_once(']').ok_or(OUTSIDE_THE_GRAMMAR)?;
+            let rest = after(rest, "").ok_or(OUTSIDE_THE_GRAMMAR)?;
             let offset: isize = offset.trim().parse().map_err(|_| OUTSIDE_THE_GRAMMAR)?;
             let record = data.adjacent(offset).ok_or(NO_SUCH_RECORD)?;
-            (Some(DataNode::Element(record)), rest)
-        } else if let Some(rest) = reference.strip_prefix("$.") {
-            (self.scopes(parent).first().copied(), rest)
-        } else if reference.starts_with('$') || reference.is_empty() {
+            (DataNode::Element(record), rest)
+        } else if let Some(rest) = after(reference, "$") {
+            // Page 114: `$.` is qualified "yet it is relative to the script container", and
+            // "escapes scope-matching": its first step is searched among the scope's children
+            // alone.
+            (scope()?, rest)
+        } else if reference.starts_with('$') {
             return Err(OUTSIDE_THE_GRAMMAR);
-        } else if reference.starts_with("xfa.") || reference.starts_with('!') {
+        } else if after(reference, "xfa").is_some() || reference.starts_with('!') {
             // A first term `xfa` or a first character `!` qualifies an expression, `!` standing
             // for `xfa.datasets.` and `$data` for `xfa.datasets.data` (pages 114 and 125): one
-            // that is not `xfa.datasets.data.` names a node outside the data this merge reads,
+            // that is not `xfa.datasets.data` names a node outside the data this merge reads,
             // which a relative reading would make under the scope.
             return Err(OUTSIDE_THE_DATA);
         } else {
-            (self.scopes(parent).first().copied(), reference)
-        };
-        let Some(start) = start else {
-            return Ok(None);
+            let steps = steps(reference)?;
+            let start = match steps.first() {
+                Some(&(name, _)) if name != PARENT => {
+                    data.unqualified_start(scope()?, name, steps.len() == 1)
+                }
+                _ => scope()?,
+            };
+            return Ok(Some(Reference { start, steps }));
         };
         Ok(Some(Reference {
             start,
-            steps: steps(rest)?,
+            steps: steps_after(rest)?,
         }))
     }
 
@@ -1860,6 +1972,17 @@ impl<'t, 'd> Merge<'t, 'd> {
         for (step, &(name, index)) in steps.iter().enumerate() {
             let last = step.saturating_add(1) == steps.len();
             let mut next = Vec::new();
+            if name == PARENT {
+                for &node in &at {
+                    let up = data.climb(node)?;
+                    // `[*]` before the climb names siblings with one parent, named once.
+                    if !next.contains(&up) {
+                        next.push(up);
+                    }
+                }
+                at = next;
+                continue;
+            }
             for &node in &at {
                 let named = data.named(node, name, last);
                 match index {
@@ -1880,7 +2003,8 @@ impl<'t, 'd> Merge<'t, 'd> {
     /// list, a data value for a field or an exclusion group. A `[*]` makes one more instance of
     /// what it names, which where it names nothing is index 0, as page 199 substitutes. A node
     /// made is consumed like any other (page 200), and [`Self::resolve`] finds it, so a second
-    /// reference to the same absent path binds the node the first made.
+    /// reference to the same absent path binds the node the first made. A `parent` before the
+    /// first node made climbs as it does in the resolution; one after it is declined.
     fn create(
         &mut self,
         parent: usize,
@@ -1898,6 +2022,14 @@ impl<'t, 'd> Merge<'t, 'd> {
         let made_before = data.created.len();
         for (step, &(name, index)) in steps.iter().enumerate() {
             let last = step.saturating_add(1) == steps.len();
+            if name == PARENT {
+                if making {
+                    data.forget_made(made_before);
+                    return Err(CLIMBS_OUT_OF_A_MADE_NODE);
+                }
+                at = data.climb(at)?;
+                continue;
+            }
             if !making {
                 let named = data.named(at, name, false);
                 let existing = match index {
@@ -1995,7 +2127,10 @@ mod tests {
 
     use std::fmt::Write as _;
 
-    use super::{DataNode, FormDom, MAX_FORM_NODES, MergeError, MergeMode, MergeOptions};
+    use super::{
+        DataNode, FormDom, MAX_FORM_NODES, MergeError, MergeMode, MergeOptions, NO_REFERENCE,
+        OF_THE_OTHER_KIND, OUTSIDE_THE_DATA,
+    };
     use crate::config::{AdjustData, RecordRule, Records};
     use crate::datasets::Datasets;
     use crate::template::Template;
@@ -3218,5 +3353,138 @@ mod tests {
                 bytes: _,
             }))
         ));
+    }
+
+    /// The reasons `declined` holds, in order.
+    fn reasons(form: &FormDom) -> Vec<&str> {
+        form.declined().iter().map(|d| d.reason.as_str()).collect()
+    }
+
+    /// Page 199 binds a referencing node "to any data node of the appropriate type": a field to
+    /// a data value, so a field whose reference names only a data group binds nothing and says
+    /// why, rather than binding the group and carrying no value.
+    #[test]
+    fn a_field_reference_to_a_data_group_does_not_bind_it() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><field name=\"f\"><bind match=\"dataRef\" ref=\"$record.addr\"/>\
+             </field></subform>",
+            Some("<r><addr><city>X</city></addr></r>"),
+        );
+        assert_eq!(outline, "r[0] (Record)\n  f[0]\n");
+        assert_eq!(reasons(&form), [OF_THE_OTHER_KIND]);
+    }
+
+    /// Page 200's mirror: a data reference binds "a data group to a subform", so a subform whose
+    /// reference names only a data value binds nothing, and its children are not matched as
+    /// though the value were a scope.
+    #[test]
+    fn a_subform_reference_to_a_data_value_does_not_bind_it() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><subform name=\"s\"><bind match=\"dataRef\" ref=\"$record.v\"/>\
+             <field name=\"w\"/></subform></subform>",
+            Some("<r><v>1</v><w>2</w></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  s[0]\n    w[0] = \"2\" (Ancestor)\n"
+        );
+        assert_eq!(reasons(&form), [OF_THE_OTHER_KIND]);
+    }
+
+    /// Where the named nodes are of both kinds, the one of the container's kind is bound: `[*]`
+    /// names a value and a group, and the field takes the value.
+    #[test]
+    fn a_reference_of_both_kinds_binds_its_containers_kind() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><field name=\"f\"><bind match=\"dataRef\" ref=\"$record.n[*]\"/>\
+             </field></subform>",
+            Some("<r><n><x>1</x></n><n>2</n></r>"),
+        );
+        assert_eq!(outline, "r[0] (Record)\n  f[0] = \"2\" (Explicit)\n");
+        assert_eq!(form.declined(), []);
+    }
+
+    /// Page 114: an unqualified reference searches the children of the container, then the
+    /// container and its siblings, then each ancestor and its siblings. A field under the
+    /// subform bound to `a` names `b`, a sibling of `a`, and binds it; `$.b`, which page 114 says
+    /// "escapes scope-matching", finds no `b` under `a` and page 199 makes one there.
+    #[test]
+    fn an_unqualified_data_reference_searches_the_scopes_siblings() {
+        const TEMPLATE: &str = "<subform name=\"r\"><subform name=\"a\">\
+             <field name=\"f\"><bind match=\"dataRef\" ref=\"b\"/></field>\
+             <field name=\"g\"><bind match=\"dataRef\" ref=\"$.b\"/></field></subform></subform>";
+        let (form, outline) = merged(TEMPLATE, Some("<r><a><x>1</x></a><b>2</b></r>"));
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  a[0] (Direct)\n    f[0] = \"2\" (Explicit)\n    g[0] (Explicit)\n"
+        );
+        let [f, g] = data_of(&form, TEMPLATE, &["f", "g"])[..] else {
+            panic!("two fields");
+        };
+        assert_ne!(f, g);
+        assert_eq!(form.declined(), []);
+    }
+
+    /// Page 114: the first level that holds the first term is the one taken, and the reference
+    /// goes on from there; where a later term is absent, page 199 makes it under the node the
+    /// search found, where `$record.g.k` finds it again, and not under the scope.
+    #[test]
+    fn an_unqualified_reference_makes_its_absent_tail_where_its_head_was_found() {
+        const TEMPLATE: &str = "<subform name=\"r\"><subform name=\"a\">\
+             <field name=\"f\"><bind match=\"dataRef\" ref=\"g.k\"/></field></subform>\
+             <field name=\"h\"><bind match=\"dataRef\" ref=\"$record.g.k\"/></field></subform>";
+        let (form, _) = merged(TEMPLATE, Some("<r><a><x>1</x></a><g><y>2</y></g></r>"));
+        let [f, h] = data_of(&form, TEMPLATE, &["f", "h"])[..] else {
+            panic!("two fields");
+        };
+        assert_eq!(f, Some(DataNode::Created(0)));
+        assert_eq!(f, h);
+        assert_eq!(form.declined(), []);
+    }
+
+    /// Page 103: `parent` goes "back up the tree one level" in any DOM, so `$.parent.b` from the
+    /// group `a` names `a`'s sibling `b`; above `xfa:data` is outside the data this merge reads.
+    #[test]
+    fn page_103_parent_climbs_one_level() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><subform name=\"a\">\
+             <field name=\"f\"><bind match=\"dataRef\" ref=\"$.parent.b\"/></field>\
+             <field name=\"g\"><bind match=\"dataRef\" ref=\"$data.parent.x\"/></field>\
+             </subform></subform>",
+            Some("<r><a><x>1</x></a><b>2</b></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  a[0] (Direct)\n    f[0] = \"2\" (Explicit)\n    g[0]\n"
+        );
+        assert_eq!(reasons(&form), [OUTSIDE_THE_DATA]);
+    }
+
+    /// Pages 92 and 125: `$record` and `$data` alone name the record and `xfa:data` themselves,
+    /// so a subform referring to `$record` binds the record's data group.
+    #[test]
+    fn a_bare_record_reference_names_the_record() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><subform name=\"s\"><bind match=\"dataRef\" ref=\"$record\"/>\
+             <field name=\"x\"/></subform></subform>",
+            Some("<r><x>1</x></r>"),
+        );
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  s[0] (Explicit)\n    x[0] = \"1\" (Direct)\n"
+        );
+        assert_eq!(form.declined(), []);
+    }
+
+    /// Page 199: `match="dataRef"` is the template's word that a SOM expression names the data;
+    /// a `bind` stating none names nothing, and the merge says so.
+    #[test]
+    fn a_data_reference_with_no_ref_is_declined() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><field name=\"f\"><bind match=\"dataRef\"/></field></subform>",
+            Some("<r><f>1</f></r>"),
+        );
+        assert_eq!(outline, "r[0] (Record)\n  f[0]\n");
+        assert_eq!(reasons(&form), [NO_REFERENCE]);
     }
 }

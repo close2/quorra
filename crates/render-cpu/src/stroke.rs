@@ -44,7 +44,7 @@ impl CpuRasterizer {
     fn zero_length_dashes(
         geometry: &Path,
         stroke: &Stroke,
-        (width, substitute): (f32, Option<Transform>),
+        (width, substitute, scale): (f32, Option<Transform>, f32),
         dots: &mut Path,
     ) -> Option<(Path, f32)> {
         let pattern = pdf_render::dashes_showing_direction(&stroke.dash_array, stroke.cap)?;
@@ -57,11 +57,12 @@ impl CpuRasterizer {
         );
         let source = convert::path(extended.as_ref().unwrap_or(geometry))?;
         let dash = tiny_skia::StrokeDash::new(pattern, stroke.dash_phase)?;
-        // The resolution scale bounds how finely a curve is measured for arc length.
-        // `tiny-skia` derives it from the transform for stroking; one is what it uses for a
-        // path already in device-sized units, and a dash's *position* is what this needs
-        // rather than the smoothness of its ends.
-        let dashed = source.dash(&dash, 1.0)?;
+        // §8.4.3.6 places each dash by its distance along the path, and `tiny-skia` measures a
+        // curve's arc length to half a unit over the resolution scale. `geometry` is in the
+        // path's own space, so the scale is the device's, the one `draw_stroked_outline` dashes
+        // every other pattern at: at one, a circle 100 pixels across under a magnifying matrix is
+        // measured by its chords and every dot after the first lands early (ADR 7893).
+        let dashed = source.dash(&dash, scale)?;
         let split = pdf_render::split_dash_marks(
             &convert::from_skia_path(&dashed),
             stroke.cap,
@@ -173,6 +174,7 @@ impl CpuRasterizer {
         let thin_dots = thin_dots.flatten();
         let path = thin_dots.as_ref().map_or(path, |thin| &thin.rest);
         let width = stroke.device_width(at);
+        let scale = tiny_skia::PathStroker::compute_resolution_scale(&convert::transform(at));
         // §8.5.3.2's marks are circles and squares of the line's width, so a width under the
         // device's coverage quantum makes each of them a shape whose *area* is under the square
         // of it — a 0.2-unit dot is 0.03 of a pixel at scale 1 and this rasteriser drew nothing
@@ -205,7 +207,8 @@ impl CpuRasterizer {
         // coverage; whichever produced marks answers for both.
         let mut coverage = split.as_ref().map_or(1.0, |s| s.coverage);
         let (geometry, dashed) =
-            match Self::zero_length_dashes(geometry, stroke, (width, substitute), &mut dots) {
+            match Self::zero_length_dashes(geometry, stroke, (width, substitute, scale), &mut dots)
+            {
                 Some((remainder, dashed_coverage)) => {
                     coverage = dashed_coverage;
                     (remainder, true)
