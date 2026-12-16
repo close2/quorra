@@ -28,6 +28,7 @@ mod annotation_states_audit;
 mod annotation_view_matrix_spec_audit;
 mod annotations;
 mod cloudy_border_audit;
+mod comments;
 mod file_attachment_icon_audit;
 mod free_text_annotation_spec_audit;
 mod free_text_own_table_audit;

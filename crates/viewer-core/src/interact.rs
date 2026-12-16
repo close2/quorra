@@ -218,7 +218,16 @@ pub(crate) fn say_unreachable(open: &mut Open, page: usize, at: (f32, f32)) {
 /// thing.
 pub(crate) fn activate_object(open: &mut Open, id: ObjectId) -> Outcome {
     let object = open.document.get(id);
-    let Some(dict) = object.as_dict() else {
+    // An annotation this session added is activated as it will be once saved — a note a person
+    // placed opens its window — so it is read through the additions as `popups` reads it
+    // (ADRs 7990, 8069).
+    let added = open
+        .view
+        .additions()
+        .iter()
+        .find(|added| added.id == id)
+        .map(|added| added.dict.clone());
+    let Some(dict) = added.as_ref().or_else(|| object.as_dict()) else {
         return Outcome::default();
     };
     // §12.5.6.16's and §12.5.6.17's activation plays the annotation's sound or movie, so its
@@ -233,7 +242,7 @@ pub(crate) fn activate_object(open: &mut Open, id: ObjectId) -> Outcome {
     // annotation carrying one of §12.5.6.14's windows exhibits it. Asked before `/A` and `/Dest`
     // because a markup annotation states neither and would otherwise activate nothing — and a
     // popup is not an outline item, so nothing here can mean both.
-    if pdf_model::popup::popup_of(&open.document, dict).is_some()
+    if pdf_model::popup::popup_in_view(&open.document, &open.view, id).is_some()
         || has_a_window(&open.document, dict)
     {
         return Outcome {

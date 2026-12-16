@@ -1195,7 +1195,7 @@ pub enum PointerAction {
 
 /// One change a person made.
 ///
-/// Eight variants, and they are the two halves of `CLAUDE.md`'s amended exclusion: a value put into
+/// The variants are the two halves of `CLAUDE.md`'s amended exclusion: a value put into
 /// something the document already holds, and an object added to it — an annotation, or
 /// §7.11.4's embedded file (ADR 0814). All are a log beside an
 /// immutable document, and all leave through §7.5.6's incremental update.
@@ -1403,6 +1403,47 @@ pub enum Edit {
     Detach {
         /// The `/EmbeddedFiles` key.
         name: String,
+    },
+    /// §12.5.6.4: place a text note — a "sticky note" — at a point, with its window.
+    ///
+    /// > A text annotation represents a "sticky note" attached to a point in the PDF document.
+    ///
+    /// The point is in **device pixels of the viewport**, as [`Self::FreeText`]'s corners are, and
+    /// the page is the one under it, as [`AttachHome::Page`]'s is: the viewer records the page and
+    /// the point in default user space, which is what a replay reproduces. The note's icon hangs
+    /// from the point, and Table 172's `/Popup` is written beside it where the window of a note
+    /// stating none would open (`pdf_model::view::ViewState::add_note`, ADR 8069). Nothing happens
+    /// for a point on no page.
+    Note {
+        /// Where the note goes, in device pixels from the viewport's top-left corner.
+        at: (f32, f32),
+        /// Table 166's `/Contents`, the text the window shows.
+        text: String,
+    },
+    /// Table 172's reply: a text annotation whose `/IRT` is the annotation answered, `/RT` left at
+    /// its default `R`, shown in the answered annotation's thread rather than on its own
+    /// (§12.5.6.2). An annotation on no page, or none Table 171 calls markup, is said rather than
+    /// answered (ADR 8069).
+    Reply {
+        /// The annotation answered: the file's own, or one this session added.
+        to: ObjectId,
+        /// Table 166's `/Contents`.
+        text: String,
+    },
+    /// §12.5.6.3: set Table 174's state on an annotation for the reader, as a reply carrying
+    /// Table 175's `/State` and `/StateModel` and Table 172's `/T`.
+    ///
+    /// > The T entry … shall specify the user.
+    ///
+    /// The user is the reader's name, a host preference empty by default (ADR 4175): with none set
+    /// the edit is said and refused rather than written without the entry the clause requires. The
+    /// model is the state's own (Table 174 pairs each state with one), so it is not a second
+    /// field that could disagree (ADR 8069).
+    State {
+        /// The annotation whose state is set.
+        to: ObjectId,
+        /// The state, which names its model.
+        state: pdf_model::view::CommentState,
     },
 }
 

@@ -3,7 +3,7 @@
 //! The bytes are unchanged by the split that made this module (ADR 2256).
 
 use pdf_model::restriction::Operation;
-use pdf_model::view::{Entered, Markup};
+use pdf_model::view::{CommentState, Entered, Markup};
 use viewer_core::{AttachHome, Edit};
 
 use super::error::ProtocolError;
@@ -110,7 +110,68 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
         Edit::SetNoteText { annotation, text } => {
             writer.u8(7).object(*annotation).str(text);
         }
+        // §12.5.6.4's note, Table 172's reply and §12.5.6.3's state (ADR 8069).
+        Edit::Note { at, text } => {
+            writer.u8(8).point(*at).str(text);
+        }
+        Edit::Reply { to, text } => {
+            writer.u8(9).object(*to).str(text);
+        }
+        Edit::State { to, state } => {
+            writer.u8(10).object(*to).u8(state_code(*state));
+        }
     }
+}
+
+/// The three edits a commenting reader makes to a thread (ADR 8069), by [`encode_edit`]'s byte.
+fn decode_comment(code: u8, reader: &mut Reader<'_>) -> Result<Edit, ProtocolError> {
+    Ok(match code {
+        8 => Edit::Note {
+            at: reader.point("a note's point")?,
+            text: reader.string("a note's contents")?,
+        },
+        9 => Edit::Reply {
+            to: reader.object("the annotation a reply answers")?,
+            text: reader.string("a reply's contents")?,
+        },
+        _ => Edit::State {
+            to: reader.object("the annotation a state is set on")?,
+            state: state_of(reader)?,
+        },
+    })
+}
+
+/// One byte for one of Table 174's seven states.
+fn state_code(state: CommentState) -> u8 {
+    match state {
+        CommentState::Marked => 0,
+        CommentState::Unmarked => 1,
+        CommentState::Accepted => 2,
+        CommentState::Rejected => 3,
+        CommentState::Cancelled => 4,
+        CommentState::Completed => 5,
+        CommentState::NothingIndicated => 6,
+    }
+}
+
+/// [`state_code`] read back, refusing a byte no state has.
+fn state_of(reader: &mut Reader<'_>) -> Result<CommentState, ProtocolError> {
+    let what = "an annotation state";
+    Ok(match reader.u8(what)? {
+        0 => CommentState::Marked,
+        1 => CommentState::Unmarked,
+        2 => CommentState::Accepted,
+        3 => CommentState::Rejected,
+        4 => CommentState::Cancelled,
+        5 => CommentState::Completed,
+        6 => CommentState::NothingIndicated,
+        value => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::from(value),
+            });
+        }
+    })
 }
 
 pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError> {
@@ -199,6 +260,7 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
             annotation: reader.object("a text note")?,
             text: reader.string("a text note's contents")?,
         },
+        code @ 8..=10 => decode_comment(code, reader)?,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what,

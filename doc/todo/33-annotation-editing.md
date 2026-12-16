@@ -186,7 +186,7 @@ keeping here:
 
 `31-accessibility-host.md` needs the same map and now has it.
 
-## 4. The five verbs a commenting reader has — **planned** (review 2379-N05, ADR 7991)
+## 4. The five verbs a commenting reader has — **1 to 3 built** (ADR 8069), **4 and 5 planned** (review 2379-N05, ADR 7991)
 
 A reader can mark up a selection, draw a free text box, attach a file and retype a note. It cannot
 yet do the five things every commenting tool does with a thread another tool wrote: place a note,
@@ -197,7 +197,8 @@ none invents a mark beyond what Table 166 asks of an annotation a person made.
 
 In the order to build them, each with the test that closes it:
 
-1. **Place a text note** (§12.5.6.4). `Edit::Note { page, at, text }` → `ViewState::add_note`, an
+1. ~~**Place a text note**~~ — **done** (ADR 8069: `ViewState::add_note`, `Edit::Note { at, text }` with the
+   page under the point). (§12.5.6.4). `Edit::Note { page, at, text }` → `ViewState::add_note`, an
    `Added` Text annotation whose `/Rect` is the icon's size at the point, `/Name /Note`, `/Contents`
    the text, and a `/Popup` placed by `own_window`'s rule so that its window is the one the page
    already opens (§12.5.6.14). It is `add_free_text` without the layout: §12.5.6.4 draws the icon
@@ -205,12 +206,13 @@ In the order to build them, each with the test that closes it:
    `/Popup` on a person's markup — left out of review 2379 on purpose — is written here, where a
    `/Contents` finally exists for a window to show. Test: place, save, reopen; one Text annotation,
    its `/Popup` whose `/Parent` is it, and `Query::Popups` shows its text before and after.
-2. **Reply** (Table 172 `/IRT`, `/RT` absent, which is `R`). `Edit::Reply { to, text }` → the same
+2. ~~**Reply**~~ — **done** (ADR 8069: `ViewState::add_reply`, `Edit::Reply`). (Table 172 `/IRT`, `/RT` absent, which is `R`). `Edit::Reply { to, text }` → the same
    `Added` Text annotation as 1, on the page of `to`, with `/IRT` to `to` and no `/Popup` of its own:
    §12.5.6.2's "shall not display replies to an annotation individually but together in the form of
    threaded comments" is what `popups`' threading already does with a popupless reply. Test: the
    review's — reply "ok" to a Text note, save, reopen; `/IRT` names the note and the thread shows it.
-3. **Set a review or marked state** (§12.5.6.3, Tables 174 and 175). `Edit::State { to, model, state }`
+3. ~~**Set a review or marked state**~~ — **done** (ADR 8069: `ViewState::set_state`, `Edit::State { to,
+   state }`, the model named by the state). (§12.5.6.3, Tables 174 and 175). `Edit::State { to, model, state }`
    → the reply of 2 with `/StateModel` and `/State`. It is the same writer as 2 with two more entries,
    so it lands with 2 or right after it — with one condition 2 does not have. §12.5.6.3: "The T
    entry ... shall specify the user", and the state is set "for the specified user", so a state
@@ -232,6 +234,11 @@ In the order to build them, each with the test that closes it:
    "until it can replace": a refused import of a name the page holds can then replace the holder.
    Test: the review's — delete a producer's note with a popup and one reply; after the save the
    page's `/Annots` holds none of the three, and the earlier revision still holds all three.
+   **What it still needs**: bit 8 is not asserted anywhere yet — `restriction::Restriction` has bit
+   10's `AnnotationLocked` only, so a variant of its own for bit 8 (and its wording in
+   `viewer_core::notes::restricted`, its byte in `viewer-confined`'s protocol) comes first, asked
+   under an operation `Annotate` already covers; then `ViewState::removed`, `Done::Delete`, and the
+   free entries `pdf_syntax::write::incremental_update_freeing` already writes for a detach.
 5. **Move or resize** (Table 166 `/Rect`, Table 167 `Locked` again). `Edit::Move { annotation, rect }`
    → the changed annotation written again with its new `/Rect` (and `/QuadPoints`, `/Vertices` or
    `/CL` translated with it, each in its own table's coordinates), its `/AP` kept where the move is a

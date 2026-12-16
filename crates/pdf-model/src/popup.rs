@@ -538,8 +538,18 @@ fn own_window(
         window.rich = rich::note(document, note, Some(text));
         window.text = Some(text.to_owned());
     }
-    let [icon_left, _, icon_right, icon_top] = window.rect;
-    let [page_left, page_bottom, page_right, _] = page.crop_box;
+    window.rect = window_beside(window.rect, page.crop_box);
+    Some(window)
+}
+
+/// Where [`own_window`] puts the window of an icon at `icon` on a page cropped to `crop_box`:
+/// [`OWN_WINDOW`] wide and tall, its top-left corner at the icon's top-right one, moved to the
+/// icon's left where it would cross the crop box's right edge and up where it would cross its
+/// bottom. The same rule places the `/Popup` a person's note is given
+/// (`crate::view::ViewState::add_note`), so the window a save writes is the one the page showed.
+pub(crate) fn window_beside(icon: [f32; 4], crop_box: [f32; 4]) -> [f32; 4] {
+    let [icon_left, _, icon_right, icon_top] = icon;
+    let [page_left, page_bottom, page_right, _] = crop_box;
     let (width, height) = OWN_WINDOW;
     let left = if icon_right + width > page_right && icon_left - width >= page_left {
         icon_left - width
@@ -547,8 +557,7 @@ fn own_window(
         icon_right
     };
     let bottom = (icon_top - height).max(page_bottom);
-    window.rect = [left, bottom, left + width, bottom + height];
-    Some(window)
+    [left, bottom, left + width, bottom + height]
 }
 
 /// The size, in default user space units, of the window [`own_window`] places for a text note

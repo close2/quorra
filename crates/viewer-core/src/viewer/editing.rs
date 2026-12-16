@@ -370,7 +370,8 @@ impl Viewer {
             crate::command::Edit::Attach {
                 home: crate::command::AttachHome::Page { at },
                 ..
-            } => {
+            }
+            | crate::command::Edit::Note { at, .. } => {
                 let Some(open) = self.focused() else { return };
                 let Some(dropped) = self.user_space(open, *at) else {
                     return;
@@ -1218,10 +1219,16 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
         // §12.5.6.15's annotation carries its file, so a file put on a page is an annotation
         // added — bit 6 too — while a file put in §7.7.4's tree is bit 4's residual, as is
         // taking one out. `AttachHome` carries the argument. ADR 0814.
+        //
+        // A note, a reply and a state are text annotations added (§12.5.6.4), bit 6's again, and
+        // Table 257 level 3's "annotation creation" (ADR 8069).
         crate::command::Edit::Markup { .. }
         | crate::command::Edit::FreeText { .. }
         | crate::command::Edit::SetFreeText { .. }
         | crate::command::Edit::SetNoteText { .. }
+        | crate::command::Edit::Note { .. }
+        | crate::command::Edit::Reply { .. }
+        | crate::command::Edit::State { .. }
         | crate::command::Edit::Attach {
             home: crate::command::AttachHome::Page { .. },
             ..
@@ -1269,6 +1276,19 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
                 annotation.number, annotation.generation
             )
         }
+        // Table 172's reply needs a markup annotation on a page, and §12.5.6.3's state a user to
+        // set it for (ADR 8069).
+        crate::command::Edit::Reply { to, .. } | crate::command::Edit::State { to, .. } => {
+            let refused = open.view.reply_refused(
+                &open.document,
+                *to,
+                matches!(edit, crate::command::Edit::State { .. }),
+            )?;
+            format!(
+                "annotation {} {}: {refused} — nothing was added",
+                to.number, to.generation
+            )
+        }
         crate::command::Edit::Detach { name }
             if !open.view.attachment_named(&open.document, name) =>
         {
@@ -1296,6 +1316,9 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
         | crate::command::Edit::FreeText { .. }
         | crate::command::Edit::SetFreeText { .. }
         | crate::command::Edit::SetNoteText { .. }
+        | crate::command::Edit::Note { .. }
+        | crate::command::Edit::Reply { .. }
+        | crate::command::Edit::State { .. }
         | crate::command::Edit::Attach { .. }
         | crate::command::Edit::Detach { .. } => None,
     }
@@ -1312,10 +1335,16 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
     match edit {
         crate::command::Edit::SetFreeText { annotation, .. }
         | crate::command::Edit::SetNoteText { annotation, .. } => Some(*annotation),
+        //
+        // A reply or a state answers an annotation without changing it: what it adds is an
+        // annotation of its own, so Table 167's bit 10 on the one answered is not asked (ADR 8069).
         crate::command::Edit::SetField { .. }
         | crate::command::Edit::ChooseFile { .. }
         | crate::command::Edit::Markup { .. }
         | crate::command::Edit::FreeText { .. }
+        | crate::command::Edit::Note { .. }
+        | crate::command::Edit::Reply { .. }
+        | crate::command::Edit::State { .. }
         | crate::command::Edit::Attach { .. }
         | crate::command::Edit::Detach { .. } => None,
     }

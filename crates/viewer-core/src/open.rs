@@ -802,6 +802,32 @@ pub(crate) enum Done {
         /// The `/EmbeddedFiles` key.
         name: String,
     },
+    /// §12.5.6.4's note, at a point in **default user space** on a page.
+    ///
+    /// The note and its window take the next two numbers `ViewState::allocate` hands out, which a
+    /// replay hands out again in the same order, so an entry after this one may name either.
+    Note {
+        /// `Page::id`.
+        page: ObjectId,
+        /// The icon's upper-left corner.
+        at: [f32; 2],
+        /// Table 166's `/Contents`.
+        text: String,
+    },
+    /// Table 172's reply to an annotation.
+    Reply {
+        /// The annotation answered.
+        to: ObjectId,
+        /// Table 166's `/Contents`.
+        text: String,
+    },
+    /// §12.5.6.3's state, set for the reader.
+    State {
+        /// The annotation whose state is set.
+        to: ObjectId,
+        /// Table 174's state.
+        state: pdf_model::view::CommentState,
+    },
 }
 
 impl Done {
@@ -840,7 +866,10 @@ impl Done {
             | Self::Markup { .. }
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }
-            | Self::SetNoteText { .. } => None,
+            | Self::SetNoteText { .. }
+            | Self::Note { .. }
+            | Self::Reply { .. }
+            | Self::State { .. } => None,
         }
     }
 
@@ -855,7 +884,10 @@ impl Done {
             | Self::Markup { .. }
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }
-            | Self::SetNoteText { .. } => None,
+            | Self::SetNoteText { .. }
+            | Self::Note { .. }
+            | Self::Reply { .. }
+            | Self::State { .. } => None,
         }
     }
 }

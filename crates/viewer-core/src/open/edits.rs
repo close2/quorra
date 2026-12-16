@@ -83,6 +83,18 @@ impl Open {
             crate::command::Edit::SetNoteText { annotation, text } => {
                 Some(Done::SetNoteText { annotation, text })
             }
+            crate::command::Edit::Reply { to, text } => Some(Done::Reply { to, text }),
+            crate::command::Edit::State { to, state } => Some(Done::State { to, state }),
+            crate::command::Edit::Note { text, .. } => {
+                // The page under the point, for `Attach`'s reason: a person put the note there.
+                let (index, (x, y)) = dropped?;
+                let page = self.page(index)?;
+                Some(Done::Note {
+                    page: page.id?,
+                    at: [x, y],
+                    text,
+                })
+            }
             crate::command::Edit::FreeText { colour, .. } => {
                 let [from, to] = drag?;
                 let page = self.page(self.page_index)?;
@@ -92,55 +104,59 @@ impl Open {
                     colour,
                 })
             }
-            crate::command::Edit::Markup { kind, colour } => {
-                // The *selection's* pages rather than the current one: a mark-up is over what is
-                // selected, and Table 29's continuous arrangements let a person scroll on after
-                // selecting without having changed what they chose — and select across a row
-                // boundary in the first place, which is why this is a page at a time.
-                let mut marked: Vec<(ObjectId, Vec<[f32; 8]>)> = Vec::new();
-                for (index, range) in self.spans() {
-                    let Some(readback) = self.readback(index) else {
-                        continue;
-                    };
-                    let quads = crate::select::quads_for(&readback.placed, range);
-                    let page = self.page(index)?;
-                    // §12.5.6.10's `/QuadPoints` is in default user space and everything this
-                    // crate answers with is in the display list's, so the shapes go back through
-                    // the transform that put them there. A page transform is a similarity with a
-                    // flip and is always invertible; the `?` is the type system's rather than a
-                    // case.
-                    let back = pdf_model::content::page_transform(&page).invert()?;
-                    let quads = quads
-                        .into_iter()
-                        .map(|quad| {
-                            let mut mapped = [0.0; 8];
-                            for (corner, out) in quad
-                                .as_chunks::<2>()
-                                .0
-                                .iter()
-                                .zip(mapped.as_chunks_mut::<2>().0)
-                            {
-                                let point = back.apply(Point {
-                                    x: corner[0],
-                                    y: corner[1],
-                                });
-                                out[0] = point.x;
-                                out[1] = point.y;
-                            }
-                            mapped
-                        })
-                        .collect::<Vec<[f32; 8]>>();
-                    if !quads.is_empty() {
-                        marked.push((page.id?, quads));
+            crate::command::Edit::Markup { kind, colour } => self.marked_up(kind, colour),
+        }
+    }
+
+    /// [`crate::Edit::Markup`] resolved against the selection as it is now: one entry per page
+    /// the selection crosses, each with its quadrilaterals in default user space.
+    fn marked_up(&self, kind: pdf_model::view::Markup, colour: [f32; 3]) -> Option<Done> {
+        // The *selection's* pages rather than the current one: a mark-up is over what is
+        // selected, and Table 29's continuous arrangements let a person scroll on after
+        // selecting without having changed what they chose — and select across a row
+        // boundary in the first place, which is why this is a page at a time.
+        let mut marked: Vec<(ObjectId, Vec<[f32; 8]>)> = Vec::new();
+        for (index, range) in self.spans() {
+            let Some(readback) = self.readback(index) else {
+                continue;
+            };
+            let quads = crate::select::quads_for(&readback.placed, range);
+            let page = self.page(index)?;
+            // §12.5.6.10's `/QuadPoints` is in default user space and everything this
+            // crate answers with is in the display list's, so the shapes go back through
+            // the transform that put them there. A page transform is a similarity with a
+            // flip and is always invertible; the `?` is the type system's rather than a
+            // case.
+            let back = pdf_model::content::page_transform(&page).invert()?;
+            let quads = quads
+                .into_iter()
+                .map(|quad| {
+                    let mut mapped = [0.0; 8];
+                    for (corner, out) in quad
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(mapped.as_chunks_mut::<2>().0)
+                    {
+                        let point = back.apply(Point {
+                            x: corner[0],
+                            y: corner[1],
+                        });
+                        out[0] = point.x;
+                        out[1] = point.y;
                     }
-                }
-                (!marked.is_empty()).then_some(Done::Markup {
-                    pages: marked,
-                    kind,
-                    colour,
+                    mapped
                 })
+                .collect::<Vec<[f32; 8]>>();
+            if !quads.is_empty() {
+                marked.push((page.id?, quads));
             }
         }
+        (!marked.is_empty()).then_some(Done::Markup {
+            pages: marked,
+            kind,
+            colour,
+        })
     }
 
     /// Replays the log up to the cursor onto a state that has none of it applied.
@@ -239,6 +255,17 @@ impl Open {
             }
             Done::SetNoteText { annotation, text } => {
                 self.view.set_note_text(&self.document, *annotation, text);
+            }
+            Done::Note { page, at, text } => {
+                self.view.add_note(&self.document, *page, *at, text);
+            }
+            // A refusal was said when the edit was made, and an entry is logged only where there
+            // was none; a replay reaches the same outcome and has nobody new to tell.
+            Done::Reply { to, text } => {
+                let _ = self.view.add_reply(&self.document, *to, text);
+            }
+            Done::State { to, state } => {
+                let _ = self.view.set_state(&self.document, *to, *state);
             }
         }
     }

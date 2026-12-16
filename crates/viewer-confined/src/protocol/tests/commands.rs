@@ -234,6 +234,19 @@ fn every_carried_command_round_trips() {
             annotation: ObjectId::new(20, 0),
             text: "Seen".to_owned(),
         }),
+        // §12.5.6.4's note placed, Table 172's reply and §12.5.6.3's state (ADR 8069).
+        Command::Edit(Edit::Note {
+            at: (90.0, 120.0),
+            text: "Check this".to_owned(),
+        }),
+        Command::Edit(Edit::Reply {
+            to: ObjectId::new(21, 0),
+            text: "ok".to_owned(),
+        }),
+        Command::Edit(Edit::State {
+            to: ObjectId::new(21, 0),
+            state: pdf_model::view::CommentState::NothingIndicated,
+        }),
         // §7.11.4's file in both of §7.11.4.1's homes, and out again: the bytes cross whole
         // (ADR 0814).
         Command::Edit(Edit::Attach {

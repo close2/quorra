@@ -507,7 +507,7 @@ fn view_flags(
 /// The clause states no size and the file states none either — see [`anchored_icon`] for why
 /// `/Rect` is not one — so this number answers a silence rather than a rule, and it is the size
 /// of every text icon this program draws.
-const ICON_SIZE: f32 = 20.0;
+pub(crate) const ICON_SIZE: f32 = 20.0;
 
 /// A square for a text annotation's synthesised icon, or `None` for any other subtype.
 ///

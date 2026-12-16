@@ -1158,8 +1158,10 @@ impl ViewState {
             }
             // Table 172's `/T`, where the reader named themselves, on what the reader made
             // (ADR 4175); [`Self::set_annotation_author`] has the clause.
+            // A popup is no markup annotation (Table 171), so the entry is not its to carry.
             if let Some(author) = self.author.as_deref()
                 && !added.imported
+                && crate::submission::is_markup(document, &dict)
             {
                 dict.insert(
                     Name::new(&b"T"[..]),
@@ -2259,7 +2261,8 @@ fn withdrawn_usage_rights(
 /// `/Subtype` of `Popup`, `Projection` or `Link`. Errata Collection 3's Issue #22 moves the same
 /// requirement into the entry's own column ("Required except for conditions listed below (PDF
 /// 2.0)"). A markup this function is called for is none of the exceptions, which is why writing the
-/// appearance is obligatory here rather than a courtesy. The one construction that is not written
+/// appearance is obligatory here rather than a courtesy — and the window a person's note is given
+/// (`ViewState::add_note`) is the second exception by name, so it is written without one. The one construction that is not written
 /// is one whose text could not be laid out, and `false` says so, for [`Written::unappeared`] to
 /// name, as [`ViewState::write_retypings`] does for a retyped note; a face whose licence forbids
 /// embedding is never offered to the layout (ADR 2548), so that is not a cause.
@@ -2282,6 +2285,9 @@ fn write_added_appearance(document: &Document, update: &mut Update, dict: &mut D
     else {
         return true;
     };
+    if subtype == b"Popup" {
+        return true;
+    }
     let Some(rect) = crate::annotation::rectangle(document, dict, "Rect") else {
         return true;
     };

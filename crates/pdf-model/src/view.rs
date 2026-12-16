@@ -31,6 +31,7 @@ use crate::forms_data::Import;
 mod actions;
 mod annotations;
 mod attachments;
+mod comments;
 mod field_name;
 mod field_tree;
 mod fields;
@@ -52,6 +53,7 @@ pub use annotations::{
     annotation_at, annotation_interacts, annotation_present, hover_changes_appearance, link_at,
     press_changes_appearance,
 };
+pub use comments::{CommentState, ReplyRefusal};
 pub use field_name::{
     FieldAddress, FieldTable, FieldTableIter, NameLinks, NameLinksReader, QualifiedName,
     UnwrittenLink,
