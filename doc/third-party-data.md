@@ -17,6 +17,12 @@ licenses` is the command that keeps that true.
 carries the licence text and, where the work has one, its NOTICE file. `/LICENSE` and `/NOTICE` are both at the root and CI packages both beside every binary,
 which is what the BSD-3-Clause font programs already needed.
 
+**The crates' own notices travel as a third file, `THIRD-PARTY-NOTICES`**, which
+`tools/third-party-notices.py` writes into each archive from `Cargo.lock` for the binaries the
+snapshot matrix ships: every linked package with its licence files verbatim, and, for a package
+published with none, its repository's files from `data/third-party-notices/` (ADRs 6877, 6878).
+`cargo test -p conformance --test third_party_notices` fails on a shipped package with no notice.
+
 **The data this tree vendors**, and what was read for each — off copies on this machine, not
 recalled:
 

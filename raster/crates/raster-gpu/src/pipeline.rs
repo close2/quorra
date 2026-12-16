@@ -56,7 +56,7 @@
 //!
 //! | Module | Its one thing |
 //! |---|---|
-//! | `pipeline.rs` | the store: one lock, one map, one slot per compile in flight, laziness, and the compile that fills it |
+//! | `pipeline.rs` | the store: one slot per pipeline, laziness, and the compile that fills a slot |
 //! | `pipeline/layouts.rs` | the binding tables every pipeline is built against — the half that cannot be refused |
 //! | `pipeline/spec.rs` | what each `Kind` *is*: its shader, entry points, vertex layout and blend state |
 //! | `pipeline/warm.rs` | the warm-up: which pipelines are compiled before anyone asks, and the state machine that reports what became of that |
@@ -182,66 +182,90 @@ impl Modules {
     }
 }
 
-/// The store's mutable half, behind its one lock.
+/// One fixed-table pipeline's slot: empty until the first ask compiles it, then the pipeline or
+/// the adapter's refusal of it for good.
 ///
-/// The three `function_*` maps are the generated shaders of ADR 0053, and they are a
-/// second table rather than more entries in the first because their key is a program's
-/// content hash rather than a [`Kind`]: what is compiled is a function of what a caller
-/// uploaded, so it cannot be enumerated at construction and is never in the warm set.
-/// `pipeline/function.rs` owns every operation on them.
-struct StoreState {
-    layouts: Option<Arc<Layouts>>,
-    /// The parsed modules, or the refusal that stopped them — cached either way. A
-    /// module a backend rejects is rejected identically every time it is asked for, so
-    /// re-parsing per frame would cost the parse and answer nothing new; keeping the
-    /// refusal is also what lets every later frame be refused in the same words.
-    modules: Option<Result<Arc<Modules>, PipelineProblem>>,
-    pipelines: HashMap<(Kind, wgpu::TextureFormat), Arc<wgpu::RenderPipeline>>,
-    /// One slot per pipeline being compiled now, held by the thread compiling it for the whole
-    /// of that compile (ADR 7493). A second asker of the same pipeline waits on the slot and
-    /// on nothing else, and an asker of any other pipeline does not wait at all: the store's
-    /// lock is not held across a compile, which on Direct3D 12 WARP can take over a second.
-    compiling: HashMap<(Kind, wgpu::TextureFormat), Arc<Mutex<()>>>,
-    /// The pipelines this adapter refused, kept for the reason `modules` keeps a refused
-    /// module (ADR 1929): the same descriptor is refused in the same words every time, and on
-    /// DX12 asking again costs a whole failing FXC compile inside every frame that needs it.
-    /// Keyed as `pipelines` is, so one refused format takes no other format with it.
-    refused: HashMap<(Kind, wgpu::TextureFormat), PipelineProblem>,
-    /// A kind built against an entry point its module does not have, so that a test can
-    /// watch `create_render_pipeline` refuse (ADR 1929).
-    #[cfg(test)]
-    broken: Option<Kind>,
+/// The refusal is kept for the reason [`PipelineStore::modules`] keeps a refused module (ADR
+/// 1929): the same descriptor is refused in the same words every time, and on DX12 asking again
+/// costs a whole failing FXC compile inside every frame that needs it. A slot per key, so one
+/// refused format takes no other format with it.
+type Slot = Arc<OnceLock<Result<Arc<wgpu::RenderPipeline>, PipelineProblem>>>;
+
+/// The generated shaders of ADR 0053, behind a lock of their own.
+///
+/// A second table rather than more slots in the first because their key is a program's content
+/// hash rather than a [`Kind`]: what is compiled is a function of what a caller uploaded, so it
+/// cannot be enumerated at construction and is never in the warm set. `pipeline/function.rs` owns
+/// every operation on them, and a generated compile holds this lock and no other, so it holds up
+/// no fixed-table ask and no layout.
+struct FunctionTables {
     /// One parsed module per generated shader, shared by that shader's three styles.
-    function_modules: HashMap<ProgramHash, wgpu::ShaderModule>,
+    modules: HashMap<ProgramHash, wgpu::ShaderModule>,
     /// Which program each generated shader came from, so that a released program can find
     /// every shader it generated.
-    function_shaders: HashMap<ProgramHash, ProgramHash>,
-    function_pipelines: HashMap<FunctionKey, Arc<wgpu::RenderPipeline>>,
-    /// The generated pipelines this adapter refused, kept by the key `function_pipelines` uses
-    /// for `refused`'s reason (ADR 1929, ADR 1962).
-    function_refused: HashMap<FunctionKey, PipelineProblem>,
+    shaders: HashMap<ProgramHash, ProgramHash>,
+    pipelines: HashMap<FunctionKey, Arc<wgpu::RenderPipeline>>,
+    /// The generated pipelines this adapter refused, kept by the key `pipelines` uses
+    /// for a fixed slot's reason (ADR 1929, ADR 1962).
+    refused: HashMap<FunctionKey, PipelineProblem>,
     /// How many times a generated pipeline was compiled, refused or not, so that a test can
     /// tell a kept refusal from a second compile that failed the same way (ADR 1962).
     #[cfg(test)]
-    function_compiles: usize,
+    compiles: usize,
+}
+
+/// What a test can make a fixed-table compile do, so that it can watch the store from outside a
+/// compile that has not finished.
+#[cfg(test)]
+#[derive(Default)]
+struct CompileHooks {
+    /// A kind built against an entry point its module does not have, so that a test can watch
+    /// `create_render_pipeline` refuse (ADR 1929).
+    broken: Option<Kind>,
+    /// A kind whose next compile says it has begun on the first channel and then waits on the
+    /// second before it builds anything.
+    stall: Option<(
+        Kind,
+        std::sync::mpsc::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+    )>,
+    /// How many fixed-table compiles ran, refused or not, per key.
+    compiles: HashMap<(Kind, wgpu::TextureFormat), usize>,
 }
 
 /// The lazily-populated set of render pipelines, shared between the device and its
 /// warm-up thread.
 ///
-/// Two threads never compile the same pipeline twice: whoever arrives second waits on that
-/// pipeline's slot in `compiling` and finds it done. The store's lock itself is held only to
-/// look up, to take a slot and to record, never across a compile (ADR 7493), so a frame that
-/// asks for a built pipeline while the warm-up thread compiles another is not kept waiting.
+/// **A compile holds up only the asks for the pipeline it is compiling.** Each `(Kind, format)`
+/// has a slot of its own ([`Slot`]), and the table of slots is locked only long enough to find or
+/// add one; the compile itself runs in the slot's once-cell. Two threads therefore never compile
+/// the same pipeline twice — whoever arrives second waits in that slot and finds it done — while
+/// a frame that needs a pipeline already built, or another one, or only a bind-group layout,
+/// waits for nothing the warm-up thread is compiling (CLAUDE.md principle 2: nothing on the launch
+/// path waits for warmth; ADR 6879).
 pub(crate) struct PipelineStore {
     device: wgpu::Device,
-    state: Mutex<StoreState>,
+    /// The binding tables, made together on first need. No adapter can refuse one
+    /// (`layouts.rs`), so the cell holds the tables themselves.
+    layouts: OnceLock<Layouts>,
+    /// The parsed modules, or the refusal that stopped them — cached either way. A module a
+    /// backend rejects is rejected identically every time it is asked for, so re-parsing per
+    /// frame would cost the parse and answer nothing new; keeping the refusal is also what lets
+    /// every later frame be refused in the same words. Every compile needs them, so a compile
+    /// that arrives during the parse waits for it, and a layout ask does not.
+    modules: OnceLock<Result<Modules, PipelineProblem>>,
+    /// One slot per fixed-table pipeline, locked only to find or add a slot.
+    table: Mutex<HashMap<(Kind, wgpu::TextureFormat), Slot>>,
+    /// The generated shaders' tables (`pipeline/function.rs`).
+    functions: Mutex<FunctionTables>,
+    #[cfg(test)]
+    hooks: Mutex<CompileHooks>,
     /// Where the warm-up has got to, under a lock of its own rather than `state`'s.
     ///
-    /// **Asking whether the device is warm must not wait for it to be.** `state` is taken by
-    /// every step of the warm set, the parse of the modules among them, and a reader queued
-    /// behind those steps waits for the warm set: `Device::startup` read at once after
-    /// construction took 4.1 to 4.3 ms on RADV and about 22 on llvmpipe that way, which put
+    /// **Asking whether the device is warm must not wait for it to be.** A lock held across
+    /// compiles, which the warm-up thread took again the moment it let go, made a reader queued
+    /// behind it wait for the whole warm set: `Device::startup` read at
+    /// once after construction took 4.1 to 4.3 ms on RADV and about 22 on llvmpipe, which put
     /// `CLAUDE.md`'s forbidden wait for warmth on a host's launch path through an instrument
     /// read (the caller's ADR 1558).
     warm_up: Mutex<WarmUp>,
@@ -254,7 +278,7 @@ pub(crate) struct PipelineStore {
     /// ([`compute::Kept`](crate::compute::Kept)): compiled by the first frame that takes the
     /// lane, or ahead of it by the warm-up thread on a device whose host asked for that
     /// ([`Options::warm_compute_lane`](crate::startup::Options::warm_compute_lane), the caller's
-    /// ADR 2354). A cell of its own rather than an entry of `state`, so that the lane's compile
+    /// ADR 2354). A cell of its own rather than a slot of `table`, so that the lane's compile
     /// on the warm-up thread holds no lock a render pipeline's ask waits behind; a frame that
     /// arrives while that compile runs waits for it in the cell rather than starting a second.
     compute: OnceLock<crate::compute::Kept>,
@@ -268,9 +292,13 @@ pub(crate) struct PipelineStore {
 
 impl std::fmt::Debug for PipelineStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let state = self.lock();
+        let compiled = self
+            .table()
+            .values()
+            .filter(|slot| matches!(slot.get(), Some(Ok(_))))
+            .count();
         f.debug_struct("PipelineStore")
-            .field("compiled", &state.pipelines.len())
+            .field("compiled", &compiled)
             .field("warm_up", &self.warm_up())
             .finish_non_exhaustive()
     }
@@ -282,21 +310,19 @@ impl PipelineStore {
     pub(crate) fn new(device: wgpu::Device) -> Arc<Self> {
         Arc::new(Self {
             device,
-            state: Mutex::new(StoreState {
-                layouts: None,
-                modules: None,
+            layouts: OnceLock::new(),
+            modules: OnceLock::new(),
+            table: Mutex::new(HashMap::new()),
+            functions: Mutex::new(FunctionTables {
+                modules: HashMap::new(),
+                shaders: HashMap::new(),
                 pipelines: HashMap::new(),
-                compiling: HashMap::new(),
                 refused: HashMap::new(),
                 #[cfg(test)]
-                broken: None,
-                function_modules: HashMap::new(),
-                function_shaders: HashMap::new(),
-                function_pipelines: HashMap::new(),
-                function_refused: HashMap::new(),
-                #[cfg(test)]
-                function_compiles: 0,
+                compiles: 0,
             }),
+            #[cfg(test)]
+            hooks: Mutex::new(CompileHooks::default()),
             warm_up: Mutex::new(WarmUp::Running),
             warmed: Condvar::new(),
             compute: OnceLock::new(),
@@ -330,8 +356,8 @@ impl PipelineStore {
 
     /// The pipeline for a lane and target format, compiling it now if the warm
     /// thread has not already. The second element is `Some(duration)` when this call
-    /// did the compiling, so the frame that paid the one-off cost can name it in its
-    /// `Timings::phases`.
+    /// did the compiling, or waited in the pipeline's slot for another thread's compile of it to
+    /// end, so the frame that paid the one-off cost can name it in its `Timings::phases`.
     ///
     /// # Errors
     ///
@@ -345,66 +371,81 @@ impl PipelineStore {
         kind: Kind,
         format: wgpu::TextureFormat,
     ) -> Result<(Arc<wgpu::RenderPipeline>, Option<Duration>), PipelineProblem> {
-        let key = (kind, format);
+        // The table's lock ends with this block: it is held to find or add the slot, and
+        // never across a compile.
+        let slot = Arc::clone(self.table().entry((kind, format)).or_default());
+        if let Some(done) = slot.get() {
+            return done.clone().map(|pipeline| (pipeline, None));
+        }
         let started = Instant::now();
-        let slot = {
-            let mut state = self.lock();
-            if let Some(done) = Self::finished(&state, key) {
-                return done.map(|pipeline| (pipeline, None));
-            }
-            Arc::clone(state.compiling.entry(key).or_default())
-        };
-        // Held for the whole compile, so a second asker of this pipeline waits here for it
-        // (and names the wait as its frame's compile), while the store's lock stays free. A
-        // poisoned slot means a compile panicked; the slot guards no data, so taking it is sound.
-        let _compiling = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let base = {
-            let mut state = self.lock();
-            if let Some(done) = Self::finished(&state, key) {
-                return done.map(|pipeline| (pipeline, Some(started.elapsed())));
-            }
-            #[cfg(test)]
-            let broken = state.broken == Some(kind);
-            #[cfg(not(test))]
-            let broken = false;
-            Self::base(&self.device, &mut state).map(|base| (base, broken))
-        };
-        let built = base.and_then(|((layouts, modules), broken)| {
-            self.compile(&layouts, &modules, kind, format, broken)
-        });
-        let mut state = self.lock();
-        state.compiling.remove(&key);
-        match built {
-            Ok(pipeline) => {
-                let pipeline = Arc::new(pipeline);
-                state.pipelines.insert(key, Arc::clone(&pipeline));
-                Ok((pipeline, Some(started.elapsed())))
-            }
-            Err(problem) => {
-                state.refused.insert(key, problem.clone());
-                Err(problem)
-            }
-        }
-    }
-
-    /// What became of a pipeline already compiled or refused, if anything has.
-    fn finished(
-        state: &StoreState,
-        key: (Kind, wgpu::TextureFormat),
-    ) -> Option<Result<Arc<wgpu::RenderPipeline>, PipelineProblem>> {
-        if let Some(pipeline) = state.pipelines.get(&key) {
-            return Some(Ok(Arc::clone(pipeline)));
-        }
-        state.refused.get(&key).cloned().map(Err)
+        let done = slot.get_or_init(|| self.compile(kind, format).map(Arc::new));
+        done.clone()
+            .map(|pipeline| (pipeline, Some(started.elapsed())))
     }
 
     /// Builds `kind`'s pipeline from here on against an entry point its module does not
     /// have, so that `create_render_pipeline` refuses it (ADR 1929).
     #[cfg(test)]
     pub(crate) fn break_pipeline(&self, kind: Kind) {
-        self.lock().broken = Some(kind);
+        self.hooks().broken = Some(kind);
+    }
+
+    /// Makes the next compile of `kind` send on `begun` once it has started and then wait for
+    /// `release` before it builds anything, so that a test can ask the store for other things
+    /// while that compile is unfinished.
+    #[cfg(test)]
+    pub(crate) fn stall_compile(
+        &self,
+        kind: Kind,
+        begun: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    ) {
+        self.hooks().stall = Some((kind, begun, release));
+    }
+
+    /// How many times the pipeline for `kind` and `format` was compiled, refused or not.
+    #[cfg(test)]
+    pub(crate) fn compiles_of(&self, kind: Kind, format: wgpu::TextureFormat) -> usize {
+        self.hooks()
+            .compiles
+            .get(&(kind, format))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Whether the pipeline for `kind` and `format` is compiled and kept.
+    #[cfg(test)]
+    pub(crate) fn is_compiled(&self, kind: Kind, format: wgpu::TextureFormat) -> bool {
+        self.table()
+            .get(&(kind, format))
+            .is_some_and(|slot| matches!(slot.get(), Some(Ok(_))))
+    }
+
+    /// Whether this adapter's refusal of `kind` in `format` is kept.
+    #[cfg(test)]
+    pub(crate) fn is_refused(&self, kind: Kind, format: wgpu::TextureFormat) -> bool {
+        self.table()
+            .get(&(kind, format))
+            .is_some_and(|slot| matches!(slot.get(), Some(Err(_))))
+    }
+
+    /// Every key whose pipeline is compiled and kept.
+    #[cfg(test)]
+    pub(crate) fn compiled_keys(&self) -> Vec<(Kind, wgpu::TextureFormat)> {
+        self.table()
+            .iter()
+            .filter(|(_, slot)| matches!(slot.get(), Some(Ok(_))))
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn hooks(&self) -> MutexGuard<'_, CompileHooks> {
+        // Poisoned only by a test that panicked while it set a hook, which leaves the hooks
+        // whole: each write is one assignment.
+        self.hooks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The bind-group layout for the globals uniform.
@@ -471,62 +512,62 @@ impl PipelineStore {
         &self,
         pick: impl FnOnce(&Layouts) -> &wgpu::BindGroupLayout,
     ) -> wgpu::BindGroupLayout {
-        let mut state = self.lock();
-        pick(Self::layouts(&self.device, &mut state)).clone()
+        pick(self.layouts()).clone()
     }
 
-    fn lock(&self) -> MutexGuard<'_, StoreState> {
-        // A poisoned lock means a compile panicked; every mutation under this lock is
-        // an atomic insert or flag set, so the guarded data is still consistent and
+    /// The table of slots, held only to find or add one.
+    fn table(&self) -> MutexGuard<'_, HashMap<(Kind, wgpu::TextureFormat), Slot>> {
+        // Poisoned only by a panic while a slot was found or added, and each is one map
+        // operation, so the table is whole either way. A compile that panics does so inside
+        // its slot's once-cell, which this lock is not held across, and leaves that slot empty
+        // for the next ask.
+        self.table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The generated shaders' tables.
+    fn functions(&self) -> MutexGuard<'_, FunctionTables> {
+        // A poisoned lock means a generated compile panicked; every mutation under this lock
+        // is an atomic insert or retain, so the guarded data is still consistent and
         // continuing is sound.
-        self.state
+        self.functions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The layouts alone, created on first need.
-    fn layouts<'a>(device: &wgpu::Device, state: &'a mut StoreState) -> &'a Layouts {
-        state
-            .layouts
-            .get_or_insert_with(|| Arc::new(Layouts::new(device)))
+    fn layouts(&self) -> &Layouts {
+        self.layouts.get_or_init(|| Layouts::new(&self.device))
     }
 
-    /// Both halves of what a pipeline is built from, each created on first need and handed
-    /// out shared, so that the compile which uses them holds no lock of the store's.
-    fn base(
-        device: &wgpu::Device,
-        state: &mut StoreState,
-    ) -> Result<(Arc<Layouts>, Arc<Modules>), PipelineProblem> {
-        let layouts = Arc::clone(
-            state
-                .layouts
-                .get_or_insert_with(|| Arc::new(Layouts::new(device))),
-        );
-        let modules = state
-            .modules
-            .get_or_insert_with(|| Modules::new(device).map(Arc::new))
-            .clone()?;
-        Ok((layouts, modules))
+    /// The parsed modules, or the kept refusal of the first one this adapter refused.
+    fn modules(&self) -> Result<&Modules, PipelineProblem> {
+        self.modules
+            .get_or_init(|| Modules::new(&self.device))
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// Build one pipeline, or name what this adapter refused.
-    ///
-    /// `broken` is the test plant of `PipelineStore::break_pipeline`, always `false` outside
-    /// the crate's tests.
     fn compile(
         &self,
-        layouts: &Layouts,
-        modules: &Modules,
         kind: Kind,
         format: wgpu::TextureFormat,
-        broken: bool,
     ) -> Result<wgpu::RenderPipeline, PipelineProblem> {
+        #[cfg(test)]
+        let broken = self.test_hooks_before_compile(kind, format);
+        let layouts = self.layouts();
+        let modules = self.modules()?;
         let spec = Spec::of(kind, layouts, modules);
+        #[cfg(test)]
         let entry = if broken {
             "an_entry_point_no_module_has"
         } else {
             spec.entry
         };
+        #[cfg(not(test))]
+        let entry = spec.entry;
         let buffers: Vec<Option<wgpu::VertexBufferLayout<'_>>> =
             spec.buffer.map_or_default(|(stride, attributes)| {
                 vec![Some(wgpu::VertexBufferLayout {
@@ -578,5 +619,28 @@ impl PipelineStore {
             }),
             None => Ok(pipeline),
         }
+    }
+
+    /// Counts this compile, honours a stall staged for its kind, and says whether its kind is
+    /// the one staged to be built broken.
+    #[cfg(test)]
+    fn test_hooks_before_compile(&self, kind: Kind, format: wgpu::TextureFormat) -> bool {
+        let (broken, stall) = {
+            let mut hooks = self.hooks();
+            let count = hooks.compiles.entry((kind, format)).or_default();
+            *count = count.saturating_add(1);
+            let stall = if hooks.stall.as_ref().is_some_and(|(of, ..)| *of == kind) {
+                hooks.stall.take()
+            } else {
+                None
+            };
+            (hooks.broken == Some(kind), stall)
+        };
+        if let Some((_, begun, release)) = stall {
+            // Either end gone means the test has finished with this compile; it goes on.
+            let _ = begun.send(());
+            let _ = release.recv_timeout(Duration::from_secs(60));
+        }
+        broken
     }
 }

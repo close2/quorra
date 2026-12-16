@@ -328,7 +328,7 @@ how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-gtk/src/host/drawing.rs	
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/drawing.rs	a4a68401b0d9d5b0
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/oversize.rs	63976c8da27eb7a0
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-qt/src/host/drawing.rs	cef7af6933da50a0
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra.rs	f0517b8405d367d0
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra.rs	4a86c6a6245700a8
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra/dispatch.rs	6821d14c5b52ff00
 how-a-page-lands-on-the-screen.md	Stage 7	doc/ui-boundary.md	8c8ba12e4ca013b5
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/content.rs	cd031d6cdb728522

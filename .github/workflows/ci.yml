@@ -1479,6 +1479,13 @@ jobs:
       # --licences` prints the same text, and a file beside the executable is what someone
       # unpacking a tarball can actually find.
       #
+      # THIRD-PARTY-NOTICES travels beside them for the code rather than the data: every crate the
+      # archive's programs link whose licence asks a binary distribution to carry its notice (BSD
+      # condition 2, the MIT and ISC permission notice), each with its own licence files verbatim.
+      # `tools/third-party-notices.py` writes it from Cargo.lock for this target's `bins` and refuses,
+      # failing this step by name, a shipped package with no notice to carry (review 2364 D06, ADR
+      # 6877). Windows' bash has `python` where the others have `python3`.
+      #
       # One script for three platforms, in bash, which every runner has. What differs is
       # named in the matrix rather than branched on here: the executable suffix, the archive
       # format, the binary list, and -- because macOS has `shasum` where Linux has
@@ -1510,6 +1517,8 @@ jobs:
             cp kio-stage/* "$stage/kio"/
           fi
           cp LICENSE NOTICE "$stage"/
+          python=$(command -v python3 || command -v python)
+          "$python" tools/third-party-notices.py --target "$target" --out "$stage/THIRD-PARTY-NOTICES"
           confinement="seccomp-BPF and Landlock confine the decoder on this platform."
           if [ "$target" != x86_64-unknown-linux-gnu ]; then
             confinement="This build has NO kernel confinement: seccomp-BPF and Landlock are
@@ -1556,7 +1565,7 @@ jobs:
             libpdf_vfs_ffi.so)  echo "the C ABI over the file-system core, for the KIO plugin" ;;
             quorra_vfs.h)       echo "that ABI's header" ;;
             pdf.so)             echo "the KIO worker, built against this runner's KF6 -- a plugin is bound to the ABI of the KDE it was compiled against" ;;
-            LICENSE|NOTICE|README|MANIFEST) echo "" ;;
+            LICENSE|NOTICE|THIRD-PARTY-NOTICES|README|MANIFEST) echo "" ;;
             *)                  echo "" ;;
             esac
           }
@@ -1565,7 +1574,7 @@ jobs:
             echo
             for file in "$stage"/*; do
               name=$(basename "$file")
-              case "$name" in LICENSE|NOTICE|README|MANIFEST|kio) continue ;; esac
+              case "$name" in LICENSE|NOTICE|THIRD-PARTY-NOTICES|README|MANIFEST|kio) continue ;; esac
               printf '%-24s %s\n' "$name" "$(describe "${name%"$exe"}")"
             done
             if [ -d "$stage/kio" ]; then
@@ -1629,7 +1638,8 @@ jobs:
   # The WinUI window as a Windows user runs it (ADR 2374): the self-contained folder `window`
   # published, with the decoder's worker the Windows leg of `snapshot` built beside it -- the library
   # looks for `pdf-sandbox-worker.exe` beside the running executable, which here is Quorra.App.exe --
-  # and LICENSE and NOTICE for the reason the Package step above gives. Assembled from the two jobs'
+  # and LICENSE, NOTICE and THIRD-PARTY-NOTICES for the reason the Package step above gives; the
+  # Windows notices carry `viewer_ffi.dll`'s graph for this folder's sake (`tools/third-party-notices.py`). Assembled from the two jobs'
   # artifacts rather than rebuilt, so nothing is compiled twice for one target, and on Linux,
   # because nothing here runs a Windows program.
   snapshot-window:
@@ -1660,7 +1670,7 @@ jobs:
           stage="quorra-winui-x64-${COMMIT:0:8}"
           cp -R window-publish "$stage"
           unzip -q windows-snapshot/quorra-snapshot-x86_64-pc-windows-msvc.zip -d windows-snapshot/unpacked
-          for name in pdf-sandbox-worker.exe LICENSE NOTICE; do
+          for name in pdf-sandbox-worker.exe LICENSE NOTICE THIRD-PARTY-NOTICES; do
             found=$(find windows-snapshot/unpacked -type f -name "$name" | head -n 1)
             if [ -z "$found" ]; then
               echo "$name is not in the Windows snapshot archive" >&2
@@ -1684,7 +1694,8 @@ jobs:
           so that process has no kernel confinement here, only the separation.
 
           What the window does and does not do yet is in the release's notes. LICENSE and NOTICE
-          are the licences this program and the font programs inside it are distributed under.
+          are the licences this program and the font programs inside it are distributed under, and
+          THIRD-PARTY-NOTICES carries the notices of the libraries compiled into it.
           TXT
           zip -q -r "$stage.zip" "$stage"
           sha256sum "$stage.zip" > "$stage.zip.sha256"

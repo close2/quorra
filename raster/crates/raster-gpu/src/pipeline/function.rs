@@ -54,7 +54,7 @@ use std::time::{Duration, Instant};
 use raster_scene::FnRange;
 
 use super::spec::{Spec, Style};
-use super::{Layouts, PipelineStore, StoreState, captured};
+use super::{FunctionTables, PipelineStore, captured};
 use crate::error::PipelineProblem;
 use crate::function::{Analysis, ProgramHash, generate};
 
@@ -100,22 +100,22 @@ impl PipelineStore {
             style,
             format,
         };
-        let mut state = self.lock();
-        if let Some(pipeline) = state.function_pipelines.get(&key) {
+        let mut state = self.functions();
+        if let Some(pipeline) = state.pipelines.get(&key) {
             return Ok((Arc::clone(pipeline), None));
         }
-        if let Some(problem) = state.function_refused.get(&key) {
+        if let Some(problem) = state.refused.get(&key) {
             return Err(problem.clone());
         }
         let started = Instant::now();
         let pipeline = match self.compile_function(&mut state, key, analysis, range) {
             Ok(pipeline) => Arc::new(pipeline),
             Err(problem) => {
-                state.function_refused.insert(key, problem.clone());
+                state.refused.insert(key, problem.clone());
                 return Err(problem);
             }
         };
-        state.function_pipelines.insert(key, Arc::clone(&pipeline));
+        state.pipelines.insert(key, Arc::clone(&pipeline));
         Ok((pipeline, Some(started.elapsed())))
     }
 
@@ -125,27 +125,25 @@ impl PipelineStore {
     /// pipeline the caller can no longer name is GPU memory nothing will ever free, which
     /// is the leak an identifier without a release path would have been.
     pub(crate) fn forget_program(&self, program: ProgramHash) {
-        let mut state = self.lock();
+        let mut state = self.functions();
         // The shader hash is the program's mixed with a component count, so it is not the
         // program's; the entries carry the shader hash, and the module map is keyed by it
         // too. Both are walked, because a `Gray` and an `Rgb` placement of one program are
         // two shaders and only the program knows they are siblings.
         let shaders: Vec<ProgramHash> = state
-            .function_shaders
+            .shaders
             .iter()
             .filter(|(_, of)| **of == program)
             .map(|(shader, _)| *shader)
             .collect();
         state
-            .function_pipelines
+            .pipelines
             .retain(|key, _| !shaders.contains(&key.shader));
         state
-            .function_refused
+            .refused
             .retain(|key, _| !shaders.contains(&key.shader));
-        state
-            .function_modules
-            .retain(|shader, _| !shaders.contains(shader));
-        state.function_shaders.retain(|_, of| *of != program);
+        state.modules.retain(|shader, _| !shaders.contains(shader));
+        state.shaders.retain(|_, of| *of != program);
     }
 
     /// How many generated pipelines are compiled.
@@ -155,38 +153,34 @@ impl PipelineStore {
     /// costs 6.3 ms each is the entries.
     #[cfg(test)]
     fn function_pipelines_compiled(&self) -> usize {
-        self.lock().function_pipelines.len()
+        self.functions().pipelines.len()
     }
 
     /// How many generated modules are parsed, which is the other thing a miss costs.
     #[cfg(test)]
     fn function_modules_parsed(&self) -> usize {
-        self.lock().function_modules.len()
+        self.functions().modules.len()
     }
 
     /// Generate, parse and build — the three steps a miss costs, each refusable by name.
     fn compile_function(
         &self,
-        state: &mut StoreState,
+        state: &mut FunctionTables,
         key: FunctionKey,
         analysis: &Analysis,
         range: FnRange,
     ) -> Result<wgpu::RenderPipeline, PipelineProblem> {
         #[cfg(test)]
         {
-            state.function_compiles = state.function_compiles.saturating_add(1);
+            state.compiles = state.compiles.saturating_add(1);
         }
-        // Destructured for the same reason `PipelineStore::base` destructures: the layouts
-        // and the modules are disjoint fields, so one borrow of the state can produce two
-        // and the pipeline can be built from both at once.
-        let StoreState {
-            layouts,
-            function_modules,
-            function_shaders,
-            ..
+        // Destructured so that one borrow of the tables can produce two: the module map is
+        // filled while the shader map records whose module it is.
+        let FunctionTables {
+            modules, shaders, ..
         } = state;
-        let layouts = &**layouts.get_or_insert_with(|| Arc::new(Layouts::new(&self.device)));
-        let module = match function_modules.entry(key.shader) {
+        let layouts = self.layouts();
+        let module = match modules.entry(key.shader) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 // Which program this shader belongs to, so that releasing the program can
@@ -194,7 +188,7 @@ impl PipelineStore {
                 // program are two shaders, and only the program knows they are siblings.
                 // Recorded before the parse, so that a refused module's kept refusal is
                 // found and dropped with the program too (ADR 1962).
-                function_shaders.insert(key.shader, analysis.program_hash());
+                shaders.insert(key.shader, analysis.program_hash());
                 let module = Self::function_module(&self.device, key.shader, analysis, range)?;
                 entry.insert(module)
             }
@@ -479,7 +473,7 @@ mod tests {
             format: wgpu::TextureFormat::Rgba8Snorm,
         };
         assert!(
-            store.lock().function_refused.contains_key(&key),
+            store.functions().refused.contains_key(&key),
             "the refusal is kept by its key"
         );
         let Err(second) = ask() else {
@@ -490,14 +484,14 @@ mod tests {
             "the second ask hears the first refusal's words"
         );
         assert_eq!(
-            store.lock().function_compiles,
+            store.functions().compiles,
             1,
             "the second ask compiled nothing"
         );
 
         store.forget_program(analysis.program_hash());
         assert!(
-            store.lock().function_refused.is_empty(),
+            store.functions().refused.is_empty(),
             "releasing the program drops its refusals"
         );
     }

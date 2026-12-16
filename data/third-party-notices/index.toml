@@ -1,0 +1,72 @@
+# The licence texts of shipped packages whose published source carries none, taken from each
+# package's own repository; `tools/third-party-notices.py` reads this file, and PROVENANCE.md says
+# how each text was fetched and why the two `unwritten` entries have none (ADR 6878).
+#
+# A package is matched by name, whatever its version. Each file is the upstream file byte for byte
+# under its upstream name with `.txt` appended where it had no extension, which is what
+# `tools/batch.sh`'s untracked-file check admits.
+
+[[upstream]]
+directory = "AccessKit-accesskit"
+repository = "https://github.com/AccessKit/accesskit"
+commit = "d86ab45289977a33d84410ef89134d0386fe4a25"
+packages = ["accesskit", "accesskit_atspi_common", "accesskit_consumer", "accesskit_unix"]
+
+[[upstream]]
+directory = "madsmtm-objc2"
+repository = "https://github.com/madsmtm/objc2"
+commit = "7ae07cf7fd238026137ace8e62f94a43cab4870a"
+packages = [
+    "block2", "dispatch2", "objc-sys", "objc2", "objc2-app-kit", "objc2-audio-toolbox",
+    "objc2-core-audio", "objc2-core-audio-types", "objc2-core-data", "objc2-core-foundation",
+    "objc2-core-graphics", "objc2-core-image", "objc2-encode", "objc2-foundation",
+    "objc2-io-surface", "objc2-metal", "objc2-quartz-core",
+]
+
+[[upstream]]
+directory = "rustaudio-sample"
+repository = "https://github.com/rustaudio/sample"
+commit = "d0892971a3b72dee9b3ff0d16f94b0962605e858"
+packages = ["dasp_sample"]
+
+[[upstream]]
+directory = "imazen-enough"
+repository = "https://github.com/imazen/enough"
+commit = "38737a948ccc615916d66c1aaea2c3df75547581"
+packages = ["enough"]
+
+[[upstream]]
+directory = "aclysma-profiling"
+repository = "https://github.com/aclysma/profiling"
+commit = "da44bd1c5497c665c0f00e5d70594fc14d390b4b"
+packages = ["profiling"]
+
+[[upstream]]
+directory = "remade-with-rust-rusty_h264"
+repository = "https://github.com/remade-with-rust/rusty_h264"
+commit = "bc2f54e0f22ec516864c21c0177a8d426b225a89"
+packages = ["rusty_h264-common", "rusty_h264-decoder"]
+
+[[upstream]]
+directory = "gfx-rs-rspirv"
+repository = "https://github.com/gfx-rs/rspirv"
+commit = "7e6f38e1cf4b787a4d38409272c8c9f30541f0fd"
+packages = ["spirv"]
+
+[[upstream]]
+directory = "DoumanAsh-clipboard-win"
+repository = "https://github.com/DoumanAsh/clipboard-win"
+commit = "a71229f8eab05000491982a0e6b4b3e66b3e0c6c"
+packages = ["clipboard-win"]
+
+# Neither the published package nor its repository holds a licence text, so there is no notice to
+# reproduce; the entry prints the licence its manifest declares and its authors, and says so.
+[[unwritten]]
+package = "dispatch"
+repository = "http://github.com/SSheldon/rust-dispatch"
+commit = "f540a2d8ccaebf0e87f5805033b9e287e8d01ba5"
+
+[[unwritten]]
+package = "ipp"
+repository = "https://github.com/ancwrd1/ipp.rs"
+commit = "ec961c9330ca9fc0aa0315f12fdb45e1bbc2749f"

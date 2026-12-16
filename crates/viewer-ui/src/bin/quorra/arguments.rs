@@ -185,8 +185,7 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
     let mut arguments = std::env::args_os().skip(1);
     while let Some(argument) = arguments.next() {
         if argument == "--licences" || argument == "--licenses" {
-            print!("{}", crate::NOTICE);
-            std::process::exit(0);
+            print_licences();
         } else if argument == "--no-sandbox" {
             sandbox = false;
         } else if argument == "--trace" || argument.to_string_lossy().starts_with("--trace=") {
@@ -311,6 +310,51 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
 ///
 /// Its own function because [`usage`] is at the line count `clippy::pedantic` allows, and because
 /// these four are one paragraph about one decision rather than four unrelated words.
+/// The name of the file beside the executable that holds the notices of the crates linked into
+/// it, as the release archive's Package step writes it (ADR 6877).
+const THIRD_PARTY_NOTICES: &str = "THIRD-PARTY-NOTICES";
+
+/// Prints `NOTICE`, then the [`THIRD_PARTY_NOTICES`] file beside this executable, and exits: 0
+/// when both were printed, 1 when the second could not be, with the reason on standard error.
+///
+/// **The second is read from beside the executable rather than compiled in** (ADR 6934). It is
+/// written per target from `Cargo.lock` by `tools/third-party-notices.py` when an archive is
+/// packaged, after the build, and every archive and the Windows App SDK folder put it beside the
+/// program; compiling it in would mean running that script, with `cargo metadata`, inside every
+/// build. The cost is that a binary taken out of its archive cannot print it, and says so rather
+/// than printing half of what was asked for as though it were all.
+fn print_licences() -> ! {
+    print!("{}", crate::NOTICE);
+    let beside = std::env::current_exe().map(|program| {
+        program
+            .parent()
+            .map_or_else(PathBuf::new, std::path::Path::to_path_buf)
+            .join(THIRD_PARTY_NOTICES)
+    });
+    let read = beside
+        .as_ref()
+        .map_err(ToString::to_string)
+        .and_then(|path| std::fs::read_to_string(path).map_err(|error| error.to_string()));
+    match read {
+        Ok(notices) => {
+            print!("\n{notices}");
+            std::process::exit(0);
+        }
+        Err(error) => {
+            let place = beside.map_or_else(
+                |_| format!("beside this executable ({THIRD_PARTY_NOTICES})"),
+                |path| path.display().to_string(),
+            );
+            eprintln!(
+                "{place}: {error}. The notices of the crates linked into this program travel in \
+                 that file beside it in every release archive; for a build of your own, \
+                 tools/third-party-notices.py --target <triple> --out <that path> writes it."
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
 fn audience_usage() {
     eprintln!(
         "  {} N | {} T | {} O | {} TAG",

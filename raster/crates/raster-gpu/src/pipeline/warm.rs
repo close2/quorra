@@ -281,8 +281,8 @@ impl PipelineStore {
         Ok(())
     }
 
-    /// The warm-up's state, under its own lock — never the store's, which the warm-up thread
-    /// holds while it parses the modules (see `PipelineStore::warm_up`'s field).
+    /// The warm-up's state, under its own lock — never one a compile could be holding (see
+    /// `PipelineStore::warm_up`'s field).
     fn warm_state(&self) -> std::sync::MutexGuard<'_, WarmUp> {
         // Poisoned only by a panic while the state was being written, and the write is one
         // assignment, so the value is whole either way.

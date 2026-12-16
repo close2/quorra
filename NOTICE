@@ -10,9 +10,11 @@ The Apache License asks for this file by name: section 4(d) obliges a redistribu
 that carries a NOTICE text file to pass that file on. So this one is required twice over — once
 by what it reproduces, and once by the licence of the program reproducing it.
 
-Two things this file is not. It is not a list of the crates this program is built from — those
-are Cargo metadata, `cargo deny check licenses` enforces the policy in deny.toml, and none of them
-is redistributed here as data. And it is not the licence of this program, which is LICENSE.
+Two things this file is not. It is not the notices of the crates this program is built from —
+those are THIRD-PARTY-NOTICES, beside this file in every release archive, which
+tools/third-party-notices.py writes from Cargo.lock with each crate's own licence files verbatim,
+while `cargo deny check licenses` enforces the policy in deny.toml. And it is not the licence of
+this program, which is LICENSE.
 
 
 -------------------------------------------------------------------------------

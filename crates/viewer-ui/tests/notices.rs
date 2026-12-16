@@ -295,3 +295,81 @@ fn the_barcode_tables_taken_from_rxing_are_acknowledged() {
         "NOTICE lost the Data Matrix encoder's copyright line"
     );
 }
+
+/// `quorra` placed in a directory of its own, as a release archive places it, by a hard link where
+/// the file system allows one: the program finds its notices file beside where it was started from.
+fn program_in(directory: &Path) -> PathBuf {
+    let built = Path::new(env!("CARGO_BIN_EXE_quorra"));
+    std::fs::create_dir_all(directory).expect("the test's directory can be made");
+    let placed = directory.join(built.file_name().expect("the program has a file name"));
+    let _ = std::fs::remove_file(&placed);
+    if std::fs::hard_link(built, &placed).is_err() {
+        std::fs::copy(built, &placed).expect("the program can be copied");
+    }
+    placed
+}
+
+/// What `quorra --licences` printed, and whether it succeeded.
+fn licences(program: &Path) -> (bool, String, String) {
+    let output = std::process::Command::new(program)
+        .arg("--licences")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .expect("quorra runs");
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).expect("the notices are UTF-8"),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// `--licences` prints `NOTICE` and then the crates' notices the archive puts beside the program
+/// (review 2364 D06, ADRs 6877 and 6934), each whole: a planted file's every line comes back after
+/// the notice, verbatim.
+#[test]
+fn the_licences_flag_prints_the_crates_notices_beside_the_program() {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("licences-beside");
+    let program = program_in(&directory);
+    let planted = "Third-party notices planted by the test.\n\nexample-crate 1.0.0 (MIT)\n\
+                   Copyright (c) the example authors\n";
+    std::fs::write(directory.join("THIRD-PARTY-NOTICES"), planted)
+        .expect("the planted notices can be written");
+    let (succeeded, printed, complaint) = licences(&program);
+    assert!(
+        succeeded,
+        "--licences failed with both files present: {complaint}"
+    );
+    let notice = notice();
+    assert!(
+        printed.starts_with(&notice),
+        "--licences no longer opens with NOTICE"
+    );
+    assert!(
+        printed.ends_with(planted),
+        "--licences did not end with the THIRD-PARTY-NOTICES beside it, whole"
+    );
+}
+
+/// Without the file beside it, `--licences` still prints `NOTICE`, fails, and names the file it
+/// could not read, rather than passing half of what was asked for off as all of it (ADR 6934).
+#[test]
+fn the_licences_flag_without_the_crates_notices_says_so_and_fails() {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("licences-alone");
+    let program = program_in(&directory);
+    let _ = std::fs::remove_file(directory.join("THIRD-PARTY-NOTICES"));
+    let (succeeded, printed, complaint) = licences(&program);
+    assert!(
+        !succeeded,
+        "--licences succeeded without the crates' notices"
+    );
+    assert_eq!(
+        printed,
+        notice(),
+        "NOTICE is printed whatever else is missing"
+    );
+    assert!(
+        complaint.contains("THIRD-PARTY-NOTICES"),
+        "the failure does not name the missing file: {complaint}"
+    );
+}

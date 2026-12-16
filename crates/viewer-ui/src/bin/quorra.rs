@@ -146,6 +146,9 @@ use crate::timing::Launch;
 /// **The text is [`viewer_host::NOTICE`]** and this is the same constant under this binary's own
 /// name. The obligation is every host's — the two native ones ship the same font programs — and it
 /// has a key in all three ([`viewer_host::WindowAct::Notices`], ADR 0526).
+///
+/// `--licences` prints the crates' notices after it, from the `THIRD-PARTY-NOTICES` file the release
+/// archive puts beside this program (ADR 6934).
 const NOTICE: &str = viewer_host::NOTICE;
 
 /// The document this program opens first.

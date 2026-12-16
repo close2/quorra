@@ -92,17 +92,15 @@ fn a_running_warm_up_is_reported_as_running() {
     assert_eq!(store.warm_up(), WarmUp::Running);
 }
 
-/// Asking where the warm-up has got to does not wait for the store's lock, which the
-/// warm-up thread holds while it parses the shader modules and makes the layouts: with that
-/// lock held here, both readers still answer, and answer `Running` (the caller's ADR 1558,
-/// where a host's read of `Device::startup` at launch waited 4.1 to 4.3 ms on RADV for the
-/// warm set).
+/// Asking where the warm-up has got to does not wait for the store's table: with that lock
+/// held here, both readers still answer, and answer `Running` (the caller's ADR 1558, where a
+/// host's read of `Device::startup` at launch waited 4.1 to 4.3 ms on RADV for the warm set).
 #[test]
 fn the_warm_up_is_read_while_the_store_is_held() {
     let device = device();
     let (gpu, _) = device.wgpu();
     let store = PipelineStore::new(gpu.clone());
-    let compiling = store.lock();
+    let compiling = store.table();
     within_patience("warm_up and warm_duration while the store is held", {
         let store = Arc::clone(&store);
         move || {
@@ -155,19 +153,18 @@ fn the_warm_set_includes_the_present_format_when_given_one() {
     let present = wgpu::TextureFormat::Bgra8Unorm;
     store.warm_up_now(Some(present));
     assert!(matches!(store.warm_up(), WarmUp::Warm(_)));
-    let state = store.lock();
     for kind in [Kind::RectOver, Kind::CoverOver, Kind::Blit, Kind::Present] {
         assert!(
-            state.pipelines.contains_key(&(kind, present)),
+            store.is_compiled(kind, present),
             "{kind:?} missing for the present format"
         );
     }
     assert!(
-        !state.pipelines.contains_key(&(Kind::Composite, present)),
+        !store.is_compiled(Kind::Composite, present),
         "a composite never targets the surface, so warming it there is waste"
     );
     assert!(
-        !state.pipelines.contains_key(&(Kind::Present, WARM_FORMAT)),
+        !store.is_compiled(Kind::Present, WARM_FORMAT),
         "a presenter draws onto the surface and onto nothing else"
     );
 }
@@ -186,10 +183,7 @@ fn the_presenting_pass_is_warmed_for_the_surfaces_format_whatever_it_is() {
         store.warm_up_now(Some(present));
         assert!(matches!(store.warm_up(), WarmUp::Warm(_)));
         assert!(
-            store
-                .lock()
-                .pipelines
-                .contains_key(&(Kind::Present, present)),
+            store.is_compiled(Kind::Present, present),
             "the present pass is missing for {present:?}"
         );
     }
@@ -198,9 +192,8 @@ fn the_presenting_pass_is_warmed_for_the_surfaces_format_whatever_it_is() {
     store.warm_up_now(None);
     assert!(
         !store
-            .lock()
-            .pipelines
-            .keys()
+            .compiled_keys()
+            .iter()
             .any(|(kind, _)| *kind == Kind::Present),
         "a headless device has no surface, so the presenting pass is waste"
     );
@@ -241,11 +234,10 @@ fn the_warm_set_compiles_one_format_when_no_second_is_needed() {
         let store = PipelineStore::new(gpu.clone());
         store.warm_up_now(present);
         assert!(matches!(store.warm_up(), WarmUp::Warm(_)));
-        let state = store.lock();
         assert!(
-            state
-                .pipelines
-                .keys()
+            store
+                .compiled_keys()
+                .iter()
                 .all(|(_, format)| *format == WARM_FORMAT),
             "no pipeline outside {WARM_FORMAT:?} belongs in this warm set"
         );
@@ -323,11 +315,7 @@ fn a_frame_whose_pipeline_will_not_build_is_refused_by_name_and_only_that_frame(
         "the second frame hears the first refusal's words"
     );
     assert!(
-        device
-            .pipelines()
-            .lock()
-            .refused
-            .contains_key(&(Kind::ImageOver, WARM_FORMAT)),
+        device.pipelines().is_refused(Kind::ImageOver, WARM_FORMAT),
         "the refusal is kept, so the second frame compiled nothing"
     );
     let mut builder = SceneBuilder::new();
@@ -487,8 +475,7 @@ fn a_device_that_asks_compiles_the_lane_after_its_first_frame() {
 
 /// Whether the store holds a compiled pipeline for each of [`PAGE_KINDS`].
 fn page_kinds_compiled(store: &PipelineStore) -> [bool; 4] {
-    let state = store.lock();
-    PAGE_KINDS.map(|key| state.pipelines.contains_key(&key))
+    PAGE_KINDS.map(|(kind, format)| store.is_compiled(kind, format))
 }
 
 /// A store asked to warm the page kinds has them built by the warm-up thread once a frame is
@@ -538,68 +525,113 @@ fn the_page_kinds_are_compiled_after_a_frame_only_where_asked() {
     }
 }
 
-/// A compile in flight keeps waiting only those who ask for the same pipeline: the store's lock
-/// is not held across it, so a frame that asks for a pipeline already built is answered at once
-/// while another is compiling, and the asker of the one in flight is answered when it ends
-/// (ADR 7493). The compile in flight is the test's own hold of that pipeline's slot, so the
-/// claim is decided by construction rather than by a race with a compiler.
+/// A compile holds up only the asks for the pipeline it is compiling (CLAUDE.md
+/// principle 2: nothing on the launch path waits for warmth). With one pipeline's compile
+/// stopped part-way, an ask for a pipeline already built, a bind-group layout, and the compile of
+/// a third pipeline all return; before each pipeline had a slot of its own, every one of them
+/// waited for the stopped compile, and this test failed by patience.
 #[test]
-fn a_compile_in_flight_keeps_waiting_only_those_who_ask_for_it() {
+fn a_compile_holds_up_no_ask_for_another_pipeline() {
     let device = device();
     let (gpu, _) = device.wgpu();
     let store = PipelineStore::new(gpu.clone());
     store
         .get(Kind::RectOver, WARM_FORMAT)
-        .expect("the rectangle lane builds here");
-    let key = (Kind::ImageOver, WARM_FORMAT);
-    let slot = Arc::clone(store.lock().compiling.entry(key).or_default());
-    let in_flight = slot
-        .lock()
-        .expect("nobody else holds a slot of a new store");
-    let (answered, waited) = mpsc::channel();
-    let asker = thread::spawn({
+        .expect("the rectangle lane builds on this adapter");
+    let (begun, has_begun) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    store.stall_compile(Kind::Blit, begun, released);
+    let stalled = {
+        let store = Arc::clone(&store);
+        thread::spawn(move || store.get(Kind::Blit, WARM_FORMAT).map(|_| ()))
+    };
+    has_begun
+        .recv_timeout(PATIENCE)
+        .expect("the blit's compile began");
+    within_patience("asks for other pipelines during an unfinished compile", {
         let store = Arc::clone(&store);
         move || {
-            let answer = store
-                .get(key.0, key.1)
-                .map(|(_, compiled)| compiled.is_some());
-            let _ = answered.send(answer);
+            let (_, compiled) = store
+                .get(Kind::RectOver, WARM_FORMAT)
+                .expect("the rectangle lane is kept");
+            assert!(compiled.is_none(), "a kept pipeline claims no compile");
+            drop(store.globals_layout());
+            store
+                .get(Kind::CoverOver, WARM_FORMAT)
+                .expect("the coverage lane builds beside the unfinished blit");
         }
     });
-    within_patience("a built pipeline, while another is in flight", {
+    release
+        .send(())
+        .expect("the stalled compile is still waiting");
+    stalled
+        .join()
+        .expect("the stalled ask did not panic")
+        .expect("the blit builds once released");
+}
+
+/// The other half of the property above, so that "it returns" is not passing by never
+/// waiting: a second ask for the pipeline being compiled waits for that compile in its slot
+/// rather than starting another, and the pipeline is compiled exactly once.
+#[test]
+fn a_second_ask_for_a_pipeline_being_compiled_waits_and_compiles_nothing() {
+    let device = device();
+    let (gpu, _) = device.wgpu();
+    let store = PipelineStore::new(gpu.clone());
+    let (begun, has_begun) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    store.stall_compile(Kind::Blit, begun, released);
+    let ask = || {
         let store = Arc::clone(&store);
-        move || store.get(Kind::RectOver, WARM_FORMAT)
-    });
+        thread::spawn(move || store.get(Kind::Blit, WARM_FORMAT).map(|(_, paid)| paid))
+    };
+    let first = ask();
+    has_begun
+        .recv_timeout(PATIENCE)
+        .expect("the blit's compile began");
+    let (answered, has_answered) = mpsc::channel();
+    let second = {
+        let store = Arc::clone(&store);
+        thread::spawn(move || {
+            let paid = store.get(Kind::Blit, WARM_FORMAT).map(|(_, paid)| paid);
+            let _ = answered.send(());
+            paid
+        })
+    };
     assert!(
-        waited.try_recv().is_err(),
-        "the asker of the pipeline in flight is still waiting for it"
+        has_answered
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "the second ask answered while the only compile of its pipeline was unfinished"
     );
-    drop(in_flight);
-    assert_eq!(
-        waited.recv_timeout(PATIENCE),
-        Ok(Ok(true)),
-        "once the slot is free the asker compiles the pipeline and names the cost"
-    );
-    asker.join().expect("the asker returned");
-    assert!(
-        store.lock().compiling.is_empty(),
-        "no slot outlives its compile"
-    );
+    release
+        .send(())
+        .expect("the stalled compile is still waiting");
+    for asked in [first, second] {
+        let paid = asked
+            .join()
+            .expect("an ask did not panic")
+            .expect("the blit builds");
+        assert!(
+            paid.is_some(),
+            "both asks waited for the compile, so both name what it cost them"
+        );
+    }
+    assert_eq!(store.compiles_of(Kind::Blit, WARM_FORMAT), 1);
 }
 
 /// A device that goes while the page kinds compile stops the warm-up between two compiles, so
-/// its join waits for the one in flight and no more (ADR 0018, ADR 7493). The first kind is
-/// held in flight by the test, and the device goes before it is let go.
+/// its join waits for the one in flight and no more (ADR 0018, ADR 7493). The first kind's
+/// compile is stopped part-way by the test, and the device goes before it is let go.
 #[test]
 fn a_device_going_while_the_page_kinds_compile_stops_them_between_two() {
     let device = device();
     let (gpu, _) = device.wgpu();
     let store = PipelineStore::new(gpu.clone());
     let first = PAGE_KINDS[0];
-    let slot = Arc::clone(store.lock().compiling.entry(first).or_default());
-    let in_flight = slot
-        .lock()
-        .expect("nobody else holds a slot of a new store");
+    let (begun, has_begun) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    store.stall_compile(first.0, begun, released);
     let warming = store
         .spawn_warm_up(
             None,
@@ -610,8 +642,13 @@ fn a_device_going_while_the_page_kinds_compile_stops_them_between_two() {
         )
         .expect("this suite can spawn a thread");
     store.a_frame_was_completed();
+    has_begun
+        .recv_timeout(PATIENCE)
+        .expect("the first page kind's compile began");
     store.release_the_lane_warm_up();
-    drop(in_flight);
+    release
+        .send(())
+        .expect("the stalled compile is still waiting");
     let (joined, returned) = mpsc::channel();
     thread::spawn(move || {
         let _ = joined.send(warming.join().is_ok());

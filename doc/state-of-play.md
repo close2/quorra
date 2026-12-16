@@ -825,8 +825,10 @@ out, a cost the owner accepted until the tree ships one (ADR 1585, `doc/question
 runs, so the power-up an idle GPU starts on an open runs beside it (ADR 1658) — while
 page one is interpreted on the document's thread beside it (`Viewer::anticipate`, ADR 1531), so
 the first resize goes straight to the render. Nothing on the device's thread waits for warmth:
-the warm-up's state has a lock of its own rather than the pipeline store's compile lock, so a
-window reading its bring-up as it detaches its presenter is answered at once (ADR 1558). Where a display is named, Mesa's device-selection layer asks its server for the device on every physical-device enumeration, and a launch makes one: the constructor chooses among the adapters the launch's check enumerated (`raster_gpu::LaunchInstance`, ADR 2298). That asking is the display's share of a window's bring-up, which the headless gate does not hold, and the toolkit windows print the device thread's steps on their bring-up line (ADRs 2282, 2283). The other three windows do the same in their own
+the warm-up's state has a lock of its own, so a window reading its bring-up as it detaches its
+presenter is answered at once (ADR 1558), and each pipeline compiles in a slot of its own, so a
+frame needing a pipeline already built, another one, or a layout waits for no warm-up compile (ADR
+6879). Where a display is named, Mesa's device-selection layer asks its server for the device on every physical-device enumeration, and a launch makes one: the constructor chooses among the adapters the launch's check enumerated (`raster_gpu::LaunchInstance`, ADR 2298). That asking is the display's share of a window's bring-up, which the headless gate does not hold, and the toolkit windows print the device thread's steps on their bring-up line (ADRs 2282, 2283). The other three windows do the same in their own
 shape (ADR 1539): `quorra-gtk` and `quorra-qt` open and interpret on a thread while the toolkit
 comes up, and `quorra-confined` starts its worker and opens the document in it before the window,
 the worker interpreting page one with no viewport. What page one does not need the open does not read: §12.3.3's outline
