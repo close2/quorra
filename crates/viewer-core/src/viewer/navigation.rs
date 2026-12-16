@@ -15,16 +15,29 @@ use crate::event::Event;
 use crate::interact;
 
 impl Viewer {
-    /// Moves the log's cursor, which is what undo and redo are.
+    /// Moves the log's cursor, which is what undo and redo are, by `by` steps.
+    ///
+    /// A step is an entry, except that a field's typing and the commit or abandonment that ended
+    /// it are one step ([`crate::open::steps_at`], ADR 7933).
     pub(super) fn move_cursor(&mut self, by: isize, events: &mut Vec<Event>) {
         let Some(id) = self.focused else { return };
         let Some(open) = self.focused_mut() else {
             return;
         };
-        let Some(cursor) = open.cursor.checked_add_signed(by) else {
-            return;
-        };
-        if cursor > open.log.len() || cursor == open.cursor {
+        let mut cursor = open.cursor;
+        for _ in 0..by.unsigned_abs() {
+            let next = if by < 0 {
+                (0..cursor)
+                    .rev()
+                    .find(|at| crate::open::steps_at(&open.log, *at))
+            } else {
+                (cursor.saturating_add(1)..=open.log.len())
+                    .find(|at| crate::open::steps_at(&open.log, *at))
+            };
+            let Some(next) = next else { break };
+            cursor = next;
+        }
+        if cursor == open.cursor {
             return;
         }
         let before = open.dirty();

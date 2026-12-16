@@ -33,6 +33,12 @@ const CURRENCY: &str = "/F << /S /JavaScript /JS (AFNumber_Format\\(2, 0, 0, 0, 
 
 /// Three priced lines and their total, widgets 4 to 7 on one page, in that tab order.
 fn form() -> Vec<u8> {
+    form_with(None)
+}
+
+/// [`form`], with a push-button 9 under it whose Table 197 `/D` opens a URI where `pressed` names
+/// one: an action whose event says when it ran.
+fn form_with(pressed: Option<&str>) -> Vec<u8> {
     let field = |name: &str, top: u32, actions: &str| {
         format!(
             "<< /Type /Annot /Subtype /Widget /FT /Tx /T ({name}) /F 4 \
@@ -48,9 +54,11 @@ fn form() -> Vec<u8> {
          /CO [7 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 8 0 R >> >> >> >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 5 0 R 6 0 R 7 0 R] \
-         >>"
-        .to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] \
+             /Annots [4 0 R 5 0 R 6 0 R 7 0 R{}] >>",
+            if pressed.is_some() { " 9 0 R" } else { "" }
+        ),
         field("Price1", 380, CURRENCY),
         field("Price2", 340, CURRENCY),
         field("Price3", 300, CURRENCY),
@@ -60,6 +68,13 @@ fn form() -> Vec<u8> {
         ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
     ];
+    let button = pressed.map(|uri| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (Go) /F 4 \
+             /Rect [20 100 220 160] /AA << /D << /S /URI /URI ({uri}) >> >> >>"
+        )
+    });
+    let bodies: Vec<String> = bodies.into_iter().chain(button).collect();
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
@@ -80,11 +95,15 @@ fn form() -> Vec<u8> {
 }
 
 fn opened() -> Viewer {
+    opened_on(form())
+}
+
+fn opened_on(bytes: Vec<u8>) -> Viewer {
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
         .handle(Command::Open {
             id: DOCUMENT,
-            bytes: form().into(),
+            bytes: bytes.into(),
             password: None,
             fragment: None,
         })
@@ -181,7 +200,7 @@ fn a_tab_out_of_a_field_commits_it() {
 }
 
 /// A commit is an entry of the log: the next edit replays it rather than losing it, and an undo
-/// takes it back to the typing it committed.
+/// takes it back with the typing it committed.
 #[test]
 fn a_commit_survives_the_next_edit_and_an_undo_takes_it_back() {
     let mut viewer = opened();
@@ -201,9 +220,9 @@ fn a_commit_survives_the_next_edit_and_an_undo_takes_it_back() {
     viewer.handle(Command::Undo).for_each(drop);
     viewer.handle(Command::Undo).for_each(drop);
     assert_eq!(
-        value(&viewer, "Price1").as_deref(),
-        Some("-"),
-        "the commit undone leaves the typing"
+        value(&viewer, "Price1").unwrap_or_default(),
+        "",
+        "the commit undone takes the typing it committed with it (ADR 7933)"
     );
     assert_eq!(
         viewer
@@ -393,5 +412,118 @@ fn an_accessible_value_is_the_displayed_one() {
         accessible(&viewer, "Total").as_deref(),
         Some("$12.50"),
         "a calculated field is read as it displays too"
+    );
+}
+
+/// A field's typing and the commit that ended it are one undo step: an undo never leaves a field
+/// typed and uncommitted while the focus is elsewhere, where no `/Bl` would commit it again
+/// (ADR 7933). Typing that no commit has ended yet keeps one step per entry.
+#[test]
+fn an_undo_takes_a_committed_typing_whole() {
+    let mut viewer = opened();
+    let untouched = value(&viewer, "Price1");
+    typed(&mut viewer, "Price1", "1");
+    typed(&mut viewer, "Price1", "12");
+    let commit = |viewer: &mut Viewer, field: &str| {
+        viewer
+            .handle(Command::CommitField {
+                field: field.into(),
+                by: Committing::Unstated,
+            })
+            .for_each(drop);
+    };
+    commit(&mut viewer, "Price1");
+    let committed = value(&viewer, "Price1");
+    assert_eq!(committed.as_deref(), Some("12"));
+    typed(&mut viewer, "Price2", "4");
+    typed(&mut viewer, "Price2", "45");
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!(
+        value(&viewer, "Price2").as_deref(),
+        Some("4"),
+        "typing nothing has committed is undone a keystroke at a time"
+    );
+    commit(&mut viewer, "Price2");
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!(
+        value(&viewer, "Price2"),
+        untouched,
+        "the second field's typing and commit, whole"
+    );
+    assert_eq!(value(&viewer, "Price1"), committed);
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!(
+        value(&viewer, "Price1"),
+        untouched,
+        "the first field's, whole"
+    );
+    assert_eq!(
+        viewer.handle(Command::Undo).count(),
+        0,
+        "nothing is left to undo: the typing and its commit were one step"
+    );
+    viewer.handle(Command::Redo).for_each(drop);
+    assert_eq!(
+        value(&viewer, "Price1"),
+        committed,
+        "a redo puts the typing back committed"
+    );
+}
+
+/// Table 200's `/WS` is performed "before saving the document", and what makes typed characters a
+/// field's value is the commit (ADR 1592): a save while a field holds typing commits it first, so the
+/// total `/CO` calculates from it is written as it now stands (ADR 7935).
+#[test]
+fn a_save_commits_the_typing_in_progress() {
+    let mut viewer = opened();
+    viewer
+        .handle(Command::Focused(FocusMove::Next))
+        .for_each(drop);
+    typed(&mut viewer, "Price1", "5");
+    let total = saved_appearance(&mut viewer, 7);
+    assert!(total.contains("($5.00) Tj"), "{total}");
+    let Answer::Focus { object, .. } = viewer.query(Query::Focus) else {
+        panic!("the focus stays where it was");
+    };
+    assert_eq!(object.number, 4, "the save does not move the focus");
+}
+
+/// Where the press lands, in the window's device pixels, for a point of page one's user space.
+fn at(viewer: &Viewer, x: f32, y: f32) -> (f32, f32) {
+    let Answer::Geometry(geometry) = viewer.query(Query::PageGeometry(0)) else {
+        panic!("page one has a geometry");
+    };
+    (
+        geometry.origin.0 + x * geometry.scale,
+        geometry.origin.1 + (geometry.page.height - y) * geometry.scale,
+    )
+}
+
+/// A press on a second widget is where the first loses the focus, so the first's `/Bl` and the
+/// commit it carries come before the second's `/D` (ADR 7936): the commit's refusal is said before
+/// the URI the `/D` opens is handed over.
+#[test]
+fn a_press_elsewhere_commits_the_field_before_the_new_widget_s_down() {
+    let mut viewer = opened_on(form_with(Some("https://example.org/")));
+    viewer
+        .handle(Command::Focused(FocusMove::Next))
+        .for_each(drop);
+    typed(&mut viewer, "Price1", "-");
+    let events: Vec<Event> = viewer
+        .handle(Command::Pointer {
+            at: at(&viewer, 120.0, 130.0),
+            action: viewer_core::PointerAction::Pressed,
+        })
+        .collect();
+    let refused = events.iter().position(|event| {
+        matches!(event, Event::Reported { page: None, notes, .. }
+            if notes.iter().any(|note| note.starts_with("Price1: ")))
+    });
+    let opened = events
+        .iter()
+        .position(|event| matches!(event, Event::OpenUri { .. }));
+    assert!(
+        refused.is_some() && opened.is_some() && refused < opened,
+        "{events:?}"
     );
 }

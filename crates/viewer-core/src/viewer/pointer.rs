@@ -213,13 +213,6 @@ impl Viewer {
         match action {
             PointerAction::Moved => {}
             PointerAction::Pressed => {
-                // `/D`: "a mouse button is pressed inside the annotation's active area".
-                raised.extend(over.map(|annotation| (annotation, Trigger::Down)));
-                if let Some((page, at)) = point {
-                    interact::say_unreachable(open, page, at);
-                }
-                open.pressed = under;
-                open.pressed_on = over;
                 // Table 197's `/Bl` and `/Fo`, in the clause's own order, which is `/X` and
                 // `/E`'s: one thing loses the focus before the next receives it.
                 //
@@ -228,12 +221,29 @@ impl Viewer {
                 // widget's active area giving it the focus is a choice, and it is the one every
                 // pointing interface makes. Widgets only, because Table 197 says so of both
                 // entries; a press on a link or a stamp therefore *blurs* whatever held it.
+                //
+                // **The press is where the old widget loses the focus, so its `/Bl` comes before
+                // the new annotation's `/D`**, and the commit `raise` runs at a `/Bl` with it: a
+                // `/D` that submits the form or reads the field just left reads its committed
+                // value and the total the commit recalculated. `/Fo` follows `/D`, the press
+                // being what gives the focus. Table 197 orders none of the three; this is a
+                // choice (ADR 7936).
                 let wants_focus = over.filter(|annotation| is_widget(&open.document, *annotation));
-                if open.focus != wants_focus {
+                let refocused = open.focus != wants_focus;
+                if refocused {
                     raised.extend(open.focus.map(|left| (left, Trigger::Blur)));
+                }
+                // `/D`: "a mouse button is pressed inside the annotation's active area".
+                raised.extend(over.map(|annotation| (annotation, Trigger::Down)));
+                if refocused {
                     raised.extend(wants_focus.map(|got| (got, Trigger::Focus)));
                     open.focus = wants_focus;
                 }
+                if let Some((page, at)) = point {
+                    interact::say_unreachable(open, page, at);
+                }
+                open.pressed = under;
+                open.pressed_on = over;
                 // A press starts an empty selection where it landed, so that the first drag
                 // has an anchor. An empty selection highlights nothing and is not a selection
                 // a person can see.

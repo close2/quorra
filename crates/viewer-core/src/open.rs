@@ -828,6 +828,65 @@ impl Done {
     pub(crate) fn moves_attachments(&self) -> bool {
         matches!(self, Self::Attach { .. } | Self::Detach { .. })
     }
+
+    /// The field whose value this entry types or fills, where it is one.
+    fn typed_into(&self) -> Option<&pdf_model::view::QualifiedName> {
+        match self {
+            Self::SetField { field, .. } | Self::ChooseFile { field, .. } => Some(field),
+            Self::CommitField { .. }
+            | Self::AbandonField { .. }
+            | Self::Attach { .. }
+            | Self::Detach { .. }
+            | Self::Markup { .. }
+            | Self::FreeText { .. }
+            | Self::SetFreeText { .. }
+            | Self::SetNoteText { .. } => None,
+        }
+    }
+
+    /// The field whose typing this entry ends, by a commit or an abandonment.
+    fn ends_typing(&self) -> Option<&pdf_model::view::QualifiedName> {
+        match self {
+            Self::CommitField { field } | Self::AbandonField { field } => Some(field),
+            Self::SetField { .. }
+            | Self::ChooseFile { .. }
+            | Self::Attach { .. }
+            | Self::Detach { .. }
+            | Self::Markup { .. }
+            | Self::FreeText { .. }
+            | Self::SetFreeText { .. }
+            | Self::SetNoteText { .. } => None,
+        }
+    }
+}
+
+/// Whether an undo or a redo may stop with the log's cursor at `at` (ADR 7933).
+///
+/// **Not inside a field's typing that a commit or an abandonment ended.** The typing and the entry
+/// that ends it are one step: an undo that removed [`Done::CommitField`] alone would leave the field
+/// typed and uncommitted while the focus is elsewhere, where no `/Bl` will commit it again, its
+/// format is gone, and every script write to it is refused as a write over a person's typing. Typing
+/// nothing has ended yet — the field the focus is in — keeps one step per entry, since the focus that
+/// will commit it is still there.
+pub(crate) fn steps_at(log: &[Done], at: usize) -> bool {
+    let (Some(before), Some(after)) = (
+        at.checked_sub(1).and_then(|last| log.get(last)),
+        log.get(at..),
+    ) else {
+        return true;
+    };
+    let Some(field) = before.typed_into() else {
+        return true;
+    };
+    for entry in after {
+        if entry.ends_typing() == Some(field) {
+            return false;
+        }
+        if entry.typed_into() != Some(field) {
+            return true;
+        }
+    }
+    true
 }
 
 /// What [`Open::commit`] changed that a host has an event for.

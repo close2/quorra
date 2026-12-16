@@ -165,6 +165,11 @@ pub(crate) struct Choosing {
     /// The option an arrow scrolled the list to start at, where one has: until then a list box
     /// starts at Table 234's `/TI` and a drop-down at its value (ADR 1786).
     pub(crate) first: Option<usize>,
+    /// The option a multiple-selection list's arrows have reached, which is not its selection:
+    /// Table 233 bit 22's "more than one of the field's option items may be selected
+    /// simultaneously" is a set an arrow walks over rather than replaces, and Space toggles the
+    /// option the walk is on (ADR 7938). `None` until an arrow moves it.
+    pub(crate) cursor: Option<usize>,
 }
 
 /// A person typing into a form field: which field, and where in its value.

@@ -269,6 +269,172 @@ fn a_typed_path_is_read_once_at_enter() {
     );
 }
 
+/// §12.7.5.3's file is read when the keyboard leaves the field by Tab, as at Enter: Table 231 bit
+/// 21's "pathname of a file whose contents shall be submitted as the field's value" is committed at
+/// the `/Bl` the Tab raises, and a pathname committed with no file read behind it submits nothing
+/// (ADR 7939).
+#[test]
+fn a_typed_path_is_read_when_tab_leaves_the_field() {
+    let document = temporary("file-select-tab.pdf");
+    std::fs::write(
+        &document,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] \
+             /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (upload) /Ff 1048576 \
+             /Rect [20 300 220 330] /DA (/Helv 12 Tf 0 g) >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        ]),
+    )
+    .expect("write the form");
+    let chosen = temporary("file-select-tab-chosen.txt");
+    std::fs::write(&chosen, b"typed").expect("write the chosen file");
+    let path = chosen.to_string_lossy().into_owned();
+
+    let mut app = window_on(&document, viewer_host::ReaderWords::default());
+    let field = at(&app, 120.0, 315.0);
+    app.click_page(field, ElementState::Pressed);
+    app.click_page(field, ElementState::Released);
+    for character in path.chars() {
+        let mut typed = [0; 4];
+        app.pressed(&Key::Character(character.encode_utf8(&mut typed)));
+    }
+    let before = viewer_host::chosen_reads();
+    app.pressed(&Key::Named(NamedKey::Tab));
+    let _ = std::fs::remove_file(&document);
+    let _ = std::fs::remove_file(&chosen);
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "the Tab out of the field reads the file it names"
+    );
+}
+
+/// A list box of the three options `1`, `5` and `9`, `flags` its `/Ff`, and a total that Table
+/// 224's `/CO` calculates from it: the commit's witness, since a calculation follows a commit and
+/// never a selection alone (ADR 7654).
+fn listed_with_a_total(name: &str, flags: u32) -> PathBuf {
+    let document = temporary(name);
+    let list = format!(
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Ch /T (pick) /Ff {flags} \
+         /Opt [(1) (5) (9)] /Rect [20 300 220 360] /DA (/Helv 12 Tf 0 g) >>"
+    );
+    std::fs::write(
+        &document,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 6 0 R] /CO [6 0 R] \
+             /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 6 0 R] >>",
+            &list,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (total) /Ff 1 \
+             /Rect [20 200 220 230] /DA (/Helv 12 Tf 0 g) \
+             /AA << /C << /S /JavaScript /JS (AFSimple_Calculate\\(\"SUM\", [\"pick\"]\\);) >> >> >>",
+        ]),
+    )
+    .expect("write the form");
+    document
+}
+
+/// A field's value as the window's core answers it.
+fn value_of(app: &App, field: &str) -> Option<String> {
+    let Answer::Fields(fields) = app.viewer.query(Query::Fields) else {
+        return None;
+    };
+    fields
+        .into_iter()
+        .find(|one| one.name.qualified == field)
+        .and_then(|one| one.value)
+        .map(|value| value.text)
+}
+
+/// The list open on `pick`, as a press on it opens it.
+fn choosing_pick(app: &mut App) {
+    app.choosing = Some(crate::typing::Choosing {
+        field: "pick".into(),
+        annotation: pdf_syntax::ObjectId {
+            number: 4,
+            generation: 0,
+        },
+        first: None,
+        cursor: None,
+    });
+}
+
+/// Table 233 bit 27, `CommitOnSelChange`: "the new value shall be committed as soon as a selection
+/// is made", so the total `/CO` calculates moves at the arrow's selection; with the bit clear it
+/// waits for the field to be left (ADR 7937).
+#[test]
+fn a_selection_commits_at_once_where_commit_on_sel_change_is_set() {
+    for (flags, name, moves) in [
+        (1 << 26, "commit-on-selection.pdf", true),
+        (0, "commit-on-leaving.pdf", false),
+    ] {
+        let document = listed_with_a_total(name, flags);
+        let mut app = window_on(&document, viewer_host::ReaderWords::default());
+        let _ = std::fs::remove_file(&document);
+        choosing_pick(&mut app);
+        assert!(app.arrow_on_choices(true), "the open list takes the arrow");
+        let total = value_of(&app, "total").unwrap_or_default();
+        assert_eq!(total == "1", moves, "{name}: the total reads {total:?}");
+    }
+}
+
+/// Table 233 bit 22: "more than one of the field's option items may be selected simultaneously".
+/// An arrow on such a list moves its cursor and keeps the selection; Shift and an arrow adds the
+/// option reached; Space toggles the option the cursor is on (ADR 7938).
+#[test]
+fn an_arrow_on_a_multiple_selection_list_keeps_the_selection() {
+    let document = listed_with_a_total("multiple-selection.pdf", 1 << 21);
+    let mut app = window_on(&document, viewer_host::ReaderWords::default());
+    let _ = std::fs::remove_file(&document);
+    let chosen = |app: &App| match viewer_host::form::control_kind(
+        &match app.viewer.query(Query::Fields) {
+            Answer::Fields(fields) => fields,
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .find(|one| one.name.qualified == "pick")
+        .map(|one| one.control)
+        .expect("the list is a field"),
+    ) {
+        viewer_host::form::ControlKind::List { selected, .. } => selected,
+        _ => Vec::new(),
+    };
+    app.viewer
+        .handle(Command::Edit(viewer_core::Edit::SetField {
+            field: "pick".into(),
+            value: viewer_core::Entered::Chosen(vec![0, 2]),
+        }))
+        .for_each(drop);
+    choosing_pick(&mut app);
+    assert!(app.arrow_on_choices(true));
+    assert_eq!(chosen(&app), [0, 2], "a plain arrow keeps the selection");
+    assert!(app.arrow_on_choices(false));
+    assert!(
+        app.space_on_choices(),
+        "Space toggles the option the cursor is on"
+    );
+    assert_eq!(chosen(&app), [0, 1, 2], "the option under the cursor joins");
+    assert!(app.arrow_on_choices(false));
+    assert!(app.space_on_choices());
+    assert_eq!(chosen(&app), [1, 2], "and leaves");
+    assert!(app.arrow_on_choices(true));
+    assert!(app.space_on_choices());
+    assert_eq!(chosen(&app), [2]);
+    app.modifiers_changed(ModifiersState::SHIFT);
+    assert!(app.arrow_on_choices(false));
+    app.modifiers_changed(ModifiersState::empty());
+    assert_eq!(
+        chosen(&app),
+        [0, 2],
+        "Shift and an arrow adds the option reached"
+    );
+}
+
 /// A field being typed into takes every key, `?` and Escape included (ADR 0201): `?` is a
 /// character of the value rather than the notices card, and Escape abandons the typing
 /// (ADR 2756) — the field shows what it held before — rather than reaching the key table.

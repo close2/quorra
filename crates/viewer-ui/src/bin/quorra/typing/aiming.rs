@@ -21,6 +21,7 @@ impl App {
     /// `Some("")` for an empty one, which is the same distinction §12.7.4.3 makes when it decides
     /// what to lay out.
     pub(crate) fn aim_at_field(&mut self, at: (f32, f32)) {
+        self.leave_field(Some(at));
         let was = self.typing.is_some();
         // §12.5.6.6 first, because the core hit-tests it first: an annotation a person added is
         // drawn after the page's own `/Annots` and the thing on top is the thing under the
@@ -148,6 +149,34 @@ impl App {
         println!("note: the keyboard is back on the page");
         self.redraw();
         true
+    }
+
+    /// The keyboard leaving the field it is in by a Tab, a press elsewhere or a page turned: a
+    /// file-select control's file is read here as Enter reads it (ADR 7939).
+    ///
+    /// §12.7.5.3: "the field's text represents the pathname of a file whose contents shall be
+    /// submitted as the field's value". The core commits the pathname where the focus leaves the
+    /// widget (ADR 1592), and a pathname committed with no file read behind it submits nothing,
+    /// so the file is read before the message that moves the focus. A path that names no
+    /// readable file abandons the typing, as at Enter (ADR 3041). `to` is where a press landed:
+    /// a press inside the same field moves its caret and leaves nothing.
+    pub(crate) fn leave_field(&mut self, to: Option<(f32, f32)>) {
+        let Some(typing) = self.typing else { return };
+        let Some((current, aim)) = self.aimed(typing) else {
+            return;
+        };
+        let Aim::Field(field) = &aim else { return };
+        if let Some(at) = to
+            && let Answer::Field { name, .. } = self.viewer.query(Query::FieldAt(at))
+            && name.qualified == *field
+        {
+            return;
+        }
+        if !self.commit_chosen_file(&aim, &current) {
+            self.dispatch(Command::CancelField {
+                field: field.clone(),
+            });
+        }
     }
 
     /// Escape while a field or an annotation has the keyboard: the keyboard back on the page, and

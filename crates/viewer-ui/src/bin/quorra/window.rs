@@ -655,6 +655,14 @@ impl App {
         {
             return;
         }
+        // **And Space, on a multiple-selection list an arrow has walked**, which toggles the
+        // option the walk is on (ADR 7938).
+        if self.choosing.is_some()
+            && matches!(key, Key::Named(NamedKey::Space))
+            && self.space_on_choices()
+        {
+            return;
+        }
         // **§7.6.4.1's card takes every key while it is up**, and it takes them before the find
         // bar and before the page: the document behind it is not open, so there is nothing for any
         // other key to be about. It is checked after the field above only because the two are never
@@ -727,6 +735,10 @@ impl App {
     /// [`viewer_host::decide`]'s (ADR 2092).
     fn send(&mut self, command: Command) {
         let walked = matches!(command, Command::Focused(_));
+        // A Tab or a page turned takes the keyboard out of the field it is in (ADR 7939).
+        if walked || matches!(command, Command::GoTo(_) | Command::History(_)) {
+            self.leave_field(None);
+        }
         self.dispatch(command);
         if walked {
             self.aim_at_focus();

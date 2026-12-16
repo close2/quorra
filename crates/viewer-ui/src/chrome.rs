@@ -3423,6 +3423,8 @@ pub struct ChoiceList {
     hidden: usize,
     /// The type size these rows are set at.
     size: f32,
+    /// The option a multiple-selection list's arrows have reached, drawn as a ring.
+    cursor: Option<usize>,
 }
 
 impl ChoiceList {
@@ -3516,7 +3518,16 @@ impl ChoiceList {
             chosen,
             hidden,
             size,
+            cursor: None,
         })
+    }
+
+    /// The list with a ring round `cursor`'s row: the option a multiple-selection list's arrows
+    /// have reached, which is apart from its selection (Table 233 bit 22).
+    #[must_use]
+    pub fn with_cursor(mut self, cursor: Option<usize>) -> Self {
+        self.cursor = cursor;
+        self
     }
 
     /// The option an up or down arrow selects, from `selected` among `count` options, or `None`
@@ -3603,13 +3614,25 @@ impl ChoiceList {
             CHOICE_PAPER,
         );
         let padding = self.size * (POPUP_PADDING / TEXT_SIZE);
-        for (nth, (_, (row_x, row_y, row_w, row_h))) in self.rows.iter().enumerate() {
+        for (nth, (option, (row_x, row_y, row_w, row_h))) in self.rows.iter().enumerate() {
             if self.chosen.get(nth).copied().unwrap_or_default() {
                 // §12.7.5.4 states no highlight for a selection and this host draws one, which is
                 // ADR 0407's own reading: the *options* are the clause's and the mark over the
                 // chosen one is the platform's, so it is drawn in this interface's colour exactly
                 // as a text selection is.
                 rectangle(&mut list, (*row_x, *row_y, *row_w, *row_h), HOVER);
+            }
+            if self.cursor == Some(*option) {
+                // Four thin bars rather than a stroke, the way every shape here is a fill.
+                let ring = 1.5 * self.size / TEXT_SIZE;
+                for bar in [
+                    (*row_x, *row_y, *row_w, ring),
+                    (*row_x, row_y + row_h - ring, *row_w, ring),
+                    (*row_x, *row_y, ring, *row_h),
+                    (row_x + row_w - ring, *row_y, ring, *row_h),
+                ] {
+                    rectangle(&mut list, bar, EDGE);
+                }
             }
             let baseline = row_y + row_h - (row_h - self.size) * 0.5 - self.size * 0.22;
             chrome.text(

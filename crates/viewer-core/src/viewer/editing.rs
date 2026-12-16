@@ -72,6 +72,9 @@ impl Viewer {
             events.push(refused);
             return;
         }
+        if let Some(open) = self.focused_mut() {
+            commit_every_typing(id, open, events);
+        }
         let Some(policy) = self
             .focused()
             .map(|open| self.restrictions.under(open.restrictions))
@@ -1351,6 +1354,32 @@ pub(super) fn commit_typed(
         return false;
     }
     true
+}
+
+/// Commits every field a person has typed into and not yet committed, the focus staying where it
+/// is: what a save's `/WS` reads and writes, and what a print draws, is the committed value
+/// (ADR 7935).
+///
+/// Table 200's `/WS` is performed "before saving the document", and Table 199's `/K` in its commit
+/// form, `/V`, `/C` and `/F` are what make typed characters the field's value (ADR 1592). A save
+/// with the typing uncommitted would write the raw keystrokes, with no validation run on them and
+/// every total that depends on them stale. No `/Bl` is raised: the focus does not leave the widget,
+/// and the person goes on typing into it after the save. Every field the log has filled is asked,
+/// because a host's own control can hold typing where this crate's focus is not (ADR 1592 section
+/// 1); a field with nothing typed commits nothing and logs nothing.
+pub(super) fn commit_every_typing(id: DocumentId, open: &mut Open, events: &mut Vec<Event>) {
+    let mut typed: Vec<pdf_model::view::QualifiedName> = Vec::new();
+    for entry in open.log.iter().take(open.cursor) {
+        if let crate::open::Done::SetField { field, .. }
+        | crate::open::Done::ChooseFile { field, .. } = entry
+            && !typed.contains(field)
+        {
+            typed.push(field.clone());
+        }
+    }
+    for field in &typed {
+        commit_typed(id, open, field, events);
+    }
 }
 
 /// Commits what was typed or chosen in `field`, with the events XFA 3.3 page 392 fires on a

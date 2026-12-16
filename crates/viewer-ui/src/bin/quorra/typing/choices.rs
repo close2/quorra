@@ -39,6 +39,7 @@ impl App {
             field: pressed.field,
             annotation: pressed.annotation,
             first: None,
+            cursor: None,
         };
         // A drop-down's opening is asked for and displayed at its grant, because XFA 3.3 page
         // 392's `preOpen` runs before the display and may change what the list shows or decline
@@ -125,7 +126,8 @@ impl App {
             *x += edge;
         }
         let list =
-            viewer_ui::chrome::ChoiceList::of(chrome, quad, &options, &selected, first, window)?;
+            viewer_ui::chrome::ChoiceList::of(chrome, quad, &options, &selected, first, window)?
+                .with_cursor(choosing.cursor);
         Some((list, kind))
     }
 
@@ -182,10 +184,10 @@ impl App {
             // "at most one item shall be selected", and a drop-down shows one value.
             _ => (Entered::Chosen(vec![option]), false),
         };
-        self.dispatch(Command::Edit(Edit::SetField {
-            field: choosing.field,
-            value,
-        }));
+        if let Some(open) = self.choosing.as_mut() {
+            open.cursor = Some(option);
+        }
+        self.chose(choosing.field, value, None);
         if !stays {
             self.close_choices();
         }
@@ -196,65 +198,181 @@ impl App {
     /// An up or down arrow while §12.7.5.4's options are on the screen. Answers whether the list
     /// took it.
     ///
-    /// The arrow selects one option ([`viewer_ui::chrome::ChoiceList::stepped`]) and the list stays
-    /// up, scrolled where the option has left its rows. The window says the arrows are down for the
-    /// edit alone — `Command::Keys` before it and after it — so the field's Table 199 `/K`, which
-    /// runs when a person "modifies the selection in a scrollable list box", reads Adobe's
-    /// `event.keyDown` true for this selection and false for a press (ADRs 1762, 1786). An arrow at
-    /// the end of the list selects what is already selected, which modifies nothing and sends
-    /// nothing.
+    /// On a list that selects one option, the arrow selects the next one
+    /// ([`viewer_ui::chrome::ChoiceList::stepped`]) and the list stays up, scrolled where the option
+    /// has left its rows. The window says the arrows are down for the edit alone —
+    /// `Command::Keys` before it and after it — so the field's Table 199 `/K`, which runs when a
+    /// person "modifies the selection in a scrollable list box", reads Adobe's `event.keyDown`
+    /// true for this selection and false for a press (ADRs 1762, 1786). An arrow at the end of the
+    /// list selects what is already selected, which modifies nothing and sends nothing.
+    ///
+    /// **On a list with Table 233 bit 22 set, an arrow moves the list's cursor and not its
+    /// selection**: "more than one of the field's option items may be selected simultaneously",
+    /// and an arrow that replaced several with one would lose what the person chose by pressing.
+    /// Shift and an arrow adds the option the cursor reaches to the selection, and Space toggles
+    /// the option the cursor is on ([`Self::space_on_choices`]). The keys are no clause's; they
+    /// are a native multiple-selection list's (ADR 7938).
     pub(crate) fn arrow_on_choices(&mut self, down: bool) -> bool {
         let Some(choosing) = self.choosing.clone() else {
             return false;
         };
-        let Some((_, kind)) = self.choices() else {
+        let Some(kind) = self.choosing_kind() else {
             return false;
         };
-        let (selected, count, first) = match &kind {
+        let (selected, count, first, multi) = match &kind {
             ControlKind::Combo {
                 options, selected, ..
             } => (
                 selected.map_or_default(|index| vec![index]),
                 options.len(),
                 selected.unwrap_or_default(),
+                false,
             ),
             ControlKind::List {
                 options,
                 selected,
                 top,
-                ..
-            } => (selected.clone(), options.len(), *top),
+                multi,
+            } => (selected.clone(), options.len(), *top, *multi),
             _ => return false,
         };
-        let Some(option) = viewer_ui::chrome::ChoiceList::stepped(&selected, count, down) else {
+        let from = match (multi, choosing.cursor) {
+            (true, Some(cursor)) => vec![cursor],
+            _ => selected.clone(),
+        };
+        let Some(option) = viewer_ui::chrome::ChoiceList::stepped(&from, count, down) else {
             return true;
         };
         let first = choosing.first.unwrap_or(first);
         if let Some(open) = self.choosing.as_mut() {
             open.first = Some(viewer_ui::chrome::ChoiceList::showing(first, option, count));
+            open.cursor = Some(option);
         }
-        if selected != [option] {
-            let held = |arrows| {
-                Command::Keys(pdf_model::view::Keys {
-                    shift: self.shift,
-                    modifier: self.control,
-                    arrows,
-                })
-            };
-            let (down, up) = (held(true), held(false));
+        let chosen = if !multi {
+            Some(vec![option])
+        } else if self.shift && !selected.contains(&option) {
+            let mut chosen = selected.clone();
+            chosen.push(option);
+            // Table 234's `/I`: "sorted in ascending order".
+            chosen.sort_unstable();
+            Some(chosen)
+        } else {
+            None
+        };
+        if let Some(chosen) = chosen.filter(|chosen| *chosen != selected) {
             println!(
                 "note: {}: option {option} of Table 234's /Opt selected with an arrow",
                 choosing.field
             );
-            self.dispatch(down);
-            self.dispatch(Command::Edit(Edit::SetField {
-                field: choosing.field,
-                value: Entered::Chosen(vec![option]),
-            }));
-            self.dispatch(up);
+            self.chose(choosing.field, Entered::Chosen(chosen), Some(true));
         }
         self.redraw();
         true
+    }
+
+    /// Space while a multiple-selection list is on the screen: the option its cursor is on joins
+    /// the selection or leaves it, as a press on that row does (ADR 7938). Answers whether the list
+    /// took the key — a list selecting one option, or one no arrow has moved over, does not.
+    pub(crate) fn space_on_choices(&mut self) -> bool {
+        let Some(choosing) = self.choosing.clone() else {
+            return false;
+        };
+        let Some(cursor) = choosing.cursor else {
+            return false;
+        };
+        let Some(ControlKind::List {
+            selected,
+            multi: true,
+            ..
+        }) = self.choosing_kind()
+        else {
+            return false;
+        };
+        let mut chosen = selected;
+        if let Some(place) = chosen.iter().position(|held| *held == cursor) {
+            chosen.remove(place);
+        } else {
+            chosen.push(cursor);
+            chosen.sort_unstable();
+        }
+        self.chose(choosing.field, Entered::Chosen(chosen), Some(false));
+        self.redraw();
+        true
+    }
+
+    /// Sends a selection a person made in an open list, and commits it at once where the field
+    /// asks for that.
+    ///
+    /// Table 233 bit 27, `CommitOnSelChange`: "If set, the new value shall be committed as soon
+    /// as a selection is made (commonly with the pointing device). In this case, supporting
+    /// applications should not wait for the user to exit the field." With it clear the value
+    /// waits for the focus to leave the field, which commits it there (ADR 1592). The commit is
+    /// `Command::CommitField`, the focus staying on the field (ADR 7937).
+    ///
+    /// `keyed` says whether a key made the selection, and whether an arrow — `Command::Keys`
+    /// around the edit, for Adobe's `event.keyDown` (ADR 1786) — or another key; `None` for a
+    /// press.
+    fn chose(
+        &mut self,
+        field: pdf_model::view::QualifiedName,
+        value: Entered,
+        keyed: Option<bool>,
+    ) {
+        let commits = self.commits_on_selection(&field);
+        let held = |arrows| {
+            Command::Keys(pdf_model::view::Keys {
+                shift: self.shift,
+                modifier: self.control,
+                arrows,
+            })
+        };
+        let arrow = keyed == Some(true);
+        let (down, up) = (held(true), held(false));
+        if arrow {
+            self.dispatch(down);
+        }
+        self.dispatch(Command::Edit(Edit::SetField {
+            field: field.clone(),
+            value,
+        }));
+        if arrow {
+            self.dispatch(up);
+        }
+        if commits {
+            self.dispatch(Command::CommitField {
+                field,
+                by: viewer_core::Committing::Unstated,
+            });
+        }
+    }
+
+    /// The control of the field whose list is open, without the list's place on the screen: what
+    /// a key does to a list is a question about its options, not its rows.
+    fn choosing_kind(&self) -> Option<ControlKind> {
+        let choosing = self.choosing.as_ref()?;
+        let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
+            return None;
+        };
+        fields
+            .iter()
+            .find(|field| field.name.qualified == choosing.field)
+            .map(|field| control_kind(&field.control))
+    }
+
+    /// Table 233 bit 27 of the field named `field`, read off the control the model reads it into.
+    fn commits_on_selection(&self, field: &pdf_model::view::QualifiedName) -> bool {
+        let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
+            return false;
+        };
+        fields
+            .iter()
+            .find(|one| one.name.qualified == *field)
+            .is_some_and(|one| {
+                matches!(
+                    &one.control,
+                    pdf_model::form::Control::Choice(choice) if choice.commit_on_selection
+                )
+            })
     }
 
     /// Reads §12.7.5.3's file-select control's file, where the field being left is one.

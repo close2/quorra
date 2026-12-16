@@ -24,7 +24,13 @@ impl Viewer {
 
         let Some(id) = self.focused else { return };
         let sheet = match printing {
-            Printing::Start(sheet) => sheet,
+            Printing::Start(sheet) => {
+                // What is printed is the committed value, formatted, as a save writes it.
+                if let Some(open) = self.documents.get_mut(&id) {
+                    super::editing::commit_every_typing(id, open, events);
+                }
+                sheet
+            }
             // A sheet the person chose after the grant. §12.5.6.22's media is the only thing it
             // changes, so the pages that already carry a watermark against the old one are
             // superseded and nothing else is.

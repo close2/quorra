@@ -206,7 +206,9 @@ are six `Edit::SetField` commands, each carrying everything the field now says
 decides how much of a value a widget accepts (stage 3) and a key would leave that to the host.
 A file-select field's pathname is ordinary text while it is typed, and
 `crates/viewer-host/src/form.rs::commit_of` reads the file it names once, at the commit (ADRs 1216,
-3041). **The end of the typing is its own message**,
+3041) — in `quorra` at Enter and at the Tab, the press elsewhere or the page turn that takes the
+keyboard out of the field
+(`crates/viewer-ui/src/bin/quorra/typing/aiming.rs::leave_field`, ADR 7939). **The end of the typing is its own message**,
 `Command::CommitField`: Enter in a single-line field, a toolkit control losing the keyboard, and —
 for object 6, whose Enter is a line break — the Tab that moves §12.5.1's focus on (ADR 1592).
 Escape ends it the other way, with `Command::CancelField`, which puts back what the field showed
@@ -283,7 +285,9 @@ and where is it kept?
    sentence, warn, or ask (ADR 0212). Neither is a refusal hard-coded at the field.
 2. **It resolves the edit and logs it.** `crates/viewer-core/src/open.rs::Done` is what was *done*,
    as opposed to what was asked; `Open::commit` (`crates/viewer-core/src/open/edits.rs`) applies the entry to the view state and pushes it, so
-   that an undo and a redo replay the log (ADR 1787), and marks the page stale.
+   that an undo and a redo replay the log (ADR 1787), and marks the page stale. An undo stops only
+   where `open.rs::steps_at` allows: a field's typing and the commit that ended it are one step, so
+   no undo leaves a field typed and uncommitted after the focus has left it (ADR 7933).
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` finds every
    widget of the field by name (stage 1), drops the ones Table 227's bit 1 (or a script's
    `readonly`) makes read-only — unless the reader's level for `ChangeReadOnly` is below `on`, in
@@ -315,7 +319,8 @@ selection events around it), then `Open::commit_field`, then
 answers `Committed::Accepted`, `Committed::Refused` with a sentence the host shows, or
 `Committed::Nothing` where nobody was typing. A Tab reaches the same commit without the message: it
 is `Command::Focused`, which raises Table 197's `/Bl` on the widget it leaves, and the field is
-committed first (`crates/viewer-core/src/viewer/pointer.rs::raise`, ADR 1592). The host hears
+committed first (`crates/viewer-core/src/viewer/pointer.rs::raise`, ADR 1592); a press on another
+annotation raises that `/Bl` before the new annotation's `/D` (ADR 7936). The host hears
 `Event::Dirty` and, where a script refused, `Event::Reported`. **Escape is a third command**:
 `Command::CancelField` reaches `editing.rs::cancel_field`, and `Open::abandon_field` logs
 `Done::AbandonField`, which puts back what the field showed before the typing began; no commit
@@ -562,7 +567,9 @@ wrote?
 
 `Command::Save` reaches `crates/viewer-core/src/viewer/editing.rs::save`. A tab showing a
 signature's signed revision refuses the save first, as it refused the edit in stage 3, whatever
-the level (ADR 3992). Then `before_save` runs Table 200's `/WS` document script and an XFA form's
+the level (ADR 3992). Then every field still holding typing is committed, the focus staying where
+it is, so that what the save's scripts read and what it writes is the committed value
+(`editing.rs::commit_every_typing`, ADR 7935). Then `before_save` runs Table 200's `/WS` document script and an XFA form's
 `preSave`, so that whatever they write into a field is in the update; a `preSave` that declines the
 save is the document's restriction on its reader, asked at the reader's level for
 `Operation::Save` (ADR 2763): the level judges only that declining — proceed writes, warn writes
