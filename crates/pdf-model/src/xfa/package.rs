@@ -7,8 +7,8 @@
 //! that composed its data some other way could send values the saved file does not hold. So the
 //! caller saves, opens what it wrote, and hands that document here.
 //!
-//! - **`xdp`**: "\[t]he data is packaged in XDP format, as described in XDP Specification" (page
-//!   859). Chapter 23 makes an XFA resource an XDP document already — §K.2 says the resource's
+//! - **`xdp`**: page 859 has the data packaged in XDP format and refers to the XDP specification
+//!   for it. Chapter 23 makes an XFA resource an XDP document already — §K.2 says the resource's
 //!   format "is described in the XML Data Package (XDP) Specification", and its array form's
 //!   first and last packets are the `xdp:xdp` element's tags — so the body is that document with
 //!   the packets `xdpContent` selects (page 861), its root's start tag the producer's own, with
@@ -19,16 +19,15 @@
 //!   (page 1042), the collaboration annotations as XFDF, which this program does not write, so it
 //!   is written empty where the document holds no markup annotation and left out, and said, where
 //!   it holds some.
-//! - **`xml`**: "\[t]he data is packaged in XML format … The schema is determined according to the
-//!   same rules used for data unloading" (page 859). Page 149's unloader produces "an XML data
-//!   document which reflects the contents of the XML Data DOM", which in a `datasets` packet is the
-//!   one element `xfa:data` holds; the body is that element with the namespaces its packet had
-//!   declared around it, under an XML declaration.
+//! - **`xml`**: page 859 has the data packaged as XML, its schema fixed by the rules data
+//!   unloading uses. Page 149's unloader writes the XML Data DOM out as an XML data document,
+//!   which in a `datasets` packet is the one element `xfa:data` holds; the body is that element
+//!   with the namespaces its packet had declared around it, under an XML declaration.
 //!
 //! **What is not decided by the pages is a choice, and it is written as one.** `xdpContent` is
 //! cdata, so page 597's underline names no default for it; an omitted one is read as page 861's
-//! first value, `datasets pdf xfdf`, the content its own description gives first. `*` is "\[a]ll
-//! data elements", read as every packet. And the `xml` body's media type
+//! first value, `datasets pdf xfdf`, the content its own description gives first. `*` is read as
+//! every packet. And the `xml` body's media type
 //! ([`crate::submission::Format::content_type`]) is `text/xml`, the one page 1038 gives the
 //! `datasets` packet the data is unloaded from; the `xdp` body's is page 1041's registered
 //! `application/vnd.adobe.xdp+xml`.

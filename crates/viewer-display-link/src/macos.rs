@@ -37,6 +37,9 @@ pub(crate) struct Shared {
 define_class!(
     /// The object a `CADisplayLink` calls: Objective-C takes a target and a selector, not a
     /// closure.
+    // SAFETY: the superclass is `NSObject`, which `define_class` extends and which needs no
+    // AppKit; `Target` adds no `Drop`, only ivars of cells and a closure, and `MainThreadOnly`
+    // below keeps its instances, and so the non-`Send` `Rc` ivar, on the main thread.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "QuorraDisplayLinkTarget"]
@@ -44,6 +47,11 @@ define_class!(
     struct Target;
 
     impl Target {
+        // SAFETY: `CADisplayLink` calls its target's selector as `-(void)selector:(CADisplayLink
+        // *)link`, which is `beat`'s signature, and it calls on the main run loop the link was
+        // added to, the thread `MainThreadOnly` requires. The body reads and writes `Cell`s
+        // and calls the host's `wake`; its one call into the link, `setPaused`, is a message
+        // `CADisplayLink` allows from its own callback, so the link is not re-entered.
         #[unsafe(method(beat:))]
         fn beat(&self, link: &CADisplayLink) {
             let shared = self.ivars();
@@ -65,6 +73,8 @@ define_class!(
         }
     }
 
+    // SAFETY: `Target` is an `NSObject` subclass, so it conforms to `NSObjectProtocol`, and it
+    // overrides none of that protocol's methods.
     unsafe impl NSObjectProtocol for Target {}
 );
 
@@ -113,7 +123,8 @@ impl Link {
         // answers the message, which is macOS 14's.
         let link = unsafe { view.displayLinkWithTarget_selector(&target, sel!(beat:)) };
         // ProMotion lowers a link's rate unless the link asks for the panel's top rate, and a
-        // minimum of 60 lets it settle there; a display slower than this clamps it to its own.
+        // minimum of 60 would let the system settle there (ADR 2857 decision 1); a display
+        // slower than this clamps it to its own.
         link.setPreferredFrameRateRange(CAFrameRateRange {
             minimum: 80.0,
             maximum: 120.0,

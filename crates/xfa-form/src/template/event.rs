@@ -57,10 +57,10 @@ impl Submit {
 /// Which packets an `xdp` body holds: page 861's `xdpContent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
-    /// `*`: "\[a]ll data elements are submitted to the host" — every packet.
+    /// `*`: every packet is submitted to the host.
     All,
-    /// "Elements with tags matching any of the specified tags are submitted to the host", by
-    /// local name.
+    /// The elements whose tags match any of the listed ones are submitted to the host, by local
+    /// name.
     Tags(Vec<String>),
 }
 

@@ -22,9 +22,12 @@
 //! than guessing. Guessing either way is a bug: assuming a conditionally-required key is
 //! optional accepts invalid files, and assuming it is required rejects valid ones.
 //!
-//! Of 3973 key rows, predicates appear in `Required` for 192, in `IndirectReference` for
-//! 113, in `PossibleValues` for 315, and in `SpecialCase` for 593. The remaining structure
-//! — the great majority — is exact.
+//! Predicates appear in the `Required`, `IndirectReference`, `PossibleValues` and `SpecialCase`
+//! cells of some key rows; the rest of the structure — the great majority — is exact. [`KEY_COUNT`]
+//! is the number of key rows, and a cell column's predicates are counted by
+//! `for f in doc/arlington-pdf-model/tsv/2.0/*.tsv; do tail -n +2 "$f"; done |
+//! awk -F'\t' -v c=<column> '$c ~ /fn:/' | wc -l`, with `c` the column of the TSV header
+//! (5 `Required`, 6 `IndirectReference`, 9 `PossibleValues`, 10 `SpecialCase`).
 //!
 //! ```
 //! # use pdf_spec::{Requirement, object};

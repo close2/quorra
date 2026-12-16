@@ -49,7 +49,7 @@ pub struct LocaleSet {
     /// Why the packet was present and could not be read, for the sentence a field it leaves
     /// without a locale is reported with.
     trouble: Option<String>,
-    /// Whether a `locale` element stated no `name`, which page 954 says "must be supplied": such
+    /// Whether a `locale` element stated no `name`, which page 954 requires: such
     /// a locale is one no picture clause can ask for, and is not kept. The reader that holds the
     /// document logs it as `XFA_LOCALE_NAME_ABSENT` (ADR 2230's shape).
     pub unnamed: bool,
@@ -295,7 +295,7 @@ fn read_locale(tree: &Tree, at: usize, name: &str) -> Locale {
                 }
             }
             // Pages 947, 961 and 965 make `med` the default name of a `datePattern`, a
-            // `numberPattern` and a `timePattern`: "The medium date format. This is the default."
+            // `numberPattern` and a `timePattern`, the pattern each states as its default.
             "datePatterns" => locale.date_patterns = defaulted(named(child), "med"),
             "timePatterns" => locale.time_patterns = defaulted(named(child), "med"),
             "numberPatterns" => locale.number_patterns = defaulted(named(child), "med"),
@@ -351,7 +351,7 @@ mod tests {
     }
 
     /// Pages 947, 961 and 965 make `med` the default name of a pattern, and page 954 says a
-    /// locale's `name` "must be supplied": a pattern stating no name is the medium one, and a
+    /// locale's `name` is required: a pattern stating no name is the medium one, and a
     /// locale stating none is not kept, and is said to the caller that logs it (ADR 3757).
     #[test]
     fn an_unnamed_pattern_is_the_medium_one_and_an_unnamed_locale_is_not_kept() {

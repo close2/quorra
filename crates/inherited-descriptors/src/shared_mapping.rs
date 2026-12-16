@@ -16,6 +16,13 @@
 //!   mapping — a reference whose bytes another process changes under it is exactly what Rust's
 //!   aliasing rules forbid. A copy through a pointer reads bytes, `u8` has no invalid value, and the
 //!   worst a racing worker can do is tear the frame it is sending, which it could have sent torn.
+//!   That is the argument about *what arrives*; it is not an argument that the copy is race-free.
+//!   A plain, non-atomic, non-volatile copy of memory another process writes at the same time is
+//!   a data race as Rust's abstract machine defines one, whatever the element type, and nothing
+//!   here makes it an atomic or a volatile access. What the copy rests on is that the writer is
+//!   another process, whose stores the compiler cannot see: it may not assume the source bytes
+//!   stable across the call, and has no code of its own to reorder them against. Whether that
+//!   position stands, or the copy becomes volatile or atomic, is `doc/questions/Q2486`.
 //! - The **worker** maps the object read-write ([`Writer`]) and is handed `&mut [u8]` slots. That is
 //!   sound because the only other mapping is the host's, which is read-only, and the host writes the
 //!   object through no other route: nothing else writes the memory the reference covers.
@@ -92,7 +99,9 @@ impl Reader {
         // `&self`; `into` is this process's own memory and cannot overlap a mapping made by
         // `mmap`. The source may be written by the worker during the copy — the module's argument:
         // no reference to it exists, the copy reads plain bytes, and a racing write can change only
-        // which bytes arrive.
+        // which bytes arrive. Byte validity is not what makes the copy defined: it is a plain copy
+        // of memory another process writes, so the hazard is the data race itself, which the
+        // module comment states and `doc/questions/Q2486` asks about.
         unsafe {
             std::ptr::copy_nonoverlapping(
                 self.map.as_ptr().add(offset),
