@@ -32,6 +32,7 @@ use skrifa::raw::ps::cff::charset::CharsetKind;
 use skrifa::raw::ps::string::Sid;
 use skrifa::raw::types::Fixed;
 
+use super::selected_font_dict;
 use super::{
     CffError, ESCAPE, Layout, NOTDEF_NOT_RESTATED, OP_CHARSTRINGS, OP_FD_ARRAY, OP_FD_SELECT,
     ProgramBudget, SharedPrivate, Subroutines, charstring_with_advance, dict_ints,
@@ -322,8 +323,7 @@ fn glyphs_read(
         let cid = charset
             .string_id(id)
             .ok_or_else(|| malformed("the charset names no CID for a glyph the program holds"))?;
-        let font_dict = font
-            .subfont_index(id)
+        let font_dict = selected_font_dict(font, id)
             // not a repair: a decline: a Font DICT index past a byte is refused by the `ok_or_else`
             // below as `malformed`.
             .and_then(|index| u8::try_from(index).ok())
@@ -490,7 +490,7 @@ fn read_back(rebuilt: &[u8], expected: &Expected<'_>) -> Result<(), CffError> {
         // A count: `try_from` refuses only a value past the type, which the refusal names.
         let id = GlyphId::from(u32::try_from(glyph).map_err(|_| differs())?);
         if charset.string_id(id).map(Sid::to_u16) != Some(*cid)
-            || font.subfont_index(id) != Some(u16::from(*font_dict))
+            || selected_font_dict(&font, id) != Some(u16::from(*font_dict))
         {
             return Err(differs());
         }

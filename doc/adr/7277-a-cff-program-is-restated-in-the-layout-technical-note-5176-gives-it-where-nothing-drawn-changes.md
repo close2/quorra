@@ -1,5 +1,9 @@
 # 7277 — A CFF program is restated in the layout Technical Note #5176 gives it where nothing drawn changes
 
+> **Amended by ADR 7806** (session 2950): `bug1146106`'s format 3 `FDSelect` starts at glyph 1 under a Font DICT INDEX of
+> one Font DICT, so every FD index section 19 lets a range state is 0 and nothing is chosen: it is read and restated from glyph 0.
+> The refusal below stands for two Font DICTs or more. ADR 7805 adds a Private DICT's removed `12 15` to the restatements.
+
 Session 2884. Status: **accepted**, built in `crates/pdf-font/src/cff_followed.rs`
 (`pdf_font::cff::with_layout_followed`, `NotFollowed`) and `crates/pdf-archive-convert/src/compact_layout.rs`
 (`Rewrite::CompactFontLayoutFollowed`). Context: ADR 7173, which made the validator's row

@@ -219,7 +219,9 @@ name starts being answered from the machine in more than the one case above.
 
 - **A bare CFF** — the running example's face, and an embedded `/FontFile3` — goes to
   `draw_bare_cff`, which calls `crates/pdf-font/src/cff.rs::draw_unless_defect`: it resolves the
-  sub-font a CID-keyed program keeps for the glyph, refuses the glyph by name where its charstring
+  sub-font a CID-keyed program keeps for the glyph — the Font DICT its `FDSelect` selects, or, where
+  that selects none and the Font DICT INDEX holds one, that one, since every index the format can
+  state is then 0 (`selected_font_dict`, ADR 7806) — refuses the glyph by name where its charstring
   reaches a construction `read-fonts`' Type 2 evaluator draws wrong (ADR 4027, said in stage 3),
   and otherwise runs the evaluator into a pen. A face this program substituted is not walked.
 - **A Type 1 program** goes to `crates/pdf-font/src/type1.rs::draw`, over the program parsed once
@@ -312,7 +314,7 @@ flowchart TD
 `crates/pdf-font/src/embed/reach.rs`,
 `crates/pdf-font/src/loading.rs`, `crates/pdf-font/src/metrics.rs`,
 `crates/pdf-font/src/substituted.rs`, `crates/pdf-font/src/cff_budget_tests.rs`, the `read-fonts`
-and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662 and 7710. Redraw it when a program kind gains an evaluator of this tree's
+and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710 and 7806. Redraw it when a program kind gains an evaluator of this tree's
 own, when the budget stops being the evaluator's, or when a substitute stops being re-wound.
 
 ## Stage 3 — the outline is kept, and a refused glyph is said out loud (`pdf-font`, `pdf-model`)

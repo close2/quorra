@@ -15,6 +15,20 @@
 //!   every Table 23 default and no local subroutines, which is everything a missing one leaves a
 //!   charstring with. The Font DICT is given one, its own entries kept.
 //!
+//! Two more state something the edition ISO 32000-2 cites gives no meaning, or one value only
+//! (ADRs 7805 and 7806):
+//!
+//! - **`12 15` in a Private DICT.** The 16 March 2000 edition removed `ForceBoldThreshhold`, which
+//!   that operator was, from Table 23 (Appendix A), and Appendix H lists it reserved; the edition
+//!   ISO 32000-2 cites keeps both. Its entry states nothing a reader of that edition reads, as bytes
+//!   after a charstring's `endchar` state nothing (ADR 7726), so the entry, operands and operator,
+//!   is dropped and no value takes its place.
+//! - **A format 3 `FDSelect` whose first range starts past glyph 0, under one Font DICT.** Section
+//!   19 says the first range must have a `first` of 0. An FD index accesses one of the Font DICTs
+//!   the Font DICT INDEX holds, so where it holds one, every index the format can state for the
+//!   glyphs before the range is 0 — the index the first range already states. The range's `first`
+//!   is written as 0, in place; with two Font DICTs or more the program is refused by that departure.
+//!
 //! Every other departure is the producer's statement of something the note does not let this
 //! module know — an offset, a count, a number that does not end, a glyph no Font DICT is selected
 //! for — and is answered [`NotFollowed`], naming it. Choosing what such a program meant would be a
@@ -37,8 +51,8 @@ use std::collections::BTreeMap;
 
 use super::conformance::{Departure, Fault, judge};
 use super::{
-    DictKind, ESCAPE, Layout, Moved, OP_PRIVATE, OP_SUBRS, dict_entries, dict_int, dict_restated,
-    dict_two_ints, index_extent, index_items, int5, push_index, push_operator,
+    DictKind, ESCAPE, Layout, Moved, OP_FD_SELECT, OP_PRIVATE, OP_SUBRS, dict_entries, dict_int,
+    dict_restated, dict_two_ints, index_extent, index_items, int5, push_index, push_operator,
 };
 
 /// Why a program is not restated: the first departure this module does not restate, or the
@@ -55,6 +69,10 @@ pub struct NotFollowed {
 /// `FamilyOtherBlues`, `StemSnapH` and `StemSnapV`.
 const DELTA_ARRAYS: [u16; 6] = [6, 7, 8, 9, ESCAPE | 0x0c, ESCAPE | 0x0d];
 
+/// `12 15`, `ForceBoldThreshhold` until the 16 March 2000 edition removed it from Table 23
+/// (Appendix A); Appendix H lists it reserved.
+const OP_REMOVED_FORCE_BOLD_THRESHOLD: u16 = ESCAPE | 0x0f;
+
 /// Whether this module restates `fault`: one of the two the module comment names.
 fn restated_here(fault: &Fault) -> bool {
     match fault {
@@ -63,7 +81,8 @@ fn restated_here(fault: &Fault) -> bool {
             operator,
             found: 0,
         } => DELTA_ARRAYS.contains(operator),
-        Fault::Missing(DictKind::Font, OP_PRIVATE) => true,
+        Fault::Missing(DictKind::Font, OP_PRIVATE)
+        | Fault::ReservedOperator(DictKind::Private, OP_REMOVED_FORCE_BOLD_THRESHOLD) => true,
         _ => false,
     }
 }
@@ -80,6 +99,69 @@ pub fn with_layout_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     if judged.conforms() {
         return Ok(None);
     }
+    let fd_selected = judged
+        .departures
+        .iter()
+        .find(|departure| departure.fault == Fault::FirstRangeNotGlyphZero)
+        .map(|departure| {
+            first_range_at_glyph_zero(data, departure.at).ok_or_else(|| NotFollowed {
+                departure: departure.clone(),
+            })
+        })
+        .transpose()?;
+    let Some(program) = fd_selected else {
+        return restated_where_followed(data, &judged);
+    };
+    let judged = judge(&program);
+    if judged.conforms() {
+        return Ok(Some(program));
+    }
+    // Whatever else departs is restated from the program with its `FDSelect` already written,
+    // and a decline names the departure as that program still has it.
+    restated_where_followed(&program, &judged).map(|restated| restated.or(Some(program)))
+}
+
+/// The program with its format 3 `FDSelect`'s first range, whose `first` field is at `at`, starting
+/// at glyph 0, as the module comment's fourth restatement describes; `None` where the Font DICT
+/// INDEX holds other than one DICT, or `at` is not the first range of an `FDSelect` naming it.
+fn first_range_at_glyph_zero(data: &[u8], at: usize) -> Option<Vec<u8>> {
+    let layout = Layout::read(data)?;
+    if index_items(data, layout.fd_array_at?)?.len() != 1 {
+        return None;
+    }
+    let stated = layout
+        .entries
+        .iter()
+        .find(|(_, op)| *op == OP_FD_SELECT)
+        .and_then(|(operands, _)| dict_int(operands))?;
+    // not a repair: an `FDSelect` offset that does not convert locates none, and the restatement
+    // declines, the departure refused by name.
+    let fd_select_at = usize::try_from(stated).ok()?;
+    // Format 3 (Table 28): the format byte, `nRanges`, then each range's `first` and `fd`.
+    let [format, ranges_high, ranges_low] =
+        *data.get(fd_select_at..fd_select_at.checked_add(3)?)?
+    else {
+        return None;
+    };
+    let first_range = fd_select_at.checked_add(3)?;
+    let fd = *data.get(first_range.checked_add(2)?)?;
+    if format != 3 || u16::from_be_bytes([ranges_high, ranges_low]) == 0 {
+        return None;
+    }
+    if at != first_range || fd != 0 {
+        return None;
+    }
+    let mut program = data.to_vec();
+    program.get_mut(at..at.checked_add(2)?)?.fill(0);
+    Some(program)
+}
+
+/// [`with_layout_followed`]'s restatement of the departures the module comment's first three
+/// kinds name, `judged` being `data`'s verdict, which departs.
+fn restated_where_followed(
+    data: &[u8],
+    judged: &super::conformance::Judged,
+) -> Result<Option<Vec<u8>>, NotFollowed> {
     if let Some(first) = judged
         .departures
         .iter()
@@ -281,7 +363,7 @@ struct Private<'a> {
 }
 
 /// The Private DICT at `located` written again: every entry kept but a delta array with no
-/// operand, its `Subrs` offset stated in the five-byte form as the DICT's own length, and the
+/// operand and the removed `12 15`, its `Subrs` offset stated in the five-byte form as the DICT's own length, and the
 /// Local Subr INDEX it located copied directly after it.
 fn private_restated(data: &[u8], (size, at): Located) -> Option<Private<'_>> {
     // not a repair: an offset or size that does not convert locates no DICT, and the rebuild declines.
@@ -291,7 +373,9 @@ fn private_restated(data: &[u8], (size, at): Located) -> Option<Private<'_>> {
     let mut subrs = None;
     let mut kept = Vec::new();
     for (operands, op) in entries {
-        if operands.is_empty() && DELTA_ARRAYS.contains(&op) {
+        if (operands.is_empty() && DELTA_ARRAYS.contains(&op))
+            || op == OP_REMOVED_FORCE_BOLD_THRESHOLD
+        {
             continue;
         }
         if op == OP_SUBRS {

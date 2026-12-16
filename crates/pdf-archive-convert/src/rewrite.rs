@@ -1897,10 +1897,12 @@ impl Rewrite {
                  every glyph it draws are unchanged"
             }
             Self::CompactFontLayoutFollowed => {
-                "an embedded CFF program that stated a delta array with no number, or a Font \
-                 DICT locating no Private DICT, states the same values in the layout Adobe \
-                 Technical Note #5176 gives it, the entry dropped or an empty Private DICT \
-                 given; and one whose Type 2 charstrings stated a path operator with no \
+                "an embedded CFF program that stated a delta array with no number, a Font DICT \
+                 locating no Private DICT, the operator 12 15 the 2000 edition of Adobe \
+                 Technical Note #5176 removed, or, under its one Font DICT, an FDSelect starting \
+                 past glyph 0, states the same values in the layout the note gives it, the entry \
+                 dropped, an empty Private DICT given or the first range started at glyph 0; \
+                 and one whose Type 2 charstrings stated a path operator with no \
                  argument, bytes after a glyph's endchar, a mask over no stem or stems out of \
                  Technical Note #5177's order states the same glyphs without them, the stems \
                  in that order, and a charstring of no bytes is written as a lone endchar, \

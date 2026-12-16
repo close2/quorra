@@ -269,7 +269,7 @@ pub fn draw(data: &[u8], glyph: u16, pen: &mut impl OutlinePen) -> Result<(), Cf
     let id = GlyphId::from(glyph);
     // A CID-keyed font splits its private dictionaries across subfonts selected per glyph,
     // so the subfont must be resolved before the charstring can be interpreted.
-    let index = font.subfont_index(id).ok_or_else(|| CffError::Malformed {
+    let index = selected_font_dict(&font, id).ok_or_else(|| CffError::Malformed {
         detail: format!("glyph {glyph} selects no subfont"),
     })?;
     let subfont = font.subfont(index, &[]).map_err(|e| malformed(&e))?;
@@ -305,7 +305,7 @@ pub(crate) fn draw_unless_defect(
 ) -> Result<Option<crate::upstream_defect::Defect>, CffError> {
     let font = open(data)?;
     let id = GlyphId::from(glyph);
-    let index = font.subfont_index(id).ok_or_else(|| CffError::Malformed {
+    let index = selected_font_dict(&font, id).ok_or_else(|| CffError::Malformed {
         detail: format!("glyph {glyph} selects no subfont"),
     })?;
     let subfont = font.subfont(index, &[]).map_err(|e| malformed(&e))?;
@@ -330,7 +330,7 @@ pub(crate) fn upstream_defect(
     // by the reader's own error, and nothing is substituted here.
     let font = open(data).ok()?;
     let subfont = font
-        .subfont(font.subfont_index(GlyphId::from(glyph))?, &[])
+        .subfont(selected_font_dict(&font, GlyphId::from(glyph))?, &[])
         .ok()?;
     defect_in(&font, &subfont, data, glyph, clean)
 }
@@ -396,8 +396,7 @@ fn defect_in(
 pub(crate) fn walked_whole(data: &[u8], glyph: u16) -> bool {
     use skrifa::raw::ps::cff::index::Index;
     let Ok(font) = open(data) else { return false };
-    let Some(subfont) = font
-        .subfont_index(GlyphId::from(glyph))
+    let Some(subfont) = selected_font_dict(&font, GlyphId::from(glyph))
         .and_then(|index| font.subfont(index, &[]).ok())
     else {
         return false;
@@ -514,7 +513,7 @@ fn evaluated_widths(
         .iter()
         .map(|glyph| {
             let id = GlyphId::from(*glyph);
-            let index = font.subfont_index(id)?;
+            let index = selected_font_dict(&font, id)?;
             // not a repair: a glyph whose Font DICT or charstring does not evaluate has no width
             // here, `None`, which this function's contract hands the caller as unstated.
             let subfont = font.subfont(index, &[]).ok()?;
@@ -661,6 +660,19 @@ pub fn glyph_count(data: &[u8]) -> Result<u32, CffError> {
 /// The units per em is left unstated so it is taken from the font's own `FontMatrix`;
 /// passing one would only be right for a CFF inside an `OpenType` file, which has a `head`
 /// table to take it from.
+/// The Font DICT `glyph` is drawn under: the one the `FDSelect` selects, or, where it selects
+/// none and the Font DICT INDEX holds one DICT, that one (ADR 7806).
+///
+/// Adobe Technical Note #5176 section 19 makes an FD index access one of the Font DICTs the Font
+/// DICT INDEX holds, so under one DICT every index the format can state is 0, and a glyph before a
+/// format 3 `FDSelect`'s first range — which the section says must start at glyph 0 — is given the
+/// only Font DICT any range could have named. With two or more, which one is not in the file, and
+/// the glyph selects none.
+pub(crate) fn selected_font_dict(font: &CffFontRef<'_>, glyph: GlyphId) -> Option<u16> {
+    font.subfont_index(glyph)
+        .or_else(|| (font.is_cid() && font.num_subfonts() == 1).then_some(0))
+}
+
 fn open(data: &[u8]) -> Result<CffFontRef<'_>, CffError> {
     CffFontRef::new_cff(data, 0, None).map_err(|e| malformed(&e))
 }
@@ -801,7 +813,7 @@ pub fn readable_font_dicts(data: &[u8]) -> Result<Option<FontDictRepair>, CffErr
     // Every FD a glyph selects, each read once: a font names a handful of subfonts.
     let selected: std::collections::BTreeSet<u16> = glyph_ids
         .clone()
-        .filter_map(|glyph| font.subfont_index(GlyphId::from(glyph)))
+        .filter_map(|glyph| selected_font_dict(&font, GlyphId::from(glyph)))
         .collect();
     let unreadable: std::collections::BTreeSet<u16> = selected
         .iter()
@@ -843,7 +855,7 @@ pub fn readable_font_dicts(data: &[u8]) -> Result<Option<FontDictRepair>, CffErr
     let mut program = ProgramBudget::new();
     let lost = glyph_ids
         .filter(|glyph| {
-            font.subfont_index(GlyphId::from(*glyph))
+            selected_font_dict(&font, GlyphId::from(*glyph))
                 .is_some_and(|fd| unreadable.contains(&fd))
                 && font
                     .charstrings()
@@ -3137,7 +3149,7 @@ pub fn with_advances(data: &[u8], advances: &BTreeMap<u16, i64>) -> Result<Vec<u
         .collect();
     let subfont_of = |glyph: u16| {
         if cid_keyed {
-            font.subfont_index(GlyphId::from(glyph)).unwrap_or(0)
+            selected_font_dict(&font, GlyphId::from(glyph)).unwrap_or(0)
         } else {
             0
         }
@@ -3250,7 +3262,7 @@ pub fn with_glyphs_emptied(
             .and_then(whole_units)
             .ok_or_else(|| not_restated(EMPTIED_WIDTH_NOT_WHOLE))?;
         let subfont = if cid_keyed {
-            font.subfont_index(GlyphId::from(*glyph)).unwrap_or(0)
+            selected_font_dict(&font, GlyphId::from(*glyph)).unwrap_or(0)
         } else {
             0
         };
@@ -3722,9 +3734,7 @@ impl<'a> Parts<'a> {
         if !self.cid_keyed {
             return Some(0);
         }
-        self.font
-            .subfont_index(GlyphId::from(glyph))
-            .map(usize::from)
+        selected_font_dict(&self.font, GlyphId::from(glyph)).map(usize::from)
     }
 }
 
