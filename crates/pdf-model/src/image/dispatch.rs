@@ -1261,6 +1261,11 @@ fn grid_bytes(
 /// format are the stream's fault rather than this reader's, where a filter this reader does not
 /// run, a bound it sets or a chain Table 5 does not admit is not that statement (ADR 3325).
 ///
+/// A refusal that is this reader's own — a bound reached, a filter it does not run, data in
+/// another file — is [`ImageError::NotDecoded`] and names which, by [`not_decoded`]; what is left
+/// is a statement about the stream as the file wrote it, and stays [`ImageError::Malformed`]
+/// (ADR 8029).
+///
 /// `most`, where it is known, is the grid's own length in bytes, and a chain behind no codec
 /// decodes no further than it ([`Document::image_stream_within`], ADR 5845).
 pub(super) fn image_source(
@@ -1272,14 +1277,51 @@ pub(super) fn image_source(
         || document.image_stream_reported(stream),
         |most| document.image_stream_within(stream, most),
     )
-    .map_err(|refusal| ImageError::Malformed {
-        detail: match refusal {
-            StreamRefusal::Filter {
-                why: FilterRefusal::Corrupt,
-                ..
-            } => super::NOT_WHAT_ITS_FILTER_ADMITS.to_owned(),
-            _ => "stream did not decode".to_owned(),
-        },
+    .map_err(|refusal| {
+        not_decoded(&refusal).map_or_else(
+            || ImageError::Malformed {
+                detail: match refusal {
+                    StreamRefusal::Filter {
+                        why: FilterRefusal::Corrupt,
+                        ..
+                    } => super::NOT_WHAT_ITS_FILTER_ADMITS.to_owned(),
+                    _ => "stream did not decode".to_owned(),
+                },
+            },
+            |why| ImageError::NotDecoded { why },
+        )
+    })
+}
+
+/// The words for a stream refusal that is this reader's rather than the file's, or `None` where
+/// the refusal is a statement about the stream as written: its bytes, its chain, its parameters or
+/// its encryption.
+///
+/// A bound is named with its figure, because a refusal that does not say which bound it met is
+/// one a reader cannot raise (`doc/todo/10` §6: a count that reports says what it counted).
+fn not_decoded(refusal: &StreamRefusal) -> Option<String> {
+    Some(match refusal {
+        StreamRefusal::Filter {
+            name,
+            why: FilterRefusal::TooLarge { limit },
+        } => format!("/{name} decoded past this reader's bound of {limit} bytes"),
+        StreamRefusal::Filter {
+            name,
+            why: FilterRefusal::Unsupported,
+        } => format!("/{name} is not a filter this reader runs"),
+        StreamRefusal::Cut(cut) => format!(
+            "this document's refused decodes reached the bound {} ({} of {})",
+            cut.bound.name, cut.spent, cut.limit
+        ),
+        StreamRefusal::External => {
+            "its data is in another file (§7.3.8.1), which this reader does not open".to_owned()
+        }
+        StreamRefusal::Filter {
+            why: FilterRefusal::Corrupt | FilterRefusal::Parameter { .. },
+            ..
+        }
+        | StreamRefusal::Chain(_)
+        | StreamRefusal::DecryptionFailed => return None,
     })
 }
 

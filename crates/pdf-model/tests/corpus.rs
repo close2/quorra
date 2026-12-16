@@ -1086,6 +1086,11 @@ fn an_image_refusal(name: &str) -> Option<(Whose, &'static str)> {
             Whose::TheFile,
             "a JBIG2 segment ISO/IEC 14492 does not define (§7.4.7)",
         ),
+        // ADR 8029: a bound this reader sets, a filter it does not run, or data in another file.
+        _ if has("its stream was not decoded") => (
+            Whose::ThisReader,
+            "an image stream this reader declined to decode",
+        ),
         _ if has("JBIG2") || has("JPX") || has("JPEG 2000") => {
             (Whose::ThisReader, "an image codec refusal")
         }

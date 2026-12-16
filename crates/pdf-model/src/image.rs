@@ -155,6 +155,21 @@ pub enum ImageError {
         /// What was wrong.
         detail: String,
     },
+    /// The image's stream was not decoded because this reader declined to, not because its bytes
+    /// are wrong: a bound this reader sets was reached ([`pdf_syntax::FilterRefusal::TooLarge`],
+    /// [`pdf_syntax::Cut`]), a filter in front of the codec is one it does not run, or the data is
+    /// in another file, which ISO 32000-2 §7.3.8.1's `/F` names and the renderer has no file
+    /// system to open.
+    ///
+    /// **Its own variant, because [`Self::Malformed`] is a statement about the file** and these
+    /// are statements about this reader: ISO 32000-2 §7.4.1 has a filter "convert the information
+    /// back to its original form", and a decode refused at a bound had more of that form to give
+    /// (ADR 8029).
+    #[error("its stream was not decoded: {why}")]
+    NotDecoded {
+        /// Which refusal, in words naming the filter or the bound.
+        why: String,
+    },
     /// A codec run under `pdf_sandbox`'s bounds was reached and did not decode the image: one in
     /// the sandbox, or `DCTDecode`'s, on a kept thread of this process (ADR 3289).
     ///

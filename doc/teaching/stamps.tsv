@@ -242,7 +242,7 @@ how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-render/src/display_l
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-cpu/src/lib.rs	2ecc9456d2e693d0
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-gpu/src/lib.rs	dd04aa41f1fd6f61
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/render-raster/src/lib.rs	80a1e86cddc08166
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image.rs	42771aa7c1cadf29
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image.rs	213a8ba7d88b138a
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/ccitt.rs	8841c8369c8841c6
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/dct.rs	a47fd0cb36e59c5a
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/jbig2.rs	c19a9a8d58d1dcdc

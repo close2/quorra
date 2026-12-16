@@ -472,6 +472,88 @@ fn a_stream_of_operators_past_its_byte_bound_is_ended_by_it_by_name() {
     );
 }
 
+/// An image whose stream passes `max_stream_len` is refused as this reader's decline, naming the
+/// bound and its figure, and not as a malformed image (ADR 8029).
+///
+/// ISO 32000-2 §7.4.1 has a filter "convert the information back to its original form"; a decode
+/// stopped at a bound this reader sets had more of that form to give, so the report may not say
+/// the image's bytes are at fault. `/Predictor 12` keeps the stream off the window that decodes an
+/// image behind no codec only as far as its grid (ADR 3273), so the stage's own bound is what ends
+/// it: 256 rows of a tag byte and 256 samples are 65 792 bytes against a bound of 16 384.
+#[test]
+fn an_image_past_its_stream_bound_is_declined_by_name_and_not_called_malformed() {
+    let limits = Limits {
+        max_stream_len: 16_384,
+        ..Limits::DEFAULT
+    };
+    let document = image_page(limits);
+    let page = pdf_model::Pages::new(&document)
+        .get(0)
+        .expect("the fixture has a page");
+    let unsupported = pdf_model::interpret(&document, &page).unsupported;
+    let image = unsupported
+        .iter()
+        .find_map(|report| match report {
+            pdf_model::content::Unsupported::Image { name } => Some((report, name)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the image is reported: {unsupported:?}"));
+    assert_eq!(
+        image.1,
+        "Im0: its stream was not decoded: /FlateDecode decoded past this reader's bound of 16384 \
+         bytes",
+        "the bound is named with its figure"
+    );
+    assert!(
+        !image.0.is_a_fault_of_the_images_own_bytes(),
+        "and the decline is not the image's fault"
+    );
+
+    // The control: the same document under the default bound draws its image and reports nothing.
+    let document = image_page(Limits::DEFAULT);
+    assert_eq!(
+        reported(&document),
+        "[]",
+        "inside the bound nothing is refused"
+    );
+    assert_eq!(commands(&document), 1, "and the image is drawn");
+}
+
+/// A one-page PDF drawing one 256 × 256 eight-bit grey image whose samples are zlib-deflated rows
+/// under `/Predictor 12`, opened under `limits`.
+fn image_page(limits: Limits) -> Document {
+    use std::io::Write as _;
+    let mut rows = Vec::with_capacity(256 * 257);
+    for _ in 0..256 {
+        // Table 9's PNG tag 2, Up: every row repeats the one above it, which starts at zero.
+        rows.push(2);
+        rows.extend(std::iter::repeat_n(0x80_u8, 256));
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&rows).expect("writing to a vector");
+    let deflated = encoder.finish().expect("finishing a vector");
+    let mut hex = String::with_capacity(deflated.len() * 2 + 1);
+    for byte in &deflated {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex.push('>');
+    let operators = "q 100 0 0 100 10 10 cm /Im0 Do Q";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
+         /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{operators}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /XObject /Subtype /Image /Width 256 /Height 256 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Length {} /Filter [/ASCIIHexDecode /FlateDecode] \
+         /DecodeParms [null << /Predictor 12 /Columns 256 >>] >>\nstream\n{hex}\n\
+         endstream\nendobj\n",
+        operators.len(),
+        hex.len()
+    );
+    assemble(&body, limits)
+}
+
 /// `count` lines of `0 g`, and `tail` after them, deflated by zlib.
 fn zero_g(count: usize, tail: &str) -> Vec<u8> {
     use std::io::Write as _;

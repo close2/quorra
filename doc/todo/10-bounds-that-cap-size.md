@@ -213,10 +213,12 @@ They were not architecture and did not wait for a decision, which is why they we
   and forgets, because an `Arc` needs a header the `Vec` has no room for, so it cannot be taken
   back by an allocation trick. §5's road D is the only entry that removes it, and only for the
   content-stream route; the resource paths want the whole buffer and are why the copy exists.
-- **The image path drops the reason.** `Document::image_stream` still calls the `Option`-returning
-  `decode_with_parms`, so an image whose decode passes the bound is refused loudly as an image this
-  reader could not decode rather than as one it declined to. One call site and a variant of
-  `ImageStream`'s error; nothing about it is hard and no document exercises it.
+- **The image path keeps the reason** (ADR 8029). `pdf_model::image`'s draw route asks
+  `Document::image_stream_reported`, and a refusal that is this reader's — a bound reached, a filter it
+  does not run, data in another file — is `ImageError::NotDecoded`, naming the filter and the figure,
+  where it used to read `malformed image: stream did not decode`; `Malformed` is kept for what the
+  stream as written states. Only a stage no window can run reaches the bound, because an image behind
+  no codec is pumped no further than its grid (ADR 5845). No corpus document exercises it.
 - ~~**A ceiling breach in the confined worker is still `WorkerDied { detail: "killed by signal 6" }`**,
   indistinguishable from a crash.~~ **Carried out in §5 B's item** (ADR 0597), and it was worse than
   this line said: `RLIMIT_FSIZE` is 0 in the confinement and the worker's standard error was the
