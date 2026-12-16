@@ -2,7 +2,8 @@
 
 Session 2964, the performance lane. Status: **deferred** — argued here, not built: the construction's
 saving rests on a hit rate no measurement has yet stated, and an optimisation is justified by a
-benchmark, not by a bound; section 5 names the measurements that reopen it. Rows: §10.7.4, §8.5.3.3.2, §8.7.3.1 and §10.7.2 (unchanged). Context: ADR
+benchmark, not by a bound; section 5 names the measurements that reopen it. ADR 7949 states them, and
+the construction is held for the owner's answer to Q2469. Rows: §10.7.4, §8.5.3.3.2, §8.7.3.1 and §10.7.2 (unchanged). Context: ADR
 7877 (the page's cost), ADR 2122 (the exact union), ADR 1348 (a folding stroke as pieces), ADR 1082 (a
 pixel owed its area), ADR 0828 (`MAX_TILE_COPIES`).
 
