@@ -1614,7 +1614,7 @@ impl Report {
                                     ("removed", Some(claim))
                                 }
                             };
-                            Value::Object(vec![
+                            let mut entries = vec![
                                 ("source".to_owned(), Value::count(settled.source)),
                                 ("output".to_owned(), Value::text(settled.output.clone())),
                                 (
@@ -1626,7 +1626,9 @@ impl Report {
                                     "loss".to_owned(),
                                     Value::optional(settled.settlement.loss()),
                                 ),
-                            ])
+                            ];
+                            entries.extend(shortfall_json(&settled.settlement));
+                            Value::Object(entries)
                         })
                         .collect(),
                 ),
@@ -1648,6 +1650,63 @@ impl Report {
             ),
         ]
     }
+}
+
+/// A claim cut because the source did not meet its part, as JSON a host reads without parsing the
+/// loss's sentence: `unmet`, each finding as `pdf_model::pdfua::check` states it, and `tolerated`,
+/// what the rest of the PDF world tolerates of them with its evidence, or `null` (ADR 7853, the
+/// shape ADR 7789 gave a conversion's decided row). Nothing where the claim was not cut over one.
+fn shortfall_json(settlement: &pdf_model::pdfua::Settlement) -> Vec<(String, Value)> {
+    let pdf_model::pdfua::Settlement::Removed { because, .. } = settlement else {
+        return Vec::new();
+    };
+    let Some(shortfall) = because.iter().find_map(|reason| match reason {
+        pdf_model::pdfua::Unshown::PartNotMet(shortfall) => Some(shortfall),
+        _ => None,
+    }) else {
+        return Vec::new();
+    };
+    let unmet = shortfall
+        .unmet()
+        .iter()
+        .map(|finding| Value::text(finding.to_string()))
+        .collect();
+    let tolerated = shortfall.tolerated().map_or(Value::Null, |tolerated| {
+        let each = tolerated
+            .each
+            .iter()
+            .map(|tolerance| {
+                Value::Object(vec![
+                    ("tolerated".to_owned(), Value::text(tolerance.tolerated)),
+                    ("argued_in".to_owned(), Value::text(tolerance.argued_in)),
+                    (
+                        "evidence".to_owned(),
+                        Value::Array(
+                            tolerance
+                                .evidence
+                                .iter()
+                                .map(|evidence| {
+                                    Value::Object(vec![
+                                        ("kind".to_owned(), Value::text(evidence.kind())),
+                                        ("says".to_owned(), Value::text(evidence.says())),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ])
+            })
+            .collect();
+        Value::Object(vec![
+            ("wholly".to_owned(), Value::Bool(tolerated.wholly)),
+            ("places".to_owned(), Value::count(tolerated.places)),
+            ("each".to_owned(), Value::Array(each)),
+        ])
+    });
+    vec![
+        ("unmet".to_owned(), Value::Array(unmet)),
+        ("tolerated".to_owned(), tolerated),
+    ]
 }
 
 impl Output {

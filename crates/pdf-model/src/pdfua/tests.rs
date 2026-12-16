@@ -1919,9 +1919,17 @@ fn nested(element: &'static str, breach: &'static str) -> Vec<Unmet> {
     vec![Unmet::Nesting { element, breach }]
 }
 
-/// A part 1 file whose root holds `roots` elements of type `kind`, each holding a `P` and, where
-/// `content` is true, a marked-content sequence of its own: the nesting check's breaches of it.
+/// The nesting check's breaches of [`grouped_file`].
 fn grouped_nesting(kind: &str, roots: usize, content: bool) -> Vec<Unmet> {
+    check(&grouped_file(kind, roots, content), &part_1())
+        .into_iter()
+        .filter(|unmet| matches!(unmet, Unmet::Nesting { .. }))
+        .collect()
+}
+
+/// A part 1 file whose root holds `roots` elements of type `kind`, each holding a `P` and, where
+/// `content` is true, a marked-content sequence of its own.
+fn grouped_file(kind: &str, roots: usize, content: bool) -> Document {
     let roots = roots.max(1);
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R /StructTreeRoot 5 0 R /MarkInfo << \
@@ -1958,10 +1966,61 @@ fn grouped_nesting(kind: &str, roots: usize, content: bool) -> Vec<Unmet> {
             root.saturating_mul(2).saturating_add(1)
         ));
     }
-    check(&file_of(&objects), &part_1())
-        .into_iter()
-        .filter(|unmet| matches!(unmet, Unmet::Nesting { .. }))
-        .collect()
+    file_of(&objects)
+}
+
+/// ADR 7853: a claim cut over a tolerated finding carries every finding and the tolerances, read
+/// off [`Unmet::tolerated`] and never decided again, and the sentence a person reads names both and
+/// says the claim is cut all the same. One `Caption` holding content is wholly tolerated; a second
+/// root adds a finding no tolerance is argued for, so the tolerance covers part; a `Div`'s same
+/// finding carries none; a file the reading finds nothing in has no shortfall.
+#[test]
+fn a_claim_cut_over_a_tolerated_finding_names_it_and_its_tolerance() {
+    let alone = grouped_file("Caption", 1, true);
+    let shortfall = super::Shortfall::of(&alone, &part_1()).expect("the caption holds content");
+    assert_eq!(shortfall.unmet(), check(&alone, &part_1()).as_slice());
+    let tolerated = shortfall.tolerated().expect("argued in ADR 7598");
+    assert_eq!((tolerated.wholly, tolerated.places), (true, 1));
+    assert_eq!(tolerated.each.len(), 1);
+    assert_eq!(tolerated.each[0].argued_in, "ADR 7598");
+    let said = Unshown::PartNotMet(shortfall).to_string();
+    assert!(said.contains("type Caption holds a content item"), "{said}");
+    assert!(
+        said.contains("tolerated elsewhere at 1 finding(s), every finding: a Caption"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("so the claim is cut all the same)"),
+        "{said}"
+    );
+
+    let two = grouped_file("Caption", 2, true);
+    let shortfall = super::Shortfall::of(&two, &part_1()).expect("two roots and a caption");
+    assert_eq!(shortfall.unmet().len(), 2, "{shortfall:?}");
+    let tolerated = shortfall.tolerated().expect("argued in ADR 7598");
+    assert_eq!((tolerated.wholly, tolerated.places), (false, 1));
+    assert!(
+        shortfall
+            .to_string()
+            .contains("tolerated elsewhere at 1 finding(s): a Caption")
+    );
+
+    let divided = grouped_file("Div", 1, true);
+    let shortfall = super::Shortfall::of(&divided, &part_1()).expect("the Div holds content");
+    assert_eq!(shortfall.tolerated(), None);
+    assert!(!shortfall.to_string().contains("tolerated elsewhere"));
+    assert_eq!(
+        super::Shortfall::of(&grouped_file("Div", 1, false), &part_1()),
+        None
+    );
+
+    let repeated = super::Shortfall {
+        unmet: vec![Unmet::GenericHeadings, Unmet::GenericHeadings],
+    };
+    assert_eq!(
+        repeated.to_string(),
+        format!("{} (2 times)", Unmet::GenericHeadings)
+    );
 }
 
 /// ADR 7598: a part 1 `Caption` or `BlockQuote` holding a content item is still reported, and the

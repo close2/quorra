@@ -13,7 +13,7 @@ how-a-document-becomes-pdfa.md	Stage 1	crates/quorra-transform/src/bin/quorra-tr
 how-a-document-becomes-pdfa.md	Stage 1	crates/viewer-host/src/archiving.rs	ee135eb3f60a7139
 how-a-document-becomes-pdfa.md	Stage 1	doc/profiles	ea0d329a6db73e8d
 how-a-document-becomes-pdfa.md	Stage 1	doc/profiles/as-if-printed.toml	0bca80560408bc06
-how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/accessibility.rs	636aead73c7b8f0f
+how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/accessibility.rs	b3f47594b90f1735
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/actions.rs	e26372ef85428283
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision	1d6498addcb61614
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision.rs	242b6773c75e1cb9
@@ -32,7 +32,7 @@ how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/lib.rs	5f96e560369
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/report.rs	76f19d7655db7545
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/survey.rs	0fc4ff282cd1917d
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/table.rs	2d33ba7a247f65c8
-how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-transform/src/lib.rs	656d32cc27dd0aee
+how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-transform/src/lib.rs	bd7c8b66e79efd3a
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/actions.rs	e26372ef85428283
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/boundaries.rs	f9eee573832ee37c
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/font_maps.rs	ba1605d005e4fb50
@@ -66,7 +66,7 @@ how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/report.rs	
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/settle.rs	574e18d99c0aabde
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-model/src/xmp.rs	8c5b69aa9d6d258d
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-transform/src/executor.rs	617805a02b969b0d
-how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-transform/src/lib.rs	656d32cc27dd0aee
+how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-transform/src/lib.rs	bd7c8b66e79efd3a
 how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform-worker.rs	03b2eb8c94927987
 how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform.rs	f660cdcb04ea4a80
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/config.rs	ac1fc7b8c760dc0a

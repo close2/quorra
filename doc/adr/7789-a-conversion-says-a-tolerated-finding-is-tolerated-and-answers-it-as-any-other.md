@@ -49,6 +49,9 @@ person deciding knows, which is ADR 0927's condition: what was done, and over wh
 
 ## Not done
 
+> **Amended by ADR 7853**: `Unshown::PartNotMet` now carries the findings and their tolerances, and
+> a cut claim says its finding was tolerated; the first paragraph below no longer holds.
+
 The PDF/UA claim cut: `Unshown::PartNotMet` would have to carry the `Unmet` values (a change to
 `pdf_model::pdfua`'s public type) before a cut claim could say its finding was tolerated. Stage three's
 `Achieved::still_failing` carries no tolerance; nothing the converter writes fails a tolerated row,

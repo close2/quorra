@@ -314,8 +314,8 @@ pub(super) fn unshown(
         return Vec::new();
     };
     let mut because = Vec::new();
-    if !pdfua::check(document, &claim).is_empty() {
-        because.push(Unshown::PartNotMet);
+    if let Some(shortfall) = pdfua::Shortfall::of(document, &claim) {
+        because.push(Unshown::PartNotMet(shortfall));
     }
     if claim.part_number() == Some(1)
         && target.part() == Part::Four

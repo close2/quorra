@@ -156,7 +156,9 @@ impl Claim {
 ///
 /// Each is named by the requirement it may break, so the loss a person is told is a sentence
 /// about the standard and not about this program's source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+///
+/// It is not `Copy`: [`Unshown::PartNotMet`] carries the findings it was cut over (ADR 7853).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Unshown {
     /// An annotation was added that the structure tree does not hold (part 1 section 7.18.1, part 2
@@ -294,12 +296,13 @@ pub enum Unshown {
     },
     /// The document does not meet the part it claims, as [`check`] reads it, so a writer that
     /// changes nothing the part reads still cannot carry the claim into its output (doc/todo/81:
-    /// a file never claims a part it does not meet).
+    /// a file never claims a part it does not meet). The findings, and what the rest of the PDF
+    /// world tolerates of them, travel with it (ADR 7853).
     #[error(
         "the document does not meet the part it claims, as its own dictionaries state it, so the \
-         output cannot claim it either"
+         output cannot claim it either: {0}"
     )]
-    PartNotMet,
+    PartNotMet(Shortfall),
     /// The output's numbered headings, in its logical order, do not begin at `H1` or descend by
     /// skipping a level, where the source's did not (ISO 14289-1 section 7.4.2,
     /// [`numbered_sequence_met`]): a piece that starts inside a chapter is the standing example.
@@ -327,6 +330,121 @@ pub enum Unshown {
          table (ISO 32000-1 Tables 337 and 349, ISO 14289-2 8.2.5.26)"
     )]
     TableCut,
+}
+
+/// What [`check`] found unmet in a document that claims a part, kept for the person told the claim
+/// was cut: every finding, and the ecosystem's tolerance of those that carry one (ADR 7853, the
+/// shape ADR 7789 gave a conversion's decided row).
+///
+/// Never empty: [`Shortfall::of`] is the one way to build it, and it answers `None` where the
+/// reading finds nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortfall {
+    unmet: Vec<Unmet>,
+}
+
+impl Shortfall {
+    /// What of `claim`'s part [`check`] finds unmet in `document`, or `None` where it finds
+    /// nothing.
+    #[must_use]
+    pub fn of(document: &Document, claim: &Claim) -> Option<Self> {
+        let unmet = check(document, claim);
+        (!unmet.is_empty()).then_some(Self { unmet })
+    }
+
+    /// Every finding, in the order [`check`] returned it.
+    #[must_use]
+    pub fn unmet(&self) -> &[Unmet] {
+        &self.unmet
+    }
+
+    /// What the rest of the PDF world tolerates of the findings, or `None` where no finding
+    /// carries a tolerance ([`Unmet::tolerated`]). It moves no verdict: the claim is cut over a
+    /// tolerated finding exactly as over any other.
+    #[must_use]
+    pub fn tolerated(&self) -> Option<Tolerances> {
+        let mut each: Vec<&'static crate::tolerance::Tolerance> = Vec::new();
+        let mut places = 0_usize;
+        for tolerance in self.unmet.iter().filter_map(Unmet::tolerated) {
+            places = places.saturating_add(1);
+            if !each.contains(&tolerance) {
+                each.push(tolerance);
+            }
+        }
+        (places > 0).then_some(Tolerances {
+            wholly: places == self.unmet.len(),
+            places,
+            each,
+        })
+    }
+}
+
+/// The findings in one sentence: each distinct one once, with how often it was found, then what
+/// is tolerated of them. A document with many elements breaching one requirement reads as that
+/// requirement and a count, not as a list as long as its tree.
+impl std::fmt::Display for Shortfall {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut distinct: Vec<(String, usize)> = Vec::new();
+        for finding in &self.unmet {
+            let said = finding.to_string();
+            match distinct.iter_mut().find(|(seen, _)| *seen == said) {
+                Some((_, count)) => *count = count.saturating_add(1),
+                None => distinct.push((said, 1)),
+            }
+        }
+        for (index, (said, count)) in distinct.iter().enumerate() {
+            let separator = if index == 0 { "" } else { "; " };
+            if *count == 1 {
+                write!(formatter, "{separator}{said}")?;
+            } else {
+                write!(formatter, "{separator}{said} ({count} times)")?;
+            }
+        }
+        if let Some(tolerated) = self.tolerated() {
+            write!(formatter, " — {tolerated}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The tolerances a [`Shortfall`]'s findings carry, as ADR 7789's `Tolerated` carries a decided
+/// row's: whether every finding carries one, how many do, and each distinct one with its
+/// evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tolerances {
+    /// Whether every finding carries a tolerance.
+    pub wholly: bool,
+    /// How many findings carry one.
+    pub places: usize,
+    /// Each distinct tolerance, in the order the findings carried it.
+    pub each: Vec<&'static crate::tolerance::Tolerance>,
+}
+
+/// What a person reads after the findings: the count, each tolerance with the record that argued
+/// it, and that the claim is cut all the same — evidence about the ecosystem never weakens a
+/// verdict (`doc/questions/A2355`'s amendment).
+impl std::fmt::Display for Tolerances {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "tolerated elsewhere at {} finding(s){}: ",
+            self.places,
+            if self.wholly { ", every finding" } else { "" }
+        )?;
+        for (index, tolerance) in self.each.iter().enumerate() {
+            let separator = if index == 0 { "" } else { "; " };
+            write!(
+                formatter,
+                "{separator}{} ({})",
+                tolerance.tolerated, tolerance.argued_in
+            )?;
+        }
+        write!(
+            formatter,
+            " (evidence about the ecosystem, not a reading of ISO 14289, so the claim is cut all \
+             the same)"
+        )
+    }
 }
 
 /// Whether text a writer adds without a language of its own would have none: the catalog states
