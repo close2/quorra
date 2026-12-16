@@ -546,7 +546,8 @@ const PER_DOCUMENT_BUDGET: Duration = Duration::from_secs(30);
 /// backend now draws each command into the rows its clip admits rather than into the page
 /// (ADR 0010), which takes it to 0.24 s and 25 MB of masks. Keeping the list empty is the
 /// point: the next document to cross the budget fails the gate rather than joining a
-/// list.
+/// list. A document that is honestly this expensive is released run by run by its count
+/// (ADR 7997), never by being named here: the owner's A2460 asks for no static list.
 const KNOWN_SLOW: [&str; 0] = [];
 
 /// What happened to one document.
@@ -623,7 +624,44 @@ struct Tally {
     /// classifies them and a classification derived from a formatted string is one that decays
     /// without saying so.
     incomplete: Vec<(String, Vec<Unsupported>)>,
-    slow: Vec<(String, Duration)>,
+    /// Every document past [`PER_DOCUMENT_BUDGET`], with its time and the one-minute load the
+    /// machine stood at when it finished: the load is the first of the three things ADR 7997's
+    /// release reads, and only this walk saw it.
+    slow: Vec<Slow>,
+}
+
+/// One document past [`PER_DOCUMENT_BUDGET`], as the walk saw it.
+#[derive(Debug)]
+struct Slow {
+    name: String,
+    taken: Duration,
+    /// `None` where the machine has no `/proc/loadavg`, which no release can then read past.
+    load: Option<f64>,
+}
+
+impl std::fmt::Display for Slow {
+    /// The line `tools/slow-release.sh` parses, so its shape is that script's contract.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let load = self
+            .load
+            .map_or_else(|| "unread".to_owned(), |load| format!("{load:.2}"));
+        write!(
+            f,
+            "slow: {}: {:.1} s at load {load}",
+            self.name,
+            self.taken.as_secs_f64()
+        )
+    }
+}
+
+/// The one-minute load average, the figure ADR 7061 and ADR 7997 call "the load".
+fn one_minute_load() -> Option<f64> {
+    std::fs::read_to_string("/proc/loadavg")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Whose defect a report names, which is the question `incomplete` was never asked.
@@ -1724,7 +1762,8 @@ fn examine(path: &Path, tally: &Mutex<Tally>) {
     let taken = started.elapsed();
     trace("done ", &name);
     if taken > PER_DOCUMENT_BUDGET {
-        record(tally, |t| t.slow.push((name, taken)));
+        let load = one_minute_load();
+        record(tally, |t| t.slow.push(Slow { name, taken, load }));
     }
 }
 
@@ -1815,21 +1854,11 @@ fn the_corpus_opens_interprets_and_rasterises() {
     for (name, reason) in &tally.pageless {
         println!("  no page one: {name}: {reason}");
     }
-    for (name, taken) in &tally.slow {
-        println!("  slow: {name}: {taken:?}");
+    for slow in &tally.slow {
+        println!("  {slow}");
     }
 
     refuse_a_run_the_machine_decided();
-    let unexpected: Vec<&(String, Duration)> = tally
-        .slow
-        .iter()
-        .filter(|(name, _)| !KNOWN_SLOW.contains(&name.as_str()))
-        .collect();
-    assert!(
-        unexpected.is_empty(),
-        "a document must not take longer than {PER_DOCUMENT_BUDGET:?} to open and draw: \
-         {unexpected:?}"
-    );
     // Each bound printed beside the population it bounds, because this file is where the defect
     // that rule exists for was found twice: a ceiling thirty above its population admits thirty
     // documents' worth of regression and reads exactly like one that cannot (ADR 1075).
@@ -1874,6 +1903,33 @@ fn the_corpus_opens_interprets_and_rasterises() {
         tally.open_subpaths
     );
     within_the_headless_allowance(&tally);
+    within_the_budget(&tally);
+}
+
+/// Fails the gate on a document past [`PER_DOCUMENT_BUDGET`] that [`KNOWN_SLOW`] does not name.
+///
+/// **Asserted last, so that a run it fails is held by slow documents alone**: every population and
+/// every other assertion above has already passed when this one speaks, and the line it prints
+/// before panicking says so. That is what lets `tools/slow-release.sh` read such a run under ADR
+/// 7997 (the owner's A2460): an entry the walk read at a load over ten, which runs under the budget
+/// alone and whose `examples/open_one` counts the user instructions `main`'s does, holds no merge.
+/// The release is decided outside this test because it needs `main`'s build beside this one; the
+/// clock here stays a detector, and counts, never seconds, release what it detects (ADR 5021).
+fn within_the_budget(tally: &Tally) {
+    let unexpected: Vec<&Slow> = tally
+        .slow
+        .iter()
+        .filter(|slow| !KNOWN_SLOW.contains(&slow.name.as_str()))
+        .collect();
+    if unexpected.is_empty() {
+        return;
+    }
+    let entries: Vec<String> = unexpected.iter().map(ToString::to_string).collect();
+    println!("held by slow entries alone: tools/slow-release.sh reads each (ADR 7997)");
+    panic!(
+        "a document must not take longer than {PER_DOCUMENT_BUDGET:?} to open and draw:\n{}",
+        entries.join("\n")
+    );
 }
 
 /// Fails the gate where a headless host's default allowance of nested content streams would

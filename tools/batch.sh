@@ -340,6 +340,17 @@ run() {
         ! printf '%s\n' "$out" | grep -qE 'test result: [a-z]+\. [1-9][0-9]* passed'; then
         rc=98; out+=$'\nran zero tests — a green line that checked nothing (ADR 1392)'
     fi
+    # `pdf-model`'s corpus walk held by its `slow` entries alone is read under ADR 7997 (the owner's
+    # A2460) before its line is written: each entry released by its user-instruction count against
+    # `main`'s build, or held, on a line of its own, and the gate's line ends in their summary. Any
+    # other failure of the walk is not offered to it, and the 30 s detector itself is unchanged.
+    if [ "$rc" -ne 0 ] && [ "$name" = t2-corpus ] && printf '%s\n' "$out" | grep -q '^held by slow entries alone'; then
+        local walk released
+        walk=$(mktemp); printf '%s\n' "$out" > "$walk"
+        released=$("$wt/tools/bounded.sh" --lock --tree 12 --round "$merge_round" --nice 0 -- \
+            "$wt/tools/slow-release.sh" "$walk" 2>&1) && rc=0 || true
+        rm -f "$walk"; out+=$'\n'"$released"
+    fi
     printf '%-24s exit=%-4s wall=%-6s wait=%-6s %s\n' "$name" "$rc" \
         "${wall}s" "$((ended - asked - wall))s" "$(printf '%s\n' "$out" | gate_summary "$name")" >> "$log"
     [ "$rc" -ne 0 ] && printf '%s\n' "$out" | tail -30 > "$log.fail.$name"
@@ -357,6 +368,9 @@ gate_summary() {
     output=$(cat)
     if [ "$1" = t2-launch_path ]; then
         own=$(printf '%s\n' "$output" | grep -E '^launch-path: [0-9]+ documents measured' | tail -1) || true
+    fi
+    if [ "$1" = t2-corpus ]; then
+        own=$(printf '%s\n' "$output" | grep -E '^slow-release: [0-9]+ released' | tail -1) || true
     fi
     if [ -n "$own" ]; then
         printf '%s\n' "$own" | cut -c1-600

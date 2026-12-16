@@ -140,7 +140,7 @@ option 2 asks for, once a batch, so that a launch regression fails the merge as 
 
 ```sh
 ulimit -u 8192; tools/bounded.sh --lock --round <session> --tree <6|12> --build '--profile gates -p pdf-sandbox --bins' (or `--release`, as the line's profile is) -- <the line>
-cargo test  --profile gates -p pdf-model      --test corpus          -- --ignored --nocapture
+cargo test  --profile gates -p pdf-model      --test corpus          -- --ignored --nocapture   # a run held by its `slow` entries alone goes to tools/slow-release.sh <its output>: an entry read at a load over ten, under 30 s alone and with `main`'s instruction count holds no merge (ADR 7997, the owner's A2460)
 cargo test  --profile gates -p pdf-model      --test raster_golden   -- --ignored --nocapture   # ADR 1016: our own output held by name — a change detector; PDFVIEWER_RASTER_GOLDEN=update regenerates
 cargo test  --profile gates -p pdf-model      --test drawn_while_read -- --ignored --nocapture  # ADR 1855: the first page of every tracked corpus document drawn while it is read is the page drawn whole, and a page that is not says why
 cargo test  --profile gates -p viewer-host    --test drawn_ahead_in_strips -- --ignored --nocapture  # ADR 1896: a page drawn ahead and finished in strips on the pool is the page drawn whole at those cuts, on every tracked first page
