@@ -803,10 +803,18 @@ impl HostHooks for Hooks {
 /// answers every later event with the sentence saying scripts stopped, and the document stays open
 /// (RFC 0008 section 6.8). Keeps a log of every sentence its runs produced, because a view state
 /// answering [`pdf_model::view::ViewState::displayed_value`] records nothing of its own (ADR 1591).
+///
+/// **Its kill is a deadline it stops waiting at, not a kill.** The realm's own budgets cannot see
+/// work inside one native call that calls back into script — a sort comparator, a `forEach`
+/// callback — and ADR 1590 gives that case to the worker's kill. A thread cannot be killed, so a run
+/// not answered by [`Self::deadline`] is abandoned: its thread is sent nothing more and left to end,
+/// and the document's scripts stop, said as the worker's death is (ADR 8122).
 #[derive(Debug)]
 pub struct Engine {
     /// The budget every run is held to.
     budget: Budget,
+    /// How long a run is waited for before the realm is abandoned.
+    deadline: Duration,
     /// Where the realm's questions are put, where the caller supplied somewhere.
     asker: Option<Arc<dyn Asker + Send + Sync>>,
     /// The realm's thread, once started.
@@ -837,11 +845,13 @@ enum Thread {
 const MAX_ENGINE_LOG: usize = 1024;
 
 impl Engine {
-    /// An engine that runs every event under `budget`.
+    /// An engine that runs every event under `budget`, waiting for each run until
+    /// [`Self::default_deadline`] of it.
     #[must_use]
     pub fn new(budget: Budget) -> Self {
         Self {
             budget,
+            deadline: Self::default_deadline(budget),
             asker: None,
             realm: Mutex::new(Thread::Idle),
             log: Mutex::new(Vec::new()),
@@ -855,6 +865,26 @@ impl Engine {
     #[must_use]
     pub fn with_asker(mut self, asker: Arc<dyn Asker + Send + Sync>) -> Self {
         self.asker = Some(asker);
+        self
+    }
+
+    /// The deadline [`Self::new`] gives a run under `budget`: twice its wall clock, and never less
+    /// than a second.
+    ///
+    /// The wall is measured between the engine's slices, so a run that keeps it answers a slice
+    /// after it; twice the wall is that slice's room at any budget. The second is the floor because
+    /// a realm in an unoptimised build on a loaded machine is slower than the worker's measured
+    /// 103 ms (ADR 1609), and this engine's deadline is there for the run that never answers, not
+    /// to race one that is slow (ADR 8122).
+    #[must_use]
+    pub fn default_deadline(budget: Budget) -> Duration {
+        budget.wall.saturating_mul(2).max(Duration::from_secs(1))
+    }
+
+    /// This engine waiting `deadline` for each run before it abandons the realm.
+    #[must_use]
+    pub fn with_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
         self
     }
 
@@ -874,6 +904,9 @@ impl Engine {
     }
 
     /// Runs one request in this engine's realm, starting the realm's thread if it has not started.
+    ///
+    /// A run not answered within the engine's deadline is abandoned with the realm: this one and
+    /// every later one are declined with the sentence saying so.
     #[must_use]
     pub fn run_request(&self, request: &Request) -> Outcome {
         let mut thread = self.realm.lock().unwrap_or_else(PoisonError::into_inner);
@@ -884,9 +917,16 @@ impl Engine {
             Thread::Running { requests, .. } => {
                 let (reply, outcome) = mpsc::channel();
                 match requests.send((request.clone(), reply)) {
-                    Ok(()) => match outcome.recv() {
+                    Ok(()) => match outcome.recv_timeout(self.deadline) {
                         Ok(outcome) => return outcome,
-                        Err(_) => "the script engine stopped while it ran a script".to_owned(),
+                        Err(mpsc::RecvTimeoutError::Timeout) => format!(
+                            "a script did not finish within {} ms, which no budget inside the \
+                             engine could stop",
+                            self.deadline.as_millis()
+                        ),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            "the script engine stopped while it ran a script".to_owned()
+                        }
                     },
                     Err(_) => "the script engine had stopped".to_owned(),
                 }
@@ -910,9 +950,13 @@ impl Asker for Shared {
     }
 }
 
-/// Starts a realm's thread.
+/// Starts a realm's thread, and returns once its realm is built.
+///
+/// The build is waited for without a deadline: it runs no script of the document's, and a run's
+/// deadline is a bound on the run alone (ADR 8122).
 fn start(budget: Budget, asker: Option<Arc<dyn Asker + Send + Sync>>) -> Thread {
     let (requests, received) = mpsc::channel::<(Request, mpsc::Sender<Outcome>)>();
+    let (built, ready) = mpsc::channel::<()>();
     let spawned = std::thread::Builder::new()
         .name("pdf-script realm".to_owned())
         .stack_size(REALM_STACK)
@@ -922,6 +966,8 @@ fn start(budget: Budget, asker: Option<Arc<dyn Asker + Send + Sync>>) -> Thread 
                 None => Rc::new(Nobody),
             };
             let mut realm = Realm::with_asker(budget, asker);
+            // A starter that stopped waiting will find the requests' channel closed or not.
+            let _ = built.send(());
             for (request, reply) in received {
                 let outcome = match &mut realm {
                     Ok(realm) => realm.run(&request),
@@ -932,10 +978,15 @@ fn start(budget: Budget, asker: Option<Arc<dyn Asker + Send + Sync>>) -> Thread 
             }
         });
     match spawned {
-        Ok(thread) => Thread::Running {
-            requests,
-            _thread: thread,
-        },
+        Ok(thread) => {
+            if ready.recv().is_err() {
+                return Thread::Stopped("the script engine's realm was not built".to_owned());
+            }
+            Thread::Running {
+                requests,
+                _thread: thread,
+            }
+        }
         Err(error) => Thread::Stopped(format!("the script engine's thread did not start: {error}")),
     }
 }

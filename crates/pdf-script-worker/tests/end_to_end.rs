@@ -490,6 +490,34 @@ fn a_script_crosses_once_per_worker() {
     assert_eq!(worker.spawns(), 1);
 }
 
+/// A timer's expression is held in one slot that the next replaces, so expressions built with a
+/// counter never fill the worker: past the eight mebibytes both sides hold, a field script not yet
+/// held still runs, and the same worker runs it (review 2483's J07, ADR 8123). Each expression is
+/// half a mebibyte of comment, so twenty of them are ten mebibytes; holding each, the host declined
+/// the sixteenth.
+#[test]
+fn timers_built_with_a_counter_do_not_fill_the_worker() {
+    let worker = ScriptWorker::with_program(WORKER);
+    let padding = "x".repeat(512 << 10);
+    for step in 0..20 {
+        let expression = format!("/*{padding}*/ var step = {step};");
+        let event = ScriptEvent {
+            site: ScriptSite::Timer,
+            field: "",
+            label: "a timer",
+            ..format_event(&expression)
+        };
+        let ran = worker.run(&event);
+        assert!(ran.report.is_empty(), "step {step}: {:?}", ran.report);
+    }
+    let script = "event.value = event.value + '!';";
+    assert_eq!(
+        worker.run(&format_event(script)).value.as_deref(),
+        Some("12!")
+    );
+    assert_eq!(worker.spawns(), 1);
+}
+
 /// What the engine reaches when a script uses its library: each script runs inside the filter and
 /// none is the filter's kill.
 ///

@@ -132,8 +132,10 @@ pub fn compare(left: &Raster, right: &Raster) -> Result<Comparison, CompareError
 ///
 /// # Errors
 ///
-/// [`CompareError::DimensionMismatch`] if the rasters differ in size, and
-/// [`CompareError::FormatMismatch`] if either is not [`RasterFormat::Rgba8`].
+/// [`CompareError::DimensionMismatch`] if the rasters differ in size,
+/// [`CompareError::FormatMismatch`] if either is not [`RasterFormat::Rgba8`], and
+/// [`CompareError::PixelBytes`] if either's `data` is not the four bytes a pixel that format and
+/// its size say; [`CompareError::MapIncomplete`] is a defect of this crate, never of the rasters.
 /// Dimensions are checked first and separately because a size difference means the
 /// two renderers disagreed about the *page*, which is a different and more serious
 /// class of bug than disagreeing about pixels.
@@ -155,15 +157,7 @@ pub fn compare_with_tile(
     right: &Raster,
     tile: u32,
 ) -> Result<Comparison, CompareError> {
-    if left.width != right.width || left.height != right.height {
-        return Err(CompareError::DimensionMismatch {
-            left: (left.width, left.height),
-            right: (right.width, right.height),
-        });
-    }
-    if left.format != RasterFormat::Rgba8 || right.format != RasterFormat::Rgba8 {
-        return Err(CompareError::FormatMismatch);
-    }
+    comparable(left, right)?;
 
     let tile = tile.max(1);
     let width = left.width;
@@ -191,10 +185,18 @@ pub fn compare_with_tile(
             let mut tile_diff = 0u64;
             let mut tile_similarity = 0.0f64;
             for y in tile_y..tile_y + tile_h {
-                for x in tile_x..tile_x + tile_w {
+                // The map's entries for this row of the tile. A band that does not hold them is
+                // a defect of `ssim::Bands`, and is said, rather than read as similar.
+                let start = ((y - tile_y) as usize) * (width as usize) + (tile_x as usize);
+                let entries = band.get(start..start + tile_w as usize).ok_or(
+                    CompareError::MapIncomplete {
+                        row: y,
+                        held: band.len(),
+                    },
+                )?;
+                for (x, entry) in (tile_x..tile_x + tile_w).zip(entries) {
                     let pixel = (y as usize) * (width as usize) + (x as usize);
-                    let in_band = ((y - tile_y) as usize) * (width as usize) + (x as usize);
-                    tile_similarity += f64::from(band.get(in_band).copied().unwrap_or(1.0));
+                    tile_similarity += f64::from(*entry);
                     let index = pixel * 4;
                     for channel in 0..4 {
                         let a = left.data[index + channel];
@@ -263,6 +265,36 @@ pub fn compare_with_tile(
     })
 }
 
+/// Whether two rasters can be compared: the same size, both [`RasterFormat::Rgba8`], and each
+/// holding the four bytes a pixel those say, checked in that order ([`compare_with_tile`] says why).
+fn comparable(left: &Raster, right: &Raster) -> Result<(), CompareError> {
+    if left.width != right.width || left.height != right.height {
+        return Err(CompareError::DimensionMismatch {
+            left: (left.width, left.height),
+            right: (right.width, right.height),
+        });
+    }
+    if left.format != RasterFormat::Rgba8 || right.format != RasterFormat::Rgba8 {
+        return Err(CompareError::FormatMismatch);
+    }
+    // `Raster`'s fields are public and nothing ties `data` to the size, so a short buffer would
+    // panic inside the comparison loop and a long one would be compared over its first pixels only
+    // (ADR 8119).
+    let expected = u128::from(left.width)
+        .saturating_mul(u128::from(left.height))
+        .saturating_mul(4);
+    for raster in [left, right] {
+        if u128::try_from(raster.data.len()).ok() != Some(expected) {
+            return Err(CompareError::PixelBytes {
+                width: raster.width,
+                height: raster.height,
+                held: raster.data.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Reasons two rasters cannot be compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -278,6 +310,25 @@ pub enum CompareError {
     /// One or both rasters are in an unsupported pixel format.
     #[error("both rasters must be RGBA8")]
     FormatMismatch,
+    /// A raster's `data` is not `width × height × 4` bytes, which `RasterFormat::Rgba8` says it is.
+    #[error("a {width}x{height} RGBA8 raster holds {held} bytes, not four a pixel")]
+    PixelBytes {
+        /// The raster's width, in pixels.
+        width: u32,
+        /// The raster's height, in pixels.
+        height: u32,
+        /// How many bytes its `data` holds.
+        held: usize,
+    },
+    /// The structural map handed out fewer entries than a row of pixels: a defect of this crate,
+    /// never of the rasters, reported rather than counted as similar.
+    #[error("the structural map holds {held} entries for the band reaching row {row}")]
+    MapIncomplete {
+        /// The raster row whose entries were missing.
+        row: u32,
+        /// How many entries the band held.
+        held: usize,
+    },
 }
 
 #[cfg(test)]
@@ -423,7 +474,7 @@ mod tests {
               index that reads them"
 )]
 mod structural_tests {
-    use super::{compare, ssim};
+    use super::{CompareError, compare, compare_with_tile, ssim};
     use pdf_render::{Raster, RasterFormat};
 
     /// A page of vertical stripes `bar` pixels wide, alternating two grey levels.
@@ -629,6 +680,7 @@ mod structural_tests {
         paint_columns(&mut missing, 32..48, 255);
 
         let result = compare(&full, &missing).expect("same size and format");
+        eprintln!("DEBUG {result:?}");
         assert!(
             result.structural_similarity > 0.8,
             "most of the page is untouched: {}",
@@ -670,6 +722,108 @@ mod structural_tests {
             result.structural_similarity > 0.85,
             "a shift that preserves every edge is not a structural difference: {}",
             result.structural_similarity
+        );
+    }
+
+    /// A dark mark on a transparent raster is a structural difference from no mark.
+    ///
+    /// Luminance scaled by alpha is the pixel composited onto black, so an opaque black square
+    /// and the transparent ground it sits on both read 0 there; only the alpha plane sees the
+    /// square, and the index is the lower of the two (ADR 8118). Before that, the worst tile read
+    /// 1.0, a perfect match.
+    #[test]
+    fn a_black_mark_on_a_transparent_raster_is_a_structural_difference() {
+        let bare = Raster {
+            width: 64,
+            height: 64,
+            format: RasterFormat::Rgba8,
+            data: vec![0; 64 * 64 * 4],
+        };
+        let mut marked = bare.clone();
+        // The square fills the first tile, so that tile's mean is the square's alone.
+        for y in 0..32_usize {
+            for x in 0..32_usize {
+                let at = (y * 64 + x) * 4;
+                marked.data[at..at + 4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        let result = compare_with_tile(&bare, &marked, 32).expect("same size and format");
+        assert!(
+            result.worst_tile_similarity < 0.2,
+            "the square's tiles read {} similar",
+            result.worst_tile_similarity
+        );
+        // And the same mark in white, which luminance alone already saw, is seen still.
+        let mut white = bare.clone();
+        for pixel in white
+            .data
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .skip(16 * 64)
+            .take(64)
+        {
+            *pixel = [255, 255, 255, 255];
+        }
+        let lighter = compare_with_tile(&bare, &white, 32).expect("same size and format");
+        assert!(
+            lighter.worst_tile_similarity < 0.9,
+            "{}",
+            lighter.worst_tile_similarity
+        );
+    }
+
+    /// Two opaque rasters are compared on luminance alone, so the alpha plane moves no figure a
+    /// gate holds: the map is the same to the bit with the second plane's index folded in, since
+    /// two uniform alpha planes give 1.0 everywhere.
+    #[test]
+    fn an_opaque_comparison_is_luminance_alone() {
+        let a = stripes(48, 7, 20, 230);
+        let mut b = a.clone();
+        paint_columns(&mut b, 10..14, 120);
+        let mut bands = ssim::Bands::new(&a, &b);
+        let banded: Vec<u32> = bands
+            .band(0, 48)
+            .iter()
+            .map(|entry| entry.to_bits())
+            .collect();
+        let luminance_alone: Vec<u32> = ssim::luminance_map(&a, &b)
+            .iter()
+            .map(|entry| entry.to_bits())
+            .collect();
+        assert_eq!(banded, luminance_alone);
+    }
+
+    /// `data` that is not four bytes a pixel is refused by name, short or long: a short buffer
+    /// panicked on an index inside the comparison, and a long one was compared over its first
+    /// pixels only.
+    #[test]
+    fn pixel_bytes_that_disagree_with_the_size_are_refused() {
+        let whole = Raster {
+            width: 8,
+            height: 8,
+            format: RasterFormat::Rgba8,
+            data: [10, 20, 30, 255].repeat(8 * 8),
+        };
+        let mut short = whole.clone();
+        short.data.truncate(8 * 8 * 4 - 1);
+        assert_eq!(
+            compare(&whole, &short),
+            Err(CompareError::PixelBytes {
+                width: 8,
+                height: 8,
+                held: 255
+            })
+        );
+        let mut long = whole.clone();
+        long.data.extend_from_slice(&[0; 4]);
+        assert_eq!(
+            compare(&long, &whole),
+            Err(CompareError::PixelBytes {
+                width: 8,
+                height: 8,
+                held: 260
+            })
         );
     }
 }

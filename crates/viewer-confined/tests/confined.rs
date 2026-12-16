@@ -41,12 +41,32 @@ fn specification_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf")
 }
 
-/// A corpus document's bytes, or `None` when the submodule is not checked out.
+/// The variable whose presence accepts a run with no `doc/pdf.js` checkout, in which the tests
+/// that read its documents do not judge them.
+const WITHOUT_CORPUS: &str = "PDFVIEWER_CONFINED_WITHOUT_CORPUS";
+
+/// A corpus document's bytes, or `None` when the submodule is not checked out and
+/// [`WITHOUT_CORPUS`] accepts that.
+///
+/// The submodule is optional for a checkout and CI checks it out, so its absence fails unless it
+/// is accepted by name, and is said either way: a test that returned early would pass with its
+/// judgement unmade (ADR 8117). A checkout that holds the corpus but not `name` is a wrong name,
+/// and fails whatever the variable says.
 fn corpus_bytes(name: &str) -> Option<Vec<u8>> {
-    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../doc/pdf.js/test/pdfs")
-        .join(name);
-    std::fs::read(path).ok()
+    let corpus: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs");
+    if !corpus.is_dir() {
+        assert!(
+            std::env::var_os(WITHOUT_CORPUS).is_some(),
+            "{} is not checked out (`git submodule update --init doc/pdf.js`), so {name} cannot \
+             be read; check it out, or set {WITHOUT_CORPUS}=1 to accept a run that does not \
+             judge the corpus's documents",
+            corpus.display()
+        );
+        println!("not judged: {name}, since {WITHOUT_CORPUS} accepts a run without doc/pdf.js");
+        return None;
+    }
+    let path = corpus.join(name);
+    Some(std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())))
 }
 
 /// The document every test here opens, unless it says otherwise.
@@ -1030,7 +1050,6 @@ fn an_attachment_is_listed_here_and_checked_against_what_the_worker_extracted() 
 #[test]
 fn a_form_crosses_the_boundary_and_can_be_filled_in_through_it() {
     let Some(bytes) = corpus_bytes("issue17492.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
         return;
     };
 
@@ -1120,7 +1139,6 @@ fn a_form_crosses_the_boundary_and_can_be_filled_in_through_it() {
 #[test]
 fn a_confined_host_selects_several_items_of_a_list_box() {
     let Some(bytes) = corpus_bytes("issue17492.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
         return;
     };
     let mut confined = Confined::start().expect("the worker starts");
@@ -1260,8 +1278,6 @@ fn a_free_text_annotation_is_drawn_typed_and_saved_behind_the_filter() {
 #[test]
 fn a_document_with_a_sandboxed_codec_draws_inside_the_confinement() {
     let Some(bytes) = corpus_bytes("issue12963.pdf") else {
-        // The corpus is an optional submodule. Saying so is the rule; skipping in silence is not.
-        eprintln!("skipped: doc/pdf.js is not checked out");
         return;
     };
     let mut confined = Confined::start().expect("a confined viewer starts");
@@ -2941,7 +2957,7 @@ fn a_real_pages_display_list_survives_the_round_trip() {
         "issue17492.pdf",
         "issue12963.pdf",
         "alphatrans.pdf",
-        "issue7891.pdf",
+        "issue7891_bc0.pdf",
     ] {
         if let Some(bytes) = corpus_bytes(name) {
             pages.push((name.to_owned(), bytes));
@@ -3092,7 +3108,6 @@ fn a_sparse_page_crosses_the_confinement_as_marks_rather_than_as_pixels() {
 #[test]
 fn a_scanned_page_crosses_the_confinement_as_pixels() {
     let Some(bytes) = corpus_bytes("scan-bad.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
         return;
     };
     let mut confined = Confined::start().expect("a confined viewer starts");
@@ -3242,7 +3257,6 @@ fn an_encoder_given_a_budget_stops_at_it_rather_than_finishing() {
 #[test]
 fn a_face_this_host_can_look_up_reaches_a_worker_that_cannot() {
     let Some(bytes) = corpus_bytes("XiaoBiaoSong.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
         return;
     };
 
@@ -3646,7 +3660,6 @@ fn an_anticipation_after_the_open_reads_page_one_for_the_first_viewport() {
 #[test]
 fn a_page_one_that_asks_its_host_is_anticipated_inside_an_exchange() {
     let Some(bytes) = corpus_bytes("bug1815476.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
         return;
     };
     let mut confined = Confined::start().expect("a confined viewer starts");

@@ -19,8 +19,9 @@
 
 #![expect(
     clippy::expect_used,
+    clippy::panic,
     reason = "test code: a source tree that cannot be read must fail loudly rather than pass by \
-              doing nothing"
+              doing nothing, naming the path it could not read"
 )]
 
 use std::path::{Path, PathBuf};
@@ -39,19 +40,26 @@ const CARRIERS: [&str; 8] = [
 ];
 
 /// Every `.rs` file under `directory` that is not a test's.
+///
+/// A directory or a file that cannot be read fails the test rather than leaving the walk: a
+/// source the walk dropped is a carrier nobody judged, and the pass would say it was (ADR 8117).
 fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let entries = std::fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("{} cannot be listed: {error}", directory.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|error| panic!("an entry of {}: {error}", directory.display()))
+            .path();
         let name = path
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
         let rust = path
             .extension()
             .is_some_and(|kind| kind.eq_ignore_ascii_case("rs"));
-        if path.is_dir() {
+        let directory_here = std::fs::metadata(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+            .is_dir();
+        if directory_here {
             if name != "tests" {
                 sources(&path, into);
             }
@@ -68,15 +76,20 @@ fn window_sources() -> Vec<PathBuf> {
         .expect("this crate sits in crates/")
         .to_owned();
     let mut windows = Vec::new();
-    for entry in std::fs::read_dir(&crates)
-        .expect("the workspace has a crates/ directory")
-        .flatten()
-    {
+    for entry in std::fs::read_dir(&crates).expect("the workspace has a crates/ directory") {
+        let entry = entry.unwrap_or_else(|error| panic!("an entry of crates/: {error}"));
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|error| panic!("{}: {error}", entry.path().display()));
+        // A file beside the crates is not one; every directory is, and has a `src`.
+        if !kind.is_dir() {
+            continue;
+        }
         let mut files = Vec::new();
         sources(&entry.path().join("src"), &mut files);
         let names_it = files.iter().any(|file| {
             std::fs::read_to_string(file)
-                .unwrap_or_default()
+                .unwrap_or_else(|error| panic!("{} cannot be read: {error}", file.display()))
                 .contains("NativeWindow")
         });
         if names_it {

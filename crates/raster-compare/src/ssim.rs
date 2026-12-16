@@ -27,8 +27,12 @@
 //! at `L = 255`, evaluated on luminance. The window is separable, so the five statistics
 //! it needs cost two one-dimensional passes each rather than 121 multiplications per pixel.
 //!
-//! Luminance is Rec. 709 and scaled by alpha, so a region opaque in one rendering and
-//! transparent in the other differs structurally rather than only in its alpha channel.
+//! Luminance is Rec. 709 and scaled by alpha, which is the pixel composited onto black. Where
+//! either raster has a pixel that is not opaque, the index is also taken on the alpha plane, and
+//! each entry is the lower of the two: a dark mark on a transparent raster has the luminance of no
+//! mark at all, and only its coverage tells them apart (ADR 8118). Two opaque rasters have equal,
+//! uniform alpha planes, so for them the second index is not computed and the map is luminance's
+//! alone, to the bit.
 
 use pdf_render::Raster;
 
@@ -74,13 +78,18 @@ pub(crate) struct Bands<'a> {
     width: usize,
     height: usize,
     kernel: [f32; (RADIUS * 2) + 1],
-    /// Luminance of the band's rows and its margins, left then right.
+    /// Whether either raster has a pixel that is not opaque, and so whether the alpha plane's
+    /// index is taken beside luminance's.
+    translucent: bool,
+    /// One signal of the band's rows and its margins, left then right: luminance, then alpha.
     x: Vec<f32>,
     y: Vec<f32>,
     /// The five statistics after the horizontal pass, over the same rows.
     horizontal: [Vec<f32>; 5],
     /// The map's entries for the band's own rows.
     out: Vec<f32>,
+    /// The alpha plane's index over the same rows, before it is folded into [`Self::out`].
+    coverage: Vec<f32>,
     /// Which rows [`Self::out`] holds.
     held: std::ops::Range<usize>,
 }
@@ -102,10 +111,12 @@ impl<'a> Bands<'a> {
             width: left.width as usize,
             height: left.height as usize,
             kernel: gaussian(),
+            translucent: translucent(left) || translucent(right),
             x: Vec::new(),
             y: Vec::new(),
             horizontal: Default::default(),
             out: Vec::new(),
+            coverage: Vec::new(),
             held: 0..0,
         }
     }
@@ -145,13 +156,8 @@ impl<'a> Bands<'a> {
     /// [`Self::out`].
     #[expect(
         clippy::arithmetic_side_effects,
-        clippy::indexing_slicing,
-        clippy::cast_possible_wrap,
-        clippy::cast_sign_loss,
-        reason = "every index derives from the shared width and height the caller checked, \
-                  and a vertical position is clamped into the raster and so into the band's \
-                  margin, which reaches RADIUS rows past each edge of the band or to the \
-                  raster's own edge; the loop is the hot path of the comparison harness"
+        reason = "the rows lie inside the raster the caller checked, so the span is offsets \
+                  into its planes"
     )]
     fn compute(&mut self, top: usize, bottom: usize) {
         let (width, height) = (self.width, self.height);
@@ -164,7 +170,38 @@ impl<'a> Bands<'a> {
         let last = (bottom + RADIUS).min(height);
         let span = first * width..last * width;
         luminance_into(self.left, span.clone(), &mut self.x);
-        luminance_into(self.right, span, &mut self.y);
+        luminance_into(self.right, span.clone(), &mut self.y);
+        let mut out = std::mem::take(&mut self.out);
+        self.index_into(top, bottom, &mut out);
+        if self.translucent {
+            alpha_into(self.left, span.clone(), &mut self.x);
+            alpha_into(self.right, span, &mut self.y);
+            let mut coverage = std::mem::take(&mut self.coverage);
+            coverage.clear();
+            self.index_into(top, bottom, &mut coverage);
+            for (entry, covered) in out.iter_mut().zip(&coverage) {
+                *entry = entry.min(*covered);
+            }
+            self.coverage = coverage;
+        }
+        self.out = out;
+    }
+
+    /// The index of the signal in [`Self::x`] and [`Self::y`] for rows `top..bottom`, appended to
+    /// `out`; the signal covers those rows and their margins.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "every index derives from the shared width and height the caller checked, \
+                  and a vertical position is clamped into the raster and so into the band's \
+                  margin, which reaches RADIUS rows past each edge of the band or to the \
+                  raster's own edge; the loop is the hot path of the comparison harness"
+    )]
+    fn index_into(&mut self, top: usize, bottom: usize, out: &mut Vec<f32>) {
+        let (width, height) = (self.width, self.height);
+        let first = top.saturating_sub(RADIUS);
 
         // The five statistics the index is built from. Each is a Gaussian-weighted local
         // average, so each is one separable blur; this is its horizontal pass, row by row.
@@ -211,7 +248,7 @@ impl<'a> Bands<'a> {
                     syy += *tap * squares_y[at];
                     sxy += *tap * cross[at];
                 }
-                self.out.push(index_of(mx, my, sxx, syy, sxy));
+                out.push(index_of(mx, my, sxx, syy, sxy));
             }
         }
     }
@@ -245,12 +282,6 @@ fn index_of(mx: f32, my: f32, squares_x: f32, squares_y: f32, cross: f32) -> f32
 /// [`crate::compare_with_tile`], which checks. The map has one entry per pixel, in the
 /// same row-major order as the rasters.
 #[cfg(test)]
-#[expect(
-    clippy::indexing_slicing,
-    reason = "every index derives from the shared width and height the caller checked, \
-              and the loop is the hot path of the comparison harness: bounds-checked \
-              accessors here cost more than the statistics they guard"
-)]
 pub(crate) fn map(left: &Raster, right: &Raster) -> Vec<f32> {
     let width = left.width as usize;
     let height = left.height as usize;
@@ -259,17 +290,52 @@ pub(crate) fn map(left: &Raster, right: &Raster) -> Vec<f32> {
         return Vec::new();
     }
 
-    let x = luminance(left, count);
-    let y = luminance(right, count);
+    let mut out = map_of(
+        &luminance(left, count),
+        &luminance(right, count),
+        width,
+        height,
+    );
+    if translucent(left) || translucent(right) {
+        let mut x = Vec::new();
+        let mut y = Vec::new();
+        alpha_into(left, 0..count, &mut x);
+        alpha_into(right, 0..count, &mut y);
+        for (entry, covered) in out.iter_mut().zip(map_of(&x, &y, width, height)) {
+            *entry = entry.min(covered);
+        }
+    }
+    out
+}
 
+/// [`map`]'s luminance index alone, without the alpha plane's.
+#[cfg(test)]
+pub(crate) fn luminance_map(left: &Raster, right: &Raster) -> Vec<f32> {
+    let count = (left.width as usize).saturating_mul(left.height as usize);
+    map_of(
+        &luminance(left, count),
+        &luminance(right, count),
+        left.width as usize,
+        left.height as usize,
+    )
+}
+
+/// [`map`]'s index of one signal, `x` against `y`, each a plane of `width` × `height`.
+#[cfg(test)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every index is below the planes' shared length, which is width × height"
+)]
+fn map_of(x: &[f32], y: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let count = x.len();
     // The five statistics the index is built from. Each is a Gaussian-weighted local
     // average, so each is one separable blur.
     let kernel = gaussian();
-    let mean_x = blur(&x, width, height, &kernel);
-    let mean_y = blur(&y, width, height, &kernel);
-    let squares_x = blur(&product(&x, &x), width, height, &kernel);
-    let squares_y = blur(&product(&y, &y), width, height, &kernel);
-    let cross = blur(&product(&x, &y), width, height, &kernel);
+    let mean_x = blur(x, width, height, &kernel);
+    let mean_y = blur(y, width, height, &kernel);
+    let squares_x = blur(&product(x, x), width, height, &kernel);
+    let squares_y = blur(&product(y, y), width, height, &kernel);
+    let cross = blur(&product(x, y), width, height, &kernel);
 
     let mut out = Vec::with_capacity(count);
     for index in 0..count {
@@ -295,11 +361,11 @@ pub(crate) fn map(left: &Raster, right: &Raster) -> Vec<f32> {
     out
 }
 
-/// Rec. 709 luminance scaled by alpha, in `0.0..=255.0`.
+/// Rec. 709 luminance scaled by alpha, in `0.0..=255.0`: the pixel composited onto black.
 ///
-/// Alpha participates so that a region drawn in one rendering and left empty in the other
-/// registers as a structural difference. Without it a missing shape over a transparent
-/// background would show only in the alpha channel, which this index never looks at.
+/// Alpha participates so that a region drawn lighter than black in one rendering and left empty
+/// in the other registers here; a mark as dark as black is the composite of no mark, and is told
+/// apart by [`alpha_into`]'s plane instead.
 #[expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -317,6 +383,27 @@ fn luminance_into(raster: &Raster, pixels: std::ops::Range<usize>, out: &mut Vec
         let alpha = f32::from(raster.data[at + 3]) / 255.0;
         out.push(((0.212_6 * red) + (0.715_2 * green) + (0.072_2 * blue)) * alpha);
     }
+}
+
+/// The alpha channel, in `0.0..=255.0`: how much of each pixel is covered, whatever its colour.
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "the pixels are a range of the raster's own, which the caller derived from its \
+              dimensions, and `data` is four bytes per pixel by RasterFormat::Rgba8"
+)]
+fn alpha_into(raster: &Raster, pixels: std::ops::Range<usize>, out: &mut Vec<f32>) {
+    out.clear();
+    out.reserve(pixels.len());
+    for index in pixels {
+        out.push(f32::from(raster.data[(index * 4) + 3]));
+    }
+}
+
+/// Whether any pixel of `raster` is not opaque.
+fn translucent(raster: &Raster) -> bool {
+    let (pixels, _) = raster.data.as_chunks::<4>();
+    pixels.iter().any(|[_, _, _, alpha]| *alpha != u8::MAX)
 }
 
 /// [`luminance_into`] over the first `count` pixels, as a plane of its own.
@@ -397,7 +484,8 @@ fn blur(signal: &[f32], width: usize, height: usize, kernel: &[f32]) -> Vec<f32>
     out
 }
 
-/// The same index computed with the full two-dimensional window, for testing only.
+/// The same index of luminance computed with the full two-dimensional window, for testing only;
+/// the rasters it is given are opaque, so luminance's index is the whole of [`map`]'s.
 ///
 /// [`map`] applies the window as two one-dimensional passes, which is mathematically the
 /// same thing and about ten times less work. This is the definition that claim is checked

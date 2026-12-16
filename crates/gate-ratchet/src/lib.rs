@@ -138,6 +138,20 @@ fn hold(
 ) {
     let slack = direction.slack(population, bound);
     line(direction, what, population, bound, headroom, why);
+    // Headroom is a loosening, and its contract is the argument printed beside it: a blank one
+    // loosens the ratchet with nothing said, and a headroom of none argues for no distance and is
+    // the plain bound's call (ADR 8120).
+    if let Some(why) = why {
+        assert!(
+            !why.trim().is_empty(),
+            "{what}: a headroom of {headroom} is passed with no argument; the reason for the \
+             distance is what this entry point exists to print"
+        );
+        assert!(
+            headroom > 0,
+            "{what}: a headroom of none is the plain bound; call it without one"
+        );
+    }
     assert!(
         direction.holds(population, bound),
         "{what}: {population}, {} of {bound} this gate holds",
@@ -170,7 +184,8 @@ pub fn ceiling(what: &str, population: usize, bound: usize) {
 ///
 /// # Panics
 ///
-/// When the population is above the bound, or further below it than `headroom`.
+/// When the population is above the bound, or further below it than `headroom`; and when `why`
+/// is blank or `headroom` is zero, since either loosens the bound with nothing argued.
 pub fn ceiling_with_headroom(
     what: &str,
     population: usize,
@@ -201,7 +216,8 @@ pub fn floor(what: &str, population: usize, bound: usize) {
 ///
 /// # Panics
 ///
-/// When the population is below the bound, or further above it than `headroom`.
+/// When the population is below the bound, or further above it than `headroom`; and when `why`
+/// is blank or `headroom` is zero, since either loosens the bound with nothing argued.
 pub fn floor_with_headroom(
     what: &str,
     population: usize,
@@ -393,6 +409,27 @@ mod tests {
             7,
             10,
             2,
+            "a reference upgrade",
+        );
+    }
+
+    /// Headroom with no argument beside it is refused, however small the distance: the reason is
+    /// the contract, and a blank one would print a trailing dash and loosen the ratchet in silence.
+    #[test]
+    #[should_panic(expected = "a headroom of 2 is passed with no argument")]
+    fn headroom_without_a_reason_is_refused() {
+        ceiling_with_headroom("pages a reference declines", 8, 10, 2, " ");
+    }
+
+    /// A headroom of none is the plain bound, which [`floor`] is; passing it here argues nothing.
+    #[test]
+    #[should_panic(expected = "a headroom of none is the plain bound")]
+    fn a_headroom_of_none_is_the_plain_bound() {
+        floor_with_headroom(
+            "pages a reference agreed on",
+            8,
+            8,
+            0,
             "a reference upgrade",
         );
     }

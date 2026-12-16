@@ -20,6 +20,7 @@ use pdf_model::view::{
     ScriptSite, WidgetState,
 };
 use pdf_script::{Budget, Ending, Engine, Event, Outcome, Realm, RefusalKind, Request};
+use std::time::{Duration, Instant};
 
 /// A text field's state.
 fn field(name: &str, value: &str) -> FieldState {
@@ -773,6 +774,43 @@ fn a_box_is_checked_where_the_value_names_its_on_state_and_checking_it_sets_that
         text.refusals.first().map(|refusal| refusal.member.as_str()),
         Some("Field.checkThisBox")
     );
+}
+
+/// A run whose work is inside one native call that calls back into script is out of the budgets'
+/// sight, and the engine stops waiting for it at its deadline rather than holding its caller for
+/// good: the run, and every run after it, is declined with the sentence (review 2483's J06,
+/// ADR 8122).
+#[test]
+fn an_engine_stops_waiting_for_a_run_at_its_deadline() {
+    let engine = Engine::new(Budget::FIELD_EVENT).with_deadline(Duration::from_millis(300));
+    let began = Instant::now();
+    let ran = engine.run_request(&request(
+        ScriptSite::Library,
+        "",
+        "[...Array(1e6)].forEach(function () { for (var i = 0; i < 99999; i++); });",
+        form(),
+    ));
+    let waited = began.elapsed();
+    let Ending::Declined(sentence) = &ran.ending else {
+        panic!("the run was not abandoned: {ran:?}");
+    };
+    assert!(
+        sentence.contains("did not finish within 300 ms"),
+        "{sentence}"
+    );
+    // The deadline, and not the run, decided when the caller had its answer; ten times the
+    // deadline is room for a loaded machine and a hundredth of the run.
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    let after = engine.run_request(&request(
+        ScriptSite::Field(Trigger::Calculate),
+        "Total",
+        "event.value = 1;",
+        Vec::new(),
+    ));
+    let Ending::Declined(after) = &after.ending else {
+        panic!("a later run reached the abandoned realm: {after:?}");
+    };
+    assert!(after.contains("scripts no longer run"), "{after}");
 }
 
 #[test]

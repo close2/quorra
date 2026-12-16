@@ -117,6 +117,16 @@ const MAX_LIBRARY: usize = 1024;
 /// with the same reason before it crosses.
 const MAX_HELD_BYTES: usize = 8 << 20;
 
+/// The index a timer's expression is held under in the worker, one slot that each new expression
+/// replaces.
+///
+/// `app.setTimeOut`'s `cExpr` is a script built at run time, often with a counter in it, so
+/// holding each text for the document's life would fill both tables — this runner's and the
+/// worker's [`MAX_HELD_BYTES`] and script count — with expressions that never run again, and then
+/// refuse every script not yet held, field scripts included. The slot is past every index
+/// [`State::next_index`] can reach before the worker's script count refuses it (ADR 8123).
+const TIMER_SLOT: u32 = u32::MAX;
+
 /// What starting the worker and its first run cost: RFC 0008 section 6.6's `script_open`.
 ///
 /// Measured where it happens, after the first present and never before it, because the worker is
@@ -222,6 +232,12 @@ struct State {
     held_bytes: usize,
     /// The index the next new script is given.
     next_index: u32,
+    /// The expression the running worker holds in [`TIMER_SLOT`]: the last timer's to cross, or
+    /// `None` where that is not known, after a refused run, so the next timer's crosses again.
+    timer: Option<String>,
+    /// The bytes [`Self::held_bytes`] counts for [`TIMER_SLOT`], which leave it with the next
+    /// expression to cross.
+    timer_bytes: usize,
     /// Every field this runner has been told of, as last told, by name: what a new worker's realm
     /// is told before its first run.
     fields: BTreeMap<String, FieldState>,
@@ -516,6 +532,8 @@ impl ScriptWorker {
                 state.host = Some(host);
                 state.held.clear();
                 state.held_bytes = 0;
+                state.timer = None;
+                state.timer_bytes = 0;
                 state.told = false;
                 state.spawns = state.spawns.saturating_add(1);
                 Ok(state.spawns > 1)
@@ -994,10 +1012,24 @@ impl ScriptWorker {
         report: &mut Vec<String>,
     ) -> Result<Exchanged, ()> {
         let text = std::mem::take(&mut request.script);
-        let (new_script, index) = if let Some(index) = state.held.get(&text) {
-            (None, *index)
+        let timer = site == ScriptSite::Timer;
+        let held = if timer {
+            (state.timer.as_ref() == Some(&text)).then_some(TIMER_SLOT)
         } else {
-            if state.held_bytes.saturating_add(text.len()) > MAX_HELD_BYTES {
+            state.held.get(&text).copied()
+        };
+        // A timer's expression leaves the slot as the next one arrives, on both sides.
+        let leaving = if timer { state.timer_bytes } else { 0 };
+        let (new_script, index) = if let Some(index) = held {
+            (None, index)
+        } else {
+            let index = if timer { TIMER_SLOT } else { state.next_index };
+            if state
+                .held_bytes
+                .saturating_sub(leaving)
+                .saturating_add(text.len())
+                > MAX_HELD_BYTES
+            {
                 report.push(format!(
                     "{subject} is not run: the script worker holds {} bytes of this document's \
                      scripts and it would take them past {MAX_HELD_BYTES}",
@@ -1005,7 +1037,7 @@ impl ScriptWorker {
                 ));
                 return Err(());
             }
-            (Some((state.next_index, text)), state.next_index)
+            (Some((index, text)), index)
         };
         let told = !request.fields.is_empty() || state.fields.is_empty();
         let run = Run {
@@ -1028,9 +1060,17 @@ impl ScriptWorker {
         let reply = self.send(state, site, subject, FRAME_RUN, &bytes, report)?;
         let spent = started.elapsed();
         if let Some((index, text)) = run.new_script {
-            state.held_bytes = state.held_bytes.saturating_add(text.len());
-            state.held.insert(text, index);
-            state.next_index = state.next_index.saturating_add(1);
+            state.held_bytes = state
+                .held_bytes
+                .saturating_sub(leaving)
+                .saturating_add(text.len());
+            if timer {
+                state.timer_bytes = text.len();
+                state.timer = Some(text);
+            } else {
+                state.held.insert(text, index);
+                state.next_index = state.next_index.saturating_add(1);
+            }
         }
         if told {
             state.told = true;
@@ -1045,6 +1085,11 @@ impl ScriptWorker {
             Reply::Outcome(outcome) => Ok(Exchanged::Finished(outcome)),
             Reply::Asked(question) => Ok(Exchanged::Asked(question)),
             Reply::Refused(sentence) => {
+                // A refusal may come before the worker held the text or after: which expression
+                // the slot holds is no longer known, and running it by index could run the last.
+                if timer {
+                    state.timer = None;
+                }
                 report.push(format!("{subject} is not run: {sentence}"));
                 Err(())
             }

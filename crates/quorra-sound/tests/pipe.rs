@@ -1,8 +1,9 @@
 //! The window's half and the helper's half over real pipes: once in process with a recording device,
-//! and once with the helper program itself, on whatever device this machine has — the build machine
-//! has none, so that run proves the program's protocol and its refusal, never a sound (ADR 3317).
+//! and once with the helper program itself (ADR 3317), on Linux on devices an ALSA configuration
+//! of the test's own names — alsa-lib's `null` PCM, which opens and plays anywhere, and a card no
+//! machine has — so that the open and the refusal are each judged rather than either accepted
+//! (ADR 8121). Neither is a sound anyone hears.
 
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -307,18 +308,82 @@ fn a_device_that_will_not_open_is_said_and_the_helper_ends() {
         .expect("every order was read");
 }
 
-/// The program itself: it either opens this machine's device and says its format, or says why it
-/// could not — and with its input closed it exits either way.
+/// The helper program started on an ALSA configuration this test writes, through a stand-in that
+/// sets `ALSA_CONFIG_PATH` and runs the real program: the device the program opens is the one the
+/// configuration names, never whatever this machine's default output is (ADR 8121).
+///
+/// alsa-lib reads the configuration again when a stream opens, so the directory that holds it is
+/// returned with the helper and removed when that is dropped, after the helper.
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::expect_used,
+    reason = "test code: a fixture that cannot be written fails the test that asked for it"
+)]
+fn helper_on(configuration: &str, name: &str) -> (Result<Helper, HelperError>, Written) {
+    let program = std::path::PathBuf::from(env!("CARGO_BIN_EXE_quorra-sound"));
+    let directory =
+        std::env::temp_dir().join(format!("quorra-sound-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a directory");
+    let directory = Written(directory);
+    let alsa = directory.0.join("alsa.conf");
+    std::fs::write(&alsa, configuration).expect("the configuration is written");
+    let stand_in = directory.0.join("quorra-sound");
+    runnable::write_runnable(
+        &stand_in,
+        format!(
+            "#!/bin/sh\nALSA_CONFIG_PATH='{}' exec '{}'\n",
+            alsa.display(),
+            program.display()
+        ),
+    )
+    .expect("written runnable");
+    (Helper::spawn(&stand_in), directory)
+}
+
+/// A directory this test wrote, removed when it is dropped.
+#[cfg(target_os = "linux")]
+struct Written(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Drop for Written {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The program itself opens the device it is given, says its format, and plays a pass to its end.
+///
+/// The device is alsa-lib's own `null` PCM, which takes whatever is written and discards it, so
+/// the run is the same on a desktop with a card and on a build machine with none: the open is
+/// judged, not one of two outcomes accepted (review 2482's I03, ADR 8121).
+#[cfg(target_os = "linux")]
 #[test]
-fn the_helper_program_answers_over_its_pipes() {
-    let program = PathBuf::from(env!("CARGO_BIN_EXE_quorra-sound"));
-    match Helper::spawn(&program) {
-        Ok(helper) => {
-            let format = helper.format();
-            assert!(format.rate > 0 && format.channels > 0, "{format:?}");
+fn the_helper_program_opens_the_device_it_is_given_and_plays_on_it() {
+    let (helper, _written) = helper_on("pcm.!default { type null }\n", "null");
+    let mut helper = helper.expect("the null device opens");
+    let format = helper.format();
+    assert!(format.rate > 0 && format.channels > 0, "{format:?}");
+    let samples = vec![0.0_f32; usize::from(format.channels) * 512];
+    sent(&mut helper, &samples).expect("sent");
+    let (ends, ended) = channel();
+    helper
+        .play(0, u64::MAX, ended_into(ends, 1))
+        .expect("the pass starts on the null device");
+    let (which, _) = next(&ended).expect("the pass ends");
+    assert_eq!(which, 1);
+}
+
+/// And a device that cannot be opened is said in a sentence of the program's, rather than a
+/// pass: the configuration names a card no machine has.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_helper_program_says_why_a_device_it_is_given_does_not_open() {
+    let (refused, _written) = helper_on("pcm.!default { type hw card 31 device 31 }\n", "absent");
+    match refused {
+        Err(HelperError::NoDevice(why)) => {
+            assert!(why.contains("audio output device"), "{why}");
         }
-        Err(HelperError::NoDevice(why)) => assert!(why.chars().next().is_some()),
-        Err(other) => panic!("the helper neither opened a device nor said why not: {other}"),
+        other => panic!("a card that is not there opened: {other:?}"),
     }
 }
 

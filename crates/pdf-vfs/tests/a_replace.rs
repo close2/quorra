@@ -225,6 +225,10 @@ fn attribute(path: &Path, name: &str) -> Vec<u8> {
     value
 }
 
+/// The variable whose presence accepts a run by a process of one group only, in which the
+/// group's keeping is not judged.
+const ONE_GROUP: &str = "PDFVIEWER_VFS_ONE_GROUP";
+
 /// A group this process belongs to besides the one a new file is given, if it has one.
 fn another_group(given: u32) -> Option<u32> {
     let status = std::fs::read_to_string("/proc/self/status").expect("status");
@@ -248,7 +252,18 @@ fn the_replacement_keeps_the_group_the_acl_and_the_extended_attributes() {
     if let Some(group) = group {
         std::os::unix::fs::chown(&document, None, Some(group)).expect("a group of ours");
     } else {
-        eprintln!("this process belongs to one group only, so the group is not exercised");
+        // A new file is given `given` whatever the commit does, so with no other group the
+        // assertion on the group below holds unmade: that fails here unless it is accepted by
+        // name, and is said either way (ADR 8117).
+        assert!(
+            std::env::var_os(ONE_GROUP).is_some(),
+            "this process belongs to one group only, so a kept group cannot be told from a given \
+             one; run it as a member of a second group, or set {ONE_GROUP}=1 to accept a run \
+             that does not judge it"
+        );
+        println!(
+            "not judged: the group's keeping, since {ONE_GROUP} accepts a process of one group"
+        );
     }
     rustix::fs::setxattr(
         &document,
