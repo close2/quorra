@@ -2,7 +2,7 @@
 //! keep every outline segment for segment (ADR 7445).
 //!
 //! [`super::conformance::charstrings::judge`] names each departure of a charstring from chapters
-//! 6 and 8. Two kinds of them can be written out of a program without moving one point of one
+//! 6 and 8. Four kinds of them can be written out of a program without moving one point of one
 //! outline, because what they break is not the outline:
 //!
 //! - **`hstem3` or `vstem3` against section 6.4's restrictions** (pages 53 and 54): zones of
@@ -31,6 +31,13 @@
 //!   one `return` between them aside, which moves nothing. An entry whose last command is a call
 //!   of such an entry finishes the glyph the same way, and is written ending with `return` after
 //!   that call. [`HintsRestated::returning`] counts the entries.
+//! - **`vmoveto` or `hmoveto` inside a Flex sequence** (section 8.3, pages 75 to 77, gives every
+//!   point of the sequence as an `rmoveto`; ADR 8022). Section 6.4 defines `dy vmoveto` as the
+//!   move `0 dy rmoveto` makes and `dx hmoveto` as `dx 0 rmoveto`'s, so each is written as that
+//!   `rmoveto`: the same point, given in the form the sequence reads. A sequence is the glyph's
+//!   run from a call of `Subrs` 1 to the next call of `Subrs` 0, the entries section 8.4 fixes;
+//!   a move of either kind there in a `Subrs` entry is left, and the caller refuses it.
+//!   [`HintsRestated::flex_moves`] counts the moves.
 //!
 //! Every other departure is left to the caller to refuse by name: an entry that runs out without
 //! `return` or `endchar`, one called where commands follow the call, one reached only by an index
@@ -50,6 +57,15 @@ const HSTEM3: u16 = 0x0c02;
 /// Pages 50 and 51: `endchar`, and `seac`, which ends a charstring as `endchar` does.
 const ENDCHAR: u16 = 14;
 const SEAC: u16 = 0x0c06;
+/// Section 6.4: `vmoveto`, `rmoveto` and `hmoveto`.
+const VMOVETO: u16 = 4;
+const RMOVETO: u8 = 21;
+const HMOVETO: u16 = 22;
+/// Section 6.2: the number 0, in the one byte 139 encodes it as.
+const ZERO: u8 = 139;
+/// Section 8.4: the `Subrs` entries that open and close a Flex sequence.
+const FLEX_OPENS: i64 = 1;
+const FLEX_CLOSES: i64 = 0;
 /// Section 6.4 and chapter 8: `callsubr` and `return`.
 const CALLSUBR: u16 = 10;
 const RETURN: u16 = 11;
@@ -65,6 +81,8 @@ pub(super) struct Wanted {
     pub(super) vertical: bool,
     /// How the charstrings' ends are restated.
     pub(super) endings: Endings,
+    /// Every `vmoveto` and `hmoveto` inside a glyph's Flex sequence written as an `rmoveto`.
+    pub(super) flex_moves: bool,
 }
 
 /// The restatements of where a charstring ends (section 6.4's `endchar`, chapter 8's `return`).
@@ -87,26 +105,30 @@ pub struct HintsRestated {
     pub trailing: usize,
     /// The `Subrs` entries that finished the glyph, written ending with `return` (chapter 8).
     pub returning: usize,
+    /// The `vmoveto` and `hmoveto` commands inside a Flex sequence written as `rmoveto`s
+    /// (section 8.3), each the same point.
+    pub flex_moves: usize,
 }
 
 impl HintsRestated {
     /// Whether nothing was restated.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.stem_threes == 0 && self.trailing == 0 && self.returning == 0
+        self.stem_threes == 0 && self.trailing == 0 && self.returning == 0 && self.flex_moves == 0
     }
 }
 
 /// The decrypted text after its random bytes, `text`, with its charstrings restated as `wanted`
 /// says; `None` where a command to restate does not stand on six literal numbers or would write
-/// overlapping zones, a `Subrs` entry to end with `return` cannot be, or a charstring does not
+/// overlapping zones, a move inside a Flex sequence does not stand on one literal number, a `Subrs` entry to end with `return` cannot be, or a charstring does not
 /// decode.
 pub(super) fn restated(text: &[u8], wanted: Wanted) -> Option<(Vec<u8>, HintsRestated)> {
-    let (text, mut done) = if wanted.horizontal || wanted.vertical || wanted.endings.trailing {
-        stems_restated(text, wanted)?
-    } else {
-        (text.to_vec(), HintsRestated::default())
-    };
+    let (text, mut done) =
+        if wanted.horizontal || wanted.vertical || wanted.endings.trailing || wanted.flex_moves {
+            stems_restated(text, wanted)?
+        } else {
+            (text.to_vec(), HintsRestated::default())
+        };
     if !wanted.endings.returning {
         return Some((text, done));
     }
@@ -382,6 +404,7 @@ fn charstring_restated(
     let mut written = Vec::with_capacity(body.len().saturating_add(8));
     let mut operands: Vec<(i64, std::ops::Range<usize>)> = Vec::new();
     let mut changed = false;
+    let mut in_flex = false;
     for item in &items {
         match item {
             Item::Number(value, range) => {
@@ -394,7 +417,24 @@ fn charstring_restated(
                     VSTEM3 if wanted.vertical => Some(VSTEM),
                     _ => None,
                 };
-                if let Some(one) = one {
+                let moved =
+                    matches!(*command, VMOVETO | HMOVETO) && glyph && in_flex && wanted.flex_moves;
+                if moved {
+                    let [(_, operand)] = operands.as_slice() else {
+                        return None;
+                    };
+                    if *command == VMOVETO {
+                        // `dy vmoveto` is `0 dy rmoveto`: the 0 goes in front of the operand.
+                        written.truncate(written.len().checked_sub(operand.len())?);
+                        written.push(ZERO);
+                        written.extend_from_slice(body.get(operand.clone())?);
+                    } else {
+                        written.push(ZERO);
+                    }
+                    written.push(RMOVETO);
+                    done.flex_moves = done.flex_moves.saturating_add(1);
+                    changed = true;
+                } else if let Some(one) = one {
                     let [a, b, c] = three_zones(&operands)?;
                     // The six numbers were written as read; the command goes after each pair.
                     let first = operands.first()?.1.start;
@@ -408,6 +448,13 @@ fn charstring_restated(
                     changed = true;
                 } else {
                     written.extend_from_slice(body.get(range.clone())?);
+                }
+                if *command == CALLSUBR {
+                    match operands.last() {
+                        Some((FLEX_OPENS, _)) => in_flex = true,
+                        Some((FLEX_CLOSES, _)) => in_flex = false,
+                        _ => {}
+                    }
                 }
                 operands.clear();
                 if matches!(*command, ENDCHAR | SEAC)

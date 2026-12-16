@@ -39,9 +39,14 @@
 //!   null procedures where Flex is unused and section 8.1's entry 3 for an interpreter that does
 //!   not discard hints. Every interpreter reads entries 0 to 3 by their meaning, so no charstring
 //!   reads the array and no outline moves. A program calling Flex with no array is refused by name.
+//! - **A blues array of integers written as reals, and a `vmoveto` or `hmoveto` inside a Flex
+//!   sequence**, which `pdf_font::type1::with_format_followed` restates too (ADRs 8021 and 8022):
+//!   `-10.000` written `-10`, the number the producer wrote, where sections 5.3 to 5.5 have the
+//!   arrays hold integers; and `dy vmoveto` written `0 dy rmoveto`, the same point, where section
+//!   8.3 gives every point of the sequence as an `rmoveto`. No zone and no point changes.
 //! - **Every other departure is refused by name**, with the section it breaks: what such a program
 //!   states — a `BlueScale` past section 5.6's restriction, zones closer than section 5.8 allows,
-//!   a real where Figure 2b gives an integer, a `lenIV` no edition defines, a charstring read and
+//!   a real with a fraction where Figure 2b gives an integer, a `lenIV` no edition defines, a charstring read and
 //!   never defined — is the producer's value, and choosing another would be this converter's
 //!   decision rather than its producer's.
 
@@ -69,8 +74,9 @@ const NOT_FOLLOWED: &str = "an embedded Type 1 program departs from the structur
      endchar written ending with return where every glyph calls it last, the endchar after the \
      call, and an OtherSubrs array of its Appendix 3's null procedures and its section 8.1's \
      entry 3 that declines to replace hints written where the charstrings call hint replacement \
-     and no Flex and the program defines none. This program departs \
-     otherwise, at the place the cause names, and the value it states there is the producer's, so \
+     and no Flex and the program defines none, a blues array's integers written as reals written \
+     as those integers, and a vmoveto or hmoveto inside a Flex sequence written as the rmoveto \
+     its section 6.4 makes it. This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so \
      choosing another would be this converter's decision rather than its producer's";
 
 /// Why a program that would be restated is not: a stream not of its own, or not decoded here.

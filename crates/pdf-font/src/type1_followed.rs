@@ -26,10 +26,15 @@
 //!   Flex with no array keeps its departure: Flex's procedures compute the curve, and the only
 //!   ones the specification prints are Adobe's own, licensed on a condition about the outlines that
 //!   this module cannot know.
+//! - **A blues array whose numbers are integers written as reals** (section 5.3 has `BlueValues`
+//!   hold integers, sections 5.4 and 5.5 the other three arrays likewise; ADR 8021). `-10.000` and
+//!   `-10` are one number: written without the fraction, each element states the value it stated,
+//!   so the zones and everything a rasterizer computes from them are the producer's. An element
+//!   with a fraction other than zeros is another zone, and keeps its departure.
 //!
 //! Every other departure states something the specification does not let this module know — a
 //! `BlueScale` past its restriction, zones closer than `BlueFuzz` allows, a real where an integer
-//! stands, a `lenIV` no edition defines, a charstring never defined — and is answered
+//! stands with a fraction, a `lenIV` no edition defines, a charstring never defined — and is answered
 //! [`NotFollowed::Departs`], naming it. Choosing what such a program meant would be a decision
 //! this crate has no ground for.
 //!
@@ -126,6 +131,15 @@ fn given_entry(fault: &Fault) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// The blues array `fault` names as holding something other than integers, which this module
+/// writes as integers where each element is one (sections 5.3 to 5.5).
+fn blues_key(fault: &Fault) -> Option<&'static str> {
+    match fault {
+        Fault::BluesNotIntegers(key) => Some(key),
+        _ => None,
+    }
+}
+
 /// Whether `fault` is of the fixed-content portion (section 2.3).
 fn of_fixed_content(fault: &Fault) -> bool {
     matches!(
@@ -198,6 +212,8 @@ fn wanted(found: &[charstrings::Departure]) -> Result<Wanted, NotFollowed> {
             }
             RunFault::AfterEndchar if departure.subr.is_none() => wanted.endings.trailing = true,
             RunFault::SubroutineWithoutReturn => wanted.endings.returning = true,
+            // Section 6.4's `vmoveto` 4 and `hmoveto` 22, in a glyph's own charstring.
+            RunFault::FlexCommand(4 | 22) if departure.subr.is_none() => wanted.flex_moves = true,
             _ => return Err(NotFollowed::Runs(departure.clone())),
         }
     }
@@ -279,8 +295,13 @@ fn with_other_subrs_given(
     if runs.flex || !matches!(runs.reach, Reach::Whole { .. }) {
         return Ok(followed);
     }
-    let given = restated(written, written_portions, &[OTHER_SUBRS_DECLINING], false)
-        .ok_or_else(|| NotFollowed::Runs(absent.clone()))?;
+    let given = restated(
+        written,
+        written_portions,
+        (&[OTHER_SUBRS_DECLINING], &[]),
+        false,
+    )
+    .ok_or_else(|| NotFollowed::Runs(absent.clone()))?;
     if let Some(departure) = judge(&given.program, given.portions())
         .departures
         .into_iter()
@@ -305,7 +326,9 @@ fn with_structure_followed(
         return Ok(None);
     };
     if let Some(other) = judged.departures.iter().find(|departure| {
-        given_entry(&departure.fault).is_none() && !of_fixed_content(&departure.fault)
+        given_entry(&departure.fault).is_none()
+            && blues_key(&departure.fault).is_none()
+            && !of_fixed_content(&departure.fault)
     }) {
         return Err(NotFollowed::Departs(other.clone()));
     }
@@ -319,11 +342,16 @@ fn with_structure_followed(
         .iter()
         .filter_map(|departure| given_entry(&departure.fault))
         .collect();
+    let blues: Vec<&str> = judged
+        .departures
+        .iter()
+        .filter_map(|departure| blues_key(&departure.fault))
+        .collect();
     let fixed_too = judged
         .departures
         .iter()
         .any(|departure| of_fixed_content(&departure.fault));
-    let restated = restated(program, portions, &entries, fixed_too)
+    let restated = restated(program, portions, (&entries, &blues), fixed_too)
         .ok_or_else(|| NotFollowed::Departs(first.clone()))?;
     if let Some(departure) = judge(&restated.program, restated.portions())
         .departures
@@ -339,13 +367,14 @@ fn with_structure_followed(
 }
 
 /// The program written again: the clear text as it was, the encrypted portion with `entries`
-/// added to its Private dictionary, and the fixed content as section 2.3 gives it where
-/// `fixed_too`, or as it was. `None` where the encrypted portion is not binary, or its Private
-/// dictionary does not open as `/Private <size> dict dup begin`.
+/// added to its Private dictionary and the `blues` arrays' elements written as integers, and the
+/// fixed content as section 2.3 gives it where `fixed_too`, or as it was. `None` where the
+/// encrypted portion is not binary, its Private dictionary does not open as
+/// `/Private <size> dict dup begin`, or a blues array holds an element that is no integer.
 fn restated(
     program: &[u8],
     portions: Portions,
-    entries: &[(&str, &str)],
+    (entries, blues): (&[(&str, &str)], &[&str]),
     fixed_too: bool,
 ) -> Option<FormatFollowed> {
     let clear_end = portions.clear;
@@ -353,7 +382,7 @@ fn restated(
     let clear = program.get(..clear_end)?;
     let cipher = program.get(clear_end..encrypted_end)?;
     let fixed = program.get(encrypted_end..)?;
-    let encrypted = if entries.is_empty() {
+    let encrypted = if entries.is_empty() && blues.is_empty() {
         cipher.to_vec()
     } else {
         // Section 7.2 tells the forms apart by the first four bytes: a hexadecimal portion is
@@ -361,8 +390,14 @@ fn restated(
         if cipher.get(..4)?.iter().all(u8::is_ascii_hexdigit) {
             return None;
         }
-        let plain = decrypt(cipher, EEXEC_KEY);
-        encrypt(&with_entries(&plain, entries)?, EEXEC_KEY)
+        let mut plain = decrypt(cipher, EEXEC_KEY);
+        for key in blues {
+            plain = with_integer_blues(&plain, key)?;
+        }
+        if !entries.is_empty() {
+            plain = with_entries(&plain, entries)?;
+        }
+        encrypt(&plain, EEXEC_KEY)
     };
     let fixed: Vec<u8> = if fixed_too {
         fixed_content()
@@ -428,6 +463,87 @@ fn with_entries(plain: &[u8], entries: &[(&str, &str)]) -> Option<Vec<u8>> {
     }
     written.extend_from_slice(plain.get(opened.begun..)?);
     Some(written)
+}
+
+/// The decrypted text with the elements of the Private dictionary's array `key` written as
+/// integers; `None` where the array is not found before the first charstring is defined, is not
+/// bracketed, or holds an element that is neither an integer nor one written with a fraction of
+/// zeros.
+fn with_integer_blues(plain: &[u8], key: &str) -> Option<Vec<u8>> {
+    let begun = private_opened(plain)?.begun;
+    // Section 2.4 defines the charstrings after the Private dictionary's other entries; the text
+    // before the first of them holds no binary bytes a key could be mistaken in.
+    let tail = plain.get(begun..)?;
+    let entries_end = [&b"/Subrs"[..], b"/CharStrings"]
+        .iter()
+        .filter_map(|name| tail.windows(name.len()).position(|window| window == *name))
+        .min()
+        .map_or(plain.len(), |at| begun.saturating_add(at));
+    let entries = plain.get(begun..entries_end)?;
+    let name = format!("/{key}");
+    let named = entries
+        .windows(name.len())
+        .enumerate()
+        .find_map(|(at, window)| {
+            let follows = entries.get(at.checked_add(name.len())?).copied()?;
+            (window == name.as_bytes() && (is_white(follows) || is_delimiter(follows)))
+                .then_some(at)
+        })?;
+    let after_name = begun.checked_add(named)?.checked_add(name.len())?;
+    let opening = after_name.checked_add(
+        plain
+            .get(after_name..)?
+            .iter()
+            .position(|byte| !is_white(*byte))?,
+    )?;
+    let close = match plain.get(opening)? {
+        b'[' => b']',
+        b'{' => b'}',
+        _ => return None,
+    };
+    let inside = opening.checked_add(1)?;
+    let closing = inside.checked_add(
+        plain
+            .get(inside..)?
+            .iter()
+            .position(|byte| *byte == close)?,
+    )?;
+    let mut written = plain.get(..inside)?.to_vec();
+    for token in plain
+        .get(inside..closing)?
+        .split(|byte| is_white(*byte))
+        .filter(|token| !token.is_empty())
+    {
+        written.push(b' ');
+        written.extend_from_slice(integer_written(token)?);
+    }
+    written.push(b' ');
+    written.extend_from_slice(plain.get(closing..)?);
+    Some(written)
+}
+
+/// `token` as an integer: itself where it is one, its digits before the point where everything
+/// after the point is a zero, `None` otherwise: a real whose fraction is zeros states the
+/// integer's value, the number the producer wrote.
+fn integer_written(token: &[u8]) -> Option<&[u8]> {
+    // not a repair: a token with no minus sign is its own unsigned digits.
+    let unsigned = token.strip_prefix(b"-").unwrap_or(token);
+    let (whole, fraction) = match unsigned.iter().position(|byte| *byte == b'.') {
+        Some(point) => (
+            unsigned.get(..point)?,
+            unsigned.get(point.checked_add(1)?..)?,
+        ),
+        None => (unsigned, &b""[..]),
+    };
+    let digits = !whole.is_empty() && whole.iter().all(u8::is_ascii_digit);
+    if !digits || fraction.iter().any(|byte| *byte != b'0') {
+        return None;
+    }
+    token.get(
+        ..token
+            .len()
+            .checked_sub(unsigned.len().checked_sub(whole.len())?)?,
+    )
 }
 
 /// Where the Private dictionary opens in the decrypted text.

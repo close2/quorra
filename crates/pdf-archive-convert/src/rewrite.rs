@@ -763,10 +763,12 @@ pub enum Rewrite {
     /// by leaving out a Private dictionary entry the specification gives the one value of, or by a
     /// fixed-content portion other than its 512 zeros and `cleartomark`, states them as the
     /// specification gives them; a `Subrs` entry that finished the glyph with `endchar` ends with
-    /// `return`, the `endchar` after each call of it.
+    /// `return`, the `endchar` after each call of it; a blues array's integers written as reals
+    /// are written as integers, and a `vmoveto` or `hmoveto` inside a Flex sequence as its
+    /// `rmoveto`.
     ///
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
-    /// Table 124; every glyph draws the outline it drew (ADRs 7325 and 7910).
+    /// Table 124; every glyph draws the outline it drew (ADRs 7325, 7910, 8021 and 8022).
     Type1FontFormatFollowed,
     /// Every embedded TrueType or OpenType program that departed from the sfnt format only in its
     /// font directory — its search fields, the order of its records, a table off its four-byte
@@ -1916,8 +1918,10 @@ impl Rewrite {
                  the specification gives them, and a subroutine that finished the glyph with \
                  endchar ends with return, the endchar after each call of it, and one that \
                  called hint replacement with no OtherSubrs array is given one that declines \
-                 to replace hints, which no charstring reads, so every glyph it draws is \
-                 unchanged"
+                 to replace hints, which no charstring reads; a blues array's integers written \
+                 as reals are written as integers, and a vmoveto or hmoveto inside a Flex \
+                 sequence as the rmoveto it moves as, so every zone, every point and every \
+                 glyph it draws is unchanged"
             }
             Self::SfntFontFormatFollowed => {
                 "an embedded TrueType or OpenType program whose font directory departed from the \

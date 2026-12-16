@@ -566,3 +566,135 @@ fn flex_with_no_other_subrs_is_refused_by_name() {
         other => panic!("expected a refusal, found {other:?}"),
     }
 }
+
+/// Section 5.3 has `BlueValues` hold integers, and sections 5.4 and 5.5 the other blues arrays.
+/// `issue845r.pdf`'s program states `[-10.000 0.000 515.000 …]` and `[-222.000 -216.000]`: the
+/// same integers written as reals, so each is written without its fraction and the zones are the
+/// producer's (ADR 8021).
+#[test]
+fn blues_written_as_reals_with_no_fraction_are_written_as_integers() {
+    let private = "/BlueValues [-10.000 0.0 500 510.] def\n/OtherBlues[-200.000 -190]def\n\
+        /MinFeature {16 16} def\n/password 5839 def\n";
+    let (data, portions) = program(private, &zeros());
+    let found = judge(&data, portions);
+    assert_eq!(
+        found
+            .departures
+            .iter()
+            .map(|departure| departure.fault.clone())
+            .collect::<Vec<_>>(),
+        [
+            Fault::BluesNotIntegers("BlueValues"),
+            Fault::BluesNotIntegers("OtherBlues")
+        ]
+    );
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("a departure to restate");
+    let text = decrypted(&restated.program, restated.lengths);
+    assert!(holds(&text, "/BlueValues [ -10 0 500 510 ] def"));
+    assert!(holds(&text, "/OtherBlues[ -200 -190 ]def"));
+    let [clear, encrypted, fixed] = restated.lengths;
+    let written = Portions {
+        clear,
+        encrypted,
+        fixed_included: fixed > 0,
+    };
+    assert!(judge(&restated.program, written).conforms());
+}
+
+/// A blues element with a fraction other than zeros is another zone than any integer: the
+/// program is refused by name, unchanged.
+#[test]
+fn a_blues_element_with_a_fraction_is_refused_by_name() {
+    let private = "/BlueValues [-10.5 0 500 510] def\n/MinFeature {16 16} def\n\
+        /password 5839 def\n";
+    let (data, portions) = program(private, &zeros());
+    match with_format_followed(&data, portions) {
+        Err(NotFollowed::Departs(departure)) => {
+            assert_eq!(departure.fault, Fault::BluesNotIntegers("BlueValues"));
+        }
+        other => panic!("expected a refusal, found {other:?}"),
+    }
+}
+
+/// Section 6.4's `rmoveto` (21), `hmoveto` (22) and `vmoveto` (4), and `rlineto` (5).
+const RMOVETO: u8 = 21;
+const HMOVETO: u8 = 22;
+const VMOVETO: u8 = 4;
+const RLINETO: u8 = 5;
+
+/// A rectangle whose bottom edge is a Flex sequence (section 8.3): from (100, 0) to (400, 0)
+/// through a joining point at (250, −5), its moves written by `form`, which is given each move's
+/// `dx` and `dy` and writes the command.
+fn rectangle_with_flex(form: &dyn Fn(i32, i32) -> Vec<u8>) -> Vec<u8> {
+    let (opening, _) = rectangle_split();
+    let mut body = [opening, number(100), number(0), vec![RMOVETO]].concat();
+    body.extend(number(1));
+    body.push(CALLSUBR);
+    // The reference point, then the two curves' six points, each relative to the one before.
+    for (dx, dy) in [
+        (150, 0),
+        (-100, 0),
+        (0, -5),
+        (100, 0),
+        (100, 0),
+        (0, 5),
+        (50, 0),
+    ] {
+        body.extend(form(dx, dy));
+        body.extend(number(2));
+        body.push(CALLSUBR);
+    }
+    for value in [50, 400, 0, 0] {
+        body.extend(number(value));
+    }
+    body.push(CALLSUBR);
+    for (dx, dy) in [(0, 700), (-300, 0)] {
+        body.extend(number(dx));
+        body.extend(number(dy));
+        body.push(RLINETO);
+    }
+    body.extend([9, ENDCHAR]);
+    body
+}
+
+/// Section 8.3 gives every point of a Flex sequence as an `rmoveto`. `issue2462.pdf`'s
+/// `/Euro.taboldstyle` writes some as `vmoveto`, which section 6.4 makes the same move as
+/// `0 dy rmoveto`: each such move is written as that `rmoveto`, and the program states, byte for
+/// byte, what one writing `rmoveto` throughout states (ADR 8022).
+#[test]
+fn a_vmoveto_or_hmoveto_inside_flex_is_written_as_the_rmoveto_it_moves_as() {
+    let subrs = first_four_and_stems();
+    let subrs: Vec<&[u8]> = subrs.iter().map(Vec::as_slice).collect();
+    let private = format!("{PRIVATE}/OtherSubrs [{{}} {{}} {{}} {{pop 3}}] def\n");
+    let relative = |dx: i32, dy: i32| [number(dx), number(dy), vec![RMOVETO]].concat();
+    let shortened = |dx: i32, dy: i32| match (dx, dy) {
+        (0, dy) => [number(dy), vec![VMOVETO]].concat(),
+        (dx, 0) => [number(dx), vec![HMOVETO]].concat(),
+        (dx, dy) => relative(dx, dy),
+    };
+    let (wanted, wanted_portions) =
+        program_calling(&private, &zeros(), &subrs, &rectangle_with_flex(&relative));
+    assert!(charstrings::judge(&wanted, wanted_portions).conforms());
+    let (data, portions) =
+        program_calling(&private, &zeros(), &subrs, &rectangle_with_flex(&shortened));
+    let found = charstrings::judge(&data, portions);
+    assert!(
+        found
+            .departures
+            .iter()
+            .all(|departure| matches!(departure.fault, RunFault::FlexCommand(4 | 22))),
+        "{:?}",
+        found.departures
+    );
+    assert_ne!(found.departures, []);
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("a departure to restate");
+    assert_eq!(restated.hints.flex_moves, 7);
+    assert_eq!(
+        decrypted(&restated.program, restated.lengths),
+        decrypted(&wanted, [CLEAR.len(), wanted_portions.encrypted, 0])
+    );
+}
