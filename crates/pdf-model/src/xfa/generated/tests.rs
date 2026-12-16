@@ -230,3 +230,63 @@ fn rich_text_s_decoration_is_drawn_under_and_through_its_run() {
         );
     }
 }
+
+/// Page 63's rule leader, drawn by ADR 1660's choices: "H\tH" in 10-point Helvetica with a stop
+/// at one inch (page 61) leaves the room from the first `H`'s end, 7.22 points in (§9.2.4), to the
+/// stop; `rule(solid 1pt)` fills it with one bar centred on the baseline, a point thick, in the
+/// text's colour, and `rule(dashed 1pt)` with dashes two points long in cycles of four, whole
+/// ones only, counted from the margin: the first at 8 points in (the first cycle that starts past
+/// 7.22) and the last at 68, its cycle ending at the stop. Neither page states an example with a
+/// rule; this is Example 2.17's form with a rule as its leader.
+#[test]
+fn a_rule_leader_is_drawn_across_its_room_in_the_text_s_colour() {
+    let draw = |name: &str, y: &str, rule: &str| {
+        format!(
+            "<draw name=\"{name}\" x=\"1in\" y=\"{y}\"><font typeface=\"Helvetica\" \
+             size=\"10pt\"/><para tabStops=\"left leader({rule}) 1in\"/><value><text>H\tH\
+             </text></value></draw>"
+        )
+    };
+    let document = form(
+        LETTER,
+        &(draw("S", "1in", "rule(solid 1pt)") + &draw("D", "2in", "rule(dashed 1pt)")),
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    assert_eq!(generated.declined, []);
+    let bars: Vec<pdf_render::Rect> = generated
+        .list
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            Command::Fill {
+                path,
+                transform,
+                paint: Paint::Solid(colour),
+                ..
+            } if near(transform.a, 1.0) => {
+                assert_eq!(*colour, Color::BLACK);
+                path.bounds(*transform)
+            }
+            _ => None,
+        })
+        .collect();
+    let solid_baseline = 11.0 * IN - (IN + 10.0);
+    let dashed_baseline = 11.0 * IN - (2.0 * IN + 10.0);
+    let mut expected = vec![(IN + 7.22, 2.0 * IN, solid_baseline)];
+    expected.extend((2..18_u8).map(|cycle| {
+        let at = IN + 4.0 * f32::from(cycle);
+        (at, at + 2.0, dashed_baseline)
+    }));
+    assert_eq!(bars.len(), expected.len(), "{bars:?}");
+    for (bar, (from, to, baseline)) in bars.iter().zip(expected) {
+        assert!(
+            near(bar.min.x, from)
+                && near(bar.max.x, to)
+                && near(bar.min.y, baseline - 0.5)
+                && near(bar.max.y, baseline + 0.5),
+            "{bar:?} is not {from}..{to} about {baseline}"
+        );
+    }
+}

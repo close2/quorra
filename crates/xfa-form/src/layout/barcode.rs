@@ -171,6 +171,7 @@ impl Plan {
                         baseline,
                         advance: width,
                         decoration: super::Decoration::default(),
+                        rule: None,
                     }
                 });
                 (

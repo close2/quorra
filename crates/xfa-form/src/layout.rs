@@ -85,8 +85,8 @@
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
 //! layout does not read — rich text — an inline caption before a
-//! content that is not text, `radix` alignment, a tab stop's rule leader or its leader aligned
-//! to the page, and a broken line holding a character whose UAX #14 class page 56's breaking does
+//! content that is not text, `radix` alignment, a tab stop's leader aligned to the page, and a
+//! broken line holding a character whose UAX #14 class page 56's breaking does
 //! not read. A choice list displayed open (page 653) is placed closed and said to be; a check box with no `items` has no on value to read (page 759) and is said to be. A
 //! signature widget is its frame with no content (page 1517 leaves its content to the
 //! implementation) and is named in [`Layout::signatures`], because the signed state it displays
@@ -106,7 +106,7 @@ pub use barcode::{BarcodeRefusal, PlacedBarcode};
 use crate::locale::LocaleSet;
 use crate::merge::{BoundItems, FormDom, FormNode, Property};
 use crate::rich_text::markup::{Embed, EmbedKind};
-use crate::rich_text::style::Underline;
+use crate::rich_text::style::{RuleStyle, Underline};
 use crate::template::{
     Border, BoxModel, Caption, Class, Container, Draw, Figure, Fixed, Font, HAlign, ImageContent,
     Margin, Mark, Member, Para, Placement, Presence, Rgb, Shape, Strategy, Template, VAlign,
@@ -241,6 +241,28 @@ pub struct TextRun {
     /// The lines drawn with it: rich text's `text-decoration` (chapter 27, page 1208); plain text
     /// states none.
     pub decoration: Decoration,
+    /// The rule a tab stop's leader draws across the room before the stop (page 63), where this
+    /// run is that room: its text is empty, and the rule runs from [`Self::x`] across
+    /// [`Self::advance`] on [`Self::baseline`] in the font's colour.
+    pub rule: Option<LeaderRule>,
+}
+
+/// A tab leader's rule (XFA 3.3 pages 63–64): `rule(ruleStyle [ruleThickness])`, "drawn in the
+/// current text color" across the room before the stop, the leader's text sharing "the same
+/// baseline as the text that precedes and follows it". Where the rule lies against the baseline,
+/// and how long a dash or a dot is, the pages do not state, and the host that draws it chooses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeaderRule {
+    /// `ruleStyle`: `solid`, `dashed` or `dotted`, `double`, `groove` and `ridge` read as solid,
+    /// which page 64 permits.
+    pub style: RuleStyle,
+    /// `ruleThickness` in points, where the stop states one; where it states none the host draws
+    /// the rule as thick as its underline.
+    pub thickness: Option<f64>,
+    /// How far the room starts from the margin the stops are measured from: a dashed or dotted
+    /// rule's repetitions are counted from that margin, so that leaders on different lines line
+    /// up, as the text leaders' are (page 65's `leaderAlignment` `none`, ADR 1722).
+    pub from_margin: f64,
 }
 
 /// The lines chapter 27's `text-decoration` draws with a run (page 1208): "Underlining is
@@ -529,7 +551,7 @@ struct Line {
     reach: f64,
     first: bool,
     last: bool,
-    tabbed: Option<Vec<(String, f64, f64)>>,
+    tabbed: Option<Vec<rich::TabbedRun>>,
 }
 
 /// An object's own text measured: plain, in one font and paragraph, or rich.
@@ -1684,7 +1706,6 @@ impl Run<'_> {
             (para.h_align == HAlign::Radix).then_some(
                 "aligns its text on the radix (page 60), which this layout does not set yet",
             ),
-            (text.contains('\t') && rich::ruled(&para.tab_stops)).then_some(rich::RULE_LEADER),
             (text.contains('\t') && para.leader_to_page).then_some(LEADER_TO_PAGE),
         ];
         for what in unset.into_iter().flatten() {
@@ -1797,7 +1818,7 @@ impl Run<'_> {
         laid.into_iter()
             .enumerate()
             .map(|(at, line)| Line {
-                text: line.runs.iter().map(|run| run.0.as_str()).collect(),
+                text: line.runs.iter().map(|run| run.text.as_str()).collect(),
                 advance: line.advance,
                 reach: line.reach,
                 first: first && at == 0,
@@ -1835,14 +1856,15 @@ impl Run<'_> {
             // A line that holds a tab is set from its margin, its stops being distances from it
             // (ADR 7869).
             if let Some(tabbed) = line.tabbed {
-                runs.extend(tabbed.into_iter().map(|(text, x, advance)| {
+                runs.extend(tabbed.into_iter().map(|placed| {
                     let run = TextRun {
-                        text,
+                        text: placed.text,
                         font: font.clone(),
-                        x: left + x,
+                        x: left + placed.x,
                         baseline,
-                        advance,
+                        advance: placed.advance,
                         decoration: Decoration::default(),
+                        rule: placed.rule,
                     };
                     (run, paragraph)
                 }));
@@ -1870,6 +1892,7 @@ impl Run<'_> {
                     baseline,
                     advance: line.advance,
                     decoration: Decoration::default(),
+                    rule: None,
                 },
                 paragraph,
             ));
@@ -1915,6 +1938,7 @@ impl Run<'_> {
                 baseline,
                 advance,
                 decoration: Decoration::default(),
+                rule: None,
             });
             x += advance + spaces * blank;
         }
@@ -2028,9 +2052,6 @@ impl Run<'_> {
         para: &Para,
         limit: Option<f64>,
     ) -> Measured {
-        if rich::ruled(&para.tab_stops) {
-            self.declined(object, rich::RULE_LEADER);
-        }
         if para.leader_to_page {
             self.declined(object, LEADER_TO_PAGE);
         }

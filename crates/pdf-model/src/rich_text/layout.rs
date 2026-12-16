@@ -2571,9 +2571,9 @@ fn write_line(
 
 /// The share of a leader's room a dot or a dash of a rule takes in each cycle, and the cycle's
 /// length in thicknesses: chapter 2 states neither, so both are this tree's (ADR 1660).
-const DASH_CYCLE: f32 = 4.0;
+pub(crate) const DASH_CYCLE: f32 = 4.0;
 /// A dotted rule's cycle, in thicknesses: a square dot and its own width of gap.
-const DOT_CYCLE: f32 = 2.0;
+pub(crate) const DOT_CYCLE: f32 = 2.0;
 
 /// Draws one tab leader across `from` to `to`: chapter 2's *Tab Leader Pattern* (pages 63 to 65).
 ///

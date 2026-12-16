@@ -3,7 +3,8 @@
 //! (five points a character of the default ten-point font, a line ten points tall).
 
 use super::{laid, named, near};
-use crate::layout::TextRun;
+use crate::layout::{LeaderRule, TextRun};
+use crate::rich_text::style::RuleStyle;
 
 /// Each run's text, left edge and baseline against `expected`.
 fn runs_are(runs: &[TextRun], expected: &[(&str, f64, f64)]) {
@@ -93,24 +94,61 @@ fn default_stops_recur_from_the_margin_past_the_indent() {
     );
 }
 
-/// A rule leader in plain text is declined by name as rich text's is (page 63: a rule "drawn in
-/// the current text color"), its room left blank, and the text still reaches its stop.
+/// Example 2.17 (page 63) with its `dots()` replaced by each `rule(…)` page 64 defines — no
+/// example in the chapter states a rule, so these are the clause's own example with the leader
+/// the grammar allows in its place. A rule fills the whole room before the stop, from where "1"
+/// ends at 5 to the stop at 28.35, as one run holding no text on the text's baseline ("Leader text
+/// has the same baseline as the text that precedes and follows it"), carrying its style, its
+/// thickness where stated ("2pt") and the room's distance from the margin. `double` is read as
+/// `solid` ("may be rendered as solid") and `none` draws nothing ("equivalent to a leaderPattern
+/// of `space()`").
 #[test]
-fn a_rule_leader_in_plain_text_is_declined_by_name() {
-    let (template, layout) = laid(
-        "<draw name=\"R\" w=\"6in\" h=\"1in\"><para tabStops=\"left leader(rule(solid)) 1in\"/>\
-         <value><text>1\ta</text></value></draw>",
-    );
-    assert!(
-        layout
-            .declined
-            .iter()
-            .any(|remark| remark.object == "R" && remark.what.contains("rule leader")),
-        "{:?}",
-        layout.declined
-    );
-    runs_are(
-        &named(&template, &layout, "R").text,
-        &[("1", 0.0, 8.0), ("a", 72.0, 8.0)],
-    );
+fn example_2_17_with_a_rule_fills_the_room_with_one_rule() {
+    let stop = 28.346_456_7;
+    for (leader, rule) in [
+        ("rule(solid)", Some((RuleStyle::Solid, None))),
+        ("rule(dashed 2pt)", Some((RuleStyle::Dashed, Some(2.0)))),
+        ("rule(dotted)", Some((RuleStyle::Dotted, None))),
+        ("rule(double)", Some((RuleStyle::Solid, None))),
+        ("rule(none)", None),
+    ] {
+        let (template, layout) = laid(&format!(
+            "<draw name=\"R\" w=\"6in\" h=\"1in\"><para tabStops=\"left leader({leader}) 1cm\"/>\
+             <value><text>1\tabcd\n2\tefghij</text></value></draw>"
+        ));
+        assert_eq!(layout.declined, [], "{leader}");
+        let runs = &named(&template, &layout, "R").text;
+        let room = |baseline: f64| (("", 5.0, baseline), rule);
+        let expected: Vec<((&str, f64, f64), _)> = match rule {
+            Some(_) => vec![
+                (("1", 0.0, 8.0), None),
+                room(8.0),
+                (("abcd", stop, 8.0), None),
+                (("2", 0.0, 18.0), None),
+                room(18.0),
+                (("efghij", stop, 18.0), None),
+            ],
+            None => vec![
+                (("1", 0.0, 8.0), None),
+                (("abcd", stop, 8.0), None),
+                (("2", 0.0, 18.0), None),
+                (("efghij", stop, 18.0), None),
+            ],
+        };
+        runs_are(
+            runs,
+            &expected.iter().map(|(run, _)| *run).collect::<Vec<_>>(),
+        );
+        for (run, (_, want)) in runs.iter().zip(&expected) {
+            let want = want.map(|(style, thickness)| LeaderRule {
+                style,
+                thickness,
+                from_margin: 5.0,
+            });
+            assert_eq!(run.rule, want, "{leader}: {run:?}");
+            if run.rule.is_some() {
+                assert!(near(run.advance, stop - 5.0), "{run:?}");
+            }
+        }
+    }
 }

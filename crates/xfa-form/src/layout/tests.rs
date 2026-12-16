@@ -561,8 +561,8 @@ fn a_caption_s_text_wraps_in_its_reserve() {
 }
 
 /// What this slice does not set is declined by name: `radix` alignment (page 60), and a broken
-/// line holding a character whose UAX #14 class page 56's breaking does not read — here a Greek
-/// letter. A tab (page 61), a hyphen and Basic Latin's punctuation are read.
+/// line holding a character whose UAX #14 class page 56's breaking does not read — here a Hebrew
+/// letter. A tab (page 61), a hyphen, Basic Latin's punctuation and Greek are read.
 #[test]
 fn radix_and_unread_break_classes_are_declined_by_name() {
     let (_, layout) = laid(
@@ -571,14 +571,16 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
          <draw name=\"Hyphen\" y=\"2in\" w=\"20pt\"><value><text>ab-cd ef</text></value></draw>\
          <draw name=\"Plain\" y=\"3in\" w=\"20pt\"><value><text>ab cd, ef.</text></value></draw>\
          <draw name=\"Greek\" y=\"4in\" w=\"20pt\"><value><text>ab \u{3b1}\u{3b2} ef</text></value>\
-         </draw>",
+         </draw>\
+         <draw name=\"Hebrew\" y=\"5in\" w=\"20pt\"><value><text>ab \u{5d0}\u{5d1} ef</text>\
+         </value></draw>",
     );
     let objects: Vec<&str> = layout
         .declined
         .iter()
         .map(|remark| remark.object.as_str())
         .collect();
-    assert_eq!(objects, ["Radix", "Greek"]);
+    assert_eq!(objects, ["Radix", "Hebrew"]);
 }
 
 /// The node budget stops a layout that would pass it (principle 3).

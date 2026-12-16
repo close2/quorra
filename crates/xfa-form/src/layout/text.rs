@@ -4,18 +4,24 @@
 //! Page 56 delimits text layout units by white space and gives the complete rules for parsing
 //! words to Unicode Standard Annex 14, while asking every implementation to support a locale of
 //! Basic Latin and Latin-1. This module carries out UAX #14's rules (revision 57, Unicode 18.0.0)
-//! over the characters whose `Line_Break` class it reads — Basic Latin's and Latin-1's printable
-//! characters but the soft hyphen, Latin Extended-A's letters, General Punctuation's hyphens,
-//! dashes, quotation marks, bullets and leaders (U+2010 to U+2027), the breaking spaces, and
-//! U+25CF — each class as `LineBreak.txt` assigns it. Rules `LB4` to `LB6`, `LB8` to `LB11`,
-//! `LB16`, `LB20`, `LB21a`, `LB21b`, `LB23a`, `LB26` to `LB28a`, `LB30a` and `LB30b` name only
-//! classes no character it reads holds, and are left out. [`unread_break_class`] names a character outside that set, so that the layout
-//! can decline a broken record that holds one rather than present a guess as UAX #14 (ADR 7925).
+//! over the characters whose `Line_Break` class it reads, each class as `LineBreak.txt` assigns
+//! it: Basic Latin's and Latin-1's printable characters but the soft hyphen, Latin Extended-A's
+//! letters, General Punctuation's hyphens, dashes, quotation marks, bullets and leaders (U+2010 to
+//! U+2027), the breaking spaces and U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, the
+//! combining marks' blocks, the CJK blocks with their punctuation, kana, ideographs and full-width
+//! forms, and the South-East Asian scripts Thai, Lao, Myanmar, Khmer, Tai Le, New Tai Lue, Tai
+//! Tham and Tai Viet (ADR 7942). Rules `LB4` to `LB6`, `LB8`, `LB8a`, `LB11`, `LB20`, `LB21a`,
+//! `LB21b`, `LB26`, `LB27`, `LB28a`, `LB30a` and `LB30b` name only classes no character it reads
+//! holds, and are left out. [`unread_break_class`] names a character outside that set, so that
+//! the layout can decline a broken record that holds one rather than present a guess as UAX #14
+//! (ADR 7925).
 //!
 //! Page 58 places units on a line until the next unit, not white space, cannot be placed without
 //! going beyond the margin, so a line keeps the white space it ends with; a word wider than the
 //! whole region is broken between characters, and one character wider than the region extends
 //! beyond it.
+
+mod classes;
 
 use super::TextMetrics;
 use crate::template::Font;
@@ -85,13 +91,22 @@ enum Class {
     Postfix,
     /// `IN`, an inseparable leader.
     Inseparable,
+    /// `CM`, a combining mark, and `SA` whose general category is `Mn` or `Mc` resolved to it by
+    /// `LB1`. `LB9` and `LB10` leave none in the sequence the later rules read.
+    Combining,
+    /// `ID`, an ideograph, a kana, and most full-width forms.
+    Ideographic,
+    /// `NS`, a nonstarter, and `CJ` resolved to it by `LB1`.
+    Nonstarter,
 }
 
 /// `c`'s class as `LineBreak.txt` 18.0.0 assigns it, `None` for a character this module does not
-/// read. `LB1` resolves `AI` "into other line breaking classes depending on criteria outside the
-/// scope of this algorithm"; its table resolves it to `AL`, which this layout takes, as it reads
-/// no East Asian context. The soft hyphen (`HH`) is not read: a break there shows a hyphen that
-/// the text does not hold, which this layout does not draw.
+/// read. `LB1` resolves `AI`, `CJ` and `SA` "into other line breaking classes depending on
+/// criteria outside the scope of this algorithm", and "\[i]n the absence of such criteria" by its
+/// table, which this layout takes: `AI` to `AL`, as it reads no East Asian context; `CJ` to `NS`;
+/// `SA` to `CM` where its general category is `Mn` or `Mc` and to `AL` otherwise, as it holds no
+/// dictionary of the South-East Asian scripts' words. The soft hyphen (`HH`) is not read: a break
+/// there shows a hyphen that the text does not hold, which this layout does not draw.
 fn class(c: char) -> Option<Class> {
     use Class::{
         After, Alphabetic, Before, Both, Close, CloseParenthesis, Exclamation, Glue, Hyphen,
@@ -145,14 +160,15 @@ fn class(c: char) -> Option<Class> {
         | '\u{2015}'..='\u{2017}'
         | '\u{2020}'..='\u{2023}'
         | '\u{25CF}' => Alphabetic,
-        _ => return None,
+        _ => return classes::listed(c),
     })
 }
 
-/// Whether `c` is East Asian in `LB19a`'s sense (`$EastAsian`, `East_Asian_Width` `F`, `W` or `H`):
-/// of the characters this module reads, only the ideographic space.
+/// Whether `c` is East Asian in `LB19a`'s and `LB30`'s sense (`$EastAsian`, `East_Asian_Width`
+/// `F`, `W` or `H` in `EastAsianWidth.txt` 18.0.0): of the characters this module reads, the
+/// ideographic space and the CJK blocks' wide and half-width forms.
 fn east_asian(c: char) -> bool {
-    c == '\u{3000}'
+    c == '\u{3000}' || classes::wide(c)
 }
 
 /// `record` broken into lines (pages 56 and 58): the first no wider than `first_room`, each
@@ -240,10 +256,12 @@ fn fit(rest: &str, room: f64, advance: &dyn Fn(usize) -> f64) -> usize {
     }
     // Page 58: a word too wide for the region is broken between characters. The prefixes'
     // advances are taken to grow with their length, which a host's kerning does not undo by a
-    // whole character, so a binary search finds the longest that fits.
+    // whole character, so a binary search finds the longest that fits. A combining mark stays
+    // with the character it combines with, as `LB9` keeps it.
     let boundaries: Vec<usize> = rest
         .char_indices()
         .skip(1)
+        .filter(|&(_, c)| class(c) != Some(Class::Combining))
         .map(|(at, _)| at)
         .chain([rest.len()])
         .collect();
@@ -283,7 +301,9 @@ fn opportunities(text: &str) -> impl Iterator<Item = usize> + '_ {
 }
 
 /// A text's characters classified for UAX #14, with what the rules that read through a run look
-/// back to, found once for the whole text so that no boundary walks back over a run again.
+/// back to, found once for the whole text so that no boundary walks back over a run again. The
+/// characters are those the rules after `LB10` read: a combining mark `LB9` joins to the
+/// character before it is not one of them, and no break falls before it.
 struct Classified {
     /// Each character's byte offset.
     offsets: Vec<usize>,
@@ -307,10 +327,23 @@ impl Classified {
             unseparated: Vec::new(),
         };
         let (mut unspaced, mut unseparated) = (None, None);
-        for (index, (at, c)) in text.char_indices().enumerate() {
+        for (at, c) in text.char_indices() {
             // not a repair: LB1 resolves a character of no known class (`XX`) to `AL`; a broken
             //   record holding one is declined by name.
-            let class = class(c).unwrap_or(Class::Alphabetic);
+            let mut class = class(c).unwrap_or(Class::Alphabetic);
+            let mut wide = east_asian(c);
+            if class == Class::Combining {
+                // LB9: "Treat X (CM | ZWJ)* as if it were X", X any class but `BK`, `CR`, `LF`,
+                //   `NL`, `SP` and `ZW`, of which this module reads `SP` alone.
+                if out.classes.last().is_some_and(|&last| last != Class::Space) {
+                    continue;
+                }
+                // LB10: "Treat any remaining CM or ZWJ as if it had the properties of U+0041 A
+                //   LATIN CAPITAL LETTER A", `AL` and East Asian width `Na`.
+                class = Class::Alphabetic;
+                wide = false;
+            }
+            let index = out.classes.len();
             if class != Class::Space {
                 unspaced = Some(index);
             }
@@ -319,7 +352,7 @@ impl Classified {
             }
             out.offsets.push(at);
             out.classes.push(class);
-            out.wide.push(east_asian(c));
+            out.wide.push(wide);
             out.unspaced.push(unspaced);
             out.unseparated.push(unseparated);
         }
@@ -364,8 +397,8 @@ impl Classified {
     fn allowed(&self, k: usize) -> bool {
         use Class::{
             After, Alphabetic, Before, Both, Close, CloseParenthesis, Exclamation, Glue, Hyphen,
-            HyphenMinus, Infix, Inseparable, Numeric, Open, Postfix, Prefix, Quote, QuoteFinal,
-            QuoteInitial, Solidus, Space,
+            HyphenMinus, Ideographic, Infix, Inseparable, Nonstarter, Numeric, Open, Postfix,
+            Prefix, Quote, QuoteFinal, QuoteInitial, Solidus, Space,
         };
         let (Some(before), Some(after)) = (self.class(k.checked_sub(1)), self.class(Some(k)))
         else {
@@ -415,6 +448,10 @@ impl Classified {
         if after == Infix {
             return before == Space && next == Some(Numeric);
         }
+        // LB16: `(CL | CP) SP* × NS`.
+        if after == Nonstarter && matches!(past_spaces, Some(Close | CloseParenthesis)) {
+            return false;
+        }
         // LB17: `B2 SP* × B2`.
         if after == Both && past_spaces == Some(Both) {
             return false;
@@ -449,14 +486,21 @@ impl Classified {
             return false;
         }
         // LB21: `× BA`, `× HH`, `× HY`, `× NS`, `BB ×`. LB22: `× IN`.
-        if matches!(after, After | Hyphen | HyphenMinus | Inseparable) || before == Before {
+        if matches!(
+            after,
+            After | Hyphen | HyphenMinus | Nonstarter | Inseparable
+        ) || before == Before
+        {
             return false;
         }
-        // LB23: `(AL | HL) × NU`, `NU × (AL | HL)`. LB24: `(PR | PO) × (AL | HL)`,
-        //   `(AL | HL) × (PR | PO)`.
+        // LB23: `(AL | HL) × NU`, `NU × (AL | HL)`. LB23a: `PR × (ID | EB | EM)`, `(ID | EB | EM)
+        //   × PO`. LB24: `(PR | PO) × (AL | HL)`, `(AL | HL) × (PR | PO)`.
         if matches!(
             (before, after),
-            (Alphabetic, Numeric | Prefix | Postfix) | (Numeric | Prefix | Postfix, Alphabetic)
+            (Alphabetic, Numeric | Prefix | Postfix)
+                | (Numeric | Prefix | Postfix, Alphabetic)
+                | (Prefix, Ideographic)
+                | (Ideographic, Postfix)
         ) {
             return false;
         }
@@ -485,15 +529,16 @@ impl Classified {
         {
             return false;
         }
-        // LB28: `(AL | HL) × (AL | HL)`. LB29: `IS × (AL | HL)`. LB30: `(AL | HL | NU) ×
-        //   [OP-$EastAsian]`, `[CP-$EastAsian] × (AL | HL | NU)`, no parenthesis this module
-        //   reads being East Asian.
-        if matches!(
-            (before, after),
-            (Alphabetic | Infix, Alphabetic)
-                | (Alphabetic | Numeric, Open)
-                | (CloseParenthesis, Alphabetic | Numeric)
-        ) {
+        // LB28: `(AL | HL) × (AL | HL)`. LB29: `IS × (AL | HL)`.
+        if matches!((before, after), (Alphabetic | Infix, Alphabetic)) {
+            return false;
+        }
+        // LB30: `(AL | HL | NU) × [OP-$EastAsian]`, `[CP-$EastAsian] × (AL | HL | NU)`.
+        if (matches!(before, Alphabetic | Numeric) && after == Open && !self.is_wide(Some(k)))
+            || (before == CloseParenthesis
+                && matches!(after, Alphabetic | Numeric)
+                && !self.is_wide(k.checked_sub(1)))
+        {
             return false;
         }
         // LB31: `ALL ÷`, `÷ ALL`.
@@ -615,12 +660,135 @@ mod tests {
     }
 
     /// Characters whose class is not read are none of Basic Latin's, Latin-1's but the soft
-    /// hyphen, or Latin Extended-A's.
+    /// hyphen, or Latin Extended-A's; Greek, Cyrillic and the CJK ideographs are read, Hebrew and
+    /// Hangul are not.
     #[test]
     fn latin_1_and_extended_a_are_read_and_the_soft_hyphen_is_not() {
         for c in (' '..='~').chain('\u{A0}'..='\u{17F}') {
             assert_eq!(class(c).is_none(), c == '\u{AD}', "{c:?}");
         }
-        assert!(class('\u{3B1}').is_none());
+        for c in ['\u{3B1}', '\u{416}', '\u{4E00}', '\u{3042}', '\u{20000}'] {
+            assert!(class(c).is_some(), "{c:?}");
+        }
+        for c in ['\u{5D0}', '\u{AC00}'] {
+            assert!(class(c).is_none(), "{c:?}");
+        }
+    }
+
+    /// The table's ranges are in order and apart, so that a binary search finds each code point's
+    /// one range, and none lists a character the Latin match reads first.
+    #[test]
+    fn the_table_s_ranges_are_ordered_and_apart() {
+        for ranges in [
+            super::classes::CLASSES
+                .iter()
+                .map(|&(first, last, _)| (first, last))
+                .collect::<Vec<_>>(),
+            super::classes::WIDE.to_vec(),
+        ] {
+            for pair in ranges.windows(2) {
+                if let [(first, last), (next, _)] = pair {
+                    assert!(first <= last && last < next, "{pair:?}");
+                }
+            }
+        }
+        assert!(
+            super::classes::CLASSES
+                .iter()
+                .all(|&(first, _, _)| first > 0x2FF),
+            "a table range starts in Latin"
+        );
+    }
+
+    /// `LB9` and `LB10`, by section 5.1's `CM` examples: "<0021, 20E4> ... is effectively treated as
+    /// EX", so no break falls inside it and one falls after it before a letter (`EX ÷ AL`); U+3035
+    /// "should not be separated from" U+3033; U+034F COMBINING GRAPHEME JOINER is ignored; a
+    /// decomposed Greek accent stays on its letter; and a mark after a space is `AL` (`LB10`), joined
+    /// to the letter after it (`LB28`) and broken from the space before it (`LB18`).
+    #[test]
+    fn a_combining_mark_takes_its_base_s_class_and_stays_with_it() {
+        assert_eq!(cut("x!\u{20E4}y"), ["x!\u{20E4}", "y"]);
+        assert_eq!(cut("\u{3033}\u{3035}"), ["\u{3033}\u{3035}"]);
+        assert_eq!(cut("a\u{34F}b"), ["a\u{34F}b"]);
+        assert_eq!(
+            cut("\u{3B5}\u{301} \u{3B1}"),
+            ["\u{3B5}\u{301} ", "\u{3B1}"]
+        );
+        assert_eq!(cut("a \u{301}b"), ["a ", "\u{301}b"]);
+    }
+
+    /// Greek and Cyrillic words break after their spaces (`LB18`) and not within (`LB28`); the Greek
+    /// question mark is `IS`, held to the word before it (`LB15d`).
+    #[test]
+    fn greek_and_cyrillic_break_as_latin_does() {
+        assert_eq!(
+            cut("\u{3A4}\u{3B9}; \u{3BA}\u{3B1}\u{3BB}\u{3AC}"),
+            ["\u{3A4}\u{3B9}; ", "\u{3BA}\u{3B1}\u{3BB}\u{3AC}"]
+        );
+        assert_eq!(
+            cut("\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{43C}\u{438}\u{440}"),
+            [
+                "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}, ",
+                "\u{43C}\u{438}\u{440}"
+            ]
+        );
+    }
+
+    /// Section 5.1's ideographs and their punctuation: `ID ÷ ID` (`LB31`); "\u{3002}" is `CL`, held
+    /// to what precedes it (`LB13`); "\u{300C}" is `OP`, held to what follows (`LB14`); the small kana
+    /// and U+30FC are `CJ`, "treated as NS" (`LB1`), and U+3005 is `NS`, none of which starts a line
+    /// (`LB21`); and `(CL | CP) SP* × NS` holds a nonstarter after a closing mark and spaces (`LB16`).
+    #[test]
+    fn ideographs_break_between_them_and_their_punctuation_holds() {
+        assert_eq!(cut("\u{6F22}\u{5B57}"), ["\u{6F22}", "\u{5B57}"]);
+        assert_eq!(
+            cut("\u{6F22}\u{3002}\u{5B57}"),
+            ["\u{6F22}\u{3002}", "\u{5B57}"]
+        );
+        assert_eq!(
+            cut("\u{6F22}\u{300C}\u{5B57}\u{300D}"),
+            ["\u{6F22}", "\u{300C}\u{5B57}\u{300D}"]
+        );
+        assert_eq!(
+            cut("\u{30C1}\u{30A7}\u{30C3}\u{30AF}\u{30FC}"),
+            ["\u{30C1}\u{30A7}\u{30C3}", "\u{30AF}\u{30FC}"]
+        );
+        assert_eq!(cut("\u{4EBA}\u{3005}"), ["\u{4EBA}\u{3005}"]);
+        assert_eq!(cut("a) \u{3005}"), ["a) \u{3005}"]);
+    }
+
+    /// `LB23a`'s `PR × ID` and `ID × PO`: a currency sign before an ideograph and a percent sign after
+    /// one; `LB30`'s `[OP-$EastAsian]`: a Latin letter before a wide opening bracket may break, one
+    /// before "(" may not (`LB30`'s "person(s)" is in the unbroken examples).
+    #[test]
+    fn numeric_affixes_hold_to_ideographs_and_wide_brackets_open_a_break() {
+        assert_eq!(cut("\u{FFE5}\u{767E}"), ["\u{FFE5}\u{767E}"]);
+        assert_eq!(cut("\u{767E}\u{FF05}"), ["\u{767E}\u{FF05}"]);
+        assert_eq!(cut("a\u{300C}b\u{300D}"), ["a", "\u{300C}b\u{300D}"]);
+    }
+
+    /// `LB19a`: "Unless surrounded by East Asian characters, do not break either side of any
+    /// unresolved quotation marks" — curly quotation marks between ideographs open a break before
+    /// the opening one and after the closing one, which `LB19` alone leaves.
+    #[test]
+    fn quotation_marks_between_ideographs_break_outside_them() {
+        assert_eq!(
+            cut("\u{6F22}\u{201C}\u{5B57}\u{201D}\u{6F22}"),
+            ["\u{6F22}", "\u{201C}\u{5B57}\u{201D}", "\u{6F22}"]
+        );
+    }
+
+    /// `LB1`'s `SA` without a dictionary: Thai letters are `AL` and its vowel signs `CM`, so a Thai
+    /// word holds no break (`LB28`, `LB9`) and breaks at its spaces (`LB18`); Thai digits are `NU`.
+    #[test]
+    fn south_east_asian_text_breaks_only_at_its_spaces() {
+        assert_eq!(
+            cut("\u{E20}\u{E32}\u{E29}\u{E32}\u{E44}\u{E17}\u{E22} \u{E14}\u{E35}"),
+            [
+                "\u{E20}\u{E32}\u{E29}\u{E32}\u{E44}\u{E17}\u{E22} ",
+                "\u{E14}\u{E35}"
+            ]
+        );
+        assert_eq!(cut("\u{E51}\u{E52}\u{E53}"), ["\u{E51}\u{E52}\u{E53}"]);
     }
 }

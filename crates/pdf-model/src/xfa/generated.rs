@@ -18,6 +18,8 @@
 //! - a **text run** is its glyphs, each the outline of the face [`FormFonts`] measured the run with,
 //!   advanced by the same width the layout measured (§9.2.4), its baseline where the layout put it,
 //!   and filled in the font's colour (page 734), an sRGB triple drawn as `DeviceRGB` draws one;
+//!   a run that is a **rule leader**'s room is its rule, drawn in that colour across it (page 63,
+//!   ADR 7941);
 //! - a field's **widget** draws its own border about the region it fills, inside the field's, and
 //!   a check box its outline and its mark (pages 38, 54 and 650–651); an **image** is decoded and
 //!   drawn where its `aspect` maps it, or refused by name in [`Unpainted`] (pages 750–751), and a
@@ -124,6 +126,10 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
             });
         }
         for run in &node.text {
+            if let Some(rule) = run.rule {
+                leader_rule(&mut list, run, rule, height);
+                continue;
+            }
             let face = match fonts.face(&run.font) {
                 Ok(face) => face,
                 Err(refusal) => {
@@ -247,50 +253,117 @@ fn decorate(
     let thickness = f64::from(DECORATION_THICKNESS) * size;
     // The list is y up from the page's bottom; the layout's baseline is y down from its top.
     let base = height - run.baseline;
-    let mut rule = |(from, to): (f64, f64), top: f64| {
-        if to <= from {
-            return;
-        }
-        let corners = [
-            (from, top),
-            (to, top),
-            (to, top - thickness),
-            (from, top - thickness),
-        ];
-        let mut path = Path::new();
-        for (at, (x, y)) in corners.into_iter().enumerate() {
-            let corner = Point::new(narrow(x), narrow(y));
-            path.push(if at == 0 {
-                PathCommand::MoveTo(corner)
-            } else {
-                PathCommand::LineTo(corner)
-            });
-        }
-        path.push(PathCommand::Close);
-        list.push(Command::Fill {
-            path: Arc::new(path),
-            transform: Transform::new(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
-            fill_rule: FillRule::NonZero,
-            paint: paint.clone(),
-            clip: None,
-            mask: None,
-            blend: BlendMode::Normal,
-        });
-    };
     let underline = run.decoration.underline;
     for line in 0..underline.lines() {
         let depth =
             f64::from(SECOND_UNDERLINE_BELOW).mul_add(f64::from(line), f64::from(UNDERLINE_BELOW));
         for &span in words {
-            rule(span, base - depth * size);
+            bar(list, span, base - depth * size, thickness, paint);
         }
     }
     if run.decoration.line_through {
-        rule(
+        bar(
+            list,
             whole,
             base + f64::from(LINE_THROUGH_ABOVE) * size + thickness,
+            thickness,
+            paint,
         );
     }
+}
+
+/// The rule a tab leader draws across `run`, its room (page 63: "drawn in the current text
+/// color"), with the choices ADR 1660 made for the same leader in a field's rich text, where the
+/// pages state none: the rule is centred on the baseline, as thick as an underline where the stop
+/// states no `ruleThickness`; a dash is two thicknesses long in a cycle of four, a dot a square
+/// one thickness across in a cycle of two; and the cycles are whole ones on a grid from the margin
+/// (page 65: "The XFA processor does not render these partial cycles"), so that leaders on
+/// different lines line up.
+fn leader_rule(
+    list: &mut DisplayList,
+    run: &layout::TextRun,
+    rule: layout::LeaderRule,
+    height: f64,
+) {
+    use crate::rich_text::layout::{DASH_CYCLE, DECORATION_THICKNESS, DOT_CYCLE};
+    use xfa_form::rich_text::style::RuleStyle;
+    let size = run.font.size;
+    // not a repair: page 64 makes `ruleThickness` optional and states no default; the underline's
+    //   thickness stands in, as ADR 1660 chose for a field's rich text.
+    let thickness = rule
+        .thickness
+        .unwrap_or(f64::from(DECORATION_THICKNESS) * size);
+    let (from, to) = (run.x, run.x + run.advance);
+    if !thickness.is_finite() || thickness <= 0.0 || !from.is_finite() || !to.is_finite() {
+        return;
+    }
+    if to <= from {
+        return;
+    }
+    let margin = from - rule.from_margin;
+    let cycles = |cycle: f64, piece: f64| -> Vec<(f64, f64)> {
+        let mut index = ((from - margin) / cycle - CYCLE_SLACK).ceil();
+        let mut pieces = Vec::new();
+        while margin + (index + 1.0) * cycle <= to + CYCLE_SLACK && pieces.len() < MOST_CYCLES {
+            let at = margin + index * cycle;
+            pieces.push((at, at + piece));
+            index += 1.0;
+        }
+        pieces
+    };
+    let pieces = match rule.style {
+        RuleStyle::Solid => vec![(from, to)],
+        RuleStyle::Dashed => {
+            let cycle = f64::from(DASH_CYCLE) * thickness;
+            cycles(cycle, cycle / 2.0)
+        }
+        RuleStyle::Dotted => cycles(f64::from(DOT_CYCLE) * thickness, thickness),
+    };
+    let top = height - run.baseline + thickness / 2.0;
+    let paint = Paint::Solid(colour(run.font.colour));
+    for piece in pieces {
+        bar(list, piece, top, thickness, &paint);
+    }
+}
+
+/// How far past the room a cycle may reach and still be whole, for a sum's rounding.
+const CYCLE_SLACK: f64 = 1e-6;
+
+/// The most dashes or dots one rule leader is drawn in: a page's width over the thinnest rule's
+/// cycle is far below it, and a hair's thickness is not a reason to draw a million pieces.
+const MOST_CYCLES: usize = 4096;
+
+/// A bar from `from` to `to` whose top lies at `top`, `thickness` deep, filled with `paint`: one of
+/// a run's decoration lines or a piece of a rule leader.
+fn bar(list: &mut DisplayList, (from, to): (f64, f64), top: f64, thickness: f64, paint: &Paint) {
+    if to <= from {
+        return;
+    }
+    let corners = [
+        (from, top),
+        (to, top),
+        (to, top - thickness),
+        (from, top - thickness),
+    ];
+    let mut path = Path::new();
+    for (at, (x, y)) in corners.into_iter().enumerate() {
+        let corner = Point::new(narrow(x), narrow(y));
+        path.push(if at == 0 {
+            PathCommand::MoveTo(corner)
+        } else {
+            PathCommand::LineTo(corner)
+        });
+    }
+    path.push(PathCommand::Close);
+    list.push(Command::Fill {
+        path: Arc::new(path),
+        transform: Transform::new(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        fill_rule: FillRule::NonZero,
+        paint: paint.clone(),
+        clip: None,
+        mask: None,
+        blend: BlendMode::Normal,
+    });
 }
 
 /// A glyph's outline, in ems, filled by the non-zero rule as §9.7.2's glyphs are.

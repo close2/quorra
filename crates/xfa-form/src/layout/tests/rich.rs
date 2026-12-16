@@ -367,24 +367,29 @@ fn a_leader_fills_the_room_and_right_and_centre_stops_place_their_edges() {
     );
 }
 
-/// A rule leader is declined by name, its room left blank, and the text still reaches its stop.
+/// A rule leader in rich text (page 1208 sends `xfa-tab-stops` to page 63's grammar): the room
+/// from where "1" ends at 5 to the stop at 72 is one run holding no text, on the text's baseline,
+/// carrying the rule, a thickness of "0.1em" taken against the run's 10-point font (page 64: "a
+/// relative measurement").
 #[test]
-fn a_rule_leader_is_declined_by_name() {
+fn a_rule_leader_fills_its_room_in_rich_text() {
     let (template, layout) = laid(&format!(
         "<draw name=\"R\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
-         <body {XHTML}><p style=\"xfa-tab-stops:left leader(rule(solid)) 1in\">1<span \
+         <body {XHTML}><p style=\"xfa-tab-stops:left leader(rule(dotted 0.1em)) 1in\">1<span \
          style=\"xfa-tab-count:1\" />a</p></body></exData></value></draw>"
     ));
+    assert_eq!(layout.declined, []);
+    let runs = &named(&template, &layout, "R").text;
+    runs_are(runs, &[("1", 0.0, 8.0), ("", 5.0, 8.0), ("a", 72.0, 8.0)]);
+    let rule = runs
+        .get(1)
+        .and_then(|run| run.rule)
+        .expect("the room carries the rule");
+    assert_eq!(rule.style, crate::rich_text::style::RuleStyle::Dotted);
     assert!(
-        layout
-            .declined
-            .iter()
-            .any(|remark| remark.object == "R" && remark.what.contains("rule leader")),
-        "{:?}",
-        layout.declined
+        rule.thickness.is_some_and(|thickness| near(thickness, 1.0)),
+        "{rule:?}"
     );
-    runs_are(
-        &named(&template, &layout, "R").text,
-        &[("1", 0.0, 8.0), ("a", 72.0, 8.0)],
-    );
+    assert!(near(rule.from_margin, 5.0), "{rule:?}");
+    assert!(runs.get(1).is_some_and(|run| near(run.advance, 67.0)));
 }

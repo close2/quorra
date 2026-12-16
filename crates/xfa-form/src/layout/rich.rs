@@ -9,14 +9,14 @@
 //! with [`super::text`]'s one algorithm, measuring each run in its own font. Each run carries its
 //! underline and line through (page 1208), which the host draws (ADR 7845), and advances each
 //! tab to its stop, filling the room it crosses with the stop's leader (pages 61–65 and 1205–1208,
-//! ADR 7869). What the subset admits and this module does not set is declined by name rather than
-//! drawn as plain text: a raised or lowered run, spaced, scaled or stretched glyphs, pair kerning,
-//! a rule leader, a list, a justified rich line and a property chapter 27 names that the reader
-//! does not carry out (ADR 7798).
+//! ADR 7869), a rule leader as a run that carries its rule (ADR 7941). What the subset admits and
+//! this module does not set is declined by name rather than drawn as plain text: a raised or
+//! lowered run, spaced, scaled or stretched glyphs, pair kerning, a list, a justified rich line
+//! and a property chapter 27 names that the reader does not carry out (ADR 7798).
 
 use super::tabs::{self, Stops};
 use super::text;
-use super::{Decoration, LineMetrics, TextMetrics, TextRun};
+use super::{Decoration, LeaderRule, LineMetrics, TextMetrics, TextRun};
 use crate::rich_text::markup::{self, Embed, ListIndent, Piece, ReadPast, RichText};
 use crate::rich_text::style::{
     Align, Block as Formatting, Character, Kerning, Leader, LeaderPattern, Linear, NORMAL_STRETCH,
@@ -101,9 +101,6 @@ pub(super) fn read(
         if paragraph.tag.is_some() || paragraph.list != ListIndent::None {
             declined.push("holds a rich text list (page 1209), which this layout does not set yet");
         }
-        if ruled(&paragraph.block.tab_stops) {
-            declined.push(RULE_LEADER);
-        }
         if matches!(
             paragraph.block.align,
             Some(Align::Justify | Align::JustifyAll)
@@ -115,9 +112,6 @@ pub(super) fn read(
                 declined.extend(unset(character));
             }
         }
-    }
-    if ruled(&rich.body.tab_stops) {
-        declined.push(RULE_LEADER);
     }
     if rich.body.margins[0] != Linear::default() || rich.body.margins[2] != Linear::default() {
         declined.push(
@@ -131,20 +125,6 @@ pub(super) fn read(
     declined.sort_unstable();
     declined.dedup();
     Ok(Read { rich, declined })
-}
-
-/// What a tab stop whose leader is a rule is declined by: chapter 2 has the rule drawn "in the
-/// current text color" (page 63), a line this layout's runs of characters cannot carry.
-pub(super) const RULE_LEADER: &str = "fills a tab's room with a rule leader (page 63), which this \
-                                      layout does not draw yet; the room is left blank";
-
-/// Whether any of `stops` fills its room with a rule.
-pub(super) fn ruled(stops: &[TabStop]) -> bool {
-    stops.iter().any(|stop| {
-        stop.leader
-            .as_ref()
-            .is_some_and(|leader| matches!(leader.pattern, LeaderPattern::Rule { .. }))
-    })
 }
 
 /// What `character` states that this module does not set, each by name.
@@ -228,6 +208,9 @@ struct Segment {
     x: f64,
     advance: f64,
     decoration: Decoration,
+    /// The rule a leader draws across this segment, which is then the leader's room and holds no
+    /// text.
+    rule: Option<LeaderRule>,
 }
 
 /// One line of rich text, measured.
@@ -573,13 +556,21 @@ fn tabbed(
     built
 }
 
-/// One line of a plain-text record that holds a tab: its runs, each its characters, its offset
-/// from where the line starts and its advance, all in the object's one font; how far it advances;
-/// and how far its last unit reaches.
+/// One line of a plain-text record that holds a tab: its runs, all in the object's one font; how
+/// far it advances; and how far its last unit reaches.
 pub(super) struct PlainTabbed {
-    pub(super) runs: Vec<(String, f64, f64)>,
+    pub(super) runs: Vec<TabbedRun>,
     pub(super) advance: f64,
     pub(super) reach: f64,
+}
+
+/// One run of a plain-text line that holds a tab: its characters, its offset from where the line
+/// starts, its advance, and the rule it carries where it is a rule leader's room.
+pub(super) struct TabbedRun {
+    pub(super) text: String,
+    pub(super) x: f64,
+    pub(super) advance: f64,
+    pub(super) rule: Option<LeaderRule>,
 }
 
 /// A plain-text `record` that holds a tab, in `font`, laid out stop by stop as [`tabbed`] lays
@@ -621,7 +612,12 @@ pub(super) fn plain_tabbed(
             runs: line
                 .segments
                 .into_iter()
-                .map(|segment| (segment.text, segment.x, segment.advance))
+                .map(|segment| TabbedRun {
+                    text: segment.text,
+                    x: segment.x,
+                    advance: segment.advance,
+                    rule: segment.rule,
+                })
                 .collect(),
             advance: line.advance,
             reach: line.reach,
@@ -639,7 +635,9 @@ pub(super) fn para_stops<'a>(para: &'a Para, font: &Font) -> Stops<'a> {
 /// starts `indent` in: its pattern in `font` at each whole repetition [`tabs::cycles`] lays down,
 /// a repetition being the larger of the pattern's own width and `leaderPatternWidth` (page 64).
 /// `dots()` is drawn as the font's full stop, which page 63 permits ("free to draw the rule
-/// graphically or using text"); a rule is declined by name when the text is read.
+/// graphically or using text"). A rule is one run across the whole room, holding no text and
+/// carrying the rule, its thickness taken against the font's size (page 64: "a relative
+/// measurement"), which the host draws (ADR 7941).
 fn leader_runs(
     leader: &Leader,
     from: f64,
@@ -651,7 +649,24 @@ fn leader_runs(
     let pattern = match &leader.pattern {
         LeaderPattern::Dots => ".",
         LeaderPattern::Content(content) => content.as_str(),
-        LeaderPattern::Rule { .. } => return Vec::new(),
+        LeaderPattern::Rule { style, thickness } => {
+            if to <= from {
+                return Vec::new();
+            }
+            return vec![Segment {
+                text: String::new(),
+                font: font.clone(),
+                x: from - indent,
+                advance: to - from,
+                decoration: Decoration::default(),
+                rule: Some(LeaderRule {
+                    style: *style,
+                    thickness: thickness
+                        .map(|thickness| f64::from(thickness.at(points(font.size)))),
+                    from_margin: from,
+                }),
+            }];
+        }
     };
     let own = metrics.advance(font, pattern);
     // not a repair: a leader that states no `leaderPatternWidth` repeats at its pattern's own
@@ -667,6 +682,7 @@ fn leader_runs(
         font: font.clone(),
         x: at - indent,
         decoration: Decoration::default(),
+        rule: None,
     };
     // A pattern that fills its repetition is one run of all of them; one padded with blank space
     // is a run for each.
@@ -717,6 +733,7 @@ impl Block {
                         baseline,
                         advance: segment.advance,
                         decoration: segment.decoration,
+                        rule: segment.rule,
                     },
                     line.paragraph,
                 ));
@@ -773,6 +790,7 @@ impl Record {
                     x: 0.0,
                     advance: metrics.advance(&span.font, part),
                     decoration: span.decoration,
+                    rule: None,
                 })
             })
             .collect()
