@@ -11,18 +11,26 @@
 //! cycle at either end of the room is left blank ("The XFA processor does not render these
 //! partial cycles"). A rule's grid is moved to the same edge, and the host draws it as before.
 //!
-//! Rotated text "aligns with the edge that corresponds", and alignment "is not defined for other
-//! text rotation angles". This layout lays rotated content unturned, so it has no corresponding
-//! edge to take: a page-aligned leader in rotated content keeps its paragraph's margin grid and
-//! is declined by name.
+//! Rotated text: "\[i]f the text is rotated by a multiple of 90 degrees it aligns with the edge
+//! that corresponds. For example if the text is rotated so that right becomes top, then the leader
+//! is aligned as though it starts at the top of the page." The text is set unturned in its own
+//! coordinates and turned as it is drawn ([`super::Page::matrix`], ADR 8053), so the corresponding
+//! edge is the page's edge its lines run toward, and the grid's origin is where that edge crosses
+//! the line, in the text's own coordinates. Content whose stated turn the layout did not build — a
+//! turned member of a flow (page 286), an angle page 732 does not allow, each declined where it is
+//! placed — is laid unturned and has no corresponding edge: its leader keeps its paragraph's margin
+//! grid and is declined by name.
 
-use super::{Decoration, Layout, Node, Remark, Source, TextMetrics, TextRun, named, tabs};
+use super::{
+    Decoration, Layout, Matrix, Node, Rect, Remark, Source, TextMetrics, TextRun, named, tabs,
+};
 use crate::template::Template;
 
-/// What a page-aligned leader in rotated content is declined by (page 65).
-const ROTATED: &str = "aligns a tab leader to the page in rotated text, whose corresponding edge \
-                       (page 65) this layout does not turn to; its cycles lie on the paragraph's \
-                       margin instead";
+/// What a page-aligned leader in content laid unturned against its stated `rotate` is declined by
+/// (page 65).
+const ROTATED: &str = "aligns a tab leader to the page in rotated text this layout lays unturned, \
+                       whose corresponding edge (page 65) it does not take; its cycles lie on the \
+                       paragraph's margin instead";
 
 /// A tab leader aligned to the page, carried by the run that is its room until the page is placed.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,11 +55,11 @@ pub(super) fn align(layout: &mut Layout, template: &Template, metrics: &dyn Text
     for page in &mut layout.pages {
         // not a repair: a page whose area states no medium is a sheet of no size, declined where
         //   it is laid out (pages 780–781); its edge is then its origin.
-        let edge = page
+        let sheet = page
             .nodes
             .iter()
             .find(|node| node.parent.is_none())
-            .map_or(0.0, |sheet| sheet.extent.right());
+            .map_or_default(|sheet| sheet.extent);
         for at in 0..page.nodes.len() {
             let carries = page
                 .nodes
@@ -60,11 +68,18 @@ pub(super) fn align(layout: &mut Layout, template: &Template, metrics: &dyn Text
             if !carries {
                 continue;
             }
-            let turned = turned(template, &page.nodes, at);
+            let origin = if unbuilt(template, &page.nodes, at) {
+                None
+            } else {
+                Some(
+                    page.matrix(at)
+                        .map_or(sheet.right(), |matrix| edge(sheet, matrix)),
+                )
+            };
             let Some(node) = page.nodes.get_mut(at) else {
                 continue;
             };
-            if turned {
+            if origin.is_none() {
                 let remark = Remark {
                     object: named(template, node.source),
                     what: ROTATED,
@@ -73,7 +88,6 @@ pub(super) fn align(layout: &mut Layout, template: &Template, metrics: &dyn Text
                     layout.declined.push(remark);
                 }
             }
-            let origin = (!turned).then_some(edge);
             let runs = std::mem::take(&mut node.text);
             node.text = runs
                 .into_iter()
@@ -83,10 +97,10 @@ pub(super) fn align(layout: &mut Layout, template: &Template, metrics: &dyn Text
     }
 }
 
-/// Whether the node `at` of `nodes`, or one it lies in, is rotated (page 732's `rotate`).
-fn turned(template: &Template, nodes: &[Node], at: usize) -> bool {
+/// Whether the node `at` of `nodes`, or one it lies in, states a `rotate` (page 732) the layout
+/// did not build, and so lies unturned where it says it is turned.
+fn unbuilt(template: &Template, nodes: &[Node], at: usize) -> bool {
     let mut next = Some(at);
-    let mut angle = 0.0;
     // A node's parent comes before it, so the chain is never longer than the page.
     for _ in 0..nodes.len() {
         let Some(node) = next.and_then(|at| nodes.get(at)) else {
@@ -100,10 +114,30 @@ fn turned(template: &Template, nodes: &[Node], at: usize) -> bool {
             Source::PageArea(_) | Source::ContentArea(_) => None,
         };
         // not a repair: a page area or content area states no `rotate`, which page 732 makes zero.
-        angle += model.map_or(0.0, |model| model.rotate);
+        let stated = model.map_or(0.0, |model| model.rotate);
+        if stated % 360.0 != 0.0 && node.turn.is_none() {
+            return true;
+        }
         next = node.parent;
     }
-    angle % 360.0 != 0.0
+    false
+}
+
+/// Page 65's corresponding edge of the page `sheet`, for text whose own coordinates `matrix`
+/// maps onto the page: the edge its lines run toward — the right edge unturned, the top where
+/// right becomes top — as the x coordinate where it crosses a line, in the text's own
+/// coordinates. A quarter turn takes the text's x axis onto one of the page's axes, so the line
+/// crosses that edge at one x whatever its baseline.
+fn edge(sheet: Rect, matrix: Matrix) -> f64 {
+    let Matrix { a, b, e, f, .. } = matrix;
+    // The text's x axis runs along the page's x where `a` is ±1 and along its y where `b` is.
+    if a.abs() >= b.abs() {
+        let toward = if a > 0.0 { sheet.right() } else { sheet.x };
+        (toward - e) / a
+    } else {
+        let toward = if b > 0.0 { sheet.bottom() } else { sheet.y };
+        (toward - f) / b
+    }
 }
 
 /// `run` with its page-aligned leader laid: a rule's grid moved to `origin`, a text leader's whole

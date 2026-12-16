@@ -332,3 +332,65 @@ fn a_rule_leader_aligned_to_the_page_counts_its_dashes_from_the_page_s_edge() {
         "{starts:?} is not {expected:?}"
     );
 }
+
+/// XFA 3.3 pages 55 and 732: a `draw` turned a quarter counterclockwise about its top-left
+/// anchor at (1, 3) inches draws its border and its text turned. Its 2-by-1-inch extent covers x
+/// 72–144 and y 72–216 on the layout's y-down page, so its fill covers y 576–720 in user space;
+/// the `H` on its first baseline, 10 points below the top unturned, starts 10 points right of the
+/// anchor and at its height, (82, 792 − 216), its advance running up the page, and the `i` 7.22
+/// points above it (§9.2.4).
+#[test]
+fn a_turned_draw_is_drawn_turned_about_its_anchor() {
+    let document = form(
+        LETTER,
+        "<draw name=\"D\" rotate=\"90\" x=\"1in\" y=\"3in\" w=\"2in\" h=\"1in\"><border>\
+         <fill><color value=\"0,0,255\"/></fill></border><font typeface=\"Helvetica\" \
+         size=\"10pt\"/><value><text>Hi</text></value></draw>",
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    assert_eq!(generated.declined, []);
+    let commands = generated.list.commands();
+    let fill = commands
+        .iter()
+        .find(|command| {
+            matches!(command, Command::Fill { paint: Paint::Solid(colour), .. } if colour.b > 0.5)
+        })
+        .and_then(|command| command.device_bounds(pdf_render::Transform::IDENTITY))
+        .expect("the border's fill");
+    assert!(
+        near(fill.min.x, IN)
+            && near(fill.max.x, 2.0 * IN)
+            && near(fill.min.y, 8.0 * IN)
+            && near(fill.max.y, 10.0 * IN),
+        "{fill:?}"
+    );
+    let turned: Vec<(f32, f32, f32, f32, f32, f32)> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Fill {
+                transform,
+                paint: Paint::Solid(colour),
+                ..
+            } if colour.b < 0.5 => Some((
+                transform.a,
+                transform.b,
+                transform.c,
+                transform.d,
+                transform.e,
+                transform.f,
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turned.len(), 2, "{turned:?}");
+    let top = 11.0 * IN - 3.0 * IN;
+    for ((a, b, c, d, e, f), up) in turned.iter().zip([0.0, 7.22]) {
+        assert!(
+            near(*a, 0.0) && near(*b, 10.0) && near(*c, -10.0) && near(*d, 0.0),
+            "{turned:?}"
+        );
+        assert!(near(*e, IN + 10.0) && near(*f, top + up), "{turned:?}");
+    }
+}

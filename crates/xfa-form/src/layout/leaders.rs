@@ -214,6 +214,7 @@ impl<'a> Run<'a> {
             widget: None,
             image: None,
             barcode: None,
+            turn: None,
         })?;
         self.laying.push(piece);
         let laid = self.lay_container(piece, stand_in);
@@ -238,14 +239,7 @@ impl<'a> Run<'a> {
                     .parent
                     .filter(|&p| p != stand_in)
                     .map(|p| p.saturating_sub(1));
-                node.extent.x -= dx;
-                node.extent.y -= dy;
-                node.content.x -= dx;
-                node.content.y -= dy;
-                for run in &mut node.text {
-                    run.x -= dx;
-                    run.baseline -= dy;
-                }
+                node.moved_by(-dx, -dy);
                 node
             })
             .collect())

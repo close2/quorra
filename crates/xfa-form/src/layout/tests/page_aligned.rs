@@ -144,14 +144,62 @@ fn rich_text_aligned_to_the_page_is_placed_and_not_declined() {
     );
 }
 
-/// Rotated text aligns "with the edge that corresponds" (page 65), which this layout, laying rotated
-/// content unturned, does not have: the leader keeps its margin's grid — the cycles from where
-/// "1" ends, 5 further on — and the alignment is declined by name.
+/// Page 65: rotated text "aligns with the edge that corresponds. For example if the text is
+/// rotated so that right becomes top, then the leader is aligned as though it starts at the top of
+/// the page." Each draw holds Example 2.17's first line, its room 5 to 28.35 from its left edge,
+/// and is turned about its top-left anchor (page 732); a distance is from the draw's left edge,
+/// unturned. A quarter (right becomes top) anchored at (0, 433) takes that distance to height
+/// above the anchor, so the top edge crosses its line 433 along and its dots start at 8; a half
+/// anchored at (434, 72) runs its lines leftward, and the left edge crosses 434 along, dots from
+/// 9, three whole before the stop; three quarters anchored at (72, 1) run them down, and the bottom edge, 792, crosses 791
+/// along, dots from 6 — where the right edge's grid starts them at 7 and the margin's at 5.
 #[test]
-fn a_leader_aligned_to_the_page_in_rotated_text_is_declined() {
+fn a_leader_aligned_to_the_page_in_turned_text_takes_the_edge_that_corresponds() {
+    let draw = |name: &str, rotate: &str, x: &str, y: &str| {
+        format!(
+            "<draw name=\"{name}\" rotate=\"{rotate}\" x=\"{x}\" y=\"{y}\" w=\"6in\" \
+             h=\"1in\"><para tabStops=\"left leader(dots() page) 1cm\"/><value><text>1\tabcd\
+             </text></value></draw>"
+        )
+    };
+    let body = [
+        draw("Top", "90", "0pt", "433pt"),
+        draw("Left", "180", "434pt", "72pt"),
+        draw("Bottom", "270", "72pt", "1pt"),
+    ]
+    .concat();
+    let (template, layout) = laid(&body);
+    assert_eq!(layout.declined, []);
+    for (name, dots, at) in [
+        ("Top", "....", 8.0),
+        ("Left", "...", 9.0),
+        ("Bottom", "....", 6.0),
+    ] {
+        let node = named(&template, &layout, name);
+        let (x, y) = (node.extent.x, node.extent.y);
+        let shifted: Vec<TextRun> = node
+            .text
+            .iter()
+            .map(|run| TextRun {
+                x: run.x - x,
+                baseline: run.baseline - y,
+                ..run.clone()
+            })
+            .collect();
+        runs_are(&shifted, &[("1", 0.0), (dots, at), ("abcd", 28.346_456_7)]);
+    }
+}
+
+/// Content whose stated turn the layout does not build is laid unturned (page 286's turned member
+/// of a flow, declined where it is placed), so it has no corresponding edge: the leader keeps its
+/// margin's grid — the cycles from where "1" ends, 5 further on — and the alignment is declined by
+/// name.
+#[test]
+fn a_leader_aligned_to_the_page_in_text_laid_unturned_is_declined() {
     let (template, layout) = laid(
-        "<draw name=\"T\" rotate=\"90\" w=\"6in\" h=\"1in\"><para tabStops=\"left \
-         leader(dots() page) 1cm\"/><value><text>1\tabcd</text></value></draw>",
+        "<subform layout=\"tb\"><draw name=\"T\" rotate=\"90\" w=\"6in\" h=\"1in\"><para \
+         tabStops=\"left leader(dots() page) 1cm\"/><value><text>1\tabcd</text></value></draw>\
+         </subform>",
     );
     assert!(
         layout

@@ -1,14 +1,16 @@
 //! The `Line_Break` classes of the blocks beyond Latin that [`super`] reads, which of their
 //! characters are East Asian, and which are unassigned pictographs: a table for each, taken from
 //! `LineBreak.txt` 18.0.0, `EastAsianWidth.txt` 18.0.0 and `emoji-data.txt` 18.0.0 for every code
-//! point the first lists in these blocks, with `LB1`'s resolutions applied (ADRs 7942, 7981 and
-//! 8014).
+//! point the first lists in these blocks, with `LB1`'s resolutions applied (ADRs 7942, 7981, 8014
+//! and 8054).
 //!
 //! The blocks are Combining Diacritical Marks and its Extended and Supplement, Combining
 //! Diacritical Marks for Symbols, Combining Half Marks, Greek and Coptic, Greek Extended, Cyrillic
-//! and its Supplement, Extended-A, -B and -C; Hebrew and Alphabetic Presentation Forms; Arabic
+//! and its Supplement, Extended-A, -B and -C; Armenian; Georgian with its Supplement and Extended;
+//! Hebrew and Alphabetic Presentation Forms; Arabic
 //! with its Supplement, Extended-A, -B and -C, Presentation Forms-A and -B and Mathematical
-//! Alphabetic Symbols, Syriac with its Supplement, and Thaana; the
+//! Alphabetic Symbols, Syriac with its Supplement, Thaana and N'Ko; Ethiopic with its Supplement,
+//! Extended, Extended-A and Extended-B; the
 //! Brahmic scripts Devanagari with its Extended and Extended-A, Bengali, Gurmukhi, Gujarati, Oriya,
 //! Tamil, Telugu, Kannada, Malayalam, Sinhala, Tibetan, Vedic Extensions, Common Indic Number
 //! Forms, Balinese, Sundanese and its Supplement, Batak, Javanese, Cham, Brahmi, Grantha,
@@ -65,7 +67,7 @@ pub(super) fn unassigned_pictographic(c: char) -> bool {
 
 /// The classes, as ranges of code points in order, `LB1` applied: `SA` is `CM` where its general
 /// category is `Mn` or `Mc` and `AL` otherwise, `CJ` is `NS`, and `AI` is `AL`.
-pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
+pub(super) const CLASSES: [(u32, u32, Class); 1094] = [
     (0x0300, 0x035B, Combining),
     (0x035C, 0x0362, Glue),
     (0x0363, 0x036F, Combining),
@@ -81,6 +83,12 @@ pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
     (0x03A3, 0x0482, Alphabetic),
     (0x0483, 0x0489, Combining),
     (0x048A, 0x052F, Alphabetic),
+    (0x0531, 0x0556, Alphabetic),
+    (0x0558, 0x0588, Alphabetic),
+    (0x0589, 0x0589, Infix),
+    (0x058A, 0x058A, Hyphen),
+    (0x058B, 0x058E, Alphabetic),
+    (0x058F, 0x058F, Prefix),
     (0x0591, 0x05BD, Combining),
     (0x05BE, 0x05BE, Hyphen),
     (0x05BF, 0x05BF, Combining),
@@ -130,6 +138,15 @@ pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
     (0x074D, 0x07A5, Alphabetic),
     (0x07A6, 0x07B0, Combining),
     (0x07B1, 0x07B1, Alphabetic),
+    (0x07C0, 0x07C9, Numeric),
+    (0x07CA, 0x07EA, Alphabetic),
+    (0x07EB, 0x07F3, Combining),
+    (0x07F4, 0x07F7, Alphabetic),
+    (0x07F8, 0x07F8, Infix),
+    (0x07F9, 0x07F9, Exclamation),
+    (0x07FA, 0x07FA, Alphabetic),
+    (0x07FD, 0x07FD, Combining),
+    (0x07FE, 0x07FF, Prefix),
     (0x0860, 0x086A, Alphabetic),
     (0x0870, 0x088F, Alphabetic),
     (0x0890, 0x0891, Numeric),
@@ -415,10 +432,34 @@ pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
     (0x108F, 0x108F, Combining),
     (0x1090, 0x1099, Numeric),
     (0x109A, 0x109D, Combining),
-    (0x109E, 0x109F, Alphabetic),
+    (0x109E, 0x10C5, Alphabetic),
+    (0x10C7, 0x10C7, Alphabetic),
+    (0x10CD, 0x10CD, Alphabetic),
+    (0x10D0, 0x10FF, Alphabetic),
     (0x1100, 0x115F, LeadingJamo),
     (0x1160, 0x11A7, VowelJamo),
     (0x11A8, 0x11FF, TrailingJamo),
+    (0x1200, 0x1248, Alphabetic),
+    (0x124A, 0x124D, Alphabetic),
+    (0x1250, 0x1256, Alphabetic),
+    (0x1258, 0x1258, Alphabetic),
+    (0x125A, 0x125D, Alphabetic),
+    (0x1260, 0x1288, Alphabetic),
+    (0x128A, 0x128D, Alphabetic),
+    (0x1290, 0x12B0, Alphabetic),
+    (0x12B2, 0x12B5, Alphabetic),
+    (0x12B8, 0x12BE, Alphabetic),
+    (0x12C0, 0x12C0, Alphabetic),
+    (0x12C2, 0x12C5, Alphabetic),
+    (0x12C8, 0x12D6, Alphabetic),
+    (0x12D8, 0x1310, Alphabetic),
+    (0x1312, 0x1315, Alphabetic),
+    (0x1318, 0x135A, Alphabetic),
+    (0x135D, 0x135F, Combining),
+    (0x1360, 0x1360, Alphabetic),
+    (0x1361, 0x1361, After),
+    (0x1362, 0x137C, Alphabetic),
+    (0x1380, 0x1399, Alphabetic),
     (0x1780, 0x17B3, Alphabetic),
     (0x17B4, 0x17D3, Combining),
     (0x17D4, 0x17D5, After),
@@ -473,7 +514,8 @@ pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
     (0x1BF2, 0x1BF3, ViramaFinal),
     (0x1BFC, 0x1BFF, Alphabetic),
     (0x1C80, 0x1C8A, Alphabetic),
-    (0x1CC0, 0x1CC7, Alphabetic),
+    (0x1C90, 0x1CBA, Alphabetic),
+    (0x1CBD, 0x1CC7, Alphabetic),
     (0x1CD0, 0x1CD2, Combining),
     (0x1CD3, 0x1CD3, Alphabetic),
     (0x1CD4, 0x1CE8, Combining),
@@ -584,6 +626,18 @@ pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
     (0x2774, 0x2774, Open),
     (0x2775, 0x2775, Close),
     (0x2776, 0x27BF, Alphabetic),
+    (0x2D00, 0x2D25, Alphabetic),
+    (0x2D27, 0x2D27, Alphabetic),
+    (0x2D2D, 0x2D2D, Alphabetic),
+    (0x2D80, 0x2D96, Alphabetic),
+    (0x2DA0, 0x2DA6, Alphabetic),
+    (0x2DA8, 0x2DAE, Alphabetic),
+    (0x2DB0, 0x2DB6, Alphabetic),
+    (0x2DB8, 0x2DBE, Alphabetic),
+    (0x2DC0, 0x2DC6, Alphabetic),
+    (0x2DC8, 0x2DCE, Alphabetic),
+    (0x2DD0, 0x2DD6, Alphabetic),
+    (0x2DD8, 0x2DDE, Alphabetic),
     (0x2DE0, 0x2DFF, Combining),
     (0x2E80, 0x2E99, Ideographic),
     (0x2E9B, 0x2EF3, Ideographic),
@@ -733,6 +787,11 @@ pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
     (0xAAC1, 0xAAC1, Combining),
     (0xAAC2, 0xAAC2, Alphabetic),
     (0xAADB, 0xAADF, Alphabetic),
+    (0xAB01, 0xAB06, Alphabetic),
+    (0xAB09, 0xAB0E, Alphabetic),
+    (0xAB11, 0xAB16, Alphabetic),
+    (0xAB20, 0xAB26, Alphabetic),
+    (0xAB28, 0xAB2E, Alphabetic),
     (0xD7B0, 0xD7C6, VowelJamo),
     (0xD7CB, 0xD7FB, TrailingJamo),
     (0xF900, 0xFAFF, Ideographic),
@@ -930,6 +989,10 @@ pub(super) const CLASSES: [(u32, u32, Class); 1033] = [
     (0x16100, 0x1611D, AksaraStart),
     (0x1611E, 0x1612F, Combining),
     (0x16130, 0x16139, AksaraStart),
+    (0x1E7E0, 0x1E7E6, Alphabetic),
+    (0x1E7E8, 0x1E7EB, Alphabetic),
+    (0x1E7ED, 0x1E7EE, Alphabetic),
+    (0x1E7F0, 0x1E7FE, Alphabetic),
     (0x1EE00, 0x1EE03, Alphabetic),
     (0x1EE05, 0x1EE1F, Alphabetic),
     (0x1EE21, 0x1EE22, Alphabetic),

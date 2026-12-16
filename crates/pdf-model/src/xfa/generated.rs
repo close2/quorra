@@ -118,8 +118,16 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
     let mut undrawn: Vec<Undrawn> = Vec::new();
     let mut unsupplied: Vec<Unsupplied> = Vec::new();
     let mut unpainted: Vec<Unpainted> = Vec::new();
-    for node in page.nodes.iter().filter(|node| node.visible) {
-        if let Some(refusal) = drawing::node(&mut list, node, height)? {
+    for (at, node) in page
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.visible)
+    {
+        let place = page
+            .matrix(at)
+            .map_or(Transform::IDENTITY, |matrix| turned(matrix, height));
+        if let Some(refusal) = drawing::node(&mut list, node, height, place)? {
             unpainted.push(Unpainted {
                 source: node.source,
                 refusal,
@@ -127,7 +135,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
         }
         for run in &node.text {
             if let Some(rule) = run.rule {
-                leader_rule(&mut list, run, rule, height);
+                leader_rule(&mut list, run, rule, (height, place));
                 continue;
             }
             let face = match fonts.face(&run.font) {
@@ -171,7 +179,8 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
                             narrow(size),
                             narrow(pen),
                             narrow(height - run.baseline),
-                        ),
+                        )
+                        .then(place),
                         paint.clone(),
                     ));
                 }
@@ -182,7 +191,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
                 run,
                 &words.ended(pen),
                 (run.x, pen),
-                height,
+                (height, place),
                 &paint,
             );
         }
@@ -243,7 +252,7 @@ fn decorate(
     run: &layout::TextRun,
     words: &[(f64, f64)],
     whole: (f64, f64),
-    height: f64,
+    (height, place): (f64, Transform),
     paint: &Paint,
 ) {
     use crate::rich_text::layout::{
@@ -258,15 +267,18 @@ fn decorate(
         let depth =
             f64::from(SECOND_UNDERLINE_BELOW).mul_add(f64::from(line), f64::from(UNDERLINE_BELOW));
         for &span in words {
-            bar(list, span, base - depth * size, thickness, paint);
+            bar(list, span, (base - depth * size, thickness), place, paint);
         }
     }
     if run.decoration.line_through {
         bar(
             list,
             whole,
-            base + f64::from(LINE_THROUGH_ABOVE) * size + thickness,
-            thickness,
+            (
+                base + f64::from(LINE_THROUGH_ABOVE) * size + thickness,
+                thickness,
+            ),
+            place,
             paint,
         );
     }
@@ -283,7 +295,7 @@ fn leader_rule(
     list: &mut DisplayList,
     run: &layout::TextRun,
     rule: layout::LeaderRule,
-    height: f64,
+    (height, place): (f64, Transform),
 ) {
     use crate::rich_text::layout::{DASH_CYCLE, DECORATION_THICKNESS, DOT_CYCLE};
     use xfa_form::rich_text::style::RuleStyle;
@@ -322,7 +334,7 @@ fn leader_rule(
     let top = height - run.baseline + thickness / 2.0;
     let paint = Paint::Solid(colour(run.font.colour));
     for piece in pieces {
-        bar(list, piece, top, thickness, &paint);
+        bar(list, piece, (top, thickness), place, &paint);
     }
 }
 
@@ -333,9 +345,15 @@ const CYCLE_SLACK: f64 = 1e-6;
 /// cycle is far below it, and a hair's thickness is not a reason to draw a million pieces.
 const MOST_CYCLES: usize = 4096;
 
-/// A bar from `from` to `to` whose top lies at `top`, `thickness` deep, filled with `paint`: one of
-/// a run's decoration lines or a piece of a rule leader.
-fn bar(list: &mut DisplayList, (from, to): (f64, f64), top: f64, thickness: f64, paint: &Paint) {
+/// A bar from `from` to `to` whose top lies at `top`, `thickness` deep, filled with `paint` under
+/// `place`, its node's turn: one of a run's decoration lines or a piece of a rule leader.
+fn bar(
+    list: &mut DisplayList,
+    (from, to): (f64, f64),
+    (top, thickness): (f64, f64),
+    place: Transform,
+    paint: &Paint,
+) {
     if to <= from {
         return;
     }
@@ -357,13 +375,30 @@ fn bar(list: &mut DisplayList, (from, to): (f64, f64), top: f64, thickness: f64,
     path.push(PathCommand::Close);
     list.push(Command::Fill {
         path: Arc::new(path),
-        transform: Transform::new(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        transform: place,
         fill_rule: FillRule::NonZero,
         paint: paint.clone(),
         clip: None,
         mask: None,
         blend: BlendMode::Normal,
     });
+}
+
+/// A node's turn, `matrix` on the layout's coordinates (XFA 3.3 pages 55 and 732), as a map of the
+/// list's user space on a page `height` points tall: out of user space into the layout's y-down
+/// coordinates, turned, and back.
+fn turned(matrix: layout::Matrix, height: f64) -> Transform {
+    let flip = Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, narrow(height));
+    let layout::Matrix { a, b, c, d, e, f } = matrix;
+    let turn = Transform::new(
+        narrow(a),
+        narrow(b),
+        narrow(c),
+        narrow(d),
+        narrow(e),
+        narrow(f),
+    );
+    flip.then(turn).then(flip)
 }
 
 /// A glyph's outline, in ems, filled by the non-zero rule as §9.7.2's glyphs are.

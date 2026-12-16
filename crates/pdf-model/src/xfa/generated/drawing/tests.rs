@@ -5,7 +5,7 @@
 
 use pdf_render::ImageSource;
 use pdf_render::{
-    Color, Command, DisplayList, LineCap, Paint, PathCommand, Point, ShadingKind, Size,
+    Color, Command, DisplayList, LineCap, Paint, PathCommand, Point, ShadingKind, Size, Transform,
 };
 use xfa_form::layout::{
     BarcodeRefusal, CheckBox, Cut, Node, PlacedBarcode, PlacedImage, Rect, Source, WidgetFrame,
@@ -41,8 +41,9 @@ fn drawn(border: Option<Border>, figure: Option<Figure>, cut: Cut) -> DisplayLis
         widget: None,
         image: None,
         barcode: None,
+        turn: None,
     };
-    super::node(&mut list, &node, HEIGHT).expect("drawn");
+    super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
     list
 }
 
@@ -546,8 +547,9 @@ fn field(widget: Option<WidgetFrame>, image: Option<PlacedImage>) -> (DisplayLis
         widget,
         image,
         barcode: None,
+        turn: None,
     };
-    let refused = super::node(&mut list, &node, HEIGHT).expect("drawn");
+    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
     (list, refused)
 }
 
@@ -742,8 +744,9 @@ fn barcode(symbol: Result<Vec<Rect>, BarcodeRefusal>) -> (DisplayList, Option<St
             symbol,
             colour: [0, 0, 255],
         }),
+        turn: None,
     };
-    let refused = super::node(&mut list, &node, HEIGHT).expect("drawn");
+    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
     (list, refused)
 }
 

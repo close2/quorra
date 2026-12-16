@@ -53,6 +53,10 @@
 //!   `tabStops` and `tabDefault`'s stops (pages 61–64), set as rich text's are (`rich`, `tabs`);
 //! - **presence** — `hidden` and `inactive` take no part in layout, and `invisible` takes space and
 //!   is not drawn (pages 731–732);
+//! - **turns** — a positioned object's `rotate`, a multiple of 90 degrees counterclockwise about its
+//!   anchor point (pages 55 and 732): it is placed unturned in its own coordinates and carries its
+//!   [`Turn`], its parent grows to the box it covers turned, and pagination moves it whole by where
+//!   it lies turned (page 291); the `turn` module says how;
 //! - **flowing layout** — a subform's `tb`, `lr-tb` or `rl-tb` places its members one after another
 //!   in its usable region, their own offsets and anchors ignored (page 280): `tb` each below the
 //!   last at the left edge (page 280), `lr-tb` each right of the last or, where it will not fit,
@@ -82,10 +86,11 @@
 //! bounded height is placed and declined, because page 280 splits it into the next content area
 //! (page 290); a break inside a positioned or tiled container, a break target or a leader named
 //! by a SOM expression, a subform set as a leader, an overflow target and a break decided by a
-//! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
-//! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
+//! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures), a
+//! rotated member of a flow (page 286), placed unturned, and an angle that is not a multiple of 90
+//! (page 732), placed unturned, are declined by name; so are the contents whose size this
 //! layout does not read — rich text — an inline caption before a
-//! content that is not text, `radix` alignment, a tab leader aligned to the page in rotated text,
+//! content that is not text, `radix` alignment, a tab leader aligned to the page in text laid unturned,
 //! and a broken line holding a character whose UAX #14 class page 56's breaking does
 //! not read. A choice list displayed open (page 653) is placed closed and said to be; a check box with no `items` has no on value to read (page 759) and is said to be. A
 //! signature widget is its frame with no content (page 1517 leaves its content to the
@@ -103,6 +108,7 @@ use std::collections::BTreeMap;
 
 pub use barcode::{BarcodeRefusal, PlacedBarcode};
 use page_aligned::PageLeader;
+pub use turn::{Matrix, Turn};
 
 use crate::locale::LocaleSet;
 use crate::merge::{BoundItems, FormDom, FormNode, Property};
@@ -119,6 +125,10 @@ use crate::template::{
 /// whose results are figures, and no sentence of the text says where such a member lies.
 const TILED_H_ALIGN: &str = "aligns itself against the direction of a tiled flow, which pages \
                              283–284 show only in figures; it is placed in the flow's direction";
+
+/// What an object turned by an angle page 732 does not allow is declined with.
+const ROTATE_UNUSABLE: &str = "is rotated by an angle that is not a multiple of 90 degrees, which \
+                               page 732 requires; it is placed unturned";
 
 /// The most layout nodes one layout makes.
 ///
@@ -309,6 +319,10 @@ pub struct Node {
     /// The barcode it shows, where its `ui` is a `barcode` (XFA 3.3 chapter 12): its symbol's
     /// bars, or why they are not drawn.
     pub barcode: Option<PlacedBarcode>,
+    /// Its own turn about its anchor point (pages 55 and 732), where it states one the layout
+    /// builds; everything above lies in its own unturned coordinates, and [`Page::matrix`] maps
+    /// them onto the page.
+    pub turn: Option<Turn>,
 }
 
 impl Node {
@@ -335,6 +349,10 @@ impl Node {
         for run in &mut self.text {
             run.x += dx;
             run.baseline += dy;
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.about.0 += dx;
+            turn.about.1 += dy;
         }
     }
 }
@@ -1385,6 +1403,7 @@ impl Run<'_> {
             widget: None,
             image: None,
             barcode: None,
+            turn: None,
         })?;
         if let table::Next::Allotted(cell) = cell {
             self.aligning.cells.insert(at, cell);
@@ -1495,6 +1514,7 @@ impl Run<'_> {
         let (widget, image) = framed(object, (usable, inside), para);
         let mut text = self.set_all(at, (caption, caption_region), (object, block, inside), para);
         let barcode = self.barcode(object, inside, &mut text);
+        let (turn, filled) = self.turn(object, at, box_model, extent);
         // Members were placed relative to this node's content region; they move with it in
         // `finish_page`, which adds each parent's content origin to its children.
         let parent = self.nodes.get_mut(at).and_then(|node| {
@@ -1504,18 +1524,51 @@ impl Run<'_> {
             node.widget = widget;
             node.image = image;
             node.barcode = barcode;
+            node.turn = turn;
             node.parent
         });
-        if let Some((right, bottom)) = parent.and_then(|parent| self.reach.get_mut(parent)) {
-            *right = right.max(extent.right());
-            *bottom = bottom.max(extent.bottom());
-        }
+        self.fill(parent, filled);
         if let Some((_, members)) = parent.and_then(|parent| self.flowing.get_mut(&parent)) {
             members.push(at);
         }
         if let Some(flowed) = flowed {
             self.finish_flow(object, flowed, (usable, content));
         }
+    }
+
+    /// Widens the box the members of `parent` fill to take in `filled` (pages 264 and 277).
+    fn fill(&mut self, parent: Option<usize>, filled: Rect) {
+        if let Some((right, bottom)) = parent.and_then(|parent| self.reach.get_mut(parent)) {
+            *right = right.max(filled.right());
+            *bottom = bottom.max(filled.bottom());
+        }
+    }
+
+    /// The turn page 732's `rotate` gives the node `at` of `object` about its anchor point, the
+    /// offset `box_model` places (pages 55 and 267), and the box its `extent` fills in its parent
+    /// turned (pages 55 and 264: a positioned parent's content is the box its members' nominal
+    /// extents fill). No turn where it states none, nor where its parent flows, whose turned axes
+    /// page 286 flows along and `place_flowed` declines by name. An angle that is not a multiple
+    /// of 90, which page 732 does not allow, is declined by name and the object placed unturned.
+    fn turn(
+        &mut self,
+        object: &Object<'_>,
+        at: usize,
+        box_model: &BoxModel,
+        extent: Rect,
+    ) -> (Option<Turn>, Rect) {
+        let in_flow = self
+            .nodes
+            .get(at)
+            .and_then(|node| node.parent)
+            .is_some_and(|parent| self.flowing.contains_key(&parent));
+        let Ok(turn) = Turn::of(box_model.rotate, (box_model.x, box_model.y)) else {
+            self.declined(object, ROTATE_UNUSABLE);
+            return (None, extent);
+        };
+        let turn = turn.filter(|_| !in_flow);
+        let filled = turn.map_or(extent, |turn| turn::footprint(extent, turn.matrix()));
+        (turn, filled)
     }
 
     /// Places a flowing container's members once its own extent, usable region and content
@@ -2577,6 +2630,7 @@ mod paginate;
 mod rich;
 mod table;
 mod tabs;
+mod turn;
 
 #[cfg(test)]
 mod tests;

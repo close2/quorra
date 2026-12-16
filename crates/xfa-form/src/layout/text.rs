@@ -8,13 +8,12 @@
 //! it: Basic Latin's and Latin-1's printable characters and the soft hyphen, Latin Extended-A's
 //! letters, General Punctuation's hyphens, dashes, quotation marks, bullets and leaders (U+2010 to
 //! U+2027), its zero-width space, joiners and word joiner, U+FEFF, the breaking spaces, U+25CC and
-//! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Hebrew, Arabic, Syriac, Thaana, the
-//! combining marks' blocks,
+//! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic,
+//! Syriac, Thaana, N'Ko, Ethiopic, the combining marks' blocks,
 //! the Brahmic scripts, Hangul, the CJK blocks with their punctuation, kana, ideographs and
 //! full-width forms, the South-East Asian scripts, and the blocks emoji are drawn from (ADRs 7942,
-//! 7981 and 8014). Every rule from `LB7` to `LB31` is taken but `LB20`, which reads only `CB`, a class
-//! no character it reads holds; `LB4` to `LB6` read the hard breaks, which end a record before
-//! this module sees it. [`unread_break_class`] names
+//! 7981, 8014 and 8054), and U+FFFC, `CB`. Every rule from `LB7` to `LB31` is taken; `LB4` to `LB6`
+//! read the hard breaks, which end a record before this module sees it. [`unread_break_class`] names
 //! a character outside that set, so that the layout can decline a broken record that holds one
 //! rather than present a guess as UAX #14 (ADR 7925).
 //!
@@ -111,6 +110,9 @@ enum Class {
     ZeroWidthJoiner,
     /// `WJ`, the word joiner and the zero-width no-break space.
     WordJoiner,
+    /// `CB`, a contingent break opportunity: U+FFFC OBJECT REPLACEMENT CHARACTER, which no
+    /// criterion outside the algorithm resolves here, so it stays unresolved for `LB20`.
+    ContingentBreak,
     /// `HL`, a Hebrew letter.
     HebrewLetter,
     /// `JL`, a Hangul leading consonant.
@@ -183,6 +185,7 @@ fn class(c: char) -> Option<Class> {
         '\u{200B}' => ZeroWidthSpace,
         '\u{200C}' => Combining,
         '\u{200D}' => ZeroWidthJoiner,
+        '\u{FFFC}' => Class::ContingentBreak,
         '\u{2060}' | '\u{FEFF}' => WordJoiner,
         '\u{AC00}'..='\u{D7A3}' => hangul_syllable(c),
         '\u{2014}' => Both,
@@ -526,11 +529,11 @@ impl Classified {
     fn allowed(&self, k: usize) -> bool {
         use Class::{
             After, Aksara, AksaraPrebase, AksaraStart, Alphabetic, Before, Both, Close,
-            CloseParenthesis, EmojiBase, EmojiModifier, Exclamation, Glue, HangulLv, HangulLvt,
-            HebrewLetter, Hyphen, HyphenMinus, Ideographic, Infix, Inseparable, LeadingJamo,
-            Nonstarter, Numeric, Open, Postfix, Prefix, Quote, QuoteFinal, QuoteInitial,
-            RegionalIndicator, Solidus, Space, TrailingJamo, Virama, ViramaFinal, VowelJamo,
-            WordJoiner, ZeroWidthSpace,
+            CloseParenthesis, ContingentBreak, EmojiBase, EmojiModifier, Exclamation, Glue,
+            HangulLv, HangulLvt, HebrewLetter, Hyphen, HyphenMinus, Ideographic, Infix,
+            Inseparable, LeadingJamo, Nonstarter, Numeric, Open, Postfix, Prefix, Quote,
+            QuoteFinal, QuoteInitial, RegionalIndicator, Solidus, Space, TrailingJamo, Virama,
+            ViramaFinal, VowelJamo, WordJoiner, ZeroWidthSpace,
         };
         let (Some(before), Some(after)) = (self.class(k.checked_sub(1)), self.class(Some(k)))
         else {
@@ -635,13 +638,18 @@ impl Classified {
         {
             return false;
         }
+        // LB20: `÷ CB`, `CB ÷` — "the default action is to treat unresolved CB as breaking before
+        //   and after", and a plain text value holds no object to resolve it by.
+        if before == ContingentBreak || after == ContingentBreak {
+            return true;
+        }
         // LB20a: `( sot | BK | CR | LF | NL | SP | ZW | CB | GL ) ( HY | HH ) × ( AL | HL )`.
         if matches!(before, HyphenMinus | Hyphen)
             && letter(Some(after))
             && (k < 2
                 || matches!(
                     self.class(k.checked_sub(2)),
-                    Some(Space | ZeroWidthSpace | Glue)
+                    Some(Space | ZeroWidthSpace | ContingentBreak | Glue)
                 ))
         {
             return false;
@@ -888,8 +896,8 @@ mod tests {
     }
 
     /// Every character of Basic Latin, Latin-1 and Latin Extended-A is read, the soft hyphen among
-    /// them; Greek, Cyrillic, Hebrew, Arabic, Hangul, Devanagari, the CJK ideographs and the emoji
-    /// are read, Armenian is not.
+    /// them; Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic, N'Ko, Ethiopic, Hangul,
+    /// Devanagari, the CJK ideographs, the emoji and U+FFFC are read, Samaritan is not.
     #[test]
     fn latin_1_and_extended_a_are_read_with_the_soft_hyphen() {
         for c in (' '..='~').chain('\u{A0}'..='\u{17F}') {
@@ -898,8 +906,13 @@ mod tests {
         for c in [
             '\u{3B1}',
             '\u{416}',
+            '\u{531}',
+            '\u{10D0}',
             '\u{5D0}',
             '\u{627}',
+            '\u{7CA}',
+            '\u{1200}',
+            '\u{FFFC}',
             '\u{AC00}',
             '\u{915}',
             '\u{4E00}',
@@ -909,7 +922,7 @@ mod tests {
         ] {
             assert!(class(c).is_some(), "{c:?}");
         }
-        assert!(class('\u{531}').is_none());
+        assert!(class('\u{800}').is_none());
     }
 
     /// `LB7`, `LB8` and `LB11`: no break before a zero-width space, one after it even past spaces;
@@ -1004,6 +1017,55 @@ mod tests {
             assert_eq!(cut(text), [text], "{text:?}");
             assert_eq!(super::unread_break_class(text), None, "{text:?}");
         }
+    }
+
+    /// Armenian, Georgian, N'Ko and Ethiopic, as `LineBreak.txt` 18.0.0 classes them (ADR 8054):
+    /// words break at their spaces (`LB18`), Georgian's and Ethiopic's letters hold together
+    /// (`LB28`), and the Ethiopic wordspace (U+1361, `BA`) breaks after it and not before
+    /// (`LB21`); the Armenian full stop (U+0589, `IS`) and the N'Ko exclamation mark (U+07F9, `EX`)
+    /// hold to what precedes them (`LB13`, `LB15d`); the Armenian hyphen (U+058A, `HH`) holds to
+    /// the word before it and breaks after it (`LB21`); a N'Ko tone mark (U+07EB, `CM`) stays on its
+    /// letter (`LB9`); and the N'Ko digits hold to the N'Ko dorome sign before them (U+07FE, `PR`)
+    /// and to the N'Ko comma between them (U+07F8, `IS`) as `LB25` holds a number.
+    #[test]
+    fn armenian_georgian_n_ko_and_ethiopic_break_by_their_classes() {
+        assert_eq!(
+            cut("\u{532}\u{561}\u{580}\u{587} \u{561}\u{577}\u{56D}"),
+            ["\u{532}\u{561}\u{580}\u{587} ", "\u{561}\u{577}\u{56D}"]
+        );
+        assert_eq!(
+            cut("\u{1230}\u{120B}\u{121D}\u{1361}\u{12D3}\u{1208}\u{121D}"),
+            [
+                "\u{1230}\u{120B}\u{121D}\u{1361}",
+                "\u{12D3}\u{1208}\u{121D}"
+            ]
+        );
+        assert_eq!(
+            cut("\u{531}\u{532}\u{58A}\u{533}\u{534}"),
+            ["\u{531}\u{532}\u{58A}", "\u{533}\u{534}"]
+        );
+        for text in [
+            "\u{10D2}\u{10D0}\u{10DB}\u{10D0}\u{10E0}\u{10EF}\u{10DD}\u{10D1}\u{10D0}",
+            "\u{561}\u{562}\u{589}",
+            "\u{7CA}\u{7CB}\u{7F9}",
+            "\u{7CA}\u{7EB}\u{7CB}",
+            "\u{7FE}\u{7C1}\u{7C2}",
+            "\u{7C1}\u{7F8}\u{7C2}",
+        ] {
+            assert_eq!(cut(text), [text], "{text:?}");
+            assert_eq!(super::unread_break_class(text), None, "{text:?}");
+        }
+    }
+
+    /// `LB20`: "\[b]reak before and after unresolved CB", whose "default action is to treat
+    /// unresolved CB as breaking before and after"; U+FFFC breaks on each side even between
+    /// letters (`LB28` would hold them), and `LB20a` holds a word-initial hyphen after it to its
+    /// letter.
+    #[test]
+    fn an_object_replacement_character_breaks_before_and_after() {
+        assert_eq!(cut("ab\u{FFFC}cd"), ["ab", "\u{FFFC}", "cd"]);
+        assert_eq!(cut("\u{FFFC}-ab"), ["\u{FFFC}", "-ab"]);
+        assert_eq!(super::unread_break_class("ab\u{FFFC}cd"), None);
     }
 
     /// `LB26` keeps a Korean syllable block of conjoining jamos together, and an LV syllable with a

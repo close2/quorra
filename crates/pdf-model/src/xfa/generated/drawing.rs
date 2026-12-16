@@ -96,8 +96,9 @@ const HATCH_WIDTH: f64 = 0.5;
 const MAX_HATCH_LINES: f64 = 4096.0;
 
 /// Draws `node`'s border, its widget's border and check box, its image, its barcode and its
-/// figure into `list`, on a page `height` points tall, and returns why its image or its barcode
-/// was not drawn where it was not.
+/// figure into `list`, on a page `height` points tall, under `place`, the node's turn in user
+/// space (pages 55 and 732), and returns why its image or its barcode was not drawn where it was
+/// not.
 ///
 /// # Errors
 ///
@@ -106,10 +107,12 @@ pub(super) fn node(
     list: &mut DisplayList,
     node: &Node,
     height: f64,
+    place: Transform,
 ) -> Result<Option<String>, DisplayListError> {
     let mut painter = Painter {
         list,
-        flip: Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, narrow(height)),
+        flip: Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, narrow(height)).then(place),
+        place,
     };
     if let Some(border) = &node.border {
         painter.border(border, node.extent, node.cut)?;
@@ -161,10 +164,12 @@ pub(super) fn node(
     Ok(refused)
 }
 
-/// Where the commands go, and the map into user space they are drawn under.
+/// Where the commands go, the map from the layout's coordinates into user space they are drawn
+/// under, and the node's turn in user space, which that map ends with.
 struct Painter<'a> {
     list: &'a mut DisplayList,
     flip: Transform,
+    place: Transform,
 }
 
 /// One stroke of a pen: how far left of the path it lies, how wide it is, and its colour.
@@ -190,7 +195,8 @@ impl Painter<'_> {
                 narrow(at.h),
                 narrow(at.x),
                 narrow(height - at.bottom()),
-            ),
+            )
+            .then(self.place),
             alpha: 1.0,
             clip: None,
             mask: None,

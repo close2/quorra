@@ -21,6 +21,7 @@ mod paginated;
 mod rich;
 mod tables;
 mod tabs;
+mod turned;
 
 /// Points in an inch and in a centimetre (page 37).
 const IN: f64 = 72.0;
@@ -562,9 +563,9 @@ fn a_caption_s_text_wraps_in_its_reserve() {
 }
 
 /// What this slice does not set is declined by name: `radix` alignment (page 60), and a broken
-/// line holding a character whose UAX #14 class page 56's breaking does not read — here an
-/// Armenian letter. A tab (page 61), a hyphen, Basic Latin's punctuation, Greek and Arabic are
-/// read.
+/// line holding a character whose UAX #14 class page 56's breaking does not read — here a
+/// Samaritan letter. A tab (page 61), a hyphen, Basic Latin's punctuation, Greek, Arabic and
+/// Armenian are read.
 #[test]
 fn radix_and_unread_break_classes_are_declined_by_name() {
     let (_, layout) = laid(
@@ -577,6 +578,8 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
          <draw name=\"Arabic\" y=\"5in\" w=\"20pt\"><value><text>ab \u{627}\u{628} ef</text>\
          </value></draw>\
          <draw name=\"Armenian\" y=\"6in\" w=\"20pt\"><value><text>ab \u{531}\u{532} ef</text>\
+         </value></draw>\
+         <draw name=\"Samaritan\" y=\"7in\" w=\"20pt\"><value><text>ab \u{800}\u{801} ef</text>\
          </value></draw>",
     );
     let objects: Vec<&str> = layout
@@ -584,7 +587,7 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
         .iter()
         .map(|remark| remark.object.as_str())
         .collect();
-    assert_eq!(objects, ["Radix", "Armenian"]);
+    assert_eq!(objects, ["Radix", "Samaritan"]);
 }
 
 /// UAX #14 section 5.4 and XFA 3.3 page 66: a line broken after a soft hyphen shows a hyphenation

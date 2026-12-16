@@ -54,6 +54,13 @@ pub(super) struct Galley {
     nodes: Vec<Node>,
     /// Each node's members, in document order.
     children: Vec<Vec<usize>>,
+    /// Each node's nominal extent as it lies on the page: the box it covers turned, for a node
+    /// that is turned or lies in one that is (pages 55 and 732), its extent for every other.
+    footprints: Vec<Rect>,
+    /// For a node that is turned or lies in one that is, the outermost turned node it lies in, or
+    /// itself: the subtree that moves onto a page whole and uncut (page 291: "\[t]ext within
+    /// rotated containers cannot be split").
+    turned: Vec<Option<usize>>,
     /// The lowest bottom of a node and everything in it.
     reach: Vec<f64>,
     /// Each node's own lines of text, their tops and bottoms: page 291 splits between them.
@@ -87,10 +94,10 @@ impl Galley {
     /// content area after the cut is on the same page, which a `pageArea` keep allows (pages 292
     /// and 312).
     fn cut(&self, at: usize, want: f64, same_page: bool) -> f64 {
-        let Some(node) = self.nodes.get(at) else {
+        let (Some(node), Some(extent)) = (self.nodes.get(at), self.footprints.get(at)) else {
             return want;
         };
-        let (top, bottom) = (node.extent.y, node.extent.bottom());
+        let (top, bottom) = (extent.y, extent.bottom());
         // not a repair: `galley` gives every node its reach, so the node's own bottom is never
         //   taken.
         let reach = self.reach.get(at).copied().unwrap_or(bottom);
@@ -177,11 +184,13 @@ impl Galley {
             let &[first, second] = pair else {
                 continue;
             };
-            let (Some(above), Some(below)) = (self.nodes.get(first), self.nodes.get(second)) else {
+            let (Some(above), Some(below)) =
+                (self.footprints.get(first), self.footprints.get(second))
+            else {
                 continue;
             };
-            let boundary = above.extent.bottom();
-            let between = y >= boundary - EPSILON && y <= below.extent.y + EPSILON;
+            let boundary = above.bottom();
+            let between = y >= boundary - EPSILON && y <= below.y + EPSILON;
             if between && self.adhere(first, second, same_page) {
                 return self.cut(first, boundary - 2.0 * EPSILON, same_page);
             }
@@ -925,10 +934,10 @@ impl Overflow {
     /// The innermost subform the cut at `y` crosses, which overflows there (page 320).
     fn overflowing(&self, galley: &Galley, y: f64) -> Option<usize> {
         let crosses = |at: usize| {
-            galley.nodes.get(at).is_some_and(|node| {
+            galley.footprints.get(at).is_some_and(|extent| {
                 // not a repair: `galley` gives every node its reach.
                 let reach = galley.reach.get(at).copied().unwrap_or_default();
-                node.extent.y < y - EPSILON && reach > y + EPSILON
+                extent.y < y - EPSILON && reach > y + EPSILON
             })
         };
         let mut at = galley.root.filter(|&root| crosses(root))?;
@@ -1225,6 +1234,7 @@ impl Run<'_> {
             widget: None,
             image: None,
             barcode: None,
+            turn: None,
         })?;
         self.lay_container(root, stand_in)?;
         let mut nodes = std::mem::take(&mut self.nodes);
@@ -1244,7 +1254,25 @@ impl Run<'_> {
                 list.push(at);
             }
         }
-        let mut reach: Vec<f64> = nodes.iter().map(|node| node.extent.bottom()).collect();
+        let composed = super::turn::composed(&nodes);
+        let footprints: Vec<Rect> = nodes
+            .iter()
+            .zip(&composed)
+            .map(|(node, matrix)| {
+                matrix.map_or(node.extent, |matrix| {
+                    super::turn::footprint(node.extent, matrix)
+                })
+            })
+            .collect();
+        let mut turned: Vec<Option<usize>> = Vec::with_capacity(nodes.len());
+        for (at, (node, matrix)) in nodes.iter().zip(&composed).enumerate() {
+            let outer = node
+                .parent
+                .and_then(|parent| turned.get(parent).copied().flatten());
+            // not a repair: a turned node that lies in no turned node is its subtree's outermost.
+            turned.push(matrix.map(|_| outer.unwrap_or(at)));
+        }
+        let mut reach: Vec<f64> = footprints.iter().map(|extent| extent.bottom()).collect();
         // A node comes after its parent, so a walk from the end carries each reach upward.
         for at in (0..count).rev() {
             let (Some(parent), Some(&own)) = (nodes.get(at).and_then(|n| n.parent), reach.get(at))
@@ -1272,15 +1300,20 @@ impl Run<'_> {
             .map(|at| {
                 let parent = nodes.get(at).and_then(|node| node.parent);
                 let in_flow = parent.is_some_and(|p| flows.get(p).copied().flatten().is_some());
-                nodes
+                let mut rule = nodes
                     .get(at)
-                    .map_or_default(|node| self.rule(node, in_flow, parent == Some(stand_in)))
+                    .map_or_default(|node| self.rule(node, in_flow, parent == Some(stand_in)));
+                // Page 291: nothing in a turned container splits.
+                rule.whole |= turned.get(at).copied().flatten().is_some();
+                rule
             })
             .collect();
         Ok(Galley {
             root: nodes.iter().position(|node| node.parent == Some(stand_in)),
             nodes,
             children,
+            footprints,
+            turned,
             reach,
             lines,
             paragraphs,
@@ -1495,12 +1528,10 @@ impl Run<'_> {
                     };
                     let leader = piece(rule.leader.as_ref())?;
                     let trailer = piece(rule.trailer.as_ref())?;
+                    // not a repair: `galley` gives every node its footprint.
+                    let extent = galley.footprints.get(at).copied().unwrap_or(node.extent);
                     events.push(Event {
-                        y: if leaving {
-                            node.extent.bottom()
-                        } else {
-                            node.extent.y
-                        },
+                        y: if leaving { extent.bottom() } else { extent.y },
                         rule: rule.clone(),
                         form,
                         before: !leaving,
@@ -2001,7 +2032,7 @@ impl Run<'_> {
         let empty = Vec::new();
         let nodes = galley.map_or(&empty, |galley| &galley.nodes);
         let bounds = bounds(galley, bands);
-        let in_band = assign(nodes, &bounds);
+        let in_band = galley.map_or_else(Vec::new, |galley| assign(galley, &bounds));
         let mut copied = vec![false; nodes.len()];
         let mut said = BTreeSet::new();
         let mut first_area = true;
@@ -2030,6 +2061,7 @@ impl Run<'_> {
                     widget: None,
                     image: None,
                     barcode: None,
+                    turn: None,
                 });
                 let slot = Slot {
                     sheet: index,
@@ -2059,7 +2091,16 @@ impl Run<'_> {
                             Some(parent) => moved.get(&parent).copied(),
                         };
                         moved.insert(galley_at, placed.len());
-                        let mut node = cut_to(node, parent, (lower, upper), shift);
+                        // Page 291: a turned container moves whole, nothing in it cut.
+                        let turned = galley
+                            .and_then(|galley| galley.turned.get(galley_at).copied().flatten())
+                            .is_some();
+                        let band = if turned {
+                            (f64::NEG_INFINITY, f64::INFINITY)
+                        } else {
+                            (lower, upper)
+                        };
+                        let mut node = cut_to(node, parent, band, shift);
                         node.source = self.exposed(node.source);
                         placed.push(node);
                     }
@@ -2125,6 +2166,7 @@ impl Run<'_> {
             widget: None,
             image: None,
             barcode: None,
+            turn: None,
         })?;
         // Page 288: the page area's own content is the page's background, placed ahead of
         // every other content of the page.
@@ -2222,15 +2264,27 @@ fn bounds(galley: Option<&Galley>, bands: &[Band]) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Which galley nodes lie in each band of `bounds`: each that crosses it, with its parents, cut
-/// to the band, so that it has one to lie in. The stand-in content area, node zero, is none.
-fn assign(nodes: &[Node], bounds: &[(f64, f64)]) -> Vec<BTreeSet<usize>> {
+/// Which nodes of `galley` lie in each band of `bounds`: each that crosses it, with its parents,
+/// cut to the band, so that it has one to lie in; a turned container and everything in it in the
+/// first band its footprint reaches, whole (page 291). The stand-in content area, node zero, is
+/// none.
+fn assign(galley: &Galley, bounds: &[(f64, f64)]) -> Vec<BTreeSet<usize>> {
     let mut in_band: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); bounds.len()];
-    for (at, node) in nodes.iter().enumerate().skip(1) {
-        let (top, bottom) = (node.extent.y, node.extent.bottom());
+    for (at, node) in galley.nodes.iter().enumerate().skip(1) {
+        let turned = galley.turned.get(at).copied().flatten();
+        // not a repair: `galley` gives every node its footprint.
+        let extent = galley
+            .footprints
+            .get(turned.unwrap_or(at))
+            .copied()
+            .unwrap_or(node.extent);
+        let (top, bottom) = (extent.y, extent.bottom());
         let first = bounds.partition_point(|&(_, upper)| upper <= top);
         for (k, &(lower, _)) in bounds.iter().enumerate().skip(first) {
-            if !(lower < bottom || (node.extent.h <= 0.0 && lower <= top)) {
+            if !(lower < bottom || (extent.h <= 0.0 && lower <= top)) {
+                break;
+            }
+            if turned.is_some() && k > first {
                 break;
             }
             let mut next = Some(at);
@@ -2238,7 +2292,7 @@ fn assign(nodes: &[Node], bounds: &[(f64, f64)]) -> Vec<BTreeSet<usize>> {
                 if !in_band.get_mut(k).is_some_and(|set| set.insert(member)) {
                     break;
                 }
-                next = nodes.get(member).and_then(|node| node.parent);
+                next = galley.nodes.get(member).and_then(|node| node.parent);
             }
         }
     }
@@ -2267,6 +2321,10 @@ fn cut_to(
     Node {
         source: node.source,
         parent,
+        turn: node.turn.map(|turn| super::Turn {
+            about: (turn.about.0 + shift.0, turn.about.1 + shift.1),
+            ..turn
+        }),
         extent: clip(node.extent),
         content: clip(node.content),
         visible: node.visible,
