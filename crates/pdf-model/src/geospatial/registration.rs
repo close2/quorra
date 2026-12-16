@@ -21,6 +21,18 @@
 //! the system's inverse projection; registration points written as the base system's degrees are
 //! carried into the plane by the forward projection first (ADR 1918).
 //!
+//! **A geographic map is fitted the shorter way round the earth** (ADR 7958). Table 269 states
+//! `/GPTS` "as degrees of latitude and longitude" and says nothing of which of a longitude's
+//! names, λ or λ + 360°, a point between two of them is counted in; an affine map of the raw
+//! numbers reads a registration at 179° and −179° as spanning 358° the long way, and puts the
+//! point midway between them at 0°, on the other side of the earth. So where moving the western
+//! longitudes on by a turn makes the span of the file's longitudes shorter, the fit is made over
+//! those, its answers are written back within ±180°, and a position given to it is counted from
+//! the map's own centre. Not where the file's longitudes reach both −180° and 180°: a map that
+//! names both is a whole turn, and its two edges are one meridian. The cost is a map that spans
+//! more than half the earth without reaching ±180° — its points read the short way round — and it
+//! is said here as the choice it is.
+//!
 //! The inverse, [`AffineRegistration::local`], is the same map run backwards rather than a second
 //! fit of the other direction: a second least-squares fit would disagree with the first wherever
 //! the points lie on no affine map, and a position given to a viewport would then not come back to
@@ -136,11 +148,56 @@ impl Affine {
     }
 }
 
-/// The largest distance, in degrees of either axis, between two positions.
+/// The largest distance, in degrees of either axis, between two positions, a longitude's the
+/// shorter way round.
 fn apart(a: GeographicPosition, b: GeographicPosition) -> f64 {
     (a.latitude - b.latitude)
         .abs()
-        .max((a.longitude - b.longitude).abs())
+        .max(within_a_turn(a.longitude - b.longitude).abs())
+}
+
+/// A longitude, or a difference of two, written within −180..180 by whole turns.
+fn within_a_turn(longitude: f64) -> f64 {
+    if longitude > 180.0 {
+        longitude - 360.0 * ((longitude + 180.0) / 360.0).floor()
+    } else if longitude < -180.0 {
+        longitude + 360.0 * ((180.0 - longitude) / 360.0).floor()
+    } else {
+        longitude
+    }
+}
+
+/// The registration's longitudes as the fit reads them: moved on by a turn west of Greenwich where
+/// that makes their span shorter, as they stand otherwise (ADR 7958).
+fn the_shorter_way_round(longitudes: &[f64]) -> Vec<f64> {
+    let span = |values: &[f64]| {
+        let (low, high) = values
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+                (low.min(*value), high.max(*value))
+            });
+        high - low
+    };
+    let stated = span(longitudes);
+    // Both −180° and 180° named: a whole turn, whose two edges are one meridian.
+    if stated >= 360.0 {
+        return longitudes.to_vec();
+    }
+    let moved: Vec<f64> = longitudes
+        .iter()
+        .map(|longitude| {
+            if *longitude < 0.0 {
+                longitude + 360.0
+            } else {
+                *longitude
+            }
+        })
+        .collect();
+    if span(&moved) < stated {
+        moved
+    } else {
+        longitudes.to_vec()
+    }
 }
 
 /// An affine map from an object's unit square to the earth, fitted to a registration: in degrees
@@ -166,9 +223,14 @@ impl AffineRegistration {
     /// determine no map of the plane.
     #[must_use]
     pub fn fit(pairs: &[Pair]) -> Option<Self> {
+        let stated: Vec<f64> = pairs
+            .iter()
+            .map(|(position, _)| position.longitude)
+            .collect();
         let values: Vec<Sample> = pairs
             .iter()
-            .map(|(position, local)| ([position.latitude, position.longitude], *local))
+            .zip(the_shorter_way_round(&stated))
+            .map(|((position, local), longitude)| ([position.latitude, longitude], *local))
             .collect();
         let map = Affine::fit(&values)?;
         let departure = pairs
@@ -235,7 +297,7 @@ impl AffineRegistration {
         match &self.projection {
             None => Ok(GeographicPosition {
                 latitude: first,
-                longitude: second,
+                longitude: within_a_turn(second),
             }),
             Some(projection) => projection.geographic(first, second),
         }
@@ -252,7 +314,13 @@ impl AffineRegistration {
     /// What a projected system's forward projection refuses of the position.
     pub fn local(&self, position: GeographicPosition) -> Result<Option<[f64; 2]>, Refusal> {
         let value = match &self.projection {
-            None => [position.latitude, position.longitude],
+            // Counted from the map's own centre, so that a map fitted across the antimeridian
+            // finds a position given at −179° as well as at 181° (ADR 7958).
+            None => [
+                position.latitude,
+                self.map.centre_value[1]
+                    + within_a_turn(position.longitude - self.map.centre_value[1]),
+            ],
             Some(projection) => projection.grid(position)?,
         };
         Ok(self.map.local(value))
@@ -336,6 +404,46 @@ mod tests {
         ];
         let fit = AffineRegistration::fit(&skewed).expect("four points span");
         assert!((fit.departure() - 0.05).abs() < 1e-9, "{}", fit.departure());
+    }
+
+    /// A registration across the antimeridian is read across it, both ways (ADR 7958): the
+    /// point midway between 179° and −179° is at 180°, not at 0° on the other side of the earth.
+    #[test]
+    fn a_registration_across_the_antimeridian_is_read_across_it() {
+        let fiji = [
+            at(-17.0, 179.0, [0.0, 0.0]),
+            at(-17.0, -179.0, [1.0, 0.0]),
+            at(-16.0, 179.0, [0.0, 1.0]),
+            at(-16.0, -179.0, [1.0, 1.0]),
+        ];
+        let fit = AffineRegistration::fit(&fiji).expect("four corners span the square");
+        assert!(fit.departure() < 1e-12);
+        let middle = fit.position([0.5, 0.5]).expect("degrees refuse nothing");
+        assert!((middle.latitude + 16.5).abs() < 1e-12);
+        assert!((middle.longitude.abs() - 180.0).abs() < 1e-12, "{middle:?}");
+        let east = fit.position([0.75, 0.5]).expect("degrees refuse nothing");
+        assert!((east.longitude + 179.5).abs() < 1e-12, "{east:?}");
+        for (longitude, u) in [(180.0, 0.5), (-180.0, 0.5), (-179.5, 0.75), (179.5, 0.25)] {
+            let back = fit
+                .local(GeographicPosition {
+                    latitude: -16.5,
+                    longitude,
+                })
+                .expect("degrees refuse nothing")
+                .expect("an invertible map");
+            assert!((back[0] - u).abs() < 1e-12 && (back[1] - 0.5).abs() < 1e-12);
+        }
+        // A whole turn names both edges, which are one meridian: it is read as stated.
+        let world = [
+            at(-90.0, -180.0, [0.0, 0.0]),
+            at(-90.0, 180.0, [1.0, 0.0]),
+            at(90.0, -180.0, [0.0, 1.0]),
+        ];
+        let fit = AffineRegistration::fit(&world).expect("a map");
+        let middle = fit.position([0.5, 0.5]).expect("degrees refuse nothing");
+        assert!(middle.longitude.abs() < 1e-12 && middle.latitude.abs() < 1e-12);
+        // A map across Greenwich is shorter as it stands.
+        assert_eq!(the_shorter_way_round(&[-10.0, 10.0]), vec![-10.0, 10.0]);
     }
 
     #[test]

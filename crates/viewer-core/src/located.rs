@@ -32,7 +32,8 @@ pub enum Located {
     At {
         /// Degrees north, negative south.
         latitude: f64,
-        /// Degrees east of the system's prime meridian, negative west.
+        /// Degrees east of Greenwich, negative west: the system's own longitude with its prime
+        /// meridian's added, so that the hemisphere a person reads is Greenwich's (ADR 7959).
         longitude: f64,
         /// Table 269's `/DCS`, "used for the display of position values", where the file names
         /// one: the position in that system — a latitude and a longitude for a geographic one, an
@@ -83,16 +84,22 @@ fn position(geospatial: &Geospatial, object: [f64; 2], local: [f64; 2]) -> Locat
     // `/PCSM` is "the transformation from XObject position coordinates": default user space for a
     // page's viewport, which is where its `/BBox` is stated, and the object's own space for an
     // image's or a form's measure (`Viewport::object_position`, ADR 3030).
-    let matrix = geospatial.geographic_position([object[0], object[1], 0.0]);
-    let found = match matrix {
-        Some(found) => found.map(|position| (position, 0.0)),
-        None => geospatial
-            .registration_map()
-            .and_then(|map| Ok((map.position(local)?, map.departure()))),
-    };
+    let found = geospatial.position_at(object, local);
     let (position, departure) = match found {
         Ok(found) => found,
         Err(refusal) => return Located::Refused(refusal.to_string()),
+    };
+    // A longitude is written with the hemisphere letter a person reads as Greenwich's, and a
+    // system on Paris or Ferro counts its own from elsewhere: §12.10.3 says nothing of how a
+    // position is shown, so it is counted from Greenwich here, as the choice it is (ADR 7959).
+    let meridian = match geospatial.prime_meridian() {
+        Ok(meridian) => meridian,
+        Err(refusal) => {
+            return Located::Refused(format!(
+                "the map's system names no prime meridian this reader can read, so no longitude \
+                 can be counted from Greenwich: {refusal}"
+            ));
+        }
     };
     // `display` rather than `display_position`, which keeps its degrees-only contract: a
     // projected `/DCS` is a system whose position values are an easting and a northing, and the
@@ -104,8 +111,19 @@ fn position(geospatial: &Geospatial, object: [f64; 2], local: [f64; 2]) -> Locat
     });
     Located::At {
         latitude: position.latitude,
-        longitude: position.longitude,
+        longitude: greenwich(position.longitude + meridian),
         display,
         departure,
+    }
+}
+
+/// A longitude east of Greenwich written within −180..180.
+fn greenwich(longitude: f64) -> f64 {
+    if longitude > 180.0 {
+        longitude - 360.0
+    } else if longitude < -180.0 {
+        longitude + 360.0
+    } else {
+        longitude
     }
 }

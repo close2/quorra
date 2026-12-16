@@ -46,7 +46,7 @@ const ORDER: usize = 6;
 
 /// An ellipsoid's constants for the two problems: equations (1) to (4).
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Geodesic {
+pub(in crate::geospatial) struct Geodesic {
     /// The semi-major axis `a`.
     a: f64,
     /// The flattening `f`.
@@ -65,27 +65,27 @@ pub(super) struct Geodesic {
 
 /// The answer of the inverse problem: the distance and the azimuths at both ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Inverse {
+pub(in crate::geospatial) struct Inverse {
     /// The length `s12` of the shortest geodesic, in metres.
-    pub(super) distance: f64,
+    pub(in crate::geospatial) distance: f64,
     /// Its azimuth `α1` at the first point, clockwise from north.
-    pub(super) azimuth_1: f64,
+    pub(in crate::geospatial) azimuth_1: f64,
     /// Its forward azimuth `α2` at the second point.
-    pub(super) azimuth_2: f64,
+    pub(in crate::geospatial) azimuth_2: f64,
 }
 
 /// The answer of the direct problem: where the geodesic ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Direct {
+pub(in crate::geospatial) struct Direct {
     /// The latitude `φ2`.
-    pub(super) latitude: f64,
+    pub(in crate::geospatial) latitude: f64,
     /// The longitude difference `λ12 = λ2 − λ1`, in −π..π.
-    pub(super) longitude_difference: f64,
+    pub(in crate::geospatial) longitude_difference: f64,
     /// The forward azimuth `α2` at the end.
-    pub(super) azimuth_2: f64,
+    pub(in crate::geospatial) azimuth_2: f64,
     /// The arc `σ12` on the auxiliary sphere, which is π where the geodesic first reaches the
     /// circle of opposite latitude and stops being the shortest (the paper's section 5).
-    pub(super) arc: f64,
+    pub(in crate::geospatial) arc: f64,
 }
 
 /// A sine and a cosine scaled to a unit vector.
@@ -165,7 +165,7 @@ fn c2(eps: f64) -> [f64; ORDER] {
 
 impl Geodesic {
     /// The constants of an ellipsoid.
-    pub(super) fn new(ellipsoid: Ellipsoid) -> Self {
+    pub(in crate::geospatial) fn new(ellipsoid: Ellipsoid) -> Self {
         let a = ellipsoid.semi_major_axis;
         let f = ellipsoid.flattening();
         let e2 = f * (2.0 - f);
@@ -230,7 +230,12 @@ impl Geodesic {
 
     /// The direct problem (the paper's section 2): the end of the geodesic of length `distance`
     /// leaving `latitude_1` at azimuth `azimuth_1`.
-    pub(super) fn direct(&self, latitude_1: f64, azimuth_1: f64, distance: f64) -> Direct {
+    pub(in crate::geospatial) fn direct(
+        &self,
+        latitude_1: f64,
+        azimuth_1: f64,
+        distance: f64,
+    ) -> Direct {
         let (sin_beta_1, cos_beta_1) = self.reduced(latitude_1);
         let (sin_alpha_1, cos_alpha_1) = azimuth_1.sin_cos();
         // Equation (10): α0, as its sine (Clairaut's constant, equation 5) and cosine.
@@ -390,7 +395,7 @@ impl Geodesic {
     /// The points are first put in equation (44)'s canonical configuration — `φ1 ≤ 0`,
     /// `φ1 ≤ φ2 ≤ −φ1`, `0 ≤ λ12 ≤ π` — by swapping them and changing signs, and the answer is
     /// carried back the same way.
-    pub(super) fn inverse(
+    pub(in crate::geospatial) fn inverse(
         &self,
         latitude_1: f64,
         latitude_2: f64,

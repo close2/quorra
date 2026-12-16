@@ -320,3 +320,74 @@ fn a_persons_save_asks_the_level_for_extracting() {
         )]
     );
 }
+
+/// One page whose `/AF` names `cut.txt`, a `/FlateDecode` stream cut in half: a zlib header and
+/// one final stored block of 100 bytes (RFC 1951 section 3.2.4) of which only the first 40 are in
+/// the file, so the decode reaches the end of its input before the block's end.
+fn a_cut_attachment() -> Vec<u8> {
+    let mut stream = vec![0x78, 0x01, 0x01, 100, 0, !100, 0xFF];
+    stream.extend(std::iter::repeat_n(b'x', 40));
+    let bodies: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /AF [4 0 R] >>".to_vec(),
+        b"<< /Type /Filespec /F (cut.txt) /UF (cut.txt) /EF << /F 5 0 R >> >>".to_vec(),
+        [
+            format!(
+                "<< /Type /EmbeddedFile /Filter /FlateDecode /Length {} >>\nstream\n",
+                stream.len()
+            )
+            .into_bytes(),
+            stream,
+            b"\nendstream".to_vec(),
+        ]
+        .concat(),
+    ];
+    let mut out = b"%PDF-2.0\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", index + 1).into_bytes());
+        out.extend(body);
+        out.extend(b"\nendobj\n");
+    }
+    let xref_at = out.len();
+    let mut tail = format!("xref\n0 {}\n0000000000 65535 f \n", bodies.len() + 1);
+    for offset in &offsets {
+        let _ = writeln!(tail, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        tail,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n",
+        bodies.len() + 1
+    );
+    out.extend(tail.into_bytes());
+    out
+}
+
+/// A file whose stream stops short is saved as what it is, and said to be damaged beside it: the
+/// 40 bytes before the cut are the producer's, and the person is told they are not the whole file
+/// (§7.11.4, the file is the stream's decoded data; review 2378's A07, ADR 7961).
+#[test]
+fn a_damaged_attachment_is_said_to_be_damaged_when_it_is_saved() {
+    let mut viewer = open_bytes(a_cut_attachment());
+    let events: Vec<Event> = viewer
+        .handle(Command::Extract {
+            name: "cut.txt".to_owned(),
+        })
+        .collect();
+    assert_eq!(
+        extracted(&events),
+        [("cut.txt".to_owned(), Extraction::Asked, vec![b'x'; 40])],
+        "{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::Reported { notes, .. } if notes.iter().any(|note| note.contains("\"cut.txt\" is damaged")
+                && note.contains("decoded only 40 byte(s)")
+                && note.contains("not the whole of it"))
+        )),
+        "the damage is said: {events:?}"
+    );
+}

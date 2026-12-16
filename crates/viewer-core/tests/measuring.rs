@@ -399,3 +399,97 @@ fn a_projected_map_states_why_it_gives_no_position() {
         assert!(why.contains(needle), "page {}: {why}", page + 1);
     }
 }
+
+/// A point of the page in device pixels, from default user space.
+fn device(viewer: &Viewer, page: usize, user: (f32, f32)) -> [f32; 2] {
+    let Answer::Geometry(geometry) = viewer.query(Query::PageGeometry(page)) else {
+        panic!("the page on the screen has a geometry");
+    };
+    [
+        geometry.origin.0 + user.0 * geometry.scale,
+        geometry.origin.1 + (geometry.page.height - user.1) * geometry.scale,
+    ]
+}
+
+/// A system whose prime meridian is Ferro counts its longitudes from 17°40′ west of Greenwich, and
+/// the position is written from Greenwich, where the hemisphere letter a person reads is counted
+/// (review 2377's M03, ADR 7959): Ferro's 33.5° E is 33.5 − 17.666 666 667 = 15.833 333 333° E.
+#[test]
+fn a_position_on_a_ferro_system_is_counted_from_greenwich() {
+    let wkt = "GEOGCS[\"MGI (Ferro)\",DATUM[\"Militar_Geographische_Institut_Ferro\",\
+               SPHEROID[\"Bessel 1841\",6377397.155,299.1528128]],\
+               PRIMEM[\"Ferro\",-17.666666667],UNIT[\"degree\",0.0174532925199433]]";
+    let measure = format!(
+        "<< /Type /Measure /Subtype /GEO /GCS << /Type /GEOGCS /WKT ({wkt}) >> \
+         /GPTS [47 33 48 33 48 34 47 34] /LPTS [0 0 0 1 1 1 1 0] >>"
+    );
+    let (viewer, point) = shown_at(one_map(&measure), 0, (200.0, 200.0));
+    let Answer::Measured {
+        located:
+            Some(viewer_core::Located::At {
+                latitude,
+                longitude,
+                ..
+            }),
+        ..
+    } = viewer.query(Query::Measure(&[point]))
+    else {
+        panic!("a map on a Ferro system is located");
+    };
+    assert!((latitude - 47.5).abs() < 1e-6, "{latitude}");
+    assert!((longitude - 15.833_333_333).abs() < 1e-6, "{longitude}");
+}
+
+/// A path traced on a map states its length and its area on the earth: the geodesics between its
+/// points on the system's ellipsoid, and the region they bound (review 2377's M05, ADR 7960). The
+/// map registers 0° to 1° of latitude and of longitude on WGS 84, so a path up the middle meridian
+/// from 0.25° N to 0.75° N is half a degree of the meridian, about 55.29 km.
+#[test]
+fn a_path_on_a_map_has_a_length_and_an_area_on_the_earth() {
+    use pdf_model::geospatial::{Ellipsoid, GeographicPosition, surface};
+    let wkt = "GEOGCS[\"WGS 84\",DATUM[\"WGS 84\",SPHEROID[\"WGS 84\",6378137,298.257223563]],\
+               PRIMEM[\"Greenwich\",0],UNIT[\"Degree\",0.0174532925199433]]";
+    let measure = format!(
+        "<< /Type /Measure /Subtype /GEO /GCS << /Type /GEOGCS /WKT ({wkt}) >> \
+         /PDU [/KM /SQKM /DEG] /GPTS [0 0 1 0 1 1 0 1] /LPTS [0 0 0 1 1 1 1 0] >>"
+    );
+    let (viewer, _) = shown_at(one_map(&measure), 0, (200.0, 200.0));
+    let at = |latitude, longitude| GeographicPosition {
+        latitude,
+        longitude,
+    };
+    let wgs84 = Ellipsoid::new(6_378_137.0, 298.257_223_563).expect("WGS 84");
+
+    let path = [
+        device(&viewer, 0, (200.0, 100.0)),
+        device(&viewer, 0, (200.0, 300.0)),
+    ];
+    let traced = measured(&viewer, &path).expect("the map is a viewport");
+    let geographic = traced.geospatial.expect("the viewport is geospatial");
+    let Some(Ok(length)) = geographic.length else {
+        panic!("a path on the map has a length: {:?}", geographic.length);
+    };
+    let expected = surface::length(wgs84, &[at(0.25, 0.5), at(0.75, 0.5)]);
+    assert!(
+        (length - expected).abs() < 0.5,
+        "{length} against {expected}"
+    );
+    assert!((length - 55_287.0).abs() < 5.0, "{length}");
+    assert_eq!(geographic.area, None, "two points enclose nothing");
+
+    let triangle = [
+        device(&viewer, 0, (200.0, 100.0)),
+        device(&viewer, 0, (300.0, 100.0)),
+        device(&viewer, 0, (200.0, 300.0)),
+    ];
+    let traced = measured(&viewer, &triangle).expect("the map is a viewport");
+    let geographic = traced.geospatial.expect("the viewport is geospatial");
+    let Some(Ok(area)) = geographic.area else {
+        panic!(
+            "a closed path on the map has an area: {:?}",
+            geographic.area
+        );
+    };
+    let expected = surface::area(wgs84, &[at(0.25, 0.5), at(0.25, 0.75), at(0.75, 0.5)]);
+    assert!((area - expected).abs() < 1e4, "{area} against {expected}");
+}

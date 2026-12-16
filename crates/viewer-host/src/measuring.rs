@@ -205,6 +205,27 @@ const LINEAR_UNITS: [(&str, f64, &str); 6] = [
     ("NM", 1852.0, "nmi"),
 ];
 
+/// Table 269's `/PDU` names for an area display unit, each with its area in square metres and the
+/// symbol this program writes after a value in it.
+///
+/// The table defines each — "a hectare (10,000 square metres)", "a square foot (US Survey)", "a
+/// square mile (international)" — except the acre, which it names and does not qualify. The acre
+/// read here is the international one, 43 560 international square feet, 4 046.856 422 4 m² (the
+/// 1959 agreement that defines the international foot and mile the table's linear units use),
+/// rather than the U.S. survey acre 0.016 m² larger: that is a choice, and ADR 7960's.
+const AREA_UNITS: [(&str, f64, &str); 6] = [
+    ("SQM", 1.0, "m²"),
+    ("HA", 10_000.0, "ha"),
+    ("SQKM", 1_000_000.0, "km²"),
+    (
+        "SQFT",
+        (1200.0 / 3937.0) * (1200.0 / 3937.0),
+        "US survey sq ft",
+    ),
+    ("A", 4_046.856_422_4, "acres"),
+    ("SQMI", 1_609.344 * 1_609.344, "sq mi"),
+];
+
 /// Table 269's two angular display units: `DEG`, "a degree", and `GRD`, "a grad (1/400 of a
 /// circle, or 0.9 degrees)".
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -251,22 +272,34 @@ fn grid_in(
 
 /// The decimal places at which a value in a unit of `metres` resolves one centimetre.
 fn centimetre_places(metres: f64) -> usize {
+    places_resolving(metres, 0.01)
+}
+
+/// The decimal places at which a value in a unit of `size` resolves `resolution` of the same
+/// measure.
+fn places_resolving(size: f64, resolution: f64) -> usize {
     let mut places: usize = 0;
-    let mut step = metres;
-    while step > 0.01 + f64::EPSILON && places < 9 {
+    let mut step = size;
+    while step > resolution + f64::EPSILON * resolution.max(1.0) && places < 9 {
         step /= 10.0;
         places = places.saturating_add(1);
     }
     places
 }
 
-/// What `/PDU` prefers, read against Table 269's lists: the linear and the angular unit where each
-/// is one the table lists, and the name of each the table does not list, which the sentence says.
-///
-/// The area unit is not read, because nothing this sentence writes is an area: the geospatial
-/// reading gives positions, and no area on the earth is computed from a traced path.
+/// A length or an area on the earth (ADR 7960), in the unit `/PDU` prefers, or in the metre and
+/// the square metre where it prefers none: a length to the centimetre [`grid`] resolves, an area to
+/// the square metre.
+fn on_the_earth(value: f64, (size, symbol): (f64, &str), resolution: f64) -> String {
+    let places = places_resolving(size, resolution);
+    format!("{:.places$} {symbol}", value / size)
+}
+
+/// What `/PDU` prefers, read against Table 269's lists: each of the three units where it is one
+/// the table lists, and the name of each the table does not list, which the sentence says.
 struct Preferred<'a> {
     linear: Option<(f64, &'static str)>,
+    area: Option<(f64, &'static str)>,
     angular: Angular,
     unlisted: Vec<&'a str>,
 }
@@ -275,15 +308,20 @@ impl<'a> Preferred<'a> {
     fn of(units: Option<&'a [String; 3]>) -> Self {
         let mut preferred = Preferred {
             linear: None,
+            area: None,
             angular: Angular::Degree,
             unlisted: Vec::new(),
         };
-        let Some([linear, _, angular]) = units else {
+        let Some([linear, area, angular]) = units else {
             return preferred;
         };
         match LINEAR_UNITS.iter().find(|(name, ..)| name == linear) {
             Some(&(_, metres, symbol)) => preferred.linear = Some((metres, symbol)),
             None => preferred.unlisted.push(linear),
+        }
+        match AREA_UNITS.iter().find(|(name, ..)| name == area) {
+            Some(&(_, square_metres, symbol)) => preferred.area = Some((square_metres, symbol)),
+            None => preferred.unlisted.push(area),
         }
         match angular.as_str() {
             "DEG" => {}
@@ -377,6 +415,35 @@ fn geospatial_sentence(geospatial: &Geographic, located: Option<&Located>) -> St
             let _ = write!(said, " — no position: {why}");
         }
         None => {}
+    }
+    let quantities = [
+        (
+            "length",
+            &geospatial.length,
+            preferred.linear.unwrap_or((1.0, "m")),
+            0.01,
+        ),
+        (
+            "area",
+            &geospatial.area,
+            preferred.area.unwrap_or((1.0, "m²")),
+            1.0,
+        ),
+    ];
+    for (label, quantity, unit, resolution) in quantities {
+        match quantity {
+            Some(Ok(value)) => {
+                let _ = write!(
+                    said,
+                    "; {label} on the earth {}",
+                    on_the_earth(*value, unit, resolution)
+                );
+            }
+            Some(Err(why)) => {
+                let _ = write!(said, "; no {label} on the earth: {why}");
+            }
+            None => {}
+        }
     }
     for name in &preferred.unlisted {
         let _ = write!(said, " (/PDU names {name}, a unit Table 269 does not list)");
@@ -628,14 +695,51 @@ mod tests {
         assert!(preferring(["M", "SQM", "DEG"], None).ends_with("47.500000° N, 9.000000° E"));
     }
 
-    /// Nothing the geospatial sentence writes is an area, so `/PDU`'s area unit changes no word of
-    /// it; and a name none of Table 269's three lists holds is said rather than dropped.
+    /// A path on a map states its length and its area on the earth in `/PDU`'s units (ADR 7960):
+    /// 110 574.39 m is 110.57439 km and 68.707 740 international miles, 12 308 km² is 1 230 800 ha;
+    /// with no `/PDU`, the metre and the square metre; and a quantity refused says why.
     #[test]
-    fn the_area_unit_has_nothing_to_apply_to_and_an_unlisted_unit_is_said() {
+    fn a_path_on_a_map_states_its_length_and_area_in_the_preferred_units() {
+        let measured = |units: Option<[&str; 3]>, length, area| {
+            let traced = Traced {
+                geospatial: Some(Geographic {
+                    registration: 4,
+                    within_bounds: true,
+                    units: units.map(|units| units.map(str::to_owned)),
+                    length,
+                    area,
+                    ..Geographic::default()
+                }),
+                ..Traced::default()
+            };
+            said(3, Some(&traced), None)
+        };
+        let path = || (Some(Ok(110_574.388_6)), Some(Ok(12_308.0e6)));
+        let (length, area) = path();
         assert_eq!(
-            preferring(["M", "HA", "DEG"], None),
-            preferring(["M", "SQMI", "DEG"], None)
+            measured(Some(["KM", "HA", "DEG"]), length, area),
+            "geospatial, 4 registration point(s); length on the earth 110.57439 km; area on the \
+             earth 1230800.0000 ha"
         );
+        let (length, area) = path();
+        assert!(
+            measured(Some(["MI", "SQMI", "DEG"]), length, area)
+                .contains("length on the earth 68.707740 mi; area on the earth 4752.1453673 sq mi")
+        );
+        let (length, area) = path();
+        assert!(
+            measured(None, length, area)
+                .ends_with("length on the earth 110574.39 m; area on the earth 12308000000 m²")
+        );
+        assert!(
+            measured(None, Some(Err("outside the neatline".to_owned())), None)
+                .ends_with("; no length on the earth: outside the neatline")
+        );
+    }
+
+    /// A name none of Table 269's three lists holds is said rather than dropped.
+    #[test]
+    fn an_unlisted_unit_is_said() {
         assert_eq!(
             preferring(["YD", "SQM", "RAD"], None),
             "geospatial, 4 registration point(s) — 47.500000° N, 9.000000° E (/PDU names YD, a \

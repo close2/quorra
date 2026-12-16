@@ -58,6 +58,7 @@ pub mod ellipsoid;
 pub mod epsg;
 pub mod projection;
 pub mod registration;
+pub mod surface;
 pub mod system;
 pub mod wkt;
 
@@ -357,6 +358,62 @@ impl Geospatial {
         let projected = projected_system(system)?;
         let pairs = self.registration_in_plane(&projected)?;
         AffineRegistration::fit_in_plane(projected, &pairs)?.ok_or(Refusal::NoMap(count))
+    }
+
+    /// The ellipsoid of the `/GCS` system's datum — a projected system's base geographic
+    /// system's — on which a length and an area on the earth are measured ([`surface`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::NotStated`] where no `/GCS` is stated, and what
+    /// [`CoordinateSystem::reference_system`] refuses of it.
+    pub fn ellipsoid(&self) -> Result<Ellipsoid, Refusal> {
+        let system = self.coordinate_system.as_ref().ok_or(Refusal::NotStated)?;
+        Ok(match system.reference_system()? {
+            ReferenceSystem::Geographic(geographic) => geographic.ellipsoid,
+            ReferenceSystem::Projected(projected) => projected.base.ellipsoid,
+        })
+    }
+
+    /// Where on the earth a point of the object is, in the `/GCS` system's own degrees, and how far
+    /// the reading departs from the file's registration points: `/PCSM` where Table 269 gives it
+    /// priority — `object` is the point in the object's own coordinates, which the matrix is
+    /// "from" — and otherwise the affine map the registration determines, at `local`, the point
+    /// in the unit square (ADR 1593). A position `/PCSM` gives departs by nothing.
+    ///
+    /// # Errors
+    ///
+    /// What the matrix's projection, [`Self::registration_map`] or the map's position refuses.
+    pub fn position_at(
+        &self,
+        object: [f64; 2],
+        local: [f64; 2],
+    ) -> Result<(GeographicPosition, f64), Refusal> {
+        if let Some(found) = self.geographic_position([object[0], object[1], 0.0]) {
+            return found.map(|position| (position, 0.0));
+        }
+        let map = self.registration_map()?;
+        Ok((map.position(local)?, map.departure()))
+    }
+
+    /// The longitude east of Greenwich, in degrees, of the prime meridian the `/GCS` system counts
+    /// its longitudes from — a projected system's base geographic system's — so that a position
+    /// read in the system can be written as a person reads a longitude (ADR 7959).
+    ///
+    /// §12.10.3 gives the system by its `/EPSG` code or its `/WKT` and says nothing more of it, so
+    /// the meridian is the one that code or string names: `PRIMEM` in Well Known Text, the
+    /// dataset's prime meridian for a code.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::NotStated`] where no `/GCS` is stated, and what [`CoordinateSystem::reference_system`]
+    /// refuses of it.
+    pub fn prime_meridian(&self) -> Result<f64, Refusal> {
+        let system = self.coordinate_system.as_ref().ok_or(Refusal::NotStated)?;
+        Ok(match system.reference_system()? {
+            ReferenceSystem::Geographic(geographic) => geographic.prime_meridian,
+            ReferenceSystem::Projected(projected) => projected.base.prime_meridian,
+        })
     }
 
     /// The registration pairs with `/GPTS` read as latitudes and longitudes, as Table 269 states

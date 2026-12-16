@@ -641,6 +641,18 @@ pub struct Geographic {
     /// Whether `/PCSM` is the transformation Table 269 would have applied here, which needs a
     /// projected `/GCS` beside the matrix ([`Geospatial::matrix_has_priority`]).
     pub matrix_applies: bool,
+    /// The path's length on the earth, in metres: the sum of the geodesics between its points on
+    /// the `/GCS` system's ellipsoid (ADR 7960), or the sentence saying why there is none. Absent
+    /// for a single point.
+    ///
+    /// A number rather than a string, unlike [`Traced`]'s quantities, because §12.10 states no
+    /// number format array: Table 269's `/PDU` names the unit a person prefers, and writing the
+    /// number in it is a host's.
+    pub length: Option<Result<f64, String>>,
+    /// The area, in square metres, of the region of the ellipsoid those geodesics bound, the last
+    /// point joined back to the first, or the sentence saying why there is none. Absent for fewer
+    /// than three points.
+    pub area: Option<Result<f64, String>>,
 }
 
 impl Geographic {
@@ -658,8 +670,54 @@ impl Geographic {
                         .is_some_and(|local| geospatial.within_bounds(local))
                 }),
             matrix_applies: geospatial.matrix_has_priority(),
+            length: (points.len() >= 2).then(|| {
+                on_the_earth(viewport, geospatial, points)
+                    .map(|(ellipsoid, path)| crate::geospatial::surface::length(ellipsoid, &path))
+            }),
+            area: (points.len() >= 3).then(|| {
+                on_the_earth(viewport, geospatial, points)
+                    .map(|(ellipsoid, path)| crate::geospatial::surface::area(ellipsoid, &path))
+            }),
         }
     }
+}
+
+/// A traced path's points on the earth, in the `/GCS` system's degrees, read as a position is
+/// read ([`Geospatial::position_at`]), with the ellipsoid they are on; or why they cannot be.
+fn on_the_earth(
+    viewport: &Viewport,
+    geospatial: &Geospatial,
+    points: &[[f32; 2]],
+) -> Result<(crate::geospatial::Ellipsoid, Vec<GeographicPosition>), String> {
+    let ellipsoid = geospatial
+        .ellipsoid()
+        .map_err(|refusal| refusal.to_string())?;
+    let mut path = Vec::with_capacity(points.len());
+    for point in points {
+        let Some(local) = viewport.unit_square((point[0], point[1])) else {
+            return Err(
+                "the viewport states no unit square to locate a point of the path in".to_owned(),
+            );
+        };
+        // Table 269's `/Bounds`: outside it the file has disclaimed every position.
+        if !geospatial.within_bounds(local) {
+            return Err(
+                "a point of the path is outside the map's neatline, where the file's \
+                 registration does not apply (Table 269's /Bounds)"
+                    .to_owned(),
+            );
+        }
+        // not a repair: where `local` exists the object position does too, both inverting the
+        // same map, so the fallback is never taken.
+        let object = viewport
+            .object_position((point[0], point[1]))
+            .unwrap_or(local);
+        let (position, _) = geospatial
+            .position_at(object, local)
+            .map_err(|refusal| refusal.to_string())?;
+        path.push(position);
+    }
+    Ok((ellipsoid, path))
 }
 
 /// A measuring coordinate system. Table 266.
@@ -1010,35 +1068,194 @@ pub enum Fraction {
 /// documented on `unit`: the spacing between elements comes from `/PS` and `/SS`, and the
 /// trailing one is trimmed.
 ///
+/// **A rounding in the last dictionary is carried into the units before it** (ADR 7957). Step d)
+/// formats the last leftover "as specified by the RD, F, D, and FD entries of the last
+/// dictionary", and a leftover that rounds to a whole `/C` of its unit is one of the unit before
+/// it: `/C` is that conversion, and the EXAMPLE writes every unit below the next coarser one. So
+/// the walk keeps each unit's whole number until the last has been rounded, carries a rounding
+/// that reaches the unit before into it — and on, wherever that unit in turn reaches its own `/C`
+/// — and then drops the finer units the carry left at nothing, which is step c) read on the
+/// rounded value: the coarser unit has no fractional portion left. 2.999 ft under `[ft, in /F /F
+/// /D 8]` is `3 ft`, never `2 ft 12 in`. A last leftover that rounds to nothing is dropped the same
+/// way, so the multiplication's representation noise — 0.1 mi is 528.000 000 000 000 1 ft — is not
+/// written as `0 in`.
+///
 /// An empty array produces an empty string: an array is "one or more number format
 /// dictionaries", so a file stating none has said nothing about how to display anything.
 #[must_use]
 pub fn format(value: f64, formats: &[NumberFormat]) -> String {
+    // not a repair: a range of the slice's own length never misses, so the empty fallback is
+    // never taken; `MAX_UNITS` is this reader's bound on the walk.
+    let formats = formats
+        .get(..formats.len().min(MAX_UNITS))
+        .unwrap_or_default();
     let sign = if value < 0.0 { "-" } else { "" };
     let mut remaining = value.abs();
-    let mut out = String::from(sign);
-    for (index, format) in formats.iter().take(MAX_UNITS).enumerate() {
+    // Each unit's whole number, coarsest first, and the last unit's rounded leftover where step d)
+    // was reached.
+    let mut wholes: Vec<f64> = Vec::new();
+    let mut leftover: Option<Quanta> = None;
+    for (index, format) in formats.iter().enumerate() {
         let scaled = remaining * format.conversion;
-        let last = index.saturating_add(1) >= formats.len().min(MAX_UNITS);
         let whole = scaled.trunc();
         let fractional = scaled - whole;
-
         // Step c): "[i]f the result contains no non-zero fractional portion", the label goes on
         // and the formatting is complete — whatever the array still holds.
         if fractional == 0.0 {
-            out.push_str(&unit(&integer(whole, format), format));
-            return out.trim_end().to_owned();
+            wholes.push(whole);
+            break;
         }
-        if last {
+        if index.saturating_add(1) == formats.len() {
             // Step d): the last dictionary decides how the leftover is shown.
-            out.push_str(&unit(&fractional_text(scaled, format), format));
-            return out.trim_end().to_owned();
+            leftover = Some(Quanta::of(scaled, format));
+            break;
         }
         // Step e): carry the fraction into the next, finer unit.
-        out.push_str(&unit(&integer(whole, format), format));
+        wholes.push(whole);
         remaining = fractional;
     }
+    if let Some(quanta) = leftover.as_mut() {
+        carry(quanta, &mut wholes, formats);
+    }
+    // A leftover that rounded to nothing is not a unit the value has, unless it is the only one.
+    let shown = leftover.filter(|quanta| quanta.count != 0.0 || wholes.is_empty());
+    if leftover.is_some() && shown.is_none() {
+        while wholes.len() > 1 && wholes.last() == Some(&0.0) {
+            wholes.pop();
+        }
+    }
+    let mut out = String::from(sign);
+    for (whole, format) in wholes.iter().zip(formats) {
+        out.push_str(&unit(&integer(*whole, format), format));
+    }
+    if let (Some(quanta), Some(format)) = (shown, formats.last()) {
+        out.push_str(&unit(&quanta.text(format), format));
+    }
     out.trim_end().to_owned()
+}
+
+/// A rounded leftover that reaches a whole unit of the one before it, carried into that unit and
+/// on into the coarser ones wherever each reaches its own `/C` (ADR 7957).
+///
+/// The first dictionary's `/C` converts from the measurement's own units rather than from a
+/// coarser unit of the array, so nothing is carried past it.
+fn carry(leftover: &mut Quanta, wholes: &mut [f64], formats: &[NumberFormat]) {
+    let Some(last) = formats.get(wholes.len()) else {
+        return;
+    };
+    // The last dictionary's `/C` is how many of its units make one of the unit before it.
+    let one_before = last.conversion * leftover.per_unit;
+    if wholes.is_empty() || one_before <= 0.0 || leftover.count < one_before {
+        return;
+    }
+    // Exact where `/C` is a whole number of steps, as every unit of the clause's EXAMPLE is;
+    // otherwise what is left is rounded to the last dictionary's own precision again.
+    leftover.count = (leftover.count - one_before).max(0.0).round();
+    let mut index = wholes.len();
+    while let Some(previous) = index.checked_sub(1) {
+        let Some(whole) = wholes.get_mut(previous) else {
+            break;
+        };
+        *whole += 1.0;
+        let conversion = formats
+            .get(previous)
+            .map_or(0.0, |format| format.conversion);
+        if previous == 0 || conversion <= 0.0 || *whole < conversion {
+            break;
+        }
+        *whole = (*whole - conversion).max(0.0).trunc();
+        index = previous;
+    }
+}
+
+/// The last dictionary's leftover, rounded as its `/F` and `/D` ask: a whole number of steps of
+/// `1 / per_unit` of its unit.
+#[derive(Debug, Clone, Copy)]
+struct Quanta {
+    /// How many steps.
+    count: f64,
+    /// Steps in one unit: `/D` for a fraction, ten to the decimal places for a decimal, and one
+    /// for a whole unit rounded or truncated.
+    per_unit: f64,
+}
+
+impl Quanta {
+    /// The leftover `value`, in the last dictionary's unit, rounded once, whole part included:
+    /// 2.999 to hundredths is 3.00, so a fraction that rounds up to a whole unit is that unit
+    /// rather than "1.00" beside an untouched 2.
+    fn of(value: f64, format: &NumberFormat) -> Self {
+        let per_unit = match format.fraction {
+            Fraction::Round | Fraction::Truncate => 1.0,
+            Fraction::Fractional => f64::from(format.denominator.max(1)),
+            // not a repair: at most nine places for a u32 precision, so the conversion cannot fail.
+            Fraction::Decimal => 10f64.powi(i32::try_from(decimal_places(format)).unwrap_or(2)),
+        };
+        let steps = value.abs() * per_unit;
+        let count = match format.fraction {
+            // "[N]o fractional part; truncate to achieve whole units".
+            Fraction::Truncate => steps.trunc(),
+            Fraction::Round | Fraction::Fractional | Fraction::Decimal => steps.round(),
+        };
+        Self { count, per_unit }
+    }
+
+    /// The leftover shown as `/F` asks.
+    fn text(self, format: &NumberFormat) -> String {
+        let whole = (self.count / self.per_unit).trunc();
+        let part = whole.mul_add(-self.per_unit, self.count);
+        match format.fraction {
+            Fraction::Round | Fraction::Truncate => integer(whole, format),
+            Fraction::Fractional => {
+                // "[T]he denominator of a fractional display. The fraction may be reduced unless
+                // the value of FD is true."
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a whole number of steps below the u32 denominator"
+                )]
+                let (mut numerator, mut denominator) = (part as u32, format.denominator.max(1));
+                if numerator == 0 {
+                    return integer(whole, format);
+                }
+                if !format.keep_denominator {
+                    // not a repair: a divisor this reader computed from the fraction by gcd, an
+                    // arithmetic guard not a file value.
+                    let divisor = gcd(numerator, denominator).max(1);
+                    numerator = numerator.checked_div(divisor).unwrap_or(numerator);
+                    denominator = denominator.checked_div(divisor).unwrap_or(denominator);
+                }
+                format!("{} {numerator}/{denominator}", integer(whole, format))
+            }
+            Fraction::Decimal => {
+                // Low-order zeros are truncated "unless FD is true".
+                let places = decimal_places(format);
+                // A precision under ten has no decimal places, and `{:.0}` would still print a 0.
+                let text = if places == 0 {
+                    String::new()
+                } else {
+                    format!("{part:0>places$.0}")
+                };
+                let digits = if format.keep_denominator {
+                    text.as_str()
+                } else {
+                    text.trim_end_matches('0')
+                };
+                if digits.is_empty() {
+                    integer(whole, format)
+                } else {
+                    format!("{}{}{digits}", integer(whole, format), format.decimal_point)
+                }
+            }
+        }
+    }
+}
+
+/// `/D`'s decimal places: "\[t]he precision of a decimal display; it shall be a multiple of 10",
+/// so `/D 100` is two places.
+fn decimal_places(format: &NumberFormat) -> usize {
+    // not a repair: the number of places is an arithmetic conversion of a nonzero denominator,
+    // not a file value.
+    usize::try_from(format.denominator.max(1).ilog10()).unwrap_or(2)
 }
 
 /// A whole number with `/RT` between orders of thousands.
@@ -1053,82 +1270,6 @@ fn integer(value: f64, format: &NumberFormat) -> String {
         out.push(digit);
     }
     out
-}
-
-/// The last element's value, shown as `/F` asks for.
-fn fractional_text(value: f64, format: &NumberFormat) -> String {
-    let whole = value.trunc();
-    let fractional = value - whole;
-    match format.fraction {
-        Fraction::Round => integer(value.round(), format),
-        Fraction::Truncate => integer(whole, format),
-        Fraction::Fractional => {
-            // "[T]he denominator of a fractional display. The fraction may be reduced unless the
-            // value of FD is true."
-            let denominator = format.denominator.max(1);
-            let numerator = (fractional * f64::from(denominator)).round();
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a rounded product of a value in 0.0..1.0 with a u32 denominator"
-            )]
-            let (mut numerator, mut denominator) = (numerator as u32, denominator);
-            if numerator == 0 {
-                return integer(whole, format);
-            }
-            if numerator >= denominator {
-                // The fraction rounded up to a whole unit, which is a carry rather than a
-                // fraction of `denominator/denominator`.
-                return integer(whole + 1.0, format);
-            }
-            if !format.keep_denominator {
-                // not a repair: a divisor this reader computed from the fraction by gcd, an
-                // arithmetic guard not a file value.
-                let divisor = gcd(numerator, denominator).max(1);
-                numerator = numerator.checked_div(divisor).unwrap_or(numerator);
-                denominator = denominator.checked_div(divisor).unwrap_or(denominator);
-            }
-            format!("{} {numerator}/{denominator}", integer(whole, format))
-        }
-        Fraction::Decimal => {
-            // "[T]he precision of a decimal display; it shall be a multiple of 10", so /D 100
-            // is two places. Low-order zeros are truncated "unless FD is true".
-            // not a repair: the number of places is an arithmetic conversion of a nonzero
-            // denominator, not a file value.
-            let places = usize::try_from(format.denominator.max(1).ilog10()).unwrap_or(2);
-            // The value is rounded to that precision **once, whole part included**, and only
-            // then split: 2.999 to hundredths is 3.00, so a fraction that rounds up to a whole
-            // unit carries into the whole part exactly as the `F` arm's does, rather than being
-            // printed as "1.00" beside an untouched 2. The product is finite because this arm
-            // only runs on a value with a fractional part, which an `f64` has only below 2^52,
-            // and a `u32` precision has at most nine places.
-            // not a repair: at most nine places for a u32 precision, so the conversion cannot fail.
-            let scale = 10f64.powi(i32::try_from(places).unwrap_or(2));
-            let in_places = (value.abs() * scale).round();
-            let carried = (in_places / scale).trunc();
-            let fraction = carried.mul_add(-scale, in_places);
-            // A precision under ten has no decimal places, and `{:.0}` would still print a 0.
-            let text = if places == 0 {
-                String::new()
-            } else {
-                format!("{fraction:0>places$.0}")
-            };
-            let digits = if format.keep_denominator {
-                text.as_str()
-            } else {
-                text.trim_end_matches('0')
-            };
-            if digits.is_empty() {
-                integer(carried, format)
-            } else {
-                format!(
-                    "{}{}{digits}",
-                    integer(carried, format),
-                    format.decimal_point
-                )
-            }
-        }
-    }
 }
 
 /// Greatest common divisor, for reducing a fraction.
@@ -1964,7 +2105,12 @@ impl Measured {
 /// not that shape.
 ///
 /// `None` for an annotation of any other subtype, for one stating no `/Measure`, and for one
-/// whose measure is `GEO` — §12.10's distances are an ellipsoid's, not Table 267's.
+/// whose measure is `GEO`. §12.10's distances are an ellipsoid's, not Table 267's, and an
+/// annotation's geospatial measure places no point on the earth: Table 269's `/LPTS` unit square
+/// "is mapped to the rectangular bounds of the `Viewport`, image `XObject`, or forms `XObject` that
+/// contains the measure dictionary", and an annotation is none of the three, so its registration
+/// is tied to no rectangle of the page. A path traced over the annotation in a geospatial viewport
+/// is measured on the earth by [`Viewports::traced`] (ADR 7960).
 #[must_use]
 pub fn annotation_measurement(document: &Document, annotation: &Dictionary) -> Option<Measured> {
     let measure = annotation_measure(document, annotation)?;
@@ -2199,6 +2345,37 @@ mod tests {
             suffix_spacing: " ".to_owned(),
             label_before_value: false,
         }
+    }
+
+    /// A rounding in the last dictionary that reaches a whole unit of the one before it is that
+    /// unit (§12.9.2 step d), with `/C` as the conversion between them; ADR 7957), carried on into
+    /// every coarser unit it fills, and the units it leaves at nothing are not written.
+    #[test]
+    fn a_rounding_in_the_last_unit_carries_into_the_units_before_it() {
+        let eighths = NumberFormat {
+            fraction: Fraction::Fractional,
+            denominator: 8,
+            ..unit_format("in", 12.0)
+        };
+        let feet = unit_format("ft", 1.0);
+        assert_eq!(format(2.999, &[feet.clone(), eighths.clone()]), "3 ft");
+        assert_eq!(
+            format(2.9999, &[feet.clone(), unit_format("in", 12.0)]),
+            "3 ft"
+        );
+        let miles = [
+            unit_format("mi", 1.0),
+            unit_format("ft", 5280.0),
+            eighths.clone(),
+        ];
+        assert_eq!(format(1.0 - 1e-12, &miles), "1 mi");
+        // 0.1 mi is 528 ft whole; the multiplication's noise leaves no inch to write.
+        assert_eq!(format(0.1, &miles), "0 mi 528 ft");
+        // A carry that stops part way keeps the units it did not reach.
+        assert_eq!(format(1.0 + 2.999 / 5280.0, &miles), "1 mi 3 ft");
+        // The clause's EXAMPLE is unmoved, and so is a leftover that is not a whole unit.
+        assert_eq!(format(1.4505, &miles), "1 mi 2,378 ft 7 5/8 in");
+        assert_eq!(format(2.5, &[feet, eighths]), "2 ft 6 in");
     }
 
     /// Table 265's corner order reverses a measuring axis, and only the signed quantity sees it.

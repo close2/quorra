@@ -40,7 +40,7 @@ mod cassini;
 mod cylindrical;
 mod equal_earth;
 mod equidistant_conic;
-mod geodesic;
+pub(super) mod geodesic;
 mod krovak;
 mod laborde;
 mod local_orthographic;

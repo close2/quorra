@@ -8,8 +8,8 @@ use super::wire::{Reader, Writer};
 /// §12.9's measurement, written out.
 ///
 /// Every field is a string §12.9.2's algorithm produced or one Table 265 states for a person,
-/// so the encoding is the six options and §12.10's reading — no numbers cross, because the
-/// clause's answer is text.
+/// so the encoding is the six options and §12.10's reading — whose length and area on the earth
+/// are the only numbers that cross, because §12.10 states no number format for them (ADR 7960).
 pub(super) fn encode_traced(writer: &mut Writer, traced: &pdf_model::measurement::Traced) {
     writer
         .option_str(traced.viewport.as_deref())
@@ -35,11 +35,47 @@ pub(super) fn encode_traced(writer: &mut Writer, traced: &pdf_model::measurement
                 .usize(geospatial.registration)
                 .bool(geospatial.within_bounds)
                 .bool(geospatial.matrix_applies);
+            encode_on_the_earth(writer, geospatial.length.as_ref());
+            encode_on_the_earth(writer, geospatial.area.as_ref());
         }
         None => {
             writer.u8(0);
         }
     }
+}
+
+/// A length or an area on the earth (ADR 7960): absent, a number of metres or square metres, or
+/// the sentence saying why there is none.
+fn encode_on_the_earth(writer: &mut Writer, quantity: Option<&Result<f64, String>>) {
+    match quantity {
+        None => {
+            writer.u8(0);
+        }
+        Some(Ok(value)) => {
+            writer.u8(1).f64(*value);
+        }
+        Some(Err(why)) => {
+            writer.u8(2).str(why);
+        }
+    }
+}
+
+/// [`encode_on_the_earth`]'s inverse.
+fn decode_on_the_earth(
+    reader: &mut Reader<'_>,
+    what: &'static str,
+) -> Result<Option<Result<f64, String>>, ProtocolError> {
+    Ok(match reader.u8(what)? {
+        0 => None,
+        1 => Some(Ok(reader.f64(what)?)),
+        2 => Some(Err(reader.string(what)?)),
+        other => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::from(other),
+            });
+        }
+    })
 }
 
 /// Tables 270 and 271's two entries, and which of the two tables this is.
@@ -193,6 +229,8 @@ pub(super) fn decode_traced(
                 registration: reader.usize("how many points register a map")?,
                 within_bounds: reader.bool("whether a path is inside the neatline")?,
                 matrix_applies: reader.bool("whether /PCSM applies")?,
+                length: decode_on_the_earth(reader, "a length on the earth")?,
+                area: decode_on_the_earth(reader, "an area on the earth")?,
             })
         }
         other => {

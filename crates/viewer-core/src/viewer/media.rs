@@ -294,6 +294,27 @@ impl Viewer {
     }
 }
 
+/// The sentence for an embedded file whose stream decoded with damage: how many bytes came out, and
+/// whether the rest of the file is missing or every byte is there under a reported error (ADR 7961).
+fn damaged_attachment(name: &str, damage: pdf_syntax::Damage, kept: usize) -> String {
+    if matches!(damage, pdf_syntax::Damage::Unframed) {
+        format!(
+            "the embedded file {name:?} decoded whole, {kept} byte(s), as deflate data without the \
+             zlib header and checksum §7.4.4.1 asks it to carry"
+        )
+    } else if damage.stops_short() {
+        format!(
+            "the embedded file {name:?} is damaged: its stream decoded only {kept} byte(s) before \
+             it was {damage:?}, so what is saved is the start of the file and not the whole of it"
+        )
+    } else {
+        format!(
+            "the embedded file {name:?} decoded whole, {kept} byte(s), and its filter reported \
+             {damage:?} over them, so what is saved may not be what the producer embedded"
+        )
+    }
+}
+
 /// What [`Event::Media`] hands over for one clip, its embedded data decoded here for
 /// [`hand_over`]'s reason: a host that had to undo §7.4's filters would be a second reader of the
 /// document. A sound holding its own samples also answers them as they stand, for a window that
@@ -459,7 +480,7 @@ pub(super) fn hand_over(
     // Trap 5 on the one path where a *stream* can refuse: §7.6.6 makes a crypt filter's absent
     // key the stream's answer rather than the file's, and two of the corpus's twenty-three
     // attachments are exactly that. A silent empty file would be worse than none.
-    let Some(bytes) = document.decoded_stream_data(&file.stream) else {
+    let Ok(decoded) = document.decoded_stream_data_reported(&file.stream) else {
         events.push(Event::Reported {
             document: id,
             page: None,
@@ -470,6 +491,19 @@ pub(super) fn hand_over(
         });
         return;
     };
+    // A decode that stopped short, or whose filter reported an error over what it gave, is said
+    // beside the bytes rather than handed over as the whole file (§7.11.4's file is the stream's
+    // decoded data, ADR 7961). Handed over still, as `quorra-transform attachments` hands it: the
+    // bytes before the damage are the producer's, and a person told so can judge what part of a
+    // file is of use where a refusal would leave them nothing to judge.
+    if let Some(damage) = decoded.damage {
+        events.push(Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![damaged_attachment(&name, damage, decoded.data.len())],
+        });
+    }
+    let bytes = decoded.data;
     // Table 45's `/CheckSum` is the one entry of §7.11.4 that can only be answered by somebody
     // holding the decoded bytes, and this is the only place in the program that does. Said and
     // not acted on: the clause calls it "strictly a checksum, and … not used for security
