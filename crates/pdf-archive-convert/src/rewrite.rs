@@ -1914,8 +1914,10 @@ impl Rewrite {
                  Font Format gives the one value of (an empty BlueValues, MinFeature, password), \
                  or held other bytes where the 512 zeros and cleartomark stand, states them as \
                  the specification gives them, and a subroutine that finished the glyph with \
-                 endchar ends with return, the endchar after each call of it, so every glyph it \
-                 draws is unchanged"
+                 endchar ends with return, the endchar after each call of it, and one that \
+                 called hint replacement with no OtherSubrs array is given one that declines \
+                 to replace hints, which no charstring reads, so every glyph it draws is \
+                 unchanged"
             }
             Self::SfntFontFormatFollowed => {
                 "an embedded TrueType or OpenType program whose font directory departed from the \

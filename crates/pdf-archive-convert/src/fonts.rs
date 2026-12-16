@@ -1052,6 +1052,10 @@ pub(super) fn restate_metrics(
             .and_then(|stream| document.decoded_stream_data(stream))
             .ok_or(Because::NotBuiltYet(PROGRAM_NOT_DECODED))?;
         let bytes = as_read::to_restate(document, used, embedded.format, bytes)?;
+        let widths = match embedded.format {
+            Filed::Type1 => with_seac_partners(&bytes, widths, &font, used),
+            Filed::Read(_) => widths,
+        };
         let Object::Stream(stream) = document.get(embedded.at) else {
             return Err(Because::NotBuiltYet(PROGRAM_NOT_DECODED));
         };
@@ -1286,6 +1290,48 @@ fn type1_restated(
         }
     }
     Ok(restated)
+}
+
+/// `widths` with the other half of each `seac` pair one of whose glyphs it restates, at the same
+/// width, where this font shows no code of that other glyph (ADR 7974).
+///
+/// Adobe Type 1 Font Format section 6.4 (pages 50 and 51) has the `hsbw` or `sbw` beginning an
+/// accented glyph be the same as its base glyph's. A width restated for one of them alone would
+/// write a program departing there, which the producer's did not. The other glyph's advance moves
+/// no mark of this font: §9.2.4 places each shown glyph by the dictionary's width, the outline
+/// starts from the sidebearing, which is kept, and this font shows no code of it. Where the font
+/// shows both at different widths, or the program's charstrings do not read, the pair is left as
+/// it is, and `fonts/type1-programs-follow-their-format` names the departure.
+fn with_seac_partners(
+    program: &[u8],
+    mut widths: BTreeMap<u16, f32>,
+    font: &LoadedFont,
+    used: &SelectedFont,
+) -> BTreeMap<u16, f32> {
+    let Ok(bases) = pdf_font::type1::seac_bases(program) else {
+        return widths;
+    };
+    if bases.is_empty() || widths.is_empty() {
+        return widths;
+    }
+    // A font whose shown glyphs are not read one width apiece (twin codes, ADR 2723) is given no
+    // partner: which glyphs it shows is not known here.
+    let Ok(shown) = shown_widths(font, used, &[]) else {
+        return widths;
+    };
+    for (accented, base) in bases {
+        let partner = match (widths.get(&accented), widths.get(&base)) {
+            (Some(width), None) => Some((base, *width)),
+            (None, Some(width)) => Some((accented, *width)),
+            _ => None,
+        };
+        if let Some((glyph, width)) = partner
+            && !shown.contains_key(&glyph)
+        {
+            widths.insert(glyph, width);
+        }
+    }
+    widths
 }
 
 /// The vertical displacement the dictionary states and the one the program states, per glyph.

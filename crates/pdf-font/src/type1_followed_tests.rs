@@ -460,3 +460,109 @@ fn a_finishing_subroutine_called_before_other_commands_is_refused_by_name() {
         other => panic!("expected a refusal, found {other:?}"),
     }
 }
+
+/// Chapter 8's `callothersubr` (12 16), `pop` (12 17) and section 6.4's `setcurrentpoint`
+/// (12 33).
+const CALLOTHERSUBR: [u8; 2] = [12, 16];
+const POP: [u8; 2] = [12, 17];
+const SETCURRENTPOINT: [u8; 2] = [12, 33];
+
+/// Section 8.4's `Subrs` 0 to 3, and at 4 a stems-only entry section 8.1's hint replacement
+/// calls.
+fn first_four_and_stems() -> Vec<Vec<u8>> {
+    // `count entry callothersubr`: the arguments are the caller's.
+    let call =
+        |count: i32, entry: i32| [number(count), number(entry), CALLOTHERSUBR.to_vec()].concat();
+    vec![
+        [
+            call(3, 0),
+            POP.to_vec(),
+            POP.to_vec(),
+            SETCURRENTPOINT.to_vec(),
+            vec![RETURN],
+        ]
+        .concat(),
+        [call(0, 1), vec![RETURN]].concat(),
+        [call(0, 2), vec![RETURN]].concat(),
+        vec![RETURN],
+        [number(100), number(50), vec![3, RETURN]].concat(),
+    ]
+}
+
+/// [`rectangle`] with section 8.1's `4 1 3 callothersubr pop callsubr` after its sidebearing.
+fn rectangle_replacing_hints() -> Vec<u8> {
+    let (opening, outline) = rectangle_split();
+    [
+        opening,
+        number(4),
+        number(1),
+        number(3),
+        CALLOTHERSUBR.to_vec(),
+        POP.to_vec(),
+        vec![CALLSUBR],
+        outline,
+    ]
+    .concat()
+}
+
+/// Chapter 8, page 68: a program using hint replacement includes `OtherSubrs`. `bug860632.pdf`'s
+/// Helvetica and `issue4630.pdf`'s Verdana call entry 3 from `Subrs` 4 and define none: the array
+/// is written with Appendix 3's null procedures and section 8.1's declining entry 3, and every
+/// outline is drawn as it was (ADR 7973).
+#[test]
+fn hint_replacement_with_no_other_subrs_is_given_the_declining_array() {
+    let subrs = first_four_and_stems();
+    let subrs: Vec<&[u8]> = subrs.iter().map(Vec::as_slice).collect();
+    let (data, portions) = program_calling(PRIVATE, &zeros(), &subrs, &rectangle_replacing_hints());
+    let found = charstrings::judge(&data, portions);
+    assert!(!found.flex);
+    assert_eq!(
+        found
+            .departures
+            .iter()
+            .map(|departure| departure.fault)
+            .collect::<Vec<_>>(),
+        [RunFault::OtherSubrsAbsent]
+    );
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("a departure to restate");
+    assert!(holds(
+        &decrypted(&restated.program, restated.lengths),
+        "/OtherSubrs [{} {} {} {pop 3}] def"
+    ));
+    let [clear, encrypted, fixed] = restated.lengths;
+    let written = Portions {
+        clear,
+        encrypted,
+        fixed_included: fixed > 0,
+    };
+    assert!(judge(&restated.program, written).conforms());
+    assert!(runs_whole(&restated).conforms());
+    let before = Program::parse(&data).expect("the source parses");
+    let after = Program::parse(&restated.program).expect("the restatement parses");
+    for glyph in 0..2 {
+        assert_eq!(
+            super::glyphs_given::outline(&before, glyph).expect("drawn before"),
+            super::glyphs_given::outline(&after, glyph).expect("drawn after"),
+        );
+    }
+}
+
+/// The same program calling Flex's entry 1 too: Flex's procedures compute the curve, so no
+/// array is written and the departure is refused by name.
+#[test]
+fn flex_with_no_other_subrs_is_refused_by_name() {
+    let subrs = first_four_and_stems();
+    let subrs: Vec<&[u8]> = subrs.iter().map(Vec::as_slice).collect();
+    let (opening, outline) = rectangle_split();
+    let a = [opening, number(1), vec![CALLSUBR], outline].concat();
+    let (data, portions) = program_calling(PRIVATE, &zeros(), &subrs, &a);
+    assert!(charstrings::judge(&data, portions).flex);
+    match with_format_followed(&data, portions) {
+        Err(NotFollowed::Runs(departure)) => {
+            assert_eq!(departure.fault, RunFault::OtherSubrsAbsent, "{departure}");
+        }
+        other => panic!("expected a refusal, found {other:?}"),
+    }
+}

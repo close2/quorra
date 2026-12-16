@@ -158,6 +158,8 @@ pub struct Judged {
     pub reach: Reach,
     /// How many numbers and commands were run, which [`BUDGET`] bounds.
     pub work: u64,
+    /// Whether a run called `OtherSubrs` entry 0, 1 or 2, the entries section 8.3's Flex uses.
+    pub flex: bool,
 }
 
 impl Judged {
@@ -613,6 +615,7 @@ pub fn judge_within(program: &[u8], portions: Portions, budget: u64) -> Judged {
         beyond: 0,
         reach: Reach::NotLocated,
         work: 0,
+        flex: false,
     };
     let Some(sources) = sources(program, portions) else {
         return judged;
@@ -1229,6 +1232,9 @@ impl<'r, 's> Run<'r, 's> {
             if self.shared.first_use.is_none() {
                 self.shared.first_use = Some((self.glyph.to_owned(), self.glyph_at));
             }
+        }
+        if matches!(entry, 0..=2) {
+            self.shared.judged.flex = true;
         }
         if let Some(wanted) = wanted
             && wanted != count

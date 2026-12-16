@@ -1,7 +1,7 @@
 //! A Type 1 program restated to follow the structure Adobe Type 1 Font Format gives it, where the
 //! restatement changes nothing a reader draws (ADR 7325).
 //!
-//! [`super::conformance::judge`] names each departure of a program from the specification. Two
+//! [`super::conformance::judge`] names each departure of a program from the specification. Three
 //! kinds of them leave out something whose content the specification fixes itself, so a program
 //! can be made to state it without any value of the producer's being chosen:
 //!
@@ -16,6 +16,16 @@
 //!   The portion's content is the specification's, not the producer's, and section 2.4's
 //!   `closefile` has ended the encrypted text before it: nothing in it defines the font. It is
 //!   written as the section gives it.
+//! - **An `OtherSubrs` array where the charstrings call hint replacement and the Private dictionary
+//!   defines none** (chapter 8, page 68; ADR 7973). The array's procedures serve a PostScript
+//!   interpreter's `BuildChar` alone: chapter 8 has every interpreter handle entries 0 to 3 by their
+//!   defined meaning whatever they hold, so no charstring reads them. Where no run calls Flex's
+//!   entries 0 to 2, the array is `[{} {} {} {pop 3}]`: Appendix 3's null procedures, which it
+//!   allows where Flex is not used, and at entry 3 section 8.1's answer for an interpreter that
+//!   does not discard hints mid-outline. It is written as the entries above are. A program calling
+//!   Flex with no array keeps its departure: Flex's procedures compute the curve, and the only
+//!   ones the specification prints are Adobe's own, licensed on a condition about the outlines that
+//!   this module cannot know.
 //!
 //! Every other departure states something the specification does not let this module know — a
 //! `BlueScale` past its restriction, zones closer than `BlueFuzz` allows, a real where an integer
@@ -37,7 +47,7 @@
 //! one outline is refused rather than written.
 
 use super::Program;
-use super::conformance::charstrings::{self, Fault as RunFault};
+use super::conformance::charstrings::{self, Fault as RunFault, Reach};
 use super::conformance::{Departure, Dictionary, Fault, Portions, judge};
 use super::glyphs_given::{decrypt, encrypt, is_delimiter, is_white, outline};
 use super::hints_restated::{self, HintsRestated, Wanted};
@@ -53,6 +63,13 @@ const GIVEN_ENTRIES: [(&str, &str); 3] = [
     ("MinFeature", "{16 16}"),
     ("password", "5839"),
 ];
+
+/// The `OtherSubrs` array written into a program that calls hint replacement and defines none
+/// (chapter 8, page 68): Appendix 3's null procedures at entries 0 to 2, which it allows where Flex
+/// is not used, and at entry 3 the procedure section 8.1 describes for an interpreter that does
+/// not discard hints mid-outline, which leaves 3 in place of the subroutine's index so that
+/// `callsubr` runs `Subrs` 3, which does nothing (ADR 7973).
+const OTHER_SUBRS_DECLINING: (&str, &str) = ("OtherSubrs", "[{} {} {} {pop 3}]");
 
 /// The fixed-content portion section 2.3 gives a program: 512 ASCII zeros, written as eight lines
 /// of 64, and `cleartomark`.
@@ -130,6 +147,7 @@ pub fn with_format_followed(
     portions: Portions,
 ) -> Result<Option<FormatFollowed>, NotFollowed> {
     let structure = with_structure_followed(program, portions)?;
+    let structure = with_other_subrs_given(program, portions, structure)?;
     let (written, written_portions) = match &structure {
         Some(followed) => (followed.program.as_slice(), followed.portions()),
         None => (program, portions),
@@ -233,6 +251,47 @@ impl FormatFollowed {
             fixed_included: fixed > 0,
         }
     }
+}
+
+/// `followed` (or `program`, where nothing was restated before) with an `OtherSubrs` array written
+/// where its charstrings call hint replacement's entry and the Private dictionary defines none,
+/// as the module comment's third item says; `followed` as it was everywhere else.
+///
+/// The array is written only where every glyph was judged and no run calls entry 0, 1 or 2: a
+/// program using Flex keeps its departure, which the charstrings' judgement then names.
+fn with_other_subrs_given(
+    program: &[u8],
+    portions: Portions,
+    followed: Option<FormatFollowed>,
+) -> Result<Option<FormatFollowed>, NotFollowed> {
+    let (written, written_portions) = match &followed {
+        Some(followed) => (followed.program.as_slice(), followed.portions()),
+        None => (program, portions),
+    };
+    let runs = charstrings::judge(written, written_portions);
+    let Some(absent) = runs
+        .departures
+        .iter()
+        .find(|departure| departure.fault == RunFault::OtherSubrsAbsent)
+    else {
+        return Ok(followed);
+    };
+    if runs.flex || !matches!(runs.reach, Reach::Whole { .. }) {
+        return Ok(followed);
+    }
+    let given = restated(written, written_portions, &[OTHER_SUBRS_DECLINING], false)
+        .ok_or_else(|| NotFollowed::Runs(absent.clone()))?;
+    if let Some(departure) = judge(&given.program, given.portions())
+        .departures
+        .into_iter()
+        .next()
+    {
+        return Err(NotFollowed::Departs(departure));
+    }
+    if !draws_as_it_did(program, &given.program) {
+        return Err(NotFollowed::DrawsOtherwise);
+    }
+    Ok(Some(given))
 }
 
 /// The structure half of [`with_format_followed`]: the program with what the module comment's

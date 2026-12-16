@@ -1111,7 +1111,7 @@ fn not_written(detail: &str) -> Type1Error {
 
 #[path = "type1_widths.rs"]
 mod widths;
-pub use widths::{AdvancesRestated, with_advances};
+pub use widths::{AdvancesRestated, seac_bases, with_advances};
 
 #[cfg(test)]
 #[path = "type1_glyphs_given_tests.rs"]

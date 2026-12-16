@@ -285,10 +285,12 @@ restatement of such a program in that layout, which copies charstrings and subro
 ADR 7726), which removes a charstring's bytes that state nothing — a path operator with no argument,
 bytes after `endchar`, a mask over no stem — and writes stems no mask numbers horizontal first; nor its
 Type 1 counterpart, `crates/pdf-font/src/type1_followed.rs`
-(`type1::with_format_followed`, ADRs 7325 and 7445), which re-encrypts a program's portion, keeps
-every charstring's bytes but where a three-stem hint is written as its three zones or bytes after
-`endchar` are dropped (`type1_hints_restated.rs`), and draws each glyph from both programs only to
-prove them the same.
+(`type1::with_format_followed`, ADRs 7325, 7445, 7910 and 7973), which re-encrypts a program's
+portion, writes the Private dictionary entries the format fixes — an empty `BlueValues`, `MinFeature`,
+`password`, and a hint-replacement `OtherSubrs` array no charstring reads — keeps every charstring's
+bytes but where a three-stem hint is written as its three zones, bytes after `endchar` are dropped or
+a subroutine finishing the glyph is written ending with `return` (`type1_hints_restated.rs`), and
+draws each glyph from both programs only to prove them the same.
 
 ```mermaid
 flowchart TD

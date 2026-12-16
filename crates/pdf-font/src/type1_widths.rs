@@ -19,10 +19,15 @@
 use std::collections::BTreeMap;
 
 use super::{
-    CHARSTRING_KEY, EEXEC_KEY, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, Scan, Sections,
-    agrees_with_reader, decrypt, encrypt, encrypt_in_place, not_written, outline, with_width,
+    CHARSTRING_KEY, EEXEC_KEY, ESCAPE, HSBW, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, SBW, Scan,
+    Sections, Stored, agrees_with_reader, decrypt, encrypt, encrypt_in_place, not_written, outline,
+    with_width,
 };
+use crate::encoding::BaseEncoding;
 use crate::type1::{Program, Type1Error};
+
+/// Section 6.4's `seac`, the escaped command 12 6.
+const SEAC: u8 = 6;
 
 /// A program [`with_advances`] rewrote, with the three lengths §9.9.1's Table 125 states.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,3 +218,111 @@ fn read_back(
 #[cfg(test)]
 #[path = "type1_widths_tests.rs"]
 mod tests;
+
+/// Each glyph whose charstring is its `hsbw` (or `sbw`) and a `seac`, nothing else, keyed by the
+/// index `read-fonts` gives it, with the index of the base glyph the `seac` names.
+///
+/// Adobe Type 1 Font Format section 6.4 (pages 50 and 51) has the `hsbw` or `sbw` that begins an
+/// accented glyph be the same as the one beginning its base glyph, so a caller restating one
+/// glyph's advance learns here which other glyph states the same advance. `bchar` is a
+/// `StandardEncoding` code, which section 6.4 makes it; a `seac` reached otherwise, or naming a
+/// code or a glyph the program does not hold, is not listed, and the program's judgement names it.
+///
+/// # Errors
+///
+/// [`Type1Error`] where `read-fonts` does not read the program. A program whose charstrings this
+/// module reads otherwise than `read-fonts` does lists nothing.
+pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
+    let program = Program::parse(data)?;
+    let mut bases = BTreeMap::new();
+    let Some(stored) = Stored::of(data, &program) else {
+        return Ok(bases);
+    };
+    let names = program.glyph_names();
+    // not a repair: `read-fonts` numbers a program's glyphs in 16 bits, so every index fits.
+    for glyph in (0..names.len()).filter_map(|glyph| u16::try_from(glyph).ok()) {
+        let Some(code) = stored
+            .charstring(glyph)
+            .and_then(|charstring| seac_base_code(&charstring))
+        else {
+            continue;
+        };
+        let name = BaseEncoding::Standard.glyph_name(code);
+        // not a repair: a base the program does not hold is section 6.4's departure, which the
+        // program's judgement names; the pair is not listed.
+        if let Some(base) = names
+            .iter()
+            .position(|held| !name.is_empty() && held == name)
+            .and_then(|at| u16::try_from(at).ok())
+        {
+            bases.insert(glyph, base);
+        }
+    }
+    Ok(bases)
+}
+
+/// The `bchar` of a plain charstring that is `sbx wx hsbw` (or `sbx sby wx wy sbw`) followed by
+/// `asb adx ady bchar achar seac` and nothing else.
+fn seac_base_code(charstring: &[u8]) -> Option<u8> {
+    let (opening, at) = operands(charstring, 0)?;
+    let after = match (
+        opening.len(),
+        charstring.get(at),
+        charstring.get(at.checked_add(1)?),
+    ) {
+        (2, Some(&HSBW), _) => at.checked_add(1)?,
+        (4, Some(&ESCAPE), Some(&SBW)) => at.checked_add(2)?,
+        _ => return None,
+    };
+    let (seac, end) = operands(charstring, after)?;
+    if seac.len() != 5 || charstring.get(end..)? != [ESCAPE, SEAC] {
+        return None;
+    }
+    // not a repair: a `bchar` past a byte is no `StandardEncoding` code, section 6.4's departure,
+    // which the program's judgement names.
+    u8::try_from(*seac.get(3)?).ok()
+}
+
+/// The numbers of a plain charstring from byte `from` to its next command (section 6.2's
+/// encoding), and where that command starts; `None` where a number runs past the end.
+fn operands(charstring: &[u8], from: usize) -> Option<(Vec<i32>, usize)> {
+    let mut numbers = Vec::new();
+    let mut at = from;
+    loop {
+        let byte = *charstring.get(at)?;
+        let (value, len) = match byte {
+            // Section 6.2's three short forms stay within -1131..=1131, so no step saturates.
+            32..=246 => (i32::from(byte).saturating_sub(139), 1),
+            247..=250 => {
+                let next = i32::from(*charstring.get(at.checked_add(1)?)?);
+                (
+                    i32::from(byte)
+                        .saturating_sub(247)
+                        .saturating_mul(256)
+                        .saturating_add(next)
+                        .saturating_add(108),
+                    2,
+                )
+            }
+            251..=254 => {
+                let next = i32::from(*charstring.get(at.checked_add(1)?)?);
+                (
+                    i32::from(byte)
+                        .saturating_sub(251)
+                        .saturating_mul(-256)
+                        .saturating_sub(next)
+                        .saturating_sub(108),
+                    2,
+                )
+            }
+            255 => {
+                let bytes = charstring.get(at.checked_add(1)?..at.checked_add(5)?)?;
+                // not a repair: `bytes` is the four-byte slice just taken, so the array is whole.
+                (i32::from_be_bytes(bytes.try_into().ok()?), 5)
+            }
+            _ => return Some((numbers, at)),
+        };
+        numbers.push(value);
+        at = at.checked_add(len)?;
+    }
+}

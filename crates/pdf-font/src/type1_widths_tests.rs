@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::super::tests::{PLAIN, Shape, boxed, empty, index_of, program};
 use super::super::{ENDCHAR, ESCAPE, SBW, number, outline};
-use super::with_advances;
+use super::{seac_bases, with_advances};
 use crate::type1::{Program, Type1Error};
 
 #[test]
@@ -142,4 +142,42 @@ fn a_width_is_restated_through_a_matrix_that_extends_the_face() {
     assert_eq!(read.advance(a), Ok(Some(1230.0)), "the charstring's own wx");
     let across = crate::restate::type1_advance(&restated.program, a).expect("an advance");
     assert!((across - 0.615).abs() < 1e-6, "{across}");
+}
+
+/// `sb w hsbw asb adx ady bchar achar seac` (section 6.4, pages 50 and 51).
+fn accented(asb: i32, base: i32, accent: i32) -> Vec<u8> {
+    let mut body = number(50);
+    body.extend(number(600));
+    body.push(super::super::HSBW);
+    for value in [asb, 0, 0, base, accent] {
+        body.extend(number(value));
+    }
+    body.extend([ESCAPE, 6]);
+    body
+}
+
+/// Section 6.4 has an accented glyph's `hsbw` be its base glyph's: `seac_bases` names the base of
+/// each glyph that is `hsbw` and `seac` alone, by its `StandardEncoding` code, and passes over a
+/// code naming a glyph the program does not hold.
+#[test]
+fn each_seac_glyph_is_listed_with_its_base_glyph() {
+    let (data, _) = program(
+        &[
+            (".notdef", empty(250)),
+            ("e", boxed(600)),
+            ("acute", boxed(600)),
+            // StandardEncoding: 101 is `e`, 97 `a`, 194 `acute`.
+            ("eacute", accented(50, 101, 194)),
+            ("aacute", accented(50, 97, 194)),
+        ],
+        &PLAIN,
+    );
+    let read = Program::parse(&data).expect("the fixture reads");
+    assert_eq!(
+        seac_bases(&data),
+        Ok(BTreeMap::from([(
+            index_of(&read, "eacute"),
+            index_of(&read, "e")
+        )]))
+    );
 }

@@ -71,8 +71,8 @@ pub enum Type1Error {
 #[path = "type1_glyphs_given.rs"]
 mod glyphs_given;
 pub use glyphs_given::{
-    AdvancesRestated, GlyphsGiven, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, with_advances,
-    with_glyphs_given,
+    AdvancesRestated, GlyphsGiven, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, seac_bases,
+    with_advances, with_glyphs_given,
 };
 #[path = "type1_conformance.rs"]
 pub mod conformance;

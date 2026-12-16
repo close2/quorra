@@ -33,6 +33,12 @@
 //!   end with `return`, which `pdf_font::type1::with_format_followed` restates too (ADR 7910): the
 //!   entry written ending with `return` and each glyph calling it last given the `endchar` after
 //!   the call, so the commands run as they ran and no outline moves.
+//! - **A program calling hint replacement's `OtherSubrs` entry with no `OtherSubrs` array**, which
+//!   chapter 8 has every program using the entry include, and which
+//!   `pdf_font::type1::with_format_followed` writes (ADR 7973): `[{} {} {} {pop 3}]`, Appendix 3's
+//!   null procedures where Flex is unused and section 8.1's entry 3 for an interpreter that does
+//!   not discard hints. Every interpreter reads entries 0 to 3 by their meaning, so no charstring
+//!   reads the array and no outline moves. A program calling Flex with no array is refused by name.
 //! - **Every other departure is refused by name**, with the section it breaks: what such a program
 //!   states — a `BlueScale` past section 5.6's restriction, zones closer than section 5.8 allows,
 //!   a real where Figure 2b gives an integer, a `lenIV` no edition defines, a charstring read and
@@ -61,7 +67,9 @@ const NOT_FOLLOWED: &str = "an embedded Type 1 program departs from the structur
      hstem3 or vstem3 breaking its section 6.4's restrictions written as the three zones it \
      declares, bytes after a glyph's endchar removed, and a subroutine finishing the glyph with \
      endchar written ending with return where every glyph calls it last, the endchar after the \
-     call. This program departs \
+     call, and an OtherSubrs array of its Appendix 3's null procedures and its section 8.1's \
+     entry 3 that declines to replace hints written where the charstrings call hint replacement \
+     and no Flex and the program defines none. This program departs \
      otherwise, at the place the cause names, and the value it states there is the producer's, so \
      choosing another would be this converter's decision rather than its producer's";
 
