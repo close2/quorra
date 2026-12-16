@@ -19,6 +19,7 @@ mod page_sets;
 mod paginated;
 mod rich;
 mod tables;
+mod tabs;
 
 /// Points in an inch and in a centimetre (page 37).
 const IN: f64 = 72.0;
@@ -559,23 +560,25 @@ fn a_caption_s_text_wraps_in_its_reserve() {
     assert_eq!(texts(named(&template, &layout, "D")), ["ab cd ", "ef", "x"]);
 }
 
-/// What this slice does not set is declined by name: `radix` alignment (page 60), a tab's stops
-/// (page 61), and a broken line holding a character whose own UAX #14 opportunities page 56's
-/// white-space breaking does not take.
+/// What this slice does not set is declined by name: `radix` alignment (page 60), and a broken
+/// line holding a character whose UAX #14 class page 56's breaking does not read — here a Greek
+/// letter. A tab (page 61), a hyphen and Basic Latin's punctuation are read.
 #[test]
-fn radix_tabs_and_unread_break_classes_are_declined_by_name() {
+fn radix_and_unread_break_classes_are_declined_by_name() {
     let (_, layout) = laid(
         "<draw name=\"Radix\"><para hAlign=\"radix\"/><value><text>1.5</text></value></draw>\
          <draw name=\"Tab\" y=\"1in\"><value><text>a\tb</text></value></draw>\
          <draw name=\"Hyphen\" y=\"2in\" w=\"20pt\"><value><text>ab-cd ef</text></value></draw>\
-         <draw name=\"Plain\" y=\"3in\" w=\"20pt\"><value><text>ab cd, ef.</text></value></draw>",
+         <draw name=\"Plain\" y=\"3in\" w=\"20pt\"><value><text>ab cd, ef.</text></value></draw>\
+         <draw name=\"Greek\" y=\"4in\" w=\"20pt\"><value><text>ab \u{3b1}\u{3b2} ef</text></value>\
+         </draw>",
     );
     let objects: Vec<&str> = layout
         .declined
         .iter()
         .map(|remark| remark.object.as_str())
         .collect();
-    assert_eq!(objects, ["Radix", "Tab", "Hyphen"]);
+    assert_eq!(objects, ["Radix", "Greek"]);
 }
 
 /// The node budget stops a layout that would pass it (principle 3).

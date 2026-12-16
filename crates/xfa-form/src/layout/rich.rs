@@ -312,7 +312,7 @@ fn resolve(formatting: &Formatting, body: &Formatting, para: &Para, size: f64) -
 /// `read` measured: each paragraph's records broken into lines no wider than `limit` less the
 /// paragraph's margins, where there is a limit (pages 56 and 58), a record that holds a tab laid
 /// out stop by stop ([`tabbed`]). `radix` is the character a decimal stop aligns. `unread_breaks`
-/// is set where a broken record holds a character whose own UAX #14 opportunities are not taken.
+/// is set where a broken record holds a character whose UAX #14 class is not read.
 pub(super) fn measure(
     read: &Read,
     metrics: &dyn TextMetrics,
@@ -571,6 +571,68 @@ fn tabbed(
     }
     built.push(line);
     built
+}
+
+/// One line of a plain-text record that holds a tab: its runs, each its characters, its offset
+/// from where the line starts and its advance, all in the object's one font; how far it advances;
+/// and how far its last unit reaches.
+pub(super) struct PlainTabbed {
+    pub(super) runs: Vec<(String, f64, f64)>,
+    pub(super) advance: f64,
+    pub(super) reach: f64,
+}
+
+/// A plain-text `record` that holds a tab, in `font`, laid out stop by stop as [`tabbed`] lays
+/// rich text's. Page 61 makes them one operation: within plain text "a tab character (U+0009) is
+/// interpreted as a command to align with the next tab stop", the aligned group running from the
+/// character after it "until end of record or another tab character is encountered" — a rich
+/// tab whose `xfa-tab-count` is one, in a record of one span. The stops are the `para`'s, the only
+/// ones plain text has (page 61: "Tab stops are properties of the enclosing container").
+pub(super) fn plain_tabbed(
+    record: &str,
+    font: &Font,
+    metrics: &dyn TextMetrics,
+    stops: &Stops<'_>,
+    room: Option<f64>,
+    indent: f64,
+    radix: char,
+) -> Vec<PlainTabbed> {
+    let mut text = String::with_capacity(record.len());
+    let mut tabs = Vec::new();
+    for (at, group) in record.split('\t').enumerate() {
+        if at > 0 {
+            tabs.push(Tab {
+                at: text.len(),
+                count: 1,
+            });
+        }
+        text.push_str(group);
+    }
+    let spans = vec![Span {
+        from: 0,
+        to: text.len(),
+        font: font.clone(),
+        decoration: Decoration::default(),
+    }];
+    let record = Record { text, spans, tabs };
+    tabbed(&record, metrics, stops, room, indent, radix, font)
+        .into_iter()
+        .map(|line| PlainTabbed {
+            runs: line
+                .segments
+                .into_iter()
+                .map(|segment| (segment.text, segment.x, segment.advance))
+                .collect(),
+            advance: line.advance,
+            reach: line.reach,
+        })
+        .collect()
+}
+
+/// The stops plain text in `font` reaches by its `para`: `tabStops`, and `tabDefault`'s beyond the
+/// last (page 61), relative lengths taken against the font's size.
+pub(super) fn para_stops<'a>(para: &'a Para, font: &Font) -> Stops<'a> {
+    Stops::new(&para.tab_stops, para.tab_default, points(font.size))
 }
 
 /// A leader's runs across `from` to `to`, distances from the margin, as offsets from a line that

@@ -43,13 +43,14 @@
 //! - **images** — a `draw`'s `image` and an `imageEdit` field's value, placed in the content region
 //!   less a caption and the widget's margin (page 750); an image that states no `w` or `h` takes
 //!   0 there, which page 54 allows;
-//! - **line breaking** — a record broken at white space into lines no wider than a fixed width,
-//!   a `maxW`, a caption's `reserve` or, for a field, a `multiLine` `textEdit`'s width (pages 56,
-//!   58, 278 and 866), a word wider than the line broken between characters (page 58); the
+//! - **line breaking** — a record broken at UAX #14's opportunities into lines no wider than a
+//!   fixed width, a `maxW`, a caption's `reserve` or, for a field, a `multiLine` `textEdit`'s width
+//!   (pages 56, 58, 278 and 866), a word wider than the line broken between characters (page 58); the
 //!   breaking itself is the `text` module's;
 //! - **the paragraph** — `hAlign` `left`, `center`, `right`, `justify` and `justifyAll` (pages
 //!   59–60), `vAlign` (page 60), `marginLeft`, `marginRight` and `textIndent` (page 58),
-//!   `lineHeight` and the space between paragraphs (page 61);
+//!   `lineHeight` and the space between paragraphs (page 61), and a tab advancing to the next of
+//!   `tabStops` and `tabDefault`'s stops (pages 61–64), set as rich text's are (`rich`, `tabs`);
 //! - **presence** — `hidden` and `inactive` take no part in layout, and `invisible` takes space and
 //!   is not drawn (pages 731–732);
 //! - **flowing layout** — a subform's `tb`, `lr-tb` or `rl-tb` places its members one after another
@@ -84,10 +85,9 @@
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures) and a
 //! rotated member of a flow (page 286) are declined by name; so are the contents whose size this
 //! layout does not read — rich text — an inline caption before a
-//! content that is not text, `radix` alignment, a tab's stops, and
-//! a broken line holding a character whose own UAX #14 break opportunities page 56's white-space
-//! breaking does not take. A choice list displayed open (page 653) is placed closed and said to
-//! be; a check box with no `items` has no on value to read (page 759) and is said to be. A
+//! content that is not text, `radix` alignment, a tab stop's rule leader or its leader aligned
+//! to the page, and a broken line holding a character whose UAX #14 class page 56's breaking does
+//! not read. A choice list displayed open (page 653) is placed closed and said to be; a check box with no `items` has no on value to read (page 759) and is said to be. A
 //! signature widget is its frame with no content (page 1517 leaves its content to the
 //! implementation) and is named in [`Layout::signatures`], because the signed state it displays
 //! (pages 496 and 567) is the document's to say.
@@ -132,11 +132,10 @@ const TILED_H_ALIGN: &str = "aligns itself against the direction of a tiled flow
 /// Four times the merge's bound is far past every sampled form's page one.
 pub const MAX_LAYOUT_NODES: usize = 1 << 20;
 
-/// What a broken line holding a character whose own break opportunities are not taken says
-/// (page 56; ADR 7581).
-const UNREAD_BREAKS: &str = "breaks a line only after white space (page 56), and holds a \
-                             character whose own UAX #14 break opportunities this layout does \
-                             not take";
+/// What a broken line holding a character whose UAX #14 class the `text` module does not read
+/// says (page 56; ADRs 7581 and 7925).
+const UNREAD_BREAKS: &str = "breaks a line by UAX #14 (page 56), and holds a character whose \
+                             line-breaking class this layout does not read";
 
 /// A text measurement the host supplies, in the font the template names (A1607).
 ///
@@ -522,13 +521,15 @@ enum Content {
 
 /// One line of text measured: its characters, its advance, how far its last text layout unit
 /// reaches, which is what alignment places (page 59), and whether it begins or ends a paragraph
-/// (page 278: a newline ends a line, U+2029 a paragraph).
+/// (page 278: a newline ends a line, U+2029 a paragraph). A line of a record that holds a tab
+/// carries its runs as its stops placed them (page 61), set from the margin.
 struct Line {
     text: String,
     advance: f64,
     reach: f64,
     first: bool,
     last: bool,
+    tabbed: Option<Vec<(String, f64, f64)>>,
 }
 
 /// An object's own text measured: plain, in one font and paragraph, or rich.
@@ -1683,8 +1684,8 @@ impl Run<'_> {
             (para.h_align == HAlign::Radix).then_some(
                 "aligns its text on the radix (page 60), which this layout does not set yet",
             ),
-            text.contains('\t')
-                .then_some("holds a tab, whose stops (page 61) this layout does not set yet"),
+            (text.contains('\t') && rich::ruled(&para.tab_stops)).then_some(rich::RULE_LEADER),
+            (text.contains('\t') && para.leader_to_page).then_some(LEADER_TO_PAGE),
         ];
         for what in unset.into_iter().flatten() {
             self.declined(object, what);
@@ -1703,6 +1704,13 @@ impl Run<'_> {
                 // Page 58: the first line of a paragraph starts `textIndent` in from the margin,
                 // so it has that much less room.
                 let first = lines.len() == start;
+                if record.contains('\t') {
+                    let laid = self.tabbed_record(object, record, font, para, room, first);
+                    unread_breaks |= laid.len() > 1
+                        && text::unread_break_class(&record.replace('\t', "")).is_some();
+                    lines.extend(laid);
+                    continue;
+                }
                 let broken = match room {
                     Some(room) => {
                         let first_room = if first { room - para.text_indent } else { room };
@@ -1725,6 +1733,7 @@ impl Run<'_> {
                         reach,
                         first: lines.len() == start,
                         last: false,
+                        tabbed: None,
                     });
                 }
             }
@@ -1762,6 +1771,42 @@ impl Run<'_> {
         })
     }
 
+    /// A plain-text `record` that holds a tab laid out at `para`'s stops (page 61), as rich text's
+    /// tabs are (ADR 7869): each line's runs placed from where it starts, the first `textIndent`
+    /// in where it is the `first` of its paragraph, in `room` where there is a limit (ADR 7926).
+    fn tabbed_record(
+        &self,
+        object: &Object<'_>,
+        record: &str,
+        font: &Font,
+        para: &Para,
+        room: Option<f64>,
+        first: bool,
+    ) -> Vec<Line> {
+        let indent = if first { para.text_indent } else { 0.0 };
+        let stops = rich::para_stops(para, font);
+        let laid = rich::plain_tabbed(
+            record,
+            font,
+            self.metrics,
+            &stops,
+            room,
+            indent,
+            self.radix(object),
+        );
+        laid.into_iter()
+            .enumerate()
+            .map(|(at, line)| Line {
+                text: line.runs.iter().map(|run| run.0.as_str()).collect(),
+                advance: line.advance,
+                reach: line.reach,
+                first: first && at == 0,
+                last: false,
+                tabbed: Some(line.runs),
+            })
+            .collect()
+    }
+
     /// `block` set in `region` by `para` (pages 58–61): `vAlign` places the block in the
     /// region's height; each line lies between the paragraph's indents, a paragraph's first
     /// line `textIndent` further in, and `hAlign` places it there by its units — `left`,
@@ -1787,6 +1832,22 @@ impl Run<'_> {
             let right = region.right() - para.margin_right;
             let baseline = y + block.line_height - block.metrics.descent;
             y += block.line_height;
+            // A line that holds a tab is set from its margin, its stops being distances from it
+            // (ADR 7869).
+            if let Some(tabbed) = line.tabbed {
+                runs.extend(tabbed.into_iter().map(|(text, x, advance)| {
+                    let run = TextRun {
+                        text,
+                        font: font.clone(),
+                        x: left + x,
+                        baseline,
+                        advance,
+                        decoration: Decoration::default(),
+                    };
+                    (run, paragraph)
+                }));
+                continue;
+            }
             let spread = match para.h_align {
                 HAlign::JustifyAll => true,
                 HAlign::Justify => !line.last,
