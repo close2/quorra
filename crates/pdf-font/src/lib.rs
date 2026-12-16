@@ -26,6 +26,7 @@
 
 pub mod as_read;
 pub mod cff;
+mod charstring_points;
 pub mod cmap;
 pub mod collection;
 mod composite;

@@ -46,6 +46,7 @@ use skrifa::raw::ps::transform::Transform;
 use skrifa::raw::tables::cff::Cff;
 use skrifa::raw::types::Fixed;
 
+use crate::charstring_points::StatedPoints;
 use crate::name_keyed::NameKeyed;
 
 /// How many string identifiers the CFF specification predefines, 0 to 390 — every identifier a
@@ -275,8 +276,7 @@ pub fn draw(data: &[u8], glyph: u16, pen: &mut impl OutlinePen) -> Result<(), Cf
     let subfont = font.subfont(index, &[]).map_err(|e| malformed(&e))?;
     // No size in pixels per em: the outline stays in font units and the caller normalises
     // it, because a PDF text matrix scales it afterwards anyway.
-    font.draw(&subfont, id, &[], None, pen)
-        .map_err(|e| malformed(&e))?;
+    draw_stated(&font, &subfont, id, pen)?;
     Ok(())
 }
 
@@ -314,9 +314,52 @@ pub(crate) fn draw_unless_defect(
     {
         return Ok(Some(defect));
     }
-    font.draw(&subfont, id, &[], None, pen)
-        .map_err(|e| malformed(&e))?;
+    draw_stated(&font, &subfont, id, pen)?;
     Ok(None)
+}
+
+/// Draws one glyph of an OpenType font's `CFF ` table, read at the face's `head` units per em as
+/// `skrifa`'s own outline reader reads it, through the same stated points as a bare program
+/// (ADR 7837). `Ok(false)` where the table holds no such glyph.
+///
+/// # Errors
+///
+/// See [`CffError`].
+pub(crate) fn draw_opentype(
+    table: &[u8],
+    units_per_em: Option<u16>,
+    glyph: u16,
+    pen: &mut impl OutlinePen,
+) -> Result<bool, CffError> {
+    let font =
+        CffFontRef::new_cff(table, 0, units_per_em.map(i32::from)).map_err(|e| malformed(&e))?;
+    let id = GlyphId::from(glyph);
+    if u32::from(glyph) >= font.num_glyphs() {
+        return Ok(false);
+    }
+    let index = selected_font_dict(&font, id).ok_or_else(|| CffError::Malformed {
+        detail: format!("glyph {glyph} selects no subfont"),
+    })?;
+    let subfont = font.subfont(index, &[]).map_err(|e| malformed(&e))?;
+    draw_stated(&font, &subfont, id, pen)?;
+    Ok(true)
+}
+
+/// Draws glyph `id` of `subfont` at no size in pixels per em, its points carried through the
+/// program's matrix as the Type 2 charstring states them, fractions kept (ADR 7837): the
+/// dependency's own `draw`, with [`StatedPoints`] in place of its `TransformSink`.
+pub(crate) fn draw_stated(
+    font: &CffFontRef<'_>,
+    subfont: &skrifa::raw::ps::cff::Subfont,
+    id: GlyphId,
+    pen: &mut impl OutlinePen,
+) -> Result<(), CffError> {
+    let transform = font.transform(subfont, None);
+    let mut filter = cs::NopFilterSink::new(pen);
+    let mut stated = StatedPoints::new(&mut filter, transform);
+    font.evaluate_charstring(subfont, id, &[], &mut stated)
+        .map_err(|e| malformed(&e))?;
+    Ok(())
 }
 
 /// The construction [`draw_unless_defect`] refuses, in glyph `glyph` of the CFF `data` — an

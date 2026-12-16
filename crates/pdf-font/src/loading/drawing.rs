@@ -356,6 +356,12 @@ impl LoadedFont {
             Program::Sfnt => {
                 let font = FontRef::new(data)
                     .map_err(|error| refused(format!("the sfnt could not be read: {error}")))?;
+                if let Some(drawn) = opentype_cff(&font, glyph, &mut pen) {
+                    if !drawn.map_err(|error| refused(error.to_string()))? {
+                        return Ok(None);
+                    }
+                    return Ok(finished(pen.path, self.substituted));
+                }
                 let glyphs = font.outline_glyphs();
                 let Some(outline) = glyphs.get(GlyphId::from(glyph)) else {
                     return Ok(None);
@@ -409,21 +415,7 @@ impl LoadedFont {
             }
         }
 
-        // A contour at one point states no edge, and a glyph's scan conversion is the font's own
-        // (ADR 2330): see [`without_point_contours`]. A glyph left with no contour is the blank
-        // glyph this method already answers `None` for.
-        let path = without_point_contours(pen.path);
-        if path.is_empty() {
-            return Ok(None);
-        }
-        // §9.3.6 NOTE 2 makes a glyph's contour direction visible where two glyphs overlap
-        // inside one clipping path, and a face this program chose has no direction the
-        // document stated — so every substituted outline is wound the same way, and an
-        // embedded program's is left exactly as its producer drew it.
-        if self.substituted {
-            return Ok(Some(Arc::new(wound_counter_clockwise(path))));
-        }
-        Ok(Some(Arc::new(path)))
+        Ok(finished(pen.path, self.substituted))
     }
 
     /// Starts the interpreter of a hint-reliant program while the document is in hand, and logs
@@ -697,6 +689,46 @@ fn failed(lock: &std::sync::Mutex<Failures>) -> std::sync::MutexGuard<'_, Failur
     // not a repair: a poisoned lock is recovered, not a value of the file.
     lock.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Glyph `glyph` of an OpenType font's `CFF ` table, read as a bare program is, its points as the
+/// Type 2 charstrings state them (ADR 7837): `skrifa`'s outline reader keeps them only in whole
+/// units. `None` for a face with no such table; never hinted, the hint-reliant family being TrueType.
+fn opentype_cff(
+    font: &FontRef<'_>,
+    glyph: u16,
+    pen: &mut PathPen,
+) -> Option<Result<bool, cff::CffError>> {
+    // not a repair: a face with no `CFF ` table is a TrueType one, which `skrifa` draws.
+    let table = font.cff().ok()?;
+    // not a repair: with no `head`, the units per em are the ones the CFF program's own
+    // `FontMatrix` states, which is what a bare program is read at.
+    let units_per_em = font.head().ok().map(|head| head.units_per_em());
+    Some(cff::draw_opentype(
+        table.offset_data().as_bytes(),
+        units_per_em,
+        glyph,
+        pen,
+    ))
+}
+
+/// A drawn glyph's path as [`LoadedFont::build_outline`] answers it.
+///
+/// A contour at one point states no edge, and a glyph's scan conversion is the font's own
+/// (ADR 2330): see [`without_point_contours`]. A glyph left with no contour is the blank glyph
+/// that method answers `None` for. §9.3.6 NOTE 2 makes a glyph's contour direction visible where
+/// two glyphs overlap inside one clipping path, and a face this program chose has no direction the
+/// document stated — so every `substituted` outline is wound the same way, and an embedded
+/// program's is left exactly as its producer drew it.
+fn finished(path: Path, substituted: bool) -> Option<Arc<Path>> {
+    let path = without_point_contours(path);
+    if path.is_empty() {
+        return None;
+    }
+    if substituted {
+        return Some(Arc::new(wound_counter_clockwise(path)));
+    }
+    Some(Arc::new(path))
 }
 
 #[cfg(test)]

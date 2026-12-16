@@ -908,7 +908,7 @@ impl Measured {
             let subfont = font.subfont(font.subfont_index(glyph)?, &[]).ok()?;
             let mut pen = Bounds::default();
             // not a repair: the shipped face compiled in, not a file's program.
-            font.draw(&subfont, glyph, &[], None, &mut pen).ok()?;
+            crate::cff::draw_stated(&font, &subfont, glyph, &mut pen).ok()?;
             extent.include(&pen);
             if latin && character == Some('H') {
                 cap_height = pen.y_max();

@@ -10,11 +10,11 @@
 //!
 //! **A bare CFF program** — the shipped Foxit faces, §9.9's `/FontFile3` `/Type1C` — is given the
 //! same charstrings by [`bare_cff_outlines`], which has no tables around them to restate. The
-//! reader this tree draws one with, `read-fonts`' `CffFontRef::draw` at no pixel size, states
-//! each coordinate as its whole part; the writer states every scaled x as a whole unit and every
-//! y as it was, so the bare reader draws what it states, and a line whose ends round to one
-//! point is not stated rather than drawn as nothing (ADR 5469). Its read-back is the same proof
-//! through that reader.
+//! reader this tree draws one with, [`crate::cff::draw`], draws each coordinate as the charstring
+//! states it (ADR 7837); the writer states every scaled x as a whole unit and every y as it was,
+//! so the bare reader draws what it states, and a line whose ends round to one point is not
+//! stated rather than drawn as nothing (ADR 5469). Its read-back is the same proof through that
+//! reader.
 
 use skrifa::outline::OutlinePen;
 

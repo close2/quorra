@@ -320,13 +320,107 @@ fn a_divided_operand_is_carried_as_a_fraction() {
     let drawn = drawn_from_cff(&cff, 1);
     assert_eq!(drawn, drawn_from_type1(&data, 1));
     // The quotient is carried at the precision `div` computed it in, 100/3 as the 16.16 number
-    // 0x0021_5555 after the operand prefix 255 (Technical Note #5177 section 3.2); the pens of
-    // both readers place a point in whole units, so the outline is compared above.
+    // 0x0021_5555 after the operand prefix 255 (Technical Note #5177 section 3.2), and both
+    // readers draw the point there, not at the whole unit below it (ADR 7837).
+    // 0x0021_5555 / 65536 is 33.333328…, which an `f32` prints as 33.33333.
+    assert_eq!(
+        drawn.0.get(1),
+        Some(&('L', vec![33.333_33, 0.0])),
+        "{drawn:?}"
+    );
     assert!(
         cff.windows(5)
             .any(|window| window == [255, 0x00, 0x21, 0x55, 0x55]),
         "the CFF states the quotient as a 16.16 operand"
     );
+}
+
+/// `0 600 hsbw 0 0 rmoveto 100 3 div 0 rlineto 0 100 rlineto closepath endchar`: a line to
+/// (100/3, 0), a point only section 6.4's `div` states.
+fn divided() -> Vec<u8> {
+    charstring(&[
+        N(0),
+        N(600),
+        Op(&[HSBW]),
+        N(0),
+        N(0),
+        Op(&[RMOVETO]),
+        N(100),
+        N(3),
+        Op(&[ESCAPE, DIV]),
+        N(0),
+        Op(&[RLINETO]),
+        N(0),
+        N(100),
+        Op(&[RLINETO]),
+        Op(&[CLOSEPATH]),
+        Op(&[ENDCHAR]),
+    ])
+}
+
+#[test]
+fn an_opentype_cff_table_draws_the_point_its_charstring_states() {
+    // The same charstrings inside an OpenType font are read at its `head` units per em, through
+    // the reader a bare program has (ADR 7837).
+    let notdef = plain_glyph(500);
+    let data = program_with(&[(".notdef", &notdef), ("D", &divided())], &[]);
+    let cff = as_cid_keyed_cff(&data, &identity()).expect("the program converts");
+    let mut pen = Drawn::default();
+    let drew = crate::cff::draw_opentype(&cff, Some(1000), 1, &mut pen).expect("the glyph draws");
+    assert!(drew, "glyph 1 is in the table");
+    assert_eq!(pen, drawn_from_cff(&cff, 1));
+    assert_eq!(pen.0.get(1), Some(&('L', vec![33.333_33, 0.0])), "{pen:?}");
+    let mut none = Drawn::default();
+    assert_eq!(
+        crate::cff::draw_opentype(&cff, Some(1000), 2, &mut none).ok(),
+        Some(false),
+        "a glyph past the table is not there to draw"
+    );
+}
+
+#[test]
+fn the_dependency_keeps_a_charstring_point_only_in_whole_units() {
+    // `read-fonts`' own `draw` floors the stated 100/3 to 33 before any matrix; the day it keeps
+    // the fraction, this fails, and ADR 7837's route can go (`doc/patches/`).
+    let notdef = plain_glyph(500);
+    let data = program_with(&[(".notdef", &notdef), ("D", &divided())], &[]);
+    let cff = as_cid_keyed_cff(&data, &identity()).expect("the program converts");
+    let font = skrifa::raw::ps::cff::CffFontRef::new_cff(&cff, 0, None).expect("the CFF reads");
+    let glyph = skrifa::GlyphId::new(1);
+    let index = font.subfont_index(glyph).expect("a subfont");
+    let subfont = font.subfont(index, &[]).expect("the subfont reads");
+    let mut pen = Drawn::default();
+    font.draw(&subfont, glyph, &[], None, &mut pen)
+        .expect("the glyph draws");
+    assert_eq!(pen.0.get(1), Some(&('L', vec![33.0, 0.0])), "{pen:?}");
+}
+
+#[test]
+fn a_page_draws_a_divided_point_where_the_program_states_it() {
+    // The program embedded as a simple font's `/FontFile`: the loader's outline is in ems, so the
+    // stated 100/3 units is 0.0333… of an em, not the 0.033 the whole unit below it would be.
+    let notdef = plain_glyph(500);
+    let data = program_with(&[(".notdef", &notdef), ("A", &divided())], &[]);
+    let font_object = b"1 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Fixture \
+        /FirstChar 65 /LastChar 65 /Widths [600] \
+        /FontDescriptor << /Type /FontDescriptor /FontName /Fixture /Flags 32 \
+        /FontFile 2 0 R >> >>\nendobj\n";
+    let mut stream = format!("2 0 obj\n<< /Length {} >>\nstream\n", data.len()).into_bytes();
+    stream.extend_from_slice(&data);
+    stream.extend_from_slice(b"\nendstream\nendobj\n");
+    let (document, dict) = crate::fixture::document_of(&[font_object, &stream]);
+    let font =
+        crate::loading::LoadedFont::load(&document, &dict, "F1").expect("the fixture font loads");
+    assert!(!font.is_substituted(), "the embedded program is drawn");
+    let outline = font
+        .outline(crate::Code::single_byte(0x41))
+        .expect("code 0x41 reaches A");
+    let first_line = outline.commands().iter().find_map(|command| match command {
+        pdf_render::PathCommand::LineTo(p) => Some(p.x * 1000.0),
+        _ => None,
+    });
+    let x = first_line.expect("the glyph draws a line");
+    assert!((x - 33.333_33).abs() < 1e-3, "the line ends at {x} units");
 }
 
 #[test]

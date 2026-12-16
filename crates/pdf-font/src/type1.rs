@@ -27,11 +27,12 @@ use std::sync::OnceLock;
 
 use skrifa::GlyphId;
 use skrifa::outline::OutlinePen;
-use skrifa::raw::ps::cs::CommandSink;
+use skrifa::raw::ps::cs::{CommandSink, NopFilterSink};
 use skrifa::raw::ps::transform::FontMatrix;
 use skrifa::raw::ps::type1::Type1Font;
 use skrifa::raw::types::Fixed;
 
+use crate::charstring_points::StatedPoints;
 use crate::name_keyed::NameKeyed;
 
 /// Why a bare Type 1 font program could not be used.
@@ -321,13 +322,21 @@ impl Program {
     /// See [`Type1Error`].
     pub fn draw(&self, glyph: u16, pen: &mut impl OutlinePen) -> Result<(), Type1Error> {
         // No size in pixels per em: the outline stays in font units and the caller
-        // normalises it, because a PDF text matrix scales it afterwards anyway.
+        // normalises it, because a PDF text matrix scales it afterwards anyway. The points are
+        // carried through the program's matrix as stated, fractions kept (ADR 7837).
         let glyph = GlyphId::from(glyph);
+        let transform = self.font.transform(None);
         match self.composed {
-            None => self.font.draw(glyph, None, pen),
+            None => {
+                let mut filter = NopFilterSink::new(pen);
+                let mut stated = StatedPoints::new(&mut filter, transform);
+                self.font.evaluate_charstring(glyph, &mut stated)
+            }
             Some(composed) => {
                 let mut pen = matrix::ComposedPen { pen, composed };
-                self.font.draw(glyph, None, &mut pen)
+                let mut filter = NopFilterSink::new(&mut pen);
+                let mut stated = StatedPoints::new(&mut filter, transform);
+                self.font.evaluate_charstring(glyph, &mut stated)
             }
         }
         .map_err(|e| malformed(&e))?;

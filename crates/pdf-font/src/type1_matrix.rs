@@ -15,9 +15,9 @@
 //! `read-fonts` keeps less than that. It normalises a Type 1 matrix by its fourth element and
 //! refuses the program where that element is zero, while its CFF reader, for the same matrix,
 //! normalises by the second element instead; it keeps the translation only in whole charstring
-//! units, rounded toward negative infinity; and it keeps a point it carries through a matrix other
-//! than the identity only in whole units. So the tree hands it only the one matrix it reads
-//! exactly, the plain scale `[s 0 0 s 0 0]`: a program stating any other is read again with the
+//! units, rounded toward negative infinity; and its drawing keeps every point only in whole units,
+//! which the tree reads past (`crate::charstring_points`, ADR 7837). So the tree hands it only the
+//! one matrix it reads exactly, the plain scale `[s 0 0 s 0 0]`: a program stating any other is read again with the
 //! matrix restated as that scale, `s` the magnitude of the fourth element (of the second where the
 //! fourth is zero), and every point of the outline is carried through the stated matrix divided by
 //! `s` here. The units per em the dependency then reports is `1 / s`, so a caller's division by it

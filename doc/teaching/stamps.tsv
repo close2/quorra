@@ -172,7 +172,7 @@ how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/composite.rs	41cdf
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/glyph_names.rs	02ba9586df4c1250
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading.rs	da7973d66f17ed51
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
-how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
+how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/drawing.rs	fff80e98252bafe6
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/glyphs.rs	52747b965d7a4694
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/opening.rs	96ee0890d38d2e47
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/loading/substitution.rs	317a03d6d07b1086
@@ -184,17 +184,18 @@ how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/truetype.rs	118a3e
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/font.rs	29246870b6c794ad
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/run/text_ops.rs	7d62c3bfe846f43b
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-model/src/content/text/show.rs	4e9a49ad0ad12e95
-how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/cff.rs	5fcfdd61bb254bdb
+how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/cff.rs	fe6af07600d77a7c
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/cff_budget_tests.rs	71fa6c333bb03f68
+how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/charstring_points.rs	e19140063e5505f4
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/embed/reach.rs	93fa0f95db9f315e
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/loading.rs	da7973d66f17ed51
-how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
+how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/loading/drawing.rs	fff80e98252bafe6
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/metrics.rs	8a0db7f855ce80cd
 how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/substituted.rs	6fb2dee374aed9a4
-how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/type1.rs	2ae2801e054f6b8b
-how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/type1_matrix.rs	f8b53c39f89f5972
+how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/type1.rs	5480ea4a1621c31e
+how-a-glyph-reaches-the-screen.md	Stage 2	crates/pdf-font/src/type1_matrix.rs	6316c85068035254
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading.rs	da7973d66f17ed51
-how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
+how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading/drawing.rs	fff80e98252bafe6
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/repair.rs	e8b280ddca8fa4fa
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	cd031d6cdb728522
@@ -224,15 +225,15 @@ how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/cache.rs	1a86
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/fills.rs	b46ec018dd13046d
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/outlines.rs	fa70c96ea7213b42
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/stroke.rs	fe475a0d71f6f72f
-how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/cff.rs	5fcfdd61bb254bdb
+how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/cff.rs	fe6af07600d77a7c
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/advances.rs	9ea50551210edda5
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/codes.rs	9bba65ad90299ff6
-how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/drawing.rs	180c3259b5bbc8d3
+how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/drawing.rs	fff80e98252bafe6
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/loading/glyphs.rs	52747b965d7a4694
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/metrics.rs	8a0db7f855ce80cd
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/standard.rs	0e71fc117fb24dcc
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/standard_metrics.rs	d1b03bbc09d36b29
-how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/type1.rs	2ae2801e054f6b8b
+how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-font/src/type1.rs	5480ea4a1621c31e
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content/text/paint.rs	a8755f0bb5fa9a21
 how-a-glyph-reaches-the-screen.md	The whole walk	crates/pdf-model/src/content/text/placement.rs	b733f6ec74d0247a

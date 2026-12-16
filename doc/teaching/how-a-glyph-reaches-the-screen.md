@@ -230,11 +230,19 @@ name starts being answered from the machine in more than the one case above.
   turn) and keeps a translation only in whole units, so it is handed only a plain scale
   `[s 0 0 s 0 0]`, and any other matrix is read at that scale with each point carried through
   the stated matrix here; a matrix with no inverse is refused by name (ADRs 7662 and 7813).
-- **An `sfnt`** — TrueType's `glyf` or OpenType's `CFF ` table — goes to `skrifa`'s outline
-  collection, drawn unhinted at the em; ADR 0727's hint-reliant family alone is drawn through a
+- **An OpenType font's `CFF ` table** is read as a bare CFF is, by `cff::draw_opentype` at the
+  face's `head` units per em (ADR 7837).
+- **A TrueType `sfnt`** goes to `skrifa`'s outline collection, drawn unhinted at the em; ADR
+  0727's hint-reliant family alone is drawn through a
   hinting instance (`hinting`, a `OnceLock`, built only for such a face), and a hinted draw that
   fails is drawn again unhinted and recorded, glyph and interpreter's reason, so that stage 3's
   report can say it (ADR 3894).
+
+**Each point is the one the charstring states.** `read-fonts`' own drawing keeps a Type 1 or CFF
+point only in whole units, rounded down, before any matrix; every one of the three routes above
+evaluates the charstring through `read-fonts` but carries its points through the program's matrix in
+`crates/pdf-font/src/charstring_points.rs` (`StatedPoints`), which is the dependency's arithmetic with
+that rounding left out, so a point `100 3 div` states is drawn at 33.333… (ADR 7837).
 
 **The pen does the scaling**: `PathPen` (`crates/pdf-font/src/loading.rs`) multiplies every point
 by one over the program's units per em — a bare CFF's or a Type 1 program's taken from its
@@ -286,9 +294,9 @@ prove them the same.
 flowchart TD
     PLACED["Placed: face and glyph"]
     BUILD["LoadedFont::build_outline<br/>pdf-font/src/loading/drawing.rs"]
-    CFF["bare CFF: cff::draw<br/>read-fonts' Type 2 evaluator"]
-    T1["Type 1: type1::Program::draw"]
-    SFNT["sfnt: skrifa outline, unhinted<br/>hinting only for ADR 0727's family"]
+    CFF["bare CFF, or OpenType's CFF table: cff::draw<br/>read-fonts' Type 2 evaluator, StatedPoints, ADR 7837"]
+    T1["Type 1: type1::Program::draw<br/>StatedPoints, ADR 7837"]
+    SFNT["TrueType sfnt: skrifa outline, unhinted<br/>hinting only for ADR 0727's family"]
     BUDGET["a million operations per glyph<br/>read-fonts' count, CHARSTRING_OPERATIONS restates it, ADR 2572"]
     PEN["PathPen: one over units per em, substitute_stretch between a half and one"]
     WIND["a substitute: wound_counter_clockwise, ADR 0396"]
@@ -312,10 +320,10 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/pdf-font/src/loading/drawing.rs`,
 `crates/pdf-font/src/cff.rs`, `crates/pdf-font/src/type1.rs`, `crates/pdf-font/src/type1_matrix.rs`,
-`crates/pdf-font/src/embed/reach.rs`,
+`crates/pdf-font/src/charstring_points.rs`, `crates/pdf-font/src/embed/reach.rs`,
 `crates/pdf-font/src/loading.rs`, `crates/pdf-font/src/metrics.rs`,
 `crates/pdf-font/src/substituted.rs`, `crates/pdf-font/src/cff_budget_tests.rs`, the `read-fonts`
-and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710, 7806 and 7813. Redraw it when a program kind gains an evaluator of this tree's
+and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710, 7806, 7813 and 7837. Redraw it when a program kind gains an evaluator of this tree's
 own, when the budget stops being the evaluator's, or when a substitute stops being re-wound.
 
 ## Stage 3 — the outline is kept, and a refused glyph is said out loud (`pdf-font`, `pdf-model`)
