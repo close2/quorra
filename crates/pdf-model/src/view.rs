@@ -1526,9 +1526,9 @@ pub struct Written {
     /// Table 358 makes an object reference's `/Obj` required, so the save takes the reference to
     /// a deleted annotation out of the element that holds it; an annotation that states no
     /// `/StructParent` is searched for from the root, and that search is bounded, because the
-    /// tree is the file's to state. Named here where it stopped at its bound, or where it passed
-    /// over an element written inline in its parent, which has no number to write it again under
-    /// (ADR 8245). Empty for every save that deletes no such annotation.
+    /// tree is the file's to state. Named here where it stopped at its bound (ADR 8245); an element
+    /// written inline in its parent is entered, and its reference taken out by writing the nearest
+    /// numbered object again (ADR 8325). Empty for every save that deletes no such annotation.
     pub structure_unsearched: Vec<ObjectId>,
 }
 

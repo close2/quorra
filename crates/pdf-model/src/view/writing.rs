@@ -2830,9 +2830,11 @@ fn replaced_stream(document: &Document, id: ObjectId, data: Vec<u8>) -> Object {
 /// §14.7.5.3 has identify the object. So those annotations are searched for, from the root,
 /// through [`crate::structure::Tree::reference_holders`]: the tree is the file's to state, so the
 /// search enters each element once, no deeper than §14.7.2's bound and no more than
-/// `MAX_ELEMENTS` of them, the bound a walk of the whole tree keeps. Where it stopped short, or
-/// passed over an element written inline in its parent, which has no number to write it again
-/// under, the annotations it was looking for are answered, for the person to be told.
+/// `MAX_ELEMENTS` of them, the bound a walk of the whole tree keeps. An element written inline in
+/// its parent's `/K` is entered as well, and a reference found below one is taken out by writing
+/// the nearest object that has a number again, the root or the catalog where no element above it
+/// has one (ADR 8325). Where the search stopped at its bound, the annotations it was looking for
+/// are answered, for the person to be told.
 fn unreferenced_in_structure(
     document: &Document,
     update: &mut Update,
@@ -2884,32 +2886,160 @@ fn unreferenced_in_structure(
         }
     }
     let mut unsearched = Vec::new();
+    // The root's own `/K`, where an element written inline in it holds a reference: the root is
+    // written again where it is an object of its own, and the catalog where it is not.
+    let mut root_holds = false;
     if !unkeyed.is_empty() {
-        let search = tree.reference_holders(document, &unkeyed, crate::structure::MAX_ELEMENTS);
-        if search.found.truncated || search.passed_over {
+        let search =
+            tree.reference_holders(document, &unkeyed, crate::structure::MAX_ELEMENTS, true);
+        if search.found.truncated {
             unsearched.extend(unkeyed.iter().copied());
         }
         holders.extend(search.found.items);
+        for anchor in search.inline_anchors {
+            match anchor {
+                Some(element) => {
+                    holders.insert(element);
+                }
+                None => root_holds = true,
+            }
+        }
     }
     let mut referenced_objects = Vec::new();
     for element_id in holders {
         let Some(mut element) = update.current(document, element_id) else {
             continue;
         };
-        let kids = kids_of(&element);
-        if !kids.iter().any(naming) {
-            continue;
+        if without_references(document, &mut element, &naming, &mut referenced_objects, 0) {
+            update.put(element_id, Object::Dictionary(element));
         }
-        let (named, kept): (Vec<Object>, Vec<Object>) = kids.into_iter().partition(naming);
-        referenced_objects.extend(named.iter().filter_map(Object::as_reference));
-        if kept.is_empty() {
-            element.remove("K");
-        } else {
-            element.insert(Name::new(&b"K"[..]), Object::Array(kept.into()));
-        }
-        update.put(element_id, Object::Dictionary(element));
+    }
+    if root_holds && !root_without_references(document, update, &naming, &mut referenced_objects) {
+        unsearched.extend(unkeyed.iter().copied());
     }
     (referenced_objects, unsearched)
+}
+
+/// [`without_references`] over the structure tree root, where an element written inline in the
+/// root's own `/K` holds a reference: the root is written again where it is an object of its own,
+/// and the catalog where the root is written in it. Answers `false` where neither can be read, for
+/// the annotations to be reported (ADR 8325).
+fn root_without_references(
+    document: &Document,
+    update: &mut Update,
+    naming: &dyn Fn(&Object) -> bool,
+    referenced: &mut Vec<ObjectId>,
+) -> bool {
+    let catalog = document
+        .trailer()
+        .get("Root")
+        .and_then(Object::as_reference);
+    let stated = catalog
+        .and_then(|catalog| update.current(document, catalog))
+        .and_then(|catalog| catalog.get("StructTreeRoot").cloned());
+    match stated {
+        Some(Object::Reference(root_id)) => {
+            let Some(mut root) = update.current(document, root_id) else {
+                return false;
+            };
+            if without_references(document, &mut root, naming, referenced, 0) {
+                update.put(root_id, Object::Dictionary(root));
+            }
+            true
+        }
+        Some(Object::Dictionary(mut root)) => {
+            let Some((catalog_id, mut catalog)) =
+                catalog.and_then(|id| update.current(document, id).map(|dict| (id, dict)))
+            else {
+                return false;
+            };
+            if without_references(document, &mut root, naming, referenced, 0) {
+                catalog.insert(Name::new(&b"StructTreeRoot"[..]), Object::Dictionary(root));
+                update.put(catalog_id, Object::Dictionary(catalog));
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Takes every object reference `naming` matches out of `element`'s `/K`, and out of the `/K` of
+/// each element written inline in it, at any depth, appending each reference that was an object of
+/// its own to `referenced`; answers whether anything was taken (ADRs 8165, 8325).
+///
+/// An element written inline has no number of its own: §7.3.10 makes it a direct object, part of the
+/// bytes of the object that holds it, so the edit is written as that object again, in the same
+/// §7.5.6 update, with every other entry and content item as the producer wrote it. Table 355 makes
+/// `/K` optional, so an element left with no content item states none, as ADR 8165 has one do;
+/// §14.7.2's tree keeps its shape, every element in it still a child of the same parent. An
+/// element reached through a reference is not entered: it is an object of its own, and the search
+/// answers it as a holder where it holds one.
+fn without_references(
+    document: &Document,
+    element: &mut Dictionary,
+    naming: &dyn Fn(&Object) -> bool,
+    referenced: &mut Vec<ObjectId>,
+    depth: usize,
+) -> bool {
+    if depth >= crate::structure::MAX_DEPTH {
+        return false;
+    }
+    let (kids, was_array) = match element.get("K") {
+        Some(Object::Array(kids)) => (kids.to_vec(), true),
+        Some(kid) => (vec![kid.clone()], false),
+        None => return false,
+    };
+    let mut changed = false;
+    let mut kept = Vec::with_capacity(kids.len());
+    for kid in kids {
+        if naming(&kid) {
+            referenced.extend(kid.as_reference());
+            changed = true;
+            continue;
+        }
+        match kid {
+            Object::Dictionary(mut inline) if is_inline_element(document, &inline) => {
+                if without_references(
+                    document,
+                    &mut inline,
+                    naming,
+                    referenced,
+                    depth.saturating_add(1),
+                ) {
+                    changed = true;
+                }
+                kept.push(Object::Dictionary(inline));
+            }
+            other => kept.push(other),
+        }
+    }
+    if !changed {
+        return false;
+    }
+    match kept.len() {
+        0 => {
+            element.remove("K");
+        }
+        1 if !was_array => {
+            if let Some(only) = kept.pop() {
+                element.insert(Name::new(&b"K"[..]), only);
+            }
+        }
+        _ => {
+            element.insert(Name::new(&b"K"[..]), Object::Array(kept.into()));
+        }
+    }
+    true
+}
+
+/// Whether a dictionary written in a `/K` is a structure element rather than a content item: Table
+/// 355's "\[i]f the value of K is a dictionary containing no Type entry, it shall be assumed to be a
+/// structure element dictionary", and Tables 357 and 358 type the two references `/MCR` and `/OBJR`.
+fn is_inline_element(document: &Document, dict: &Dictionary) -> bool {
+    !document
+        .get_key(dict, "Type")
+        .as_name()
+        .is_some_and(|kind| matches!(kind.as_bytes(), b"MCR" | b"OBJR"))
 }
 
 #[cfg(test)]

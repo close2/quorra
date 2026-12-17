@@ -12,6 +12,18 @@ use super::{
     Child, MAX_ANCESTRY, MAX_CHILDREN, MAX_DEPTH, MAX_OBJECT_SEARCH, OwnerSearch, Reading, Tree,
 };
 
+/// Who holds the `/K` a search is reading: the root, an element with a number of its own, or an
+/// element written inline below the numbered element named (the root's own `/K` where `None`).
+#[derive(Clone, Copy)]
+enum Holder {
+    /// The structure tree root.
+    Root,
+    /// An element reached through an indirect reference.
+    Element(ObjectId),
+    /// An element with no number of its own, held in the bytes of the one named.
+    Inline(Option<ObjectId>),
+}
+
 impl Tree {
     /// The structure element a `/ID` names, through §14.7.2's Table 354 `/IDTree`.
     ///
@@ -211,7 +223,7 @@ impl Tree {
         if wanted.is_empty() {
             return nothing;
         }
-        self.reference_holders(document, &wanted, MAX_OBJECT_SEARCH)
+        self.reference_holders(document, &wanted, MAX_OBJECT_SEARCH, false)
             .found
     }
 
@@ -222,23 +234,32 @@ impl Tree {
     /// the caller's: a page turn spends `MAX_OBJECT_SEARCH`, while a save that deletes an
     /// annotation stating no `/StructParent` runs once per save and may walk as far as
     /// [`Self::walk`] does (ADR 8245).
+    ///
+    /// With `inline`, an element written inline in its parent's `/K` is entered too, and an
+    /// object reference found below one answers the nearest element that has a number of its
+    /// own, in [`OwnerSearch::inline_anchors`]: that is the object a save writes again with the
+    /// nested reference gone (ADR 8325). Without it such an element is passed over, because a
+    /// page-scoped walk, which works in identities, could not enter it either.
     pub(crate) fn reference_holders<'a>(
         &self,
         document: &Document,
         wanted: &'a BTreeSet<ObjectId>,
         budget: usize,
+        inline: bool,
     ) -> OwnerSearch<'a> {
         let mut search = OwnerSearch {
             wanted,
             entered: BTreeSet::new(),
             budget,
+            inline,
             passed_over: false,
+            inline_anchors: BTreeSet::new(),
             found: Reading {
                 items: Vec::new(),
                 truncated: false,
             },
         };
-        self.search_owners(document, None, 0, &mut search);
+        self.search_owners(document, None, Holder::Root, 0, &mut search);
         search
     }
 
@@ -272,42 +293,62 @@ impl Tree {
         out
     }
 
-    /// [`Self::unkeyed_widget_owners`]'s descent: the identity of every element whose `/K` holds
-    /// an object reference naming one of the wanted objects.
+    /// [`Self::reference_holders`]'s descent: the identity of every element whose `/K` holds an
+    /// object reference naming one of the wanted objects, below `node` (the root where `None`),
+    /// which is held as `holder` says.
     fn search_owners(
         &self,
         document: &Document,
-        element: Option<(&Dictionary, ObjectId)>,
+        node: Option<&Dictionary>,
+        holder: Holder,
         depth: usize,
         search: &mut OwnerSearch,
     ) {
         if depth >= MAX_DEPTH {
             return;
         }
-        let here = element.map(|(_, id)| id);
-        let node = element.map(|(dict, _)| dict);
         for (child, id) in self.identified_children(document, node) {
             match child {
                 Child::Object { object, .. } => {
-                    if let Some(here) = here
-                        && search.wanted.contains(&object)
-                        && !search.found.items.contains(&here)
-                    {
-                        search.found.items.push(here);
+                    if !search.wanted.contains(&object) {
+                        continue;
+                    }
+                    match holder {
+                        // Table 354 makes the root's children elements; a reference there is
+                        // no element's content item, and no element holds it.
+                        Holder::Root => {}
+                        Holder::Element(here) => {
+                            if !search.found.items.contains(&here) {
+                                search.found.items.push(here);
+                            }
+                        }
+                        Holder::Inline(anchor) => {
+                            search.inline_anchors.insert(anchor);
+                        }
                     }
                 }
                 Child::Element(dict) => {
-                    // An element with no identity of its own is passed over rather than
-                    // descended into, for the reason the page-scoped walk skips one: Table 355
-                    // makes `/P` an indirect reference, so a walk pruned to a set of identities
-                    // could not enter it even if this found something below it.
-                    let Some(id) = id else {
-                        search.passed_over = true;
-                        continue;
+                    let below = match (id, holder) {
+                        (Some(id), _) => {
+                            if !search.entered.insert(id) {
+                                continue;
+                            }
+                            Holder::Element(id)
+                        }
+                        // An element with no identity of its own is held in the bytes of the
+                        // nearest element that has one, or of the root.
+                        (None, _) if !search.inline => {
+                            // Passed over rather than descended into, for the reason the
+                            // page-scoped walk skips one: Table 355 makes `/P` an indirect
+                            // reference, so a walk pruned to a set of identities could not enter
+                            // it even if this found something below it.
+                            search.passed_over = true;
+                            continue;
+                        }
+                        (None, Holder::Root) => Holder::Inline(None),
+                        (None, Holder::Element(anchor)) => Holder::Inline(Some(anchor)),
+                        (None, Holder::Inline(anchor)) => Holder::Inline(anchor),
                     };
-                    if !search.entered.insert(id) {
-                        continue;
-                    }
                     if search.budget == 0 {
                         search.found.truncated = true;
                         return;
@@ -315,7 +356,8 @@ impl Tree {
                     search.budget = search.budget.saturating_sub(1);
                     self.search_owners(
                         document,
-                        Some((&dict, id)),
+                        Some(&dict),
+                        below,
                         depth.saturating_add(1),
                         search,
                     );

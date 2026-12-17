@@ -341,11 +341,11 @@ fn a_search_for_an_object_reference_reports_its_budget() {
     };
     let wanted = [reference(7)].into_iter().collect::<BTreeSet<_>>();
 
-    let cut = tree.reference_holders(&doc, &wanted, 1);
+    let cut = tree.reference_holders(&doc, &wanted, 1, false);
     assert_eq!(cut.found.items, Vec::<pdf_syntax::ObjectId>::new());
     assert!(cut.found.truncated, "the budget stopped the search");
 
-    let whole = tree.reference_holders(&doc, &wanted, 2);
+    let whole = tree.reference_holders(&doc, &wanted, 2, false);
     assert_eq!(whole.found.items, [reference(6)]);
     assert!(!whole.found.truncated && !whole.passed_over);
 }

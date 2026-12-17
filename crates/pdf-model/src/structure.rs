@@ -177,7 +177,7 @@ impl ParentTree {
 /// §14.7.2 makes the hierarchy a tree, and `/K` is a reference a document controls, so a
 /// file may state a cycle or a chain thousands deep. Real documents nest a handful of levels
 /// — a part, a section, a paragraph, a span — and this is far past any of them.
-const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// Most children read from one `/K` array.
 ///
@@ -712,9 +712,9 @@ impl Tree {
 
 /// [`Tree::reference_holders`]'s state, in one place because it is one search.
 ///
-/// Five things travel together down a descent that is looking for something: what it is looking
-/// for, which elements it has entered, how many more it may enter, what it could not enter, and
-/// what it has found. Passing
+/// Several things travel together down a descent that is looking for something: what it is
+/// looking for, which elements it has entered, how many more it may enter, whether it enters an
+/// element with no number, what it could not enter, and what it has found. Passing
 /// them separately is what the argument count above seven is warning about, and a struct that
 /// exists once per search is what they are.
 pub(crate) struct OwnerSearch<'a> {
@@ -725,9 +725,15 @@ pub(crate) struct OwnerSearch<'a> {
     entered: BTreeSet<ObjectId>,
     /// How many more elements may be entered, from the caller's budget downwards.
     budget: usize,
+    /// Whether an element written inline in its parent's `/K` is entered, rather than passed
+    /// over.
+    inline: bool,
     /// Whether an element written inline in its parent's `/K`, which has no identity to enter by,
     /// was passed over unsearched.
     pub(crate) passed_over: bool,
+    /// The nearest numbered element above each inline element found holding a wanted reference:
+    /// the object whose bytes hold it. `None` is the structure tree root's own `/K`.
+    pub(crate) inline_anchors: BTreeSet<Option<ObjectId>>,
     /// The elements found, and whether the budget ran out before the tree did.
     pub(crate) found: Reading<ObjectId>,
 }

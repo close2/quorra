@@ -44,7 +44,7 @@ pub(crate) fn substitute_code_table(
     program: Program,
     name: &str,
 ) -> Result<(CodeTable, GlyphNames), FontError> {
-    let table = fill_substitute_table(&names, data, program, name)?;
+    let table = fill_substitute_table(&names, data, program, symbolic_set(request.family), name)?;
 
     if !declared_codes(document, dict).any(|code| table.get(code).is_some_and(Option::is_some)) {
         return Err(FontError::NoSubstitute {
@@ -90,10 +90,15 @@ pub(crate) fn symbolic_set(family: substitute::Family) -> Option<encoding::Symbo
 }
 
 /// One code table, built by asking a face for every name the encoding states.
+///
+/// `symbolic` is the Annex D character set the substituted family belongs to, if either: an `sfnt`
+/// face is reached by character, and Table D.6's names are in no list of characters but its own
+/// `CHAR` column (ADR 8326).
 fn fill_substitute_table(
     names: &GlyphNames,
     data: &[u8],
     program: Program,
+    symbolic: Option<encoding::SymbolicEncoding>,
     name: &str,
 ) -> Result<CodeTable, FontError> {
     // **The two routes differ in what the substitute is addressed *by*, and the name-keyed one
@@ -136,13 +141,25 @@ fn fill_substitute_table(
         // glyph description shall be used". The face stands in for the font program, so its
         // table is the one asked (ADR 2880). Built only when a name needs it.
         let post = PostNames::new(&font);
+        // §9.9.1 sends a Type 1 font whose program is an OpenType face carrying a `CFF ` table
+        // through §9.6.5.2: its names are looked up in the CFF charset. A face standing in for the
+        // font program is read the same way where its `cmap` does not reach a name, which is how
+        // a face that maps its own codes rather than characters is reached — URW's `D050000L`
+        // maps 0x20 to 0xFE, its `ZapfDingbats` encoding, and names `a202` only in its charset
+        // (ADR 8326). Read only when a name needs it.
+        let mut charset: Option<Option<crate::name_keyed::NameKeyed>> = None;
         for (code, slot) in table.iter_mut().enumerate() {
             let Some(glyph_name) = names.get(code).map(Cow::as_ref).filter(|n| !n.is_empty())
             else {
                 continue;
             };
-            let by_character =
-                read_fonts::ps::agl::name_to_char(glyph_name).and_then(|character| {
+            // §9.6.5.2's glyph name to a character: the Adobe Glyph List, and for a
+            // `ZapfDingbats` face, whose names that list does not hold, Annex D's Table D.6, the
+            // route `LoadedFont::text` takes for the same name (ADR 0318). A face this machine
+            // offers for the family is addressed by its `cmap` like any other (ADR 8326).
+            let by_character = read_fonts::ps::agl::name_to_char(glyph_name)
+                .or_else(|| symbolic.and_then(|set| set.character_for(glyph_name)))
+                .and_then(|character| {
                     // not a repair: a glyph of the substitute face's own `cmap`, a face this
                     //   program chose; one past 16 bits is no glyph and the `post` name is asked.
                     charmap
@@ -151,9 +168,23 @@ fn fill_substitute_table(
                 });
             // `.notdef` is glyph 0 by the format's own rule and is no mark of the producer's.
             *slot = by_character.or_else(|| {
-                (glyph_name != ".notdef")
-                    .then(|| post.glyph(glyph_name))
-                    .flatten()
+                if glyph_name == ".notdef" {
+                    return None;
+                }
+                charset
+                    .get_or_insert_with(|| {
+                        crate::sfnt::table(data, *b"CFF ").and_then(|cff| {
+                            match CodeToGlyph::read(cff) {
+                                Ok(CodeToGlyph::Named(keyed)) => Some(keyed),
+                                // not a repair: a CID-keyed or unreadable table names no
+                                //   glyph, and the `post` table is asked.
+                                Ok(CodeToGlyph::Keyed { .. }) | Err(_) => None,
+                            }
+                        })
+                    })
+                    .as_ref()
+                    .and_then(|keyed| keyed.by_name.get(glyph_name).copied())
+                    .or_else(|| post.glyph(glyph_name))
                     .filter(|glyph| *glyph != NOTDEF_GLYPH)
             });
         }
@@ -243,7 +274,7 @@ pub(crate) fn substitute_face(
     ) {
         return (data, format);
     }
-    let Ok(table) = fill_substitute_table(names, &data, Program::from(format), name) else {
+    let Ok(table) = fill_substitute_table(names, &data, Program::from(format), None, name) else {
         // A face this crate cannot read is reported by the caller, which builds the same table
         // again and keeps the error. Choosing a second face on the strength of a failure to
         // read the first would report the wrong one.
@@ -286,7 +317,7 @@ pub(crate) fn substitute_face(
         return (data, format);
     }
     let wider = |bytes: &Arc<[u8]>| {
-        let Ok(other) = fill_substitute_table(names, bytes, Program::Sfnt, name) else {
+        let Ok(other) = fill_substitute_table(names, bytes, Program::Sfnt, None, name) else {
             return false;
         };
         let mut gains = false;
@@ -622,7 +653,7 @@ mod post_route_tests {
     /// neither route reaches, or `.notdef`, reaches nothing.
     #[test]
     fn a_name_the_glyph_list_cannot_map_is_looked_up_in_the_faces_post_table() {
-        let table = fill_substitute_table(&names(), &face(), Program::Sfnt, "/F1")
+        let table = fill_substitute_table(&names(), &face(), Program::Sfnt, None, "/F1")
             .expect("a readable face");
         assert_eq!(
             table[65],
@@ -631,5 +662,77 @@ mod post_route_tests {
         );
         assert_eq!(table[67], None, "no route reaches gid9999");
         assert_eq!(table[68], None, ".notdef is no mark of the producer's");
+    }
+
+    /// A `ZapfDingbats` request answered by an `sfnt` face this machine offers reaches its glyphs
+    /// through Table D.6's `CHAR` column: `a1`, `a2` and `a202`, codes 33 to 35 of the built-in
+    /// encoding, are U+2701, U+2702 and U+2703 there, and the face's `cmap` maps those. The Adobe
+    /// Glyph List holds none of the three names, so without the set nothing is reached (ADRs 0318,
+    /// 8326).
+    #[test]
+    fn a_dingbats_name_reaches_a_machine_face_by_its_annex_d_character() {
+        use crate::encoding::SymbolicEncoding;
+        // A format 12 `cmap`, one of the forms a face is read by character through: one group,
+        // U+2701 to U+2703 onto glyphs 3 to 5.
+        let mut table = Vec::new();
+        for half in [0_u16, 1, 3, 10] {
+            table.extend_from_slice(&half.to_be_bytes());
+        }
+        table.extend_from_slice(&12_u32.to_be_bytes());
+        for half in [12_u16, 0] {
+            table.extend_from_slice(&half.to_be_bytes());
+        }
+        for word in [28_u32, 0, 1, 0x2701, 0x2703, 3] {
+            table.extend_from_slice(&word.to_be_bytes());
+        }
+        let face = sfnt(&[(*b"cmap", table)]);
+        let mut names: GlyphNames = Box::new(std::array::from_fn(|_| Cow::Borrowed("")));
+        for code in 33..=35 {
+            names[code] = Cow::Borrowed(
+                SymbolicEncoding::ZapfDingbats.glyph_name(u8::try_from(code).expect("a byte")),
+            );
+        }
+        assert_eq!(&names[35], "a202", "Table D.6: code 043 octal is a202");
+        let drawn = fill_substitute_table(
+            &names,
+            &face,
+            Program::Sfnt,
+            Some(SymbolicEncoding::ZapfDingbats),
+            "/F1",
+        )
+        .expect("a readable face");
+        assert_eq!(drawn[33..=35], [Some(3), Some(4), Some(5)]);
+        let unset = fill_substitute_table(&names, &face, Program::Sfnt, None, "/F1")
+            .expect("a readable face");
+        assert_eq!(unset[33..=35], [None::<u16>; 3]);
+    }
+
+    /// An OpenType face whose `cmap` does not reach a name is asked its CFF charset, as §9.9.1 has
+    /// a Type 1 font's OpenType program read: the compiled-in `ZapfDingbats` program, wrapped as a
+    /// `CFF ` table with no `cmap` at all, answers `a202` with the glyph its charset names so
+    /// (ADR 8326). URW's `D050000L` is such a face, its `cmap` mapping codes and not characters.
+    #[test]
+    fn a_name_no_cmap_reaches_is_looked_up_in_the_faces_cff_charset() {
+        use crate::cff::CodeToGlyph;
+        use crate::encoding::SymbolicEncoding;
+        let program: &[u8] = include_bytes!("../../../data/standard-fonts/FoxitDingbats.pfb");
+        let CodeToGlyph::Named(keyed) = CodeToGlyph::read(program).expect("the shipped program")
+        else {
+            panic!("the shipped program is name-keyed");
+        };
+        let expected = keyed.by_name.get("a202").copied();
+        assert!(expected.is_some(), "the shipped program names a202");
+        let face = sfnt(&[(*b"CFF ", program.to_vec())]);
+        let mut names: GlyphNames = Box::new(std::array::from_fn(|_| Cow::Borrowed("")));
+        names[35] = Cow::Borrowed("a202");
+        let table = fill_substitute_table(
+            &names,
+            &face,
+            Program::Sfnt,
+            Some(SymbolicEncoding::ZapfDingbats),
+            "/F1",
+        )
+        .expect("a readable face");
+        assert_eq!(table[35], expected);
     }
 }

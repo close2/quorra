@@ -144,7 +144,10 @@ whose program was refused, which reaches no glyph and keeps only the widths the 
 - **For the running example there is no program**, and the table is built against a face this tree
   carries: `crates/pdf-font/src/substituted.rs::substitute_code_table` turns each name of
   `/WinAnsiEncoding` (`crates/pdf-font/src/glyph_names.rs::encoding_names`) into the glyph of the
-  same name in the substitute. Which substitute is decided in
+  same name in the substitute. A face installed on the machine is an `sfnt` and is reached by
+  character instead: the Adobe Glyph List, Table D.6's column for a Dingbats name, then the face's
+  own CFF charset and `post` table for a name its `cmap` does not reach (ADR 8326). Which substitute
+  is decided in
   `crates/pdf-font/src/substitute.rs::find_styled`: a standard 14 name is answered by
   `crates/pdf-font/src/standard.rs::face`, compiled in, and not by the machine's installed fonts
   (ADR 0133), so the page is a property of the document. One case reaches the machine:

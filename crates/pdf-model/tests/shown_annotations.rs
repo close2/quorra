@@ -37,6 +37,10 @@ const LINK_ELEMENT: ObjectId = id(9);
 const SQUARE_ELEMENT: ObjectId = id(10);
 /// In [`unkeyed_fixture`], the element whose `/K` names the highlight.
 const HIGHLIGHT_ELEMENT: ObjectId = id(12);
+/// The structure tree root.
+const STRUCTURE_ROOT: ObjectId = id(8);
+/// The section [`unkeyed_fixture`] adds, which holds the highlight's element.
+const SECTION: ObjectId = id(11);
 
 /// One tagged page whose `/Tabs /R` orders its three annotations by row, topmost first.
 fn fixture() -> Vec<u8> {
@@ -140,8 +144,8 @@ fn saved_over(
 
 /// The fixture with the highlight, which states no `/StructParent`, named by an object reference
 /// two levels below the root: in element 12, inside section 11, beside a marked-content sequence.
-/// With `inline`, the section also holds an element written inline in its `/K`, which no search by
-/// number can write again.
+/// With `inline`, the section also holds an element written inline in its `/K`, whose own `/K`
+/// names the highlight again: a reference held in section 11's bytes.
 fn unkeyed_fixture(inline: bool) -> Vec<u8> {
     let fixture = String::from_utf8(fixture()).expect("the fixture is text");
     let body_end = fixture.find("xref\n").expect("the fixture has a table");
@@ -299,25 +303,89 @@ fn a_deleted_annotation_without_a_key_is_found_in_the_tree() {
     );
 }
 
-/// A search that passed over an element written inline, which has no number to write it again
-/// under, names the annotation it was looking for rather than reporting the tree clean.
+/// An element written inline in its parent's `/K` is a direct object in the parent's bytes
+/// (§7.3.10), so the reference it holds is taken out by writing the section again in the same
+/// §7.5.6 update: the inline element keeps its place and its `/S`, and states no `/K` once its only
+/// content item is gone (Table 355 makes `/K` optional; ADRs 8165, 8325). Nothing is reported.
 #[test]
-fn a_search_that_could_not_enter_an_element_says_so() {
+fn a_reference_held_by_an_inline_element_is_taken_out() {
     let original = unkeyed_fixture(true);
     let document = Document::open(original.clone()).expect("the fixture opens");
     let mut view = ViewState::of(&document);
     view.remove_annotation(&document, HIGHLIGHT)
         .expect("a highlight is deleted");
     let (reopened, written) = saved_over(&original, &document, &view);
-    assert_eq!(written.structure_unsearched, [HIGHLIGHT]);
+    assert_eq!(
+        written.structure_unsearched,
+        Vec::<ObjectId>::new(),
+        "the inline element was entered"
+    );
     let element = reopened.get(HIGHLIGHT_ELEMENT);
     let element = element.as_dict().expect("the element is still there");
     let kids = reopened.get_key(element, "K");
     assert_eq!(
         kids.as_array().map(<[Object]>::len),
         Some(1),
-        "the element it did enter loses its reference all the same"
+        "the numbered element loses its reference as before"
     );
+    let section = reopened.get(SECTION);
+    let section = section.as_dict().expect("the section is still there");
+    let kids = reopened.get_key(section, "K");
+    let kids = kids.as_array().expect("the section's /K is an array");
+    assert_eq!(kids.len(), 2, "both of the section's children stay");
+    assert_eq!(
+        kids.first().and_then(Object::as_reference),
+        Some(HIGHLIGHT_ELEMENT),
+        "the numbered child is still named by reference"
+    );
+    let inline = kids
+        .get(1)
+        .and_then(Object::as_dict)
+        .expect("the inline element stays inline");
+    assert_eq!(
+        inline
+            .get("S")
+            .and_then(Object::as_name)
+            .map(|name| name.as_bytes().to_vec()),
+        Some(b"Span".to_vec()),
+        "the producer's entries are kept"
+    );
+    assert!(
+        inline.get("K").is_none(),
+        "the inline element held only the reference, and states no /K now"
+    );
+}
+
+/// The same edit where no numbered element is above the inline one: the root's own `/K` holds an
+/// element written inline, so the root is the object written again (Table 354's `/K`, ADR 8325).
+#[test]
+fn a_reference_held_inline_in_the_root_is_taken_out() {
+    let fixture = String::from_utf8(unkeyed_fixture(false)).expect("the fixture is text");
+    let body_end = fixture.find("xref\n").expect("the fixture has a table");
+    let objects = fixture
+        .get("%PDF-1.7\n".len()..body_end)
+        .expect("the objects")
+        .replace(
+            "/K [9 0 R 10 0 R 11 0 R]",
+            "/K [9 0 R 10 0 R 11 0 R << /S /Figure /K << /Type /OBJR /Obj 6 0 R >> >>]",
+        );
+    let original = assembled(&objects);
+    let document = Document::open(original.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    view.remove_annotation(&document, HIGHLIGHT)
+        .expect("a highlight is deleted");
+    let (reopened, written) = saved_over(&original, &document, &view);
+    assert_eq!(written.structure_unsearched, Vec::<ObjectId>::new());
+    let root = reopened.get(STRUCTURE_ROOT);
+    let root = root.as_dict().expect("the root is still there");
+    let kids = reopened.get_key(root, "K");
+    let kids = kids.as_array().expect("the root's /K is an array");
+    assert_eq!(kids.len(), 4, "every child of the root stays");
+    let figure = kids
+        .get(3)
+        .and_then(Object::as_dict)
+        .expect("the inline figure");
+    assert!(figure.get("K").is_none(), "its reference is gone");
 }
 
 /// A resize keeps Table 168's `/W` and dash array and Table 166's `/Border`: each is a length "in
