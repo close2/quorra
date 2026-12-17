@@ -4,7 +4,7 @@
 
 use super::{FaceSource, FormFonts};
 use crate::xfa::tests_support::document;
-use xfa_form::layout::TextMetrics;
+use xfa_form::layout::{Neighbours, TextMetrics};
 use xfa_form::template::Font;
 
 /// A catalog whose `/AcroForm /DR /Font` is `fonts`, followed by the objects `rest` numbers from 3.
@@ -137,6 +137,50 @@ fn a_character_the_face_cannot_set_is_recorded() {
     assert_eq!(unset[0].character, '\u{4e00}');
 }
 
+/// A no-break space the face has no code for is set with its space (ADR 8350): `WinAnsiEncoding`'s
+/// code 160 is `space` (Table D.2, note 6), so the face's codes mean U+0020 and not U+00A0, and
+/// §9.6.2.2's Helvetica gives `space` 278 and `H` 722.
+#[test]
+fn a_no_break_space_the_face_has_no_code_for_is_set_with_its_space() {
+    let document = with_fonts(
+        "/Helv 3 0 R",
+        &["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"],
+    );
+    let fonts = FormFonts::new(&document);
+    let helvetica = font("Helvetica", false, false);
+    let face = fonts.face(&helvetica).expect("a face");
+    assert!((fonts.advance(&helvetica, "H\u{a0}H") - 17.22).abs() < 1e-4);
+    let glyphs = fonts.glyphs(&helvetica, &face, "\u{a0}", false, &Neighbours::default());
+    assert_eq!(
+        glyphs,
+        fonts
+            .glyphs(&helvetica, &face, " ", false, &Neighbours::default())
+            .into_iter()
+            .map(|(code, _)| (code, '\u{a0}'))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(fonts.unset(), Vec::new());
+}
+
+/// A stand-in for one of §9.6.2.2's Latin faces reaches every character of Annex D's standard
+/// Latin character set (ADR 8350): `é`, `ñ` and `Ó` through `WinAnsiEncoding`, and `ł`, which no
+/// base encoding gives a code, through the stand-in's `/Differences`; each is 600 wide in
+/// Courier's §9.6.2.2 metrics, 6 points at 10.
+#[test]
+fn a_latin_stand_in_sets_every_accented_letter_of_the_standard_latin_set() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let courier = font("Courier", false, false);
+    assert_eq!(
+        fonts.face(&courier).expect("a stand-in").source,
+        FaceSource::NotSupplied {
+            stand_in: "Courier".to_owned()
+        }
+    );
+    assert!((fonts.advance(&courier, "éñÓł") - 24.0).abs() < 1e-4);
+    assert_eq!(fonts.unset(), Vec::new());
+}
+
 /// A `/DR` font named `Naskh` whose codes 65 on are `names`, glyph names of the Adobe Glyph List's
 /// `uniXXXX` form, each `widths` wide in order.
 fn naskh(names: &[&str], widths: &[&str]) -> pdf_syntax::Document {
@@ -167,7 +211,7 @@ fn arabic_letters_are_measured_and_drawn_in_their_joined_forms() {
     let beh = "\u{628}\u{628}\u{628}";
     assert!((fonts.advance(&naskh, beh) - 9.0).abs() < 1e-4);
     let codes: Vec<char> = fonts
-        .glyphs(&naskh, &face, beh, true)
+        .glyphs(&naskh, &face, beh, true, &Neighbours::default())
         .into_iter()
         .map(|(_, stored)| stored)
         .collect();
@@ -191,4 +235,61 @@ fn a_joined_form_the_face_lacks_is_drawn_nominal_and_recorded() {
         .map(|unset| unset.character)
         .collect();
     assert_eq!(unset, vec!['\u{FE91}', '\u{FE90}']);
+}
+
+/// A word whose letters a style change puts in two runs joins across the boundary (ADR 8351): a
+/// beh with a beh before and after it in its line is medial (U+FE92, 200 wide), and with one
+/// before it alone final (U+FE90, 400 wide); the neighbours' own letters are not drawn here.
+#[test]
+fn a_letter_joins_across_its_run_s_ends() {
+    let document = naskh(
+        &["/uniFE91", "/uniFE92", "/uniFE90", "/uniFE8F", "/uni0628"],
+        &["300", "200", "400", "500", "600"],
+    );
+    let fonts = FormFonts::new(&document);
+    let naskh = font("Naskh", false, false);
+    let face = fonts.face(&naskh).expect("a face");
+    let beh = "\u{628}";
+    let between = Neighbours {
+        before: "x\u{628}".to_owned(),
+        after: "\u{628} ".to_owned(),
+    };
+    let medial = fonts.glyphs(&naskh, &face, beh, true, &between);
+    assert_eq!(medial.len(), 1);
+    assert_eq!(medial[0].1, '\u{628}');
+    assert!((fonts.advance_between(&naskh, beh, &between) - 2.0).abs() < 1e-4);
+    let after = Neighbours {
+        before: "\u{628}\u{64E}".to_owned(),
+        after: String::new(),
+    };
+    // A fatha after the beh before it is transparent (rule R1), so the beh still joins.
+    assert!((fonts.advance_between(&naskh, beh, &after) - 4.0).abs() < 1e-4);
+    assert!((fonts.advance(&naskh, beh) - 6.0).abs() < 1e-4);
+    assert_eq!(fonts.unset(), Vec::new());
+}
+
+/// A lam and an alef in two runs form no ligature, which would be one glyph drawn for both runs:
+/// the lam is drawn initial (U+FEDF) and the alef final (U+FE8E), the two joined letters a style
+/// without the ligature draws (ADR 8351).
+#[test]
+fn a_lam_and_an_alef_in_two_runs_are_drawn_as_two_joined_letters() {
+    let document = naskh(
+        &["/uniFEDF", "/uniFE8E", "/uniFEFB", "/uni0644", "/uni0627"],
+        &["300", "200", "700", "500", "600"],
+    );
+    let fonts = FormFonts::new(&document);
+    let naskh = font("Naskh", false, false);
+    let lam = Neighbours {
+        before: String::new(),
+        after: "\u{627}".to_owned(),
+    };
+    let alef = Neighbours {
+        before: "\u{644}".to_owned(),
+        after: String::new(),
+    };
+    assert!((fonts.advance_between(&naskh, "\u{644}", &lam) - 3.0).abs() < 1e-4);
+    assert!((fonts.advance_between(&naskh, "\u{627}", &alef) - 2.0).abs() < 1e-4);
+    // In one run the pair is the ligature, U+FEFB.
+    assert!((fonts.advance(&naskh, "\u{644}\u{627}") - 7.0).abs() < 1e-4);
+    assert_eq!(fonts.unset(), Vec::new());
 }

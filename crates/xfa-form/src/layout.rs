@@ -154,6 +154,15 @@ const UNREAD_BREAKS: &str = "breaks a line by UAX #14 (page 56), and holds a cha
 pub trait TextMetrics {
     /// How far `text`, one line of it, advances when set in `font`, in points.
     fn advance(&self, font: &Font, text: &str) -> f64;
+    /// How far `text` advances in `font` where it is one run of a line whose text on either side
+    /// of it is `neighbours`: a run of rich text that begins or ends inside a word. A host that
+    /// joins a cursive script's letters across the run's ends measures them joined, as it draws
+    /// them ([`TextRun::neighbours`]); one that does not measures the run alone, which is what
+    /// this default does.
+    fn advance_between(&self, font: &Font, text: &str, neighbours: &Neighbours) -> f64 {
+        let _ = neighbours;
+        self.advance(font, text)
+    }
     /// How far a line set in `font` reaches above and below its baseline, in points.
     fn line(&self, font: &Font) -> LineMetrics;
 }
@@ -260,6 +269,23 @@ pub struct TextRun {
     /// are held in their stored order and the host draws them from the run's right end to its
     /// left, each by its mirrored glyph where UAX #9's rule L4 names one (ADR 8293).
     pub right_to_left: bool,
+    /// The text of its line on either side of it, where it is one run of several: a style
+    /// change inside a word leaves the word's letters in two runs, and a cursive script's letters
+    /// join across that boundary as they do inside a run (ADR 8351). Empty for a run that is its
+    /// line's only text.
+    pub neighbours: Neighbours,
+}
+
+/// The text a run's line holds before and after it, in stored order (ADR 8351).
+///
+/// The layout names the text and nothing of what it means: which characters join, and across
+/// which faces, is the host's to decide, as the face a run is drawn in is (A1607).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Neighbours {
+    /// The line's text before the run.
+    pub before: String,
+    /// The line's text after the run.
+    pub after: String,
 }
 
 /// A tab leader's rule (XFA 3.3 pages 63–64): `rule(ruleStyle [ruleThickness])`, "drawn in the
@@ -1238,7 +1264,8 @@ impl Run<'_> {
         let ui = match draw.ui.as_deref() {
             None => return (content, None),
             Some("defaultUi") => match default_widget(&draw.content, &content) {
-                Ok(widget) => widget,
+                Ok(Some(widget)) => widget,
+                Ok(None) => return (content, None),
                 Err(what) => {
                     self.layout.declined.push(Remark {
                         object: name.to_owned(),
@@ -2066,6 +2093,7 @@ impl Run<'_> {
                         rule: placed.rule,
                         page_leader: placed.page_leader,
                         right_to_left: false,
+                        neighbours: Neighbours::default(),
                     };
                     (run, paragraph)
                 }));
@@ -2096,6 +2124,7 @@ impl Run<'_> {
                     rule: None,
                     page_leader: None,
                     right_to_left: false,
+                    neighbours: Neighbours::default(),
                 },
                 paragraph,
             ));
@@ -2144,6 +2173,7 @@ impl Run<'_> {
                 rule: None,
                 page_leader: None,
                 right_to_left: false,
+                neighbours: Neighbours::default(),
             });
             x += advance + spaces * blank;
         }
@@ -2731,33 +2761,40 @@ fn shown_image(container: &Container, value: Option<&str>) -> Option<ImageConten
     })
 }
 
-/// The widget a `draw`'s `defaultUi` presents its value through. Pages 877 and 673 delegate the
-/// choice to the application, which examines the content's type, and pages 490–491 name the
-/// associations "\[a]s a minimum the XFA processor should make": `text` a `textEdit`, `integer`,
-/// `decimal` and `float` a `numericEdit`, `date`, `time` and `dateTime` a `dateTimeEdit`, `image`
-/// an `imageEdit` and `boolean` a `checkButton`. A `defaultUi` holds no border or margin of its
-/// own (page 673), so the widget chosen frames nothing. `content` is the draw's content as the
-/// layout reads it, a value copied into it included. `Err` names what is not presented through a
-/// widget: a value the table pairs with none, which the application decides, and a `boolean`,
-/// whose check box states no on value in a draw (page 759). ADR 8229 has the reading.
-fn default_widget(value: &Fixed, content: &Content) -> Result<&'static str, &'static str> {
+/// The widget a `draw`'s `defaultUi` presents its value through, `None` where no widget
+/// presents it and it is drawn as itself. Pages 877 and 673 delegate the choice to the
+/// application, which examines the content's type, and pages 490–491 name the associations
+/// "\[a]s a minimum the XFA processor should make": `text` a `textEdit`, `integer`, `decimal` and
+/// `float` a `numericEdit`, `date`, `time` and `dateTime` a `dateTimeEdit`, `image` an `imageEdit`
+/// and `boolean` a `checkButton`. Rich text is text: page 865's `allowRichText` "\[s]pecifies
+/// whether the text may include styling (also known as rich text)" in a `textEdit`, and page 220
+/// has a `textEdit` supply it, so rich text is presented through a `textEdit`. A geometric figure
+/// is no content type the table lists and no widget page 877 names presents one; this program
+/// draws it as itself, as a draw with no `ui` is drawn — a choice, stated as one (ADR 8349). A
+/// `defaultUi` holds no border or margin of its own (page 673), so the widget chosen frames
+/// nothing. `content` is the draw's content as the layout reads it, a value copied into it
+/// included. `Err` names what is not presented through a widget: a value the `value` grammar does
+/// not list, and a `boolean`, whose check box states no on value in a draw (page 759). ADR 8229 has the reading.
+fn default_widget(value: &Fixed, content: &Content) -> Result<Option<&'static str>, &'static str> {
     match (value, content) {
         (Fixed::Typed(kind, _), _) if kind == "boolean" => Err(
             "is a draw whose defaultUi presents a boolean through a check box (page 491), whose \
              on value a draw holds no items to state (page 759); its value is set as text",
         ),
         (Fixed::Typed(kind, _), _) if kind == "date" || kind == "time" || kind == "dateTime" => {
-            Ok("dateTimeEdit")
+            Ok(Some("dateTimeEdit"))
         }
-        (Fixed::Typed(..), _) => Ok("numericEdit"),
-        (Fixed::Image, _) => Ok("imageEdit"),
+        (Fixed::Typed(..), _) => Ok(Some("numericEdit")),
+        (Fixed::Image, _) => Ok(Some("imageEdit")),
         // An empty value has no type to examine; whichever widget presents it frames nothing,
         // the `defaultUi` holding no border or margin, so a `textEdit` stands for it.
-        (_, Content::Text(_)) | (Fixed::Empty, _) => Ok("textEdit"),
-        _ => Err(
+        (_, Content::Text(_) | Content::Rich(_))
+        | (Fixed::Empty | Fixed::Text(_) | Fixed::Rich(_), _) => Ok(Some("textEdit")),
+        (Fixed::Figure(_), _) => Ok(None),
+        (Fixed::Unknown(_), _) => Err(
             "is a draw whose defaultUi leaves its widget to the application (page 877), and pages \
-             490–491 pair its value, a figure or rich text, with none; it is drawn as itself, \
-             through no widget",
+             490–491 pair its value, an element the value grammar does not list, with none; it \
+             is drawn as itself, through no widget",
         ),
     }
 }

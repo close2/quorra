@@ -248,7 +248,13 @@ fn displayed(
     face: &Face,
     run: &layout::TextRun,
 ) -> Vec<(pdf_font::Code, char)> {
-    let mut glyphs = fonts.glyphs(&run.font, face, &run.text, run.right_to_left);
+    let mut glyphs = fonts.glyphs(
+        &run.font,
+        face,
+        &run.text,
+        run.right_to_left,
+        &run.neighbours,
+    );
     if run.right_to_left {
         glyphs.reverse();
     }

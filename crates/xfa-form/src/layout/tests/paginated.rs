@@ -316,6 +316,37 @@ fn the_first_child_s_break_chooses_the_first_page() {
     assert_eq!(page_areas(&template, &layout), ["Y"]);
 }
 
+/// Page 296's start with page 630's `presence`: a `hidden` subform takes no part in layout, so a
+/// hidden first child's break chooses nothing, and the first child that does take part — here
+/// one breaking to `Z` — chooses the start (ADR 8352).
+#[test]
+fn a_hidden_first_child_s_break_chooses_no_page() {
+    let set = format!(
+        "<pageSet>{}{}{}</pageSet>",
+        area("X", "", &content("10in")),
+        area("Y", "id=\"y\"", &content("10in")),
+        area("Z", "id=\"z\"", &content("10in")),
+    );
+    let hidden = subform(
+        "H",
+        "presence=\"hidden\"",
+        &format!(
+            "<breakBefore targetType=\"pageArea\" target=\"#y\"/>{}",
+            block("P", "1in")
+        ),
+    );
+    let shown = subform(
+        "S",
+        "",
+        &format!(
+            "<breakBefore targetType=\"pageArea\" target=\"#z\"/>{}",
+            block("Q", "1in")
+        ),
+    );
+    let (template, layout) = paged(&set, &format!("{hidden}{shown}"));
+    assert_eq!(page_areas(&template, &layout), ["Z"]);
+}
+
 /// Pages 270 and 305–306's Example 8.27: a break to an odd page with `startNew` from the first,
 /// odd, page puts a filler page between; without `startNew` the odd page it is on satisfies it.
 #[test]

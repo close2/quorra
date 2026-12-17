@@ -45,7 +45,7 @@ use crate::merge::FormDom;
 use crate::som_declined;
 use crate::template::{
     Blank, Break, BreakTo, Class, Fixed, Keeping, Member, PagePosition, Pagination, Parity,
-    SomNode, Template, Unresolved,
+    Presence, SomNode, Template, Unresolved,
 };
 
 /// How close two heights are to be one, in points: far below anything a page shows, and far
@@ -1986,14 +1986,19 @@ impl<'a> Run<'a> {
     }
 
     /// Page 296's start: the page the root subform's before break names, else its first subform
-    /// child's, which that break is then satisfied by; else the first page. A start break that
+    /// child's, which that break is then satisfied by; else the first page. The first subform
+    /// child is the first that takes part in layout: a `hidden` or `inactive` one does not
+    /// (page 630's `presence`), so neither does its break (ADR 8352). A start break that
     /// names a leader is not satisfied by the start: page 315 lays its leader down in the layout
     /// region before the break, so the layout starts on page 288's first content area and takes
     /// that break as any other.
     fn start(&self, pager: &mut Pager, root: usize, events: &mut Vec<Event>) -> Option<Slot> {
-        let first_child = self
-            .form_children(root)
-            .find(|&child| self.class_of(child) == Some(Class::Subform));
+        let first_child = self.form_children(root).find(|&child| {
+            self.class_of(child) == Some(Class::Subform)
+                && self.node(child).is_some_and(|node| {
+                    !matches!(node.presence, Presence::Hidden | Presence::Inactive)
+                })
+        });
         let starts = |form: usize| {
             self.node(form)
                 .and_then(|node| self.template.get(node.template))

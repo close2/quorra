@@ -38,9 +38,10 @@ fn a_draw_s_image_edit_widget_frames_its_image() {
 /// Pages 490–491 and 673: a `defaultUi` presents its value through the widget its type names —
 /// text through a `textEdit`, a number through a `numericEdit`, an image through an `imageEdit` —
 /// and holds no border or margin of its own, so the widget frames nothing and the value lies at
-/// the draw's content region. A geometric figure, which the table pairs with no widget, is drawn
-/// as itself and declined by name, and so is a `boolean`, whose check box no items give an on
-/// value.
+/// the draw's content region. Rich text is text, presented through a `textEdit` (pages 220 and
+/// 865). A geometric figure, which the table pairs with no widget, is drawn as itself, as a draw
+/// with no `ui` is (ADR 8349's choice), and not declined; a `boolean`, whose check box no items
+/// give an on value, is declined by name.
 #[test]
 fn a_draw_s_default_ui_presents_its_value_through_the_widget_its_type_names() {
     let (template, layout) = laid(
@@ -50,9 +51,11 @@ fn a_draw_s_default_ui_presents_its_value_through_the_widget_its_type_names() {
          contentType=\"image/png\">iVBORw0KGgo=</image></value></draw>\
          <draw name=\"L\" y=\"3in\" w=\"1in\" h=\"1pt\"><ui><defaultUi/></ui><value><line/>\
          </value></draw><draw name=\"B\" y=\"4in\"><ui><defaultUi/></ui><value><boolean>1\
-         </boolean></value></draw>",
+         </boolean></value></draw><draw name=\"R\" y=\"5in\"><ui><defaultUi/></ui><value>\
+         <exData contentType=\"text/html\"><body xmlns=\"http://www.w3.org/1999/xhtml\"><p>rich\
+         </p></body></exData></value></draw>",
     );
-    for name in ["T", "N", "I"] {
+    for name in ["T", "N", "I", "R"] {
         let node = named(&template, &layout, name);
         let widget = node.widget.as_ref().expect("a widget");
         assert!(widget.border.is_none(), "{name}");
@@ -68,16 +71,15 @@ fn a_draw_s_default_ui_presents_its_value_through_the_widget_its_type_names() {
     assert!(near(image.region.w, 72.0) && near(image.region.h, 72.0));
     let line = named(&template, &layout, "L");
     assert!(line.widget.is_none() && line.figure.is_some());
+    assert!(layout.declined.iter().all(|remark| remark.object != "L"));
+    assert_eq!(named(&template, &layout, "R").text[0].text, "rich");
     let boolean = named(&template, &layout, "B");
     assert!(boolean.widget.is_none());
     assert_eq!(boolean.text[0].text, "1");
-    for (name, page) in [("L", "877"), ("B", "759")] {
-        assert!(
-            layout
-                .declined
-                .iter()
-                .any(|remark| remark.object == name && remark.what.contains(page)),
-            "{name}"
-        );
-    }
+    assert!(
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.object == "B" && remark.what.contains("759"))
+    );
 }

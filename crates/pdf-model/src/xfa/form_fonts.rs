@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use pdf_font::LoadedFont;
 use pdf_syntax::{Dictionary, Document, Object};
-use xfa_form::layout::{LineMetrics, TextMetrics};
+use xfa_form::layout::{LineMetrics, Neighbours, TextMetrics};
 use xfa_form::template::Font;
 
 /// Table 120's weight nearer bold than normal: 600 and above, of the nine values the table allows.
@@ -273,8 +273,20 @@ impl<'d> FormFonts<'d> {
     }
 
     /// The code `character` is set with in `face`, or `None`, recorded, where the face has none.
+    ///
+    /// A no-break space the face has no code of its own for is set with the face's space: the
+    /// Unicode Standard (chapter 6.2, its space characters) gives U+00A0 the width of U+0020 and
+    /// differs only in forbidding a line break beside it, which the layout has already honoured
+    /// (UAX #14's class `GL`). ISO 32000-2 Annex D says the same of a font's codes from the other
+    /// side: `WinAnsiEncoding`'s code 240 (octal) is `space`, and Windows Code Page 1252
+    /// "associates this character code with the non-breaking space (U+00A0) character" (Table
+    /// D.2, note 6). ADR 8350.
     pub(crate) fn code(&self, font: &Font, face: &Face, character: char) -> Option<pdf_font::Code> {
-        let code = face.font.code_for(character);
+        let code = face.font.code_for(character).or_else(|| {
+            (character == NO_BREAK_SPACE)
+                .then(|| face.font.code_for(' '))
+                .flatten()
+        });
         if code.is_none() {
             self.record(font, character);
         }
@@ -309,12 +321,20 @@ impl<'d> FormFonts<'d> {
     /// the letter none in its position, the letter is drawn in its nominal form and recorded
     /// among [`FormFonts::unset`], so the page is not shown as complete. For text with no cursive
     /// letter every one of these is the identity.
+    ///
+    /// `neighbours` is the run's line on either side of it, and the letters at the run's ends
+    /// join across it: a word whose letters a style change puts in two runs is drawn as the word
+    /// is, whether or not the two runs are set in one face, the forms being the characters' and
+    /// each run drawing its own in its own face (ADR 8351). A lam-alef ligature is one glyph of
+    /// one run, so a lam and an alef in two runs are drawn as the two joined letters, which is how
+    /// a style without the ligature draws them.
     pub(crate) fn glyphs(
         &self,
         font: &Font,
         face: &Face,
         text: &str,
         right_to_left: bool,
+        neighbours: &Neighbours,
     ) -> Vec<(pdf_font::Code, char)> {
         let mirrored = |character: char| {
             if right_to_left {
@@ -336,8 +356,22 @@ impl<'d> FormFonts<'d> {
             }
             return glyphs;
         }
-        for shaped in pdf_font::shaping::shape(&letters) {
-            let Some(&stored) = letters.get(shaped.source) else {
+        let (before, after) = (
+            joining_neighbour(neighbours.before.chars().rev()),
+            joining_neighbour(neighbours.after.chars()),
+        );
+        let offset = usize::from(before.is_some());
+        let context: Vec<char> = before
+            .into_iter()
+            .chain(letters.iter().copied())
+            .chain(after)
+            .collect();
+        for shaped in pdf_font::shaping::shape(&context) {
+            // The neighbours' own letters are their runs' to draw.
+            let Some(source) = shaped.source.checked_sub(offset) else {
+                continue;
+            };
+            let Some(&stored) = letters.get(source) else {
                 continue;
             };
             let drawn = mirrored(shaped.character);
@@ -352,7 +386,7 @@ impl<'d> FormFonts<'d> {
                 self.record(font, drawn);
                 let second = shaped
                     .joined_with
-                    .and_then(|index| letters.get(index).copied());
+                    .and_then(|index| letters.get(index.checked_sub(offset)?).copied());
                 for letter in std::iter::once(stored).chain(second) {
                     if let Some(code) = self.code(font, face, letter) {
                         glyphs.push((code, letter));
@@ -399,13 +433,97 @@ impl<'d> FormFonts<'d> {
             };
         }
         let stand_in = stand_in_name(font);
-        LoadedFont::standard(&stand_in)
+        stand_in_face(&stand_in)
             .map(|loaded| Face {
                 font: Arc::new(loaded),
                 source: FaceSource::NotSupplied { stand_in },
             })
             .map_err(|refusal| refusal.to_string())
     }
+}
+
+/// The character a run's letter at one end joins with, from `toward`, the run's neighbouring
+/// text read away from it: its nearest character that is not transparent (rule R1 skips those),
+/// standing in by its joining type alone — a dual-joining one as beh, a right-joining one as dal —
+/// so that a lam and an alef in two runs form no ligature, which would be one glyph drawn for
+/// two runs (ADR 8351). `None` where the line holds nothing that way.
+fn joining_neighbour(mut toward: impl Iterator<Item = char>) -> Option<char> {
+    use pdf_font::shaping::{JoiningType, joining_type};
+    let character =
+        toward.find(|character| joining_type(*character) != JoiningType::Transparent)?;
+    Some(match joining_type(character) {
+        JoiningType::Dual => '\u{628}',
+        JoiningType::Right => '\u{62F}',
+        _ => character,
+    })
+}
+
+/// U+00A0 NO-BREAK SPACE.
+const NO_BREAK_SPACE: char = '\u{a0}';
+
+/// The twelve glyphs of Annex D's standard Latin character set that `WinAnsiEncoding` gives no
+/// code (Table D.2): the stand-in's `/Differences` places them at codes 1 to 12, which no base
+/// encoding of Annex D uses.
+const LATIN_BEYOND_WIN_ANSI: [&str; 12] = [
+    "Lslash",
+    "lslash",
+    "dotlessi",
+    "fi",
+    "fl",
+    "fraction",
+    "breve",
+    "caron",
+    "dotaccent",
+    "hungarumlaut",
+    "ogonek",
+    "ring",
+];
+
+/// The face that stands in for a typeface `/DR` does not supply, loaded by `stand_in`'s name as
+/// [`LoadedFont::standard`] loads it.
+///
+/// Where the name is one of §9.6.2.2's twelve Latin faces (Courier, Helvetica and Times in their
+/// four styles), the font dictionary assembled for it also states an `/Encoding`: no document
+/// states one, the stand-in being this program's own, and §9.6.5.2's default for a Type 1 font
+/// that states none is its built-in encoding, `StandardEncoding` for these twelve, which gives
+/// `é`, `ñ`, `ü` and every other accented letter of Annex D's standard Latin character set no
+/// code — a text in French or Spanish could not be set in a face whose program draws every one
+/// of them. The encoding stated is `WinAnsiEncoding` with `/Differences` placing the twelve
+/// glyphs of that set it lacks at codes 1 to 12, so every character of the set has a code. A
+/// choice, stated as one (ADR 8350): Table D.2 gives no encoding the whole set. `Symbol`,
+/// `ZapfDingbats` and every other name keep their own encodings.
+fn stand_in_face(stand_in: &str) -> Result<LoadedFont, pdf_font::FontError> {
+    let latin = ["Courier", "Helvetica", "Times-"]
+        .iter()
+        .any(|family| stand_in.starts_with(family));
+    if !latin {
+        return LoadedFont::standard(stand_in);
+    }
+    let name = |value: &str| Object::Name(pdf_syntax::Name::new(value.as_bytes().to_vec()));
+    let mut differences = vec![Object::Integer(1)];
+    differences.extend(LATIN_BEYOND_WIN_ANSI.iter().map(|glyph| name(glyph)));
+    let mut encoding = Dictionary::new();
+    encoding.insert(
+        pdf_syntax::Name::new(b"BaseEncoding".to_vec()),
+        name("WinAnsiEncoding"),
+    );
+    encoding.insert(
+        pdf_syntax::Name::new(b"Differences".to_vec()),
+        Object::Array(differences.into()),
+    );
+    let mut dict = Dictionary::new();
+    for (key, value) in [
+        ("Type", "Font"),
+        ("Subtype", "Type1"),
+        ("BaseFont", stand_in),
+    ] {
+        dict.insert(pdf_syntax::Name::new(key.as_bytes().to_vec()), name(value));
+    }
+    dict.insert(
+        pdf_syntax::Name::new(b"Encoding".to_vec()),
+        Object::Dictionary(encoding),
+    );
+    LoadedFont::load(&Document::empty(), &dict, stand_in)
 }
 
 /// Whether two template fonts are set in one face: the size and the colour do not choose it.
@@ -488,11 +606,17 @@ impl TextMetrics for FormFonts<'_> {
     /// No kerning: page 743's `kerningMode` defaults to `none`, and the template reading does not
     /// yet read the attribute.
     fn advance(&self, font: &Font, text: &str) -> f64 {
+        self.advance_between(font, text, &Neighbours::default())
+    }
+
+    /// As [`Self::advance`], the run's letters at its ends joined across to `neighbours` as they
+    /// are drawn (ADR 8351).
+    fn advance_between(&self, font: &Font, text: &str, neighbours: &Neighbours) -> f64 {
         let Ok(face) = self.face(font) else {
             return 0.0;
         };
         let ems: f64 = self
-            .glyphs(font, &face, text, false)
+            .glyphs(font, &face, text, false, neighbours)
             .into_iter()
             .map(|(code, _)| f64::from(face.font.advance(code)))
             .sum();

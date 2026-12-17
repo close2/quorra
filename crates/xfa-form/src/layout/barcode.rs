@@ -174,6 +174,7 @@ impl Plan {
                         rule: None,
                         page_leader: None,
                         right_to_left: false,
+                        neighbours: super::Neighbours::default(),
                     }
                 });
                 (

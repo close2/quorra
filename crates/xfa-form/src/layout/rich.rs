@@ -24,7 +24,7 @@ use std::borrow::Cow;
 use super::direction::{self, Resolved as Bidi};
 use super::tabs::{self, Stops};
 use super::text;
-use super::{Decoration, LeaderRule, LineMetrics, PageLeader, TextMetrics, TextRun};
+use super::{Decoration, LeaderRule, LineMetrics, Neighbours, PageLeader, TextMetrics, TextRun};
 use crate::rich_text::markup::{self, Embed, ListIndent, Piece, ReadPast, RichText};
 use crate::rich_text::style::{
     Align, Block as Formatting, Character, Kerning, LEADER_TO_PAGE, Leader, LeaderPattern, Linear,
@@ -206,6 +206,8 @@ struct Segment {
     /// Its UAX #9 level after rule L1 (page 57), odd where its characters flow right to left;
     /// zero wherever the paragraph and every character in it are left to right.
     level: u8,
+    /// Its line's text either side of it, which its letters join across (ADR 8351).
+    neighbours: Neighbours,
 }
 
 /// One line of rich text, measured.
@@ -696,6 +698,7 @@ fn listed(
         return Vec::new();
     };
     let run = |text: String, x: f64, advance: f64, level: u8| Segment {
+        neighbours: Neighbours::default(),
         text,
         font: font.clone(),
         x,
@@ -1089,6 +1092,7 @@ fn leader_runs(
         page,
         rise: 0.0,
         level: 0,
+        neighbours: Neighbours::default(),
     };
     let pattern = match &leader.pattern {
         LeaderPattern::Dots => ".",
@@ -1130,6 +1134,7 @@ fn leader_runs(
             page: None,
             rise: 0.0,
             level: 0,
+            neighbours: Neighbours::default(),
         })
         .collect()
 }
@@ -1195,8 +1200,12 @@ impl Block {
                     .flatten();
                 let spreading = spread.is_some();
                 // not a repair: a line that is not spread is set as it was measured.
-                let cells =
-                    spread.unwrap_or_else(|| line.segments.into_iter().map(Cell::Run).collect());
+                let cells = spread.unwrap_or_else(|| {
+                    line.segments
+                        .into_iter()
+                        .map(|segment| Cell::Run(Box::new(segment)))
+                        .collect()
+                });
                 (displayed(cells), spreading)
             };
             let x = match line.align {
@@ -1240,6 +1249,7 @@ impl Block {
                         rule: segment.rule,
                         page_leader: segment.page,
                         right_to_left: segment.level % 2 == 1,
+                        neighbours: segment.neighbours,
                     },
                     line.paragraph,
                 ));
@@ -1283,9 +1293,10 @@ fn blank_region(units: &[Unit], width: f64) -> Option<f64> {
 }
 
 /// A piece of a line that UAX #9's rule L2 orders (page 58): a run, or a blank region a spread
-/// line puts in place of white space, with that white space's level.
+/// line puts in place of white space, with that white space's level. A run is boxed: a segment
+/// carries its line's text either side of it (ADR 8351), and a blank region is a number.
 enum Cell {
-    Run(Segment),
+    Run(Box<Segment>),
     Blank(f64, u8),
 }
 
@@ -1305,7 +1316,11 @@ fn spread_cells(units: Vec<Unit>, width: f64) -> Option<Vec<Cell>> {
     let mut cells = Vec::new();
     let count = units.len();
     for (at, unit) in units.into_iter().enumerate() {
-        cells.extend(unit.segments.into_iter().map(Cell::Run));
+        cells.extend(
+            unit.segments
+                .into_iter()
+                .map(|segment| Cell::Run(Box::new(segment))),
+        );
         if at.saturating_add(1) < count && unit.blanks > 0.0 {
             cells.push(Cell::Blank(blank * unit.blanks, unit.blank_level));
         }
@@ -1326,7 +1341,7 @@ fn displayed(cells: Vec<Cell>) -> Vec<Segment> {
             Some(Cell::Run(mut segment)) => {
                 segment.x = x;
                 x += segment.advance;
-                segments.push(segment);
+                segments.push(*segment);
             }
             Some(Cell::Blank(width, _)) => x += width,
             None => {}
@@ -1361,11 +1376,29 @@ struct Span {
 }
 
 impl Record {
-    /// The advance of the bytes `start..end`, each span measured in its own font as it is shown.
+    /// The advance of the bytes `start..end`, each span measured in its own font as it is shown,
+    /// with the text of `start..end` either side of it (ADR 8351).
     fn advance(&self, metrics: &dyn TextMetrics, start: usize, end: usize) -> f64 {
         self.shown(start, end)
-            .map(|(span, part)| metrics.advance(&span.font, &part))
+            .map(|(span, part)| {
+                let neighbours = self.neighbours(start, end, span.from, span.to);
+                metrics.advance_between(&span.font, &part, &neighbours)
+            })
             .sum()
+    }
+
+    /// The text of the line `start..end` before and after the bytes `from..to` of it: what a
+    /// run of those bytes meets at its ends inside the line, a tab's group being a line of its
+    /// own here. A word whose letters a style change puts in two runs joins across the boundary
+    /// as it joins inside a run (ADR 8351), and its neighbours are where the host reads that.
+    fn neighbours(&self, start: usize, end: usize, from: usize, to: usize) -> Neighbours {
+        // not a repair: `start`, `end` and every span bound are character boundaries of the
+        //   record's own text, and the clamps keep them ordered inside it.
+        let (from, to) = (from.clamp(start, end), to.clamp(start, end));
+        Neighbours {
+            before: self.text.get(start..from).unwrap_or_default().to_owned(),
+            after: self.text.get(to..end).unwrap_or_default().to_owned(),
+        }
     }
 
     /// The bytes `start..end` as runs, one for each span they cross that shows something, and
@@ -1390,8 +1423,9 @@ impl Record {
                 if part.is_empty() {
                     continue;
                 }
+                let neighbours = self.neighbours(start, end, from, to);
                 segments.push(Segment {
-                    advance: metrics.advance(&span.font, &part),
+                    advance: metrics.advance_between(&span.font, &part, &neighbours),
                     text: part.into_owned(),
                     font: span.font.clone(),
                     x: 0.0,
@@ -1400,6 +1434,7 @@ impl Record {
                     page: None,
                     rise: span.rise,
                     level,
+                    neighbours,
                 });
             }
         }

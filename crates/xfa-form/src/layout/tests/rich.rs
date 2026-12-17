@@ -889,3 +889,34 @@ fn a_tab_in_right_to_left_rich_text_is_declined_by_name() {
     );
     assert_eq!(named(&template, &layout, "R").text.len(), 2);
 }
+
+/// A style change inside a word leaves its letters in two runs, and each run carries its line's
+/// text either side of it, which a host joining a cursive script's letters reads (ADR 8351); the
+/// line's first run has nothing before it and its last nothing after.
+#[test]
+fn a_run_carries_its_line_s_text_either_side_of_it() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"D\" w=\"4in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p>sty<b>le</b>d text</p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let runs = &named(&template, &layout, "D").text;
+    let neighbours: Vec<(&str, &str, &str)> = runs
+        .iter()
+        .map(|run| {
+            (
+                run.text.as_str(),
+                run.neighbours.before.as_str(),
+                run.neighbours.after.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        neighbours,
+        [
+            ("sty", "", "led text"),
+            ("le", "sty", "d text"),
+            ("d text", "style", "")
+        ]
+    );
+}

@@ -337,13 +337,23 @@ a tab excepted and declined by name; spaced,
 scaled or stretched glyphs, kerning, body margins above or below, an embedded object named any other
 way, malformed markup and rich text from a field's data are declined by name.
 
-**The next slices, in order** — the order section 5's census printed on 2026-12-15, most documents held
+**Built (ADRs 8349, 8350, 8351)**, the census's two largest layout declines and joining across
+runs: a `draw`'s `defaultUi` over rich text presents it through a `textEdit` (pages 220, 490–491
+and 865), and over a geometric figure draws it as itself, a choice; a no-break space a face has no
+code for is set with its space (ISO 32000-2 Table D.2's note 6, UAX #14's `GL`), and the stand-in
+for one of the twelve Latin standard faces is encoded by `WinAnsiEncoding` with the standard Latin
+set's twelve other glyphs at codes 1 to 12, a choice; a cursive word whose letters a style change
+puts in two runs joins across the boundary, across faces too, with no lam-alef ligature across
+runs, choices both. Still unset by name: a character outside the standard Latin set in such a
+stand-in, one a `/DR` subset has no glyph for, one a machine stand-in has no code for.
+
+**The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
 back first:
-1. **Line breaking** past UAX #14's LB18 (page 56), rich text's declined constructions as the census
-   ranks them, then **a
-   `draw`'s other widgets** (page 877) and **a caption whose content is not text** — each lifts a
-   decline the census names; then the characters a face has no code for, then SOM-named break
-   targets and leaders (pages 322, 360) and tab stops (page 61).
+1. **Characters a `/DR` font has no glyph for** (the census's first decline still), **rich text's
+   spaced, scaled or stretched glyphs** (pages 1200 and 1204), **a choice list displayed open**
+   (page 653), **a caption whose content is not text**, then SOM-named break targets and leaders
+   (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF, GIF) and a signature's signed state
+   are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).
 3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
