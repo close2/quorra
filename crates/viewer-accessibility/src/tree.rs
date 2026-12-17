@@ -83,8 +83,9 @@
 //!
 //! # What a page that is not tagged says
 //!
-//! 885 of this project's 974 corpus documents state no structure tree at all, and §14.7 leaves a
-//! producer free to say nothing. What crosses then is a sentence saying so, in this program's own
+//! Most of this project's corpus documents state no structure tree at all
+//! (`tools/state.sh accessibility` counts them), and §14.7 leaves a producer free to say
+//! nothing. What crosses then is a sentence saying so, in this program's own
 //! words, and **the page's text in an order the standard itself defines** rather than one this
 //! reader guesses (`doc/questions/A1193`, ADR 3993): §14.8.2.5.1's page content order, the
 //! sequence the content stream draws in, or §12.4.3's article order where a thread has beads on

@@ -151,9 +151,12 @@ impl fmt::Display for Stop {
 
 impl std::error::Error for Stop {}
 
-/// Every built-in function chapter 25 documents, with the page it is on, so that one outside the
-/// subset is refused by its name and its page.
-const BUILT_INS: [(&str, u32); 67] = [
+/// Every built-in function chapter 25 documents, with the page its heading is on, so that one
+/// outside the subset is refused by its name and its page. A name with no heading there is not a
+/// built-in, and page 1076 gives precedence over a user-defined function to built-ins alone: the
+/// table holds no `Eval`, no `Null` and no `MessageBox`, which chapter 25 names only as a keyword
+/// and as a method of `$host` (Example 25.32).
+const BUILT_INS: [(&str, u32); 64] = [
     ("abs", 1081),
     ("avg", 1082),
     ("ceil", 1083),
@@ -218,9 +221,6 @@ const BUILT_INS: [(&str, u32); 67] = [
     ("ref", 1147),
     ("unitvalue", 1148),
     ("unittype", 1149),
-    ("eval", 1146),
-    ("null", 1147),
-    ("messagebox", 1076),
 ];
 
 /// Page 1076's note names thirteen built-ins the chapter does not document.

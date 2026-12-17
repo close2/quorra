@@ -52,12 +52,16 @@ pub struct TargetSpec {
 
 /// Largest permitted raster dimension, in pixels.
 ///
-/// `2^24` is the largest integer that `f32` represents exactly, and the page's extent in
-/// device units is converted to `f32` when the target transform is built. Capping here keeps
-/// that conversion inside the range where an `f32` still resolves a fraction of a pixel —
-/// which is the difference between a guarantee and a hope, and which the y flip depends on:
-/// see [`TargetSpec::for_page`] on why it translates by the page's height and not the
-/// raster's.
+/// `2^24` is the bound up to which `f32` represents every integer exactly, and the
+/// page's extent in device units is converted to `f32` when the target transform is built.
+/// Capping here keeps that conversion exact, and so a pixel index: the y flip depends on it,
+/// see [`TargetSpec::for_page`] on why it translates by the page's height and not the raster's.
+///
+/// It does not keep a pixel *centre* resolvable. From `2^23` an `f32`'s spacing is one, so
+/// `index + 0.5` — where §10.7.4's half-open pixel is sampled, and where the shading rasters of
+/// `crate::shading` sample — rounds to a whole number. A centre is exact up to `2^23`; a target
+/// between that and this bound samples its far columns and rows at pixel edges, which are ties
+/// between neighbours.
 pub const MAX_EXTENT: u32 = 1 << 24;
 
 /// Deepest nesting of [`crate::Command::Group`] a backend will composite.

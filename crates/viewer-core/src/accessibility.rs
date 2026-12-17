@@ -639,16 +639,19 @@ pub struct AccessibilityNode {
     ///
     /// # Why this is the readback and not the speech
     ///
-    /// [`Self::name`] applies §14.9's substitutions: an `/ActualText` inside the element replaces
-    /// what was drawn, and an `/E` expands an abbreviation. This does **not**, deliberately. A
-    /// caret moves over what is on the page, and `GetCharacterExtents` asks where the *glyph* is;
-    /// a substitution has no glyphs, so a run built out of one would report positions for
-    /// characters nobody drew. The two answers are carried side by side for the same reason
-    /// [`Self::quads`] and [`Self::bounds`] are.
+    /// Both carry §14.9.4's `/ActualText`, which replaces the content it encloses: the lines hold
+    /// it as one [`Character`] for the whole section, whose box covers every glyph it stands for
+    /// (ADR 2086), so a caret reads the replacement once and not once per code the section
+    /// showed. What the lines leave out is a substitution that stands for a whole element —
+    /// §14.9.3's `/Alt` and §14.9.5's `/E` — because it has no glyphs of its own:
+    /// `GetCharacterExtents` asks where the *glyph* is, and a run built out of such a phrase would
+    /// report positions for characters nobody drew. [`Self::name`] speaks the phrase; the two
+    /// answers are carried side by side for the same reason [`Self::quads`] and [`Self::bounds`]
+    /// are.
     ///
-    /// Empty for an element that states §14.9.3's `/Alt` or §14.9.5's `/E` of its own — the phrase
-    /// substitutes for the whole element, which is why [`Self::substituted`] also stops a host
-    /// descending — and for one whose own content items drew no text, which is most of them.
+    /// Empty for an element that states `/Alt` or `/E` of its own — the phrase substitutes for the
+    /// whole element, which is why [`Self::substituted`] also stops a host descending — and for
+    /// one whose own content items drew no text, which is most of them.
     ///
     /// The lines are the element's **own** content items, as [`Self::name`] is, and in the order
     /// the page drew them within §14.8.2.5's order over the elements.

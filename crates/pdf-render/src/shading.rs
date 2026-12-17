@@ -149,9 +149,13 @@ impl Shading {
     /// off the ring for the same reason; a gradient library handed the case draws its own
     /// convention instead, which is why the answer is asked here.
     ///
-    /// Asked here once so that the three backends answer it alike (trap 2). `/Background` is not
-    /// the shading's geometry and is not part of the answer: a caller that paints one decides
-    /// that on Table 77's terms.
+    /// Tables 79 and 80 each say "nothing shall be painted" of one case, and those two are the
+    /// first two this answers; the third is the derivation above. The question is decided here
+    /// once (trap 2), and not every backend asks it: `render-cpu`'s fill and stroke and
+    /// `print-job`'s XPS gradient do, `render-gpu` hands Vello the degenerate gradient without
+    /// asking (whether Vello paints it is not checked), and `render-raster` does not call it.
+    /// `/Background` is not the shading's geometry and is not part of the answer: a caller that
+    /// paints one decides that on Table 77's terms.
     #[must_use]
     #[expect(
         clippy::float_cmp,
@@ -1690,8 +1694,9 @@ impl RadialRaster {
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::cast_sign_loss,
-        reason = "every cast is between a device pixel index and its coordinate, both \
-                  bounded by the target's extent, which `MAX_EXTENT` keeps under 2^24 — \
+        reason = "every cast is between a device pixel index and its f32, and `MAX_EXTENT` keeps \
+                  the target's extent to 2^24, under which an f32 holds every index exactly — \
+                  the pixel's centre, that index plus a half, is exact only below 2^23 — \
                   except the channel quantisation, whose argument is clamped to [0, 1] \
                   one expression earlier and so cannot be negative"
     )]
@@ -2210,7 +2215,8 @@ fn sample_grid(grid: &ColourGrid, u: f32, v: f32) -> Color {
 #[expect(
     clippy::cast_precision_loss,
     reason = "a device pixel index, bounded by the target's extent, which MAX_EXTENT keeps \
-              under 2^24"
+              under 2^24, where an f32 holds every integer; the centre it is given, a half \
+              more, is exact only below 2^23"
 )]
 fn paint_pixels(
     data: &mut [u8],
@@ -2338,10 +2344,14 @@ pub enum PatchCorners {
 
 /// Most cells a [`PatchGrid`] may have along either axis.
 ///
-/// Half of `MAX_PATCH_STEPS`, so that a device drawing a patch at its own fineness can always
-/// place a whole number of its steps in each lattice cell — the condition under which every cell
-/// it draws lies inside one cell of the lattice and is coloured from that cell's corners alone.
-/// §10.7.3 licenses a bound of this kind: "\[e]ach output device may have internal limits on the
+/// Half of `MAX_PATCH_STEPS`, so that the fineness [`SurfacePatch::steps`] derives for a patch
+/// can always place a whole number of steps in each lattice cell — the condition under which
+/// every cell a device draws lies inside one cell of the lattice and is coloured from that
+/// cell's corners alone. The triangle budget's cap, which `steps` applies last, is not held to
+/// it: a share under two triangles for each lattice cell along an axis squared (2 x 32^2 for the
+/// largest lattice, which a mesh of more than 128 patches shares out) caps an axis below a
+/// multiple of the lattice's cells, and a drawn cell then spans lattice boundaries and is linear
+/// across them, with nothing to report it. §10.7.3 licenses a bound of this kind: "\[e]ach output device may have internal limits on the
 /// maximum and minimum tolerances attainable".
 pub const MAX_PATCH_GRID_CELLS: u32 = MAX_PATCH_STEPS / 2;
 
@@ -2556,7 +2566,10 @@ impl SurfacePatch {
     ///   same number: the ramp is sampled from the same `/SM`, so a parameter resolved finer
     ///   than that buys no colour.
     ///
-    /// `budget` is how many triangles this patch may spend, which caps both.
+    /// `budget` is how many triangles this patch may spend, which caps both. For a
+    /// [`PatchCorners::Grid`] patch the cap is applied after the rounding to a whole number of
+    /// steps in each lattice cell, so a budget under two triangles for each lattice cell squared
+    /// gives an axis that is not a multiple of the lattice's cells along it.
     #[must_use]
     #[expect(
         clippy::cast_precision_loss,
@@ -2619,7 +2632,10 @@ impl SurfacePatch {
         };
         // A whole number of steps in each lattice cell, so that every cell drawn lies inside
         // one cell of the lattice and its corners are mixed from that cell's four colours alone;
-        // a lattice of one cell is the four corners, and the rounding is then the identity.
+        // a lattice of one cell is the four corners, and the rounding is then the identity. The
+        // cap is applied after the rounding and is not itself a multiple of the cells, so a
+        // patch whose share of the budget is smaller than the lattice's is drawn at the cap, in
+        // cells that cross lattice cells.
         let axis = |silhouette: u32, cells: u32| {
             let cells = cells.max(1);
             let wanted = silhouette.max(smooth.saturating_mul(cells)).max(cells);

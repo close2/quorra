@@ -68,8 +68,9 @@
 //!
 //! §12.7.5's four field types are what the platform has words for, and
 //! [`viewer_core::AccessibilityNode::control`] carries them here through §14.7.5.3's object
-//! reference. All 272 of the corpus's `Form` elements name a widget whose field type is readable
-//! (`pdf-model --example element_bounds_census`), which is what makes this worth the wire field.
+//! reference. The corpus's `Form` elements name a widget whose field type is readable,
+//! and `pdf-model --example element_bounds_census` counts how many do — which is what makes this
+//! worth the wire field.
 //!
 //! | §12.7.5 | becomes |
 //! |---|---|

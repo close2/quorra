@@ -326,6 +326,26 @@ fn a_method_call_and_the_undocumented_functions_are_refused_by_name() {
 }
 
 #[test]
+fn a_user_function_may_take_a_name_no_built_in_has() {
+    // Page 1076: "Built-in functions take precedence over user-defined functions", and chapter
+    // 25 has no heading for `Eval()` or `MessageBox()` (the latter is `$host`'s method in
+    // Example 25.32), so a function of either name is the script's own.
+    assert_eq!(
+        eval("func Eval(x) do x endfunc Eval(3)"),
+        Ok(Value::Number(3.0))
+    );
+    assert_eq!(
+        eval("func MessageBox(x) do x endfunc MessageBox(4)"),
+        Ok(Value::Number(4.0))
+    );
+    // A name the chapter does document is still the built-in's.
+    assert!(matches!(
+        eval("func Abs(x) do x endfunc Abs(3)"),
+        Err(Stop::Unsupported(_))
+    ));
+}
+
+#[test]
 fn a_long_chain_of_operators_is_refused_and_never_overflows_the_stack() {
     // The parser bounds how deep binary operators stand in the tree it builds, because a chain is
     // a tree one level deeper per operator and the evaluator and the drop walk it recursively. The run is on
