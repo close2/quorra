@@ -479,25 +479,27 @@ pub(crate) fn repaired_loca_extent(data: &[u8]) -> Option<Vec<u8>> {
     Some(repaired)
 }
 
-/// Applies the four sfnt repairs to a font program, returning the bytes to load.
+/// Applies the sfnt repairs to a font program, returning the bytes to load.
 ///
 /// They are `repaired_loca_extent` — a `loca` record shorter than the table it names —
 /// `repaired_loca_format` — a byte-swapped `indexToLocFormat` — `repaired_loca_order`
-/// — a `loca` whose offsets do not ascend — and `repaired_cmap_order` — a format 4 `cmap`
-/// subtable whose segments are out of order. The first three compose in that order because each
+/// — a `loca` whose offsets do not ascend — `repaired_cmap_order` — a format 4 `cmap`
+/// subtable whose segments are out of order — and `repaired_cmap_searched` — a format 4 `cmap`
+/// subtable whose segments overlap. The first three compose in that order because each
 /// reads what the one before it corrects: the format repair measures the record's length, and the
 /// order repair refuses a record too short to hold its entries. The format is asked once before
 /// the extent as well, because the extent repair reads the stated width: a `head` naming the
 /// wrong one of 0 and 1 over a whole `loca` is a format to correct, not a record to lengthen.
-/// The `cmap` repair reads no table the others write. Returns the input unchanged where none
+/// The two `cmap` repairs read no table the others write, and the search runs after the order
+/// repair, whose segments it then finds in order. Returns the input unchanged where none
 /// applies, which is every well-formed font.
 ///
 /// # Why this is public when `LoadedFont::load` is the only caller in the tree
 ///
 /// **A font program is untrusted input and this is a parser over it**, which `CLAUDE.md`
-/// principle 3 says gets fuzzed from its first commit. All four repairs walk a table
-/// directory and a table taken from bytes a document supplied, and all four
-/// *rewrite* an sfnt — so the door they need is one a fuzz target can knock on, and
+/// principle 3 says gets fuzzed from its first commit. Every repair walks a table
+/// directory and a table taken from bytes a document supplied, and every one
+/// *rewrites* an sfnt — so the door they need is one a fuzz target can knock on, and
 /// `fuzz/fuzz_targets/sfnt.rs` is what knocks. The alternative, fuzzing through
 /// `LoadedFont::load`, would need a whole `Document` around every input and would spend nearly
 /// all its budget in the parser it already has a target for.
@@ -553,6 +555,13 @@ pub(crate) fn repaired_font_program_noting(
         Some(ordered) => {
             made.push(&repair::SFNT_CMAP_ORDER);
             Cow::Owned(ordered)
+        }
+        None => repaired,
+    };
+    let repaired = match repaired_cmap_searched(&repaired) {
+        Some(searched) => {
+            made.push(&repair::SFNT_CMAP_SEARCH);
+            Cow::Owned(searched)
         }
         None => repaired,
     };
@@ -866,6 +875,26 @@ pub(crate) fn repaired_cmap_order(data: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     rewritten_sfnt(data, &tables, &[(b"cmap", cmap)])
+}
+
+/// Restates every format 4 `cmap` subtable whose segments overlap, or share an `endCode`, by the
+/// search the OpenType `cmap` page states, returning the corrected bytes (ADR 8158).
+///
+/// The text's search gives each code the first segment whose `endCode` reaches it;
+/// `read-fonts` binary-searches for a segment whose range holds the code, and where segments
+/// overlap it may find a later one. `issue3025.pdf`'s `APS-C-DV-Priyanka-Bold` states 0x8F–0x90
+/// and 0x90–0x90 after 0x8D–0x8F: the text maps 0x90 to glyph 110, as the program's own format 0
+/// subtable does, and `read-fonts` to 225. Each segment is cut to the codes the search reaches it
+/// for, every code proved alike (`crate::cmap_search`), so every reader of the program after this
+/// reads the text's answer. Runs after [`repaired_cmap_order`], whose segments it then finds in
+/// order; a subtable whose `endCode`s still decrease is not restated. Returns `None` where no
+/// subtable is restated, which is every well-formed font.
+pub(crate) fn repaired_cmap_searched(data: &[u8]) -> Option<Vec<u8>> {
+    let tables = sfnt_tables(data)?;
+    let (cmap_at, cmap_length) = *tables.get(b"cmap".as_slice())?;
+    let cmap = data.get(cmap_at..cmap_at.checked_add(cmap_length)?)?;
+    let searched = crate::cmap_search::repaired_cmap_search(cmap)?;
+    rewritten_sfnt(data, &tables, &[(b"cmap", searched)])
 }
 
 /// The arrays of the format 4 subtable at `at` in `cmap`, rewritten with its segments in order.

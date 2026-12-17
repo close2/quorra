@@ -3,8 +3,8 @@
 //! that names it; then the two values inside a table restated with the directory, composite flag
 //! bit 4 (ADR 7621), `cmap`'s record order (ADR 7622), `hmtx`'s missing bearings and
 //! `numberOfHMetrics` (ADR 7677), format 4's search fields (ADR 7678), format 4's length past
-//! the table (ADR 7886), format 4's last segment reaching outside the subtable (ADR 8045) and a
-//! point flag's bit 7 (ADR 8157).
+//! the table (ADR 7886), format 4's last segment reaching outside the subtable (ADR 8045), a
+//! point flag's bit 7 (ADR 8157) and format 4's segments sharing an `endCode` (ADR 8158).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -840,4 +840,66 @@ fn a_last_format_4_length_short_of_its_arrays_is_written_as_the_tables_end() {
     let stated = program(&with_cmap(&short), |_| {});
     assert!(cut_short(&stated));
     assert_eq!(restated(&stated), conforming());
+}
+
+/// The fixture's tables with `cmap` holding the (3, 1) format 4 subtable `cmap_search_tests.rs`'s
+/// `overlapping` builds, `issue3025`'s shape.
+fn overlapping_program() -> Vec<u8> {
+    let subtable = crate::cmap_search::tests::overlapping();
+    program(&with_cmap(&cmap_of(&[(3, 1, 0)], &[subtable])), |_| {})
+}
+
+/// OpenType's `cmap` page sorts format 4's segments "in order of increasing endCode values" and
+/// searches for "the first endCode that is greater than or equal to the character code" (ADR
+/// 8158): each segment is cut to the codes that search reaches it for, the one it reaches for
+/// none left out, and the restatement maps 0x90 to glyph 110 through `read-fonts`, as the text's
+/// search does in the program.
+#[test]
+fn segments_sharing_an_end_code_are_cut_to_the_texts_search() {
+    let font = overlapping_program();
+    assert!(
+        faults(&font).iter().any(|fault| matches!(
+            fault,
+            Fault::Cmap {
+                what: CmapFault::Order(4),
+                ..
+            }
+        )),
+        "{:?}",
+        faults(&font)
+    );
+    let restated = restated(&font);
+    let expected = crate::cmap_search::tests::format_4(
+        &[
+            (0x8F, 0x8D, 107u16.wrapping_sub(0x8D), 0),
+            (0x90, 0x90, 0, 6),
+            (0xFFFF, 0xFFFF, 1, 0),
+        ],
+        &[224, 110],
+    );
+    assert_eq!(
+        table(&restated, *b"cmap"),
+        cmap_of(&[(3, 1, 0)], &[expected])
+    );
+}
+
+/// The viewer reads the program by the same search: the loader's repair restates the subtable,
+/// names its class, and `skrifa`'s character map then gives 0x90 glyph 110 rather than 225.
+#[test]
+fn the_code_table_reads_overlapping_segments_by_the_texts_search() {
+    use skrifa::MetadataProvider;
+
+    let font = overlapping_program();
+    let glyph = |data: &[u8]| {
+        skrifa::FontRef::new(data)
+            .expect("the fixture opens")
+            .charmap()
+            .map(0x90_u32)
+            .map(skrifa::GlyphId::to_u32)
+    };
+    assert_eq!(glyph(&font), Some(225), "read-fonts' own search");
+    let (repaired, made) = crate::sfnt::repaired_font_program_noting(&font);
+    let made: Vec<&str> = made.iter().map(|class| class.name).collect();
+    assert_eq!(made, [crate::repair::SFNT_CMAP_SEARCH.name]);
+    assert_eq!(glyph(&repaired), Some(110));
 }

@@ -78,6 +78,15 @@
 //!   as 0; every other code of the subtable is asked of it before and after, and 0xFFFF must reach
 //!   glyph 0 ([`NotFollowed::CmapTerminalDraws`]). A segment with another `idDelta`, or another
 //!   segment, is refused: its glyph would be this module's choice.
+//! - **A format 4 subtable whose segments share an `endCode`** (ADR 8158), which both `cmap` pages
+//!   sort "in order of increasing endCode values". OpenType's `cmap` page states the search that
+//!   reads them: "the first endCode that is greater than or equal to the character code". Each
+//!   segment is cut to the codes that search reaches it for, a segment it reaches for none is left
+//!   out, every `idRangeOffset` counted again from its new place, and the subtables after it moved
+//!   up with their records' offsets (`crate::cmap_search`). Every code of the 16 bits is asked of
+//!   the source by the text's search and of the restatement through `read-fonts`
+//!   ([`NotFollowed::CmapSearchDraws`]). A subtable whose `endCode`s decrease, or one with a cut
+//!   `length` or a terminal written at or after it, stays refused by name.
 //! - **`loca`'s last entry reaching past `glyf` into the zeros that pad it** (ADR 8078), no further
 //!   than `glyf`'s four-byte boundary and into no other table. Both `loca` pages have that entry
 //!   end the last glyph's data, which is `glyf`'s, and both font file chapters lay the zeros after
@@ -137,6 +146,7 @@ use super::{
     judged_with_reserved,
 };
 use crate::cff::conformance as compact;
+use crate::cmap_search::{self, Searched};
 use crate::sfnt::{be16, laid_out, located, sfnt_records};
 use crate::truetype::in_turn;
 
@@ -212,6 +222,16 @@ pub enum NotFollowed {
          {0}, so the offset is kept as the program's"
     )]
     CmapTerminalDraws(u32),
+    /// A format 4 subtable restated by the text's search reads another glyph for this code
+    /// through `read-fonts` than the text's search reads in the program.
+    #[error(
+        "the 'cmap' table's format 4 subtable has segments that share an endCode (the 'cmap' \
+         pages of the TrueType Reference Manual's chapter 6 and of the OpenType specification \
+         sort them by increasing endCode), and with each segment cut to the codes the OpenType \
+         page's search reaches it for, code {0} reads another glyph than that search gives it in \
+         the program, so the subtable is kept as the program's"
+    )]
+    CmapSearchDraws(u32),
     /// `hmtx` omits the bearing of a glyph with an outline, which positions that outline for a
     /// reader that places a glyph by it.
     #[error(
@@ -292,9 +312,12 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             let cmap_at = cmap_offset(data);
             let glyf_end = glyf_end_site(data, &judged.departures);
             let held = records_held(data, &judged.departures);
+            let lengths = cmap_sites(data, &judged.departures, CmapFault::Cut(4));
+            let searched = searched_sites(data, &judged.departures, &lengths, &terminals)?;
             if let Some(kept) = judged.departures.iter().find(|departure| {
                 !restated_here(departure)
                     && !at_terminal(departure, cmap_at, &terminals)
+                    && !at_searched(departure, cmap_at, &searched)
                     && !at_glyf_end(departure, glyf_end)
                     && !past_held(departure, held)
             }) {
@@ -303,42 +326,16 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             let sites = Sites {
                 reserved: &reserved,
                 searches: cmap_sites(data, &judged.departures, CmapFault::SearchFields),
-                lengths: cmap_sites(data, &judged.departures, CmapFault::Cut(4)),
+                lengths,
                 pads: cmap_sites(data, &judged.departures, CmapFault::ReservedPad),
                 terminals,
+                searched,
                 glyf_end,
                 held,
             };
             let restated =
                 laid_out_again(data, &sites)?.ok_or_else(|| NotFollowed::Departs(first.clone()))?;
-            if !same_tables(data, &restated, &sites) {
-                return Err(NotFollowed::TablesChanged);
-            }
-            if metrics_restated(data, &restated)
-                && let Err(apart) = crate::as_read::sfnt_draws_alike(data, &restated)
-            {
-                return Err(NotFollowed::DrawsOtherwise(apart.to_string()));
-            }
-            if sites.glyf_end.is_some() {
-                last_glyph_drawn(data, &restated)?;
-            }
-            if sites.held.is_some() {
-                crate::as_read::sfnt_draws_alike(data, &restated)
-                    .map_err(|apart| NotFollowed::RecordsDraw(apart.to_string()))?;
-            }
-            if !sites.reserved.points.is_empty() {
-                crate::as_read::sfnt_draws_alike(data, &restated)
-                    .map_err(|apart| NotFollowed::DrawsOtherwise(apart.to_string()))?;
-            }
-            if let Some(code) = first_code_drawn_otherwise(data, &restated) {
-                return Err(NotFollowed::CmapOrderDraws(code));
-            }
-            if let Some(code) = first_code_cut_otherwise(data, &restated, &sites.lengths) {
-                return Err(NotFollowed::CmapLengthDraws(code));
-            }
-            if let Some(code) = first_code_ended_otherwise(data, &restated, &sites.terminals) {
-                return Err(NotFollowed::CmapTerminalDraws(code));
-            }
+            proved(data, &restated, &sites)?;
             Some(restated)
         }
     };
@@ -388,6 +385,47 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     Ok(restated)
 }
 
+/// Every proof the restatement owes the program, each refusing it by name (the module comment's
+/// *What is proved*).
+///
+/// # Errors
+///
+/// The [`NotFollowed`] naming the first proof `restated` fails.
+fn proved(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> Result<(), NotFollowed> {
+    if !same_tables(data, restated, sites) {
+        return Err(NotFollowed::TablesChanged);
+    }
+    if metrics_restated(data, restated)
+        && let Err(apart) = crate::as_read::sfnt_draws_alike(data, restated)
+    {
+        return Err(NotFollowed::DrawsOtherwise(apart.to_string()));
+    }
+    if sites.glyf_end.is_some() {
+        last_glyph_drawn(data, restated)?;
+    }
+    if sites.held.is_some() {
+        crate::as_read::sfnt_draws_alike(data, restated)
+            .map_err(|apart| NotFollowed::RecordsDraw(apart.to_string()))?;
+    }
+    if !sites.reserved.points.is_empty() {
+        crate::as_read::sfnt_draws_alike(data, restated)
+            .map_err(|apart| NotFollowed::DrawsOtherwise(apart.to_string()))?;
+    }
+    if let Some(code) = first_code_searched_after(data, restated, &sites.searched) {
+        return Err(NotFollowed::CmapSearchDraws(code));
+    }
+    if let Some(code) = first_code_drawn_otherwise(data, restated, &sites.searched) {
+        return Err(NotFollowed::CmapOrderDraws(code));
+    }
+    if let Some(code) = first_code_cut_otherwise(data, restated, &sites.lengths) {
+        return Err(NotFollowed::CmapLengthDraws(code));
+    }
+    if let Some(code) = first_code_ended_otherwise(data, restated, &sites.terminals) {
+        return Err(NotFollowed::CmapTerminalDraws(code));
+    }
+    Ok(())
+}
+
 /// An `OpenType` program's `CFF ` table restated as a bare CFF program is (ADR 7758): its layout
 /// by [`crate::cff::with_layout_followed`], then its charstrings in the table as laid out by
 /// [`crate::cff::with_charstrings_followed`]; `None` where the table conforms.
@@ -422,6 +460,9 @@ struct Sites<'a> {
     /// Where in `cmap` each format 4 subtable starts whose last segment is the missing glyph's and
     /// whose `idRangeOffset` lands outside it, and where that `idRangeOffset` stands (ADR 8045).
     terminals: Vec<(usize, usize)>,
+    /// Where in `cmap` each format 4 subtable starts and ends that the text's search restates
+    /// (ADR 8158).
+    searched: Vec<(usize, usize)>,
     /// `loca`'s last entry, where it reaches past `glyf` only into the zeros that pad it (ADR
     /// 8078).
     glyf_end: Option<GlyfEnd>,
@@ -757,15 +798,18 @@ fn laid_out_again(data: &[u8], sites: &Sites<'_>) -> Result<Option<Vec<u8>>, Not
         let bytes = match &tag {
             b"glyf" => reserved_cleared(bytes, sites.reserved),
             b"loca" => loca_ended(bytes, sites.glyf_end),
-            b"cmap" => terminals_cleared(
-                pads_cleared(
-                    lengths_cut(
-                        searches_derived(records_sorted(bytes), &sites.searches),
-                        &sites.lengths,
+            b"cmap" => searched_written(
+                terminals_cleared(
+                    pads_cleared(
+                        lengths_cut(
+                            searches_derived(records_sorted(bytes), &sites.searches),
+                            &sites.lengths,
+                        ),
+                        &sites.pads,
                     ),
-                    &sites.pads,
+                    &sites.terminals,
                 ),
-                &sites.terminals,
+                &sites.searched,
             ),
             _ => Cow::Borrowed(bytes),
         };
@@ -1111,13 +1155,20 @@ fn first_code_ended_otherwise(
 }
 
 /// The first of a simple font's codes whose glyph, asked of every subtable in the order the
-/// records list them ([`in_turn`]), `restated` answers otherwise than `data`.
-fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
+/// records list them ([`in_turn`]), `restated` answers otherwise than `data`, each subtable at one
+/// of `searched` read in `data` by the text's search (ADR 8158).
+fn first_code_drawn_otherwise(
+    data: &[u8],
+    restated: &[u8],
+    searched: &[(usize, usize)],
+) -> Option<u32> {
     let before = tables_of(data)?.get(b"cmap").copied()?;
     let after = tables_of(restated)?.get(b"cmap").copied()?;
     if before == after {
         return None;
     }
+    let before = searched_written(Cow::Borrowed(before), searched);
+    let before = before.as_ref();
     // not a repair: a table `read-fonts` cannot read maps nothing to the code table's last tier,
     // which reads it the same way, so `None` is that tier's own answer, before as after.
     let before = Cmap::read(FontData::new(before)).ok();
@@ -1127,6 +1178,129 @@ fn first_code_drawn_otherwise(data: &[u8], restated: &[u8]) -> Option<u32> {
     // A simple font's code table holds the 256 single-byte codes, and `in_turn` is asked of no
     // others.
     (0..=255).find(|&code| asked(&before, code) != asked(&after, code))
+}
+
+/// Each format 4 subtable of `data`'s `cmap` holding a segment the judge found sharing an
+/// `endCode` (ADR 8158) that the text's search restates: its start and end in `cmap`. None where a
+/// cut `length` or a terminal is written at or after one, which would be proved at a place the
+/// restatement moves; such a subtable stays refused by name.
+///
+/// # Errors
+///
+/// [`NotFollowed::CmapSearchDraws`] where a restatement reads a code otherwise than the text's
+/// search reads it in the program.
+fn searched_sites(
+    data: &[u8],
+    departures: &[Departure],
+    lengths: &[usize],
+    terminals: &[(usize, usize)],
+) -> Result<Vec<(usize, usize)>, NotFollowed> {
+    let faults = cmap_sites(data, departures, CmapFault::Order(4));
+    if faults.is_empty() {
+        return Ok(Vec::new());
+    }
+    // not a repair: a program whose `cmap` or its records cannot be read restates no subtable, and
+    // the judge's departure stays refused by name.
+    let Some(cmap) = tables_of(data).and_then(|tables| tables.get(b"cmap").copied()) else {
+        return Ok(Vec::new());
+    };
+    let Some(subtables) = cmap_search::subtables_from_the_end(cmap) else {
+        return Ok(Vec::new());
+    };
+    let mut sites = Vec::new();
+    for at in subtables {
+        let Some(end) = at
+            .checked_add(2)
+            .and_then(|field| be16(cmap, field))
+            .and_then(|length| at.checked_add(usize::from(length)))
+        else {
+            continue;
+        };
+        if !faults.iter().any(|fault| (at..end).contains(fault)) {
+            continue;
+        }
+        let Searched::Restated(subtable) = cmap_search::searched_subtable(cmap, at) else {
+            continue;
+        };
+        if let Some(code) = cmap_search::first_code_searched_otherwise(cmap, at, &subtable) {
+            return Err(NotFollowed::CmapSearchDraws(code));
+        }
+        sites.push((at, end));
+    }
+    sites.sort_unstable();
+    if let Some(&(first, _)) = sites.first()
+        && (lengths.iter().any(|&site| site >= first)
+            || terminals.iter().any(|&(site, _)| site >= first))
+    {
+        return Ok(Vec::new());
+    }
+    Ok(sites)
+}
+
+/// Whether `departure` is two format 4 segments sharing an `endCode` inside one of `searched`.
+fn at_searched(departure: &Departure, cmap_at: Option<usize>, searched: &[(usize, usize)]) -> bool {
+    matches!(
+        departure.fault,
+        Fault::Cmap {
+            what: CmapFault::Order(4),
+            ..
+        }
+    ) && cmap_at
+        .and_then(|cmap_at| departure.at.checked_sub(cmap_at))
+        .is_some_and(|site| searched.iter().any(|&(at, end)| (at..end).contains(&site)))
+}
+
+/// `cmap` with each subtable `searched` names restated by the text's search; the bytes as they
+/// are where one is not, which the judge, asked again, refuses.
+fn searched_written<'a>(cmap: Cow<'a, [u8]>, searched: &[(usize, usize)]) -> Cow<'a, [u8]> {
+    if searched.is_empty() {
+        return cmap;
+    }
+    let starts: Vec<usize> = searched.iter().map(|&(at, _)| at).collect();
+    match cmap_search::cmap_searched(&cmap, &starts) {
+        Some(written) => Cow::Owned(written),
+        // not a repair: nothing written, and the program is judged again as it stands.
+        None => cmap,
+    }
+}
+
+/// The first code a subtable at one of `searched` in `data`'s `cmap` reads, by the text's search,
+/// as another glyph than its restatement in `restated` reads through `read-fonts`; each found in
+/// `restated` by the first record naming the same platform and encoding as one naming it in
+/// `data` (ADR 8158).
+fn first_code_searched_after(
+    data: &[u8],
+    restated: &[u8],
+    searched: &[(usize, usize)],
+) -> Option<u32> {
+    if searched.is_empty() {
+        return None;
+    }
+    let before = tables_of(data)?.get(b"cmap").copied()?;
+    let after = tables_of(restated)?.get(b"cmap").copied()?;
+    let (_, was) = encoding_records(before)?;
+    let (_, is) = encoding_records(after)?;
+    let offset = |record: &[u8; 8]| {
+        record
+            .last_chunk::<4>()
+            // not a repair: an offset past `usize` names no subtable, and the code 0 refuses.
+            .and_then(|offset| usize::try_from(u32::from_be_bytes(*offset)).ok())
+    };
+    searched.iter().find_map(|&(at, _)| {
+        let key = was
+            .iter()
+            .find(|record| offset(record) == Some(at))?
+            .first_chunk::<4>();
+        let moved = is
+            .iter()
+            .find(|record| record.first_chunk::<4>() == key)
+            .and_then(|record| offset(record));
+        // not a repair: a restatement whose subtable cannot be found is refused at code 0.
+        let Some(subtable) = moved.and_then(|moved| after.get(moved..)) else {
+            return Some(0);
+        };
+        cmap_search::first_code_searched_otherwise(before, at, subtable)
+    })
 }
 
 /// Whether `restated` holds the tags `data` holds, each table the same bytes but for what the
@@ -1201,7 +1375,7 @@ fn only_reserved_cleared(before: &[u8], after: &[u8], reserved: &Reserved) -> bo
 /// encoding, the same records, the format 4 search fields, lengths and pads `sites` names written, and
 /// every other byte the same.
 fn only_records_sorted(before: &[u8], after: &[u8], sites: &Sites<'_>) -> bool {
-    let (Some((end, was)), Some((after_end, is))) =
+    let (Some((end, _)), Some((after_end, is))) =
         (encoding_records(before), encoding_records(after))
     else {
         return false;
@@ -1211,10 +1385,10 @@ fn only_records_sorted(before: &[u8], after: &[u8], sites: &Sites<'_>) -> bool {
         records.sort_unstable();
         records
     };
-    end == after_end
-        && before.len() == after.len()
-        && before.get(..4) == after.get(..4)
-        && terminals_cleared(
+    // `before` with every write but the sort, which `after` must hold past its records, and whose
+    // records — offsets moved by a subtable the search restated before them — `after` holds sorted.
+    let expected = searched_written(
+        terminals_cleared(
             pads_cleared(
                 lengths_cut(
                     searches_derived(Cow::Borrowed(before), &sites.searches),
@@ -1223,9 +1397,16 @@ fn only_records_sorted(before: &[u8], after: &[u8], sites: &Sites<'_>) -> bool {
                 &sites.pads,
             ),
             &sites.terminals,
-        )
-        .get(end..)
-            == after.get(end..)
+        ),
+        &sites.searched,
+    );
+    let Some((expected_end, was)) = encoding_records(&expected) else {
+        return false;
+    };
+    end == after_end
+        && expected_end == end
+        && before.get(..4) == after.get(..4)
+        && expected.get(end..) == after.get(end..)
         && keys(&was) == keys(&is)
         && is
             .windows(2)

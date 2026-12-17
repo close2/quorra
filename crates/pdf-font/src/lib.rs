@@ -28,6 +28,7 @@ pub mod as_read;
 pub mod cff;
 mod charstring_points;
 pub mod cmap;
+mod cmap_search;
 pub mod collection;
 mod composite;
 pub mod embed;

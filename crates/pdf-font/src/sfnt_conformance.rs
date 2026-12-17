@@ -1454,7 +1454,7 @@ const fn coordinate_bytes(flag: u8, short: u8, same: u8) -> usize {
 /// of `size` bytes: the largest power of two no greater than the count, times the size; that
 /// power's logarithm; and the count times the size less the first. `count` is a `u16` and `size`
 /// 16 at most, so no product passes a `u32`.
-fn derived_search(count: u32, size: u32) -> [u32; 3] {
+pub(crate) fn derived_search(count: u32, size: u32) -> [u32; 3] {
     // not a repair: a count of none has no logarithm, and its fields are not judged.
     let selector = count.checked_ilog2().unwrap_or(0);
     let range = 1u32.wrapping_shl(selector).saturating_mul(size);

@@ -288,6 +288,7 @@ pub static MAPPING: &[Mapped] = &[
     rows("font/sfnt-loca-floor", &[EMBEDDED]),
     rows("font/sfnt-loca-order", &[EMBEDDED]),
     rows("font/sfnt-cmap-order", &[EMBEDDED]),
+    rows("font/sfnt-cmap-search", &[EMBEDDED]),
     rows("font/sfnt-table-past-the-program", &[EMBEDDED]),
     rows("font/collection-cut-to-one-face", &[EMBEDDED]),
     rows("font/cff-font-dicts-rewritten", &[EMBEDDED]),

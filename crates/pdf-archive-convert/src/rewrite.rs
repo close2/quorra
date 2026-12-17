@@ -782,8 +782,10 @@ pub enum Rewrite {
     /// (ADR 8157); `cmap`'s encoding records sorted (ADR 7622); a
     /// format 4 subtable's search fields derived from its segment count (ADR 7678), its
     /// `reservedPad` as zero (ADR 7909), a last subtable's `length` as the table's end where it ran
-    /// past it or stopped short of the subtable's own arrays (ADRs 7886 and 8111), and a last
-    /// segment reaching outside the subtable as the missing glyph's (ADR 8045); `loca`'s last
+    /// past it or stopped short of the subtable's own arrays (ADRs 7886 and 8111), a last
+    /// segment reaching outside the subtable as the missing glyph's (ADR 8045), and segments
+    /// sharing an `endCode` each cut to the codes OpenType's search reaches it for (ADR 8158);
+    /// `loca`'s last
     /// entry, where it reached into the zeros padding `glyf`, as `glyf`'s length (ADR 8078); and
     /// `numberOfHMetrics` above the glyph count lowered to it, with an outline-less glyph's missing
     /// bearing written as zero (ADR 7677).
@@ -1947,8 +1949,10 @@ impl Rewrite {
                  table's encoding records, sorted by platform and encoding; a format 4 \
                  subtable's search fields, derived from its segment count, its reservedPad, \
                  written as zero, a last subtable's length past the table's end or short of its \
-                 own arrays, written as the table's end, and a last segment reaching outside the \
-                 subtable, written as the missing glyph's; loca's last entry reaching into the \
+                 own arrays, written as the table's end, a last segment reaching outside the \
+                 subtable, written as the missing glyph's, and segments sharing an endCode, each \
+                 cut to the codes the OpenType cmap page's search reaches it for, every code \
+                 reading the glyph that search gave it; loca's last entry reaching into the \
                  zeros that pad glyf, written as glyf's length; numberOfHMetrics above the glyph \
                  count, lowered to it, and a bearing hmtx leaves out for a glyph with no \
                  outline, written as zero; and an OpenType program's CFF table restated as a \

@@ -67,6 +67,11 @@ classes! {
     SFNT_CMAP_ORDER = "font/sfnt-cmap-order", "ISO 32000-2 §9.9",
         "an embedded TrueType program whose format 4 cmap subtable lists its segments out of \
          endCode order was read with the segments in that order, each mapping as stated";
+    /// A format 4 `cmap` subtable whose segments overlap or share an `endCode` (ADR 8158).
+    SFNT_CMAP_SEARCH = "font/sfnt-cmap-search", "ISO 32000-2 §9.9",
+        "an embedded TrueType program whose format 4 cmap subtable has segments that overlap or \
+         share an endCode was read by the OpenType cmap page's search, each code taking the first \
+         segment whose endCode reaches it";
     /// An `sfnt` whose table directory names a table that runs past the program's end.
     SFNT_TABLE_PAST_THE_PROGRAM = "font/sfnt-table-past-the-program", "ISO 32000-2 §9.9",
         "an embedded TrueType or OpenType program whose table directory names a table past the \
