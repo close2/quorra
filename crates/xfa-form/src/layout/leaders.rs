@@ -213,6 +213,7 @@ impl<'a> Run<'a> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            caption_graphic: None,
             barcode: None,
             turn: None,
         })?;

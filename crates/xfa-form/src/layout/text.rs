@@ -8,13 +8,11 @@
 //! it: Basic Latin's and Latin-1's printable characters and the soft hyphen, Latin Extended-A's
 //! letters, General Punctuation's hyphens, dashes, quotation marks, bullets and leaders (U+2010 to
 //! U+2027), its zero-width space, joiners and word joiner, U+FEFF, the breaking spaces, U+25CC and
-//! U+25CF; and, from [`classes`]'s table, Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic,
-//! Syriac, Thaana, N'Ko, Ethiopic, Samaritan, Mandaic, Cherokee, the Canadian syllabics, Ogham,
-//! Runic, Mongolian, Tifinagh, Vai, Bamum, Osmanya, Pahawh Hmong, Miao, Tangut, Khitan, Nyiakeng
-//! Puachue Hmong, Wancho, Adlam, the combining marks' blocks, the Brahmic scripts, Hangul, the CJK blocks with
-//! their punctuation, kana, ideographs and full-width forms, the South-East Asian scripts, and the
-//! blocks emoji are drawn from (ADRs 7942, 7981, 8014, 8054, 8094 and 8135), and U+FFFC, `CB`. Every rule from `LB7` to `LB31` is taken; `LB4` to `LB6`
-//! read the hard breaks, which end a record before this module sees it. [`unread_break_class`] names
+//! U+25CF; and, from [`classes`]'s table, every other character `LineBreak.txt` lists in every
+//! block beyond those three but the surrogates, the two hard breaks of General Punctuation
+//! excepted (ADRs 7942, 7981, 8014, 8054, 8094, 8135 and 8198), and U+FFFC, `CB`. Every rule
+//! from `LB7` to `LB31` is taken; `LB4` to `LB6` read the hard breaks, which end a record before
+//! this module sees it. [`unread_break_class`] names
 //! a character outside that set, so that the layout can decline a broken record that holds one
 //! rather than present a guess as UAX #14 (ADR 7925).
 //!
@@ -899,8 +897,8 @@ mod tests {
     /// Every character of Basic Latin, Latin-1 and Latin Extended-A is read, the soft hyphen among
     /// them; Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic, N'Ko, Ethiopic, Samaritan,
     /// Mandaic, Cherokee, the Canadian syllabics, Ogham, Runic, Mongolian, Tifinagh, Vai, Bamum,
-    /// Tangut, Khitan, Adlam, Hangul, Devanagari, the CJK ideographs, the emoji and U+FFFC are
-    /// read, Glagolitic is not.
+    /// Tangut, Khitan, Adlam, Hangul, Devanagari, the CJK ideographs, the emoji, Glagolitic and
+    /// U+FFFC are read; U+0378, which `LineBreak.txt` does not list, is not.
     #[test]
     fn latin_1_and_extended_a_are_read_with_the_soft_hyphen() {
         for c in (' '..='~').chain('\u{A0}'..='\u{17F}') {
@@ -936,10 +934,11 @@ mod tests {
             '\u{3042}',
             '\u{20000}',
             '\u{1F600}',
+            '\u{2C00}',
         ] {
             assert!(class(c).is_some(), "{c:?}");
         }
-        assert!(class('\u{2C00}').is_none());
+        assert!(class('\u{378}').is_none());
     }
 
     /// `LB7`, `LB8` and `LB11`: no break before a zero-width space, one after it even past spaces;
@@ -1123,6 +1122,103 @@ mod tests {
         }
     }
 
+    /// The first letter of `AL` `LineBreak.txt` 18.0.0 lists in each block ADR 8198 adds, an `AI`
+    /// or `XX` resolved to it by `LB1` among them, in the blocks' order.
+    #[rustfmt::skip]
+    const BLOCK_LETTERS: [char; 173] = [
+        '\u{0180}', '\u{0250}', '\u{02B0}', '\u{1700}', '\u{1720}', '\u{1740}', '\u{1760}',
+        '\u{1900}', '\u{1A00}', '\u{1C00}', '\u{1C5A}', '\u{1D00}', '\u{1D80}', '\u{1E00}',
+        '\u{2070}', '\u{2100}', '\u{2150}', '\u{2190}', '\u{2200}', '\u{2400}', '\u{2440}',
+        '\u{2460}', '\u{2500}', '\u{2580}', '\u{25A0}', '\u{27C0}', '\u{27F0}', '\u{2801}',
+        '\u{2900}', '\u{2980}', '\u{2A00}', '\u{2B00}', '\u{2C00}', '\u{2C60}', '\u{2C80}',
+        '\u{2E16}', '\u{4DC0}', '\u{A4D0}', '\u{A700}', '\u{A720}', '\u{A800}', '\u{A840}',
+        '\u{A882}', '\u{A90A}', '\u{A930}', '\u{AAE0}', '\u{AB30}', '\u{ABC0}', '\u{E000}',
+        '\u{10000}', '\u{10080}', '\u{10107}', '\u{10140}', '\u{10190}', '\u{101D0}', '\u{10280}',
+        '\u{102A0}', '\u{102E1}', '\u{10300}', '\u{10330}', '\u{10350}', '\u{10380}', '\u{103A0}',
+        '\u{10400}', '\u{10450}', '\u{104B0}', '\u{10500}', '\u{10530}', '\u{10570}', '\u{105C0}',
+        '\u{10600}', '\u{10780}', '\u{10800}', '\u{10840}', '\u{10860}', '\u{10880}', '\u{108E0}',
+        '\u{10900}', '\u{10920}', '\u{10940}', '\u{10980}', '\u{109A0}', '\u{10A00}', '\u{10A60}',
+        '\u{10A80}', '\u{10AC0}', '\u{10B00}', '\u{10B40}', '\u{10B60}', '\u{10B80}', '\u{10C00}',
+        '\u{10C80}', '\u{10D00}', '\u{10D4A}', '\u{10E60}', '\u{10E80}', '\u{10F00}', '\u{10F30}',
+        '\u{10F70}', '\u{10FB0}', '\u{10FE0}', '\u{11083}', '\u{110D0}', '\u{11103}', '\u{11150}',
+        '\u{11183}', '\u{111E1}', '\u{11200}', '\u{11280}', '\u{112B0}', '\u{11400}', '\u{11480}',
+        '\u{11580}', '\u{11600}', '\u{11680}', '\u{11800}', '\u{118A0}', '\u{119A0}', '\u{11A00}',
+        '\u{11A50}', '\u{11AC0}', '\u{11BC0}', '\u{11C00}', '\u{11C72}', '\u{11D00}', '\u{11D60}',
+        '\u{11DB0}', '\u{11DF1}', '\u{11FB0}', '\u{11FC0}', '\u{12000}', '\u{12400}', '\u{12480}',
+        '\u{12550}', '\u{12F90}', '\u{13000}', '\u{13441}', '\u{13460}', '\u{14400}', '\u{16A40}',
+        '\u{16A70}', '\u{16AD0}', '\u{16D40}', '\u{16E40}', '\u{16EA0}', '\u{1AFF0}', '\u{1BC00}',
+        '\u{1CC00}', '\u{1CEC0}', '\u{1CF50}', '\u{1D000}', '\u{1D100}', '\u{1D200}', '\u{1D253}',
+        '\u{1D2C0}', '\u{1D2E0}', '\u{1D300}', '\u{1D360}', '\u{1D400}', '\u{1D800}', '\u{1DB00}',
+        '\u{1DF00}', '\u{1E030}', '\u{1E290}', '\u{1E4D0}', '\u{1E5D0}', '\u{1E6C0}', '\u{1E800}',
+        '\u{1EC71}', '\u{1ED01}', '\u{1FB00}', '\u{F0000}', '\u{100000}',
+    ];
+
+    /// The first character of each block ADR 8198 adds whose characters are all `ID`.
+    const BLOCK_IDEOGRAPHS: [char; 9] = [
+        '\u{A000}',
+        '\u{A490}',
+        '\u{FE58}',
+        '\u{18D80}',
+        '\u{18E00}',
+        '\u{191A0}',
+        '\u{1B000}',
+        '\u{1B100}',
+        '\u{1B170}',
+    ];
+
+    /// Every block [`classes`] reads beyond those of ADR 8135 reads as `LineBreak.txt` 18.0.0
+    /// classes it (ADR 8198). Each block's first letter of `AL` (an `AI` or `XX` resolved to it by
+    /// `LB1` among them: Number Forms, Box Drawing, the private use areas) holds to the letter
+    /// before it (`LB28`) and breaks after a space (`LB18`); each block whose letters are all `ID`
+    /// breaks between two (`LB31`); and the first character of each of the eight others is read.
+    /// Then one of each class those blocks bring that the tests before did not reach: a currency
+    /// sign (U+20AC, `PR`) holds to the digit after it (`LB25`) and the per mille sign (U+2030,
+    /// `PO`) to the digit before it; the double parentheses of Supplemental Punctuation (U+2E28,
+    /// `OP`; U+2E29, `CL`) hold to what they enclose (`LB14`, `LB13`); a vertical comma (U+FE10,
+    /// `CL`) holds to the ideograph before it (`LB13`); a small kana of the Small Kana Extension
+    /// (U+1B132, `CJ` resolved to `NS`) holds to the kana before it (`LB21`); and an Ahom vowel
+    /// sign (U+1171D, `SA` of general category `Mn`, so `CM` by `LB1`) stays on its letter (`LB9`),
+    /// whose own `SA` of `Lo` is `AL`.
+    #[test]
+    fn every_block_beyond_latin_breaks_by_its_classes() {
+        for c in BLOCK_LETTERS {
+            let text = format!("{c}{c} {c}");
+            assert_eq!(cut(&text), [format!("{c}{c} "), c.to_string()], "{c:?}");
+            assert_eq!(super::unread_break_class(&text), None, "{c:?}");
+        }
+        for c in BLOCK_IDEOGRAPHS {
+            let text = format!("{c}{c}");
+            assert_eq!(cut(&text), [c.to_string(), c.to_string()], "{c:?}");
+        }
+        for c in [
+            '\u{20A0}',
+            '\u{FE10}',
+            '\u{116D0}',
+            '\u{11700}',
+            '\u{11B60}',
+            '\u{1B132}',
+            '\u{1BCA0}',
+            '\u{1E000}',
+        ] {
+            assert!(class(c).is_some(), "{c:?}");
+        }
+        assert_eq!(cut("a \u{20AC}5"), ["a ", "\u{20AC}5"]);
+        assert_eq!(cut("a 5\u{2030}"), ["a ", "5\u{2030}"]);
+        assert_eq!(cut("a \u{2E28}b\u{2E29}"), ["a ", "\u{2E28}b\u{2E29}"]);
+        assert_eq!(
+            cut("\u{4E00}\u{FE10}\u{4E00}"),
+            ["\u{4E00}\u{FE10}", "\u{4E00}"]
+        );
+        assert_eq!(
+            cut("\u{3042}\u{1B132}\u{3042}"),
+            ["\u{3042}\u{1B132}", "\u{3042}"]
+        );
+        assert_eq!(
+            cut("\u{11700}\u{1171D}\u{11701}"),
+            ["\u{11700}\u{1171D}\u{11701}"]
+        );
+    }
+
     /// Tifinagh, Vai, Bamum, Tangut, Khitan Small Script and the Ideographic Symbols and
     /// Punctuation, as `LineBreak.txt` 18.0.0 classes them (ADR 8135): the Tifinagh separator mark
     /// (U+2D70) and the Vai comma (U+A60D), both `BA`, hold to what precedes and break after
@@ -1241,7 +1337,9 @@ mod tests {
     }
 
     /// The table's ranges are in order and apart, so that a binary search finds each code point's
-    /// one range, and none lists a character the Latin match reads first.
+    /// one range; none lists a character of Basic Latin, Latin-1 or Latin Extended-A, which the
+    /// match reads; and every character it lists has its listed class, so that where the match
+    /// reads one first (General Punctuation's, U+25CC's) the two agree.
     #[test]
     fn the_table_s_ranges_are_ordered_and_apart() {
         for ranges in [
@@ -1261,9 +1359,14 @@ mod tests {
         assert!(
             super::classes::CLASSES
                 .iter()
-                .all(|&(first, _, _)| first > 0x2FF),
+                .all(|&(first, _, _)| first > 0x17F),
             "a table range starts in Latin"
         );
+        for &(first, last, listed) in &super::classes::CLASSES {
+            for c in (first..=last).filter_map(char::from_u32) {
+                assert_eq!(class(c), Some(listed), "{c:?}");
+            }
+        }
     }
 
     /// `LB9` and `LB10`, by section 5.1's `CM` examples: "<0021, 20E4> ... is effectively treated as

@@ -358,7 +358,7 @@ pub enum Figure {
 }
 
 impl Figure {
-    /// Reads the figure the `value` under the `draw` at `at` holds, where it holds one.
+    /// Reads the figure the `value` under the element at `at` holds, where it holds one.
     pub(crate) fn read(tree: &Tree, at: usize, noted: &mut Vec<Noted>) -> Option<Self> {
         let value = tree.child(at, "value")?;
         let index = tree

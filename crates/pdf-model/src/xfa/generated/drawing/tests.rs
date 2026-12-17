@@ -8,7 +8,8 @@ use pdf_render::{
     Color, Command, DisplayList, LineCap, Paint, PathCommand, Point, ShadingKind, Size, Transform,
 };
 use xfa_form::layout::{
-    BarcodeRefusal, CheckBox, Cut, Node, PlacedBarcode, PlacedImage, Rect, Source, WidgetFrame,
+    BarcodeRefusal, CaptionGraphic, CheckBox, Cut, Node, PlacedBarcode, PlacedImage, Rect, Source,
+    WidgetFrame,
 };
 use xfa_form::template::{
     Aspect, Border, Corner, Edge, Figure, Fill, Hand, Hatch, ImageContent, Mark, Outline, Pen,
@@ -40,6 +41,7 @@ fn drawn(border: Option<Border>, figure: Option<Figure>, cut: Cut) -> DisplayLis
         cut,
         widget: None,
         image: None,
+        caption_graphic: None,
         barcode: None,
         turn: None,
     };
@@ -472,6 +474,52 @@ fn a_line_runs_by_its_slope_and_hand() {
     assert!(near(left.from, at(r.x + nx, r.y + ny)), "{left:?}");
 }
 
+/// Pages 643–645: a caption's figure is drawn in the caption's region, which the layout gives,
+/// and not in the node's content region: a line runs corner to corner of it by its slope (page
+/// 769), and the node's own content region holds nothing drawn.
+#[test]
+fn a_caption_s_line_runs_across_the_caption_s_region() {
+    let caption = Rect {
+        x: 50.0,
+        y: 5.0,
+        w: 20.0,
+        h: 10.0,
+    };
+    let mut list = DisplayList::new(Size::new(100.0, 100.0));
+    let node = Node {
+        source: Source::Draw(0),
+        parent: Some(0),
+        extent: region(),
+        content: region(),
+        visible: true,
+        text: Vec::new(),
+        border: None,
+        figure: None,
+        cut: Cut::default(),
+        widget: None,
+        image: None,
+        caption_graphic: Some(CaptionGraphic::Figure {
+            figure: Figure::Line {
+                slope: Slope::Down,
+                hand: Hand::Even,
+                edge: edge(2.0),
+            },
+            region: caption,
+        }),
+        barcode: None,
+        turn: None,
+    };
+    super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
+    let drawn = strokes(&list);
+    assert_eq!(drawn.len(), 1);
+    let line = drawn.first().expect("one stroke");
+    assert!(
+        near(line.from, at(caption.x, caption.y))
+            && near(line.to, at(caption.right(), caption.bottom())),
+        "{line:?}"
+    );
+}
+
 /// Pages 37 and 604: an arc starts at `startAngle`, counterclockwise from the x axis, and sweeps
 /// `sweepAngle`; a whole one is closed; `circular` makes it a circle the region's smaller
 /// dimension across (the module's reading); its fill is drawn under it.
@@ -546,6 +594,7 @@ fn field(widget: Option<WidgetFrame>, image: Option<PlacedImage>) -> (DisplayLis
         cut: Cut::default(),
         widget,
         image,
+        caption_graphic: None,
         barcode: None,
         turn: None,
     };
@@ -740,6 +789,7 @@ fn barcode(symbol: Result<Vec<Rect>, BarcodeRefusal>) -> (DisplayList, Option<St
         cut: Cut::default(),
         widget: None,
         image: None,
+        caption_graphic: None,
         barcode: Some(PlacedBarcode {
             symbol,
             colour: [0, 0, 255],

@@ -32,7 +32,9 @@
 //!   `reserve` or else its own text, cut from the nominal content region, its text set in it in
 //!   its own font (pages 278 and 643–644); an `inline` caption, plain or rich, takes no region and
 //!   precedes the text content on its first line and baseline, the content's first line indented
-//!   by the caption's width as page 58 indents by `textIndent` (pages 643–644);
+//!   by the caption's width as page 58 indents by `textIndent` (pages 643–644); a caption's image
+//!   or geometric figure fills its region less its margin, as a draw's fills its content region
+//!   (pages 643–645, ADR 8197);
 //! - **the widget** — a field's widget fills its usable region; its own `margin` insets the value
 //!   and adds to the natural size, page 54's default resolved for a text widget in a border whose
 //!   margin states no inset, and its own `border` is carried to be drawn about that region (pages
@@ -90,7 +92,7 @@
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures)
 //! and an angle that is not a multiple of 90 (page 732), placed unturned, are declined by name; so are the contents whose size this
 //! layout does not read — rich text — an inline caption before a
-//! content that is not text, `radix` alignment, a tab leader aligned to the page in text laid unturned,
+//! content that is not text or holding an image or a figure, `radix` alignment, a tab leader aligned to the page in text laid unturned,
 //! and a broken line holding a character whose UAX #14 class page 56's breaking does
 //! not read. A choice list displayed open (page 653) is placed closed and said to be; a check box with no `items` has no on value to read (page 759) and is said to be. A
 //! signature widget is its frame with no content (page 1517 leaves its content to the
@@ -316,6 +318,9 @@ pub struct Node {
     /// The image it shows, where it shows one (pages 750–751): a `draw`'s `image`, or an
     /// `imageEdit` field's value.
     pub image: Option<PlacedImage>,
+    /// What its caption shows where that is an image or a geometric figure (pages 643–645), placed
+    /// in the caption's region less the caption's margin; a caption's text is in `text`.
+    pub caption_graphic: Option<CaptionGraphic>,
     /// The barcode it shows, where its `ui` is a `barcode` (XFA 3.3 chapter 12): its symbol's
     /// bars, or why they are not drawn.
     pub barcode: Option<PlacedBarcode>,
@@ -342,6 +347,9 @@ impl Node {
         }
         if let Some(image) = &mut self.image {
             shift(&mut image.region);
+        }
+        if let Some(graphic) = &mut self.caption_graphic {
+            shift(graphic.region_mut());
         }
         if let Some(Ok(bars)) = self.barcode.as_mut().map(|barcode| barcode.symbol.as_mut()) {
             bars.iter_mut().for_each(shift);
@@ -404,6 +412,42 @@ pub struct PlacedImage {
     /// The nominal content region of its container (page 750), less a caption's region and, in a
     /// field, the widget's margin.
     pub region: Rect,
+}
+
+/// A caption's content that is not text, as placed (pages 643–645): page 645's `value` "encloses
+/// a single unit of data content", and an image (page 750) and a geometric figure (page 1513) are
+/// each one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CaptionGraphic {
+    /// An image, mapped into the caption's region by its `aspect` (pages 750–751).
+    Image(PlacedImage),
+    /// A geometric figure, drawn in `region` as a draw's is in its content region (pages 604, 768
+    /// and 824).
+    Figure {
+        /// The figure.
+        figure: Figure,
+        /// The caption's region less the caption's margin.
+        region: Rect,
+    },
+}
+
+impl CaptionGraphic {
+    /// The region it is placed in.
+    #[must_use]
+    pub fn region(&self) -> Rect {
+        match self {
+            Self::Image(image) => image.region,
+            Self::Figure { region, .. } => *region,
+        }
+    }
+
+    /// The region it is placed in, to move.
+    fn region_mut(&mut self) -> &mut Rect {
+        match self {
+            Self::Image(image) => &mut image.region,
+            Self::Figure { region, .. } => region,
+        }
+    }
 }
 
 /// The sides of a node a cut at a content area's boundary passed through.
@@ -1443,6 +1487,7 @@ impl Run<'_> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            caption_graphic: None,
             barcode: None,
             turn: None,
         })?;
@@ -1549,6 +1594,9 @@ impl Run<'_> {
         };
         let inside = inset(usable, inner);
         let (widget, image) = framed(object, (usable, inside), para);
+        let caption_graphic = caption
+            .as_ref()
+            .and_then(|caption| caption.placed_graphic(caption_region));
         let mut text = self.set_all(at, (caption, caption_region), (object, block, inside), para);
         let barcode = self.barcode(object, inside, &mut text);
         let (turn, filled) = self.turn(object, box_model, extent);
@@ -1560,6 +1608,7 @@ impl Run<'_> {
             node.text = text;
             node.widget = widget;
             node.image = image;
+            node.caption_graphic = caption_graphic;
             node.barcode = barcode;
             node.turn = turn;
             node.parent
@@ -2157,26 +2206,22 @@ impl Run<'_> {
 
     /// `object`'s caption as page 643 places it, where it has one that takes part in layout
     /// (page 732): its region's size, its natural size and its text, wrapped where the object
-    /// may be no wider than `widest` across its content region, its text plain or rich. An
-    /// `inline` caption before a content that is not text, and a caption content this layout
-    /// does not set, are declined by name.
+    /// may be no wider than `widest` across its content region, its text plain or rich, or the
+    /// image or figure it holds. An `inline` caption before a content that is not text, an
+    /// `inline` caption that is not text, and a caption content the `value` grammar does not list
+    /// are declined by name.
     fn caption<'o>(&mut self, object: &Object<'o>, widest: Option<f64>) -> Option<Captioned<'o>> {
         let caption = object.caption?;
         if matches!(caption.presence, Presence::Hidden | Presence::Inactive) {
             return None;
         }
         let inline = caption.placement == Placement::Inline;
-        if inline
-            && (!matches!(
-                object.content,
-                Content::Text(_) | Content::Rich(_) | Content::Nothing
-            ) || object.image.is_some())
+        let graphic = Graphic::of(caption);
+        if let Some(what) = inline
+            .then(|| unplaced_inline(object, graphic.is_some()))
+            .flatten()
         {
-            self.layout.declined.push(Remark {
-                object: object.name.clone(),
-                what: "places its caption inline (page 643) before a content that is not text, \
-                       which this layout does not set",
-            });
+            self.declined(object, what);
             return None;
         }
         // Page 644: a caption beside the content is as wide as its `reserve`, and one above or
@@ -2192,7 +2237,11 @@ impl Run<'_> {
             Fixed::Text(text) | Fixed::Typed(_, text) => self
                 .measure(object, text, &caption.font, &caption.para, limit)
                 .map(Measured::Plain),
-            Fixed::Empty => None,
+            // Page 54: an image's `w` and `h` are mandatory, and a caption states neither, so its
+            // image takes the 0 page 54 allows; page 1513: a figure's size is the `w` and `h`
+            // stated, which a caption cannot state. Each fills the region `reserve` and the
+            // object's extent give the caption (page 644), as a draw's fills its content region.
+            Fixed::Empty | Fixed::Image | Fixed::Figure(_) => None,
             // Page 643's `value` "encloses a single unit of data content", and page 708's
             // `exData` of `text/html` is rich text: set as a draw's is, over the caption's own
             // `font` and `para` (pages 43 and 45, ADR 8134).
@@ -2206,11 +2255,11 @@ impl Run<'_> {
                     None
                 }
             },
-            Fixed::Image | Fixed::Figure(_) | Fixed::Unknown(_) => {
+            Fixed::Unknown(_) => {
                 self.declined(
                     object,
-                    "holds a caption whose content is an image, a figure or an element the \
-                     value grammar does not list, which this layout does not set yet",
+                    "holds a caption whose value holds an element the value grammar does not \
+                     list (page 645), which this layout does not set",
                 );
                 None
             }
@@ -2262,6 +2311,7 @@ impl Run<'_> {
             lead,
             last,
             block,
+            graphic,
             font: &caption.font,
             para: &caption.para,
             margin,
@@ -2394,6 +2444,8 @@ struct Captioned<'a> {
     /// line is indented; its natural width for every other placement.
     last: f64,
     block: Option<Measured>,
+    /// The image or figure it holds in place of text.
+    graphic: Option<Graphic<'a>>,
     font: &'a Font,
     para: &'a Para,
     margin: Margin,
@@ -2401,7 +2453,67 @@ struct Captioned<'a> {
     drawn: bool,
 }
 
+/// Why `object`'s inline caption is not placed, where it is not: page 643's inline caption
+/// "appears inline with, and prior to, the text content", which places text before text, so
+/// neither a content that is not text after it nor an image or a figure (`graphic`) in it.
+fn unplaced_inline(object: &Object<'_>, graphic: bool) -> Option<&'static str> {
+    if !matches!(
+        object.content,
+        Content::Text(_) | Content::Rich(_) | Content::Nothing
+    ) || object.image.is_some()
+    {
+        Some(
+            "places its caption inline (page 643) before a content that is not text, which this \
+             layout does not set",
+        )
+    } else if graphic {
+        Some(
+            "places a caption holding an image or a figure inline (page 643), which places only \
+             text in a line",
+        )
+    } else {
+        None
+    }
+}
+
+/// The image or figure a caption holds, before it is placed.
+#[derive(Clone, Copy)]
+enum Graphic<'a> {
+    Image(&'a ImageContent),
+    Figure(&'a Figure),
+}
+
+impl<'a> Graphic<'a> {
+    /// What `caption` holds in place of text, where it holds an image or a figure: page 645's
+    /// `value` "encloses a single unit of data content", and each is one. Page 643's inline
+    /// caption "appears inline with, and prior to, the text content", which places text before
+    /// text and states no place in a line for either.
+    fn of(caption: &'a Caption) -> Option<Self> {
+        match (&caption.content, &caption.image, &caption.figure) {
+            (Fixed::Image, Some(image), _) => Some(Self::Image(image)),
+            (Fixed::Figure(_), _, Some(figure)) => Some(Self::Figure(figure)),
+            _ => None,
+        }
+    }
+}
+
 impl Captioned<'_> {
+    /// Its image or figure placed in `region`, the caption's region, less its margin, where it
+    /// holds one and is drawn (page 732).
+    fn placed_graphic(&self, region: Rect) -> Option<CaptionGraphic> {
+        let region = inset(region, self.margin);
+        match self.graphic.filter(|_| self.drawn)? {
+            Graphic::Image(content) => Some(CaptionGraphic::Image(PlacedImage {
+                content: content.clone(),
+                region,
+            })),
+            Graphic::Figure(figure) => Some(CaptionGraphic::Figure {
+                figure: figure.clone(),
+                region,
+            }),
+        }
+    }
+
     /// `content`, an object's nominal content region, split into what page 279 calls the usable
     /// region and the caption's region (page 643).
     fn split(&self, content: Rect) -> (Rect, Rect) {

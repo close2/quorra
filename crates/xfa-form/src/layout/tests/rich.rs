@@ -301,8 +301,8 @@ fn a_raised_or_lowered_run_sits_on_its_own_baseline() {
 /// draw's is (pages 43 and 45, ADR 8134). Beside the content in a 30-point `reserve` (page 644)
 /// "ab " and the bold "cd" stand on one line, 8 down, and the content starts at 30. Above it, a
 /// 20-point paragraph makes the caption's region 20 tall, its run's baseline 16 down, and the
-/// content's line starts below the region, its baseline at 28. A caption holding an image is
-/// declined by name.
+/// content's line starts below the region, its baseline at 28. A caption holding an element the
+/// `value` grammar does not list is declined by name.
 #[test]
 fn a_caption_of_rich_text_is_set_in_its_region() {
     let (template, layout) = laid(&format!(
@@ -312,7 +312,7 @@ fn a_caption_of_rich_text_is_set_in_its_region() {
          <draw name=\"T\" y=\"1in\" w=\"100pt\"><caption placement=\"top\"><value>\
          <exData contentType=\"text/html\"><body {XHTML}><p style=\"font-size:20pt\">T</p>\
          </body></exData></value></caption><value><text>x</text></value></draw>\
-         <draw name=\"G\" y=\"3in\" w=\"100pt\"><caption><value><image/></value></caption>\
+         <draw name=\"G\" y=\"3in\" w=\"100pt\"><caption><value><frame/></value></caption>\
          <value><text>x</text></value></draw>"
     ));
     let said = |object: &str| -> Vec<&str> {
@@ -326,7 +326,7 @@ fn a_caption_of_rich_text_is_set_in_its_region() {
     assert_eq!(said("L"), Vec::<&str>::new());
     assert_eq!(said("T"), Vec::<&str>::new());
     assert!(
-        said("G").iter().any(|what| what.contains("an image")),
+        said("G").iter().any(|what| what.contains("does not list")),
         "{:?}",
         layout.declined
     );

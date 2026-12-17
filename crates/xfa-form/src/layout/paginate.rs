@@ -1233,6 +1233,7 @@ impl Run<'_> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            caption_graphic: None,
             barcode: None,
             turn: None,
         })?;
@@ -2060,6 +2061,7 @@ impl Run<'_> {
                     cut: Cut::default(),
                     widget: None,
                     image: None,
+                    caption_graphic: None,
                     barcode: None,
                     turn: None,
                 });
@@ -2165,6 +2167,7 @@ impl Run<'_> {
             cut: Cut::default(),
             widget: None,
             image: None,
+            caption_graphic: None,
             barcode: None,
             turn: None,
         })?;
@@ -2341,6 +2344,12 @@ fn cut_to(
         image: node.image.clone().map(|mut image| {
             image.region = moved(image.region, shift);
             image
+        }),
+        // A caption's image or figure moves whole with its piece, as the node's image does (page
+        // 291).
+        caption_graphic: node.caption_graphic.clone().map(|mut graphic| {
+            *graphic.region_mut() = moved(graphic.region(), shift);
+            graphic
         }),
         // Page 291: nor does a barcode.
         barcode: node.barcode.clone().map(|mut barcode| {

@@ -639,6 +639,11 @@ pub struct Caption {
     pub presence: Presence,
     /// Its `value`'s content.
     pub content: Fixed,
+    /// Its `value`'s geometric figure, where it holds one: page 645's `value` "encloses a single
+    /// unit of data content", and a figure is one (page 1513).
+    pub figure: Option<super::Figure>,
+    /// Its `value`'s `image`, where it holds one (pages 645 and 750–751).
+    pub image: Option<super::ImageContent>,
     /// Its font.
     pub font: Font,
     /// Its `margin`'s insets.
@@ -680,6 +685,8 @@ impl Caption {
             reserve,
             presence: Presence::of(caption.attribute("presence")),
             content: value_of(tree, index),
+            figure: super::Figure::read(tree, index, noted),
+            image: super::ImageContent::read(tree, index, noted),
             font: Font::read(tree, index, noted),
             margin: margin_of(tree, index, noted),
             para: Para::read(tree, index, noted),

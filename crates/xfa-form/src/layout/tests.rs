@@ -4,12 +4,12 @@
 //! is one size tall.
 
 use super::{
-    Layout, LayoutError, LineMetrics, Node, Source, TextMetrics, lay_out, lay_out_counting,
-    lay_out_within,
+    CaptionGraphic, Layout, LayoutError, LineMetrics, Node, Rect, Source, TextMetrics, lay_out,
+    lay_out_counting, lay_out_within,
 };
 use crate::locale::LocaleSet;
 use crate::merge::FormDom;
-use crate::template::{Font, Template};
+use crate::template::{Aspect, Figure, Font, Template};
 use crate::xml::parse;
 
 mod barcodes;
@@ -563,8 +563,8 @@ fn a_caption_s_text_wraps_in_its_reserve() {
 }
 
 /// What this slice does not set is declined by name: `radix` alignment (page 60), and a broken
-/// line holding a character whose UAX #14 class page 56's breaking does not read — here a
-/// Glagolitic letter. A tab (page 61), a hyphen, Basic Latin's punctuation, Greek, Arabic and
+/// line holding a character whose UAX #14 class page 56's breaking does not read — here U+0378,
+/// which `LineBreak.txt` does not list. A tab (page 61), a hyphen, Basic Latin's punctuation, Greek, Arabic and
 /// Armenian are read.
 #[test]
 fn radix_and_unread_break_classes_are_declined_by_name() {
@@ -579,7 +579,7 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
          </value></draw>\
          <draw name=\"Armenian\" y=\"6in\" w=\"20pt\"><value><text>ab \u{531}\u{532} ef</text>\
          </value></draw>\
-         <draw name=\"Glagolitic\" y=\"7in\" w=\"20pt\"><value><text>ab \u{2C00}\u{2C01} ef</text>\
+         <draw name=\"Unlisted\" y=\"7in\" w=\"20pt\"><value><text>ab \u{378}\u{378} ef</text>\
          </value></draw>",
     );
     let objects: Vec<&str> = layout
@@ -587,7 +587,7 @@ fn radix_and_unread_break_classes_are_declined_by_name() {
         .iter()
         .map(|remark| remark.object.as_str())
         .collect();
-    assert_eq!(objects, ["Radix", "Glagolitic"]);
+    assert_eq!(objects, ["Radix", "Unlisted"]);
 }
 
 /// UAX #14 section 5.4 and XFA 3.3 page 66: a line broken after a soft hyphen shows a hyphenation
@@ -779,7 +779,7 @@ fn an_image_field_s_value_is_no_text_run() {
         .as_ref()
         .expect("the value is placed as an image");
     assert_eq!(image.content.data, data);
-    assert_eq!(image.content.aspect, crate::template::Aspect::Width);
+    assert_eq!(image.content.aspect, Aspect::Width);
     assert!(near(image.region.y, field.content.y + 2.0) && near(image.region.h, IN - 2.0));
 }
 
@@ -882,6 +882,72 @@ fn an_inline_caption_that_cannot_precede_text_is_declined() {
         "",
     );
     assert!(layout.declined.iter().any(|remark| remark.object == "C"));
+}
+
+/// Page 645: a caption's `value` "encloses a single unit of data content", and an image or a
+/// figure is one, placed in the caption's region less the caption's margin. `F`'s caption lies
+/// left in a 30-point `reserve` spanning its 40-point height (pages 643–644), so less insets of
+/// 2, 3, 1 and 4 its line runs over 25 by 35 from (2, 1), and the content's text starts at 30.
+/// `I`'s lies below in a 20-point `reserve`, the bottom 20 of its 50 points an inch down, with no
+/// margin. An `invisible` caption takes its region and draws nothing (page 732), and page 643's
+/// inline caption, which places text before text, is declined by name for a figure.
+#[test]
+fn a_caption_s_image_or_figure_fills_its_region() {
+    let (template, layout) = laid(
+        "<draw name=\"F\" w=\"100pt\" h=\"40pt\"><caption placement=\"left\" reserve=\"30pt\">\
+         <margin leftInset=\"2pt\" rightInset=\"3pt\" topInset=\"1pt\" bottomInset=\"4pt\"/>\
+         <value><line/></value></caption><value><text>x</text></value></draw>\
+         <draw name=\"I\" y=\"1in\" w=\"100pt\" h=\"50pt\"><caption placement=\"bottom\" \
+         reserve=\"20pt\"><value><image aspect=\"actual\"/></value></caption></draw>\
+         <draw name=\"V\" y=\"2in\" w=\"100pt\" h=\"20pt\"><caption presence=\"invisible\" \
+         reserve=\"30pt\"><value><rectangle/></value></caption><value><text>x</text></value>\
+         </draw>\
+         <draw name=\"N\" y=\"3in\" w=\"100pt\"><caption placement=\"inline\"><value>\
+         <rectangle/></value></caption><value><text>x</text></value></draw>",
+    );
+    let said = |object: &str| layout.declined.iter().any(|remark| remark.object == object);
+    assert!(
+        !said("F") && !said("I") && !said("V"),
+        "{:?}",
+        layout.declined
+    );
+    assert!(
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.object == "N" && remark.what.contains("inline")),
+        "{:?}",
+        layout.declined
+    );
+    let line = named(&template, &layout, "F");
+    let Some(CaptionGraphic::Figure { figure, region }) = &line.caption_graphic else {
+        panic!("{:?} holds no figure", line.caption_graphic);
+    };
+    assert!(matches!(figure, Figure::Line { .. }));
+    let expected = Rect {
+        x: 2.0,
+        y: 1.0,
+        w: 25.0,
+        h: 35.0,
+    };
+    assert_eq!(*region, expected);
+    assert!(line.text.first().is_some_and(|run| near(run.x, 30.0)));
+    let image = named(&template, &layout, "I");
+    let Some(CaptionGraphic::Image(placed)) = &image.caption_graphic else {
+        panic!("{:?} holds no image", image.caption_graphic);
+    };
+    let expected = Rect {
+        x: 0.0,
+        y: 72.0 + 30.0,
+        w: 100.0,
+        h: 20.0,
+    };
+    assert_eq!(placed.region, expected);
+    assert_eq!(placed.content.aspect, Aspect::Actual);
+    assert!(image.image.is_none());
+    let invisible = named(&template, &layout, "V");
+    assert_eq!(invisible.caption_graphic, None);
+    assert!(invisible.text.first().is_some_and(|run| near(run.x, 30.0)));
 }
 
 /// Page 643: an inline caption comes before the text content, so one of two lines ends on the

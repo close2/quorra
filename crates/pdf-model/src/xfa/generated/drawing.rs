@@ -35,7 +35,10 @@
 //! - an **arc** follows the ellipse the content region bounds, counterclockwise from
 //!   `startAngle` through `sweepAngle` degrees (pages 37 and 604), `left`-handed inside it and
 //!   `right`-handed outside (page 604); its fill is the region the arc and its chord enclose,
-//!   the way §8.5.3.3 closes an open path to fill it.
+//!   the way §8.5.3.3 closes an open path to fill it;
+//! - a **caption's image or figure** is drawn as a draw's is, in the caption's region less its
+//!   margin where the draw's lies in its content region (pages 643–645), after the node's image
+//!   and before its figure.
 //!
 //! **Choices where the reference states nothing** (CLAUDE.md principle 5; ADR 7685 argues each):
 //!
@@ -69,7 +72,7 @@ use pdf_render::{
     LineJoin, Paint, Path, PathCommand, Point, Ramp, Shading, ShadingKind, Stroke as Pen,
     Transform,
 };
-use xfa_form::layout::{Cut, Node, PlacedImage, Rect};
+use xfa_form::layout::{CaptionGraphic, Cut, Node, PlacedImage, Rect};
 use xfa_form::template::{
     Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, Outline, Rgb, Shade, Slope, Stroke,
     Toward,
@@ -139,27 +142,19 @@ pub(super) fn node(
             Err(refusal) => refused = Some(refusal.to_string()),
         }
     }
-    match &node.figure {
+    // Pages 643–645: a caption's image or figure lies in the caption's region, beside the
+    // content, drawn as a draw's is in its content region.
+    match &node.caption_graphic {
         None => {}
-        Some(Figure::Line { slope, hand, edge }) => painter.line(node.content, *slope, *hand, edge),
-        Some(Figure::Rectangle(outline)) => {
-            painter.outline(outline, node.content, Cut::default())?;
-        }
-        Some(Figure::EllipticArc {
-            start,
-            sweep,
-            circular,
-            hand,
-            edge,
-            fill,
-        }) => {
-            let ellipse = Ellipse::in_region(node.content, *circular);
-            if let Some(fill) = fill {
-                let path = ellipse.path(0.0, *start, *sweep);
-                painter.fill(path, node.content, *fill)?;
+        Some(CaptionGraphic::Image(image)) => {
+            if let Err(refusal) = painter.image(image, height) {
+                refused.get_or_insert(refusal);
             }
-            painter.arc(&ellipse, *start, *sweep, *hand, edge);
         }
+        Some(CaptionGraphic::Figure { figure, region }) => painter.figure(figure, *region)?,
+    }
+    if let Some(figure) = &node.figure {
+        painter.figure(figure, node.content)?;
     }
     Ok(refused)
 }
@@ -181,6 +176,30 @@ struct Mark {
 }
 
 impl Painter<'_> {
+    /// Draws `figure` in `region` (pages 604, 768 and 824).
+    fn figure(&mut self, figure: &Figure, region: Rect) -> Result<(), DisplayListError> {
+        match figure {
+            Figure::Line { slope, hand, edge } => self.line(region, *slope, *hand, edge),
+            Figure::Rectangle(outline) => self.outline(outline, region, Cut::default())?,
+            Figure::EllipticArc {
+                start,
+                sweep,
+                circular,
+                hand,
+                edge,
+                fill,
+            } => {
+                let ellipse = Ellipse::in_region(region, *circular);
+                if let Some(fill) = fill {
+                    let path = ellipse.path(0.0, *start, *sweep);
+                    self.fill(path, region, *fill)?;
+                }
+                self.arc(&ellipse, *start, *sweep, *hand, edge);
+            }
+        }
+        Ok(())
+    }
+
     /// Decodes `image` and draws it where its `aspect` places it in its region (pages 750–751).
     fn image(&mut self, image: &PlacedImage, height: f64) -> Result<(), String> {
         let decoded = picture::decoded(&image.content)?;
