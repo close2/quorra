@@ -3,7 +3,7 @@
 
 use pdf_syntax::{FileBytes, SyntaxError};
 
-use super::{DocumentId, Hold, Turn, Viewer};
+use super::{DocumentId, Hold, Standing, Turn, Viewer};
 #[cfg(doc)]
 use crate::Command;
 use crate::command::Purpose;
@@ -36,7 +36,8 @@ impl Viewer {
         };
         let outcome = match (purpose, bytes) {
             (Purpose::ImportData, Some(bytes)) => {
-                interact::import(open, bytes, interact::Arrival::Action)
+                self.import(id, bytes, interact::Arrival::Action, events);
+                return;
             }
             // §12.6.4.4's suspended walk, resumed against the root that arrived.
             (Purpose::TargetRoot, Some(bytes)) => interact::resume_root(open, bytes),
@@ -98,7 +99,6 @@ impl Viewer {
             events.push(refused);
             return;
         }
-        let in_front = self.focused == Some(document);
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
@@ -118,12 +118,162 @@ impl Viewer {
             }
             crate::Answered::Import => interact::Arrival::Action,
         };
-        let outcome = interact::import(open, bytes, arrival);
-        if in_front {
-            self.apply(document, outcome, events);
+        self.import(document, bytes, arrival, events);
+    }
+
+    /// §12.7.6.4's form data, read, asked about once at the reader's level, and applied or held
+    /// (ADRs 8327, 8357; `CLAUDE.md` § *A document's restrictions are the reader's to set*).
+    ///
+    /// Four verdicts and four arms, [`Self::edit`]'s shape: *proceed* applies; *refuse* says why and
+    /// applies nothing; *warn* applies and then says why; *ask* holds the file read — nothing of it
+    /// applied, not one of Table 248's scripts run — for [`crate::Command::Answer`], with the
+    /// question naming every annotation of the page the import would replace.
+    fn import(
+        &mut self,
+        document: DocumentId,
+        bytes: &[u8],
+        arrival: interact::Arrival,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&document) else {
             return;
+        };
+        let (held, outcome) = interact::read_import(open, bytes, arrival);
+        let Some(held) = held else {
+            self.deliver(document, outcome, events);
+            return;
+        };
+        let (operation, standing) = self.import_standing(document, &held);
+        match standing {
+            Standing::Proceed => self.release_import(document, &held, outcome, events),
+            Standing::Refuse(refused) => {
+                self.deliver(document, outcome, events);
+                events.push(refused);
+            }
+            Standing::Warn(notes) => {
+                self.release_import(document, &held, outcome, events);
+                events.push(Event::Warned {
+                    document,
+                    operation,
+                    notes,
+                });
+            }
+            Standing::Ask(notes) => {
+                if let Some(open) = self.documents.get_mut(&document) {
+                    open.asking = Some(crate::open::Held::Import(Box::new(held)));
+                }
+                self.deliver(document, outcome, events);
+                events.push(Event::Asking {
+                    document,
+                    operation,
+                    notes,
+                });
+            }
         }
-        Self::apply_behind(document, open, outcome, events);
+    }
+
+    /// What the reader's levels say of applying `held`, asked once for the whole import.
+    ///
+    /// Its field values are filling in the form, asked as
+    /// [`pdf_model::restriction::Operation::FillInForm`]; its annotations are annotating, asked as
+    /// [`pdf_model::restriction::Operation::Annotate`] with Table 167's bit 8 on every annotation
+    /// of the page a replacement takes away, as a deletion's are (ADR 8125). Where it does both,
+    /// the stricter verdict is the one carried out and a question carries the sentences of both
+    /// (ADR 4007), so a person is asked once.
+    fn import_standing(
+        &self,
+        document: DocumentId,
+        held: &interact::HeldImport,
+    ) -> (pdf_model::restriction::Operation, Standing) {
+        use pdf_model::restriction::{Operation, asserted, locked_in_place};
+        let Some(open) = self.documents.get(&document) else {
+            return (Operation::FillInForm, Standing::Proceed);
+        };
+        let policy = self.restrictions.under(open.restrictions);
+        let fields = held.fills_fields().then(|| {
+            let level = policy.level(Operation::FillInForm).level();
+            let restrictions = asserted(&open.document, Operation::FillInForm, None, None);
+            (
+                Operation::FillInForm,
+                Self::worded(document, Operation::FillInForm, level.verdict(restrictions)),
+            )
+        });
+        let annotations = held.places_annotations().then(|| {
+            let replaced = open.view.import_replacements(&open.document, &held.data);
+            let gone: Vec<pdf_syntax::ObjectId> = replaced
+                .iter()
+                .flat_map(|replacement| replacement.gone.iter().copied())
+                .collect();
+            let mut restrictions = asserted(&open.document, Operation::Annotate, None, None);
+            restrictions.extend(locked_in_place(&open.document, &open.view, &gone));
+            let level = policy.level(Operation::Annotate).level();
+            let standing =
+                match Self::worded(document, Operation::Annotate, level.verdict(restrictions)) {
+                    // The question names what a `yes` takes away (ADR 8327).
+                    Standing::Ask(mut notes) => {
+                        notes.extend(replaced.iter().map(|replacement| {
+                            interact::replacement_sentence(held.word(), replacement, true)
+                        }));
+                        Standing::Ask(notes)
+                    }
+                    other => other,
+                };
+            (Operation::Annotate, standing)
+        });
+        match (fields, annotations) {
+            (Some(fields), Some(annotations)) => super::editing::stricter(fields, annotations),
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => (Operation::FillInForm, Standing::Proceed),
+        }
+    }
+
+    /// The import [`Event::Asking`] held, answered `yes`: the file read when the question was
+    /// asked is the one applied (ADR 8357).
+    pub(super) fn import_answered(
+        &mut self,
+        document: DocumentId,
+        held: &interact::HeldImport,
+        events: &mut Vec<Event>,
+    ) {
+        self.release_import(document, held, interact::Outcome::default(), events);
+    }
+
+    /// Applies an import the reader's level let through, or the person answered `yes` to.
+    fn release_import(
+        &mut self,
+        document: DocumentId,
+        held: &interact::HeldImport,
+        mut outcome: interact::Outcome,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&document) else {
+            return;
+        };
+        let before = open.dirty();
+        interact::apply_import(open, held, &mut outcome);
+        // Its annotations are an entry of the log, which a save writes (ADR 8357).
+        if open.dirty() != before {
+            events.push(Event::Dirty {
+                document,
+                dirty: open.dirty(),
+            });
+        }
+        self.deliver(document, outcome, events);
+    }
+
+    /// An outcome about `document`: the whole of [`Self::apply`] for the document in front, and
+    /// [`Self::apply_behind`] for one behind it.
+    fn deliver(
+        &mut self,
+        document: DocumentId,
+        outcome: interact::Outcome,
+        events: &mut Vec<Event>,
+    ) {
+        if self.focused == Some(document) {
+            self.apply(document, outcome, events);
+        } else if let Some(open) = self.documents.get_mut(&document) {
+            Self::apply_behind(document, open, outcome, events);
+        }
     }
 
     /// [`Command::Unanswered`]: a submission that ended with no form data to import fires the

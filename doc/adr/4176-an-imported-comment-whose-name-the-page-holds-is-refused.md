@@ -1,5 +1,7 @@
 # 4176 — An imported comment whose name the page holds is refused, until it can replace
 
+> **Amended by ADR 8357**: the refusal by name is retired; an imported annotation whose `/NM` the page holds replaces it, asked at the reader's level for annotating.
+
 Session 2435. Status: **accepted**. Context: `doc/questions/A1347` (Q1347 option 3 now, option 1
 later, the owner, 2026-11-29); review 2379 finding N05; ISO 32000-2 Table 166 `/NM`, §12.7.8.3.4,
 §7.5.6.

@@ -298,6 +298,11 @@ impl Open {
                     .view
                     .resize_annotation(&self.document, *annotation, *to);
             }
+            // What the import declined was said when it was applied; a replay reaches the same
+            // outcome and has nobody new to tell.
+            Done::Import { data } => {
+                let _ = self.view.place_imported(&self.document, data);
+            }
         }
     }
 
@@ -364,6 +369,15 @@ impl Open {
         // The formatted value, a value put back and a recalculated total are all ink.
         self.stale();
         Some(committed)
+    }
+
+    /// Logs the annotations an import already placed (`Done::Import`), for
+    /// [`Self::commit_field`]'s reason: the view holds them now, so the entry is logged without
+    /// being applied a second time.
+    pub(crate) fn log_import(&mut self, data: std::sync::Arc<pdf_model::forms_data::FormsData>) {
+        self.log.truncate(self.cursor);
+        self.log.push(Done::Import { data });
+        self.cursor = self.log.len();
     }
 
     /// Abandons what was typed into one field since its last commit, and logs it where there was

@@ -847,6 +847,18 @@ pub(crate) enum Done {
         /// The new rectangle, `[x0, y0, x1, y1]`.
         to: [f32; 4],
     },
+    /// §12.7.8.3.4's annotations of an import the reader's level let through, each replacing the
+    /// page's annotation of the same Table 166 `/NM` (ADR 8357).
+    ///
+    /// Logged after `ViewState::import` placed them, as [`Self::CommitField`] is after its commit,
+    /// and replayed by `ViewState::place_imported` alone: the import's field values and template
+    /// pages are the view's as an action's are and a replay keeps them, so placing the
+    /// annotations is the whole of what a replay has to do again. The data is shared, for
+    /// [`Self::Attach`]'s reason.
+    Import {
+        /// The form data, as read.
+        data: Arc<pdf_model::forms_data::FormsData>,
+    },
 }
 
 impl Done {
@@ -891,7 +903,8 @@ impl Done {
             | Self::State { .. }
             | Self::Delete { .. }
             | Self::Move { .. }
-            | Self::Resize { .. } => None,
+            | Self::Resize { .. }
+            | Self::Import { .. } => None,
         }
     }
 
@@ -912,7 +925,8 @@ impl Done {
             | Self::State { .. }
             | Self::Delete { .. }
             | Self::Move { .. }
-            | Self::Resize { .. } => None,
+            | Self::Resize { .. }
+            | Self::Import { .. } => None,
         }
     }
 }
@@ -1106,6 +1120,11 @@ pub(crate) enum Held {
         /// The same characters in page content order.
         page_order: String,
     },
+    /// §12.7.6.4's form data, read and held before anything of it is applied — asked once, as
+    /// `pdf_model::restriction::Operation::FillInForm` for its fields and
+    /// `pdf_model::restriction::Operation::Annotate` for its annotations and every annotation of
+    /// the page they replace (ADRs 8327, 8357).
+    Import(Box<crate::interact::HeldImport>),
 }
 
 /// A page, interpreted.

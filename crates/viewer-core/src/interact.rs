@@ -1135,7 +1135,7 @@ fn request_file(open: &mut Open, import: &ImportData, outcome: &mut Outcome) {
         .push((Purpose::ImportData, import.file.clone()));
 }
 
-/// Where the form data [`import`] applies came from, which is the word its sentences begin with.
+/// Where the form data [`apply_import`] applies came from, which is the word its sentences begin with.
 ///
 /// Both routes end in the same import — §12.7.6.2 says a submission's answer is incorporated "into
 /// the interactive form", which is what §12.7.6.4's action does with a file — but a person reading
@@ -1173,21 +1173,66 @@ impl Arrival {
     }
 }
 
-/// Applies §12.7.6.4's form data from bytes the host supplied, in either format the clause names.
+/// §12.7.6.4's form data, read and not yet applied: what an import is held as while the reader's
+/// level is asked about it (ADRs 8327, 8357).
+///
+/// Everything the answer releases is decided here, before the question: the file is read, its
+/// identifier compared and its statuses said, so that a `yes` applies exactly the file the person
+/// was asked about and a `no` leaves nothing of it behind — no field value, no annotation and no
+/// Table 248 script run.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HeldImport {
+    /// The file's name, which the sentences say.
+    pub(crate) file: String,
+    /// Which action's result it is.
+    pub(crate) arrival: Arrival,
+    /// The form data, shared with the log entry its annotations become.
+    pub(crate) data: Arc<pdf_model::forms_data::FormsData>,
+}
+
+impl HeldImport {
+    /// Whether applying it fills in a field: Table 246's `/Fields`, in this file or one it embeds.
+    pub(crate) fn fills_fields(&self) -> bool {
+        self.data.files().iter().any(|file| !file.fields.is_empty())
+    }
+
+    /// Whether applying it places an annotation: Table 246's `/Annots`, likewise.
+    pub(crate) fn places_annotations(&self) -> bool {
+        self.data
+            .files()
+            .iter()
+            .any(|file| !file.annotations.is_empty())
+    }
+
+    /// The word in front of every sentence about it.
+    pub(crate) const fn word(&self) -> &'static str {
+        self.arrival.word()
+    }
+}
+
+/// Reads §12.7.6.4's form data from bytes the host supplied, in either format the clause names,
+/// and says what the file says of itself; [`apply_import`] applies it once the reader's level has
+/// let it through.
 ///
 /// Which reader is chosen is the file *name*'s answer and not the bytes', because that is the only
 /// answer either clause gives: `pdf_model::action::data_format` reads §12.7.8.1's extension for
 /// both §12.7.6.4's action and Annex O's `fdf` parameter, and whichever reader it picks then says
 /// for itself whether the bytes were that format. The two meet at `FormsData`, so everything below
 /// this — the `/ID` comparison, the `owed` sentences, `ViewState::import` — is written once.
-pub(crate) fn import(open: &mut Open, bytes: &[u8], arrival: Arrival) -> Outcome {
+///
+/// `None` is a file that could not be read, or no import waiting, and the outcome says why.
+pub(crate) fn read_import(
+    open: &mut Open,
+    bytes: &[u8],
+    arrival: Arrival,
+) -> (Option<HeldImport>, Outcome) {
     use pdf_model::action::DataFormat;
     use pdf_model::forms_data::FormsData;
 
     let word = arrival.word();
     let mut outcome = Outcome::default();
     let Some(import) = open.importing.take() else {
-        return outcome;
+        return (None, outcome);
     };
     let data = if import.format == DataFormat::Xfdf {
         match pdf_model::xfdf::read(bytes) {
@@ -1196,7 +1241,7 @@ pub(crate) fn import(open: &mut Open, bytes: &[u8], arrival: Arrival) -> Outcome
                 outcome
                     .notes
                     .push(format!("{word}: {}: {error}", import.file));
-                return outcome;
+                return (None, outcome);
             }
         }
     } else {
@@ -1206,7 +1251,7 @@ pub(crate) fn import(open: &mut Open, bytes: &[u8], arrival: Arrival) -> Outcome
                 outcome
                     .notes
                     .push(format!("{word}: cannot read {}: {error}", import.file));
-                return outcome;
+                return (None, outcome);
             }
         };
         match FormsData::read(&opened) {
@@ -1215,7 +1260,7 @@ pub(crate) fn import(open: &mut Open, bytes: &[u8], arrival: Arrival) -> Outcome
                 outcome
                     .notes
                     .push(format!("{word}: {}: {error}", import.file));
-                return outcome;
+                return (None, outcome);
             }
         }
     };
@@ -1237,20 +1282,72 @@ pub(crate) fn import(open: &mut Open, bytes: &[u8], arrival: Arrival) -> Outcome
     for owed in &data.owed {
         outcome.notes.push(format!("{word}: not applied — {owed}"));
     }
+    let held = HeldImport {
+        file: import.file,
+        arrival,
+        data: Arc::new(data),
+    };
+    (Some(held), outcome)
+}
 
-    let applied = open.view.import(&open.document, &data);
+/// The sentence naming one annotation of the page an import replaces, or would.
+///
+/// `asked` words it for the question a `yes` answers, before anything is replaced.
+pub(crate) fn replacement_sentence(
+    word: &str,
+    replaced: &pdf_model::view::Replacement,
+    asked: bool,
+) -> String {
+    let taken = replaced.gone.len().saturating_sub(1);
+    let with = if taken == 0 {
+        String::new()
+    } else {
+        format!(", with {taken} annotation(s) of its popup and thread")
+    };
+    format!(
+        "{word}: the annotation named {:?} (/NM) on page {} {} by the imported one of that \
+         name{with} (Table 166)",
+        replaced.name,
+        replaced.page.saturating_add(1),
+        if asked {
+            "would be replaced"
+        } else {
+            "is replaced"
+        }
+    )
+}
+
+/// Applies a [`HeldImport`] the reader's level let through, into `outcome`.
+///
+/// The field values and template pages are this view's at once, as an action's are, and stand
+/// under a person's typing (ADR 1661). The annotations are an entry of the edit log as well
+/// (`Done::Import`), because an undo or a redo replays the log onto a view with every addition
+/// cleared, and an import outside it would be taken away by the first undo of anything after it
+/// (ADR 8357). Each annotation of the page it replaced is said, one sentence each.
+pub(crate) fn apply_import(open: &mut Open, held: &HeldImport, outcome: &mut Outcome) {
+    let word = held.word();
+    let applied = open.view.import(&open.document, &held.data);
+    if applied.annotations > 0 {
+        open.log_import(Arc::clone(&held.data));
+    }
     outcome.notes.push(
-        arrival.applied(
+        held.arrival.applied(
             // Every file the import applied, which Table 246's `/EmbeddedFDFs` can make more than
             // one (ADR 1185).
-            data.files()
+            held.data
+                .files()
                 .iter()
                 .map(|file| file.fields.len())
                 .sum::<usize>(),
-            &import.file,
+            &held.file,
             applied.widgets,
         ),
     );
+    for replaced in &applied.replaced {
+        outcome
+            .notes
+            .push(replacement_sentence(word, replaced, false));
+    }
     for name in &applied.unmatched {
         outcome
             .notes
@@ -1278,8 +1375,7 @@ pub(crate) fn import(open: &mut Open, bytes: &[u8], arrival: Arrival) -> Outcome
     // §12.7.8's values are what §12.7.4.3 lays out, so a successful import changes this page's
     // ink.
     outcome.redraw = true;
-    request_named_page(open, &mut outcome);
-    outcome
+    request_named_page(open, outcome);
 }
 
 /// §12.6.4.4's embedded go-to, the one action that changes the document.

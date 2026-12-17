@@ -1094,7 +1094,7 @@ cd fuzz && cargo +nightly fuzz run media_h264 -- -max_total_time=600 -rss_limit_
   # and its planes its size's. Seeded by `fuzz/seeds.sh` with `PDF_MEDIA_H264_STREAMS` set: the
   # first 64 KiB of each of ITU-T H.264.1's streams, fetched by `tools/fetch-h264-conformance.sh`.
 cd fuzz && cargo +nightly fuzz run fetched_import -- -max_total_time=1200 -rss_limit_mb=2048 -timeout=20
-  # a server's answer as a host hands it over, `Command::Respond` into `interact::import` (ADR
+  # a server's answer as a host hands it over, `Command::Respond` into `interact::read_import` (ADR
   # 1527): Annex O's `fdf` fetched, or §12.7.6.2's submission answered, against a form with a field
   # tree, a check box, a choice and a template, in front or behind. Every answer is said, and said
   # about the document it names. Seeded by `fuzz/seed_fetched_import.py` under eight routes each.

@@ -1,5 +1,7 @@
 # 8327 — An imported comment's replacement waits for the import to ask the reader's level
 
+> **Amended by ADR 8357**: the held import is built, and option 1 with it.
+
 Session 3015. Status: **accepted; nothing built**. Context: `doc/questions/A1347` (option 3 now,
 option 1 later), ADR 4176, ADR 8125 (deletion's standing). Clauses: ISO 32000-2 Table 166 `/NM`,
 §12.7.8.3.4, §7.5.6.

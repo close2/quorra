@@ -284,7 +284,10 @@ and where is it kept?
    `editing.rs::read_only_standing` asks `Operation::ChangeReadOnly` at its own level wherever
    `restriction::read_only` finds the field or the annotation marked read-only. The stricter of the
    two verdicts is the one carried out (`editing.rs::stricter`, ADR 4007): proceed, refuse with a
-   sentence, warn, or ask (ADR 0212). Neither is a refusal hard-coded at the field.
+   sentence, warn, or ask (ADR 0212). Neither is a refusal hard-coded at the field. An import's values
+   are asked `Operation::FillInForm` the same way, once for the whole file and before any of it is
+   applied, the file held for a `Command::Answer` under *ask*
+   (`crates/viewer-core/src/viewer/outcomes.rs`'s `import`, ADR 8357).
 2. **It resolves the edit and logs it.** `crates/viewer-core/src/open.rs::Done` is what was *done*,
    as opposed to what was asked; `Open::commit` (`crates/viewer-core/src/open/edits.rs`) applies the entry to the view state and pushes it, so
    that an undo and a redo replay the log (ADR 1787), and marks the page stale. An undo stops only
@@ -606,7 +609,8 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    writers in `writing.rs`, every annotation a person or an import added (`write_additions`, the
    host's `/M` only on what a person made or retyped, ADR 7989), a free text note
    of the file's own that a person retyped (`write_retypings`), every annotation a person moved,
-   resized or deleted (`write_rearrangements`: the annotation again under its own number, or the
+   resized or deleted, or an import replaced under its Table 166 `/NM` (ADR 8357)
+   (`write_rearrangements`: the annotation again under its own number, or the
    page's `/Annots` without it, its objects marked free and its §14.7.5.3 object reference taken out
    of its structure element — found through its `/StructParent`, or searched for from the root where
    no key leads to it, a reference held by an element written inline taken out by writing the

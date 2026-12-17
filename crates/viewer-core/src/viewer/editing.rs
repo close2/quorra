@@ -572,15 +572,7 @@ impl Viewer {
             }
             // Nothing to commit: a save changes no document. The `yes` releases the file the
             // question named, found again by the key the person chose (2316-R07).
-            Held::Extract { name } => {
-                let found = super::answers::attachments_in_view(open)
-                    .into_iter()
-                    .find(|file| file.name == name);
-                if let Some(file) = found {
-                    let holder = super::answers::collection_frame(open).unwrap_or(&open.document);
-                    hand_over(document, Extraction::Asked, holder, &file, None, events);
-                }
-            }
+            Held::Extract { name } => extract_granted(document, open, &name, events),
             // Nothing to commit: handing a clip over changes no document (ADR 1961).
             Held::Media {
                 content_type,
@@ -601,6 +593,7 @@ impl Viewer {
             }
             // The click on a read-only annotation the person was asked about (ADR 4177).
             held @ Held::Press { .. } => self.press_granted(document, &held, events),
+            Held::Import(held) => self.import_answered(document, &held, events),
         }
     }
 
@@ -1241,12 +1234,24 @@ fn xfa_invalid(id: DocumentId, invalid: Vec<Vec<String>>) -> impl Iterator<Item 
     })
 }
 
+/// The file a `yes` to [`crate::open::Held::Extract`] releases, found again by the key the person
+/// chose (2316-R07).
+fn extract_granted(document: DocumentId, open: &Open, name: &str, events: &mut Vec<Event>) {
+    let found = super::answers::attachments_in_view(open)
+        .into_iter()
+        .find(|file| file.name == name);
+    if let Some(file) = found {
+        let holder = super::answers::collection_frame(open).unwrap_or(&open.document);
+        hand_over(document, Extraction::Asked, holder, &file, None, events);
+    }
+}
+
 /// The stricter of two verdicts on one edit, with the operation it is about: a refusal over a
 /// question, a question over a warning, a warning over going ahead (ADR 4007).
 ///
 /// Where both are of one kind the edit's own operation names it and the sentences of both are
 /// carried, so that a person asked once is told every restriction the answer releases.
-fn stricter(
+pub(super) fn stricter(
     (first, mine): (pdf_model::restriction::Operation, Standing),
     (second, theirs): (pdf_model::restriction::Operation, Standing),
 ) -> (pdf_model::restriction::Operation, Standing) {

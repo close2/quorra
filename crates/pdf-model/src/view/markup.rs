@@ -8,7 +8,7 @@ use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use super::annotations::rectangle_covers;
 use super::fields::widgets_at;
-use super::{Added, Imported, Markup, ViewState};
+use super::{Added, Imported, Markup, Replacement, ViewState};
 
 impl ViewState {
     /// Places §12.7.8.3.4's annotations on the pages Table 254's `/Page` names.
@@ -53,90 +53,103 @@ impl ViewState {
             return;
         }
         let pages = crate::Pages::new(document);
+        let mut named = Vec::new();
         for file in files {
-            self.place_file_annotations(document, &pages, &file.annotations, outcome);
+            self.place_file_annotations(document, &pages, &file.annotations, &mut named, outcome);
         }
+    }
+
+    /// §12.7.8.3.4's annotations alone, placed as [`Self::import`] places them: what a host's edit
+    /// log replays to put an import's annotations back after an undo or a redo cleared every
+    /// addition, without importing the field values and template pages a second time (ADR 8357).
+    pub fn place_imported(
+        &mut self,
+        document: &Document,
+        data: &crate::forms_data::FormsData,
+    ) -> Imported {
+        let mut outcome = Imported::default();
+        self.place_annotations(document, data, &mut outcome);
+        outcome
+    }
+
+    /// The annotations of this document's pages that importing `data` would replace, asked without
+    /// changing anything: what a host asks the reader's level about before it applies the import,
+    /// Table 167's bit 8 on every annotation each replacement takes away among it (ADRs 8327,
+    /// 8357).
+    #[must_use]
+    pub fn import_replacements(
+        &self,
+        document: &Document,
+        data: &crate::forms_data::FormsData,
+    ) -> Vec<Replacement> {
+        let pages = crate::Pages::new(document);
+        let mut named = Vec::new();
+        let mut unsaid = Imported::default();
+        data.files()
+            .iter()
+            .flat_map(|file| {
+                self.targets(document, &pages, &file.annotations, &mut named, &mut unsaid)
+            })
+            .filter_map(|target| target?.replaces)
+            .collect()
     }
 
     /// Places one file's annotations, and writes the links between them as references.
     ///
-    /// Three passes, because an annotation may name one later in the list: which are placed and on
-    /// which page; which popups lose their parent to a refusal and are refused with it; and only
-    /// then the writing, when every placed annotation has the object it will be saved under.
-    /// Table 172's `/Popup` and Table 186's `/Parent` become references to those objects, and
-    /// Table 172's `/IRT` becomes one to the annotation its text string names (ADR 1297).
+    /// Four steps, because an annotation may name one later in the list: which are placed and on
+    /// which page; the page's annotations they replace, taken away; which popups lose their parent
+    /// to a refusal and are refused with it; and only then the writing, when every placed
+    /// annotation has the object it will be saved under. Table 172's `/Popup` and Table 186's
+    /// `/Parent` become references to those objects, and Table 172's `/IRT` becomes one to the
+    /// annotation its text string names (ADR 1297).
     fn place_file_annotations(
         &mut self,
         document: &Document,
         pages: &crate::Pages<'_>,
         annotations: &[crate::forms_data::FdfAnnotation],
+        named: &mut Vec<(ObjectId, String)>,
         outcome: &mut Imported,
     ) {
-        let mut target: Vec<Option<ObjectId>> = vec![None; annotations.len()];
-        for (index, annotation) in annotations.iter().enumerate() {
-            // A popup the file carried beside its parent states the parent's page where it
-            // states none of its own, which `forms_data` has already filled in.
-            let (Some(ordinal), Some(_)) = (annotation.page, annotation.dictionary.as_ref()) else {
-                // Both absences are already named on `FormsData::owed`, which is the list a host
-                // prints; saying them twice would double every line a person reads.
+        let mut target = self.targets(document, pages, annotations, named, outcome);
+        // A replacement's deletion may already have been taken by an earlier one's — a reply in
+        // the thread of an annotation replaced before it — and then there is nothing left to take.
+        let mut taken: Vec<ObjectId> = Vec::new();
+        for slot in &mut target {
+            let Some(replaces) = slot.as_mut().and_then(|placed| placed.replaces.as_mut()) else {
                 continue;
             };
-            if let Some(subtype) = annotation.subtype.as_deref()
-                && EXCLUDED_FDF_SUBTYPES.contains(&subtype)
-            {
-                outcome.refused.push(format!(
-                    "an FDF annotation of subtype {subtype}, which Table 246 excludes from an \
-                     FDF file"
-                ));
-                continue;
-            }
-            let Some(page) = pages.get(ordinal).and_then(|page| page.id) else {
-                outcome.refused.push(format!(
-                    "an FDF annotation names page {ordinal}, which this document has not got"
-                ));
-                continue;
-            };
-            // Table 166's `/NM` is unique "among all the annotations on its page", so a name the
-            // page already holds — in the file, among what was added before, or earlier in this
-            // import — is refused by name rather than placed as a second annotation under it
-            // (`doc/questions/A1347` option 3). Replacing the holder in place, as §7.5.6 would
-            // let an update do, waits for the deletion of an annotation and is ADR 4176's.
-            if let Some(name) = annotation.dictionary.as_ref().and_then(stated_name) {
-                let earlier = annotations[..index].iter().zip(&target).any(|(other, on)| {
-                    *on == Some(page)
-                        && other.dictionary.as_ref().and_then(stated_name).as_ref() == Some(&name)
-                });
-                if earlier || self.page_holds_name(document, page, &name) {
-                    outcome.refused.push(format!(
-                        "an imported annotation is named {name:?} (/NM), which page {ordinal} \
-                         already holds, and Table 166 makes the name unique on its page"
-                    ));
-                    continue;
+            if !taken.contains(&replaces.annotation) {
+                match self.remove_annotation(document, replaces.annotation) {
+                    Ok(gone) => replaces.gone = gone,
+                    // `targets` asked `Self::removal` of this same state, less only what the
+                    // deletions before this one took, so a refusal here is one no deletion
+                    // can have caused; it is said rather than assumed away.
+                    Err(refusal) => {
+                        outcome.refused.push(format!(
+                            "an imported annotation named {:?} (/NM) was not placed: the \
+                             annotation page {} holds under that name could not be taken away \
+                             ({refusal})",
+                            replaces.name, replaces.page
+                        ));
+                        *slot = None;
+                        continue;
+                    }
                 }
             }
-            target[index] = Some(page);
+            taken.extend(replaces.gone.iter().copied());
         }
-        // A popup exists to show its parent's text (§12.5.6.14), so one whose parent was refused
-        // has nothing to show and is refused with it rather than left as a window of nobody's.
-        for (index, annotation) in annotations.iter().enumerate() {
-            if target[index].is_some()
-                && annotation
-                    .parent
-                    .is_some_and(|parent| target.get(parent).copied().flatten().is_none())
-            {
-                target[index] = None;
-                outcome.refused.push(
-                    "an FDF popup annotation whose parent annotation was not placed".to_owned(),
-                );
-            }
-        }
+        refuse_orphaned_popups(annotations, &mut target, outcome);
         let placed: Vec<Option<(ObjectId, ObjectId)>> = target
             .iter()
-            .map(|page| page.map(|page| (self.allocate(document), page)))
+            .map(|slot| {
+                slot.as_ref()
+                    .map(|placed| (self.allocate(document), placed.page))
+            })
             .collect();
         let link = |at: Option<usize>| at.and_then(|at| placed.get(at).copied().flatten());
         for (index, annotation) in annotations.iter().enumerate() {
-            let (Some((id, page)), Some(dict)) = (placed[index], annotation.dictionary.as_ref())
+            let (Some(Some((id, page))), Some(dict)) =
+                (placed.get(index).copied(), annotation.dictionary.as_ref())
             else {
                 continue;
             };
@@ -161,29 +174,129 @@ impl ViewState {
                 retyped: false,
             });
             outcome.annotations = outcome.annotations.saturating_add(1);
+            if let Some(replaces) = target
+                .get_mut(index)
+                .and_then(Option::take)
+                .and_then(|placed| placed.replaces)
+            {
+                outcome.replaced.push(replaces);
+            }
         }
     }
 
-    /// Whether an annotation on `page` — the file's own, or one added this viewing session — is
-    /// named `name` by Table 166's `/NM`.
-    fn page_holds_name(&self, document: &Document, page: ObjectId, name: &str) -> bool {
-        let named = |dict: &Dictionary| stated_name(dict).as_deref() == Some(name);
-        if self
-            .added
-            .iter()
-            .any(|added| added.page == page && named(&added.dict))
-        {
-            return true;
+    /// Where each of one file's annotations goes, and what of the page it replaces, decided
+    /// without changing anything: `None` for an annotation refused, its reason on `outcome`.
+    ///
+    /// Table 166's `/NM` is unique "among all the annotations on its page". An imported annotation
+    /// naming one the page holds — the file's own, or one added this viewing session — replaces
+    /// it, the owner's option 1 of `doc/questions/A1347`: §7.5.6's update deletes the page's and
+    /// adds the imported one, and the deletion takes the popup and the thread
+    /// [`Self::remove_annotation`] takes. One naming an annotation placed earlier **in this
+    /// import** is refused by name: there the file contradicts itself, and neither of its two is
+    /// the page's to keep (ADR 8357). `named` carries the names this import has placed, across
+    /// Table 246's embedded files.
+    fn targets(
+        &self,
+        document: &Document,
+        pages: &crate::Pages<'_>,
+        annotations: &[crate::forms_data::FdfAnnotation],
+        named: &mut Vec<(ObjectId, String)>,
+        outcome: &mut Imported,
+    ) -> Vec<Option<Target>> {
+        let mut target: Vec<Option<Target>> = Vec::with_capacity(annotations.len());
+        for annotation in annotations {
+            target.push(self.target(document, pages, annotation, named, outcome));
         }
-        let stated = document.get(page);
-        let Some(page) = stated.as_dict() else {
-            return false;
+        refuse_orphaned_popups(annotations, &mut target, outcome);
+        target
+    }
+
+    /// [`Self::targets`] for one annotation.
+    fn target(
+        &self,
+        document: &Document,
+        pages: &crate::Pages<'_>,
+        annotation: &crate::forms_data::FdfAnnotation,
+        named: &mut Vec<(ObjectId, String)>,
+        outcome: &mut Imported,
+    ) -> Option<Target> {
+        // A popup the file carried beside its parent states the parent's page where it states
+        // none of its own, which `forms_data` has already filled in. Both absences are already
+        // named on `FormsData::owed`, which is the list a host prints; saying them twice would
+        // double every line a person reads.
+        let (Some(ordinal), Some(dict)) = (annotation.page, annotation.dictionary.as_ref()) else {
+            return None;
         };
-        let annots = crate::annotation::page_annots(document, page);
-        annots.as_array().is_some_and(|annots| {
-            annots
-                .iter()
-                .any(|entry| document.resolve(entry).as_dict().is_some_and(named))
+        if let Some(subtype) = annotation.subtype.as_deref()
+            && EXCLUDED_FDF_SUBTYPES.contains(&subtype)
+        {
+            outcome.refused.push(format!(
+                "an FDF annotation of subtype {subtype}, which Table 246 excludes from an FDF file"
+            ));
+            return None;
+        }
+        let Some((page_id, page)) = pages
+            .get(ordinal)
+            .and_then(|page| page.id.map(|id| (id, page)))
+        else {
+            outcome.refused.push(format!(
+                "an FDF annotation names page {ordinal}, which this document has not got"
+            ));
+            return None;
+        };
+        let Some(name) = stated_name(dict) else {
+            return Some(Target {
+                page: page_id,
+                replaces: None,
+            });
+        };
+        if named
+            .iter()
+            .any(|(on, earlier)| *on == page_id && *earlier == name)
+        {
+            outcome.refused.push(format!(
+                "an imported annotation is named {name:?} (/NM), which an annotation earlier in \
+                 this import already names on page {ordinal}, and Table 166 makes the name unique \
+                 on its page"
+            ));
+            return None;
+        }
+        let holder = self
+            .shown_on(document, &page)
+            .into_iter()
+            .find(|(_, shown)| stated_name(shown).as_deref() == Some(name.as_str()));
+        let replaces = match holder {
+            None => None,
+            Some((Some(held), _)) => match self.removal(document, held) {
+                Ok((_, gone)) => Some(Replacement {
+                    name: name.clone(),
+                    page: ordinal,
+                    annotation: held,
+                    gone,
+                }),
+                Err(refusal) => {
+                    outcome.refused.push(format!(
+                        "an imported annotation is named {name:?} (/NM), which page {ordinal} \
+                         already holds, and that annotation cannot be replaced: {refusal}"
+                    ));
+                    return None;
+                }
+            },
+            // §7.3.10 lets `/Annots` state an annotation directly, and §7.5.6's update can delete
+            // only an object: a direct one has no object to free (ADR 8165).
+            Some((None, _)) => {
+                outcome.refused.push(format!(
+                    "an imported annotation is named {name:?} (/NM), which page {ordinal} already \
+                     holds on an annotation its /Annots states directly, which an update cannot \
+                     take away"
+                ));
+                return None;
+            }
+        };
+        named.push((page_id, name));
+        Some(Target {
+            page: page_id,
+            replaces,
         })
     }
 
@@ -817,6 +930,40 @@ impl ViewState {
     /// existing, and this is a statement about one that exists either way.
     pub fn clear_all_free_text(&mut self) {
         self.retyped.clear();
+    }
+}
+
+/// Where one imported annotation goes: its page, and the page's annotation it replaces.
+#[derive(Debug, Clone)]
+struct Target {
+    /// The page Table 254's `/Page` names.
+    page: ObjectId,
+    /// The annotation of that page stating the same Table 166 `/NM`, where one does.
+    replaces: Option<Replacement>,
+}
+
+/// Refuses each popup whose parent annotation is not placed.
+///
+/// A popup exists to show its parent's text (§12.5.6.14), so one whose parent was refused has
+/// nothing to show and is refused with it rather than left as a window of nobody's.
+fn refuse_orphaned_popups(
+    annotations: &[crate::forms_data::FdfAnnotation],
+    target: &mut [Option<Target>],
+    outcome: &mut Imported,
+) {
+    for (index, annotation) in annotations.iter().enumerate() {
+        let orphaned = annotation
+            .parent
+            .is_some_and(|parent| target.get(parent).is_none_or(Option::is_none));
+        if let Some(slot) = target.get_mut(index)
+            && slot.is_some()
+            && orphaned
+        {
+            *slot = None;
+            outcome
+                .refused
+                .push("an FDF popup annotation whose parent annotation was not placed".to_owned());
+        }
     }
 }
 

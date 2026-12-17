@@ -909,6 +909,29 @@ pub struct Imported {
     /// file to ask for; a caller with no filesystem turns each of these into a refusal by
     /// declining, which [`ViewState::decline_named_pages`] words. ADR 1239.
     pub awaiting: Vec<String>,
+    /// The page's annotations §12.7.8.3.4's import took away, each for an imported one stating the
+    /// same Table 166 `/NM` (ADR 8357). Every one of them is also counted in
+    /// [`Self::annotations`], since the imported annotation was placed.
+    pub replaced: Vec<Replacement>,
+}
+
+/// One annotation of a page that an imported annotation replaces, because both state the same Table
+/// 166 `/NM`: "a text string uniquely identifying it among all the annotations on its page".
+///
+/// What [`ViewState::import_replacements`] answers before an import is applied, so that a host can
+/// ask the reader's level about every annotation the import would take away, and what
+/// [`Imported::replaced`] answers after it (ADRs 8327, 8357).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replacement {
+    /// The name both state.
+    pub name: String,
+    /// The page, by Table 254's ordinal, where page 0 is the first.
+    pub page: usize,
+    /// The annotation the page holds under that name.
+    pub annotation: ObjectId,
+    /// Everything [`ViewState::remove_annotation`] takes with it: the annotation, its popup and
+    /// its thread (§12.5.6.2, Table 172 `/IRT`).
+    pub gone: Vec<ObjectId>,
 }
 
 /// A page §12.7.8.3.3's import has added to the document.

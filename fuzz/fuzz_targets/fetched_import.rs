@@ -6,11 +6,11 @@
 //! chose to open; a server's body is whatever the server sent, under whatever `Content-Type` it
 //! claimed, to a request a *document* caused. `forms_data` and `xfdf` fuzz the two readers on their
 //! own, against a target with no fields or with one. This target fuzzes what a host does with the
-//! bytes: `viewer_core::Viewer::handle` on `Command::Respond`, which reaches `interact::import` —
-//! the reader the name chose, §14.4's identifier comparison, Table 246's `/Status`,
-//! `ViewState::import` against a form with a field tree, a check box, a choice and a §12.7.7
-//! template, the page count a template moves, and the outcome applied to the document in front or
-//! to one behind it.
+//! bytes: `viewer_core::Viewer::handle` on `Command::Respond`, which reaches `interact::read_import`
+//! and, once the reader's level lets it through, `interact::apply_import` — the reader the name
+//! chose, §14.4's identifier comparison, Table 246's `/Status`, `ViewState::import` against a form
+//! with a field tree, a check box, a choice and a §12.7.7 template, the page count a template
+//! moves, and the outcome applied to the document in front or to one behind it.
 //!
 //! The first byte chooses the route; the rest is the body:
 //!
@@ -22,7 +22,7 @@
 //! Beyond never panicking, two properties, both ADR 1527's:
 //!
 //! - **The answer is said.** Every answer to an open document ends in at least one sentence about
-//!   that document — what was imported, or why nothing could be — because `interact::import`
+//!   that document — what was imported, or why nothing could be — because `interact::read_import`
 //!   returning nothing would be a network answer dropped in silence.
 //! - **The answer is said about the document it names, and only that one.** No sentence the answer
 //!   causes is reported against the other document, whichever is in front (trap 104).

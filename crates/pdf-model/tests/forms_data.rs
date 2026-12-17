@@ -2324,11 +2324,12 @@ fn an_fdf_annotation_naming_a_page_this_document_has_not_got_is_refused() {
 }
 
 /// ISO 32000-2 §12.5.2: Table 166's `/NM` is "\[t]he annotation name, a text string uniquely
-/// identifying it among all the annotations on its page", so an imported annotation whose name the
-/// page already holds — in the file, among what was added before, or earlier in the same import —
-/// is refused by name rather than placed beside it (A1347 option 3, ADR 4176).
+/// identifying it among all the annotations on its page". Two annotations of one import naming one
+/// name contradict the table in the file itself, and the second is refused by name; a name the page
+/// holds on a widget names its form field's annotation, which no import takes away (§12.5.6.19), so
+/// that one is refused by name too (ADR 8357).
 #[test]
-fn an_imported_annotation_whose_name_the_page_holds_is_refused_by_name() {
+fn an_imported_annotation_whose_name_cannot_be_replaced_is_refused_by_name() {
     let named = String::from_utf8(form())
         .expect("the fixture is ASCII")
         .replace("/T (name) /V", "/T (name) /NM (taken) /V");
@@ -2341,33 +2342,68 @@ fn an_imported_annotation_whose_name_the_page_holds_is_refused_by_name() {
          /Rect [10 70 190 95] >> ] >>",
     ))
     .expect("an FDF catalog");
+    assert_eq!(view.import_replacements(&document, &data), Vec::new());
     let outcome = view.import(&document, &data);
     assert_eq!(outcome.annotations, 1, "{outcome:?}");
+    assert!(outcome.replaced.is_empty(), "{outcome:?}");
     assert_eq!(outcome.refused.len(), 2, "{:?}", outcome.refused);
     assert!(
-        outcome
-            .refused
-            .iter()
-            .all(|refused| refused.contains("/NM")),
+        outcome.refused[0].contains("\"taken\"") && outcome.refused[0].contains("widget"),
         "{:?}",
         outcome.refused
     );
     assert!(
-        outcome.refused[0].contains("\"taken\""),
+        outcome.refused[1].contains("\"fresh\"")
+            && outcome.refused[1].contains("earlier in this import"),
         "{:?}",
         outcome.refused
     );
-    assert!(
-        outcome.refused[1].contains("\"fresh\""),
-        "{:?}",
-        outcome.refused
-    );
+}
 
-    // The same file again: what the first import placed is on the page now.
-    let again = view.import(&document, &data);
-    assert_eq!(again.annotations, 0, "{again:?}");
-    assert_eq!(again.refused.len(), 3, "{:?}", again.refused);
+/// ISO 32000-2 §12.7.8.3.4 with Table 166's `/NM`: an imported annotation naming one the page
+/// already holds replaces it — the owner's option 1 of `doc/questions/A1347` (ADR 8357) — so the
+/// same file imported twice leaves one annotation under the name, the second import's, and says
+/// which annotation it replaced. The replacement is asked about before it is made:
+/// `import_replacements` names it without changing anything.
+#[test]
+fn an_imported_annotation_whose_name_the_page_holds_replaces_it() {
+    let document = Document::open(form()).expect("the fixture is a valid PDF");
+    let mut view = ViewState::of(&document);
+    let first = FormsData::read(&fdf(
+        "<< /Annots [ << /Type /Annot /Subtype /Square /Page 0 /NM (box) \
+         /Rect [10 70 190 95] /Contents (first) >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    let outcome = view.import(&document, &first);
+    assert_eq!((outcome.annotations, outcome.replaced.len()), (1, 0));
+    let held = view.additions()[0].id;
+
+    let second = FormsData::read(&fdf(
+        "<< /Annots [ << /Type /Annot /Subtype /Square /Page 0 /NM (box) \
+         /Rect [20 70 190 95] /Contents (second) >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    let asked = view.import_replacements(&document, &second);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        (asked[0].name.as_str(), asked[0].page, asked[0].annotation),
+        ("box", 0, held)
+    );
+    assert_eq!(view.additions().len(), 1, "asking changes nothing");
+
+    let again = view.import(&document, &second);
+    assert_eq!(again.annotations, 1, "{again:?}");
+    assert!(again.refused.is_empty(), "{:?}", again.refused);
+    assert_eq!(again.replaced, asked);
     assert_eq!(view.additions().len(), 1);
+    assert_eq!(
+        view.additions()[0]
+            .dict
+            .get("Contents")
+            .and_then(pdf_syntax::Object::as_string),
+        Some(&b"second"[..]),
+        "the page's annotation under the name is the second import's"
+    );
 }
 
 /// Table 249's `/A` and `/AA` replace the widget's corresponding entries, and §12.6.3's Table 197
