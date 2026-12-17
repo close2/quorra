@@ -436,7 +436,8 @@ in a form the page skipped or in a form a skipped form invokes, a sequence whose
 form, image or annotation it skipped — is not in the tree at all, its descendants with it, so its
 `/T` or `/Alt` is not announced over content nobody is shown
 (`crates/viewer-core/src/accessibility.rs::withhold_hidden`, ADRs 7189, 7213 and 7286); turning the
-layer on brings it back.
+layer on brings it back. An annotation a person deleted is withheld the same way, its object reference
+being what the save takes out of the element (`crates/viewer-core/src/viewer/accessibility.rs`, ADR 8165).
 
 ```mermaid
 flowchart TD
@@ -467,7 +468,7 @@ flowchart TD
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
 `crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
-ADR 7149, ADR 7189, ADR 7213 and ADR 7286. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 7149, ADR 7189, ADR 7213, ADR 7286 and ADR 8165. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will, through `quorra_pointer`.
 

@@ -53,7 +53,7 @@ pub use annotations::{
     annotation_at, annotation_interacts, annotation_present, hover_changes_appearance, link_at,
     press_changes_appearance,
 };
-pub use comments::{CommentState, RearrangeRefusal, ReplyRefusal};
+pub use comments::{CommentState, Placement, RearrangeRefusal, ReplyRefusal};
 pub use field_name::{
     FieldAddress, FieldTable, FieldTableIter, NameLinks, NameLinksReader, QualifiedName,
     UnwrittenLink,
@@ -386,14 +386,14 @@ pub struct ViewState {
     /// person removed (ADR 8125). An annotation this session added is dropped from `added`
     /// instead, since nothing of it was ever in the file.
     removed: BTreeMap<ObjectId, ObjectId>,
-    /// How far a person moved each annotation the file states, in default user space, summed
-    /// over every move of it this viewing session.
+    /// Where a person moved or resized each annotation the file states: one [`Placement`] in
+    /// default user space, composed over every move and resize of it this viewing session.
     ///
-    /// A translation rather than a rectangle, because Table 166's `/Rect` is not the only entry
-    /// that places an annotation: Table 179's `/QuadPoints`, Table 181's `/Vertices` and the others
-    /// [`comments::translated`] lists move with it, each in the page's default user space. An
-    /// annotation this session added is translated in `added` instead (ADR 8126).
-    moved: BTreeMap<ObjectId, [f32; 2]>,
+    /// A map rather than a rectangle, because Table 166's `/Rect` is not the only entry that places
+    /// an annotation: Table 179's `/QuadPoints`, Table 181's `/Vertices` and the others
+    /// [`comments::placed`] lists go with it, each in the page's default user space. An annotation
+    /// this session added is placed in `added` instead (ADRs 8126, 8166).
+    moved: BTreeMap<ObjectId, Placement>,
     /// §7.11.4's embedded files a person **attached** this viewing session, in the order they did.
     ///
     /// The seventh thing in this struct that comes from outside the document, and the second

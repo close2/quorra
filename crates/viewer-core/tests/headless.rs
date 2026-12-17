@@ -5869,6 +5869,68 @@ fn an_element_reached_through_an_object_reference_is_placed_and_says_what_contro
     );
 }
 
+/// §14.7.5.3's object reference reads the page as shown (ADR 8165): a note a person moved is
+/// placed where it now is, and one they deleted is withheld as an object §8.11 hid is, so its
+/// `Annot` element, whose only content item it was, is no longer offered.
+#[test]
+fn an_object_reference_follows_a_moved_annotation_and_withholds_a_deleted_one() {
+    const NOTE: pdf_syntax::ObjectId = pdf_syntax::ObjectId::new(14, 0);
+    let mut viewer = Viewer::new(400, 300, 1.0);
+    let events: Vec<Event> = viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: with_a_form().into(),
+            password: None,
+            fragment: None,
+        })
+        .collect();
+    let first = request(&events).clone();
+    serve(&mut viewer, &first);
+    let Answer::Geometry(geometry) = viewer.query(Query::PageGeometry(0)) else {
+        panic!("a page has a geometry");
+    };
+    let margin = |viewer: &Viewer| {
+        let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("the query always answers");
+        };
+        on_one_page(pages)
+            .into_iter()
+            .find(|node| node.name == "a note in the margin")
+    };
+    let before = margin(&viewer).expect("control: the note's element is offered");
+
+    // Ten units left in default user space, which on an unrotated page is ten units left on the
+    // screen at the page's scale.
+    let at = (
+        geometry.origin.0 + 180.0 * geometry.scale,
+        geometry.origin.1 + 20.0 * geometry.scale,
+    );
+    viewer
+        .handle(Command::Edit(Edit::Move {
+            annotation: NOTE,
+            from: at,
+            to: (at.0 - 10.0 * geometry.scale, at.1),
+        }))
+        .for_each(drop);
+    let moved = margin(&viewer).expect("a moved note's element is still offered");
+    let (Some(was), Some(is)) = (before.bounds, moved.bounds) else {
+        panic!("both are placed: {before:?} {moved:?}");
+    };
+    assert!(
+        (was[0] - is[0] - 10.0 * geometry.scale).abs() < 1e-2,
+        "placed where the note now is: {was:?} {is:?}"
+    );
+
+    viewer
+        .handle(Command::Edit(Edit::Delete { annotation: NOTE }))
+        .for_each(drop);
+    assert_eq!(
+        margin(&viewer),
+        None,
+        "the element whose only content was the deleted note is withheld"
+    );
+}
+
 /// Table 166's `/Lang` on an annotation is the language of the element whose content it is.
 ///
 /// ISO 32000-2 §12.5.2, Table 166, gives the entry its own reach:

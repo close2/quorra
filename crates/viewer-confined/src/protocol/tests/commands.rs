@@ -256,6 +256,12 @@ fn every_carried_command_round_trips() {
             from: (10.0, 20.0),
             to: (-3.5, 40.25),
         }),
+        // An annotation resized (ADR 8166).
+        Command::Edit(Edit::Resize {
+            annotation: ObjectId::new(21, 0),
+            from: (5.0, 6.0),
+            to: (70.5, -8.25),
+        }),
         // §7.11.4's file in both of §7.11.4.1's homes, and out again: the bytes cross whole
         // (ADR 0814).
         Command::Edit(Edit::Attach {

@@ -366,8 +366,9 @@ fn a_tagged_pages_tab_order_is_asked_against_one_walk() {
             .expect("the file opens");
             let page = Pages::new(&document).get(0).expect("the page");
             let page_id = pdf_syntax::ObjectId::new(3, 0);
+            let view = ViewState::of(&document);
             for _ in 0..10 {
-                let order = pdf_model::tab_order::order(&document, &page, page_id);
+                let order = pdf_model::tab_order::order(&document, &view, &page, page_id);
                 assert_eq!(order.len(), WIDGETS as usize, "every widget in the order");
             }
         });

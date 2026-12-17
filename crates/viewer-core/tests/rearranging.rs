@@ -1,6 +1,6 @@
-//! `doc/todo/33` §4's last two verbs as a host sends them: `Edit::Delete` and `Edit::Move`, each
-//! logged, undone, saved by ISO 32000-2 §7.5.6's incremental update and read back, and Table 167's
-//! bit 8 asked at the reader's level for annotating (ADRs 8125, 8126).
+//! `doc/todo/33` §4's last three verbs as a host sends them: `Edit::Delete`, `Edit::Move` and
+//! `Edit::Resize`, each logged, undone, saved by ISO 32000-2 §7.5.6's incremental update and read
+//! back, and Table 167's bit 8 asked at the reader's level for annotating (ADRs 8125, 8126, 8166).
 
 #![expect(
     clippy::panic,
@@ -227,4 +227,88 @@ fn a_dragged_note_is_saved_translated_and_an_undone_one_is_not_written() {
         panic!("{events:?}")
     };
     assert_eq!(*bytes, original, "nothing left to write");
+}
+
+fn resize(viewer: &mut Viewer) -> Vec<Event> {
+    viewer
+        .handle(Command::Edit(Edit::Resize {
+            annotation: NOTE,
+            from: (100.0, 100.0),
+            to: (160.0, 130.0),
+        }))
+        .collect()
+}
+
+fn saved_rect(bytes: Vec<u8>) -> Vec<f64> {
+    let reopened = Document::open(bytes).expect("the saved file opens");
+    reopened
+        .get(NOTE)
+        .as_dict()
+        .map(|note| reopened.get_key(note, "Rect"))
+        .and_then(|rect| {
+            rect.as_array()
+                .map(|edges| edges.iter().filter_map(Object::as_number).collect())
+        })
+        .expect("the note is still there, with a rectangle")
+}
+
+/// A resize by a drag: the saved `/Rect` spans the drag's two corners, twice as wide as it is tall
+/// as the drag was on an unrotated page (§8.3.2.3), where the note's own was square. Undone, the
+/// save writes nothing (ADR 8166).
+#[test]
+fn a_resized_note_is_saved_at_the_dragged_rectangle_and_an_undone_one_is_not_written() {
+    let original = fixture(0);
+    let mut viewer = opened(original.clone(), None);
+    resize(&mut viewer);
+    let bytes = saved(&mut viewer);
+    assert!(bytes.starts_with(&original), "§7.5.6 appends");
+    let rect = saved_rect(bytes);
+    assert_eq!(rect.len(), 4, "{rect:?}");
+    let (width, height) = (rect[2] - rect[0], rect[3] - rect[1]);
+    assert!(
+        (width - 2.0 * height).abs() < 1e-3,
+        "the drag's proportions: {rect:?}"
+    );
+    assert!((width - 20.0).abs() > 1.0, "a new size: {rect:?}");
+
+    let mut undone = opened(original.clone(), None);
+    resize(&mut undone);
+    undone.handle(Command::Undo).for_each(drop);
+    assert_eq!(saved(&mut undone), original, "nothing left to write");
+}
+
+/// Table 167's bit 8 gates a resize as it gates a move: `on` refuses, `ask` asks, `off` resizes.
+#[test]
+fn table_167_bit_8_gates_a_resize_at_the_readers_level() {
+    let original = fixture(LOCKED);
+    let mut on = opened(original.clone(), Some(RestrictionLevel::On));
+    let events = resize(&mut on);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::Refused {
+                operation: Operation::Annotate,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert_eq!(saved(&mut on), original, "a refused resize writes nothing");
+
+    let mut ask = opened(original.clone(), Some(RestrictionLevel::Ask));
+    let events = resize(&mut ask);
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Asking { .. })),
+        "{events:?}"
+    );
+
+    let mut off = opened(original.clone(), Some(RestrictionLevel::Off));
+    resize(&mut off);
+    let rect = saved_rect(saved(&mut off));
+    assert!(
+        ((rect[2] - rect[0]) - 20.0).abs() > 1.0,
+        "at off the reader's resize stands: {rect:?}"
+    );
 }

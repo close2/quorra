@@ -47,9 +47,10 @@
 
 use std::collections::BTreeSet;
 
-use pdf_syntax::{Document, ObjectId};
+use pdf_syntax::{Dictionary, Document, ObjectId};
 
 use crate::structure::{Child, Tree};
+use crate::view::ViewState;
 use crate::viewer_preferences::{Direction, ViewerPreferences};
 
 /// One annotation's box on the screen: `(left, top, right, bottom)`, y downwards.
@@ -99,7 +100,7 @@ impl Tabs {
     /// same reading Table 349's `/Trapped` and Table 147's `/PrintScaling` get, and for the same
     /// reason: a value outside a stated set has not stated one.
     #[must_use]
-    pub fn read(document: &Document, page: &pdf_syntax::Dictionary) -> Self {
+    pub fn read(document: &Document, page: &Dictionary) -> Self {
         match document.get_key(page, "Tabs").as_name().and_then(|name| {
             let bytes = name.as_bytes();
             (bytes.len() == 1).then(|| bytes[0])
@@ -121,41 +122,58 @@ impl Tabs {
 /// Every annotation the page names appears exactly once, whichever value is in force — the orders
 /// are permutations of the `/Annots` array and not filters of it. An annotation the array names
 /// twice is visited once, because a tab order with a cycle in it is not one.
+///
+/// **The page is read as this viewing session shows it** (`ViewState::seen_on`, ADR 8165): an
+/// annotation a person deleted is not visited, one they moved or resized is placed where it now
+/// is, and one they added follows the page's own, as §12.5.5 paints it. A tab key that stopped on
+/// an annotation nobody can see would be focusing on nothing.
 #[must_use]
-pub fn order(document: &Document, page: &crate::Page, page_id: ObjectId) -> Vec<ObjectId> {
-    let annots = annotations(document, page);
-    if annots.len() <= 1 {
-        return annots;
+pub fn order(
+    document: &Document,
+    view: &ViewState,
+    page: &crate::Page,
+    page_id: ObjectId,
+) -> Vec<ObjectId> {
+    let shown = annotations(document, view, page);
+    if shown.len() <= 1 {
+        return shown.into_iter().map(|(id, _)| id).collect();
     }
     let rotate = page.rotate;
     let box_ = page.display_box;
     match Tabs::read(document, &page.dict) {
-        Tabs::Array => annots,
-        Tabs::Row => rows(document, &annots, rotate, box_, direction(document)),
-        Tabs::Column => columns(document, &annots, rotate, box_, direction(document)),
-        Tabs::Structure => structure(document, &annots, page_id),
+        Tabs::Array => shown.into_iter().map(|(id, _)| id).collect(),
+        Tabs::Row => rows(document, &shown, rotate, box_, direction(document)),
+        Tabs::Column => columns(document, &shown, rotate, box_, direction(document)),
+        Tabs::Structure => {
+            let ids: Vec<ObjectId> = shown.into_iter().map(|(id, _)| id).collect();
+            structure(document, &ids, page_id)
+        }
         Tabs::Widgets => {
-            let (widgets, rest): (Vec<ObjectId>, Vec<ObjectId>) =
-                annots.iter().partition(|id| is_widget(document, **id));
-            let mut out = widgets;
+            let (widgets, rest): (Vec<Shown>, Vec<Shown>) = shown
+                .into_iter()
+                .partition(|(_, dict)| is_widget(document, dict));
+            let mut out: Vec<ObjectId> = widgets.into_iter().map(|(id, _)| id).collect();
             out.extend(rows(document, &rest, rotate, box_, direction(document)));
             out
         }
     }
 }
 
-/// The page's `/Annots`, de-duplicated, in the array's own order.
-fn annotations(document: &Document, page: &crate::Page) -> Vec<ObjectId> {
-    let object = crate::annotation::page_annots(document, &page.dict);
-    let Some(array) = object.as_array() else {
-        return Vec::new();
-    };
-    let mut out: Vec<ObjectId> = Vec::new();
-    for entry in array.iter().take(MAX_ANNOTATIONS) {
-        if let Some(id) = entry.as_reference()
-            && !out.contains(&id)
-        {
-            out.push(id);
+/// One annotation as this session shows it: its object and its dictionary, moved where a person
+/// moved it.
+type Shown = (ObjectId, Dictionary);
+
+/// The page's annotations as shown, de-duplicated, in the array's own order and then the order
+/// they were added.
+fn annotations(document: &Document, view: &ViewState, page: &crate::Page) -> Vec<Shown> {
+    let mut out: Vec<Shown> = Vec::new();
+    for (id, dict) in view
+        .seen_on(document, page)
+        .into_iter()
+        .take(MAX_ANNOTATIONS)
+    {
+        if !out.iter().any(|(seen, _)| *seen == id) {
+            out.push((id, dict));
         }
     }
     out
@@ -167,14 +185,11 @@ fn direction(document: &Document) -> Direction {
 }
 
 /// Whether an annotation is §12.5.6.19's widget, which is what `W` makes its first pass over.
-fn is_widget(document: &Document, id: ObjectId) -> bool {
-    let object = document.get(id);
-    object.as_dict().is_some_and(|dict| {
-        document
-            .get_key(dict, "Subtype")
-            .as_name()
-            .is_some_and(|name| name.as_bytes() == b"Widget")
-    })
+fn is_widget(document: &Document, dict: &Dictionary) -> bool {
+    document
+        .get_key(dict, "Subtype")
+        .as_name()
+        .is_some_and(|name| name.as_bytes() == b"Widget")
 }
 
 /// An annotation's `/Rect`, in the orientation §7.7.3.3's `/Rotate` puts the page on the screen.
@@ -182,9 +197,12 @@ fn is_widget(document: &Document, id: ObjectId) -> bool {
 /// Returns the box as `(left, top, right, bottom)` with **y downwards**, which is what "the
 /// topmost row" and "the top of the first column" mean on a screen. `None` for an annotation with
 /// no usable rectangle, which sorts after everything that has one rather than being dropped.
-fn rotated(document: &Document, id: ObjectId, rotate: u16, page_box: [f32; 4]) -> Option<Screen> {
-    let object = document.get(id);
-    let dict = object.as_dict()?;
+fn rotated(
+    document: &Document,
+    dict: &Dictionary,
+    rotate: u16,
+    page_box: [f32; 4],
+) -> Option<Screen> {
     let rect = document.get_key(dict, "Rect");
     let array = rect.as_array()?;
     let mut values = [0.0_f32; 4];
@@ -243,14 +261,14 @@ fn rotated(document: &Document, id: ObjectId, rotate: u16, page_box: [f32; 4]) -
 /// Each annotation with its screen box, in array order, boxless ones last.
 fn placed(
     document: &Document,
-    annots: &[ObjectId],
+    annots: &[Shown],
     rotate: u16,
     page_box: [f32; 4],
 ) -> (Vec<(ObjectId, Screen)>, Vec<ObjectId>) {
     let mut boxed = Vec::new();
     let mut bare = Vec::new();
-    for id in annots {
-        match rotated(document, *id, rotate, page_box) {
+    for (id, dict) in annots {
+        match rotated(document, dict, rotate, page_box) {
             Some(rect) => boxed.push((*id, rect)),
             None => bare.push(*id),
         }
@@ -261,7 +279,7 @@ fn placed(
 /// `R`: rows running horizontally, the topmost first, each row in the reading direction.
 fn rows(
     document: &Document,
-    annots: &[ObjectId],
+    annots: &[Shown],
     rotate: u16,
     page_box: [f32; 4],
     direction: Direction,
@@ -296,7 +314,7 @@ fn rows(
 /// `C`: columns running vertically, ordered by the reading direction, each top to bottom.
 fn columns(
     document: &Document,
-    annots: &[ObjectId],
+    annots: &[Shown],
     rotate: u16,
     page_box: [f32; 4],
     direction: Direction,

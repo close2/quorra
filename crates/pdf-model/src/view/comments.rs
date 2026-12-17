@@ -451,9 +451,88 @@ pub enum RearrangeRefusal {
     /// both away, and deleting the annotation alone would leave the file filed under nothing.
     #[error("the annotation files a file attached this session — detach the file instead")]
     Filed,
-    /// A move by a distance that is not a finite number.
-    #[error("a move by a distance that is not a finite number")]
+    /// A move by a distance, or a resize to a rectangle, that is not a finite number.
+    #[error("a move or a resize by a number that is not a finite number")]
     NotFinite,
+    /// A resize to a rectangle with no width or no height, or of an annotation whose own
+    /// rectangle has none: §12.5.5's Algorithm 8.1 scales the appearance by the ratio of the two,
+    /// and a ratio to or from nothing is no scale (ADR 8166).
+    #[error(
+        "a resize to or from a rectangle with no width or no height (ISO 32000-2 §12.5.5, \
+         Algorithm 8.1)"
+    )]
+    Degenerate,
+}
+
+/// Where a person put an annotation, as a map of the page's default user space onto itself:
+/// `x' = scale[0]·x + by[0]` and `y' = scale[1]·y + by[1]`, each scale positive.
+///
+/// A move is the map whose scales are one (ADR 8126); a resize is the map that takes the
+/// annotation's rectangle onto the new one (ADR 8166). Every entry that places the annotation goes
+/// through it, so the coordinates a subtype states stay where its appearance, scaled by §12.5.5's
+/// Algorithm 8.1 into the new `/Rect`, draws them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// The horizontal and vertical scale, each positive.
+    pub scale: [f32; 2],
+    /// The horizontal and vertical offset, after the scale.
+    pub by: [f32; 2],
+}
+
+impl Placement {
+    /// A translation by `by`.
+    #[must_use]
+    pub const fn translation(by: [f32; 2]) -> Self {
+        Self {
+            scale: [1.0, 1.0],
+            by,
+        }
+    }
+
+    /// The map that takes rectangle `from` onto rectangle `to`, each normalised
+    /// `[x0, y0, x1, y1]`; `None` where either has no width or no height.
+    #[must_use]
+    pub fn between(from: [f32; 4], to: [f32; 4]) -> Option<Self> {
+        let [fx0, fy0, fx1, fy1] = from;
+        let [tx0, ty0, tx1, ty1] = to;
+        let (from_width, from_height) = (fx1 - fx0, fy1 - fy0);
+        let (to_width, to_height) = (tx1 - tx0, ty1 - ty0);
+        if from_width <= 0.0 || from_height <= 0.0 || to_width <= 0.0 || to_height <= 0.0 {
+            return None;
+        }
+        let scale = [to_width / from_width, to_height / from_height];
+        Some(Self {
+            scale,
+            by: [tx0 - fx0 * scale[0], ty0 - fy0 * scale[1]],
+        })
+    }
+
+    /// This map followed by `next`.
+    #[must_use]
+    pub fn then(self, next: Self) -> Self {
+        Self {
+            scale: [self.scale[0] * next.scale[0], self.scale[1] * next.scale[1]],
+            by: [
+                self.by[0] * next.scale[0] + next.by[0],
+                self.by[1] * next.scale[1] + next.by[1],
+            ],
+        }
+    }
+
+    /// One coordinate through the map: `axis` 0 is horizontal, 1 vertical.
+    fn apply(self, value: f64, axis: usize) -> f64 {
+        let (scale, by) = if axis == 0 {
+            (self.scale[0], self.by[0])
+        } else {
+            (self.scale[1], self.by[1])
+        };
+        value * f64::from(scale) + f64::from(by)
+    }
+
+    /// Whether the map changes a size, which is when Table 180's `/RD` scales with it.
+    fn scales(self) -> bool {
+        (self.scale[0] - 1.0).abs() > f32::EPSILON || (self.scale[1] - 1.0).abs() > f32::EPSILON
+    }
 }
 
 /// The entries Table 166 and the subtype tables state in the page's default user space as
@@ -461,7 +540,7 @@ pub enum RearrangeRefusal {
 /// `/Rect`, Tables 168, 179 and 195's `/QuadPoints`, Table 177's `/CL`, Table 178's `/L`, Table
 /// 181's `/Vertices`, and Table 182's `/InkList` and `/Path`, whose elements are themselves arrays
 /// of coordinates. Table 177's and Table 180's `/RD` are differences between two rectangles, which
-/// a translation leaves as they are (ADR 8126).
+/// a translation leaves as they are and a resize scales ([`placed`], ADRs 8126, 8166).
 const PLACED: [&str; 7] = [
     "Rect",
     "QuadPoints",
@@ -600,15 +679,83 @@ impl ViewState {
         if let Some(refused) = self.move_refused(document, annotation, by) {
             return Err(refused);
         }
+        self.place(document, annotation, Placement::translation(by));
+        Ok(())
+    }
+
+    /// Composes `step` onto where `annotation` already is: an added annotation's dictionary is
+    /// placed in `added`, a file's annotation's map is kept in `moved`.
+    fn place(&mut self, document: &Document, annotation: ObjectId, step: Placement) {
         if let Some(added) = self.added.iter_mut().find(|added| added.id == annotation) {
-            added.dict = translated(document, &added.dict, by);
+            added.dict = placed(document, &added.dict, step);
             added.retyped = true;
         } else {
-            let total = self.moved.entry(annotation).or_insert([0.0, 0.0]);
-            total[0] += by[0];
-            total[1] += by[1];
+            let total = self
+                .moved
+                .entry(annotation)
+                .or_insert(Placement::translation([0.0, 0.0]));
+            *total = total.then(step);
         }
+    }
+
+    /// Resizes an annotation to the rectangle `to`, in the page's default user space, keeping its
+    /// appearance stream: Table 166's `/Rect` becomes `to`, and every other entry that places it
+    /// goes through the same map (ADR 8166).
+    ///
+    /// ISO 32000-2 §12.5.5's Algorithm 8.1 is what draws the kept stream there: "\[a] matrix A
+    /// shall be computed that scales and translates the transformed appearance box to align with
+    /// the edges of the annotation's rectangle". The producer's marks are drawn into the new
+    /// rectangle by the appearance's own `/Matrix` and `/BBox`, and nothing is constructed. Table
+    /// 167's bit 8 gates it as it gates a move ([`crate::restriction::locked_in_place`]); a widget
+    /// is refused, its place being its form's.
+    ///
+    /// # Errors
+    ///
+    /// [`RearrangeRefusal::NotOnAPage`], [`RearrangeRefusal::Widget`],
+    /// [`RearrangeRefusal::NotFinite`] and [`RearrangeRefusal::Degenerate`].
+    pub fn resize_annotation(
+        &mut self,
+        document: &Document,
+        annotation: ObjectId,
+        to: [f32; 4],
+    ) -> Result<(), RearrangeRefusal> {
+        let step = self.resizing(document, annotation, to)?;
+        self.place(document, annotation, step);
         Ok(())
+    }
+
+    /// The map [`Self::resize_annotation`] would compose, asked without resizing anything: what a
+    /// host asks before it logs an entry, and Table 167's bit 8 after.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::resize_annotation`]'s.
+    pub fn resizing(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+        to: [f32; 4],
+    ) -> Result<Placement, RearrangeRefusal> {
+        if !to.iter().all(|coordinate| coordinate.is_finite()) {
+            return Err(RearrangeRefusal::NotFinite);
+        }
+        let (_, dict) = self.located(document, annotation)?;
+        if subtype(document, &dict).as_deref() == Some(b"Widget") {
+            return Err(RearrangeRefusal::Widget);
+        }
+        let shown = self
+            .as_shown(document, Some(annotation), &dict)
+            .ok_or(RearrangeRefusal::NotOnAPage)?;
+        let from = crate::annotation::rectangle(document, &shown, "Rect")
+            .ok_or(RearrangeRefusal::Degenerate)?;
+        // §7.9.5's rectangle, which a host's two corners need not be in order.
+        let to = [
+            to[0].min(to[2]),
+            to[1].min(to[3]),
+            to[0].max(to[2]),
+            to[1].max(to[3]),
+        ];
+        Placement::between(from, to).ok_or(RearrangeRefusal::Degenerate)
     }
 
     /// Why [`Self::move_annotation`] would decline, asked without moving anything.
@@ -650,9 +797,9 @@ impl ViewState {
         self.removed.iter().map(|(id, page)| (*id, *page))
     }
 
-    /// How far a person moved an annotation the file states, where they moved it.
+    /// Where a person moved or resized an annotation the file states, where they did.
     #[must_use]
-    pub fn moved_by(&self, annotation: ObjectId) -> Option<[f32; 2]> {
+    pub fn placement(&self, annotation: ObjectId) -> Option<Placement> {
         self.moved.get(&annotation).copied()
     }
 
@@ -679,7 +826,7 @@ impl ViewState {
             return None;
         }
         Some(match self.moved.get(&id) {
-            Some(by) => std::borrow::Cow::Owned(translated(document, dict, *by)),
+            Some(map) => std::borrow::Cow::Owned(placed(document, dict, *map)),
             None => std::borrow::Cow::Borrowed(dict),
         })
     }
@@ -714,26 +861,53 @@ fn subtype(document: &Document, dict: &Dictionary) -> Option<Vec<u8>> {
         .map(|name| name.as_bytes().to_vec())
 }
 
-/// `dict` with every entry [`PLACED`] names moved by `by`, each resolved and written direct.
+/// `dict` with every entry [`PLACED`] names put through `map`, each resolved and written direct,
+/// and Table 180's `/RD` scaled where the map changes a size.
 ///
-/// A coordinate that is not a number is kept as it is: a translation has nothing to add to it,
-/// and the reader that draws the entry says what it makes of it.
-pub(crate) fn translated(document: &Document, dict: &Dictionary, by: [f32; 2]) -> Dictionary {
+/// A coordinate that is not a number is kept as it is: the map has nothing to say of it, and the
+/// reader that draws the entry says what it makes of it.
+pub(crate) fn placed(document: &Document, dict: &Dictionary, map: Placement) -> Dictionary {
     let mut out = dict.clone();
     for key in PLACED {
         let value = document.get_key(dict, key);
         if let Object::Array(_) = value {
             out.insert(
                 Name::new(key.as_bytes()),
-                translated_array(document, &value, by),
+                placed_array(document, &value, map),
             );
+        }
+    }
+    // Tables 177 and 180's `/RD`: "the differences in default user space between the left, top,
+    // right, and bottom coordinates of Rect and those of" the inner rectangle — distances, which a
+    // translation leaves and a scale scales, horizontal ones by the horizontal scale.
+    if map.scales()
+        && let Some(differences) = document.get_key(dict, "RD").as_array()
+        && differences.len() == 4
+    {
+        let scaled: Option<Vec<Object>> = differences
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| {
+                let scale = if at % 2 == 0 {
+                    map.scale[0]
+                } else {
+                    map.scale[1]
+                };
+                document
+                    .resolve(entry)
+                    .as_number()
+                    .map(|number| Object::Real(number * f64::from(scale)))
+            })
+            .collect();
+        if let Some(scaled) = scaled {
+            out.insert(Name::new(&b"RD"[..]), Object::Array(scaled.into()));
         }
     }
     out
 }
 
-/// One array of alternating coordinates moved by `by`, or an array of such arrays each moved.
-fn translated_array(document: &Document, value: &Object, by: [f32; 2]) -> Object {
+/// One array of alternating coordinates put through `map`, or an array of such arrays each put.
+fn placed_array(document: &Document, value: &Object, map: Placement) -> Object {
     let Some(entries) = value.as_array() else {
         return value.clone();
     };
@@ -744,12 +918,9 @@ fn translated_array(document: &Document, value: &Object, by: [f32; 2]) -> Object
             .map(|(at, entry)| {
                 let entry = document.resolve(entry);
                 match &entry {
-                    Object::Array(_) => translated_array(document, &entry, by),
+                    Object::Array(_) => placed_array(document, &entry, map),
                     _ => match entry.as_number() {
-                        Some(number) => {
-                            let offset = if at % 2 == 0 { by[0] } else { by[1] };
-                            Object::Real(number + f64::from(offset))
-                        }
+                        Some(number) => Object::Real(map.apply(number, at % 2)),
                         None => entry.clone(),
                     },
                 }

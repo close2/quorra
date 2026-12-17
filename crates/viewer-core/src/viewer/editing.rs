@@ -438,7 +438,8 @@ impl Viewer {
             }
             // A move's two ends, each into the page's default user space; a drag that leaves the
             // page it began on moves nothing, since the two ends are then in two spaces.
-            crate::command::Edit::Move { from, to, .. } => {
+            crate::command::Edit::Move { from, to, .. }
+            | crate::command::Edit::Resize { from, to, .. } => {
                 let open = self.focused()?;
                 let (Some((from_page, from)), Some((to_page, to))) =
                     (self.user_space(open, *from), self.user_space(open, *to))
@@ -922,7 +923,8 @@ impl Viewer {
                 // `Hidden` and `NoView` forbid an annotation "to interact with the user", and
                 // taking the focus is interaction. A read-only field's widget keeps the focus,
                 // since Table 227 withholds only the pointer's response from it (ADR 3413).
-                let mut order = pdf_model::tab_order::order(&open.document, page, page_id);
+                let mut order =
+                    pdf_model::tab_order::order(&open.document, &open.view, page, page_id);
                 order.retain(|annotation| {
                     pdf_model::view::annotation_present(&open.document, *annotation, &open.view)
                 });
@@ -1273,11 +1275,12 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
         // taking one out. `AttachHome` carries the argument. ADR 0814.
         //
         // A note, a reply and a state are text annotations added (§12.5.6.4), bit 6's again, and
-        // Table 257 level 3's "annotation creation" (ADR 8069). Deleting and moving one are its
-        // "deletion, and modification", and bit 6's "modify" (ADRs 8125, 8126).
+        // Table 257 level 3's "annotation creation" (ADR 8069). Deleting, moving and resizing one
+        // are its "deletion, and modification", and bit 6's "modify" (ADRs 8125, 8126, 8166).
         crate::command::Edit::Markup { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
+        | crate::command::Edit::Resize { .. }
         | crate::command::Edit::FreeText { .. }
         | crate::command::Edit::SetFreeText { .. }
         | crate::command::Edit::SetNoteText { .. }
@@ -1361,6 +1364,17 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
                 annotation.number, annotation.generation
             )
         }
+        // A resize declined for the annotation itself; one declined for the rectangle a drag
+        // spans is not logged (ADR 8166).
+        crate::command::Edit::Resize { annotation, .. } => {
+            let refused = open
+                .view
+                .move_refused(&open.document, *annotation, [0.0, 0.0])?;
+            format!(
+                "annotation {} {}: {refused} — nothing was resized",
+                annotation.number, annotation.generation
+            )
+        }
         crate::command::Edit::Detach { name }
             if !open.view.attachment_named(&open.document, name) =>
         {
@@ -1393,6 +1407,7 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
         | crate::command::Edit::State { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
+        | crate::command::Edit::Resize { .. }
         | crate::command::Edit::Attach { .. }
         | crate::command::Edit::Detach { .. } => None,
     }
@@ -1403,7 +1418,8 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
 fn rearranged(edit: &crate::command::Edit) -> Option<ObjectId> {
     match edit {
         crate::command::Edit::Delete { annotation }
-        | crate::command::Edit::Move { annotation, .. } => Some(*annotation),
+        | crate::command::Edit::Move { annotation, .. }
+        | crate::command::Edit::Resize { annotation, .. } => Some(*annotation),
         _ => None,
     }
 }
@@ -1426,6 +1442,7 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
         crate::command::Edit::SetField { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
+        | crate::command::Edit::Resize { .. }
         | crate::command::Edit::ChooseFile { .. }
         | crate::command::Edit::Markup { .. }
         | crate::command::Edit::FreeText { .. }

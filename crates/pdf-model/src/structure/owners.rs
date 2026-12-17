@@ -450,7 +450,11 @@ impl Tree {
     }
 
     /// The element an object content item belongs to, from its own `/StructParent`.
-    fn object_owner(&self, document: &Document, object: &Dictionary) -> Option<ObjectId> {
+    pub(crate) fn object_owner(
+        &self,
+        document: &Document,
+        object: &Dictionary,
+    ) -> Option<ObjectId> {
         let key = document.get_key(object, "StructParent").as_integer()?;
         self.parent_tree_entry(document, key)?.as_reference()
     }

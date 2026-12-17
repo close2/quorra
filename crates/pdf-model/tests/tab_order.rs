@@ -88,16 +88,21 @@ fn fixture(tabs: Option<&str>, rotate: i64) -> (Document, ObjectId) {
 fn letters(document: &Document, page_id: ObjectId) -> String {
     let pages = pdf_model::Pages::new(document);
     let page = pages.get(0).expect("one page");
-    order(document, &page, page_id)
-        .into_iter()
-        .map(|id| match id.number {
-            10 => 'A',
-            11 => 'B',
-            12 => 'C',
-            13 => 'D',
-            _ => '?',
-        })
-        .collect()
+    order(
+        document,
+        &pdf_model::view::ViewState::of(document),
+        &page,
+        page_id,
+    )
+    .into_iter()
+    .map(|id| match id.number {
+        10 => 'A',
+        11 => 'B',
+        12 => 'C',
+        13 => 'D',
+        _ => '?',
+    })
+    .collect()
 }
 
 /// Each of Table 31's five values produces the permutation §12.5.1 describes.
@@ -170,7 +175,12 @@ fn tab_and_shift_tab_wrap_around_the_page() {
     let (document, page) = fixture(Some("A"), 0);
     let pages = pdf_model::Pages::new(&document);
     let one = pages.get(0).expect("one page");
-    let sequence = order(&document, &one, page);
+    let sequence = order(
+        &document,
+        &pdf_model::view::ViewState::of(&document),
+        &one,
+        page,
+    );
     let (a, b, d) = (sequence[0], sequence[1], sequence[3]);
 
     assert_eq!(next(&sequence, None), Some(a), "tab with nothing focused");

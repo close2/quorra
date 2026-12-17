@@ -95,6 +95,15 @@ impl Open {
                     by: [to.0 - from.0, to.1 - from.1],
                 })
             }
+            crate::command::Edit::Resize { annotation, .. } => {
+                // The drag's two corners, already in the page's default user space; a rectangle
+                // the model would decline — no width or no height — logs nothing, as a drag off
+                // the page does.
+                let [from, to] = drag?;
+                let to = [from.0, from.1, to.0, to.1];
+                self.view.resizing(&self.document, annotation, to).ok()?;
+                Some(Done::Resize { annotation, to })
+            }
             crate::command::Edit::Note { text, .. } => {
                 // The page under the point, for `Attach`'s reason: a person put the note there.
                 let (index, (x, y)) = dropped?;
@@ -283,6 +292,11 @@ impl Open {
             }
             Done::Move { annotation, by } => {
                 let _ = self.view.move_annotation(&self.document, *annotation, *by);
+            }
+            Done::Resize { annotation, to } => {
+                let _ = self
+                    .view
+                    .resize_annotation(&self.document, *annotation, *to);
             }
         }
     }

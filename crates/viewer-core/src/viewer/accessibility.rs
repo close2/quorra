@@ -200,7 +200,8 @@ impl Viewer {
         as_displayed(open, &mut fields);
         let languages =
             pdf_model::structure::annotation_languages(&open.document, &on_screen.object.dict);
-        let order = pdf_model::tab_order::order(&open.document, &on_screen.object, page_id);
+        let order =
+            pdf_model::tab_order::order(&open.document, &open.view, &on_screen.object, page_id);
         order
             .iter()
             .filter(|annotation| {
@@ -281,8 +282,8 @@ impl Viewer {
             .flat_map(|(_, element)| element.objects.iter().copied())
             .collect();
         // §14.7.5.3's object references, answered once for the page. Both readings are skipped
-        // entirely where no element states one, which is nearly every page: `annotation_rectangles`
-        // walks `/Annots` and `form::fields` walks §12.7.4.1's field tree, and neither is worth
+        // entirely where no element states one, which is nearly every page: `shown_annotation_rectangles`
+        // walks the page as shown and `form::fields` walks §12.7.4.1's field tree, and neither is worth
         // paying for an answer nothing will look at.
         let referenced = gathered
             .iter()
@@ -293,12 +294,21 @@ impl Viewer {
             Referenced::default()
         };
         let hidden = crate::select::Hidden::of(&readback.text, &readback.placed);
+        // An annotation a person deleted is withheld as one §8.11 hid is: the object reference
+        // that named it is what a save takes out of its element (ADR 8165), and the element is
+        // read now as it will be read then.
+        let withheld: BTreeSet<ObjectId> = readback
+            .hidden_objects
+            .iter()
+            .copied()
+            .chain(open.view.removed().map(|(annotation, _)| annotation))
+            .collect();
         let page = crate::accessibility::Readback {
             text: &readback.text,
             hidden: &hidden,
             marked: &readback.marked,
             objects: &readback.objects,
-            hidden_objects: &readback.hidden_objects,
+            hidden_objects: &withheld,
             hidden_identifiers: &readback.hidden_identifiers,
             described: &readback.described,
             places: &referenced.places,
@@ -355,7 +365,9 @@ impl Viewer {
 /// under a column this is asked once per page on the screen, and `Pages::get` is the walk ADR
 /// 0124 cached `OnScreen::object` to avoid.
 fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
-    let places = pdf_model::structure::annotation_rectangles(&open.document, &shown.dict);
+    // The page as shown (ADR 8165): a moved annotation's element is placed where it now is.
+    let places =
+        pdf_model::structure::shown_annotation_rectangles(&open.document, &open.view, shown);
     let languages = pdf_model::structure::annotation_languages(&open.document, &shown.dict);
     let mut controls = BTreeMap::new();
     let mut flags = BTreeMap::new();

@@ -1466,6 +1466,19 @@ pub enum Edit {
         /// Where it ended, likewise.
         to: (f32, f32),
     },
+    /// Resizes an annotation to the rectangle a pointer's drag spans, its appearance stream kept
+    /// and drawn into the new rectangle by §12.5.5's Algorithm 8.1: Table 166's `/Rect` and every
+    /// other entry that places it go through the one map that takes the old rectangle onto the new
+    /// (`pdf_model::view::ViewState::resize_annotation`, ADR 8166). Table 167's bit 8 is asked as
+    /// for [`Edit::Delete`].
+    Resize {
+        /// The annotation resized.
+        annotation: ObjectId,
+        /// One corner of the new rectangle, in device pixels from the viewport's top-left corner.
+        from: (f32, f32),
+        /// The opposite corner, likewise.
+        to: (f32, f32),
+    },
 }
 
 /// Where [`Edit::Attach`] puts a file: one of §7.11.4.1's two homes.

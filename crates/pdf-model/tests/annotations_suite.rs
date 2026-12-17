@@ -49,6 +49,7 @@ mod print_intent;
 mod printed_annotations;
 mod rearranging;
 mod replacement;
+mod shown_annotations;
 mod square_circle_spec_audit;
 mod stored_annotation_blend_spec_audit;
 mod tab_order;

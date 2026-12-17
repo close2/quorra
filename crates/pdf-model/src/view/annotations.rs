@@ -481,7 +481,8 @@ pub fn annotation_at(
 ///
 /// The route a click's activation, a hover's cursor and a host's `LinkAt` query all take, so
 /// that a link Table 167 forbids to interact is neither shown as one nor followed (ADR 3413).
-/// The last match, for [`annotation_at`]'s reason.
+/// The last match, for [`annotation_at`]'s reason, over the page as [`annotation_at`] reads it:
+/// a deleted link is not there and a moved one is where it was put (ADR 8165).
 #[must_use]
 pub fn link_at(
     document: &Document,
@@ -490,23 +491,23 @@ pub fn link_at(
     x: f32,
     y: f32,
 ) -> Option<crate::link::Link> {
-    let annotations = crate::annotation::page_annots(document, &page.dict);
-    let annotations = annotations.as_array()?;
-    annotations.iter().rev().find_map(|annotation| {
-        let id = annotation.as_reference();
-        let resolved = document.resolve(annotation);
-        let dict = resolved.as_dict()?;
-        let link = crate::link::read(document, id, dict)?;
-        reaches(
-            Gate::Responds,
-            document,
-            page,
-            Some(view),
-            (id, dict),
-            (x, y),
-        )
-        .then_some(link)
-    })
+    // The page as shown (ADR 8165): a link a person deleted is followed nowhere, and one they
+    // moved is pressed where it now is.
+    view.shown_on(document, page)
+        .into_iter()
+        .rev()
+        .find_map(|(id, dict)| {
+            let link = crate::link::read(document, id, &dict)?;
+            reaches(
+                Gate::Responds,
+                document,
+                page,
+                Some(view),
+                (id, &dict),
+                (x, y),
+            )
+            .then_some(link)
+        })
 }
 
 /// Whether an annotation's active area covers a point in default user space.

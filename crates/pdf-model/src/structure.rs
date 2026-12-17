@@ -2864,6 +2864,25 @@ pub fn annotation_rectangles(
     out
 }
 
+/// [`annotation_rectangles`] for the page as a viewing session shows it: an annotation a person
+/// deleted has no place, and one they moved or resized is where they put it (ADR 8165).
+///
+/// What an assistive technology is given for an element whose §14.7.5.3 object reference names an
+/// annotation, so that a focus ring is drawn round the annotation where it is drawn.
+#[must_use]
+pub fn shown_annotation_rectangles(
+    document: &Document,
+    view: &crate::view::ViewState,
+    page: &crate::Page,
+) -> BTreeMap<ObjectId, [f32; 4]> {
+    view.seen_on(document, page)
+        .into_iter()
+        .filter_map(|(object, dict)| {
+            crate::annotation::rectangle(document, &dict, "Rect").map(|rect| (object, rect))
+        })
+        .collect()
+}
+
 /// Table 166's `/Lang` for each annotation the page lists.
 ///
 /// # Why this is in §14.9.2's module and not §12.5's

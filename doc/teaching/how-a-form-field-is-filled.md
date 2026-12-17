@@ -603,9 +603,10 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    The walk follows the one field typed into; the same update also carries, through their own
    writers in `writing.rs`, every annotation a person or an import added (`write_additions`, the
    host's `/M` only on what a person made or retyped, ADR 7989), a free text note
-   of the file's own that a person retyped (`write_retypings`), every annotation a person moved or
-   deleted (`write_rearrangements`: the annotation again under its own number, or the page's
-   `/Annots` without it and its objects marked free, ADRs 8125, 8126), every field an import replaced
+   of the file's own that a person retyped (`write_retypings`), every annotation a person moved,
+   resized or deleted (`write_rearrangements`: the annotation again under its own number, or the
+   page's `/Annots` without it, its objects marked free and its §14.7.5.3 object reference taken out
+   of its structure element, ADRs 8125, 8126, 8165, 8166), every field an import replaced
    (`write_imported_values`), every field a reset set back (`write_resets`) and every §12.7.8.3.3
    template page an import added, written after the document's last page through the page-tree
    splice (`write_appended_pages`, ADR 6110) with copies of its annotations and its widgets'

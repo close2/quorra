@@ -756,20 +756,35 @@ impl ViewState {
         document: &Document,
         page: &crate::Page,
     ) -> Vec<(ObjectId, Dictionary)> {
+        self.shown_on(document, page)
+            .into_iter()
+            .filter_map(|(id, dict)| Some((id?, dict)))
+            .collect()
+    }
+
+    /// [`Self::seen_on`] with the entries `/Annots` writes inline kept, each without an object:
+    /// what a reader that has no use for an identity — a link's region, a §12.5.6.10 markup's
+    /// text — asks, so that an annotation the file states directly is read as it was before any
+    /// edit, and the edits apply to the rest (ADR 8165).
+    pub(crate) fn shown_on(
+        &self,
+        document: &Document,
+        page: &crate::Page,
+    ) -> Vec<(Option<ObjectId>, Dictionary)> {
         let annotations = crate::annotation::page_annots(document, &page.dict);
         let stated = annotations
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|entry| {
-                let id = entry.as_reference()?;
+                let id = entry.as_reference();
                 let resolved = document.resolve(entry);
-                let shown = self.as_shown(document, Some(id), resolved.as_dict()?)?;
+                let shown = self.as_shown(document, id, resolved.as_dict()?)?;
                 Some((id, shown.into_owned()))
             });
         let added = self
             .added_on(page.id)
-            .map(|added| (added.id, added.dict.clone()));
+            .map(|added| (Some(added.id), added.dict.clone()));
         stated.chain(added).collect()
     }
 

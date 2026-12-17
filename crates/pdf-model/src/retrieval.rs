@@ -348,6 +348,27 @@ pub fn annotations(document: &Document, page: &Page) -> Vec<Dictionary> {
     out
 }
 
+/// [`annotations`] as a viewing session shows the page: without what a person deleted, with what
+/// they moved or resized where they put it, and with what they added after the page's own, in
+/// §12.5.5's painting order (ADR 8165).
+///
+/// What a retrieval consumer inside a viewing session asks, so that [`text_under`] reads the words
+/// a moved highlight now covers and a deleted note's `/Contents` is not read out. [`annotations`]
+/// stays the file's own answer, for a caller that holds a document and no session.
+#[must_use]
+pub fn shown_annotations(
+    document: &Document,
+    view: &crate::view::ViewState,
+    page: &Page,
+) -> Vec<Dictionary> {
+    let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
+    view.shown_on(document, page)
+        .into_iter()
+        .filter(|(id, _)| id.is_none_or(|id| seen.insert(id)))
+        .map(|(_, dict)| dict)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use pdf_syntax::ObjectId;

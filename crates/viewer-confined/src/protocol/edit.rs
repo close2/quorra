@@ -128,6 +128,14 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
         } => {
             writer.u8(12).object(*annotation).point(*from).point(*to);
         }
+        // An annotation resized (ADR 8166).
+        Edit::Resize {
+            annotation,
+            from,
+            to,
+        } => {
+            writer.u8(13).object(*annotation).point(*from).point(*to);
+        }
     }
 }
 
@@ -143,7 +151,7 @@ fn encode_home(writer: &mut Writer, home: AttachHome) {
     }
 }
 
-/// The five edits a commenting reader makes to a thread (ADRs 8069, 8125, 8126), by
+/// The six edits a commenting reader makes to a thread (ADRs 8069, 8125, 8126, 8166), by
 /// [`encode_edit`]'s byte.
 fn decode_comment(code: u8, reader: &mut Reader<'_>) -> Result<Edit, ProtocolError> {
     Ok(match code {
@@ -162,6 +170,11 @@ fn decode_comment(code: u8, reader: &mut Reader<'_>) -> Result<Edit, ProtocolErr
             annotation: reader.object("the annotation moved")?,
             from: reader.point("where a move began")?,
             to: reader.point("where a move ended")?,
+        },
+        13 => Edit::Resize {
+            annotation: reader.object("the annotation resized")?,
+            from: reader.point("one corner of a resize")?,
+            to: reader.point("the opposite corner of a resize")?,
         },
         _ => Edit::State {
             to: reader.object("the annotation a state is set on")?,
@@ -289,7 +302,7 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
             annotation: reader.object("a text note")?,
             text: reader.string("a text note's contents")?,
         },
-        code @ 8..=12 => decode_comment(code, reader)?,
+        code @ 8..=13 => decode_comment(code, reader)?,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what,

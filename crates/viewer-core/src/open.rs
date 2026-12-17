@@ -840,6 +840,13 @@ pub(crate) enum Done {
         /// The translation.
         by: [f32; 2],
     },
+    /// An annotation resized, to a rectangle in the page's **default user space**.
+    Resize {
+        /// The annotation resized.
+        annotation: ObjectId,
+        /// The new rectangle, `[x0, y0, x1, y1]`.
+        to: [f32; 4],
+    },
 }
 
 impl Done {
@@ -883,7 +890,8 @@ impl Done {
             | Self::Reply { .. }
             | Self::State { .. }
             | Self::Delete { .. }
-            | Self::Move { .. } => None,
+            | Self::Move { .. }
+            | Self::Resize { .. } => None,
         }
     }
 
@@ -903,7 +911,8 @@ impl Done {
             | Self::Reply { .. }
             | Self::State { .. }
             | Self::Delete { .. }
-            | Self::Move { .. } => None,
+            | Self::Move { .. }
+            | Self::Resize { .. } => None,
         }
     }
 }
