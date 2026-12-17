@@ -3,7 +3,8 @@
 //! that names it; then the two values inside a table restated with the directory, composite flag
 //! bit 4 (ADR 7621), `cmap`'s record order (ADR 7622), `hmtx`'s missing bearings and
 //! `numberOfHMetrics` (ADR 7677), format 4's search fields (ADR 7678), format 4's length past
-//! the table (ADR 7886) and format 4's last segment reaching outside the subtable (ADR 8045).
+//! the table (ADR 7886), format 4's last segment reaching outside the subtable (ADR 8045) and a
+//! point flag's bit 7 (ADR 8157).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -100,13 +101,13 @@ fn padding_that_is_not_zero_is_written_as_zeros() {
     assert_eq!(restated(&padded), conforming());
 }
 
-/// A glyph description is the producer's: one flag with the reserved bit set is refused by name,
-/// whatever directory departures come with it.
+/// A glyph description is the producer's: a flag whose repeat count runs past the glyph's last
+/// point is refused by name, whatever directory departures come with it.
 #[test]
 fn a_departure_inside_a_table_is_refused_by_name() {
     let mut tables = tables();
     if let Some((_, glyf)) = tables.iter_mut().find(|(tag, _)| tag == b"glyf") {
-        put(glyf, 16, &[0x81]);
+        put(glyf, 14, &[0x09, 0x05]);
     }
     let refused = with_format_followed(&assembled(&tables));
     assert!(
@@ -114,11 +115,36 @@ fn a_departure_inside_a_table_is_refused_by_name() {
             &refused,
             Err(NotFollowed::Departs(departure)) if departure.fault == Fault::Glyph {
                 glyph: 0,
-                what: GlyphFault::FlagReserved,
+                what: GlyphFault::RepeatPastPoints,
             }
         ),
         "{refused:?}"
     );
+}
+
+/// Both `glyf` pages reserve a point flag's bit 7 and set it to zero (ADR 8157): the triangle's
+/// last point, on the curve, with the bit set, draws as the program built to both texts draws it,
+/// and is written with the bit cleared, which is that program.
+#[test]
+fn a_point_flags_reserved_bit_7_is_cleared() {
+    let mut tables = tables();
+    if let Some((_, glyf)) = tables.iter_mut().find(|(tag, _)| tag == b"glyf") {
+        put(glyf, 16, &[0x81]);
+    }
+    let set = program(&tables, |_| {});
+    assert_eq!(
+        faults(&set),
+        [Fault::Glyph {
+            glyph: 0,
+            what: GlyphFault::FlagReserved,
+        }]
+    );
+    assert_eq!(
+        crate::as_read::sfnt_draws_alike(&set, &conforming()),
+        Ok(()),
+        "the reader drops the bit, so every glyph draws as the conforming program's"
+    );
+    assert_eq!(restated(&set), conforming());
 }
 
 /// A tag stated twice: which of the two tables a reader takes is the reader's, so neither is

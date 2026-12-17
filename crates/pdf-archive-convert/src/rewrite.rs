@@ -772,8 +772,21 @@ pub enum Rewrite {
     Type1FontFormatFollowed,
     /// Every embedded TrueType or OpenType program that departed from the sfnt format only in its
     /// font directory — its search fields, the order of its records, a table off its four-byte
-    /// boundary, padding that is not zero, a checksum or `checkSumAdjustment` — states its
-    /// directory as the TrueType Reference Manual and the OpenType specification derive it.
+    /// boundary, padding that is not zero, a checksum or `checkSumAdjustment`, records past
+    /// `numTables`' true count — states its directory as the TrueType Reference Manual and the
+    /// OpenType specification derive it, leaving out the records that are a table's bytes (ADR
+    /// 8110).
+    ///
+    /// Inside a table it writes only what both texts state and no reader draws by: a composite's
+    /// reserved flag bit 4 cleared (ADR 7621), and a simple glyph's reserved point flag bit 7
+    /// (ADR 8157); `cmap`'s encoding records sorted (ADR 7622); a
+    /// format 4 subtable's search fields derived from its segment count (ADR 7678), its
+    /// `reservedPad` as zero (ADR 7909), a last subtable's `length` as the table's end where it ran
+    /// past it or stopped short of the subtable's own arrays (ADRs 7886 and 8111), and a last
+    /// segment reaching outside the subtable as the missing glyph's (ADR 8045); `loca`'s last
+    /// entry, where it reached into the zeros padding `glyf`, as `glyf`'s length (ADR 8078); and
+    /// `numberOfHMetrics` above the glyph count lowered to it, with an outline-less glyph's missing
+    /// bearing written as zero (ADR 7677).
     ///
     /// An `OpenType` program's `CFF ` table that departed only as a bare CFF program's restatement
     /// answers is written as that restatement, in place of the program's (ADR 7758).
@@ -1927,12 +1940,19 @@ impl Rewrite {
                 "an embedded TrueType or OpenType program whose font directory departed from the \
                  one the TrueType Reference Manual and the OpenType specification derive from its \
                  tables (search fields, record order, four-byte alignment, zero padding, \
-                 checksums) states that directory, every table's bytes copied unchanged but for a \
-                 composite glyph's reserved flag bit 4, cleared, the cmap table's encoding \
-                 records, sorted by platform and encoding, and the last format 4 subtable's \
-                 length past the table's end, cut to it, and a format 4 subtable's reservedPad, \
-                 written as zero, and an OpenType program's CFF table \
-                 restated as a bare CFF program is, so every glyph it draws is unchanged"
+                 checksums, records past the true count of its tables) states that directory, \
+                 every table's bytes copied unchanged but for what both texts state and no \
+                 reader draws by: a composite glyph's reserved flag bit 4 and a simple glyph's \
+                 reserved point flag bit 7, cleared; the cmap \
+                 table's encoding records, sorted by platform and encoding; a format 4 \
+                 subtable's search fields, derived from its segment count, its reservedPad, \
+                 written as zero, a last subtable's length past the table's end or short of its \
+                 own arrays, written as the table's end, and a last segment reaching outside the \
+                 subtable, written as the missing glyph's; loca's last entry reaching into the \
+                 zeros that pad glyf, written as glyf's length; numberOfHMetrics above the glyph \
+                 count, lowered to it, and a bearing hmtx leaves out for a glyph with no \
+                 outline, written as zero; and an OpenType program's CFF table restated as a \
+                 bare CFF program is, so every glyph it draws is unchanged"
             }
             Self::FontSubtypeStated => {
                 "a font dictionary that stated no Subtype, or one no font dictionary table names, \

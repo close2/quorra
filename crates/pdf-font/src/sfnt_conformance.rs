@@ -498,11 +498,21 @@ pub fn judge_within(data: &[u8], budget: u64) -> Judged {
     read_within(data, budget).judged
 }
 
-/// [`judge`], and where in `glyf` each component's flag word with bit 4 set starts: the places
-/// [`with_format_followed`] clears that bit (ADR 7621).
-fn judged_with_reserved_components(data: &[u8]) -> (Judged, Vec<usize>) {
+/// [`judge`], and where in `glyf` each reserved bit the judge found set stands: the places
+/// [`with_format_followed`] clears it (ADRs 7621 and 8157).
+fn judged_with_reserved(data: &[u8]) -> (Judged, Reserved) {
     let reading = read_within(data, BUDGET);
-    (reading.judged, reading.reserved_components)
+    (reading.judged, reading.reserved)
+}
+
+/// Where in `glyf` the judge found each reserved bit set that a restatement clears.
+#[derive(Debug, Default)]
+struct Reserved {
+    /// Where each component flag word with bit 4 set starts (ADR 7621).
+    components: Vec<usize>,
+    /// Where each simple glyph's point flag with bit 7 set stands, in a glyph that departs in
+    /// nothing else (ADR 8157).
+    points: Vec<usize>,
 }
 
 /// One program read whole within `budget`.
@@ -520,7 +530,7 @@ fn read_within(data: &[u8], budget: u64) -> Reading<'_> {
         tables: BTreeMap::new(),
         records: Vec::new(),
         glyph_at: 0,
-        reserved_components: Vec::new(),
+        reserved: Reserved::default(),
     };
     reading.read();
     if reading.judged.work > budget {
@@ -540,8 +550,8 @@ struct Reading<'d> {
     records: Vec<Record>,
     /// Where in `glyf` the glyph description being read starts.
     glyph_at: usize,
-    /// Where in `glyf` each component flag word with bit 4 set starts.
-    reserved_components: Vec<usize>,
+    /// Where in `glyf` each reserved bit the judge found set stands.
+    reserved: Reserved,
 }
 
 /// The glyph count `maxp` states.
@@ -1320,9 +1330,12 @@ impl<'d> Reading<'d> {
         let instructions = be16(description, instructions_at).ok_or(GlyphFault::Cut)?;
         let mut at = sum(sum(instructions_at, 2), usize::from(instructions));
         let (mut x_bytes, mut y_bytes, mut point) = (0usize, 0usize, 0usize);
-        let mut reserved = false;
+        let mut reserved = Vec::new();
         while point < points {
             let flag = *description.get(at).ok_or(GlyphFault::Cut)?;
+            if flag & 0x80 != 0 {
+                reserved.push(at);
+            }
             at = sum(at, 1);
             let mut times = 1;
             if flag & 0x08 != 0 {
@@ -1336,14 +1349,17 @@ impl<'d> Reading<'d> {
             if point > points {
                 return Err(GlyphFault::RepeatPastPoints);
             }
-            reserved |= flag & 0x80 != 0;
             x_bytes = sum(x_bytes, product(times, coordinate_bytes(flag, 0x02, 0x10)));
             y_bytes = sum(y_bytes, product(times, coordinate_bytes(flag, 0x04, 0x20)));
         }
         if sum(sum(at, x_bytes), y_bytes) > description.len() {
             return Err(GlyphFault::Cut);
         }
-        if reserved {
+        if !reserved.is_empty() {
+            let glyph_at = self.glyph_at;
+            self.reserved
+                .points
+                .extend(reserved.into_iter().map(|at| sum(glyph_at, at)));
             return Err(GlyphFault::FlagReserved);
         }
         Ok(Vec::new())
@@ -1368,7 +1384,7 @@ impl<'d> Reading<'d> {
             let component = be16(description, sum(at, 2)).ok_or(GlyphFault::Cut)?;
             if flags & RESERVED != 0 {
                 fault.get_or_insert(GlyphFault::ComponentFlagReserved);
-                self.reserved_components.push(sum(self.glyph_at, at));
+                self.reserved.components.push(sum(self.glyph_at, at));
             }
             if component >= glyphs {
                 fault.get_or_insert(GlyphFault::ComponentGlyph(component));

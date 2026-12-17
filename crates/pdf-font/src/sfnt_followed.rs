@@ -33,6 +33,11 @@
 //! Departures inside a table are restated with it, each because the value written changes no glyph
 //! drawn and no metric of a glyph:
 //!
+//! - **A simple glyph's point flag with bit 7 set** (ADR 8157). OpenType's `glyf` page: "Bit 7 is
+//!   reserved: set to zero." `read-fonts` drops the bit when it reads a point (its cubic reading
+//!   is behind a feature this tree does not enable), so the bit is cleared in each flag byte the
+//!   judge found it set in, the repeat counts untouched, and every glyph is drawn alike
+//!   ([`NotFollowed::DrawsOtherwise`] refuses one that is not).
 //! - **A component's flag word with bit 4 set** (ADR 7621). The Manual's `glyf` page calls the bit
 //!   obsolete and OpenType's reserves it, and both say to set it to zero; neither gives it a
 //!   meaning, so no reader draws by it. The bit is cleared and every other bit of the word, and
@@ -108,7 +113,8 @@
 //!
 //! Every table of the restatement is compared with the program's, byte for byte, with six
 //! exceptions each proved for what it is: `head`'s `checkSumAdjustment`; in `glyf`, bit 4 of each
-//! flag word the judge found it set in, and nothing else; `cmap`'s records, which must be the
+//! flag word and bit 7 of each point flag the judge found them set in, and nothing else, every
+//! glyph then drawn alike where a point flag's bit was cleared; `cmap`'s records, which must be the
 //! program's records sorted, every byte past them the same but the search fields the judge named,
 //! derived, the lengths it named, cut, with every code of a cut subtable mapped as before, and the
 //! last segments' `idRangeOffset` it named written as 0, with 0xFFFF mapped to glyph 0 and every
@@ -127,8 +133,8 @@ use skrifa::raw::tables::cmap::{Cmap, Cmap4};
 use skrifa::raw::{FontData, FontRead};
 
 use super::{
-    CHECKSUM_ADJUSTMENT, CmapFault, Departure, Fault, GlyphFault, derived_search, judge,
-    judged_with_reserved_components,
+    CHECKSUM_ADJUSTMENT, CmapFault, Departure, Fault, GlyphFault, Reserved, derived_search, judge,
+    judged_with_reserved,
 };
 use crate::cff::conformance as compact;
 use crate::sfnt::{be16, laid_out, located, sfnt_records};
@@ -136,6 +142,9 @@ use crate::truetype::in_turn;
 
 /// A component's flag bit 4, which the Manual's `glyf` page calls obsolete and OpenType's reserves.
 const COMPONENT_BIT_4: u8 = 0x10;
+
+/// A simple glyph's point flag bit 7, which both `glyf` pages reserve (ADR 8157).
+const POINT_BIT_7: u8 = 0x80;
 
 /// Where a format 4 subtable's `length` stands in it (both texts' `cmap` pages).
 const SUBTABLE_LENGTH: usize = 2;
@@ -252,7 +261,7 @@ fn restated_here(departure: &Departure) -> bool {
         | Fault::Checksum { .. }
         | Fault::ChecksumAdjustment { .. }
         | Fault::Glyph {
-            what: GlyphFault::ComponentFlagReserved,
+            what: GlyphFault::ComponentFlagReserved | GlyphFault::FlagReserved,
             ..
         }
         | Fault::CmapOrder
@@ -275,7 +284,7 @@ fn restated_here(departure: &Departure) -> bool {
 /// restated program still has; a directory naming a table twice; a restatement whose tables are
 /// not the program's.
 pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed> {
-    let (judged, reserved) = judged_with_reserved_components(data);
+    let (judged, reserved) = judged_with_reserved(data);
     let restated = match judged.departures.first() {
         None => None,
         Some(first) => {
@@ -316,6 +325,10 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
             if sites.held.is_some() {
                 crate::as_read::sfnt_draws_alike(data, &restated)
                     .map_err(|apart| NotFollowed::RecordsDraw(apart.to_string()))?;
+            }
+            if !sites.reserved.points.is_empty() {
+                crate::as_read::sfnt_draws_alike(data, &restated)
+                    .map_err(|apart| NotFollowed::DrawsOtherwise(apart.to_string()))?;
             }
             if let Some(code) = first_code_drawn_otherwise(data, &restated) {
                 return Err(NotFollowed::CmapOrderDraws(code));
@@ -394,8 +407,9 @@ fn cff_table_followed(table: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed> {
 
 /// The places inside tables the restatement writes, each found by the judge.
 struct Sites<'a> {
-    /// Where in `glyf` each component flag word with bit 4 set starts (ADR 7621).
-    reserved: &'a [usize],
+    /// Where in `glyf` each component flag word with bit 4 set starts (ADR 7621), and each point
+    /// flag with bit 7 set stands (ADR 8157).
+    reserved: &'a Reserved,
     /// Where in `cmap` each format 4 subtable's `searchRange` stands, where the three search fields
     /// depart (ADR 7678).
     searches: Vec<usize>,
@@ -741,7 +755,7 @@ fn laid_out_again(data: &[u8], sites: &Sites<'_>) -> Result<Option<Vec<u8>>, Not
             return Ok(None);
         };
         let bytes = match &tag {
-            b"glyf" => components_cleared(bytes, sites.reserved),
+            b"glyf" => reserved_cleared(bytes, sites.reserved),
             b"loca" => loca_ended(bytes, sites.glyf_end),
             b"cmap" => terminals_cleared(
                 pads_cleared(
@@ -857,17 +871,34 @@ fn bearings_appended(
     Ok(Some(appended))
 }
 
-/// `glyf` with bit 4 cleared in the low byte of each flag word `reserved` names; the bytes as they
-/// are where it names none.
-fn components_cleared<'a>(glyf: &'a [u8], reserved: &[usize]) -> Cow<'a, [u8]> {
-    if reserved.is_empty() {
+/// Each byte of `glyf` the restatement clears a reserved bit in, and the bit: bit 4 in the low byte
+/// of each component flag word (ADR 7621), bit 7 of each point flag (ADR 8157).
+fn reserved_bits(reserved: &Reserved) -> BTreeMap<usize, u8> {
+    let mut bits = BTreeMap::new();
+    // The flag word is big-endian, so bit 4 is in its second byte.
+    for low in reserved
+        .components
+        .iter()
+        .filter_map(|word| word.checked_add(1))
+    {
+        bits.insert(low, COMPONENT_BIT_4);
+    }
+    for &point in &reserved.points {
+        bits.insert(point, POINT_BIT_7);
+    }
+    bits
+}
+
+/// `glyf` with each bit [`reserved_bits`] names cleared; the bytes as they are where it names none.
+fn reserved_cleared<'a>(glyf: &'a [u8], reserved: &Reserved) -> Cow<'a, [u8]> {
+    let bits = reserved_bits(reserved);
+    if bits.is_empty() {
         return Cow::Borrowed(glyf);
     }
     let mut cleared = glyf.to_vec();
-    for &word in reserved {
-        // The flag word is big-endian, so bit 4 is in its second byte.
-        if let Some(low) = word.checked_add(1).and_then(|at| cleared.get_mut(at)) {
-            *low &= !COMPONENT_BIT_4;
+    for (at, bit) in bits {
+        if let Some(byte) = cleared.get_mut(at) {
+            *byte &= !bit;
         }
     }
     Cow::Owned(cleared)
@@ -1112,7 +1143,7 @@ fn same_tables(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> bool {
         && before.iter().all(|(tag, bytes)| {
             after.get(tag).is_some_and(|written| match tag {
                 b"head" => without_adjustment(bytes) == without_adjustment(written),
-                b"glyf" => only_bit_4_cleared(bytes, written, sites.reserved),
+                b"glyf" => only_reserved_cleared(bytes, written, sites.reserved),
                 b"loca" => only_end_written(bytes, written, sites.glyf_end),
                 b"cmap" => only_records_sorted(bytes, written, sites),
                 b"hhea" => bytes == written || only_count_lowered(bytes, written, glyphs),
@@ -1152,20 +1183,17 @@ fn only_zeros_appended(before: &[u8], after: &[u8]) -> bool {
         .is_some_and(|appended| appended.iter().all(|&byte| byte == 0))
 }
 
-/// Whether `after` is `before` with, at most, bit 4 cleared in the low byte of each flag word
-/// `reserved` names: every other bit of `glyf` the same.
-fn only_bit_4_cleared(before: &[u8], after: &[u8], reserved: &[usize]) -> bool {
-    let low_bytes: std::collections::BTreeSet<usize> = reserved
-        .iter()
-        .filter_map(|word| word.checked_add(1))
-        .collect();
+/// Whether `after` is `before` with, at most, each bit [`reserved_bits`] names cleared: every other
+/// bit of `glyf` the same.
+fn only_reserved_cleared(before: &[u8], after: &[u8], reserved: &Reserved) -> bool {
+    let bits = reserved_bits(reserved);
     before.len() == after.len()
         && before
             .iter()
             .zip(after)
             .enumerate()
             .all(|(at, (&was, &is))| {
-                was == is || (low_bytes.contains(&at) && is == was & !COMPONENT_BIT_4)
+                was == is || bits.get(&at).is_some_and(|&bit| is == was & !bit)
             })
 }
 
