@@ -407,6 +407,9 @@ fn encode_stroke(
     paint: &Paint,
     (compose, blend): (Compose, BlendMode),
 ) -> Result<(), GpuRasterError> {
+    if paints_nothing(paint) {
+        return Ok(());
+    }
     let at = spaces.at;
     let layer = compose.layer(blend);
     let (brush, brush_at, rastered) = stroke_brush(paint, spaces.page_to_path)?;
@@ -813,6 +816,19 @@ impl Spaces {
     }
 }
 
+/// Whether `paint` is a shading Table 79 or Table 80 says paints nothing, with no `/Background`
+/// to paint instead ([`pdf_render::Shading::paints_nothing`], ISO 32000-2 §8.7.4.5.3 and
+/// §8.7.4.5.4).
+///
+/// Asked before anything is encoded, a knockout's clearing included: an object that paints
+/// nothing has a shape of zero everywhere, so §11.4.6's knockout leaves its backdrop where it was.
+/// Vello is never handed the degenerate gradient, whose answer is its own convention rather than
+/// the clause's: given an axis whose two ends coincide, it paints the whole shape.
+fn paints_nothing(paint: &Paint) -> bool {
+    matches!(paint, Paint::Shading(shading)
+        if shading.background.is_none() && shading.paints_nothing())
+}
+
 /// Encodes one fill command, including the marks a shape with no area cannot make itself.
 ///
 /// Split out of [`encode`] because ISO 32000-2 §10.7.4 turns one command into two draws: a
@@ -872,6 +888,9 @@ fn encode_fill(
     (compose, blend): (Compose, BlendMode),
     target: TargetSpec,
 ) -> Result<(), GpuRasterError> {
+    if paints_nothing(paint) {
+        return Ok(());
+    }
     let at = spaces.at;
     let layer = compose.layer(blend);
     if compose == Compose::Knockout {

@@ -2347,11 +2347,12 @@ pub enum PatchCorners {
 /// Half of `MAX_PATCH_STEPS`, so that the fineness [`SurfacePatch::steps`] derives for a patch
 /// can always place a whole number of steps in each lattice cell — the condition under which
 /// every cell a device draws lies inside one cell of the lattice and is coloured from that
-/// cell's corners alone. The triangle budget's cap, which `steps` applies last, is not held to
-/// it: a share under two triangles for each lattice cell along an axis squared (2 x 32^2 for the
-/// largest lattice, which a mesh of more than 128 patches shares out) caps an axis below a
-/// multiple of the lattice's cells, and a drawn cell then spans lattice boundaries and is linear
-/// across them, with nothing to report it. §10.7.3 licenses a bound of this kind: "\[e]ach output device may have internal limits on the
+/// cell's corners alone. The triangle budget's cap is rounded down to a multiple of the cells as
+/// well, except where a share is under two triangles for each lattice cell along an axis squared
+/// (2 x 32^2 for the largest lattice, which a mesh of more than 128 patches shares out): no
+/// multiple fits, the axis is drawn at the cap, a drawn cell spans lattice boundaries and is
+/// linear across them, and [`PatchMesh::outgrows_its_share`] says so for the reader to report.
+/// §10.7.3 licenses a bound of this kind: "\[e]ach output device may have internal limits on the
 /// maximum and minimum tolerances attainable".
 pub const MAX_PATCH_GRID_CELLS: u32 = MAX_PATCH_STEPS / 2;
 
@@ -2567,16 +2568,16 @@ impl SurfacePatch {
     ///   than that buys no colour.
     ///
     /// `budget` is how many triangles this patch may spend, which caps both. For a
-    /// [`PatchCorners::Grid`] patch the cap is applied after the rounding to a whole number of
-    /// steps in each lattice cell, so a budget under two triangles for each lattice cell squared
-    /// gives an axis that is not a multiple of the lattice's cells along it.
+    /// [`PatchCorners::Grid`] patch the cap is rounded down to a whole number of steps in each
+    /// lattice cell; a budget under two triangles for each lattice cell squared has no such
+    /// number, and gives an axis of fewer steps than the lattice has cells, which
+    /// [`PatchMesh::outgrows_its_share`] answers for the whole mesh.
     #[must_use]
     #[expect(
-        clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "each cast is between a step count bounded by MAX_PATCH_STEPS and its f32, \
-                  which holds every integer that small exactly"
+        reason = "each cast narrows a step count, the ceiling of a finite non-negative f32, and is \
+                  clamped to MAX_PATCH_STEPS at once"
     )]
     pub fn steps(&self, to_device: Transform, smoothness: f32, budget: usize) -> (u32, u32) {
         let net = self.net.map(|row| row.map(|point| to_device.apply(point)));
@@ -2622,33 +2623,24 @@ impl SurfacePatch {
             MAX_PATCH_STEPS
         };
 
-        // Two triangles a cell, so the budget is a cap on each axis of the square that fits in
-        // it — the same cap both ways, because a budget cannot say which axis deserves it.
-        let cap = ((budget / 2) as f64).sqrt();
-        let cap = if cap >= 1.0 {
-            (cap as u32).min(MAX_PATCH_STEPS)
-        } else {
-            1
-        };
+        let cap = steps_within(budget);
         // A whole number of steps in each lattice cell, so that every cell drawn lies inside
         // one cell of the lattice and its corners are mixed from that cell's four colours alone;
         // a lattice of one cell is the four corners, and the rounding is then the identity. The
-        // cap is applied after the rounding and is not itself a multiple of the cells, so a
-        // patch whose share of the budget is smaller than the lattice's is drawn at the cap, in
-        // cells that cross lattice cells.
+        // cap is rounded down to a multiple of the cells too, and only a share under one step a
+        // lattice cell — [`PatchMesh::outgrows_its_share`], which the mesh's reader reports — is
+        // drawn at the cap itself, in cells that cross lattice cells.
         let axis = |silhouette: u32, cells: u32| {
             let cells = cells.max(1);
             let wanted = silhouette.max(smooth.saturating_mul(cells)).max(cells);
-            let most = MAX_PATCH_STEPS
-                .checked_div(cells)
-                .unwrap_or(1)
-                .max(1)
-                .saturating_mul(cells);
-            wanted
-                .div_ceil(cells)
-                .saturating_mul(cells)
-                .min(most)
-                .min(cap)
+            let whole = |steps: u32| steps.checked_div(cells).unwrap_or(0).saturating_mul(cells);
+            let most = whole(MAX_PATCH_STEPS).max(cells);
+            let rounded = wanted.div_ceil(cells).saturating_mul(cells).min(most);
+            if cap >= cells {
+                rounded.min(whole(cap))
+            } else {
+                cap
+            }
         };
         (
             axis(flatten(along_u), lattice.0),
@@ -2757,6 +2749,27 @@ fn bernstein(t: f32) -> [f32; 4] {
     [s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t]
 }
 
+/// Most steps along either axis a patch whose share of [`MAX_PATCH_TRIANGLES`] is `budget`
+/// triangles is drawn in.
+///
+/// Two triangles a cell, so the budget is a cap on each axis of the square that fits in it — the
+/// same cap both ways, because a budget cannot say which axis deserves it.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a triangle budget no larger than MAX_PATCH_TRIANGLES = 2^18, exact in an f64, whose \
+              square root is at least one where it is narrowed"
+)]
+fn steps_within(budget: usize) -> u32 {
+    let cap = ((budget / 2) as f64).sqrt();
+    if cap >= 1.0 {
+        (cap as u32).min(MAX_PATCH_STEPS)
+    } else {
+        1
+    }
+}
+
 /// A type 6 or type 7 shading's patches, with the tolerance they are to be drawn to.
 ///
 /// The pair travels together because neither half decides anything alone: a patch says what
@@ -2785,14 +2798,41 @@ impl PatchMesh {
     /// [`SurfacePatch::steps`] for its own fineness within that share.
     #[must_use]
     pub fn tessellate(&self, to_device: Transform) -> Vec<Triangle> {
-        let budget = MAX_PATCH_TRIANGLES
-            .checked_div(self.patches.len())
-            .unwrap_or(MAX_PATCH_TRIANGLES);
+        let budget = self.share();
         let mut out = Vec::new();
         for patch in self.patches.iter() {
             patch.tessellate(patch.steps(to_device, self.smoothness, budget), &mut out);
         }
         out
+    }
+
+    /// Each patch's equal share of [`MAX_PATCH_TRIANGLES`].
+    fn share(&self) -> usize {
+        MAX_PATCH_TRIANGLES
+            .checked_div(self.patches.len())
+            .unwrap_or(MAX_PATCH_TRIANGLES)
+    }
+
+    /// Whether a [`PatchCorners::Grid`] patch's share of [`MAX_PATCH_TRIANGLES`] is too small for
+    /// one step in each of its lattice cells along an axis, so that [`SurfacePatch::steps`] draws
+    /// it in cells that cross the lattice's, each linear across a boundary where the colours the
+    /// interpreter converted change slope.
+    ///
+    /// A coarsening §10.7.3 licenses — "\[e]ach output device may have internal limits on the
+    /// maximum and minimum tolerances attainable" — and one the patch's own rounding cannot
+    /// avoid, so the mesh's reader reports it beside the refinement bounds it already reports. It
+    /// depends on the number of patches and the lattices alone, never on the device, so it is
+    /// answered once for every magnification the mesh is drawn at.
+    #[must_use]
+    pub fn outgrows_its_share(&self) -> bool {
+        let cap = steps_within(self.share());
+        self.patches.iter().any(|patch| match &patch.corners {
+            PatchCorners::Grid(grid) => {
+                let (across, down) = grid.cells();
+                across.max(down) > cap
+            }
+            PatchCorners::Colours(_) | PatchCorners::Parameters(_) => false,
+        })
     }
 
     /// Returns these patches with `map` applied to every colour they carry.
@@ -3767,6 +3807,61 @@ mod tests {
             "the silhouette's own fineness, {corners:?}, is kept: ({across}, {down})"
         );
         assert!(across <= MAX_PATCH_STEPS && down <= MAX_PATCH_STEPS);
+    }
+
+    /// The budget's cap keeps a whole number of steps per lattice cell too: it is rounded down to
+    /// a multiple of the cells, and a share too small for one step a cell is the mesh's to report
+    /// ([`PatchMesh::outgrows_its_share`]).
+    ///
+    /// A checkerboard of 32 by 32 cells asks for as many steps as the device allows, 64 along
+    /// each axis. A budget of 3 200 triangles caps an axis at 40 steps, which is drawn at 32; a
+    /// mesh of 129 such patches leaves each one under 2 048 triangles, one step a cell.
+    #[test]
+    fn the_budgets_cap_keeps_a_whole_number_of_steps_per_lattice_cell() {
+        let cells = MAX_PATCH_GRID_CELLS;
+        let points = cells as usize + 1;
+        let checker: Vec<Color> = (0..points * points)
+            .map(|index| {
+                if (index / points + index % points).is_multiple_of(2) {
+                    Color::BLACK
+                } else {
+                    Color::WHITE
+                }
+            })
+            .collect();
+        let lattice = PatchGrid::new((cells, cells), Arc::from(checker)).expect("33 by 33 points");
+        let patch = SurfacePatch {
+            net: flat_patch().net,
+            corners: PatchCorners::Grid(lattice),
+        };
+        assert_eq!(
+            patch.steps(Transform::IDENTITY, 1.0 / 256.0, 1 << 16),
+            (MAX_PATCH_STEPS, MAX_PATCH_STEPS),
+            "the checkerboard asks for the device's most"
+        );
+        assert_eq!(
+            patch.steps(Transform::IDENTITY, 1.0 / 256.0, 3_200),
+            (cells, cells),
+            "a cap of 40 steps is drawn at the 32 the lattice divides"
+        );
+
+        let mesh = |count: usize| PatchMesh {
+            patches: vec![patch.clone(); count].into(),
+            smoothness: 1.0 / 256.0,
+        };
+        assert!(
+            !mesh(128).outgrows_its_share(),
+            "2 048 triangles a patch: one step a cell"
+        );
+        assert!(mesh(129).outgrows_its_share(), "fewer than one step a cell");
+        assert!(
+            !PatchMesh {
+                patches: vec![flat_patch(); 1 << 14].into(),
+                smoothness: 1.0 / 256.0,
+            }
+            .outgrows_its_share(),
+            "a patch of four corners has no lattice to outgrow"
+        );
     }
 
     /// The cells come out in `(v, u)` order, which is ISO 32000-2 §8.7.4.5.7's precedence for a

@@ -790,6 +790,89 @@ fn cpu_and_gpu_agree_on_an_axial_shading() {
     );
 }
 
+/// Table 79's coincident axis and Table 80's two zero radii and one circle twice paint nothing,
+/// filled or stroked: the device draws the page as it draws one with no mark on it, as the
+/// processor backend does (`pdf_render::Shading::paints_nothing`).
+#[test]
+fn a_shading_the_tables_say_paints_nothing_paints_nothing_on_the_device() {
+    use pdf_render::{Command, Point, ShadingKind, Stroke};
+
+    let _gpu = gpu_lock::Hold::unless_software("vello-device");
+    let centre = Point::new(100.0, 100.0);
+    let degenerate = [
+        ShadingKind::Axial {
+            start: centre,
+            end: centre,
+            ramp: ramp(),
+            extend: (true, true),
+        },
+        ShadingKind::Radial {
+            start: Point::new(60.0, 60.0),
+            start_radius: 0.0,
+            end: Point::new(140.0, 140.0),
+            end_radius: 0.0,
+            ramp: ramp(),
+            extend: (true, true),
+        },
+        ShadingKind::Radial {
+            start: centre,
+            start_radius: 40.0,
+            end: centre,
+            end_radius: 40.0,
+            ramp: ramp(),
+            extend: (true, true),
+        },
+    ];
+    let blank = shaded_page(ShadingKind::Axial {
+        start: Point::new(10.0, 0.0),
+        end: Point::new(190.0, 0.0),
+        ramp: ramp(),
+        extend: (true, true),
+    });
+    let blank = pdf_render::DisplayList::new(blank.page_size);
+    let target = TargetSpec::for_page(&blank, 1.0, GENEROUS).expect("valid target");
+    let empty = gpu().rasterize(&blank, target).expect("supported");
+    for kind in degenerate {
+        let filled = shaded_page(kind);
+        let mut stroked = pdf_render::DisplayList::new(filled.page_size);
+        for command in filled.commands() {
+            if let Command::Fill {
+                path,
+                transform,
+                paint,
+                clip,
+                mask,
+                blend,
+                ..
+            } = command
+            {
+                stroked.push(Command::Stroke {
+                    path: path.clone(),
+                    transform: *transform,
+                    stroke: Stroke {
+                        width: 12.0,
+                        ..Stroke::default()
+                    },
+                    paint: paint.clone(),
+                    clip: *clip,
+                    mask: *mask,
+                    blend: *blend,
+                });
+            }
+        }
+        for (how, list) in [("filled", &filled), ("stroked", &stroked)] {
+            let drawn = gpu().rasterize(list, target).expect("supported");
+            let painted = drawn
+                .data
+                .iter()
+                .zip(&empty.data)
+                .filter(|(one, other)| one != other)
+                .count();
+            assert_eq!(painted, 0, "{how}: {painted} channels painted");
+        }
+    }
+}
+
 /// An image, which no other scene here draws.
 ///
 /// The gap that let the CPU backend compose the device transform into an image's pattern

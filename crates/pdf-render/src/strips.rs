@@ -614,6 +614,17 @@ const LEAST_PIECE: usize = 4_096;
 /// waiting.
 const SHARES_PER_THREAD: usize = 4;
 
+/// Most keys a [`Piece`]'s band index holds for each of its commands: sixteen bytes a command,
+/// less than the command the keys index, so the index is never the larger of the two.
+///
+/// A command reaching every band is one key in each of `SHARES_PER_THREAD` times the pool's
+/// threads, so a list of page-spanning marks would otherwise hold an index several times its own
+/// size, bounded only by the list's. Past the bound the index is dropped and every band reads every
+/// extent of the piece, which sums the same widths in the same order and so the same costs; it
+/// loses only what the index saves, and an index past four keys a command is one whose commands
+/// reach most of the bands, where it saves little (ADR 8241).
+const KEYS_PER_COMMAND: usize = 4;
+
 /// The memory, in bytes, every piece's two row vectors may take together.
 ///
 /// Each piece marks its own rows, a byte a row twice over, so the pieces of a target of very
@@ -682,8 +693,9 @@ struct Piece<'a> {
     ///
     /// Thirty-two bits a key, because there are as many as there are extents and bands they reach:
     /// at eight bytes a key they were 59.7 MiB of the owner's witness's heap at its peak, and are
-    /// 28.6 (ADR 1940). Empty where a key is past them, and every band then reads every extent of
-    /// the piece.
+    /// 28.6 (ADR 1940). Empty where a key is past them, or where the index would hold more than
+    /// [`KEYS_PER_COMMAND`] keys for each command of the piece, and every band then reads every
+    /// extent of the piece.
     reaching: Vec<Vec<u32>>,
 }
 
@@ -909,7 +921,8 @@ impl<'a> Piece<'a> {
         let rows = target.height as usize;
         let to_device = target.transform;
         let borrowed = measured.and_then(|all| all.get(run.run()?));
-        let mut extents = Extents::new(borrowed, run.len());
+        let commands = run.len();
+        let mut extents = Extents::new(borrowed, commands);
         let mut gathered = Vec::new();
         let mut memo = HashMap::new();
         let mut forbidden = vec![false; rows];
@@ -950,7 +963,12 @@ impl<'a> Piece<'a> {
         let width = f64::from(target.width);
         let mut reaching = vec![Vec::new(); rows.checked_div(band).unwrap_or(0).saturating_add(1)];
         let mut past_the_keys = false;
+        let most_keys = commands.saturating_mul(KEYS_PER_COMMAND);
+        let mut keys = 0_usize;
         extents.each(|key, extent| {
+            if past_the_keys {
+                return;
+            }
             let Ok(key) = u32::try_from(key) else {
                 past_the_keys = true;
                 return;
@@ -969,6 +987,11 @@ impl<'a> Piece<'a> {
             {
                 // A group's elements share their command's key, and a band names it once.
                 if list.last() != Some(&key) {
+                    if keys >= most_keys {
+                        past_the_keys = true;
+                        return;
+                    }
+                    keys = keys.saturating_add(1);
                     list.push(key);
                 }
             }
@@ -1376,6 +1399,56 @@ mod tests {
             clip: None,
             mask: None,
             blend: BlendMode::Normal,
+        }
+    }
+
+    /// A list whose every mark spans the page holds no band index, and still sums the serial
+    /// costs; a list of marks a band or two high keeps its index (ADR 8241).
+    ///
+    /// Twenty-eight bands on seven threads, so each page-spanning mark would be twenty-eight keys,
+    /// seven times [`super::KEYS_PER_COMMAND`].
+    #[test]
+    fn an_index_past_four_keys_a_command_is_dropped_and_the_costs_hold() {
+        const {
+            assert!(
+                size_of::<Command>() > 4 * super::KEYS_PER_COMMAND,
+                "the index's bound is said to be smaller than the commands it indexes"
+            );
+        }
+        let target = target(100, 1_000);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(7)
+            .build()
+            .expect("a pool");
+        let bits = |costs: &[f64]| costs.iter().map(|cost| cost.to_bits()).collect::<Vec<_>>();
+        let spanning = (0..50).map(|_| wedge(0.0, 1_000.0, 100.0));
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a mark's index below fifty, which f32 holds exactly"
+        )]
+        let short = (0..50).map(|index| {
+            let top = index as f32 * 19.0;
+            wedge(top, top + 10.0, 100.0)
+        });
+        for (marks, indexed) in [
+            (spanning.collect::<Vec<_>>(), false),
+            (short.collect(), true),
+        ] {
+            let mut list = DisplayList::new(Size::new(100.0, 1_000.0));
+            for mark in marks {
+                list.push(mark);
+            }
+            let bounds = MarkBounds::measure(&list, target.transform);
+            let inputs = pool.install(|| {
+                strip_inputs(crate::Selection::whole(&list), target, &bounds, &|_| false)
+            });
+            assert_eq!(
+                inputs.pieces.iter().all(|piece| !piece.reaching.is_empty()),
+                indexed,
+                "indexed"
+            );
+            let serial = row_costs(&command_extents(&list, target), target);
+            assert_eq!(bits(&pool.install(|| inputs.costs())), bits(&serial));
         }
     }
 

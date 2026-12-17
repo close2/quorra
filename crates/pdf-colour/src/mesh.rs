@@ -350,9 +350,10 @@ pub(crate) struct Mesh {
     /// read to its end or to a bound; see [`MeshFault`].
     pub(crate) malformed: Option<MeshFault>,
     /// [`MAX_REFINEMENT_DEPTH`] or [`REFINED_TRIANGLES`] stopped §8.7.4.4's subdivision with a
-    /// triangle still outside §10.7.3's tolerance, so somewhere in this mesh a rasteriser's
-    /// linear interpolation between device colours stands in for the clause's interpolation in
-    /// the shading's own space by more than the tolerance allows.
+    /// triangle still outside §10.7.3's tolerance, or a patch's lattice outgrew its share of
+    /// `pdf_render::MAX_PATCH_TRIANGLES` (`pdf_render::PatchMesh::outgrows_its_share`), so
+    /// somewhere in this mesh a rasteriser's linear interpolation between device colours stands in
+    /// for the clause's interpolation in the shading's own space by more than the tolerance allows.
     pub(crate) coarse: bool,
 }
 
@@ -1315,6 +1316,11 @@ impl MeshReader<'_> {
             patches: deferred.into(),
             smoothness: self.tolerance(),
         });
+        // A lattice the triangle budget's share cannot step once a cell is drawn linear across
+        // the conversions it holds, which is this mesh drawn coarser than the tolerance asked.
+        if patches.as_ref().is_some_and(PatchMesh::outgrows_its_share) {
+            refinement.coarse = true;
+        }
         (Vec::new(), patches, stop)
     }
 }
