@@ -508,6 +508,10 @@ pub enum VAlign {
 pub struct Para {
     /// `hAlign`.
     pub h_align: HAlign,
+    /// Whether the `para` states `hAlign`. Where it does not, text that flows right to left is
+    /// aligned at the right: page 282 makes the unstated default "left for Left-To-Right layout
+    /// and right for Right-To-Left layout" (ADR 8293).
+    pub h_align_stated: bool,
     /// `vAlign`.
     pub v_align: VAlign,
     /// `marginLeft`: the paragraph's left indentation.
@@ -611,6 +615,9 @@ impl Para {
             .map_or_else(Default::default, |value| tab_stops(value, Linear::ROOT));
         Self {
             h_align,
+            h_align_stated: para
+                .attribute("hAlign")
+                .is_some_and(|stated| !stated.trim().is_empty()),
             v_align,
             margin_left,
             margin_right,
@@ -806,6 +813,10 @@ pub struct Draw {
     pub widget: Option<super::Widget>,
     /// Its `ui`'s `barcode`, where it holds one (pages 611–622).
     pub barcode: Option<super::Barcode>,
+    /// Its `locale`, where it states one: page 282 sets its text right to left where it "names a
+    /// locale in which text normally flows right-to-left"; where it states none it inherits its
+    /// container's (page 153).
+    pub locale: Option<String>,
     /// Its `setProperty` children, in document order (XFA 3.3 page 211), which the merge's step
     /// 5 reads for each Form DOM node the draw is placed in.
     pub(crate) set_properties: Vec<super::SetProperty>,
@@ -822,6 +833,10 @@ impl Draw {
                 .find(|kind| kind.local != "extras" && kind.local != "picture")
         });
         Self {
+            locale: element
+                .attribute("locale")
+                .filter(|locale| !locale.trim().is_empty())
+                .map(str::to_owned),
             ui: kind.map(|kind| kind.local.to_string()),
             widget: ui.and_then(|ui| super::Widget::of_ui(tree, ui, noted)),
             barcode: ui

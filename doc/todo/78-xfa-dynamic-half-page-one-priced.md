@@ -331,7 +331,9 @@ posture and colour, paragraphs by their alignment, margins, indent, line height 
 lines broken by ADR 7581's algorithm measuring each run in its own font. Each run's underline and line
 through (page 1208) drawn by the host in its colour (ADR 7845); an embedded object named by a
 same-document `#ID` URI replaced by that field's displayed value (pages 221, 228 and 1222; ADR 7845).
-Tabs (ADR 7869), a raised run (ADR 8133), justified lines and lists (ADR 8278) are set; spaced,
+Tabs (ADR 7869), a raised run (ADR 8133), justified lines and lists (ADR 8278) are set, and set right
+to left where the object's locale flows so, each line reordered by UAX #9 (ADR 8293), a line holding
+a tab excepted and declined by name; spaced,
 scaled or stretched glyphs, kerning, body margins above or below, an embedded object named any other
 way, malformed markup and rich text from a field's data are declined by name.
 

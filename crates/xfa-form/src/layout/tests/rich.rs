@@ -736,3 +736,156 @@ fn example_27_34s_content_outside_an_item_and_an_item_outside_a_list() {
         "{lines:?}"
     );
 }
+
+/// Each run's text, left edge and direction.
+fn directed(runs: &[TextRun]) -> Vec<(&str, f64, bool)> {
+    runs.iter()
+        .map(|run| (run.text.as_str(), run.x, run.right_to_left))
+        .collect()
+}
+
+fn directed_are(runs: &[TextRun], expected: &[(&str, f64, bool)]) {
+    let directed = directed(runs);
+    assert_eq!(directed.len(), expected.len(), "{directed:?}");
+    for (run, want) in directed.iter().zip(expected) {
+        assert!(
+            run.0 == want.0 && near(run.1, want.1) && run.2 == want.2,
+            "{directed:?} is not {expected:?}"
+        );
+    }
+}
+
+/// A draw of rich text in `locale`, one inch wide, holding `body`'s XHTML.
+fn rich_in(locale: &str, body: &str) -> (crate::template::Template, crate::layout::Layout) {
+    laid(&format!(
+        "<draw name=\"R\" w=\"1in\" h=\"1in\" locale=\"{locale}\"><value><exData \
+         contentType=\"text/html\"><body {XHTML}>{body}</body></exData></value></draw>"
+    ))
+}
+
+/// Page 57: a draw whose locale is Hebrew flows right to left, its line starting at the right
+/// margin (page 58) and aligned there where no alignment is stated (page 282); a Latin phrase
+/// inside it keeps its own order, a segment of its own placed by UAX #9 between the Hebrew words
+/// before and after it, the first of which lies rightmost. Each Hebrew run is held in stored order
+/// and marked right to left, which the host draws from its right end.
+#[test]
+fn page_57s_paragraph_flows_from_the_right_and_keeps_a_latin_phrase_in_order() {
+    let (template, layout) = rich_in("he_IL", "<p>\u{5D0}\u{5D1} \u{5D2}\u{5D3}</p>");
+    assert_eq!(layout.declined, []);
+    directed_are(
+        &named(&template, &layout, "R").text,
+        &[("\u{5D0}\u{5D1} \u{5D2}\u{5D3}", 72.0 - 25.0, true)],
+    );
+    let (template, layout) = rich_in("he_IL", "<p>\u{5D0}\u{5D1} cd \u{5D2}\u{5D3}</p>");
+    assert_eq!(layout.declined, []);
+    directed_are(
+        &named(&template, &layout, "R").text,
+        &[
+            (" \u{5D2}\u{5D3}", 32.0, true),
+            ("cd", 47.0, false),
+            ("\u{5D0}\u{5D1} ", 57.0, true),
+        ],
+    );
+    // Stated alignment is kept: `left` is the left edge in either direction (page 59).
+    let (template, layout) = rich_in(
+        "he_IL",
+        "<p style=\"text-align:left\">\u{5D0}\u{5D1} \u{5D2}\u{5D3}</p>",
+    );
+    directed_are(
+        &named(&template, &layout, "R").text,
+        &[("\u{5D0}\u{5D1} \u{5D2}\u{5D3}", 0.0, true)],
+    );
+}
+
+/// A left-to-right paragraph (the prevailing `en_US`) holding a Hebrew phrase: the phrase is
+/// reversed as a segment of its own and the paragraph stays at the left.
+#[test]
+fn a_hebrew_phrase_in_a_left_to_right_paragraph_is_a_segment_of_its_own() {
+    let (template, layout) = rich_in("en_US", "<p>ab \u{5D0}\u{5D1} \u{5D2}\u{5D3} cd</p>");
+    assert_eq!(layout.declined, []);
+    directed_are(
+        &named(&template, &layout, "R").text,
+        &[
+            ("ab ", 0.0, false),
+            ("\u{5D0}\u{5D1} \u{5D2}\u{5D3}", 15.0, true),
+            (" cd", 40.0, false),
+        ],
+    );
+}
+
+/// Page 153: a draw that states no locale takes its container's, and one that states its own
+/// keeps it.
+#[test]
+fn a_draw_takes_its_container_s_locale_unless_it_states_one() {
+    let draw = |locale: &str| {
+        format!(
+            "<draw name=\"R\" w=\"1in\" h=\"1in\" {locale}><value><exData \
+             contentType=\"text/html\"><body {XHTML}><p>ab</p></body></exData></value></draw>"
+        )
+    };
+    let (template, layout) = laid_with("locale=\"ar_SA\"", &draw(""), "");
+    directed_are(&named(&template, &layout, "R").text, &[("ab", 62.0, false)]);
+    let (template, layout) = laid_with("locale=\"ar_SA\"", &draw("locale=\"en_US\""), "");
+    directed_are(&named(&template, &layout, "R").text, &[("ab", 0.0, false)]);
+}
+
+/// Page 60: right to left, `justify` spreads every line but the last, whose initial flow
+/// direction is right to left and which is therefore "right aligned"; page 59's blank regions lie
+/// between the units in display order, the paragraph's first unit rightmost.
+#[test]
+fn page_60s_right_to_left_justify_spreads_from_the_right_and_right_aligns_the_last_line() {
+    let (template, layout) = rich_in(
+        "he_IL",
+        "<p style=\"text-align:justify\">\u{5D0}\u{5D0} \u{5D1}\u{5D1} \u{5D2}\u{5D2} \
+         \u{5D3}\u{5D3} \u{5D4}\u{5D4} \u{5D5}\u{5D5} \u{5D6}\u{5D6}</p>",
+    );
+    assert_eq!(layout.declined, []);
+    directed_are(
+        &named(&template, &layout, "R").text,
+        &[
+            ("\u{5D4}\u{5D4}", 0.0, true),
+            ("\u{5D3}\u{5D3}", 15.5, true),
+            ("\u{5D2}\u{5D2}", 31.0, true),
+            ("\u{5D1}\u{5D1}", 46.5, true),
+            ("\u{5D0}\u{5D0}", 62.0, true),
+            ("\u{5D5}\u{5D5} \u{5D6}\u{5D6}", 72.0 - 25.0, true),
+        ],
+    );
+}
+
+/// Page 1219: right to left, a list's content is placed the list indent in from the right margin
+/// and its tag left aligned the tag gap to the right of it. The tag "1." is ordered by UAX #9 in
+/// a right-to-left paragraph, the digit (level 2) to the right of its period (level 1).
+#[test]
+fn page_1219s_right_to_left_list_is_mirrored() {
+    let (template, layout) = rich_in("he_IL", "<ol><li>\u{5D0}\u{5D1}</li></ol>");
+    assert_eq!(layout.declined, []);
+    let content = 72.0 - 36.0;
+    directed_are(
+        &named(&template, &layout, "R").text,
+        &[
+            (".", content + 6.0, true),
+            ("1", content + 11.0, false),
+            ("\u{5D0}\u{5D1}", content - 10.0, true),
+        ],
+    );
+}
+
+/// A line that holds a tab is set from its margin in stored order (ADR 7869), which a
+/// right-to-left paragraph does not ask for: it is declined by name rather than drawn reversed
+/// or not at all.
+#[test]
+fn a_tab_in_right_to_left_rich_text_is_declined_by_name() {
+    let (template, layout) = rich_in(
+        "he_IL",
+        "<p style=\"tab-interval:0.5in\">\u{5D0}<span style=\"xfa-tab-count:1\" />\u{5D1}</p>",
+    );
+    assert!(
+        layout.declined.iter().any(|remark| remark
+            .what
+            .contains("holds a tab in rich text that flows right to left")),
+        "{:?}",
+        layout.declined
+    );
+    assert_eq!(named(&template, &layout, "R").text.len(), 2);
+}

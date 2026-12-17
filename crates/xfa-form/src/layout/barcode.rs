@@ -173,6 +173,7 @@ impl Plan {
                         decoration: super::Decoration::default(),
                         rule: None,
                         page_leader: None,
+                        right_to_left: false,
                     }
                 });
                 (

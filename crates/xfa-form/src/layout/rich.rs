@@ -12,13 +12,16 @@
 //! ADR 7869), a rule leader as a run that carries its rule (ADR 7941), and a raised or lowered
 //! run on its own baseline (page 1199, ADR 8133). A justified paragraph's lines are spread by
 //! blank regions as page 59 spreads plain text's, and a list's paragraphs are indented and its
-//! items tagged as *List Layout* places them (page 1218, ADR 8278). What the subset admits and this
-//! module does not set is declined by name rather than drawn as plain text: spaced, scaled or
-//! stretched glyphs, pair kerning and a property chapter 27 names that the reader does not carry
-//! out (ADR 7798).
+//! items tagged as *List Layout* places them (page 1218, ADR 8278). Where the object's locale
+//! flows right to left each paragraph is resolved by UAX #9 and its lines start at the right and
+//! are reordered (pages 57–58, [`super::direction`]), lists mirrored (page 1219, ADR 8293). What
+//! the subset admits and this module does not set is declined by name rather than drawn as plain
+//! text: spaced, scaled or stretched glyphs, pair kerning, a property chapter 27 names that the
+//! reader does not carry out (ADR 7798), and a tab on a line that is reordered.
 
 use std::borrow::Cow;
 
+use super::direction::{self, Resolved as Bidi};
 use super::tabs::{self, Stops};
 use super::text;
 use super::{Decoration, LeaderRule, LineMetrics, PageLeader, TextMetrics, TextRun};
@@ -200,6 +203,9 @@ struct Segment {
     /// How far its baseline lies above the line's: chapter 27's *Baseline Adjustment* (page
     /// 1199), zero for a leader, which page 63 sets on the line's own baseline.
     rise: f64,
+    /// Its UAX #9 level after rule L1 (page 57), odd where its characters flow right to left;
+    /// zero wherever the paragraph and every character in it are left to right.
+    level: u8,
 }
 
 /// One line of rich text, measured.
@@ -227,8 +233,14 @@ struct Line {
     /// Whether it is its paragraph's last line holding text, which `justify` does not spread
     /// (pages 60 and 1190).
     last: bool,
-    /// The item tag it carries, its `x` from the region's left edge (page 1218).
-    tag: Option<Segment>,
+    /// The item tag it carries (page 1218), in display order: from the region's left edge where
+    /// the line flows left to right, and from the content's right edge where it flows right to
+    /// left (page 1219). A tag holds more than one run only where UAX #9 cuts it.
+    tag: Vec<Segment>,
+    /// Its paragraph's direction (pages 57 and 1219): `Some(true)` right to left, `Some(false)`
+    /// left to right with a right-to-left segment in it, and `None` where every character is
+    /// left to right, which displays in its stored order.
+    direction: Option<bool>,
 }
 
 /// One text layout unit of a line that may be spread (page 59): its runs, each at its offset from
@@ -238,6 +250,9 @@ struct Unit {
     segments: Vec<Segment>,
     advance: f64,
     blanks: f64,
+    /// The UAX #9 level of the white space after it, which a blank region that replaces it
+    /// takes when a right-to-left line is reordered (page 58).
+    blank_level: u8,
 }
 
 /// *List Layout*'s single list indent, "the additional amount that a list indents its content
@@ -252,6 +267,8 @@ const TAG_GAP: f64 = 6.0;
 /// Rich text measured: its lines and the size it fills.
 pub(super) struct Block {
     lines: Vec<Line>,
+    /// The constructions it states that the measure did not set, by what each says.
+    pub(super) declined: Vec<&'static str>,
     pub(super) width: f64,
     pub(super) height: f64,
     /// `text-valign`, where the markup's body states one.
@@ -270,10 +287,36 @@ struct Resolved {
     below: f64,
 }
 
+impl Resolved {
+    /// A line's height: page 61's "greater of the calculated line height and the specified
+    /// lineHeight".
+    fn height(&self, metrics: LineMetrics) -> f64 {
+        self.line_height
+            .map_or(metrics.height(), |stated| stated.max(metrics.height()))
+    }
+
+    /// Where a line `indent` in from its start lies, from the region's left and right edges:
+    /// page 58's "first line indent is at the left for left-to-right text flow or at the right for
+    /// right-to-left text flow".
+    fn edges(&self, indent: f64, right_to_left: bool) -> (f64, f64) {
+        if right_to_left {
+            (self.left, self.right + indent)
+        } else {
+            (self.left + indent, self.right)
+        }
+    }
+}
+
 /// A paragraph's formatting: the markup's where it states it, the `para`'s otherwise. A CSS
 /// margin is the paragraph's own box inside the body's, so the body's margins, the paragraph's
 /// and the `para`'s add (ADR 7798).
-fn resolve(formatting: &Formatting, body: &Formatting, para: &Para, size: f64) -> Resolved {
+fn resolve(
+    formatting: &Formatting,
+    body: &Formatting,
+    para: &Para,
+    size: f64,
+    right_to_left: bool,
+) -> Resolved {
     let at = |linear: Linear| f64::from(linear.at(points(size)));
     let align = match formatting.align.or(body.align) {
         Some(Align::Left) => HAlign::Left,
@@ -281,6 +324,9 @@ fn resolve(formatting: &Formatting, body: &Formatting, para: &Para, size: f64) -
         Some(Align::Right) => HAlign::Right,
         Some(Align::Justify) => HAlign::Justify,
         Some(Align::JustifyAll) => HAlign::JustifyAll,
+        // Page 282: an unstated alignment is "left for Left-To-Right layout and right for
+        // Right-To-Left layout" (ADR 8293).
+        None if right_to_left && !para.h_align_stated => HAlign::Right,
         None => para.h_align,
     };
     let [top, right, bottom, left] = formatting.margins.map(at);
@@ -306,51 +352,107 @@ fn resolve(formatting: &Formatting, body: &Formatting, para: &Para, size: f64) -
     }
 }
 
+/// The reach above and below the baseline of a line holding `segments` and `tag`, or of
+/// `strut`, the paragraph's own font, where it holds nothing.
+fn tallest(
+    segments: &[Segment],
+    tag: &[Segment],
+    metrics: &dyn TextMetrics,
+    strut: &Font,
+) -> LineMetrics {
+    segments
+        .iter()
+        .chain(tag)
+        .map(|segment| {
+            // Page 1191 derives a line's spacing "from the tallest object on any
+            // given line"; a raised run reaches as far above the baseline as it is
+            // raised, and a lowered one as far below (ADR 8133).
+            let own = metrics.line(&segment.font);
+            LineMetrics {
+                ascent: own.ascent + segment.rise,
+                descent: own.descent - segment.rise,
+            }
+        })
+        // not a repair: a line holding no characters is as tall as its paragraph's
+        //   own font, chapter 27's strut.
+        .reduce(|a, b| LineMetrics {
+            ascent: a.ascent.max(b.ascent),
+            descent: a.descent.max(b.descent),
+        })
+        .unwrap_or_else(|| metrics.line(strut))
+}
+
+/// What the locale of the object holding rich text decides for it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Localised {
+    /// The character a decimal stop aligns (page 62).
+    pub(super) radix: char,
+    /// Whether its text flows right to left (pages 57, 282 and 1219).
+    pub(super) right_to_left: bool,
+}
+
 /// `read` measured: each paragraph's records broken into lines no wider than `limit` less the
 /// paragraph's margins, where there is a limit (pages 56 and 58), a record that holds a tab laid
-/// out stop by stop ([`tabbed`]). `radix` is the character a decimal stop aligns. `unread_breaks`
-/// is set where a broken record holds a character whose UAX #14 class is not read.
+/// out stop by stop ([`tabbed`]). `localised` is what the object's locale decides: the character a
+/// decimal stop aligns, and whether the text flows right to left, each paragraph's lines then
+/// reordered by UAX #9 (page 57, [`super::direction`]). `unread_breaks` is set where a broken
+/// record holds a character whose UAX #14 class is not read.
 pub(super) fn measure(
     read: &Read,
     metrics: &dyn TextMetrics,
     font: &Font,
     para: &Para,
     limit: Option<f64>,
-    radix: char,
+    localised: Localised,
     unread_breaks: &mut bool,
 ) -> Block {
+    let (radix, right_to_left) = (localised.radix, localised.right_to_left);
     let rich = &read.rich;
     let mut lines: Vec<Line> = Vec::new();
+    let mut declined = Vec::new();
     let mut previous_below: Option<f64> = None;
     for (index, paragraph) in rich.paragraphs.iter().enumerate() {
         let strut = font_of(&paragraph.strut, font);
-        let mut resolved = resolve(&paragraph.block, &rich.body, para, strut.size);
-        let mut tag = listed(paragraph, &mut resolved, font, metrics);
+        let mut resolved = resolve(
+            &paragraph.block,
+            &rich.body,
+            para,
+            strut.size,
+            right_to_left,
+        );
+        let mut tag = listed(paragraph, &mut resolved, font, metrics, right_to_left);
+        let cut = records(&paragraph.pieces, font);
+        let bidi = resolved_whole(&cut, right_to_left);
+        let mut offset = 0_usize;
         let paragraph_start = lines.len();
-        // Page 45: the markup's stops and interval where it states them, the `para`'s otherwise
-        // (pages 61 and 1206 make them the container-level counterparts).
-        let stated: &[TabStop] = if paragraph.block.tab_stops.is_empty() {
-            &para.tab_stops
-        } else {
-            &paragraph.block.tab_stops
-        };
-        let interval = paragraph.block.tab_interval.or(para.tab_default);
-        let stops = Stops::new(stated, interval, points(strut.size));
+        let stops = paragraph_stops(paragraph, para, &strut);
         // Page 61: between lines of different paragraphs the greater of the one's space below
         // and the other's above; nothing above the first.
         let mut above = previous_below.map_or(0.0, |below| below.max(resolved.above));
         previous_below = Some(resolved.below);
         let room = limit.map(|limit| limit - resolved.left - resolved.right);
         let mut first = true;
-        for record in records(&paragraph.pieces, font) {
+        for record in &cut {
             let indent = if first { resolved.indent } else { 0.0 };
+            let at = bidi.as_ref().map(|bidi| (bidi, offset));
+            offset = offset
+                .saturating_add(record.text.len())
+                .saturating_add(LINE_SEPARATOR.len());
+            // A line that holds a tab is set from its margin (ADR 7869) and is not reordered.
+            let direction = bidi
+                .as_ref()
+                .filter(|_| record.tabs.is_empty())
+                .map(Bidi::right_to_left);
             let built = if record.tabs.is_empty() {
-                let built = untabbed(&record, metrics, room, indent, resolved.align);
+                let built = untabbed(record, metrics, room, indent, resolved.align, at);
                 *unread_breaks |=
                     built.len() > 1 && text::unread_break_class(&record.text).is_some();
                 built
             } else {
-                let laid = tabbed(&record, metrics, &stops, room, indent, radix, &strut);
+                if bidi.is_some() {
+                    declined.push(RIGHT_TO_LEFT_TABS);
+                }
+                let laid = tabbed(record, metrics, &stops, room, indent, radix, &strut);
                 *unread_breaks |=
                     laid.len() > 1 && text::unread_break_class(&record.text).is_some();
                 laid
@@ -358,34 +460,10 @@ pub(super) fn measure(
             first = false;
             for line in built {
                 // The tag sits on its item's first line, which is as tall as it needs.
-                let tag = tag.take();
-                let line_metrics = line
-                    .segments
-                    .iter()
-                    .chain(tag.as_ref())
-                    .map(|segment| {
-                        // Page 1191 derives a line's spacing "from the tallest object on any
-                        // given line"; a raised run reaches as far above the baseline as it is
-                        // raised, and a lowered one as far below (ADR 8133).
-                        let own = metrics.line(&segment.font);
-                        LineMetrics {
-                            ascent: own.ascent + segment.rise,
-                            descent: own.descent - segment.rise,
-                        }
-                    })
-                    // not a repair: a line holding no characters is as tall as its paragraph's
-                    //   own font, chapter 27's strut.
-                    .reduce(|a, b| LineMetrics {
-                        ascent: a.ascent.max(b.ascent),
-                        descent: a.descent.max(b.descent),
-                    })
-                    .unwrap_or_else(|| metrics.line(&strut));
-                // Page 61: the greater of the font's line height and the stated one.
-                let height = resolved
-                    .line_height
-                    .map_or(line_metrics.height(), |stated| {
-                        stated.max(line_metrics.height())
-                    });
+                let tag = std::mem::take(&mut tag);
+                let line_metrics = tallest(&line.segments, &tag, metrics, &strut);
+                let (left, right) = resolved.edges(line.indent, direction == Some(true));
+                let height = resolved.height(line_metrics);
                 lines.push(Line {
                     segments: line.segments,
                     paragraph: index,
@@ -394,12 +472,13 @@ pub(super) fn measure(
                     metrics: line_metrics,
                     height,
                     above,
-                    left: resolved.left + line.indent,
-                    right: resolved.right,
+                    left,
+                    right,
                     align: line.align,
                     units: line.units,
                     last: false,
                     tag,
+                    direction,
                 });
                 above = 0.0;
             }
@@ -417,53 +496,124 @@ pub(super) fn measure(
         VerticalAlign::Middle => VAlign::Middle,
         VerticalAlign::Bottom => VAlign::Bottom,
     });
+    declined.sort_unstable();
+    declined.dedup();
     Block {
         lines,
+        declined,
         width,
         height,
         v_align,
     }
 }
 
+/// The tab stops of `paragraph`, set in `strut`: page 45 takes the markup's stops and interval
+/// where it states them, the `para`'s otherwise (pages 61 and 1206 make them the container-level
+/// counterparts).
+fn paragraph_stops<'a>(
+    paragraph: &'a markup::Paragraph,
+    para: &'a Para,
+    strut: &Font,
+) -> Stops<'a> {
+    let stated: &[TabStop] = if paragraph.block.tab_stops.is_empty() {
+        &para.tab_stops
+    } else {
+        &paragraph.block.tab_stops
+    };
+    let interval = paragraph.block.tab_interval.or(para.tab_default);
+    Stops::new(stated, interval, points(strut.size))
+}
+
+/// A paragraph's records resolved by UAX #9 as one text, right to left where `right_to_left`:
+/// page 57 divides the paragraph into segments of one direction, and a `br` is a line break
+/// inside it (page 1207), UAX #9's white space, so the records are joined by U+2028. `None`
+/// where the paragraph and all its characters are left to right.
+fn resolved_whole(records: &[Record], right_to_left: bool) -> Option<Bidi> {
+    let joined = records
+        .iter()
+        .map(|record| record.text.as_str())
+        .collect::<Vec<_>>()
+        .join(LINE_SEPARATOR);
+    Bidi::new(&joined, right_to_left)
+}
+
+/// What joins a paragraph's records for UAX #9: U+2028 LINE SEPARATOR, whose class is white
+/// space, as a `br`'s line break is.
+const LINE_SEPARATOR: &str = "\u{2028}";
+
+/// What a right-to-left paragraph's line that holds a tab is declined as.
+const RIGHT_TO_LEFT_TABS: &str = "holds a tab in rich text that flows right to left or holds a \
+                                  right-to-left segment (pages 57 and 61), which this layout sets \
+                                  from the left margin in stored order";
+
 /// `paragraph`'s place in a list (page 1218): its `resolved` left edge moved by its list indent —
 /// "List content then starts at a position calculated as the sum of the left margin plus the list
 /// indent" — and its item tag, in the item's own style, right aligned the tag gap short of where
 /// the content starts, its `x` from the region's left edge. `list-style-type:none` tags an item
 /// with nothing (page 1213), which is no run.
+///
+/// Where the text flows right to left page 1219 mirrors it: "List content is placed at a position
+/// measured as the sum of the right margin plus the list indent. The item gap is measured to the
+/// right of list content and the item tag is left-aligned at that position." The tag's runs are
+/// then in display order, each `x` from the content's right edge, its characters ordered by UAX
+/// #9 in a right-to-left paragraph of their own.
 fn listed(
     paragraph: &markup::Paragraph,
     resolved: &mut Resolved,
     root: &Font,
     metrics: &dyn TextMetrics,
-) -> Option<Segment> {
-    let mut tag = paragraph
-        .tag
-        .as_ref()
-        .filter(|tag| !tag.text.is_empty())
-        .map(|tag| {
-            let font = font_of(&tag.style, root);
-            Segment {
-                advance: metrics.advance(&font, &tag.text),
-                text: tag.text.clone(),
-                font,
-                x: 0.0,
-                decoration: Decoration::default(),
-                rule: None,
-                page: None,
-                rise: 0.0,
-            }
-        });
-    resolved.left += match paragraph.list {
+    right_to_left: bool,
+) -> Vec<Segment> {
+    let tag = paragraph.tag.as_ref().filter(|tag| !tag.text.is_empty());
+    let font = tag.map(|tag| font_of(&tag.style, root));
+    let advance = tag
+        .zip(font.as_ref())
+        .map_or(0.0, |(tag, font)| metrics.advance(font, &tag.text));
+    let indent = match paragraph.list {
         ListIndent::None => 0.0,
         ListIndent::Levels(levels) => f64::from(levels) * SINGLE_LIST_INDENT,
         // Page 1217: an item outside any list has "minimal list indent", the room its tag and
         // the tag gap take; an item tagged with nothing takes the gap alone.
-        ListIndent::Minimal => tag.as_ref().map_or(0.0, |tag| tag.advance) + TAG_GAP,
+        ListIndent::Minimal => advance + TAG_GAP,
     };
-    if let Some(tag) = &mut tag {
-        tag.x = resolved.left - TAG_GAP - tag.advance;
+    if right_to_left {
+        resolved.right += indent;
+    } else {
+        resolved.left += indent;
     }
-    tag
+    let (Some(tag), Some(font)) = (tag, font) else {
+        return Vec::new();
+    };
+    let run = |text: String, x: f64, advance: f64, level: u8| Segment {
+        text,
+        font: font.clone(),
+        x,
+        advance,
+        decoration: Decoration::default(),
+        rule: None,
+        page: None,
+        rise: 0.0,
+        level,
+    };
+    if !right_to_left {
+        return vec![run(
+            tag.text.clone(),
+            resolved.left - TAG_GAP - advance,
+            advance,
+            0,
+        )];
+    }
+    let mut x = TAG_GAP;
+    let mut runs = Vec::new();
+    for (range, level) in direction::display_runs(&tag.text, true) {
+        let Some(text) = tag.text.get(range) else {
+            continue;
+        };
+        let advance = metrics.advance(&font, text);
+        runs.push(run(text.to_owned(), x, advance, level));
+        x += advance;
+    }
+    runs
 }
 
 /// Marks a paragraph's last line among its `lines`, which `justify` does not spread: page 60's
@@ -488,6 +638,7 @@ fn untabbed(
     room: Option<f64>,
     indent: f64,
     align: HAlign,
+    bidi: Option<(&Bidi, usize)>,
 ) -> Vec<Built> {
     let advance = |start: usize, end: usize| record.advance(metrics, start, end);
     let broken = match room {
@@ -499,16 +650,24 @@ fn untabbed(
         let units_end = record.text.get(start..end).map_or(end, |line| {
             start.saturating_add(line.trim_end_matches(text::breaks_after).len())
         });
+        // Rule L1 reads the whole line, the white space it ends in included; `bidi`'s text is
+        // the paragraph's, in which the record starts at its offset.
+        let levels = bidi.map(|(bidi, offset)| {
+            let mut levels =
+                bidi.line_levels(offset.saturating_add(start)..offset.saturating_add(end));
+            levels.truncate(units_end.saturating_sub(start));
+            levels
+        });
         // The white space a line ends in is not drawn, so it carries no decoration
         // (CSS 2.1 section 16.6.1 removes it, and with it the underline beneath it).
-        let mut segments = record.segments(metrics, start, units_end);
+        let mut segments = record.segments(metrics, start, units_end, levels.as_deref());
         let mut x = 0.0;
         for segment in &mut segments {
             segment.x = x;
             x += segment.advance;
         }
         let units = if matches!(align, HAlign::Justify | HAlign::JustifyAll) {
-            spread_units(record, metrics, start, units_end)
+            spread_units(record, metrics, start, units_end, levels.as_deref())
         } else {
             Vec::new()
         };
@@ -540,7 +699,14 @@ struct Built {
 /// units ([`text::unit_bounds`]) joined wherever no white space lies between them, since only a
 /// breaking white-space character becomes a blank region, each unit's runs measured in their own
 /// fonts.
-fn spread_units(record: &Record, metrics: &dyn TextMetrics, start: usize, end: usize) -> Vec<Unit> {
+/// `levels` are the line's bytes' UAX #9 levels from `start`, where it is reordered.
+fn spread_units(
+    record: &Record,
+    metrics: &dyn TextMetrics,
+    start: usize,
+    end: usize,
+    levels: Option<&[u8]>,
+) -> Vec<Unit> {
     let Some(line) = record.text.get(start..end) else {
         return Vec::new();
     };
@@ -554,8 +720,16 @@ fn spread_units(record: &Record, metrics: &dyn TextMetrics, start: usize, end: u
     joined
         .into_iter()
         .map(|(from, to, blanks)| {
+            // not a repair: `from` lies inside the line the levels cover; past it there are none.
+            let from_levels = levels.map(|levels| levels.get(from..).unwrap_or_default());
+            // not a repair: the white space after the last unit is no blank region, and its
+            //   level is read nowhere.
+            let blank_level = levels
+                .and_then(|levels| levels.get(to))
+                .copied()
+                .unwrap_or(0);
             let (from, to) = (start.saturating_add(from), start.saturating_add(to));
-            let mut segments = record.segments(metrics, from, to);
+            let mut segments = record.segments(metrics, from, to, from_levels);
             let mut x = 0.0;
             for segment in &mut segments {
                 segment.x = x;
@@ -565,6 +739,7 @@ fn spread_units(record: &Record, metrics: &dyn TextMetrics, start: usize, end: u
                 segments,
                 advance: x,
                 blanks,
+                blank_level,
             }
         })
         .collect()
@@ -669,6 +844,7 @@ fn tabbed(
                 metrics,
                 start.saturating_add(from),
                 start.saturating_add(units_to),
+                None,
             ) {
                 segment.x = x;
                 x += segment.advance;
@@ -794,6 +970,7 @@ fn leader_runs(
         rule,
         page,
         rise: 0.0,
+        level: 0,
     };
     let pattern = match &leader.pattern {
         LeaderPattern::Dots => ".",
@@ -834,6 +1011,7 @@ fn leader_runs(
             rule: None,
             page: None,
             rise: 0.0,
+            level: 0,
         })
         .collect()
 }
@@ -882,26 +1060,51 @@ impl Block {
             y += line.height;
             let left = region.x + line.left;
             let right = region.right() - line.right;
-            let x = match line.align {
-                HAlign::Right => right - line.reach,
-                HAlign::Center => left + (right - left - line.reach) / 2.0,
-                HAlign::Left | HAlign::Justify | HAlign::JustifyAll | HAlign::Radix => left,
-            };
+            let right_to_left = line.direction == Some(true);
             let spreads = match line.align {
                 HAlign::JustifyAll => true,
                 HAlign::Justify => !line.last,
                 HAlign::Left | HAlign::Center | HAlign::Right | HAlign::Radix => false,
             };
-            let segments = match spreads.then(|| spread(line.units, right - left)).flatten() {
-                Some(spread) => spread,
-                None => line.segments,
+            let (segments, spread) = if line.direction.is_none() {
+                match spreads.then(|| spread(line.units, right - left)).flatten() {
+                    Some(spread) => (spread, true),
+                    None => (line.segments, false),
+                }
+            } else {
+                let spread = spreads
+                    .then(|| spread_cells(line.units, right - left))
+                    .flatten();
+                let spreading = spread.is_some();
+                // not a repair: a line that is not spread is set as it was measured.
+                let cells =
+                    spread.unwrap_or_else(|| line.segments.into_iter().map(Cell::Run).collect());
+                (displayed(cells), spreading)
             };
-            let tag = line.tag.map(|mut tag| {
-                tag.x += region.x - x;
-                tag
-            });
+            let x = match line.align {
+                HAlign::Right => right - line.reach,
+                HAlign::Center => left + (right - left - line.reach) / 2.0,
+                // Page 58: a line "starts at either the left or right margin, depending upon the
+                // direction of flow", and page 60 aligns `justify`'s last line "right aligned if
+                // the initial flow direction is right to left"; a spread line fills its room.
+                HAlign::Justify | HAlign::JustifyAll if right_to_left && !spread => {
+                    right - line.reach
+                }
+                HAlign::Left | HAlign::Justify | HAlign::JustifyAll | HAlign::Radix => left,
+            };
+            // The tag's place is from the region's left edge, or in right-to-left text from the
+            // content's right edge (page 1219).
+            let tag_origin = if right_to_left { right } else { region.x };
+            let tag: Vec<Segment> = line
+                .tag
+                .into_iter()
+                .map(|mut tag| {
+                    tag.x += tag_origin - x;
+                    tag
+                })
+                .collect();
             last = super::LastLine {
-                runs: segments.len().saturating_add(usize::from(tag.is_some())),
+                runs: segments.len().saturating_add(tag.len()),
                 baseline,
             };
             for segment in tag.into_iter().chain(segments) {
@@ -918,6 +1121,7 @@ impl Block {
                         decoration: segment.decoration,
                         rule: segment.rule,
                         page_leader: segment.page,
+                        right_to_left: segment.level % 2 == 1,
                     },
                     line.paragraph,
                 ));
@@ -934,16 +1138,7 @@ impl Block {
 /// lies between units, or the units alone are wider than `width`, which leaves the line set at
 /// the left, as plain text's is.
 fn spread(units: Vec<Unit>, width: f64) -> Option<Vec<Segment>> {
-    // White space after the last unit lies between no units, so it is no blank region.
-    let blanks: f64 = units
-        .split_last()
-        .map(|(_, before)| before.iter().map(|unit| unit.blanks).sum())
-        .filter(|&blanks| blanks > 0.0)?;
-    let filled: f64 = units.iter().map(|unit| unit.advance).sum();
-    let blank = (width - filled) / blanks;
-    if blank < 0.0 {
-        return None;
-    }
+    let blank = blank_region(&units, width)?;
     let mut x = 0.0;
     let mut segments = Vec::new();
     for unit in units {
@@ -954,6 +1149,72 @@ fn spread(units: Vec<Unit>, width: f64) -> Option<Vec<Segment>> {
         x += unit.advance + blank * unit.blanks;
     }
     Some(segments)
+}
+
+/// The size of each blank region that spreads `units` over `width` (page 59); `None` where no
+/// white space lies between units, or the units alone are wider than `width`.
+fn blank_region(units: &[Unit], width: f64) -> Option<f64> {
+    // White space after the last unit lies between no units, so it is no blank region.
+    let blanks: f64 = units
+        .split_last()
+        .map(|(_, before)| before.iter().map(|unit| unit.blanks).sum())
+        .filter(|&blanks| blanks > 0.0)?;
+    let filled: f64 = units.iter().map(|unit| unit.advance).sum();
+    let blank = (width - filled) / blanks;
+    (blank >= 0.0).then_some(blank)
+}
+
+/// A piece of a line that UAX #9's rule L2 orders (page 58): a run, or a blank region a spread
+/// line puts in place of white space, with that white space's level.
+enum Cell {
+    Run(Segment),
+    Blank(f64, u8),
+}
+
+impl Cell {
+    fn level(&self) -> u8 {
+        match self {
+            Self::Run(segment) => segment.level,
+            Self::Blank(_, level) => *level,
+        }
+    }
+}
+
+/// A reordered line's `units` spread over `width` as [`spread`] spreads a line in stored order,
+/// each blank region a cell of its own so that rule L2 moves it with the white space it replaces.
+fn spread_cells(units: Vec<Unit>, width: f64) -> Option<Vec<Cell>> {
+    let blank = blank_region(&units, width)?;
+    let mut cells = Vec::new();
+    let count = units.len();
+    for (at, unit) in units.into_iter().enumerate() {
+        cells.extend(unit.segments.into_iter().map(Cell::Run));
+        if at.saturating_add(1) < count && unit.blanks > 0.0 {
+            cells.push(Cell::Blank(blank * unit.blanks, unit.blank_level));
+        }
+    }
+    Some(cells)
+}
+
+/// A line's `cells` in display order (page 58: "the layout units within the line are reordered
+/// in accordance with the direction of the segment in which each is embedded"), by UAX #9's rule
+/// L2 over their levels, each run's `x` its offset from where the line starts on the left.
+fn displayed(cells: Vec<Cell>) -> Vec<Segment> {
+    let levels: Vec<u8> = cells.iter().map(Cell::level).collect();
+    let mut cells: Vec<Option<Cell>> = cells.into_iter().map(Some).collect();
+    let mut x = 0.0;
+    let mut segments = Vec::new();
+    for at in direction::visual_order(&levels) {
+        match cells.get_mut(at).and_then(Option::take) {
+            Some(Cell::Run(mut segment)) => {
+                segment.x = x;
+                x += segment.advance;
+                segments.push(segment);
+            }
+            Some(Cell::Blank(width, _)) => x += width,
+            None => {}
+        }
+    }
+    segments
 }
 
 /// One record of a paragraph — the characters between two `br`s (page 56: a record ends at a
@@ -989,28 +1250,55 @@ impl Record {
             .sum()
     }
 
-    /// The bytes `start..end` as runs, one for each span they cross that shows something.
-    fn segments(&self, metrics: &dyn TextMetrics, start: usize, end: usize) -> Vec<Segment> {
-        self.shown(start, end)
-            .filter(|(_, part)| !part.is_empty())
-            .map(|(span, part)| Segment {
-                advance: metrics.advance(&span.font, &part),
-                text: part.into_owned(),
-                font: span.font.clone(),
-                x: 0.0,
-                decoration: span.decoration,
-                rule: None,
-                page: None,
-                rise: span.rise,
-            })
-            .collect()
+    /// The bytes `start..end` as runs, one for each span they cross that shows something, and
+    /// where `levels` — the UAX #9 level of each byte from `start` — are given, one for each
+    /// stretch of a span at one level (page 57's segments).
+    fn segments(
+        &self,
+        metrics: &dyn TextMetrics,
+        start: usize,
+        end: usize,
+        levels: Option<&[u8]>,
+    ) -> Vec<Segment> {
+        let broken = self.broken_at(end);
+        let mut segments = Vec::new();
+        for span in &self.spans {
+            let (from, to) = (span.from.max(start), span.to.min(end));
+            for (from, to, level) in level_runs(levels, start, from, to) {
+                let Some(part) = self.text.get(from..to) else {
+                    continue;
+                };
+                let part = text::shown(part, broken && to == end);
+                if part.is_empty() {
+                    continue;
+                }
+                segments.push(Segment {
+                    advance: metrics.advance(&span.font, &part),
+                    text: part.into_owned(),
+                    font: span.font.clone(),
+                    x: 0.0,
+                    decoration: span.decoration,
+                    rule: None,
+                    page: None,
+                    rise: span.rise,
+                    level,
+                });
+            }
+        }
+        segments
+    }
+
+    /// Whether a line ending at byte `end` breaks there: inside the record, at no tab, and
+    /// before no white space.
+    fn broken_at(&self, end: usize) -> bool {
+        !self.tabs.iter().any(|tab| tab.at == end) && text::breaks_at(&self.text, end)
     }
 
     /// The part of each span the bytes `start..end` cross, as it is [`text::shown`]: the line
     /// breaks after `end` where `end` is inside the record, at no tab, and before no white
     /// space.
     fn shown(&self, start: usize, end: usize) -> impl Iterator<Item = (&Span, Cow<'_, str>)> {
-        let broken = !self.tabs.iter().any(|tab| tab.at == end) && text::breaks_at(&self.text, end);
+        let broken = self.broken_at(end);
         self.spans.iter().filter_map(move |span| {
             let to = span.to.min(end);
             let part = self.text.get(span.from.max(start)..to)?;
@@ -1028,6 +1316,36 @@ impl Record {
             .or_else(|| self.spans.last())
             .map_or_else(|| strut.clone(), |span| span.font.clone())
     }
+}
+
+/// The bytes `from..to` cut where their level changes, each piece with its level; `levels` are
+/// the levels of the bytes from `start`, and where there are none the bytes are one piece at
+/// level 0. A character's bytes share its level, so every cut lies on a character boundary.
+fn level_runs(
+    levels: Option<&[u8]>,
+    start: usize,
+    from: usize,
+    to: usize,
+) -> Vec<(usize, usize, u8)> {
+    if from >= to {
+        return Vec::new();
+    }
+    let Some(levels) = levels else {
+        return vec![(from, to, 0)];
+    };
+    // not a repair: a byte past the levels — none is, since they cover the line — reads as
+    //   level 0, the stored order.
+    let level_at = |at: usize| levels.get(at.saturating_sub(start)).copied().unwrap_or(0);
+    let mut runs = Vec::new();
+    let mut run_from = from;
+    for at in from.saturating_add(1)..to {
+        if level_at(at) != level_at(run_from) {
+            runs.push((run_from, at, level_at(run_from)));
+            run_from = at;
+        }
+    }
+    runs.push((run_from, to, level_at(run_from)));
+    runs
 }
 
 /// A paragraph's pieces cut into records at each line break, its runs' fonts computed.

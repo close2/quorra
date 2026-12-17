@@ -164,7 +164,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
             let size = run.font.size;
             let mut pen = run.x;
             let mut words = Words::new(run.decoration.underline.by_word());
-            for character in run.text.chars() {
+            for character in displayed(run) {
                 let Some(code) = fonts.code(&run.font, &face, character) else {
                     continue;
                 };
@@ -238,6 +238,23 @@ impl Words {
             self.spans.push((from, pen));
         }
         self.spans
+    }
+}
+
+/// `run`'s characters in the order they are drawn, left to right. A right-to-left run (XFA 3.3
+/// page 57) is drawn from its right end: UAX #9's rule L2 displays its characters last first, and
+/// rule L4 each by its mirrored glyph where `BidiMirroring.txt` names one (ADR 8293).
+fn displayed(run: &layout::TextRun) -> Vec<char> {
+    if run.right_to_left {
+        run.text
+            .chars()
+            .rev()
+            // not a repair: a character `BidiMirroring.txt` names no mirror for is its own glyph
+            //   in either direction (rule L4).
+            .map(|character| pdf_font::shaping::mirrored(character).unwrap_or(character))
+            .collect()
+    } else {
+        run.text.chars().collect()
     }
 }
 

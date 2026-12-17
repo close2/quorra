@@ -3545,6 +3545,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "thiserror",
+ "unicode-bidi",
  "xfa-barcode",
  "xmlparser",
 ]

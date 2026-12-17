@@ -23,7 +23,9 @@
 //! subform; after a climb an unstated index is `[0]`, the line page 119 infers along being
 //! broken. Any other property — an attribute such as `x`, or an element such as `border` — names
 //! a value or a node no layout places, where page 360 asks for "an object", and is declined by
-//! name; so is an expression that ends on the template or form object (ADR 8277).
+//! name; so is an expression that ends on the template or form object (ADR 8277). A property is
+//! itself an object with a `parent` (page 103), so `$.border.parent` is the node holding the
+//! border; a step to anything else under a property stays declined (ADR 8294).
 //!
 //! **What the template answers.** The template answers for the Form DOM wherever an index counts
 //! nodes that each stand for one instance: the page set, its page areas and their content areas
@@ -571,8 +573,9 @@ impl InForm<'_> {
 /// naming it goes "back up the tree one level" (page 103).
 const PARENT: &str = "parent";
 
-/// The node a `parent` step climbs to; `None` for the top level, the template or form object.
-struct Up<N>(Option<N>);
+/// The node a `parent` step climbs to — `None` for the top level, the template or form object —
+/// and how many steps the climb took: one for `parent`, two for a property and its `parent`.
+struct Up<N>(Option<N>, usize);
 
 /// One resolution over a [`Tree`]: chapter 3's grammar, bounded by [`MAX_VISITS`].
 struct Resolution<'r, T> {
@@ -602,12 +605,18 @@ impl<T: Tree> Resolution<'_, T> {
     /// A qualified expression's `steps` followed down from `at` (the top level for `None`), each
     /// a child of the last, an unstated index `[0]` (page 119).
     fn walk(&mut self, mut at: Option<T::Node>, steps: &[Step<'_>]) -> Result<T::Node, Unresolved> {
-        for &step in steps {
+        let mut k = 0;
+        while let Some(&step) = steps.get(k) {
+            k = k.saturating_add(1);
             let found = self.matching(at, step)?;
             if found.is_empty()
-                && let Some(Up(up)) = self.property(at, step)?
+                // not a repair: `k` is at most `steps.len()`, so the steps from the one before it
+                //   are a range of them.
+                && let Some(Up(up, taken)) =
+                    self.property(at, steps.get(k.saturating_sub(1)..).unwrap_or_default())?
             {
                 at = up;
+                k = k.saturating_add(taken).saturating_sub(1);
                 continue;
             }
             let index = match step.index {
@@ -640,9 +649,9 @@ impl<T: Tree> Resolution<'_, T> {
         }
         // The container's own properties come next among its children (page 98), `parent`
         // among them (page 103), and no index is inferred below a climb (page 119).
-        if let Some(Up(up)) = self.property(Some(here), first)? {
-            // not a repair: `steps` holds `first`, so the steps after it are a range of it.
-            return self.follow_from(up, steps.get(1..).unwrap_or_default());
+        if let Some(Up(up, taken)) = self.property(Some(here), steps)? {
+            // not a repair: `taken` counts steps of `steps`, so the steps after them are a range.
+            return self.follow_from(up, steps.get(taken..).unwrap_or_default());
         }
         let mut level = here;
         loop {
@@ -654,7 +663,11 @@ impl<T: Tree> Resolution<'_, T> {
                 return self.follow(found, steps, &beside);
             }
             // A level's properties are among its children as its named nodes are (page 97).
-            self.property(parent, first)?;
+            if let Some(Up(up, taken)) = self.property(parent, steps)? {
+                // not a repair: `taken` counts steps of `steps`, so the steps after them are a
+                //   range.
+                return self.follow_from(up, steps.get(taken..).unwrap_or_default());
+            }
             match parent {
                 Some(parent) => level = parent,
                 None => return Err(Unresolved::Nothing),
@@ -694,12 +707,13 @@ impl<T: Tree> Resolution<'_, T> {
         for (k, &step) in steps.iter().enumerate() {
             if k > 0 {
                 found = self.matching(at, step)?;
+                // not a repair: `k` indexes `steps`, so the steps from it are a range of them.
+                let from = steps.get(k..).unwrap_or_default();
                 if found.is_empty()
-                    && let Some(Up(up)) = self.property(at, step)?
+                    && let Some(Up(up, taken)) = self.property(at, from)?
                 {
-                    // not a repair: `k` indexes `steps`, so the steps after it are a range of it.
-                    let after = steps.get(k.saturating_add(1)..).unwrap_or_default();
-                    return self.follow_from(up, after);
+                    // not a repair: `taken` counts steps of `from`, so the rest are a range.
+                    return self.follow_from(up, from.get(taken..).unwrap_or_default());
                 }
             }
             let index = self.index(&found, step, beside.get(k).copied())?;
@@ -717,12 +731,17 @@ impl<T: Tree> Resolution<'_, T> {
         mut at: Option<T::Node>,
         steps: &[Step<'_>],
     ) -> Result<T::Node, Unresolved> {
-        for &step in steps {
+        let mut k = 0;
+        while let Some(&step) = steps.get(k) {
             let found = self.matching(at, step)?;
+            // not a repair: `k` indexes `steps`, so the steps from it are a range of them.
+            let from = steps.get(k..).unwrap_or_default();
+            k = k.saturating_add(1);
             if found.is_empty()
-                && let Some(Up(up)) = self.property(at, step)?
+                && let Some(Up(up, taken)) = self.property(at, from)?
             {
                 at = up;
+                k = k.saturating_add(taken).saturating_sub(1);
                 continue;
             }
             let index = self.index(&found, step, None)?;
@@ -737,27 +756,38 @@ impl<T: Tree> Resolution<'_, T> {
     /// one node, so an index other than `[0]` on it names nothing (page 97: "it is never
     /// necessary to use array-subscripting when referring to attributes"). `xfa`, above the top
     /// level, is another DOM (page 91).
+    ///
+    /// `steps` starts at the step read, and the answer counts the steps it took. A property is an
+    /// object, and page 103 gives every object but `xfa` a `parent`: a property step followed by
+    /// `parent` is the node that holds the property, two steps taken (ADR 8294). Any other step
+    /// after a property names one of its properties or values, no object to lay out to (page
+    /// 360), and the property is declined as before.
     fn property(
         &mut self,
         at: Option<T::Node>,
-        step: Step<'_>,
+        steps: &[Step<'_>],
     ) -> Result<Option<Up<T::Node>>, Unresolved> {
+        let Some(&step) = steps.first() else {
+            return Ok(None);
+        };
         self.budget.spend()?;
-        let one = matches!(step.index, Index::Unstated | Index::At(0));
+        let one = |step: Step<'_>| matches!(step.index, Index::Unstated | Index::At(0));
         if step.name == PARENT {
             let node = at.ok_or(Unresolved::Declined(Construct::AnotherDom))?;
-            return if one {
-                Ok(Some(Up(self.tree.parent(node))))
+            return if one(step) {
+                Ok(Some(Up(self.tree.parent(node), 1)))
             } else {
                 Err(Unresolved::Nothing)
             };
         }
         match at {
             Some(node) if properties::is_property(self.tree.class(node), step.name) => {
-                if one {
-                    Err(Unresolved::Declined(Construct::Property))
-                } else {
-                    Err(Unresolved::Nothing)
+                if !one(step) {
+                    return Err(Unresolved::Nothing);
+                }
+                match steps.get(1) {
+                    Some(&next) if next.name == PARENT && one(next) => Ok(Some(Up(Some(node), 2))),
+                    _ => Err(Unresolved::Declined(Construct::Property)),
                 }
             }
             _ => Ok(None),
@@ -1504,6 +1534,41 @@ mod tests {
             t.resolve_from(detail, "$.rawValue"),
             Err(Unresolved::Nothing)
         );
+        // Page 103: a property is an object, and its `parent` the node that holds it.
+        for (expression, node) in [
+            ("$.border.parent", detail),
+            ("$.occur.#parent", detail),
+            ("occur.parent", detail),
+            ("$template.Detail.#x.parent", detail),
+            ("$.occur.parent.x", x),
+        ] {
+            assert_eq!(
+                t.resolve_from(detail, expression).ok(),
+                Some(SomNode::Container(node)),
+                "{expression}"
+            );
+        }
+        // Anything else under a property is one of its properties or values, and a property
+        // is one node (page 97).
+        for (expression, failure) in [
+            ("$.border.edge", Unresolved::Declined(Construct::Property)),
+            // The template object, above the top-level subform (page 103).
+            (
+                "$.border.parent.parent",
+                Unresolved::Declined(Construct::Property),
+            ),
+            (
+                "$.occur.parent[1]",
+                Unresolved::Declined(Construct::Property),
+            ),
+            ("$.occur[1].parent", Unresolved::Nothing),
+        ] {
+            assert_eq!(
+                t.resolve_from(detail, expression),
+                Err(failure),
+                "{expression}"
+            );
+        }
         assert_eq!(
             t.resolve_from(detail, "$.border[1]"),
             Err(Unresolved::Nothing)

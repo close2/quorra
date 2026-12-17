@@ -20,6 +20,9 @@ xmlparser.workspace = true
 # The symbologies a `barcode` widget types, encoded from public sources (ADR 2877: "a crate the
 # layout calls"); it names no PDF type either.
 xfa-barcode.workspace = true
+# Page 57 reorders a line's segments by UAX #9 [UAX-9]; the crate `pdf-font` resolves a field's
+# value with (ADR 1413), already linked wherever this one is (ADR 8293). It names no PDF type.
+unicode-bidi.workspace = true
 
 [lints]
 workspace = true

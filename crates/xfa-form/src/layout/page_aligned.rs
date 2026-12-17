@@ -176,6 +176,7 @@ fn laid(mut run: TextRun, origin: Option<f64>, metrics: &dyn TextMetrics) -> Vec
                     decoration: Decoration::default(),
                     rule: None,
                     page_leader: None,
+                    right_to_left: run.right_to_left,
                 })
                 .collect()
         }

@@ -256,6 +256,10 @@ pub struct TextRun {
     /// A tab leader aligned to the page whose room this run is, until the layout's last pass lays
     /// its cycles on the page's grid (page 65, [`page_aligned`]); `None` in every finished layout.
     pub(crate) page_leader: Option<PageLeader>,
+    /// Whether its characters lie in a right-to-left segment (UAX #9's odd level, page 57): they
+    /// are held in their stored order and the host draws them from the run's right end to its
+    /// left, each by its mirrored glyph where UAX #9's rule L4 names one (ADR 8293).
+    pub right_to_left: bool,
 }
 
 /// A tab leader's rule (XFA 3.3 pages 63–64): `rule(ruleStyle [ruleThickness])`, "drawn in the
@@ -590,6 +594,9 @@ struct Object<'a> {
     widget: Option<WidgetPlan>,
     /// The image it shows (pages 750–751).
     image: Option<ImageContent>,
+    /// The locale it states or inherits from its container (page 153), which sets the direction
+    /// its text flows in (page 282); `None` where none is stated, the prevailing one standing.
+    locale: Option<&'a str>,
 }
 
 /// A field's widget before it is placed (pages 53–54 and 650–651).
@@ -956,6 +963,7 @@ impl Run<'_> {
             wraps: container.multi_line,
             widget,
             image,
+            locale: self.template.locale(node.template),
         };
         let Some(at) = self.open(&object, parent)? else {
             return Ok(());
@@ -1512,6 +1520,12 @@ impl Run<'_> {
             image: matches!(draw.content, Fixed::Image)
                 .then(|| draw.image.clone())
                 .flatten(),
+            // Page 153: a draw that states no locale inherits its container's.
+            locale: draw.locale.as_deref().or_else(|| {
+                let template = self.template;
+                self.node(form)
+                    .and_then(|node| template.locale(node.template))
+            }),
         };
         if let Some(at) = self.open(&object, parent)? {
             self.close(&object, at);
@@ -2033,6 +2047,7 @@ impl Run<'_> {
                         decoration: Decoration::default(),
                         rule: placed.rule,
                         page_leader: placed.page_leader,
+                        right_to_left: false,
                     };
                     (run, paragraph)
                 }));
@@ -2062,6 +2077,7 @@ impl Run<'_> {
                     decoration: Decoration::default(),
                     rule: None,
                     page_leader: None,
+                    right_to_left: false,
                 },
                 paragraph,
             ));
@@ -2109,6 +2125,7 @@ impl Run<'_> {
                 decoration: Decoration::default(),
                 rule: None,
                 page_leader: None,
+                right_to_left: false,
             });
             x += advance + spaces * blank;
         }
@@ -2224,6 +2241,12 @@ impl Run<'_> {
         limit: Option<f64>,
     ) -> Measured {
         let radix = self.radix(object);
+        // Pages 282 and 1219: the direction is the locale's, the prevailing one where the object
+        // and its containers state none.
+        let localised = rich::Localised {
+            radix,
+            right_to_left: direction::right_to_left(&self.locales.prevailing(object.locale)),
+        };
         let mut unread_breaks = false;
         let block = rich::measure(
             read,
@@ -2231,11 +2254,14 @@ impl Run<'_> {
             font,
             para,
             limit,
-            radix,
+            localised,
             &mut unread_breaks,
         );
         if unread_breaks {
             self.declined(object, UNREAD_BREAKS);
+        }
+        for &what in &block.declined {
+            self.declined(object, what);
         }
         Measured::Rich(block)
     }
@@ -2863,6 +2889,7 @@ fn label(container: &Container) -> String {
 }
 
 mod barcode;
+mod direction;
 mod leaders;
 mod page_aligned;
 mod paginate;
