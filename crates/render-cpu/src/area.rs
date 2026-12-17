@@ -100,6 +100,7 @@ use std::sync::{Arc, Mutex};
 
 use tiny_skia::{FillRule, Path, PathSegment, Point, Transform};
 
+mod placed;
 mod union;
 
 pub use union::UnionCondition;
@@ -440,11 +441,22 @@ pub(crate) fn fill_union(
         cells,
         windows,
         union,
+        placed,
         ..
     } = buffers;
     union.start();
     trace(union, path, at);
-    let settled = union.settle();
+    // A copy of a mark this band has already settled — §8.7.3.1's tiling copies — is given that
+    // mark's boundary moved, to within the rounding its traced coordinates carry (ADR 7949).
+    let settled = if placed.place(path, at, &mut union.boundary) {
+        Ok(())
+    } else {
+        let settled = union.settle();
+        if settled.is_ok() {
+            placed.keep(path, at, &union.boundary);
+        }
+        settled
+    };
     // A test plants a boundary with a stretch missing here, to hold the decline's route.
     if tests::an_open_row_is_planted() {
         union.boundary.pop();
@@ -810,6 +822,9 @@ pub(crate) struct Buffers {
     set: SetBuffers,
     /// What [`fill_union`] finds a mark's boundary with.
     union: union::Union,
+    /// The boundaries [`fill_union`] has found in this band, placed again for a copy of the same
+    /// mark (ADR 7949).
+    placed: placed::Placed,
     /// The marks declined to the library's converter since these buffers were last asked.
     declined: Vec<UnionDecline>,
     /// What [`suspected_beyond`] found of the marks it was last asked about (ADR 6309).

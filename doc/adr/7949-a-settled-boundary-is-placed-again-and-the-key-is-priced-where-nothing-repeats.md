@@ -1,7 +1,7 @@
 # 7949 — A settled boundary is placed again, and its key is priced where nothing repeats
 
 Session 2968, the performance lane. Status: **accepted** for the measurements; the construction was
-built, measured and taken back out, and is **held for the owner's answer to Q2469**. The session worked in `~/scratch/agent/r2968/`, which keeps the build whole as placed-built.patch with placed-built.rs. Rows: §8.7.3.1, §10.7.4
+built, measured and taken back out, and is **held for the owner's answer to Q2469**. **Amended**: the owner answered yes (A2469), and ADR 8221 applies it. The session worked in `~/scratch/agent/r2968/`, which keeps the build whole as placed-built.patch with placed-built.rs. Rows: §8.7.3.1, §10.7.4
 and §8.5.3.3.2 (unchanged). Context: ADR 7917 (the construction, argued and
 deferred until this was measured), ADR 7877 (the page's cost), ADR 2122 (the exact union), ADR 2253
 (a folding stroke is drawn by one strip), ADR 1758 (what a strip division may move).
