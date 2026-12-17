@@ -117,9 +117,9 @@ use crate::merge::{BoundItems, FormDom, FormNode, Property};
 use crate::rich_text::markup::{Embed, EmbedKind};
 use crate::rich_text::style::{RuleStyle, Underline};
 use crate::template::{
-    Border, BoxModel, Caption, Class, Container, Draw, Figure, Fixed, Font, HAlign, ImageContent,
-    Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault, Shape, Strategy, Template,
-    VAlign, Widget, measurement,
+    Border, BoxModel, Caption, Class, Construct, Container, Draw, Figure, Fixed, Font, HAlign,
+    ImageContent, Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault, Shape,
+    SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
 };
 
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
@@ -535,7 +535,7 @@ fn lay_out_counting(
     metrics: &dyn TextMetrics,
     budget: usize,
 ) -> Result<(Layout, usize), LayoutError> {
-    let instances = leaders::instances(template, form.nodes().len());
+    let instances = leaders::instances(template, form, form.nodes().len());
     let mut run = Run {
         template,
         form: form.nodes(),
@@ -680,6 +680,49 @@ struct Block {
     between: f64,
     width: f64,
     height: f64,
+}
+
+/// The object a layout target is evaluated for: page 360 evaluates a SOM target "in the context
+/// of the object that is currently being laid down", the Form DOM node `form` that states it,
+/// an instance of the template container `here`. A node the layout made itself, a leader's or a
+/// trailer's (the `leaders` module), is in no Form DOM, and neither is a template container read
+/// for its targets alone (`None`): their targets are resolved in the template from `here`.
+#[derive(Clone, Copy)]
+struct Scope<'t> {
+    template: &'t Template,
+    dom: &'t FormDom,
+    form: Option<usize>,
+    here: usize,
+}
+
+impl Scope<'_> {
+    /// The template node `target`, a SOM expression, names in this context. The template answers
+    /// wherever an index counts nodes that each stand for one instance (ADR 8253); where it
+    /// counts instances of a container that may repeat, the Form DOM's instances answer, each
+    /// index counting them (pages 101 and 115–120, ADR 8261).
+    fn resolve(self, target: &str) -> Result<SomNode, Unresolved> {
+        let in_template = self.template.resolve_from(self.here, target);
+        let Some(form) = self.form.filter(|&form| self.dom.node(form).is_some()) else {
+            return in_template;
+        };
+        if !counts_instances(in_template) {
+            return in_template;
+        }
+        let named = self.dom.resolve_from(self.template, form, target)?;
+        // not a repair: a node the Form DOM handed out has a template node.
+        self.dom.template_node(named).ok_or(Unresolved::Nothing)
+    }
+}
+
+/// Whether the template declined a resolution because an index counts the instances of a
+/// container that may repeat, which only the Form DOM can answer.
+fn counts_instances(resolved: Result<SomNode, Unresolved>) -> bool {
+    matches!(
+        resolved,
+        Err(Unresolved::Declined(
+            Construct::InferredIndex | Construct::RepeatingInstances
+        ))
+    )
 }
 
 /// One layout in progress: the page being built and what has been said.

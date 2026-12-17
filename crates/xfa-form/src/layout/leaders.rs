@@ -4,7 +4,8 @@
 //!
 //! A leader or trailer is a subform a `#` and an XML ID names, often inside a `proto` so that it
 //! takes no part in the merge (page 322), or a SOM expression names, evaluated in the context of
-//! the subform that asserts it (pages 322 and 360, ADR 8254). The layout keeps its own instance of each: Form DOM
+//! the subform that asserts it (pages 322 and 360, ADR 8254), over the Form DOM's instances
+//! where an index counts them (ADR 8261). The layout keeps its own instance of each: Form DOM
 //! nodes made from the template as a merge with no data makes them — each container its
 //! `initial` instances (page 339), each field its default value (page 182) — numbered after the
 //! Form DOM's own, so that the layout lays one down exactly as it lays down any other subform.
@@ -17,10 +18,10 @@
 //! and passes over one whose maximum is spent to the next of its list, then to what it inherits
 //! (pages 320–325).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Cut, LayoutError, Node, Run, Source};
-use crate::merge::{FormNode, MAX_FORM_NODES};
+use super::{Cut, LayoutError, Node, Run, Scope, Source};
+use crate::merge::{FormDom, FormNode, MAX_FORM_NODES};
 use crate::som_declined;
 use crate::template::{Class, Construct, SomNode, Template, Unresolved};
 
@@ -32,61 +33,113 @@ pub(super) struct Instances {
     pub(super) roots: BTreeMap<usize, usize>,
 }
 
-/// The instances of every subform a target of a leader or trailer names in `template`,
-/// their nodes numbered from `offset`, the Form DOM's length.
-pub(super) fn instances(template: &Template, offset: usize) -> Instances {
+/// The instances of every subform a target of a leader or trailer names in `template`, their
+/// nodes numbered from `offset`, the Form DOM's length: what each template container's targets
+/// name in the template, and where the template declines one for an index counting instances,
+/// what it names for each Form DOM node of that container (ADR 8261).
+pub(super) fn instances(template: &Template, dom: &FormDom, offset: usize) -> Instances {
     let mut made = Instances {
         nodes: Vec::new(),
         roots: BTreeMap::new(),
     };
+    // Each template container with a target only the Form DOM's instances answer.
+    let mut by_instance = BTreeSet::new();
     for at in 0..template.every_container() {
-        let Some(container) = template.get(at) else {
+        for target in targets(template, at) {
+            let scope = Scope {
+                template,
+                dom,
+                form: None,
+                here: at,
+            };
+            match named(scope, target) {
+                Ok(Some(subform)) => made.add(template, subform, offset),
+                Err(Named::Declined(Construct::InferredIndex | Construct::RepeatingInstances)) => {
+                    by_instance.insert(at);
+                }
+                Ok(None) | Err(_) => {}
+            }
+        }
+    }
+    if by_instance.is_empty() {
+        return made;
+    }
+    for form in 0..dom.len() {
+        let Some(at) = dom.node(form).map(|node| node.template) else {
             continue;
         };
-        let paging = &container.paging;
-        let specs = [
-            paging.bookend.leader.as_deref(),
-            paging.bookend.trailer.as_deref(),
-            paging.overflow.leader.as_deref(),
-            paging.overflow.trailer.as_deref(),
-        ]
-        .into_iter()
-        .chain(
-            [&paging.before, &paging.after]
-                .into_iter()
-                .flatten()
-                .flat_map(|rule| [rule.leader.as_deref(), rule.trailer.as_deref()]),
-        )
-        .flatten();
-        for spec in specs {
-            for target in spec.split(' ').filter(|target| !target.is_empty()) {
-                if let Ok(Some(subform)) = named(template, at, target)
-                    && !made.roots.contains_key(&subform)
-                {
-                    let root = offset.saturating_add(made.nodes.len());
-                    if build(template, subform, &mut made.nodes, offset) {
-                        made.roots.insert(subform, root);
-                    }
-                }
+        if !by_instance.contains(&at) {
+            continue;
+        }
+        for target in targets(template, at) {
+            let scope = Scope {
+                template,
+                dom,
+                form: Some(form),
+                here: at,
+            };
+            if let Ok(Some(subform)) = named(scope, target) {
+                made.add(template, subform, offset);
             }
         }
     }
     made
 }
 
-/// The subform the leader or trailer `target` names for the template container `here` that
-/// asserts it: by `#` and an XML ID, or by a SOM expression evaluated in `here`'s context, the
-/// object that uses it (pages 322 and 360, ADR 8254). `Ok(None)` where it names nothing.
+impl Instances {
+    /// The instance of the leader or trailer subform `subform`, where it has none yet.
+    fn add(&mut self, template: &Template, subform: usize, offset: usize) {
+        if self.roots.contains_key(&subform) {
+            return;
+        }
+        let root = offset.saturating_add(self.nodes.len());
+        if build(template, subform, &mut self.nodes, offset) {
+            self.roots.insert(subform, root);
+        }
+    }
+}
+
+/// Every target of a leader or trailer the template container `at` states: its bookends, its
+/// overflow's and its breaks' leaders and trailers, each list split at its single spaces (page
+/// 322).
+fn targets(template: &Template, at: usize) -> impl Iterator<Item = &str> {
+    let paging = template.get(at).map(|container| &container.paging);
+    paging
+        .into_iter()
+        .flat_map(|paging| {
+            [
+                paging.bookend.leader.as_deref(),
+                paging.bookend.trailer.as_deref(),
+                paging.overflow.leader.as_deref(),
+                paging.overflow.trailer.as_deref(),
+            ]
+            .into_iter()
+            .chain(
+                [&paging.before, &paging.after]
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|rule| [rule.leader.as_deref(), rule.trailer.as_deref()]),
+            )
+        })
+        .flatten()
+        .flat_map(|spec| spec.split(' '))
+        .filter(|target| !target.is_empty())
+}
+
+/// The subform the leader or trailer `target` names for the object `scope` that asserts it: by `#`
+/// and an XML ID, or by a SOM expression evaluated in that object's context, the object that uses
+/// it (pages 322 and 360, ADRs 8254 and 8261). `Ok(None)` where it names nothing.
 ///
 /// # Errors
 ///
 /// [`Named::Class`] where it names a container that is no subform, [`Named::Other`] another node,
 /// and [`Named::Declined`] a SOM construction this layout does not follow.
-fn named(template: &Template, here: usize, target: &str) -> Result<Option<usize>, Named> {
+fn named(scope: Scope<'_>, target: &str) -> Result<Option<usize>, Named> {
+    let template = scope.template;
     if let Some(id) = target.strip_prefix('#') {
         return template.subform_by_id(id).map_err(Named::Class);
     }
-    match template.resolve_from(here, target) {
+    match scope.resolve(target) {
         Ok(SomNode::Container(at)) => match template.get(at).map(|c| c.class) {
             Some(Class::Subform) | None => Ok(Some(at)),
             Some(class) => Err(Named::Class(class)),
@@ -166,7 +219,13 @@ impl<'a> Run<'a> {
         // not a repair: every Form DOM node the layout lays down is one of its own, and an index
         //   past the template's names no container, from which a SOM target names nothing.
         let here = self.node(form).map_or(usize::MAX, |node| node.template);
-        match named(self.template, here, spec) {
+        let scope = Scope {
+            template: self.template,
+            dom: self.dom,
+            form: Some(form),
+            here,
+        };
+        match named(scope, spec) {
             Ok(Some(subform)) => self.laid_roots.get(&subform).copied(),
             Ok(None) => {
                 self.note(

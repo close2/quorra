@@ -27,9 +27,9 @@
 //! (pages 269–270 and 360–363) are cuts made where the subform that states them begins or ends;
 //! a subform that overflows goes on in the content area or page area its overflow's `target`
 //! names, where it names one (pages 366 and 791, ADR 8230). A target names its layout container
-//! by `#` and an XML ID or by a SOM expression, which [`Template::resolve_from`] evaluates in the
-//! context of the object that states it, at the moment the break or the cut is taken (page 360,
-//! ADR 8253).
+//! by `#` and an XML ID or by a SOM expression, evaluated in the context of the object that
+//! states it at the moment the break or the cut is taken (page 360, ADR 8253): in the template
+//! where it answers, over the Form DOM's instances where an index counts them (ADR 8261).
 //!
 //! Leaders and trailers (pages 314–326) sit at the edges of the galley's stretches. A break's
 //! leader ends the stretch before it and its trailer begins the next (page 315); an overflow's
@@ -40,7 +40,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Cut, Flow, LayoutError, Node, Page, Rect, Remark, Run, Source, Tag};
+use super::{Cut, Flow, LayoutError, Node, Page, Rect, Remark, Run, Scope, Source, Tag};
+use crate::merge::FormDom;
 use crate::som_declined;
 use crate::template::{
     Blank, Break, BreakTo, Class, Fixed, Keeping, Member, PagePosition, Pagination, Parity,
@@ -372,21 +373,28 @@ struct Edge<'a> {
     shift: f64,
 }
 
-/// The object a break's or an overflow's target is evaluated for: page 360 evaluates a SOM
-/// target "in the context of the object that is currently being laid down", the template
-/// container `here` of the object that states it.
-#[derive(Clone, Copy)]
-struct Scope<'t> {
-    template: &'t Template,
-    here: usize,
+/// The Form DOM node stating an overflow target, an instance of the template container
+/// `template`: the context the target is evaluated in (page 360).
+#[derive(Debug, Clone, Copy)]
+struct Stated {
+    form: usize,
+    template: usize,
 }
 
-/// An overflow target with the context its stating container gives it in `template`.
+/// An overflow target with the context its stating node gives it.
 fn scoped<'t, 's>(
-    template: &'t Template,
-    target: Option<(&'s str, usize)>,
+    (template, dom): (&'t Template, &'t FormDom),
+    target: Option<(&'s str, Stated)>,
 ) -> Option<(&'s str, Scope<'t>)> {
-    target.map(|(target, here)| (target, Scope { template, here }))
+    target.map(|(target, stated)| {
+        let scope = Scope {
+            template,
+            dom,
+            form: Some(stated.form),
+            here: stated.template,
+        };
+        (target, scope)
+    })
 }
 
 /// What resolving a target said, where it names no layout container.
@@ -479,7 +487,7 @@ impl Pager {
                     .map(|content| (at, Some(content)))
             })
         } else {
-            match scope.template.resolve_from(scope.here, target) {
+            match scope.resolve(target) {
                 Ok(SomNode::Container(named)) if page_area => self
                     .areas
                     .iter()
@@ -1063,7 +1071,7 @@ struct Overflow {
     trailers: Vec<Option<Vec<Target>>>,
     /// Beside each galley node, its overflow's `target` where it states one (pages 366 and 791),
     /// with the template container that states it, the context a SOM target is evaluated in.
-    targets: Vec<Option<(String, usize)>>,
+    targets: Vec<Option<(String, Stated)>>,
     /// Occurrences spent, by asserting galley node and leader or trailer template container:
     /// leader and trailer together (page 322).
     spent: BTreeMap<(usize, usize), u32>,
@@ -1101,7 +1109,7 @@ impl Overflow {
     /// The overflow target for a cut at `y` (pages 366 and 791): that of the innermost subform the
     /// cut crosses that states one, as page 366's "\[a] layout object may specify that when it
     /// does not fit" has each object that does not fit state where it goes (ADR 8230).
-    fn target_at(&self, galley: &Galley, y: f64) -> Option<(&str, usize)> {
+    fn target_at(&self, galley: &Galley, y: f64) -> Option<(&str, Stated)> {
         let mut at = self.overflowing(galley, y)?;
         for _ in 0..galley.nodes.len() {
             if let Some((target, here)) = self.targets.get(at).and_then(Option::as_ref) {
@@ -1195,6 +1203,8 @@ impl<'a> Run<'a> {
     fn scope(&self, form: usize) -> Scope<'a> {
         Scope {
             template: self.template,
+            dom: self.dom,
+            form: Some(form),
             // not a repair: every Form DOM node the layout lays down is one of its own, and an
             //   index past the template's names no container, from which a SOM target names
             //   nothing.
@@ -1591,7 +1601,7 @@ impl<'a> Run<'a> {
                     .paging
                     .overflow_target
                     .clone()
-                    .map(|target| (target, t));
+                    .map(|target| (target, Stated { form, template: t }));
             }
             // Page 332: a table's leader or trailer may be a row, which takes its columns.
             self.leading_table = self.plans.contains_key(&form).then_some(form);
@@ -1817,7 +1827,7 @@ impl<'a> Run<'a> {
             }
             let next_break = events.peek().map(|event| event.y);
             Self::pour_out(
-                self.template,
+                (self.template, self.dom),
                 galley,
                 pager,
                 &mut bands,
@@ -1829,10 +1839,9 @@ impl<'a> Run<'a> {
             if pour.top >= end - EPSILON && events.peek().is_none() {
                 break;
             }
-            let Some(next) = pager.overflow_to(
-                slot,
-                scoped(self.template, overflow.target_at(galley, pour.top)),
-            ) else {
+            let target = overflow.target_at(galley, pour.top);
+            let Some(next) = pager.overflow_to(slot, scoped((self.template, self.dom), target))
+            else {
                 self.exhausted(root, pager);
                 return bands;
             };
@@ -1861,7 +1870,7 @@ impl<'a> Run<'a> {
     /// boundary overridden — never past the next break — and the next content area's overflow
     /// leader chosen. `space` is what the content area has left, `end` the galley's end.
     fn pour_out(
-        template: &Template,
+        trees: (&Template, &FormDom),
         galley: &Galley,
         pager: &Pager,
         bands: &mut Vec<Band>,
@@ -1883,11 +1892,10 @@ impl<'a> Run<'a> {
         // A `pageArea` keep asks whether the next layout container is on this page, which an
         // overflow target decides, and the target is the overflowing subform's at the cut: the
         // cut is taken by the target at the floor and taken again where its own target differs.
-        let same =
-            pager.overflows_on_page(slot, scoped(template, overflow.target_at(galley, floor)));
+        let same = pager.overflows_on_page(slot, scoped(trees, overflow.target_at(galley, floor)));
         let (mut cut, mut trailer) = overflow.cut(galley, groot, floor, same);
         let same_at_cut =
-            pager.overflows_on_page(slot, scoped(template, overflow.target_at(galley, cut)));
+            pager.overflows_on_page(slot, scoped(trees, overflow.target_at(galley, cut)));
         if same_at_cut != same {
             (cut, trailer) = overflow.cut(galley, groot, floor, same_at_cut);
         }

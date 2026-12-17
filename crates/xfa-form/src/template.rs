@@ -42,7 +42,7 @@ pub use pagination::{
     Blank, Break, BreakTo, Keep, Keeping, Leaders, PagePosition, Pagination, Paging, Parity,
 };
 pub use prototype::Unfollowed;
-pub use som::{Construct, MAX_EXPRESSION, MAX_STEPS, MAX_VISITS, SomNode, Unresolved};
+pub use som::{Construct, FormSomNode, MAX_EXPRESSION, MAX_STEPS, MAX_VISITS, SomNode, Unresolved};
 
 use crate::merge::MergeMode;
 use crate::xml::{Element, Tree};

@@ -1,28 +1,37 @@
-//! XFA 3.3's Scripting Object Model (chapter 3, pages 86–121) as far as the template answers it:
-//! which container, draw or content area a SOM expression names.
+//! XFA 3.3's Scripting Object Model (chapter 3, pages 86–121) over the template and over the Form
+//! DOM's instances: which container, draw or content area a SOM expression names.
 //!
 //! Three callers ask. An XFAF form's PDF field name is a SOM expression from the root (pages
 //! 72–73, [`Template::resolve`]); a script's unqualified name is searched for by page 114's order
 //! ([`Template::unqualified`]); and a layout target — a break's `target` (page 360), an overflow's
 //! `target` (pages 366 and 791) and a leader or trailer (page 322) — names a page area, a content
 //! area or a subform, "evaluated in the context of the object that is currently being laid down"
-//! (page 360), which [`Template::resolve_from`] answers.
+//! (page 360), which [`Template::resolve_from`] and [`FormDom::resolve_from`] answer.
 //!
-//! **The tree.** A name is matched among a node's children in document order: its containers, its
-//! `draw`s and a page area's `contentArea`s (the members the template keeps). A nameless node is
-//! transparent, its children taken as its parent's (page 94), and an `area` always is (page 95);
-//! `#class` matches a node of that class among the true children, transparent or not (page 96).
-//! The template answers for the Form DOM wherever the two have the same shape: the page set, its
-//! page areas and their content areas are copied once, and a subform whose `occur` is exactly one
-//! has one instance. Where an index would count instances of a container that may repeat, the
-//! Form DOM alone could answer, and the expression is declined by name.
+//! **One grammar, two trees.** An expression is read once and resolved over a `Tree`: the
+//! template's containers, or the Form DOM's instances (ADR 8261). A name is matched among a node's
+//! children in document order: its containers (in the Form DOM, their instances), its `draw`s and
+//! a page area's `contentArea`s. A nameless node is transparent, its children taken as its
+//! parent's (page 94), and an `area` always is (page 95); `#class` matches a node of that class
+//! among the true children, transparent or not (page 96). An unqualified reference's unstated
+//! index is inferred, level by level, from the container's own full name (pages 115–119), and a
+//! relative index moves it (page 120).
+//!
+//! **What the template answers.** The template answers for the Form DOM wherever an index counts
+//! nodes that each stand for one instance: the page set, its page areas and their content areas
+//! are copied once, and a subform whose `occur` is exactly one has one instance. Where an index
+//! would count instances of a container that may repeat, the template declines by name, and the
+//! Form DOM answers.
 //!
 //! **The bound.** A template is untrusted (principle 3): an expression longer than
 //! [`MAX_EXPRESSION`] bytes or of more than [`MAX_STEPS`] steps is declined, and so is a search
 //! that visits more than [`MAX_VISITS`] nodes; a transparent subtree is walked with an explicit
 //! stack, never the call stack.
 
+use std::collections::BTreeMap;
+
 use super::{Class, Member, Template};
+use crate::merge::{FormDom, FormNode};
 
 /// The longest expression [`Template::resolve_from`] reads, in bytes.
 pub const MAX_EXPRESSION: usize = 1024;
@@ -66,12 +75,15 @@ pub enum Construct {
     Descendants,
     /// `[*]` or a predicate (pages 100–101), which select several or evaluate a script.
     Several,
-    /// `[+n]` or `[-n]`, an index relative to the container's own instance (page 120).
+    /// `[+n]` or `[-n]` in a qualified expression, where page 120 says relative indexing "cannot
+    /// be used".
     RelativeIndex,
     /// An unqualified name matching several nodes, with no index stated, at a level whose index
-    /// page 115 infers from instances of a container that may repeat.
+    /// pages 115–119 infer from instances of a container that may repeat: the template alone
+    /// cannot count them ([`FormDom::resolve_from`] can).
     InferredIndex,
-    /// An index counting instances of a container that may repeat, which only the Form DOM holds.
+    /// An index counting instances of a container that may repeat, which only the Form DOM holds
+    /// ([`FormDom::resolve_from`] counts them).
     RepeatingInstances,
     /// Text that is no expression of the grammar — a call such as `som(...)`, a space, a quote.
     NotSom,
@@ -102,7 +114,11 @@ macro_rules! som_declined {
                 $tail
             ),
             $crate::template::Construct::RelativeIndex => {
-                concat!($head, "a relative index (page 120)", $tail)
+                concat!(
+                    $head,
+                    "a relative index in a qualified expression, which page 120 does not allow",
+                    $tail
+                )
             }
             $crate::template::Construct::InferredIndex => concat!(
                 $head,
@@ -136,13 +152,25 @@ macro_rules! som_declined {
 /// Where an expression starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Start {
-    /// Unqualified: page 114's search from the container.
+    /// Unqualified: page 114's search from the container, its indexes inferred (pages 115–119).
     Scope,
-    /// `$`: the container itself (page 109), its steps counting Form DOM instances.
+    /// `$`: the container itself (page 109).
     Here,
-    /// `$form` or `xfa.form` (`instances`, counting the Form DOM's), or `$template` or
-    /// `xfa.template`: the top level.
+    /// `$form` or `xfa.form` (`instances`, the Form DOM's), or `$template` or `xfa.template`: the
+    /// top level.
     Top { instances: bool },
+}
+
+/// The index a step states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Index {
+    /// None: inferred where the reference is unqualified (pages 115–119), else `[0]` (page 119).
+    Unstated,
+    /// `[n]`.
+    At(usize),
+    /// `[-n]` (`back`) or `[+n]`: page 120's "nnn less than what it would have been if \[-nnn]
+    /// had not been specified", or more.
+    Relative { back: bool, by: usize },
 }
 
 /// One step: a name or a `#class`, with the index it states.
@@ -150,7 +178,7 @@ enum Start {
 struct Step<'e> {
     class: bool,
     name: &'e str,
-    index: Option<usize>,
+    index: Index,
 }
 
 /// The visits left to one resolution.
@@ -222,29 +250,40 @@ fn parse(expression: &str) -> Result<(Start, Vec<Step<'_>>), Unresolved> {
     if steps.is_empty() && start != Start::Here {
         return Err(Unresolved::Nothing);
     }
+    // Page 120: "Relative indexing cannot be used in fully-qualified SOM expressions".
+    if start != Start::Scope
+        && steps
+            .iter()
+            .any(|step| matches!(step.index, Index::Relative { .. }))
+    {
+        return declined(Construct::RelativeIndex);
+    }
     Ok((start, steps))
 }
 
 /// One term read into a [`Step`].
 fn step(term: &str) -> Result<Step<'_>, Unresolved> {
+    let not_som = Unresolved::Declined(Construct::NotSom);
     let (name, index) = match term.split_once('[') {
         Some((name, rest)) => {
-            let inside = rest
-                .strip_suffix(']')
-                .ok_or(Unresolved::Declined(Construct::NotSom))?
-                .trim();
-            if inside.starts_with(['+', '-']) {
-                return Err(Unresolved::Declined(Construct::RelativeIndex));
-            }
-            let index = inside
-                .parse()
-                .map_err(|_| Unresolved::Declined(Construct::NotSom))?;
-            (name, Some(index))
+            let inside = rest.strip_suffix(']').ok_or(not_som)?.trim();
+            let index = match inside.split_at_checked(1) {
+                Some(("+", by)) => Index::Relative {
+                    back: false,
+                    by: by.parse().map_err(|_| not_som)?,
+                },
+                Some(("-", by)) => Index::Relative {
+                    back: true,
+                    by: by.parse().map_err(|_| not_som)?,
+                },
+                _ => Index::At(inside.parse().map_err(|_| not_som)?),
+            };
+            (name, index)
         }
-        None => (term, None),
+        None => (term, Index::Unstated),
     };
     if name.is_empty() || name.contains([']', '[']) {
-        return Err(Unresolved::Declined(Construct::NotSom));
+        return Err(not_som);
     }
     let (class, name) = match name.strip_prefix('#') {
         Some(class) => (true, class),
@@ -256,76 +295,313 @@ fn step(term: &str) -> Result<Step<'_>, Unresolved> {
     Ok(Step { class, name, index })
 }
 
-impl Template {
-    /// The node `expression` names, evaluated in the context of the container `here` — for a
-    /// layout target, the container of the object being laid down (page 360) — by chapter 3's
-    /// grammar: an unqualified expression's first step searched for by page 114's order, `$` the
-    /// container itself (page 109), `$form`, `$template` and their `xfa.` forms the top level
-    /// (page 91), each later step a child; a step without an index takes `[0]` (page 119).
-    ///
-    /// # Errors
-    ///
-    /// [`Unresolved::Nothing`] where the template holds no node it names, and
-    /// [`Unresolved::Declined`] with the construction it uses that this resolver does not follow.
-    pub fn resolve_from(&self, here: usize, expression: &str) -> Result<SomNode, Unresolved> {
-        let (start, steps) = parse(expression)?;
-        let mut budget = Budget(MAX_VISITS);
-        match start {
-            Start::Scope => {
-                let Some((first, rest)) = steps.split_first() else {
-                    return Err(Unresolved::Nothing);
-                };
-                let at = self.scope_match(here, *first, &mut budget)?;
-                self.walk(Some(at), rest, true, &mut budget)
-            }
-            Start::Here => self.walk(Some(SomNode::Container(here)), &steps, true, &mut budget),
-            Start::Top { instances } => self.walk(None, &steps, instances, &mut budget),
+/// A tree a SOM expression is resolved over: the template, or the Form DOM's instances. Both are
+/// read by one grammar, [`Resolution`].
+trait Tree {
+    /// A node of the tree: a container or an instance of one, a `draw` or a content area.
+    type Node: Copy + PartialEq;
+
+    /// The children of `parent` in document order; the top level's for `None`.
+    fn children(&self, parent: Option<Self::Node>) -> Vec<Self::Node>;
+
+    /// The node holding `node`; `None` at the top level.
+    fn parent(&self, node: Self::Node) -> Option<Self::Node>;
+
+    /// The name a SOM expression sees `node` by: `None` for a transparent one, nameless or an
+    /// `area` (pages 94–95).
+    fn name(&self, node: Self::Node) -> Option<&str>;
+
+    /// The class `#class` names `node` by (page 96).
+    fn class(&self, node: Self::Node) -> &'static str;
+
+    /// Whether the Form DOM holds exactly one instance of `node` wherever it holds its parent, so
+    /// that an index counting it counts instances.
+    fn single(&self, node: Self::Node) -> bool;
+}
+
+/// The template as a [`Tree`]: its containers, draws and content areas.
+struct InTemplate<'t>(&'t Template);
+
+impl Tree for InTemplate<'_> {
+    type Node = SomNode;
+
+    fn children(&self, parent: Option<SomNode>) -> Vec<SomNode> {
+        let template = self.0;
+        match parent {
+            None => template
+                .roots
+                .iter()
+                .copied()
+                .map(SomNode::Container)
+                .collect(),
+            Some(SomNode::Container(at)) => template.get(at).map_or_else(Vec::new, |container| {
+                container
+                    .members
+                    .iter()
+                    .map(|&member| node_of(member))
+                    .collect()
+            }),
+            Some(SomNode::Draw(_) | SomNode::ContentArea(_)) => Vec::new(),
         }
     }
 
-    /// `steps` followed down from `at` (the top level for `None`), each a child of the last.
-    fn walk(
-        &self,
-        mut at: Option<SomNode>,
+    fn parent(&self, node: SomNode) -> Option<SomNode> {
+        match node {
+            SomNode::Container(at) => self
+                .0
+                .get(at)
+                .and_then(|container| container.parent)
+                .map(SomNode::Container),
+            // A draw or a content area is reached only as a step's last match, never as the
+            // container an expression is evaluated for.
+            SomNode::Draw(_) | SomNode::ContentArea(_) => None,
+        }
+    }
+
+    fn name(&self, node: SomNode) -> Option<&str> {
+        name_in(self.0, node)
+    }
+
+    fn class(&self, node: SomNode) -> &'static str {
+        class_in(self.0, node)
+    }
+
+    /// A subform or subform set whose `occur` is exactly one, or any other node, which the merge
+    /// copies once (pages 171 and 339).
+    fn single(&self, node: SomNode) -> bool {
+        let SomNode::Container(at) = node else {
+            return true;
+        };
+        self.0.get(at).is_none_or(|container| {
+            !matches!(container.class, Class::Subform | Class::SubformSet)
+                || (container.occur.min == 1 && container.occur.max == Some(1))
+        })
+    }
+}
+
+/// The name a SOM expression sees the template node `node` by: `None` for a transparent one,
+/// nameless or an `area` (pages 94–95).
+fn name_in(template: &Template, node: SomNode) -> Option<&str> {
+    match node {
+        SomNode::Container(at) => template
+            .get(at)
+            .filter(|container| container.class != Class::Area)
+            .and_then(|container| container.name.as_deref()),
+        SomNode::Draw(at) => template.draw(at).and_then(|draw| draw.name.as_deref()),
+        SomNode::ContentArea(at) => template
+            .content_area(at)
+            .and_then(|area| area.name.as_deref()),
+    }
+}
+
+/// The class `#class` names the template node `node` by (page 96).
+fn class_in(template: &Template, node: SomNode) -> &'static str {
+    match node {
+        SomNode::Container(at) => template
+            .get(at)
+            .map_or("", |container| container.class.name()),
+        SomNode::Draw(_) => "draw",
+        SomNode::ContentArea(_) => "contentArea",
+    }
+}
+
+/// The node a template member is.
+fn node_of(member: Member) -> SomNode {
+    match member {
+        Member::Container(at) => SomNode::Container(at),
+        Member::Draw(at) => SomNode::Draw(at),
+        Member::ContentArea(at) => SomNode::ContentArea(at),
+    }
+}
+
+/// The Form DOM's instances as a [`Tree`]: its nodes, and beside each the draws and content areas
+/// its container holds, which the merge does not copy but which page 90 makes nodes of the form
+/// all the same.
+struct InForm<'f> {
+    template: &'f Template,
+    nodes: &'f [FormNode],
+    roots: &'f [usize],
+}
+
+impl Tree for InForm<'_> {
+    type Node = FormSomNode;
+
+    /// A node's children are its container's members in document order, each container member
+    /// standing for its instances among the node's own, in the Form DOM's order.
+    fn children(&self, parent: Option<FormSomNode>) -> Vec<FormSomNode> {
+        let holder = match parent {
+            None => {
+                return self
+                    .roots
+                    .iter()
+                    .copied()
+                    .map(FormSomNode::Instance)
+                    .collect();
+            }
+            Some(FormSomNode::Instance(holder)) => holder,
+            Some(_) => return Vec::new(),
+        };
+        let Some(node) = self.nodes.get(holder) else {
+            return Vec::new();
+        };
+        let members = self
+            .template
+            .get(node.template)
+            .map_or(&[][..], |container| container.members.as_slice());
+        let position: BTreeMap<usize, usize> = members
+            .iter()
+            .enumerate()
+            .filter_map(|(k, member)| match *member {
+                Member::Container(at) => Some((at, k)),
+                Member::Draw(_) | Member::ContentArea(_) => None,
+            })
+            .collect();
+        let mut out = Vec::with_capacity(node.children.len().saturating_add(members.len()));
+        // How far into `members` the draws and content areas have been given.
+        let mut next = 0;
+        for &child in &node.children {
+            let at = self
+                .nodes
+                .get(child)
+                .and_then(|child| position.get(&child.template).copied())
+                // not a repair: the merge makes every child an instance of a member of its
+                //   holder's container; one that were not is given where the walk has reached.
+                .unwrap_or(next);
+            others(holder, members, &mut next, at, &mut out);
+            out.push(FormSomNode::Instance(child));
+        }
+        others(holder, members, &mut next, members.len(), &mut out);
+        out
+    }
+
+    fn parent(&self, node: FormSomNode) -> Option<FormSomNode> {
+        match node {
+            FormSomNode::Instance(at) => self
+                .nodes
+                .get(at)
+                .and_then(|node| node.parent)
+                .map(FormSomNode::Instance),
+            FormSomNode::Draw { holder, .. } | FormSomNode::ContentArea { holder, .. } => {
+                Some(FormSomNode::Instance(holder))
+            }
+            FormSomNode::Template(_) => None,
+        }
+    }
+
+    fn name(&self, node: FormSomNode) -> Option<&str> {
+        name_in(self.template, self.template_node(node)?)
+    }
+
+    fn class(&self, node: FormSomNode) -> &'static str {
+        self.template_node(node)
+            .map_or("", |node| class_in(self.template, node))
+    }
+
+    /// Every node of the Form DOM is one instance.
+    fn single(&self, _: FormSomNode) -> bool {
+        true
+    }
+}
+
+/// The draws and content areas among `members` from `next` up to `upto`, given in `out` as nodes
+/// of the Form DOM node `holder`.
+fn others(
+    holder: usize,
+    members: &[Member],
+    next: &mut usize,
+    upto: usize,
+    out: &mut Vec<FormSomNode>,
+) {
+    // not a repair: a range already given (`next` past `upto`) holds no member to give.
+    for member in members.get(*next..upto).unwrap_or_default() {
+        match *member {
+            Member::Container(_) => {}
+            Member::Draw(draw) => out.push(FormSomNode::Draw { holder, draw }),
+            Member::ContentArea(area) => out.push(FormSomNode::ContentArea { holder, area }),
+        }
+    }
+    *next = (*next).max(upto);
+}
+
+impl InForm<'_> {
+    /// The template node `node` is an instance of.
+    fn template_node(&self, node: FormSomNode) -> Option<SomNode> {
+        match node {
+            FormSomNode::Instance(at) => self
+                .nodes
+                .get(at)
+                .map(|node| SomNode::Container(node.template)),
+            FormSomNode::Draw { draw, .. } => Some(SomNode::Draw(draw)),
+            FormSomNode::ContentArea { area, .. } => Some(SomNode::ContentArea(area)),
+            FormSomNode::Template(node) => Some(node),
+        }
+    }
+}
+
+/// One resolution over a [`Tree`]: chapter 3's grammar, bounded by [`MAX_VISITS`].
+struct Resolution<'r, T> {
+    tree: &'r T,
+    /// Whether an index counts the Form DOM's instances, which a template node stands for only
+    /// where [`Tree::single`] says so; `false` for `$template`, whose indexes count the template's
+    /// own nodes.
+    counts: bool,
+    budget: Budget,
+}
+
+impl<T: Tree> Resolution<'_, T> {
+    /// The node `steps` name from `start`, for the container `here`.
+    fn run(
+        &mut self,
+        start: Start,
+        here: T::Node,
         steps: &[Step<'_>],
-        instances: bool,
-        budget: &mut Budget,
-    ) -> Result<SomNode, Unresolved> {
+    ) -> Result<T::Node, Unresolved> {
+        match start {
+            Start::Scope => self.scope(here, steps),
+            Start::Here => self.walk(Some(here), steps),
+            Start::Top { .. } => self.walk(None, steps),
+        }
+    }
+
+    /// A qualified expression's `steps` followed down from `at` (the top level for `None`), each
+    /// a child of the last, an unstated index `[0]` (page 119).
+    fn walk(&mut self, mut at: Option<T::Node>, steps: &[Step<'_>]) -> Result<T::Node, Unresolved> {
         for &step in steps {
-            let found = self.matching(at, step, budget)?;
-            at = Some(self.choose(&found, step.index, instances)?);
+            let found = self.matching(at, step)?;
+            let index = match step.index {
+                Index::Unstated => 0,
+                Index::At(index) => index,
+                Index::Relative { .. } => {
+                    return Err(Unresolved::Declined(Construct::RelativeIndex));
+                }
+            };
+            at = Some(self.choose(&found, index)?);
         }
         at.ok_or(Unresolved::Nothing)
     }
 
-    /// Page 114's search for the first step: the container's children, then the container and
-    /// its siblings, then its parent and the parent's siblings, and so up to the top level; the
-    /// first level that holds a match decides.
-    fn scope_match(
-        &self,
-        here: usize,
-        step: Step<'_>,
-        budget: &mut Budget,
-    ) -> Result<SomNode, Unresolved> {
-        // Below the container an index that is not stated is [0] (page 119).
-        let below = self.matching(Some(SomNode::Container(here)), step, budget)?;
+    /// An unqualified expression: page 114's search for the first step — the container's
+    /// children, then the container and its siblings, then its parent and the parent's
+    /// siblings, and so up to the top level, the first level that holds a match deciding — and
+    /// each step's index inferred from the node at the same level of the container's own name
+    /// (pages 115–119).
+    fn scope(&mut self, here: T::Node, steps: &[Step<'_>]) -> Result<T::Node, Unresolved> {
+        let Some(&first) = steps.first() else {
+            return Err(Unresolved::Nothing);
+        };
+        // Page 119: below the container "there is no way to infer an index".
+        let below = self.matching(Some(here), first)?;
         if !below.is_empty() {
-            return self.choose(&below, step.index, true);
+            return self.follow(below, steps, &[]);
         }
         let mut level = here;
         loop {
-            budget.spend()?;
-            let parent = self.get(level).and_then(|container| container.parent);
-            let found = self.matching(parent.map(SomNode::Container), step, budget)?;
+            self.budget.spend()?;
+            let parent = self.tree.parent(level);
+            let found = self.matching(parent, first)?;
             if !found.is_empty() {
-                let index = match step.index {
-                    Some(index) => Some(index),
-                    None if found.len() == 1 => None,
-                    // Pages 115–116: the index is the one of the node at this level among its
-                    // own name's siblings, which the template knows only where none may repeat.
-                    None => Some(self.inferred_index(level)?),
-                };
-                return self.choose(&found, index, true);
+                let beside = self.levels(here, level)?;
+                return self.follow(found, steps, &beside);
             }
             match parent {
                 Some(parent) => level = parent,
@@ -334,83 +610,158 @@ impl Template {
         }
     }
 
-    /// The index page 115 infers at the level of the container `level`: its own among the nodes
-    /// of its name beside it, where neither it nor one before it may repeat.
-    fn inferred_index(&self, level: usize) -> Result<usize, Unresolved> {
-        let Some(name) = self.get(level).and_then(|c| c.name.as_deref()) else {
-            return Ok(0);
-        };
-        let parent = self.get(level).and_then(|container| container.parent);
-        let mut budget = Budget(MAX_VISITS);
-        let step = Step {
-            class: false,
-            name,
-            index: None,
-        };
-        let beside = self.matching(parent.map(SomNode::Container), step, &mut budget)?;
-        let own = beside
-            .iter()
-            .position(|&node| node == SomNode::Container(level))
-            .ok_or(Unresolved::Nothing)?;
-        let fixed = beside
-            .get(..=own)
-            .is_some_and(|before| before.iter().all(|&node| self.single(node)));
-        if fixed {
-            Ok(own)
-        } else {
-            Err(Unresolved::Declined(Construct::InferredIndex))
+    /// The nodes of the container's own full name from `level` down to `here`, the top first:
+    /// what page 118 calls "the corresponding node on the way up the tree" of each step. A
+    /// transparent node is no level of a name (page 94).
+    fn levels(&mut self, here: T::Node, level: T::Node) -> Result<Vec<T::Node>, Unresolved> {
+        let mut levels = Vec::new();
+        let mut at = Some(here);
+        while let Some(node) = at {
+            self.budget.spend()?;
+            if self.tree.name(node).is_some() {
+                levels.push(node);
+            }
+            if node == level {
+                break;
+            }
+            at = self.tree.parent(node);
+        }
+        levels.reverse();
+        Ok(levels)
+    }
+
+    /// The steps followed from the first's matches `found`, the `k`th step's index inferred from
+    /// `beside[k]` where it states none.
+    fn follow(
+        &mut self,
+        mut found: Vec<T::Node>,
+        steps: &[Step<'_>],
+        beside: &[T::Node],
+    ) -> Result<T::Node, Unresolved> {
+        let mut at = None;
+        for (k, &step) in steps.iter().enumerate() {
+            if k > 0 {
+                found = self.matching(at, step)?;
+            }
+            let index = self.index(&found, step, beside.get(k).copied())?;
+            at = Some(self.choose(&found, index)?);
+        }
+        at.ok_or(Unresolved::Nothing)
+    }
+
+    /// The index of `step` among its matches `found`, `level` the node at its level of the
+    /// container's full name where it has one.
+    fn index(
+        &mut self,
+        found: &[T::Node],
+        step: Step<'_>,
+        level: Option<T::Node>,
+    ) -> Result<usize, Unresolved> {
+        let inferred = |this: &mut Self| level.map_or(Ok(0), |level| this.inferred(level, step));
+        match step.index {
+            Index::At(index) => Ok(index),
+            // Page 116: "that single occurrence is always found" — one node that stands for one
+            // instance, where the index counts instances.
+            Index::Unstated
+                if found.len() == 1
+                    && (!self.counts || found.iter().all(|&node| self.tree.single(node))) =>
+            {
+                Ok(0)
+            }
+            Index::Unstated => inferred(self),
+            Index::Relative { back, by } => {
+                let unadorned = inferred(self)?;
+                let index = if back {
+                    unadorned.checked_sub(by)
+                } else {
+                    unadorned.checked_add(by)
+                };
+                index.ok_or(Unresolved::Nothing)
+            }
         }
     }
 
-    /// The node `found` holds at `index` (`[0]` where none is stated); where the index counts the
-    /// Form DOM's `instances`, every node before it must have exactly one.
-    fn choose(
-        &self,
-        found: &[SomNode],
-        index: Option<usize>,
-        instances: bool,
-    ) -> Result<SomNode, Unresolved> {
-        // not a repair: page 119, "when an index is needed but none is supplied and there is no
-        //   way to infer an index,[0] is used".
-        let index = index.unwrap_or(0);
-        if instances
+    /// The index page 115 infers from `level`: its own among the nodes beside it of its own name,
+    /// or of its own class for a step by class (page 120's Example 3.42) — "it makes no
+    /// difference whether or not a particular node on the way up has the same name as the
+    /// corresponding node on the way down" (page 119). Where an index counts instances, every
+    /// node up to it must stand for one.
+    fn inferred(&mut self, level: T::Node, step: Step<'_>) -> Result<usize, Unresolved> {
+        let tree = self.tree;
+        let (beside, own) = if step.class {
+            let own = Step {
+                class: true,
+                name: tree.class(level),
+                index: Index::Unstated,
+            };
+            (tree.parent(level), own)
+        } else {
+            let Some(name) = tree.name(level) else {
+                return Ok(0);
+            };
+            let own = Step {
+                class: false,
+                name,
+                index: Index::Unstated,
+            };
+            (self.visible_parent(level)?, own)
+        };
+        let beside = self.matching(beside, own)?;
+        let position = beside
+            .iter()
+            .position(|&node| node == level)
+            .ok_or(Unresolved::Nothing)?;
+        if self.counts
+            && beside
+                .get(..=position)
+                .is_some_and(|before| !before.iter().all(|&node| tree.single(node)))
+        {
+            return Err(Unresolved::Declined(Construct::InferredIndex));
+        }
+        Ok(position)
+    }
+
+    /// The nearest node above `node` that has a name, among whose children (transparent ones
+    /// looked through) `node`'s name is matched; `None` for the top level.
+    fn visible_parent(&mut self, node: T::Node) -> Result<Option<T::Node>, Unresolved> {
+        let mut at = self.tree.parent(node);
+        while let Some(parent) = at {
+            self.budget.spend()?;
+            if self.tree.name(parent).is_some() {
+                break;
+            }
+            at = self.tree.parent(parent);
+        }
+        Ok(at)
+    }
+
+    /// The node `found` holds at `index`; where the index counts instances, every node before it
+    /// must stand for one.
+    fn choose(&self, found: &[T::Node], index: usize) -> Result<T::Node, Unresolved> {
+        if self.counts
             && found
                 .get(..index.min(found.len()))
-                .is_some_and(|before| !before.iter().all(|&node| self.single(node)))
+                .is_some_and(|before| !before.iter().all(|&node| self.tree.single(node)))
         {
             return Err(Unresolved::Declined(Construct::RepeatingInstances));
         }
         found.get(index).copied().ok_or(Unresolved::Nothing)
     }
 
-    /// Whether the Form DOM holds exactly one instance of `node` wherever it holds its parent: a
-    /// subform or subform set whose `occur` is exactly one, or any other node, which the merge
-    /// copies once (pages 171 and 339).
-    fn single(&self, node: SomNode) -> bool {
-        let SomNode::Container(at) = node else {
-            return true;
-        };
-        self.get(at).is_none_or(|container| {
-            !matches!(container.class, Class::Subform | Class::SubformSet)
-                || (container.occur.min == 1 && container.occur.max == Some(1))
-        })
-    }
-
     /// The nodes among `parent`'s children (the top level for `None`) that `step` matches, in
     /// document order: by `#class` the true children of that class, by name the named children
     /// with transparent ones looked through (pages 94–96).
     fn matching(
-        &self,
-        parent: Option<SomNode>,
+        &mut self,
+        parent: Option<T::Node>,
         step: Step<'_>,
-        budget: &mut Budget,
-    ) -> Result<Vec<SomNode>, Unresolved> {
-        let children = self.som_children(parent);
+    ) -> Result<Vec<T::Node>, Unresolved> {
+        let children = self.tree.children(parent);
         let mut found = Vec::new();
         if step.class {
             for node in children {
-                budget.spend()?;
-                if self.class_of(node) == step.name {
+                self.budget.spend()?;
+                if self.tree.class(node) == step.name {
                     found.push(node);
                 }
             }
@@ -418,59 +769,126 @@ impl Template {
         }
         // An explicit stack, last child on top, so that a deep run of nameless subforms costs a
         // vector and not the call stack.
-        let mut pending: Vec<SomNode> = children.into_iter().rev().collect();
+        let mut pending: Vec<T::Node> = children.into_iter().rev().collect();
         while let Some(node) = pending.pop() {
-            budget.spend()?;
-            match self.som_name(node) {
+            self.budget.spend()?;
+            match self.tree.name(node) {
                 Some(own) => {
                     if own == step.name {
                         found.push(node);
                     }
                 }
-                None => pending.extend(self.som_children(Some(node)).into_iter().rev()),
+                None => pending.extend(self.tree.children(Some(node)).into_iter().rev()),
             }
         }
         Ok(found)
     }
+}
 
-    /// The children of `parent` in document order; the top level's containers for `None`.
-    fn som_children(&self, parent: Option<SomNode>) -> Vec<SomNode> {
-        match parent {
-            None => self.roots.iter().copied().map(SomNode::Container).collect(),
-            Some(SomNode::Container(at)) => self.get(at).map_or_else(Vec::new, |container| {
-                container
-                    .members
-                    .iter()
-                    .map(|member| match *member {
-                        Member::Container(at) => SomNode::Container(at),
-                        Member::Draw(at) => SomNode::Draw(at),
-                        Member::ContentArea(at) => SomNode::ContentArea(at),
-                    })
-                    .collect()
-            }),
-            Some(SomNode::Draw(_) | SomNode::ContentArea(_)) => Vec::new(),
+impl Template {
+    /// The node `expression` names, evaluated in the context of the container `here` — for a
+    /// layout target, the container of the object being laid down (page 360) — by chapter 3's
+    /// grammar: an unqualified expression's first step searched for by page 114's order and each
+    /// step's unstated index inferred (pages 115–119) or moved by a relative index (page 120), `$`
+    /// the container itself (page 109), `$form`, `$template` and their `xfa.` forms the top level
+    /// (page 91), each later step a child; an index that cannot be inferred is `[0]` (page 119).
+    ///
+    /// The template answers for the Form DOM where an index counts nodes that each stand for one
+    /// instance; [`FormDom::resolve_from`] answers over the instances themselves.
+    ///
+    /// # Errors
+    ///
+    /// [`Unresolved::Nothing`] where the template holds no node it names, and
+    /// [`Unresolved::Declined`] with the construction it uses that this resolver does not follow.
+    pub fn resolve_from(&self, here: usize, expression: &str) -> Result<SomNode, Unresolved> {
+        let (start, steps) = parse(expression)?;
+        let mut resolution = Resolution {
+            tree: &InTemplate(self),
+            counts: start != Start::Top { instances: false },
+            budget: Budget(MAX_VISITS),
+        };
+        resolution.run(start, SomNode::Container(here), &steps)
+    }
+}
+
+/// A node a SOM expression names in the Form DOM ([`FormDom::resolve_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormSomNode {
+    /// A node of the Form DOM, an index for [`FormDom::node`].
+    Instance(usize),
+    /// A `draw` of the Form DOM node `holder`'s container, by its index in [`Template::draw`]'s
+    /// list.
+    Draw {
+        /// The Form DOM node it is placed in.
+        holder: usize,
+        /// Its index in [`Template::draw`]'s list.
+        draw: usize,
+    },
+    /// A page area's `contentArea` in the Form DOM node `holder`, by its index in
+    /// [`Template::content_area`]'s list.
+    ContentArea {
+        /// The Form DOM node of the page area.
+        holder: usize,
+        /// Its index in [`Template::content_area`]'s list.
+        area: usize,
+    },
+    /// A node of the template, which an expression starting at `$template` names (page 91).
+    Template(SomNode),
+}
+
+impl FormDom {
+    /// The node `expression` names, evaluated in the context of the Form DOM node `here` by the
+    /// grammar [`Template::resolve_from`] follows, each index counting the Form DOM's instances:
+    /// `[n]` the `n`th of the same-named siblings (page 101), and an unqualified reference's
+    /// unstated index that of the node at the same level of `here`'s own name (pages 115–119).
+    /// An expression starting at `$template` is resolved in the template.
+    ///
+    /// # Errors
+    ///
+    /// [`Unresolved::Nothing`] where nothing is named, and [`Unresolved::Declined`] with the
+    /// construction used that this resolver does not follow.
+    pub fn resolve_from(
+        &self,
+        template: &Template,
+        here: usize,
+        expression: &str,
+    ) -> Result<FormSomNode, Unresolved> {
+        let (start, steps) = parse(expression)?;
+        if start == (Start::Top { instances: false }) {
+            let mut resolution = Resolution {
+                tree: &InTemplate(template),
+                counts: false,
+                budget: Budget(MAX_VISITS),
+            };
+            let node = resolution.run(start, SomNode::Container(0), &steps)?;
+            return Ok(FormSomNode::Template(node));
         }
+        if here >= self.nodes().len() {
+            return Err(Unresolved::Nothing);
+        }
+        let mut resolution = Resolution {
+            tree: &InForm {
+                template,
+                nodes: self.nodes(),
+                roots: self.roots(),
+            },
+            counts: false,
+            budget: Budget(MAX_VISITS),
+        };
+        resolution.run(start, FormSomNode::Instance(here), &steps)
     }
 
-    /// The name a SOM expression sees `node` by: `None` for a transparent one, nameless or an
-    /// `area` (pages 94–95).
-    fn som_name(&self, node: SomNode) -> Option<&str> {
+    /// The template node the Form DOM node `node` is an instance of, or `node`'s own where it
+    /// is one; `None` for an index this Form DOM did not hand out.
+    #[must_use]
+    pub fn template_node(&self, node: FormSomNode) -> Option<SomNode> {
         match node {
-            SomNode::Container(at) => self
-                .get(at)
-                .filter(|container| container.class != Class::Area)
-                .and_then(|container| container.name.as_deref()),
-            SomNode::Draw(at) => self.draw(at).and_then(|draw| draw.name.as_deref()),
-            SomNode::ContentArea(at) => self.content_area(at).and_then(|area| area.name.as_deref()),
-        }
-    }
-
-    /// The class `#class` names `node` by (page 96).
-    fn class_of(&self, node: SomNode) -> &'static str {
-        match node {
-            SomNode::Container(at) => self.get(at).map_or("", |container| container.class.name()),
-            SomNode::Draw(_) => "draw",
-            SomNode::ContentArea(_) => "contentArea",
+            FormSomNode::Instance(at) => {
+                self.node(at).map(|node| SomNode::Container(node.template))
+            }
+            FormSomNode::Draw { draw, .. } => Some(SomNode::Draw(draw)),
+            FormSomNode::ContentArea { area, .. } => Some(SomNode::ContentArea(area)),
+            FormSomNode::Template(node) => Some(node),
         }
     }
 }
@@ -493,8 +911,12 @@ impl Template {
                 .map(step)
                 .collect::<Result<Vec<_>, _>>()
                 .ok()?;
-            let mut budget = Budget(MAX_VISITS);
-            match self.walk(None, &steps, false, &mut budget) {
+            let mut resolution = Resolution {
+                tree: &InTemplate(self),
+                counts: false,
+                budget: Budget(MAX_VISITS),
+            };
+            match resolution.walk(None, &steps) {
                 Ok(SomNode::Container(at)) => Some(at),
                 _ => None,
             }
@@ -578,7 +1000,8 @@ impl Template {
 
 #[cfg(test)]
 mod tests {
-    use super::{Construct, SomNode, Template, Unresolved};
+    use super::{Construct, FormSomNode, SomNode, Template, Unresolved};
+    use crate::merge::{FormDom, MergeOptions};
     use crate::xml::parse;
 
     fn template(text: &str) -> Template {
@@ -696,9 +1119,143 @@ mod tests {
         );
     }
 
+    /// Pages 116–119, Examples 3.40 and 3.41: a singly-occurring node is always found, and an
+    /// unqualified reference's later steps borrow their indexes from the nodes at the same levels
+    /// of the container's own name — `Distance.Distances.Cell` from `Times[1].Cell[2]` is
+    /// `Distance.Distances[1].Cell[2]`, the names of the levels making no difference (page 119).
+    #[test]
+    fn examples_3_40_and_3_41_indexes_borrowed_level_by_level() {
+        let cells = "<field name=\"Cell\"/>".repeat(3);
+        let rows = |name: &str| format!("<subform name=\"{name}\">{cells}</subform>").repeat(2);
+        let t = template(&format!(
+            "<template><subform name=\"Trip\"><field name=\"Speed\"/><subform \
+             name=\"Distance\">{}</subform><subform name=\"Time\">{}</subform></subform>\
+             </template>",
+            rows("Distances"),
+            rows("Times")
+        ));
+        let here = at(&t, "Trip.Time.Times[1].Cell[2]");
+        assert_eq!(
+            t.resolve_from(here, "Distance.Distances.Cell"),
+            Ok(SomNode::Container(at(
+                &t,
+                "Trip.Distance.Distances[1].Cell[2]"
+            )))
+        );
+        assert_eq!(
+            t.resolve_from(here, "Speed"),
+            Ok(SomNode::Container(at(&t, "Trip.Speed")))
+        );
+        // Page 119: below the container no index can be inferred, and `[0]` is used.
+        let time = at(&t, "Trip.Time");
+        assert_eq!(
+            t.resolve_from(time, "Times.Cell"),
+            Ok(SomNode::Container(at(&t, "Trip.Time.Times[0].Cell[0]")))
+        );
+    }
+
+    /// Page 120, Example 3.42: by class the index is copied from the corresponding level, whose
+    /// node is the second subform of `A` — `B.#subform.Y` names the `Y` of `B`'s second subform;
+    /// Example 3.43: `Item_No[-1]` is the `Item_No` before the container's own, and one before the
+    /// first names nothing.
+    #[test]
+    fn examples_3_42_and_3_43_by_class_and_relative() {
+        let t = template(
+            "<template><subform name=\"root\"><subform name=\"A\"><subform/><subform \
+             name=\"P\"><field name=\"X\"/></subform></subform><subform name=\"B\"><subform/>\
+             <subform name=\"Q\"><field name=\"Y\"/></subform></subform></subform></template>",
+        );
+        let x = at(&t, "root.A.P.X");
+        assert_eq!(
+            t.resolve_from(x, "B.#subform.Y"),
+            Ok(SomNode::Container(at(&t, "root.B.Q.Y")))
+        );
+        let t = template(
+            "<template><subform name=\"Receipt\"><field name=\"Item_No\"/><field \
+             name=\"Units\"/><field name=\"Item_No\"/><field name=\"Units\"/><field \
+             name=\"Item_No\"/></subform></template>",
+        );
+        let second = at(&t, "Receipt.Item_No[1]");
+        assert_eq!(
+            t.resolve_from(second, "Item_No[-1]"),
+            Ok(SomNode::Container(at(&t, "Receipt.Item_No[0]")))
+        );
+        assert_eq!(
+            t.resolve_from(second, "Item_No[+1]"),
+            Ok(SomNode::Container(at(&t, "Receipt.Item_No[2]")))
+        );
+        let first = at(&t, "Receipt.Item_No[0]");
+        assert_eq!(
+            t.resolve_from(first, "Item_No[-1]"),
+            Err(Unresolved::Nothing)
+        );
+        // Relative to the unadorned reference, itself inferred: `Units[+1]` from the second
+        // `Item_No` is the third `Units`, which does not exist.
+        assert_eq!(
+            t.resolve_from(second, "Units[+1]"),
+            Err(Unresolved::Nothing)
+        );
+        assert_eq!(
+            t.resolve_from(second, "Units[-1]"),
+            Ok(SomNode::Container(at(&t, "Receipt.Units[0]")))
+        );
+    }
+
+    /// Over the Form DOM an index counts instances (pages 101 and 115): with three instances of
+    /// a repeating `Row` (page 339's `initial`), `Row[2]` is the third, which the template
+    /// declines; an unqualified `Row` from inside the second instance is that instance, `Row[-1]`
+    /// the first; a step into an instance reaches its draw; and `$template` names the template.
+    #[test]
+    fn indexes_count_the_form_dom_s_instances() {
+        let t = template(
+            "<template><subform name=\"R\"><subform name=\"Row\"><occur initial=\"3\" \
+             max=\"-1\"/><field name=\"X\"/><draw name=\"D\"/></subform><subform \
+             name=\"Col\"><occur initial=\"3\" max=\"-1\"/><field name=\"C\"/></subform>\
+             <field name=\"Y\"/></subform></template>",
+        );
+        let form = FormDom::merge(&t, None, &MergeOptions::default()).expect("merges");
+        let root = *form.roots().first().expect("a root");
+        let instance = |path: &str| match form.resolve_from(&t, root, path) {
+            Ok(FormSomNode::Instance(at)) => at,
+            other => panic!("{path}: {other:?}"),
+        };
+        let y = instance("$form.R.Y");
+        let t_y = at(&t, "R.Y");
+        assert_eq!(
+            t.resolve_from(t_y, "Row[2]"),
+            Err(Unresolved::Declined(Construct::RepeatingInstances))
+        );
+        let third = form.resolve_from(&t, y, "Row[2]");
+        assert_eq!(third, Ok(FormSomNode::Instance(instance("$form.R.Row[2]"))));
+        let third = form.node(instance("$form.R.Row[2]")).expect("a node");
+        assert_eq!((third.template, third.instance), (at(&t, "R.Row"), 2));
+        assert_eq!(form.resolve_from(&t, y, "Row[3]"), Err(Unresolved::Nothing));
+
+        let x = instance("$form.R.Row[1].X");
+        let row = |k: usize| FormSomNode::Instance(instance(&format!("$form.R.Row[{k}]")));
+        assert_eq!(form.resolve_from(&t, x, "Row"), Ok(row(1)));
+        assert_eq!(form.resolve_from(&t, x, "Row[-1]"), Ok(row(0)));
+        assert_eq!(
+            form.resolve_from(&t, x, "Col.C"),
+            Ok(FormSomNode::Instance(instance("$form.R.Col[1].C")))
+        );
+        assert_eq!(
+            t.resolve_from(at(&t, "R.Row.X"), "Col.C"),
+            Err(Unresolved::Declined(Construct::InferredIndex))
+        );
+        assert!(matches!(
+            form.resolve_from(&t, x, "Row.D"),
+            Ok(FormSomNode::Draw { holder, .. }) if FormSomNode::Instance(holder) == row(1)
+        ));
+        assert_eq!(
+            form.resolve_from(&t, x, "$template.R.Row"),
+            Ok(FormSomNode::Template(SomNode::Container(at(&t, "R.Row"))))
+        );
+    }
+
     /// What the resolver does not follow is declined by name, never guessed: another DOM's
     /// shortcut (page 91), `..` (page 103), `[*]` and predicates (pages 100–101), a relative
-    /// index (page 120), a call such as page 227's `som(...)`, a `proto`, and an expression past
+    /// index in a qualified expression (page 120), a call such as page 227's `som(...)`, a `proto`, and an expression past
     /// the bound on its length.
     #[test]
     fn what_is_not_followed_is_declined_by_name() {
@@ -712,7 +1269,8 @@ mod tests {
             ("R..S", Construct::Descendants),
             ("S[*]", Construct::Several),
             ("R.[S==1]", Construct::Several),
-            ("S[-1]", Construct::RelativeIndex),
+            ("$template.R.S[-1]", Construct::RelativeIndex),
+            ("$.S[+1]", Construct::RelativeIndex),
             ("som(#pageArea)", Construct::NotSom),
             ("S T", Construct::NotSom),
             ("R.#proto.S", Construct::Proto),

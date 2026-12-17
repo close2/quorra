@@ -340,6 +340,32 @@ fn example_8_43_a_break_target_named_by_a_som_expression() {
     assert!(layout.warned.is_empty() && layout.declined.is_empty());
 }
 
+/// Pages 101 and 322: a leader named by a SOM expression whose index counts the instances of a
+/// repeating subform — `Rows[1].Head`, the `Head` of `Rows`' second instance — is resolved over the
+/// Form DOM's instances, which the template alone declines (ADR 8261), and laid down as the leader
+/// of B; `Rows[2]`, past the two instances, names nothing and is warned of (page 323).
+#[test]
+fn a_leader_named_through_a_repeating_subform_s_instance() {
+    let body = |leader: &str| {
+        subform(
+            "O",
+            "",
+            &format!(
+                "<overflow leader=\"{leader}\"/><subform name=\"Rows\" layout=\"tb\"><occur \
+                 initial=\"2\" max=\"-1\"/><subform name=\"Head\" w=\"2in\" h=\"10pt\"/>\
+                 </subform>{}",
+                lines("P", 15, "")
+            ),
+        )
+    };
+    let (template, layout) = paged(&four(), &body("Rows[1].Head"));
+    assert!(at(&tops(&template, &layout, "Head"), &[0.0, 10.0, 150.0]));
+    assert!(layout.warned.is_empty() && layout.declined.is_empty());
+    let (template, layout) = paged(&four(), &body("Rows[2].Head"));
+    assert!(at(&tops(&template, &layout, "Head"), &[0.0, 10.0]));
+    assert!(layout.warned.iter().any(|r| r.what.contains("page 323")));
+}
+
 /// Page 322: an overflow leader named by a SOM expression, as a table names its header row, is
 /// the subform the expression names from the subform that asserts it — here its own child Head,
 /// laid down as its first content and again as the leader of B. One naming nothing is warned of,
