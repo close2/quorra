@@ -268,7 +268,7 @@ pub(crate) struct App {
     /// of the owner's "warn the user and allow the user to abort, however don't block". The two
     /// native hosts hold the same field and put the sentence in a status bar; this window has no
     /// status band and never had one, so it goes where this host already puts what the pages on
-    /// the screen could not draw — the title, beside [`App::retitle_incomplete`] — and on standard
+    /// the screen could not draw — the title, [`App::retitle`] — and on standard
     /// output like every other note here.
     ///
     /// On the device path only for a page the device refused, while the processor draws it: the
@@ -1135,20 +1135,31 @@ impl App {
         }
     }
 
-    /// Puts the caption in the title bar.
+    /// Writes the title bar from every state it carries, through [`crate::title::composed`] —
+    /// the one composer, so that no state's sentence is lost to another's write (ADR 8341).
+    ///
+    /// What the pages on screen could not draw is a count rather than the list: a page may report
+    /// dozens of items and a title bar that scrolls off the screen tells a person less than a
+    /// number does. The items themselves are printed, in the core's own words. **Asked rather than
+    /// counted from the event**, since Table 29's arrangements were obeyed: the events arrive one
+    /// page at a time as each is interpreted, so a title written from the last of them would say
+    /// what one page of a column of four could not draw. `Query::Reports` answers for every page
+    /// on the screen, which is what the window is showing.
     pub(crate) fn retitle(&self) {
         if let Some(state) = self.state.as_ref() {
-            let mark = if self.dirty { "• " } else { "" };
-            // No caption before the document is taken in, which is when a bar is in the title.
-            let caption = if self.caption.is_empty() {
-                String::new()
-            } else {
-                format!(" — {}", self.caption)
+            let incomplete = match self.viewer.query(Query::Reports) {
+                Answer::Reports(pages) => Some((
+                    pages.iter().map(|page| page.notes.len()).sum(),
+                    pages.iter().filter(|page| !page.notes.is_empty()).count(),
+                )),
+                _ => None,
             };
-            state.window.set_title(&format!(
-                "{mark}{}{caption}{}",
-                self.named(),
-                self.said_about_the_drawing()
+            state.window.set_title(&crate::title::composed(
+                self.dirty,
+                &self.named(),
+                &self.caption,
+                &self.said_about_the_drawing(),
+                incomplete,
             ));
         }
     }
@@ -1428,8 +1439,8 @@ impl App {
 
     /// What the title carries about a frame that is taking a long time to draw, or nothing.
     ///
-    /// Appended by both of the places that write a title, because a warning erased by the next
-    /// page turn would be a window offering a key it has stopped naming.
+    /// Part of every title [`Self::retitle`] writes, because a warning erased by the next page
+    /// turn would be a window offering a key it has stopped naming.
     fn said_about_the_drawing(&self) -> String {
         let mut drawing = self
             .still_drawing
@@ -1440,7 +1451,12 @@ impl App {
             drawing.push_str(" — ");
             drawing.push_str(bar);
         }
-        if let Some(said) = &self.on_the_processor {
+        // A window on the processor's surface has no device lane at all (ADR 8341).
+        let no_device = self
+            .state
+            .as_ref()
+            .is_some_and(|state| matches!(state.surface, crate::surface::Surface::Processor(_)));
+        if let Some(said) = crate::title::lane(no_device, self.on_the_processor.as_deref()) {
             drawing.push_str(" — ");
             drawing.push_str(said);
         }
@@ -1613,35 +1629,6 @@ impl App {
             self.viewer.query(Query::Preferences),
             Answer::Preferences(preferences) if preferences.display_doc_title
         )
-    }
-
-    /// Adds what the pages on the screen could not draw to the title bar.
-    ///
-    /// A count rather than the list: a page may report dozens of items and a title bar that
-    /// scrolls off the screen tells a person less than a number does. The items themselves are
-    /// printed, in the core's own words.
-    ///
-    /// **Asked rather than counted from the event**, since Table 29's arrangements were obeyed:
-    /// the events arrive one page at a time as each is interpreted, so a title written from the
-    /// last of them would say what one page of a column of four could not draw. `Query::Reports`
-    /// answers for every page on the screen, which is what the window is showing.
-    pub(crate) fn retitle_incomplete(&self) {
-        let Answer::Reports(pages) = self.viewer.query(Query::Reports) else {
-            return;
-        };
-        let items: usize = pages.iter().map(|page| page.notes.len()).sum();
-        if items == 0 {
-            return;
-        }
-        let named = pages.iter().filter(|page| !page.notes.is_empty()).count();
-        if let Some(state) = self.state.as_ref() {
-            state.window.set_title(&format!(
-                "{} — {}{} — incomplete: {items} item(s) not drawn on {named} page(s) on screen",
-                self.title,
-                self.caption,
-                self.said_about_the_drawing()
-            ));
-        }
     }
 
     /// Takes the lists a document cannot change, once, when it opens.

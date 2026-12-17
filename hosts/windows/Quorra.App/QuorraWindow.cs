@@ -365,7 +365,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     {
         nint taken = 0;
         Library.Check("quorra_window_take_owed", Native.quorra_window_take_owed(handle, &taken));
-        // A copy, because a local whose address was taken cannot be captured by the lambda below.
+        // The batch's handle by value, as ReadOwed's lambda captures it.
         nint owed = taken;
         try
         {
@@ -373,54 +373,20 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             nuint count = Native.quorra_owed_count(owed);
             for (nuint index = 0; index < count; index++)
             {
-                uint kind = 0;
-                Library.Check("quorra_owed_kind", Native.quorra_owed_kind(owed, index, &kind));
-                nuint at = index;
-                string text = CarriesText(kind)
-                    ? Library.ReadText(
-                        "quorra_owed_text",
-                        (into, cap, needed) => Native.quorra_owed_text(owed, at, into, cap, needed))
-                    : string.Empty;
-                ulong document = 0;
-                if (kind is Native.QUORRA_OWED_PASSWORD
-                    or Native.QUORRA_OWED_SCRIPT
-                    or Native.QUORRA_OWED_SCRIPT_WITHDRAWN)
+                // Each record is read on its own: one the library refuses to give up is said in
+                // its place and the rest of the batch is still read, since a record dropped with
+                // the ones after it can leave a question's single slot waiting for an answer this
+                // window was never asked for (review 2396, I02).
+                try
                 {
-                    Library.Check("quorra_owed_document", Native.quorra_owed_document(owed, index, &document));
+                    records.Add(ReadOwed(owed, index));
                 }
-                uint changed = 0;
-                var fresh = new List<bool>();
-                if (kind == Native.QUORRA_OWED_REPAINT)
+                catch (QuorraException refused)
                 {
-                    Library.Check("quorra_owed_repaint", Native.quorra_owed_repaint(owed, index, &changed));
-                    // One answer per picture shown, QUORRA_OUT_OF_RANGE past the last.
-                    for (nuint frame = 0; ; frame++)
-                    {
-                        byte isFresh = 0;
-                        int status = Native.quorra_owed_repaint_fresh(owed, index, frame, &isFresh);
-                        if (status == Native.QUORRA_OUT_OF_RANGE)
-                        {
-                            break;
-                        }
-                        Library.Check("quorra_owed_repaint_fresh", status);
-                        fresh.Add(isFresh != 0);
-                    }
+                    records.Add(new Owed(Native.QUORRA_OWED_SAID,
+                        $"record {index} of what the window owed could not be read: {refused.Message}",
+                        0, 0, Array.Empty<bool>(), null, null, null));
                 }
-                int? panel = null;
-                if (kind == Native.QUORRA_OWED_CHROME)
-                {
-                    int requested = 0;
-                    int status = Native.quorra_owed_chrome_panel(owed, index, &requested);
-                    if (status != Native.QUORRA_NO_ANSWER)
-                    {
-                        Library.Check("quorra_owed_chrome_panel", status);
-                        panel = requested;
-                    }
-                }
-                records.Add(new Owed(kind, text, document, changed, fresh,
-                    kind == Native.QUORRA_OWED_SCRIPT ? ReadScript(owed, at) : null,
-                    kind == Native.QUORRA_OWED_ARCHIVE ? ReadArchive(owed, at) : null,
-                    kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel));
             }
             return records;
         }
@@ -428,6 +394,59 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         {
             Native.quorra_owed_free(owed);
         }
+    }
+
+    // One record of a batch quorra_window_take_owed handed over, copied out.
+    private static Owed ReadOwed(nint owed, nuint index)
+    {
+        uint kind = 0;
+        Library.Check("quorra_owed_kind", Native.quorra_owed_kind(owed, index, &kind));
+        nuint at = index;
+        string text = CarriesText(kind)
+            ? Library.ReadText(
+                "quorra_owed_text",
+                (into, cap, needed) => Native.quorra_owed_text(owed, at, into, cap, needed))
+            : string.Empty;
+        ulong document = 0;
+        if (kind is Native.QUORRA_OWED_PASSWORD
+            or Native.QUORRA_OWED_SCRIPT
+            or Native.QUORRA_OWED_SCRIPT_WITHDRAWN)
+        {
+            Library.Check("quorra_owed_document", Native.quorra_owed_document(owed, index, &document));
+        }
+        uint changed = 0;
+        var fresh = new List<bool>();
+        if (kind == Native.QUORRA_OWED_REPAINT)
+        {
+            Library.Check("quorra_owed_repaint", Native.quorra_owed_repaint(owed, index, &changed));
+            // One answer per picture shown, QUORRA_OUT_OF_RANGE past the last.
+            for (nuint frame = 0; ; frame++)
+            {
+                byte isFresh = 0;
+                int status = Native.quorra_owed_repaint_fresh(owed, index, frame, &isFresh);
+                if (status == Native.QUORRA_OUT_OF_RANGE)
+                {
+                    break;
+                }
+                Library.Check("quorra_owed_repaint_fresh", status);
+                fresh.Add(isFresh != 0);
+            }
+        }
+        int? panel = null;
+        if (kind == Native.QUORRA_OWED_CHROME)
+        {
+            int requested = 0;
+            int status = Native.quorra_owed_chrome_panel(owed, index, &requested);
+            if (status != Native.QUORRA_NO_ANSWER)
+            {
+                Library.Check("quorra_owed_chrome_panel", status);
+                panel = requested;
+            }
+        }
+        return new Owed(kind, text, document, changed, fresh,
+            kind == Native.QUORRA_OWED_SCRIPT ? ReadScript(owed, at) : null,
+            kind == Native.QUORRA_OWED_ARCHIVE ? ReadArchive(owed, at) : null,
+            kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel);
     }
 
     /// <summary>The pictures the page area shows: the viewer's frames and the stand-ins.</summary>

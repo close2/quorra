@@ -34,16 +34,17 @@ impl App {
     /// the page is finished from that drawing where the request is for that list at that target.
     /// Nothing is drawn ahead until the read has run `GLIMPSE_AFTER`. Where the core hands out no
     /// read — a page holding §12.5.3's replacement — the page is read here as before, beside the
-    /// same drawing, and before the window exists the turn is handled whole. A tick is a turn
-    /// where it turned the page — §12.4.4.1's `/Dur` — and is otherwise ended at once, as
-    /// [`viewer_core::Viewer::handle`] would have.
+    /// same drawing, and before the window exists the turn is handled whole. A tick, a link
+    /// followed or another command that only may turn is a turn where it turned the page —
+    /// §12.4.4.1's `/Dur`, §12.3.2's destination — and is otherwise ended at once, as
+    /// [`viewer_core::Viewer::handle`] would have (ADR 8342).
     fn turn(&mut self, command: Command) -> Vec<Event> {
         let Some(window) = self.window_now() else {
             return self.viewer.handle(command).collect();
         };
-        let ticked = matches!(command, Command::Tick { .. });
+        let certain = viewer_host::loading::turns_whatever_it_meets(&command);
         let mut events: Vec<Event> = self.viewer.handle_unread(command).collect();
-        if ticked && !viewer_host::loading::turned(&events) {
+        if !certain && !viewer_host::loading::turned(&events) {
             events.extend(self.viewer.read_the_rest());
             return events;
         }
@@ -1107,7 +1108,7 @@ answers in two places"
                     println!("note: {}", crate::said(note));
                 }
                 if page.is_some() {
-                    self.retitle_incomplete();
+                    self.retitle();
                 }
             }
             Event::Refused { notes, .. } => Self::say_refused(&notes),

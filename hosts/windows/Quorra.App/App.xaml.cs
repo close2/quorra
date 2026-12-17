@@ -17,6 +17,22 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // What escapes every Guard is said, on the status line and the console, and the window
+        // carries on, where an unhandled exception used to end the process without a word (review
+        // 2396, I03).
+        UnhandledException += (_, unhandled) =>
+        {
+            string said = MainWindow.Failed("the window", unhandled.Exception);
+            if (window is MainWindow open)
+            {
+                open.SayFailure(said);
+            }
+            else
+            {
+                Console.Error.WriteLine(said);
+            }
+            unhandled.Handled = true;
+        };
     }
 
     /// <summary>Opens the window on the command line's words and documents.</summary>

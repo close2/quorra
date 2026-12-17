@@ -109,6 +109,7 @@ internal sealed class PageControls
             elements.Add(element);
             if (element is not null)
             {
+                HoldsItsValue(element, wanted[index]);
                 // §14.9.3: the name "shall be used in place of the actual field name when an
                 // interactive PDF processor identifies the field in a user-interface".
                 ToolTipService.SetToolTip(element, wanted[index].Shown);
@@ -290,7 +291,7 @@ internal sealed class PageControls
         switch (field.Kind)
         {
             case Native.QUORRA_CONTROL_ENTRY when Has(field, Native.QUORRA_FIELD_PASSWORD):
-                return PasswordControl(field);
+                return PasswordControl(field, readOnly);
             // ISO 32000-2 §12.7.5.3, Table 231 bit 25, may be set "only if the MaxLen entry is
             // present ... and if the Multiline, Password, and FileSelect flags are clear"; a field
             // that breaks the rule keeps its plain control (a password field took its own above).
@@ -302,8 +303,8 @@ internal sealed class PageControls
             case Native.QUORRA_CONTROL_ENTRY:
                 return TextControl(index, field, readOnly);
             case Native.QUORRA_CONTROL_CHECK:
-                var check = new CheckBox { IsThreeState = false, IsEnabled = !readOnly };
-                check.Click += (_, _) => commits.Toggled(Current(field));
+                var check = new CheckBox { IsThreeState = false };
+                check.Click += (_, _) => Toggled(index, check, field, readOnly);
                 return Fitted(check);
             case Native.QUORRA_CONTROL_RADIO:
                 // XAML puts every radio button of one parent into one group, which is not
@@ -313,17 +314,46 @@ internal sealed class PageControls
                 var radio = new RadioButton
                 {
                     GroupName = $"{field.Number} {field.Generation}",
-                    IsEnabled = !readOnly,
                 };
-                radio.Click += (_, _) => commits.Toggled(Current(field));
+                radio.Click += (_, _) => Toggled(index, radio, field, readOnly);
                 return Fitted(radio);
             case Native.QUORRA_CONTROL_COMBO:
-                return ComboControl(field, readOnly);
+                return ComboControl(index, field, readOnly);
             case Native.QUORRA_CONTROL_LIST:
-                return ListControl(field, readOnly);
+                return ListControl(index, field, readOnly);
             default:
                 return null;
         }
+    }
+
+    // ISO 32000-2 §12.7.4.1, Table 227 bit 1: "an interactive PDF processor shall not allow a user
+    // to change the value of the field. Additionally, any associated widget annotations should not
+    // interact with the user; that is, they should not respond to mouse clicks nor change their
+    // appearance in response to mouse motions." So a read-only control takes no pointer and keeps
+    // its look and the keyboard's focus, where a disabled one was drawn dimmed and skipped by the
+    // focus a screen reader follows; each control then holds its value against the keyboard its
+    // own way (ADR 8273, which the GTK window took first). Bit 2, Required, is stated to UI
+    // Automation, where the tooltip alone carried it.
+    private static void HoldsItsValue(FrameworkElement element, Placed field)
+    {
+        if (Has(field, Native.QUORRA_FIELD_READ_ONLY))
+        {
+            element.IsHitTestVisible = false;
+        }
+        AutomationProperties.SetIsRequiredForForm(
+            element is CombBox comb ? comb.Box : element, Has(field, Native.QUORRA_FIELD_REQUIRED));
+    }
+
+    // A toggle's click, sent; or, where Table 227 bit 1 is set, put back with nothing sent — the
+    // keyboard's Space still reaches a control that takes no pointer (ADR 8273).
+    private void Toggled(int index, FrameworkElement toggle, Placed field, bool readOnly)
+    {
+        if (readOnly)
+        {
+            Show(index, toggle, Current(field));
+            return;
+        }
+        commits.Toggled(Current(field));
     }
 
     // Table 231 bit 26's rich text field is shown by its plain value, as every toolkit window shows
@@ -365,27 +395,36 @@ internal sealed class PageControls
 
     // Table 231 bit 14: "a secure password that should not be echoed visibly to the screen", which
     // is the platform's own secure entry.
-    private PasswordBox PasswordControl(Placed field)
+    private PasswordBox PasswordControl(Placed field, bool readOnly)
     {
-        var box = new PasswordBox
+        var box = new PasswordBox { MaxLength = Length(field.MaxLength) };
+        // A PasswordBox has no read-only state, and this one is never written to (see Write), so
+        // what is typed into a read-only one is taken back out and nothing is sent (ADR 8273).
+        box.PasswordChanged += (_, _) =>
         {
-            MaxLength = Length(field.MaxLength),
-            IsEnabled = !Has(field, Native.QUORRA_FIELD_READ_ONLY),
+            if (readOnly)
+            {
+                if (box.Password.Length > 0)
+                {
+                    box.Password = string.Empty;
+                }
+                return;
+            }
+            commits.Typed(Current(field), box.Password);
         };
-        box.PasswordChanged += (_, _) => commits.Typed(Current(field), box.Password);
         box.LostFocus += (_, _) => commits.Finished(Current(field));
         box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed);
         return Fitted(box);
     }
 
-    private ComboBox ComboControl(Placed field, bool readOnly)
+    private ComboBox ComboControl(int index, Placed field, bool readOnly)
     {
         // Table 233 bit 19: if set, "the combo box shall include an editable text box as well as
-        // a drop-down list", and only the list where it is clear.
+        // a drop-down list", and only the list where it is clear. A read-only field's box is not
+        // editable (Table 227 bit 1, ADR 8273).
         var combo = new ComboBox
         {
-            IsEditable = Has(field, Native.QUORRA_FIELD_EDITABLE),
-            IsEnabled = !readOnly,
+            IsEditable = Has(field, Native.QUORRA_FIELD_EDITABLE) && !readOnly,
         };
         foreach (string label in field.Options)
         {
@@ -397,9 +436,15 @@ internal sealed class PageControls
             {
                 return;
             }
+            Placed now = Current(field);
+            // Table 227 bit 1: the keyboard's choice is put back where it was, with nothing sent.
+            if (readOnly)
+            {
+                Show(index, combo, now);
+                return;
+            }
             int chosen = combo.SelectedIndex;
             // The field's own state written back is not a choice.
-            Placed now = Current(field);
             if (chosen >= 0 && chosen != FirstChosen(now.Selected))
             {
                 commits.Chose(now, new[] { (nuint)chosen });
@@ -410,6 +455,12 @@ internal sealed class PageControls
         // grant, after XFA 3.3 page 392's preOpen has run (ADR 2791).
         combo.DropDownOpened += (_, _) =>
         {
+            // A read-only field's list is not offered: no choice can be made from it (ADR 8273).
+            if (readOnly)
+            {
+                combo.IsDropDownOpen = false;
+                return;
+            }
             if (ReferenceEquals(granted, combo))
             {
                 granted = null;
@@ -430,7 +481,7 @@ internal sealed class PageControls
         return Fitted(combo);
     }
 
-    private ListBox ListControl(Placed field, bool readOnly)
+    private ListBox ListControl(int index, Placed field, bool readOnly)
     {
         // Table 233 bit 22: "more than one of the field's option items may be selected
         // simultaneously".
@@ -439,7 +490,6 @@ internal sealed class PageControls
             SelectionMode = Has(field, Native.QUORRA_FIELD_MULTI_SELECT)
                 ? SelectionMode.Multiple
                 : SelectionMode.Single,
-            IsEnabled = !readOnly,
         };
         foreach (string label in field.Options)
         {
@@ -452,6 +502,13 @@ internal sealed class PageControls
                 return;
             }
             Placed now = Current(field);
+            // Table 227 bit 1: the keyboard's selection is put back where it was, with nothing
+            // sent (ADR 8273).
+            if (readOnly)
+            {
+                Show(index, list, now);
+                return;
+            }
             var chosen = new List<nuint>();
             bool same = true;
             for (int option = 0; option < list.Items.Count; option++)

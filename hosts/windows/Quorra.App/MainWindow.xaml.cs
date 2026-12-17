@@ -254,9 +254,11 @@ public sealed partial class MainWindow : Window
                 }
                 return;
             }
+            // Each record is acted on under its own guard, so a throw acting on one is said and
+            // the records after it are still acted on (review 2396, I02).
             foreach (Owed record in owed)
             {
-                Act(record);
+                Guard("a record the window owed", () => Act(record));
             }
         }
         Say($"the window was still owing records after {SettleBound} batches, so this window stopped taking them");
@@ -728,7 +730,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // The one place a refusal from the library is handled: said, and the window carries on.
+    // The one place a refusal from the library is handled: said, and the window carries on. Any
+    // other exception an event handler meets — a COMException from WinUI, an overflow from a
+    // checked cast, a viewer_ffi.dll of the wrong architecture (BadImageFormatException) — is said
+    // the same way with its type, where it used to end the process without a word (review 2396,
+    // I03). App.UnhandledException says what escapes every Guard.
     private void Guard(string what, Action action)
     {
         try
@@ -739,7 +745,18 @@ public sealed partial class MainWindow : Window
         {
             Say($"{what}: {refused.Message}");
         }
+        catch (Exception failed)
+        {
+            Say(Failed(what, failed));
+        }
     }
+
+    /// <summary>The sentence for an exception the library did not raise, with its type.</summary>
+    internal static string Failed(string what, Exception failed) =>
+        $"{what} failed: {failed.GetType().Name}: {failed.Message}";
+
+    /// <summary>Says what went wrong outside the window's own handlers, as Guard says it.</summary>
+    internal void SayFailure(string sentence) => Say(sentence);
 
     // Windows.System.Launcher on what an OPEN_FILE or OPEN_URI record named. Its answer comes after
     // this batch, so a file or a URL it did not open is handed back through

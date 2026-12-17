@@ -156,19 +156,19 @@ impl App {
         // **A title is one line**, and a refusal in the adapter's words is often several: `wgpu`
         // writes a refused pipeline as a chain of causes, one per line (ADR 1962). The title takes
         // the first, which names what was refused; the terminal and the trace keep all of it.
-        let on_the_processor = match (&landed.fell_back, &landed.chose) {
-            (Some(problem), _) => Some(format!(
-                "drawn on the processor: the graphics device {}",
-                problem.lines().next().unwrap_or(problem)
-            )),
-            (None, Some(chose)) => Some(format!("drawn on the processor: {}", predicted(chose))),
-            (None, None) if landed.finished_ahead => {
-                Some("drawn on the processor while it was read".to_owned())
-            }
-            (None, None) => None,
-        };
+        // **A frame neither lane drew is said as such first** (ADR 8341): `refused` is the
+        // processor's own failure after the device's, and the page's area still shows what was
+        // there before, so "drawn on the processor" would name a page that is not on the screen.
+        let on_the_processor = crate::title::landed(
+            landed.refused.as_deref(),
+            landed.fell_back.as_deref(),
+            landed.chose.as_ref().map(predicted),
+            landed.finished_ahead,
+        );
         if on_the_processor != self.on_the_processor {
-            if let Some(problem) = &landed.fell_back {
+            if let Some(problem) = &landed.refused {
+                eprintln!("note: {}: {problem}", crate::title::NOT_DRAWN);
+            } else if let Some(problem) = &landed.fell_back {
                 // The adapter's words last, so that a refusal of several lines ends the sentence
                 // rather than splitting it (ADR 1962).
                 println!(
@@ -185,10 +185,6 @@ impl App {
             }
             self.on_the_processor = on_the_processor;
             self.retitle();
-            self.retitle_incomplete();
-        }
-        if let Some(problem) = &landed.refused {
-            eprintln!("note: this page could not be drawn: {problem}");
         }
         // What the window is now able to draw, and what producing it cost. The next view change
         // reads both: the placement to carry the pixels *from*, and the cost to predict whether

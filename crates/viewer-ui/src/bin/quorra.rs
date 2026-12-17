@@ -114,6 +114,8 @@ mod sidebar;
 mod surface;
 #[path = "quorra/timing.rs"]
 mod timing;
+#[path = "quorra/title.rs"]
+mod title;
 #[path = "quorra/trace.rs"]
 mod trace;
 #[path = "quorra/typing.rs"]

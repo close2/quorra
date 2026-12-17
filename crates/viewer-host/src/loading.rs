@@ -740,18 +740,38 @@ impl ReadingAhead {
     }
 }
 
-/// Whether a command may bring a page on whose read [`Viewer::read_out`] hands out: a turn, and a
+/// Whether a command may bring a page on whose read [`Viewer::read_out`] hands out: a turn; a
 /// tick, inside which §12.4.4.1's `/Dur` and §12.4.4.2's navigation node advance the page (ADR
-/// 2360). A window handles one with its read left to it ([`Viewer::handle_unread`]) and waits a
-/// second one behind a read that is out.
+/// 2360); and every command that can follow a destination (§12.3.2) to a page — an annotation,
+/// outline item or thread bead activated (§12.6.4.2's `GoTo` among its actions), a find that
+/// lands on its hit, and a step along the history of views (ADR 8342). A window handles one with
+/// its read left to it ([`Viewer::handle_unread`]) and waits a second one behind a read that is
+/// out.
 #[must_use]
 pub fn may_turn(command: &Command) -> bool {
-    matches!(command, Command::GoTo(_) | Command::Tick { .. })
+    matches!(
+        command,
+        Command::GoTo(_)
+            | Command::Tick { .. }
+            | Command::Activate(_)
+            | Command::Find(_)
+            | Command::History(_)
+    )
 }
 
-/// Whether a tick handled with its read left to the window turned the page, which is when its
-/// read is handed out; a tick that turned nothing is ended with [`Viewer::read_the_rest`] at once,
-/// so a script timer's re-read of a page stays where [`Viewer::handle`] made it (ADRs 1957, 2360).
+/// Whether a command [`may_turn`] turns the page whatever it meets: only an outright turn. Every
+/// other one is a turn only where it [`turned`] the page, and is otherwise ended at once with
+/// [`Viewer::read_the_rest`], as [`Viewer::handle`] would have ended it — a link to a web page or a
+/// field's toggle reads nothing off the window's thread (ADR 8342).
+#[must_use]
+pub fn turns_whatever_it_meets(command: &Command) -> bool {
+    matches!(command, Command::GoTo(_))
+}
+
+/// Whether a tick, or another command that only may turn ([`turns_whatever_it_meets`]), handled
+/// with its read left to the window turned the page, which is when its read is handed out; one
+/// that turned nothing is ended with [`Viewer::read_the_rest`] at once, so a script timer's
+/// re-read of a page stays where [`Viewer::handle`] made it (ADRs 1957, 2360, 8342).
 #[must_use]
 pub fn turned(events: &[Event]) -> bool {
     events
@@ -890,6 +910,61 @@ mod tests {
                 .is_none(),
             "nothing was drawn ahead of a page read inside the wait"
         );
+    }
+
+    /// Two pages, page one carrying a §12.5.6.5 link whose `/Dest` (§12.3.2.2) is page two.
+    fn a_link_to_page_two() -> Vec<u8> {
+        let objects: [&[u8]; 7] = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 6 0 R /Annots [5 0 R] >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 7 0 R >>",
+            b"<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /Dest [4 0 R /Fit] >>",
+            b"<< /Length 14 >>\nstream\n0 0 50 50 re f\nendstream",
+            b"<< /Length 16 >>\nstream\n10 10 80 80 re f\nendstream",
+        ];
+        let mut out = b"%PDF-2.0\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", index.saturating_add(1)).as_bytes());
+            out.extend_from_slice(body);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = out.len();
+        out.extend_from_slice(b"xref\n0 8\n0000000000 65535 f \n");
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        out
+    }
+
+    /// Review 2394's U04: a link followed to a page not yet read is handled as a turn is — the
+    /// page it brings on is handed out to be read off the window's thread (ADR 8342) — and a
+    /// command that turns nothing reads nothing out.
+    #[test]
+    fn a_link_to_an_unread_page_hands_its_read_out() {
+        let link = Command::Activate(pdf_syntax::ObjectId::new(5, 0));
+        assert!(may_turn(&link));
+        assert!(!turns_whatever_it_meets(&link));
+        let mut viewer = Viewer::new(300, 200, 1.0);
+        let _ = viewer
+            .handle(Command::Open {
+                id: viewer_core::DocumentId(1),
+                bytes: a_link_to_page_two().into(),
+                password: None,
+                fragment: None,
+            })
+            .count();
+        let events: Vec<Event> = viewer.handle_unread(link).collect();
+        assert!(turned(&events), "the link's destination turns the page");
+        let read_out = viewer
+            .read_out((300, 200), 1.0)
+            .expect("the page the link brought on is handed out");
+        assert_eq!(read_out.page(), 1);
     }
 
     #[test]

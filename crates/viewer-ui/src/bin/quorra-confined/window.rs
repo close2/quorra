@@ -115,10 +115,14 @@ impl Host {
 
     pub(crate) fn retitle(&self) {
         if let Some(window) = self.window.as_ref() {
-            let mut drawn = self
-                .on_the_processor
-                .as_ref()
-                .map_or_else(String::new, |said| format!(" — {said}"));
+            // A window on the processor's surface has no device lane at all, and says so as the
+            // toolkit windows and `quorra` say it (ADRs 3984, 8341).
+            let lane = if matches!(self.presentation, Some(Presentation::Software(_))) {
+                Some(viewer_host::native_window::NO_DEVICE_TITLE)
+            } else {
+                self.on_the_processor.as_deref()
+            };
+            let mut drawn = lane.map_or_else(String::new, |said| format!(" — {said}"));
             if let Some(spoken) = self.spoken.title() {
                 drawn.push_str(" — ");
                 drawn.push_str(&spoken);

@@ -2395,15 +2395,16 @@ pub trait NativeWindow {
     /// two-page spreads included (ADR 2360). Where the core hands out no read — a page holding
     /// §12.5.3's replacement — the page is read here as before, beside the same drawing (trap
     /// 154's arrangement), and before the first allocation there is no target to draw into, and
-    /// the turn is handled whole. A tick is a turn where it turned the page — §12.4.4.1's `/Dur`
-    /// — and is otherwise ended at once, as [`Viewer::handle`] would have.
+    /// the turn is handled whole. A tick, a link followed or another command that only may turn is
+    /// a turn where it turned the page — §12.4.4.1's `/Dur`, §12.3.2's destination — and is
+    /// otherwise ended at once, as [`Viewer::handle`] would have (ADR 8342).
     fn turn(&mut self, command: Command) -> Vec<Event> {
         let Some(window) = self.state().extent else {
             return self.state_mut().viewer.handle(command).collect();
         };
-        let ticked = matches!(command, Command::Tick { .. });
+        let certain = crate::loading::turns_whatever_it_meets(&command);
         let mut events: Vec<Event> = self.state_mut().viewer.handle_unread(command).collect();
-        if ticked && !crate::loading::turned(&events) {
+        if !certain && !crate::loading::turned(&events) {
             events.extend(self.state_mut().viewer.read_the_rest());
             return events;
         }
