@@ -12,7 +12,8 @@
 //!   reference where the page's is an object, a copy where it is direct. A form reached from
 //!   pages whose dictionaries differ is written again for each such dictionary, and the
 //!   dictionary's `XObject` table names the copy (`doc/adr/2523`), whether the page names that
-//!   dictionary as an object or writes it in its own page dictionary (`doc/adr/8310`).
+//!   dictionary as an object, writes it in its own page dictionary (`doc/adr/8310`), or inherits
+//!   it from the page tree and is written its own copy of it (`doc/adr/8381`).
 //! - **A tiling pattern that states no `/Resources`.** §7.8.3's fallback names forms and Type 3
 //!   fonts and not patterns, so this reader reads such a cell against nothing (`doc/adr/1059`).
 //!   [`assign`] writes that: an empty dictionary, which [`supply`] then fills with an empty
@@ -44,7 +45,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::decision::Because;
 use super::prepare::Spare;
-use super::sites::inherited_resources;
+use super::sites::{PageResources, inherited_resources};
 
 /// What the survey calls the walk of a page's own `/Contents`.
 const PAGE_CONTENT: &str = "the page content";
@@ -68,9 +69,10 @@ const PAGES_DIFFER: &str = "a form XObject, tiling pattern or appearance that st
      its names to other objects and no one dictionary answers for all of them; the remedy is a \
      copy of the form for each of those dictionaries, and it needs the form to be named only in \
      an XObject table written directly in the page's resources, where the page names them as an \
-     object no other stream states or writes them in its own page dictionary, and this page \
-     inherits them from the page tree, or names the form only through another route or another \
-     table";
+     object no other stream states, writes them in its own page dictionary, or inherits them from \
+     the page tree and is given its own copy of them under ISO 19005-2 section 6.2.2, and this \
+     page inherits them without such a copy, or names the form only through another route or \
+     another table";
 
 /// Why the copies of forms stopped: more than the bound, or more bytes than the budget.
 const TOO_MANY_COPIES: &str = "a form XObject that states no Resources is reached from pages \
@@ -446,10 +448,15 @@ fn location_of(document: &Document, pages: &Pages<'_>, index: usize) -> Option<L
 ///
 /// so the page's dictionary would resolve names the reader left unresolved and paint marks it
 /// never drew (`doc/adr/1059`, `doc/adr/2820`).
+///
+/// `inherited_copies` is the plan that writes on a page the dictionary it inherits from the page
+/// tree (`super::sites::page_resources`), where one was made: a form reached from such a page is
+/// given its copy in that page's copy (`doc/adr/8381`).
 pub(super) fn assign(
     document: &Document,
     survey: &Survey,
     spare: &mut Spare,
+    inherited_copies: Option<&PageResources>,
 ) -> Result<ReaderResources, Because> {
     if survey.stopped_short() {
         return Err(Because::NotBuiltYet(SURVEY_STOPPED));
@@ -497,15 +504,26 @@ pub(super) fn assign(
             Some(earlier) if *earlier != value => {
                 // A page naming its resources as an object is given the copy by an edit of that
                 // object, and a page writing them in its own dictionary by an edit of the page.
-                // A dictionary inherited from the page tree is every page's beneath that node,
-                // and a page beneath it given a copy of it (`target_of`) would keep naming the
-                // original, so it keeps the refusal.
+                // A page inheriting a direct dictionary from the page tree is given the copy by an
+                // edit of the page too, where the page is written that dictionary: ISO 19005-2
+                // section 6.2.2 has it written there (`super::sites::page_resources`), §7.7.3.4
+                // makes the copy the one in force, and its table is the page's alone. The node's
+                // own dictionary is every page's beneath it and is left as it is (`doc/adr/8381`).
                 let location = location_of(document, &pages, opened.page);
                 let holder = match (&location, &value) {
                     (Some(Location::Object(resources)), _) => CopyHolder::Object(*resources),
                     (Some(Location::InPage(page, dict)), Object::Reference(shared)) => {
                         CopyHolder::InPage {
                             page: *page,
+                            dict,
+                            shared: *shared,
+                        }
+                    }
+                    (Some(Location::Inherited(dict)), Object::Reference(shared)) => {
+                        let page = written_on_page(&pages, opened.page, dict, inherited_copies)
+                            .ok_or(Because::NotBuiltYet(PAGES_DIFFER))?;
+                        CopyHolder::InPage {
+                            page,
                             dict,
                             shared: *shared,
                         }
@@ -532,6 +550,25 @@ pub(super) fn assign(
         give_type3_fonts(document, survey, spare, &glyphs, &mut found)?;
     }
     Ok(found)
+}
+
+/// The page object of page `index`, where the plan writes on it the very dictionary it inherits.
+///
+/// ISO 32000-2 §7.7.3.4: "When the first Resources dictionary is found the search shall be
+/// stopped and that Resources dictionary shall be used in its entirety", so a copy written on the
+/// page is the dictionary the page's names resolve through, and an edit of the copy is an edit of
+/// that page alone.
+fn written_on_page(
+    pages: &Pages<'_>,
+    index: usize,
+    inherited: &Dictionary,
+    plan: Option<&PageResources>,
+) -> Option<ObjectId> {
+    let page = pages.get(index)?.id?;
+    match plan?.at.get(&page)? {
+        Object::Dictionary(written) if written == inherited => Some(page),
+        _ => None,
+    }
 }
 
 /// What the survey calls a Type 3 glyph procedure.

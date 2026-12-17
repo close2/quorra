@@ -233,7 +233,9 @@ fn a_difference_naming_no_glyph_in_the_list_is_restated_in_the_program() {
 fn a_font_with_differences_and_a_to_unicode(differences: &str, stated: &[(u8, u32)]) -> Vec<u8> {
     let mut chars = String::new();
     for (code, character) in stated {
-        write!(chars, "<{code:02x}> <{character:04x}> ").expect("writing to a String");
+        // §9.10.3's destination is UTF-16BE, so two characters are eight digits, "00660069".
+        let width = format!("{character:x}").len().div_ceil(4).saturating_mul(4);
+        write!(chars, "<{code:02x}> <{character:0width$x}> ").expect("writing to a String");
     }
     let cmap = format!(
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
@@ -363,13 +365,16 @@ fn a_difference_outside_the_list_is_named_by_its_stated_character() {
 }
 
 #[test]
-fn a_difference_whose_stated_character_the_list_does_not_name_is_restated_in_the_program() {
-    // The construction's own limit (ADR 8309): U+E000 is a private-use character the Adobe Glyph
-    // List names nothing for, so no listed name says which glyph code 65 is, and the names keep
-    // their refusal. The restated cmap (ADR 2520) answers the row instead.
+fn a_difference_whose_glyph_no_listed_character_reaches_is_restated_in_the_program() {
+    // The construction's own limit (ADR 8309, ADR 8382): U+E000 is a private-use character the
+    // Adobe Glyph List names nothing for, and Liberation Sans's glyph 665, which its post table
+    // names `uniF004` and ISO 32000-2 §9.6.5.4's last resort draws for that name, is mapped from
+    // no character at all in the program's (3, 1) subtable. No listed name reaches it by the
+    // route, so the names keep their refusal and the restated cmap (ADR 2520) answers the row.
     let source =
-        a_font_with_differences_and_a_to_unicode("65 /qzA /qzB", &[(65, 0xE000), (66, 0x42)]);
+        a_font_with_differences_and_a_to_unicode("65 /uniF004 /qzB", &[(65, 0xE000), (66, 0x42)]);
     let before = glyphs_of(&source);
+    assert_eq!(before[65], Some(665), "{before:?}");
     let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
     let decided = decision(&report, DIFFERENCES);
     assert!(
@@ -384,6 +389,64 @@ fn a_difference_whose_stated_character_the_list_does_not_name_is_restated_in_the
     );
     let output = output.unwrap_or_else(|| panic!("{:?}", report.report.refused));
     assert_eq!(glyphs_of(&output), before);
+}
+
+#[test]
+fn a_difference_whose_to_unicode_states_a_ligature_is_named_by_the_programs_own_character() {
+    // ISO 19005-2 section 6.2.11.6's third paragraph again, where the ToUnicode states two
+    // characters for code 65, "fi", so no one character names its glyph (ADR 8309's limit).
+    // Liberation Sans names glyph 661 `uniFB01` in its post table, which ISO 32000-2 §9.6.5.4
+    // reaches only as the route's last resort since the name is not in the list, and its own
+    // (3, 1) subtable maps U+FB01 to that glyph. The list's name for U+FB01 is `fi`, and §9.6.5.4's
+    // route takes `fi` through U+FB01 to glyph 661, the glyph drawn. §9.10.2's first method still
+    // takes the code's text from the ToUnicode, so the text stays "fi" (ADR 8382).
+    let source = a_font_with_differences_and_a_to_unicode(
+        "65 /uniFB01 /qzB",
+        &[(65, 0x0066_0069), (66, 0x42)],
+    );
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&DIFFERENCES), "{failed:?}");
+    let before = glyphs_of(&source);
+    assert_eq!(before[65], Some(661), "{before:?}");
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let decided = decision(&report, DIFFERENCES);
+    assert!(
+        matches!(
+            decided,
+            Decision::Stated {
+                rewrite: Rewrite::StandardRouteNames,
+                ..
+            }
+        ),
+        "{decided:?}"
+    );
+    let output = output.unwrap_or_else(|| panic!("{:?}", report.report.refused));
+    super::for_verapdf("differences-named-by-the-program-2b.pdf", &output);
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert_eq!(
+        differences_of(&output),
+        vec![(65, "fi".to_owned()), (66, "B".to_owned())],
+        "the ligature's code takes the list's name for the program's own character"
+    );
+    assert_eq!(
+        glyphs_of(&output),
+        before,
+        "every code reaches the glyph it reached"
+    );
+    assert_eq!(
+        cmap_records(&output),
+        cmap_records(&source),
+        "the program is not touched"
+    );
+    let document = Document::open_with_limits(output, Limits::DEFAULT).expect("output");
+    let font = LoadedFont::load(&document, &font_of(&document), "").expect("loads");
+    let mut text = String::new();
+    font.text(Code::single_byte(65), &mut text);
+    assert_eq!(text, "fi", "the code's text is the ToUnicode's still");
 }
 
 /// The program the `cmap` restatement writes is its source's with a `cmap` of the conversion's,

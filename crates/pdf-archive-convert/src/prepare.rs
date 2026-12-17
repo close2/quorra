@@ -940,9 +940,17 @@ impl Prepared {
         // defined no such font; it fails in the file this conversion writes, so it is raised here
         // as a failed requirement of the source would have been, and the output is held to it
         // afterwards like any other (the same rule as the device rows above, `doc/adr/1990`).
+        // Before the forms' resources: a page given the dictionary it inherits holds that copy's
+        // `XObject` table, which is where a form it reaches is given its own copy (`doc/adr/8381`).
+        let page_resources = asked(
+            wanted(Rewrite::PageResources)
+                || !sites::resources_absent(document).is_empty()
+                || !sites::boxes_substituted(document).is_empty(),
+            || sites::page_resources(document, input, survey.as_ref()),
+        );
         let form_resources = asked(wanted(Rewrite::PageResources), || {
             let survey = survey.as_ref().ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
-            reader_resources::assign(document, survey, &mut spare)
+            reader_resources::assign(document, survey, &mut spare, page_resources.as_ref().ok())
         });
         let defined_resources = asked(wanted(Rewrite::EmptyResourceDefined), || {
             let survey = survey.as_ref().ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
@@ -2163,6 +2171,7 @@ impl Prepared {
             packet_headers: headers,
             survey: survey.as_ref(),
             transfers,
+            page_resources,
             form_resources,
             defined_resources,
             truetype,
@@ -2885,6 +2894,7 @@ impl Owed {
             packet_headers,
             survey,
             transfers,
+            page_resources,
             form_resources,
             defined_resources,
             truetype,
@@ -2920,12 +2930,7 @@ impl Owed {
             orders: asked(wanted(Rewrite::OptionalContentOrder), || {
                 sites::completed_orders(document)
             }),
-            page_resources: asked(
-                wanted(Rewrite::PageResources)
-                    || !sites::resources_absent(document).is_empty()
-                    || !sites::boxes_substituted(document).is_empty(),
-                || sites::page_resources(document, input, survey),
-            ),
+            page_resources,
             defined_resources,
             form_resources,
             page_counts: asked(wanted(Rewrite::PageCountRestated), || {
@@ -3114,6 +3119,9 @@ pub(super) struct Already<'a> {
     survey: Option<&'a Survey>,
     /// The transfer functions removed, prepared before the packet that records them.
     transfers: Result<super::transfer::TransferFunctions, Because>,
+    /// The pages given the resources dictionary they inherit, prepared before the forms' resources,
+    /// which are given a copy of a form in such a page's copy.
+    page_resources: Result<PageResources, Because>,
     /// The resources given to the forms that state none, prepared before the fonts they define.
     form_resources: Result<ReaderResources, Because>,
     /// The names defined as empty resources, prepared before the fonts they define.

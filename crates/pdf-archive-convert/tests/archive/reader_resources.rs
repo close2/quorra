@@ -862,6 +862,110 @@ fn a_form_reached_from_pages_writing_different_resources_in_their_own_dictionari
     }
 }
 
+/// Three pages drawing `/F1`, a form stating no `/Resources` that draws `/S`: the first page writes
+/// its resources in its own dictionary and `/S` marks the lower left corner; the second and the
+/// third state none and inherit, each from a page tree node of its own, a dictionary written
+/// directly in that node, whose `/S` marks the upper right and the upper left corners.
+fn inheriting_pages_sharing_a_form(target: Target) -> Vec<u8> {
+    let node = |page: u32, square: u32| {
+        format!(
+            "<< /Type /Pages /Parent 2 0 R /Kids [{page} 0 R] /Count 1 /Resources << /XObject << \
+             /F1 10 0 R /S {square} 0 R >> >> >>"
+        )
+    };
+    let page = |parent: u32| {
+        format!("<< /Type /Page /Parent {parent} 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>")
+    };
+    let square = |at: &str| {
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+            format!("{at} 50 50 re f").as_bytes(),
+        )
+    };
+    Conforming {
+        objects: vec![node(8, 12), node(9, 13), page(6), page(7)],
+        more_pages: vec![6, 7],
+        binary_objects: vec![
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+                b"/S Do",
+            ),
+            square("0 0"),
+            square("100 100"),
+            square("0 100"),
+        ],
+        ..page_of(target, "/XObject << /F1 10 0 R /S 11 0 R >>", "/F1 Do")
+    }
+    .build()
+}
+
+#[test]
+fn a_form_reached_from_pages_inheriting_different_resources_from_the_page_tree_is_copied() {
+    // ISO 32000-2 §7.8.3 hands a form stating no resources the page's, and §7.7.3.4 makes a page
+    // stating none use "in its entirety" the first dictionary found up its ancestry, so `/S`
+    // inside `/F1` is each page's own square. ISO 19005-2 section 6.2.2, as TechNote 0010's A003
+    // reads "explicitly associated", has each inheriting page written its own copy of that
+    // dictionary; the copy's table is made to name a copy of the form stating those bindings,
+    // and the nodes' own dictionaries are left as they are (ADR 8381, widening ADR 8310). The
+    // proof is the drawing: each page marks where it marked before.
+    for target in TARGETS {
+        let source = inheriting_pages_sharing_a_form(target);
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert!(
+            matches!(
+                decision(&report, EXPLICIT),
+                Decision::Mechanical(Rewrite::PageResources)
+            ),
+            "{}",
+            super::conversion(&report).render()
+        );
+        let output = output.unwrap_or_else(|| panic!("{}", super::conversion(&report).render()));
+        let slug = target.to_string().replace(['/', ' '], "-");
+        super::for_verapdf(
+            &format!("form-copied-for-inheriting-pages-{slug}.pdf"),
+            &output,
+        );
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let document = Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("output");
+        let mut forms = Vec::new();
+        for index in 0..3 {
+            let (form, through_form, through_page) = form_and_squares(&document, index);
+            assert_eq!(
+                through_form, through_page,
+                "page {index}: the form resolves /S to the page's own square"
+            );
+            assert_eq!(content_of(&document, &form), b"/S Do");
+            forms.push(form);
+            let before = dark_pixels_on(&source, index);
+            assert!(before.contains(&true), "page {index} marks something");
+            assert_eq!(dark_pixels_on(&output, index), before, "page {index}");
+        }
+        assert!(
+            forms[0] != forms[1] && forms[1] != forms[2] && forms[0] != forms[2],
+            "each differing dictionary names a form of its own"
+        );
+        for index in [1, 2] {
+            let page = pdf_model::Pages::new(&document)
+                .get(index)
+                .expect("page")
+                .dict;
+            let node = document.get_key(&page, "Parent");
+            let resources = document.get_key(node.as_dict().expect("a node"), "Resources");
+            let table = document.get_key(resources.as_dict().expect("the node's"), "XObject");
+            assert_eq!(
+                table
+                    .as_dict()
+                    .and_then(|table| table.get("F1").cloned())
+                    .as_ref(),
+                Some(&forms[0]),
+                "page {index}: its node's own dictionary still names the original form"
+            );
+        }
+        assert_ne!(dark_pixels_on(&source, 1), dark_pixels_on(&source, 2));
+    }
+}
+
 #[test]
 fn a_form_also_named_by_a_form_with_resources_of_its_own_is_not_copied() {
     // `/F2` states resources of its own and draws `/F1` through them: the original form is named

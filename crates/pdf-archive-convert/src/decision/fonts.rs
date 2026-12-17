@@ -44,7 +44,9 @@ const STANDARD_ROUTE_REINTERPRETS: &str = "a TrueType font's encoding now names 
      glyph changes for this renderer, the program is untouched, and the code's text is what \
      the ToUnicode already said. A Differences name the Adobe Glyph List does not hold is \
      replaced at its code by the list's name for that same stated character, proved to select \
-     the same glyph";
+     the same glyph. Where the ToUnicode states several characters for a code, or one the list \
+     names nothing for, the name is the list's for a character the program's own Unicode cmap \
+     subtable maps to the glyph this renderer drew, and the ToUnicode still gives the code's text";
 
 /// What restating a TrueType font's `cmap` asserts (`doc/adr/2520`).
 ///

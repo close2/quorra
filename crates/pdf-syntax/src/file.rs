@@ -1132,6 +1132,10 @@ mod tests {
     /// lexer does, and says it examined everything it skipped. A window that grew over the run would
     /// be the run's length; the budget is the first window from the run's last byte, and the run
     /// is read a stride at a time and dropped.
+    #[cfg_attr(
+        miri,
+        ignore = "reads a real file: Miri runs under isolation and has no file system"
+    )]
     #[test]
     fn a_window_of_white_space_moves_past_the_run_instead_of_growing_over_it() {
         const RUN: usize = 24 << 20;

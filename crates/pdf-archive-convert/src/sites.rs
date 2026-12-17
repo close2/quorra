@@ -2748,10 +2748,13 @@ const STANDARD_ROUTE_NOT_PROVEN: &str = "a TrueType font in this file shows a ch
      content streams showed has to reach the glyph it reached before, by the subclause's own \
      steps. A name the encoding's Differences array states outside the Adobe Glyph List is \
      renamed the same way, at its code, to the list's own name for the character the ToUnicode \
-     states, and proved the same way. This font did not meet one of those conditions, failed the \
-     proof, states a Differences name whose code the ToUnicode gives no single character the \
-     list names, also states a base encoding ISO 19005 does not admit, or showed more text than \
-     the survey kept. Where this \
+     states, and proved the same way. Where the ToUnicode states several characters for such a \
+     code, or one the list does not name, the name is the list's for a character the (3, 1) \
+     subtable maps to the glyph this reader drew. This font did not meet one of those \
+     conditions, failed the proof, states a Differences name whose code the ToUnicode maps to \
+     nothing or whose glyph no character the list names reaches in the (3, 1) subtable, also \
+     states a base encoding ISO 19005 does not admit, or showed more text than the survey kept. \
+     Where this \
      conversion can also prove it, the same row is met by stating the route in the program's \
      cmap instead, and it did not do that for this file either";
 
@@ -2785,9 +2788,12 @@ pub(super) struct StandardRouteNames {
 /// **The same names answer the clause's third paragraph** (`doc/adr/8309`): a non-symbolic font
 /// states a `/Differences` array only where every name in it is in the Adobe Glyph List. A name
 /// outside it is replaced, at its code, by the list's own name for the one character the font's
-/// `/ToUnicode` states for that code; a code the `/ToUnicode` gives no such character keeps the
-/// refusal. Every such code is proved as a shown one is, whether a page shows it or not, and the
-/// array written is asked the validator's own question again.
+/// `/ToUnicode` states for that code. Where the `/ToUnicode` states several characters for the
+/// code, or one the list names nothing for, the name is the list's for a character the program's
+/// (3, 1) subtable maps to the glyph drawn (`doc/adr/8382`, [`Naming::listed_name`]); a code the
+/// `/ToUnicode` maps to nothing, or whose glyph no listed character reaches, keeps the refusal.
+/// Every such code is proved as a shown one is, whether a page shows it or not, and the array
+/// written is asked the validator's own question again.
 ///
 /// # The proof
 ///
@@ -2821,13 +2827,13 @@ pub(super) fn standard_route_names(
             return Err(refused);
         }
         let mut differences: BTreeMap<u32, String> = BTreeMap::new();
+        let naming = Naming::new(document, dict, &before);
         for text in &shown {
             for code in before.decode(text) {
                 if !before.glyph_needed_a_reader_chosen_mapping(code) {
                     continue;
                 }
-                let character = before.stated_character(code).ok_or(refused.clone())?;
-                let name = listed_name_of(character).ok_or(refused.clone())?;
+                let name = naming.listed_name(code).ok_or(refused.clone())?;
                 differences.insert(code.value(), name);
             }
         }
@@ -2835,10 +2841,9 @@ pub(super) fn standard_route_names(
         // it or not, because the row asks of every name the array states (`doc/adr/8309`).
         let unlisted = unlisted_codes(document, dict).ok_or(refused.clone())?;
         for &code in &unlisted {
-            let character = before
-                .stated_character(Code::single_byte(code))
+            let name = naming
+                .listed_name(Code::single_byte(code))
                 .ok_or(refused.clone())?;
-            let name = listed_name_of(character).ok_or(refused.clone())?;
             differences.insert(u32::from(code), name);
         }
         let value = with_differences(document, dict, &differences).ok_or(refused.clone())?;
@@ -2862,6 +2867,107 @@ pub(super) fn standard_route_names(
         found.at.insert(id, value);
     }
     Ok(found)
+}
+
+/// Which name of the Adobe Glyph List each code of one font is given.
+struct Naming<'a> {
+    /// The font as the file states it.
+    before: &'a LoadedFont,
+    /// The font's `/ToUnicode`, read as [`LoadedFont`] reads it.
+    stated: pdf_font::tounicode::ToUnicode,
+    /// The document and the font, for the program's characters.
+    font: (&'a Document, &'a Dictionary),
+    /// The lowest character the list names for each glyph of the program's (3, 1) subtable, read
+    /// once, where a code first needs it.
+    by_glyph: std::cell::OnceCell<Option<BTreeMap<u16, char>>>,
+}
+
+impl<'a> Naming<'a> {
+    fn new(document: &'a Document, font: &'a Dictionary, before: &'a LoadedFont) -> Self {
+        Self {
+            before,
+            stated: pdf_font::to_unicode(document, font),
+            font: (document, font),
+            by_glyph: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The list's name under which `code` reaches, by ISO 32000-2 §9.6.5.4's route, the glyph this
+    /// reader drew for it, or `None` where the file says nothing that chooses one.
+    ///
+    /// First the list's name for the one character the `/ToUnicode` states for the code
+    /// (`doc/adr/8309`). Where it states several characters, or one the list names nothing for,
+    /// the program's own (3, 1) subtable says which characters select the glyph drawn, and the
+    /// lowest of them the list names is taken (`doc/adr/8382`): §9.10.2's first method still
+    /// takes the code's text from the `/ToUnicode`, so the name changes the route and not the
+    /// text. Which of several such characters is a choice, and any of them reaches the glyph.
+    /// A code the `/ToUnicode` maps to nothing keeps the refusal, because §9.10.2's second method
+    /// would then read its text from the name written here, which the file never stated.
+    fn listed_name(&self, code: Code) -> Option<String> {
+        if let Some(name) = self.before.stated_character(code).and_then(listed_name_of) {
+            return Some(name);
+        }
+        if !self.stated.states(code) {
+            return None;
+        }
+        let glyph = self.before.glyph_index(code)?;
+        let (document, font) = self.font;
+        let by_glyph = self
+            .by_glyph
+            .get_or_init(|| listed_characters_by_glyph(document, font));
+        by_glyph
+            .as_ref()?
+            .get(&glyph)
+            .copied()
+            .and_then(listed_name_of)
+    }
+}
+
+/// How many entries of a (3, 1) subtable are read: one for each Unicode scalar value.
+const MAX_SUBTABLE_ENTRIES: usize = 0x11_0000;
+
+/// The lowest character the Adobe Glyph List names that the embedded program's (3, 1) subtable maps
+/// to each glyph, `None` where the font embeds no `sfnt` program under `/FontFile2` or the program
+/// states no (3, 1) subtable.
+///
+/// ISO 32000-2 §9.6.5.4: "the Unicode value shall be mapped to a glyph description according to
+/// the (3, 1) subtable", so a character this subtable maps to a glyph is one a listed name reaches
+/// that glyph through.
+fn listed_characters_by_glyph(
+    document: &Document,
+    font: &Dictionary,
+) -> Option<BTreeMap<u16, char>> {
+    use skrifa::raw::TableProvider as _;
+    use skrifa::raw::tables::cmap::PlatformId;
+    let descriptor = document.get_key(font, "FontDescriptor");
+    let Object::Stream(program) = document.get_key(descriptor.as_dict()?, "FontFile2") else {
+        return None;
+    };
+    let bytes = document.decoded_stream_data(&program)?;
+    let face = skrifa::FontRef::new(&bytes).ok()?;
+    let cmap = face.cmap().ok()?;
+    let record = cmap
+        .encoding_records()
+        .iter()
+        .find(|record| record.platform_id() == PlatformId::Windows && record.encoding_id() == 1)?;
+    let subtable = record.subtable(cmap.offset_data()).ok()?;
+    let mut found: BTreeMap<u16, char> = BTreeMap::new();
+    for (value, glyph) in subtable.iter().take(MAX_SUBTABLE_ENTRIES) {
+        let (Some(character), Ok(glyph)) = (char::from_u32(value), u16::try_from(glyph.to_u32()))
+        else {
+            continue;
+        };
+        // Glyph 0 is the program's missing glyph, which a subtable gives a character it has no
+        // glyph for: no character selects it, so a code drawn with it is not named for one.
+        if glyph == 0 || listed_name_of(character).is_none() {
+            continue;
+        }
+        found
+            .entry(glyph)
+            .and_modify(|lowest| *lowest = (*lowest).min(character))
+            .or_insert(character);
+    }
+    Some(found)
 }
 
 /// The two rows [`standard_route_names`] answers by naming glyphs in a font's `/Differences`.
