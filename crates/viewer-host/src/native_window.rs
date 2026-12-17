@@ -2397,21 +2397,30 @@ pub trait NativeWindow {
     /// 154's arrangement), and before the first allocation there is no target to draw into, and
     /// the turn is handled whole. A tick, a link followed or another command that only may turn is
     /// a turn where it turned the page — §12.4.4.1's `/Dur`, §12.3.2's destination — and is
-    /// otherwise ended at once, as [`Viewer::handle`] would have (ADR 8342).
+    /// otherwise ended at once, as [`Viewer::handle`] would have (ADR 8342). A scroll, zoom or
+    /// resize that uncovers an unread page hands that page's read out as a turn does, and is
+    /// otherwise ended at once too (ADR 8365).
     fn turn(&mut self, command: Command) -> Vec<Event> {
         let Some(window) = self.state().extent else {
             return self.state_mut().viewer.handle(command).collect();
         };
+        let uncovering = crate::loading::uncovers(&command);
         let certain = crate::loading::turns_whatever_it_meets(&command);
         let mut events: Vec<Event> = self.state_mut().viewer.handle_unread(command).collect();
-        if !certain && !crate::loading::turned(&events) {
+        let turned = certain || crate::loading::turned(&events);
+        if !turned && !uncovering {
+            events.extend(self.state_mut().viewer.read_the_rest());
+            return events;
+        }
+        let (viewport, scale) = (window.viewport(), window.scale);
+        let read_out = self.state_mut().viewer.read_out(viewport, scale);
+        if read_out.is_none() && !turned {
             events.extend(self.state_mut().viewer.read_the_rest());
             return events;
         }
         let ahead = crate::Ahead::page_sized();
         ahead.window_is(window);
-        let (viewport, scale) = (window.viewport(), window.scale);
-        if let Some(read_out) = self.state_mut().viewer.read_out(viewport, scale) {
+        if let Some(read_out) = read_out {
             self.state().trace.say(
                 Topic::Frames,
                 format_args!(

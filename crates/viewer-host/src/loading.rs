@@ -744,18 +744,33 @@ impl ReadingAhead {
 /// tick, inside which §12.4.4.1's `/Dur` and §12.4.4.2's navigation node advance the page (ADR
 /// 2360); and every command that can follow a destination (§12.3.2) to a page — an annotation,
 /// outline item or thread bead activated (§12.6.4.2's `GoTo` among its actions), a find that
-/// lands on its hit, and a step along the history of views (ADR 8342). A window handles one with
+/// lands on its hit, and a step along the history of views (ADR 8342); and every command that
+/// can [`uncover`](uncovers) an unread page beside a read one (ADR 8365). A window handles one with
 /// its read left to it ([`Viewer::handle_unread`]) and waits a second one behind a read that is
 /// out.
 #[must_use]
 pub fn may_turn(command: &Command) -> bool {
+    uncovers(command)
+        || matches!(
+            command,
+            Command::GoTo(_)
+                | Command::Tick { .. }
+                | Command::Activate(_)
+                | Command::Find(_)
+                | Command::History(_)
+        )
+}
+
+/// Whether a command moves the view over the arrangement without naming a page: a scroll, a
+/// zoom or a resize, which can uncover a page that is not read yet beside the one the view stands
+/// at. Its read is handed out where [`Viewer::read_out`] has one — the uncovered page is read off
+/// the window's thread as a turned-to page is — and the command is otherwise ended at once with
+/// [`Viewer::read_the_rest`], whether or not it [`turned`] the page (ADR 8365).
+#[must_use]
+pub fn uncovers(command: &Command) -> bool {
     matches!(
         command,
-        Command::GoTo(_)
-            | Command::Tick { .. }
-            | Command::Activate(_)
-            | Command::Find(_)
-            | Command::History(_)
+        Command::Scroll { .. } | Command::Zoom { .. } | Command::Resize { .. }
     )
 }
 
@@ -965,6 +980,31 @@ mod tests {
             .read_out((300, 200), 1.0)
             .expect("the page the link brought on is handed out");
         assert_eq!(read_out.page(), 1);
+    }
+
+    /// Review 2394's U04's remainder: a scroll, zoom or resize may uncover an unread page beside
+    /// a read one, so a window handles it with its read left to it and waits it behind a read
+    /// that is out, as a turn (ADR 8365); a command that moves no view is neither.
+    #[test]
+    fn a_scroll_a_zoom_and_a_resize_may_uncover_a_page_to_read_out() {
+        let moving = [
+            Command::Scroll { dx: 0.0, dy: 40.0 },
+            Command::Zoom {
+                zoom: viewer_core::Zoom::In,
+                at: None,
+            },
+            Command::Resize {
+                width: 300,
+                height: 400,
+                scale: 1.0,
+            },
+        ];
+        for command in &moving {
+            assert!(uncovers(command) && may_turn(command), "{command:?}");
+            assert!(!turns_whatever_it_meets(command), "{command:?}");
+        }
+        assert!(!uncovers(&Command::GoTo(viewer_core::PageTarget::Next)));
+        assert!(!uncovers(&Command::Presented) && !may_turn(&Command::Presented));
     }
 
     #[test]

@@ -184,9 +184,11 @@ published pairs (`doc/questions/A308`, ADR 1916).
 §13.2.5 is `implemented`: Table 291's /F 3 scrolling interface is the wheel over the play rectangle
 in every window that shows pictures, so /F 3 is honoured in MH and BE alike (ADR 3901).
 
-§13.4 is `implemented`: a negative `/Rate` and `Palindrome` play backward (ADRs 3837, 3841 to
-3843), and Table 307's `/Synchronous` holds the window until the movie is completed or dismissed
-(ADR 3853).
+- §13.4 — Table 307's `/Rate` of a size other than 1, "the initial speed at which to play the
+  movie", is said and played at the recorded speed (review 2467 L01); the rest is built — a negative
+  `/Rate` and `Palindrome` play backward (ADRs 3837, 3841 to 3843), and `/Synchronous` holds the
+  window (ADR 3853). What moves it: the picture player's clock and the sound player run at the
+  size, the sound's frames taken at that many times their rate by §13.3's converter.
 
 §13.2.6.2 and §13.2.6.3 are `implemented`: `pdf_model::media::judge` reads an offset and
 its timespan, a section's `/B` and `/E` and a `BE` media duration's `/T` alike, and an unrecognised Table 296

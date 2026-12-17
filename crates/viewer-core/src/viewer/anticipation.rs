@@ -124,9 +124,11 @@ impl Viewer {
 
     /// [`Self::anticipating`]'s set-up, with every other unread page of the arrangement named
     /// beside the read where `more` admits them — [`Self::read_out`]'s, for a turn that brings on
-    /// more than one page (ADR 2360). `None` where the page stands interpreted or holds a
-    /// replacement, where another unread page holds one (its read is `crate::open::interpret`'s,
-    /// not the first read), or where other pages are unread and `more` is false.
+    /// more than one page (ADR 2360). Where `more` admits them and the page stands interpreted,
+    /// the first unread page of the arrangement is the read (ADR 8365). `None` where nothing is
+    /// unread, where the read's page or another unread page holds a replacement (its read is
+    /// `crate::open::interpret`'s, not the first read), or where other pages are unread and `more`
+    /// is false.
     fn set_up_the_read(
         &mut self,
         more: bool,
@@ -156,6 +158,20 @@ impl Viewer {
             });
             open.on_screen.sort_by_key(|on_screen| on_screen.page);
         }
+        // A scroll, zoom or resize leaves the page the view stands at where it was, read, and
+        // uncovers an unread one beside it: where `more` admits it, the first unread page in page
+        // order is the read handed out and drawn beside it, so that such a page leaves the host's
+        // thread as a turned-to one does (ADR 8365).
+        let page = match open.on(page)? {
+            standing if standing.interpreted.is_none() => page,
+            _ if more => {
+                open.on_screen
+                    .iter()
+                    .find(|on_screen| on_screen.interpreted.is_none())?
+                    .page
+            }
+            _ => return None,
+        };
         let on_screen = open.on(page)?;
         if on_screen.interpreted.is_some() || on_screen.replaceable.is_some() {
             return None;
@@ -206,9 +222,11 @@ impl Viewer {
     /// **Every page the command brought on unread is handed out**, the page it stands at first and
     /// the rest of the arrangement's unread pages after it in page order, so that a turn of Table
     /// 29's two-page arrangements leaves the host's thread as a single page's does (ADR 2360); the
-    /// first is the one foretold and drawn beside its read. `None` where the page it stands at is
-    /// already interpreted, or where an unread page holds §12.5.3's replacement, whose read is not
-    /// the first read; the host then reads as [`Self::anticipate`] does.
+    /// first is the one foretold and drawn beside its read. **And a page a scroll, zoom or resize
+    /// uncovered beside the one the view stands at** (ADR 8365): where that page is already
+    /// interpreted, the first unread page in page order is the one foretold. `None` where nothing
+    /// is unread, or where an unread page holds §12.5.3's replacement, whose read is not the first
+    /// read; the host then reads as [`Self::anticipate`] does.
     ///
     /// **The core still spawns nothing** (rule 4): the thread is the host's.
     pub fn read_out(&mut self, viewport: (u32, u32), scale: f32) -> Option<ReadOut> {

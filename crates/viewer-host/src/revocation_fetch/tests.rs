@@ -1,11 +1,75 @@
-use super::{may_fetch_revocation, revocation_fetched};
+use super::{
+    MOST_REVOCATION_FETCHES, RevocationLocations, may_fetch_revocation, revocation_fetched,
+};
 use crate::policy::{Sending, Submissions};
+use pdf_signature::revocation::wanted::Wanted;
 
-fn locations() -> Vec<String> {
-    vec![
-        "http://crl.example.test/root.crl".to_owned(),
-        "http://ocsp.example.test/responder/MEMw".to_owned(),
-    ]
+fn locations() -> RevocationLocations {
+    RevocationLocations {
+        urls: vec![
+            "http://crl.example.test/root.crl".to_owned(),
+            "http://ocsp.example.test/responder/MEMw".to_owned(),
+        ],
+        beyond: 0,
+    }
+}
+
+/// A certificate at `position` naming `crls` and one responder.
+fn wanted(position: usize, crls: &[&str]) -> Wanted {
+    Wanted {
+        position,
+        serial_number: vec![1],
+        crls: crls.iter().map(|&url| url.to_owned()).collect(),
+        ocsp: vec!["http://ocsp.example.test/responder/MEMw".to_owned()],
+        certificates: Vec::new(),
+    }
+}
+
+/// Review 2468's S04: a location several certificates name is fetched once, and no request
+/// fetches more than [`MOST_REVOCATION_FETCHES`] — principle 3's budget, ADR 8367 — the rest
+/// counted and said, in the question and beside the fetch. Planted: with the bound taken out of
+/// `RevocationLocations::of`, forty locations are asked about at once.
+#[test]
+fn every_location_is_fetched_once_and_at_most_sixteen_at_a_time() {
+    let shared = "http://crl.example.test/root.crl";
+    let twice = RevocationLocations::of(&[wanted(0, &[shared]), wanted(0, &[shared])]);
+    assert_eq!(
+        twice,
+        locations(),
+        "two signatures under one authority ask it once"
+    );
+    assert_eq!(twice.left_out(), None);
+
+    let many: Vec<String> = (0..40)
+        .map(|index| format!("http://crl{index}.example.test/list.crl"))
+        .collect();
+    let named: Vec<&str> = many.iter().map(String::as_str).collect();
+    let bounded = RevocationLocations::of(&[wanted(0, &named)]);
+    assert_eq!(bounded.urls.len(), MOST_REVOCATION_FETCHES);
+    assert_eq!(bounded.urls.first().map(String::as_str), Some(named[0]));
+    assert_eq!(
+        bounded.beyond,
+        40 + 1 - MOST_REVOCATION_FETCHES,
+        "the responder is one more"
+    );
+    assert!(
+        bounded
+            .left_out()
+            .is_some_and(|said| said.contains("25 more"))
+    );
+    let Sending::Ask(question) = may_fetch_revocation(&bounded, Submissions::Ask) else {
+        panic!("ask puts the question");
+    };
+    assert!(
+        question.reasons.contains("25 more past the 16"),
+        "{}",
+        question.reasons
+    );
+    assert!(
+        !question.reasons.contains(named[16]),
+        "{}",
+        question.reasons
+    );
 }
 
 /// The four levels, `ask` naming every URL, and nothing to fetch refused before any of them.
@@ -14,7 +78,7 @@ fn the_submissions_level_decides_and_ask_names_every_location() {
     let Sending::Ask(question) = may_fetch_revocation(&locations(), Submissions::Ask) else {
         panic!("ask puts the question");
     };
-    for url in locations() {
+    for url in locations().urls {
         assert!(question.reasons.contains(&url), "{}", question.reasons);
     }
     assert!(matches!(
@@ -30,7 +94,7 @@ fn the_submissions_level_decides_and_ask_names_every_location() {
         Sending::Send
     ));
     assert!(matches!(
-        may_fetch_revocation(&[], Submissions::Send),
+        may_fetch_revocation(&RevocationLocations::default(), Submissions::Send),
         Sending::Refuse(_)
     ));
 }

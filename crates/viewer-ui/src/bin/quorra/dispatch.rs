@@ -37,20 +37,29 @@ impl App {
     /// same drawing, and before the window exists the turn is handled whole. A tick, a link
     /// followed or another command that only may turn is a turn where it turned the page —
     /// §12.4.4.1's `/Dur`, §12.3.2's destination — and is otherwise ended at once, as
-    /// [`viewer_core::Viewer::handle`] would have (ADR 8342).
+    /// [`viewer_core::Viewer::handle`] would have (ADR 8342). A scroll, zoom or resize that
+    /// uncovers an unread page hands that page's read out as a turn does, and is otherwise ended
+    /// at once too (ADR 8365).
     fn turn(&mut self, command: Command) -> Vec<Event> {
         let Some(window) = self.window_now() else {
             return self.viewer.handle(command).collect();
         };
+        let uncovering = viewer_host::loading::uncovers(&command);
         let certain = viewer_host::loading::turns_whatever_it_meets(&command);
         let mut events: Vec<Event> = self.viewer.handle_unread(command).collect();
-        if !certain && !viewer_host::loading::turned(&events) {
+        let turned = certain || viewer_host::loading::turned(&events);
+        if !turned && !uncovering {
+            events.extend(self.viewer.read_the_rest());
+            return events;
+        }
+        let read_out = self.viewer.read_out(window.viewport(), window.scale);
+        if read_out.is_none() && !turned {
             events.extend(self.viewer.read_the_rest());
             return events;
         }
         let ahead = crate::drawing_ahead();
         ahead.window_is(window);
-        if let Some(read_out) = self.viewer.read_out(window.viewport(), window.scale) {
+        if let Some(read_out) = read_out {
             self.trace.say(
                 Topic::Frames,
                 format_args!(
@@ -621,7 +630,18 @@ impl App {
         use viewer_host::revocation_fetch::{may_fetch_revocation, revocation_locations};
         let document = self.documents.focused();
         let locations = revocation_locations(&self.viewer);
-        match may_fetch_revocation(&locations, self.restrictions.submissions()) {
+        let sending = may_fetch_revocation(&locations, self.restrictions.submissions());
+        // The question names what the bound left out itself; a fetch that asks nothing says it
+        // here (ADR 8367).
+        if matches!(
+            sending,
+            viewer_host::Sending::Send | viewer_host::Sending::Warn(_)
+        ) && let Some(left_out) = locations.left_out()
+        {
+            println!("note: {left_out}");
+        }
+        let locations = locations.urls;
+        match sending {
             viewer_host::Sending::Send => self.start_revocation_fetch(document, locations, None),
             viewer_host::Sending::Warn(note) => {
                 self.start_revocation_fetch(document, locations, Some(&note));

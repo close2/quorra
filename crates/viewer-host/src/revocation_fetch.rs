@@ -21,17 +21,73 @@
 //! on the window's timer as every other fetch is.
 
 use crate::policy::{Sending, Submissions};
+use pdf_signature::revocation::wanted::Wanted;
 
-/// The locations the focused document's certificates name, flattened, CRLs before responders
-/// certificate by certificate; none where nothing is open.
+/// The most locations one request fetches: sixteen (ADR 8367).
+///
+/// **Principle 3's budget on the count**, beside [`crate::submit::fetch`]'s on each fetch's size
+/// and time: every location is a thread of its own allowed 64 MiB, and the locations come from
+/// certificates — and from indirect lists whose signer nothing has validated (ADR 4247) — that a
+/// document carries, so without a bound a document chooses how many servers one key press asks
+/// and how much memory it may hold. Sixteen is four certificates of a path asking at four
+/// locations each, which is past the end-entity certificate, an intermediate or two and their
+/// signers' lists that a signature's path holds; at 64 MiB each it is 1 GiB at the very most.
+/// The locations past it are said, not dropped unsaid, and a status the first sixteen answered
+/// is no longer asked, so the next request reaches the ones after them.
+pub const MOST_REVOCATION_FETCHES: usize = 16;
+
+/// The locations one request fetches, and how many more the certificates named past
+/// [`MOST_REVOCATION_FETCHES`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RevocationLocations {
+    /// Each location once, in the order the certificates name them: CRLs before responders
+    /// certificate by certificate, signature by signature.
+    pub urls: Vec<String>,
+    /// The distinct locations past the bound, which this request does not fetch.
+    pub beyond: usize,
+}
+
+impl RevocationLocations {
+    /// The locations `wanted` names, **each once** — several signatures under one authority name
+    /// its list alike, and one fetch answers them all — and at most
+    /// [`MOST_REVOCATION_FETCHES`] of them (ADR 8367).
+    #[must_use]
+    pub fn of(wanted: &[Wanted]) -> Self {
+        let mut distinct: Vec<String> = Vec::new();
+        for url in wanted.iter().flat_map(Wanted::urls) {
+            if !distinct.iter().any(|seen| seen == url) {
+                distinct.push(url.to_owned());
+            }
+        }
+        let beyond = distinct.len().saturating_sub(MOST_REVOCATION_FETCHES);
+        distinct.truncate(MOST_REVOCATION_FETCHES);
+        Self {
+            urls: distinct,
+            beyond,
+        }
+    }
+
+    /// The sentence saying what the bound left out, where it left anything.
+    #[must_use]
+    pub fn left_out(&self) -> Option<String> {
+        (self.beyond > 0).then(|| {
+            format!(
+                "revocation: the certificates name {} more location(s) past the {} one request \
+                 fetches (ADR 8367); they are not fetched now, and a status these answer is no \
+                 longer asked, so asking again then reaches the ones after them",
+                self.beyond, MOST_REVOCATION_FETCHES
+            )
+        })
+    }
+}
+
+/// The locations the focused document's certificates name, each once and at most
+/// [`MOST_REVOCATION_FETCHES`] of them ([`RevocationLocations::of`]); none where nothing is open.
 #[must_use]
-pub fn revocation_locations(viewer: &viewer_core::Viewer) -> Vec<String> {
+pub fn revocation_locations(viewer: &viewer_core::Viewer) -> RevocationLocations {
     match viewer.query(viewer_core::Query::RevocationLocations) {
-        viewer_core::Answer::RevocationLocations(wanted) => wanted
-            .iter()
-            .flat_map(|certificate| certificate.urls().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
+        viewer_core::Answer::RevocationLocations(wanted) => RevocationLocations::of(wanted),
+        _ => RevocationLocations::default(),
     }
 }
 
@@ -41,8 +97,8 @@ pub fn revocation_locations(viewer: &viewer_core::Viewer) -> Vec<String> {
 /// nothing; each location is checked again by [`crate::submit::fetch`] before it is sent, which
 /// refuses one naming no server it may reach by name.
 #[must_use]
-pub fn may_fetch_revocation(locations: &[String], level: Submissions) -> Sending {
-    if locations.is_empty() {
+pub fn may_fetch_revocation(locations: &RevocationLocations, level: Submissions) -> Sending {
+    if locations.urls.is_empty() {
         return Sending::Refuse(
             "no certificate on a signer's path names a location this reader can fetch its \
              revocation status from (RFC 5280 sections 4.2.1.13 and 4.2.2.1), or every status is \
@@ -73,16 +129,25 @@ pub fn may_fetch_revocation(locations: &[String], level: Submissions) -> Sending
 /// [`Submissions::Ask`]: each URL whole, since the certificates name them and a person is owed a
 /// server's name before it is asked (ADR 1728's question), and what fetching does.
 #[must_use]
-pub fn asked_to_fetch_revocation(locations: &[String]) -> crate::restriction::Question {
+pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::restriction::Question {
+    let beyond = if locations.beyond > 0 {
+        format!(
+            " {} more past the {} one request fetches are not asked about now (ADR 8367).",
+            locations.beyond, MOST_REVOCATION_FETCHES
+        )
+    } else {
+        String::new()
+    };
     crate::restriction::Question {
         reasons: format!(
             "The certificates of this document's signers name {} location(s) where their \
              revocation status is published, which the document itself does not carry (RFC 5280 \
-             sections 4.2.1.13 and 4.2.2.1): {}. Fetching them tells those servers this signature \
-             is being validated here; what comes back counts only where the authority that issued \
-             the certificate signed it, and it is kept beside the document, not written into it.",
-            locations.len(),
-            locations.join(", ")
+             sections 4.2.1.13 and 4.2.2.1): {}.{beyond} Fetching them tells those servers this \
+             signature is being validated here; what comes back counts only where the authority \
+             that issued the certificate signed it, and it is kept beside the document, not \
+             written into it.",
+            locations.urls.len(),
+            locations.urls.join(", ")
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server ({submitting}: \

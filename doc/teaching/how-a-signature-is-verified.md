@@ -385,7 +385,12 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    `StoreRefusal::PastTheStoreBound`, `StoreRefusal::MoreEntriesThanRead` — rather than read,
    ADR 6007)
    and from the signature's own `adbe-revocationInfoArchival` attribute
-   (`crates/pdf-signature/src/revocation.rs::archived`). `crates/pdf-signature/src/revocation.rs::status`
+   (`crates/pdf-signature/src/revocation.rs::archived`) — and, where a reader asked a host to fetch
+   it, from what the locations the certificates name answered, handed in as
+   `Command::RevocationMaterial` and kept beside the document only where it reads as the CRL, the
+   OCSP response or the certificates its location names (`crates/viewer-core/src/viewer/navigation.rs`,
+   `notes.rs`'s `RevocationKind::reads`; ADRs 4201, 8366); the host fetches each location once and
+   at most sixteen a request (ADR 8367). `crates/pdf-signature/src/revocation.rs::status`
    asks every applicable OCSP response and CRL about one certificate, and the path's search asks it
    of each certificate in turn. The latest issued instance
    decides (ETSI EN 319 102-1 clause 5.2.6.4 step 4), except that a revocation for any reason but
@@ -445,9 +450,11 @@ flowchart TD
 `crates/pdf-signature/src/signature.rs` (`trust`, `trust_beside`, `StoredCertificates`,
 `with_stored`), `crates/viewer-core/src/notes.rs`
 (`signatures`, `verdicts`, `BestSignatureTime`'s use, `listed_or_local`, `candidates`, `trust_as_of`, `signature_timestamps_instant`),
-`crates/viewer-core/src/command.rs` (`Trust`), `crates/viewer-host/src/policy.rs`,
+`crates/viewer-core/src/command.rs` (`Trust`, `RevocationMaterial`), `crates/viewer-host/src/policy.rs`,
+`crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
+`crates/viewer-host/src/revocation_fetch.rs`,
 `crates/pdf-signature/src/verdict.rs` (`Anchored::listed`), ADR 1039, ADR 1067, ADR 1071, ADR 2724,
-ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 6005, ADR 6006, ADR 6007, ADR 6008 and ADR 6054. Redraw
+ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366 and ADR 8367. Redraw
 it when anything here opens a socket, when a default anchor set appears, when the store or its
 certificates start being read more than once per document, when the candidates stop being chosen
 by name before their bound or a cut search stops saying so, when name chaining stops being byte comparison, when the defaults the signer's path is
@@ -639,7 +646,7 @@ or when a broken constraint stops withholding the verdict of stage 5.
    answers with `Event::Reported` with no page, where there is anything to say, built by
    `crates/viewer-core/src/open/deferred.rs::about` — a `OnceLock`, so a second asking is free,
    which `forget_about` drops when `Command::Trust` changes whom the reader believes or a fetched
-   policy copy or revocation material arrives. The `quorra` window prints each sentence as a `note:` line
+   policy copy arrives, or revocation material that reads as its kind (ADR 8366). The `quorra` window prints each sentence as a `note:` line
    (`crates/viewer-ui/src/bin/quorra/dispatch.rs`); the native windows show the same list
    (`crates/viewer-host/src/native_window.rs`).
 
@@ -695,7 +702,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`), ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669 and ADR 6054. Redraw it when a second function can make a `Valid`, when the
+ADR 4058, ADR 4063, ADR 5669, ADR 6054 and ADR 8366. Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.
 

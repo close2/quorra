@@ -203,6 +203,7 @@ fn a_fetched_crl_leaves_nothing_wanted() {
     let mut viewer = viewer();
     let locations = viewer_host::revocation_fetch::revocation_locations(&viewer);
     let named = locations
+        .urls
         .iter()
         .find(|url| url.starts_with("http://crl."))
         .expect("the distribution point")

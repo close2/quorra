@@ -479,7 +479,16 @@ pub(super) fn revocation<W: NativeWindow + ?Sized>(window: &mut W) {
     use crate::revocation_fetch::{may_fetch_revocation, revocation_locations};
     let document = window.state().documents.focused();
     let locations = revocation_locations(&window.state().viewer);
-    match may_fetch_revocation(&locations, window.state().restrictions.submissions()) {
+    let sending = may_fetch_revocation(&locations, window.state().restrictions.submissions());
+    // The question names what the bound left out itself; a fetch that asks nothing says it here
+    // (ADR 8367).
+    if matches!(sending, crate::Sending::Send | crate::Sending::Warn(_))
+        && let Some(left_out) = locations.left_out()
+    {
+        window.say(&left_out);
+    }
+    let locations = locations.urls;
+    match sending {
         crate::Sending::Send => start_revocation_fetch(window, document, locations, None),
         crate::Sending::Warn(note) => {
             start_revocation_fetch(window, document, locations, Some(&note));

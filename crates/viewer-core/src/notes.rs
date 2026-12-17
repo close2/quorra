@@ -110,6 +110,35 @@ pub(crate) enum RevocationKind {
 }
 
 impl RevocationKind {
+    /// Whether `octets` read as this kind, which is what Table 261 asks of the store's stream it
+    /// would be written to (ADR 8366); `Err` names the kind and why it did not.
+    ///
+    /// The readers are the ones validation reads the material with, so what is kept is what is
+    /// used: RFC 5280 section 5.1's `CertificateList`, RFC 6960 section 4.2.1's `OCSPResponse`
+    /// with a successful status and a basic response, and section 4.2.2.1's certificate or
+    /// "certs-only" message holding at least one certificate.
+    pub(crate) fn reads(self, octets: &[u8]) -> Result<(), String> {
+        match self {
+            Self::CertificateRevocationList => pdf_signature::revocation::certificate_list(octets)
+                .map(drop)
+                .map_err(|refusal| format!("a CRL (RFC 5280 section 5.1): {refusal}")),
+            Self::OcspResponse => pdf_signature::revocation::ocsp_response(octets)
+                .map(drop)
+                .map_err(|refusal| format!("an OCSP response (RFC 6960 section 4.2.1): {refusal}")),
+            Self::Certificates => {
+                if pdf_signature::revocation::wanted::published_certificates(octets).is_empty() {
+                    Err(
+                        "a certificate or a \"certs-only\" message holding one (RFC 5280 \
+                         section 4.2.2.1)"
+                            .to_owned(),
+                    )
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
     /// The kind of `url` among the locations `wanted` names, where it is one of them.
     pub(crate) fn of(
         url: &str,

@@ -103,6 +103,13 @@ impl Viewer {
     /// keep is bounded by the document's own certificates, as [`Self::policy_copy`]'s copies are.
     /// The location is checked against the locations asked before the answer was read, so the
     /// report is worded first where nothing has asked for it yet.
+    ///
+    /// **An answer is kept only where it reads as the kind its location names** (ADR 8366):
+    /// Table 261 makes each `/CRLs` stream "a DER-encoded Certificate Revocation List (CRL)", each
+    /// `/OCSPs` stream "a DER-encoded Online Certificate Status Protocol (OCSP) response" and each
+    /// `/Certs` stream "one DER-encoded X.509 certificate", and what is kept here is what a save
+    /// writes there. A body that does not read — a page of HTML, a truncated list, a response with
+    /// no status — is said and dropped, and an answer kept earlier from the same location stays.
     pub(super) fn revocation_material(
         &mut self,
         document: DocumentId,
@@ -133,6 +140,16 @@ impl Viewer {
             });
             return;
         };
+        if let Err(why) = kind.reads(&material) {
+            events.push(Event::Reported {
+                document,
+                page: None,
+                notes: vec![format!(
+                    "revocation material from {url} was handed in and does not read as {why}, so                      it was not kept beside the document or offered to its document security                      store (ISO 32000-2 §12.8.4.3, Table 261)"
+                )],
+            });
+            return;
+        }
         let before = about.notes.clone();
         open.revocation_fetched.retain(|held| held.url != url);
         open.revocation_fetched

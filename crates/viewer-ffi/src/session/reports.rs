@@ -89,17 +89,19 @@ impl Session {
     /// answer as good — `viewer_core::Query::RevocationLocations`' distribution points and OCSP
     /// GET URLs, certificate by certificate, the CRLs first — flattened, because what a caller
     /// does with each is the same: put it to the reader at their network level, fetch it, and hand
-    /// the answer back with [`Self::revocation_material`] (ADR 4201).
+    /// the answer back with [`Self::revocation_material`] (ADR 4201). Each location once and at
+    /// most `viewer_host::revocation_fetch::MOST_REVOCATION_FETCHES` of them, the bound every
+    /// window's request keeps (ADR 8367); a status these answer is no longer asked, so the next
+    /// call names the ones after them.
     ///
     /// # Errors
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn revocation_locations(&self) -> Result<Vec<String>, Status> {
         match self.viewer.query(Query::RevocationLocations) {
-            Answer::RevocationLocations(wanted) => Ok(wanted
-                .iter()
-                .flat_map(|certificate| certificate.urls().map(str::to_owned))
-                .collect()),
+            Answer::RevocationLocations(wanted) => {
+                Ok(viewer_host::revocation_fetch::RevocationLocations::of(wanted).urls)
+            }
             _ => Err(Status::NoAnswer),
         }
     }

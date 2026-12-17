@@ -1355,6 +1355,66 @@ mod tests {
         assert_eq!(asked(&events), expected);
     }
 
+    /// A viewer showing page one of [`four_pages`] in Table 29's `OneColumn`, drawn.
+    fn showing_a_column() -> Viewer {
+        let mut viewer = Viewer::new(300, 200, 1.0);
+        viewer
+            .handle(Command::Open {
+                id: DocumentId(1),
+                bytes: four_pages().into(),
+                password: None,
+                fragment: None,
+            })
+            .for_each(drop);
+        viewer
+            .handle(Command::Layout(
+                pdf_model::viewer_preferences::PageLayout::OneColumn,
+            ))
+            .for_each(drop);
+        viewer
+    }
+
+    /// Review 2394's U04: a scroll of Table 29's `OneColumn` that uncovers an unread page beside
+    /// the read one the view stands at hands that page's read out, as a turn's is, and taken in
+    /// it asks for exactly what the scroll handled whole asks for (ADR 8365). Planted: with
+    /// `set_up_the_read` answering `None` for a page that stands interpreted, nothing is handed
+    /// out here.
+    #[test]
+    fn a_scroll_that_uncovers_an_unread_page_hands_its_read_out() {
+        let scroll = || Command::Scroll { dx: 0.0, dy: 150.0 };
+        let mut whole = showing_a_column();
+        let expected: Vec<crate::Event> = whole.handle(scroll()).collect();
+        let expected = asked(&expected);
+        let uncovered: Vec<usize> = expected.iter().map(|&(page, ..)| page).collect();
+        assert!(
+            !uncovered.is_empty() && !uncovered.contains(&0),
+            "the scroll uncovers a page after the first, which stays read: {uncovered:?}"
+        );
+
+        let mut viewer = showing_a_column();
+        let unread: Vec<crate::Event> = viewer.handle_unread(scroll()).collect();
+        assert!(
+            asked(&unread).is_empty(),
+            "nothing is asked of a page unread"
+        );
+        let read_out = viewer
+            .read_out((300, 200), 1.0)
+            .expect("the page the scroll uncovered is handed out");
+        assert_eq!(
+            (read_out.page(), read_out.pages()),
+            (uncovered[0], uncovered.len())
+        );
+        let read = std::thread::scope(|scope| {
+            scope
+                .spawn(|| read_out.read(&pdf_model::progress::Parts::new()))
+                .join()
+                .expect("the read on its own thread ends")
+        });
+        let mut events: Vec<crate::Event> = viewer.anticipated(read, None).collect();
+        events.extend(viewer.read_the_rest());
+        assert_eq!(asked(&events), expected);
+    }
+
     /// A read out that comes back to a view changed while it ran is dropped, and the page is then
     /// read by the viewer under the view as it stands — the same page a turn handled whole after
     /// the change asks for (ADR 2344). Planted: with the view's check taken out of

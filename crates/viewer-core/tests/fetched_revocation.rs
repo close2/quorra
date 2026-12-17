@@ -144,6 +144,44 @@ fn material_from_a_location_nobody_named_is_not_read() {
     );
 }
 
+/// Review 2468's S03: a 2xx body that does not read as the kind its location names is said and
+/// not kept, so a save has nothing to write into the store from it — Table 261's `/CRLs` holds
+/// "a DER-encoded Certificate Revocation List (CRL)" and `/OCSPs` "a DER-encoded Online
+/// Certificate Status Protocol (OCSP) response" — and an answer that reads, kept before it, stays
+/// (ADR 8366). Planted: with `RevocationKind::reads` answering `Ok` for every body, the page of
+/// HTML is kept unsaid.
+#[test]
+fn a_fetched_body_that_does_not_read_as_its_kind_is_not_kept() {
+    let page: &[u8] = b"<!doctype html><title>Moved</title><p>The list has moved.</p>";
+    let mut viewer = viewer();
+    let said = hand_in(&mut viewer, DISTRIBUTION_POINT, page);
+    assert!(
+        said.iter()
+            .any(|note| note.contains("does not read as a CRL") && note.contains("Table 261")),
+        "{said:?}"
+    );
+    let (saved, said) = save_revocation(&mut viewer);
+    assert!(
+        saved.is_none(),
+        "nothing was kept, so nothing is written: {said:?}"
+    );
+    let url = locations(&viewer)[0].ocsp[0].clone();
+    let said = hand_in(&mut viewer, &url, CRL);
+    assert!(
+        said.iter()
+            .any(|note| note.contains("does not read as an OCSP response")),
+        "{said:?}"
+    );
+
+    hand_in(&mut viewer, DISTRIBUTION_POINT, CRL);
+    assert!(locations(&viewer).is_empty(), "the CRL that reads is kept");
+    hand_in(&mut viewer, DISTRIBUTION_POINT, page);
+    assert!(
+        locations(&viewer).is_empty(),
+        "a later body that does not read leaves the CRL kept from the same location"
+    );
+}
+
 /// What [`Command::SaveRevocation`] answered: the file it wrote, and what it said.
 fn save_revocation(viewer: &mut Viewer) -> (Option<Vec<u8>>, Vec<String>) {
     let mut saved = None;
