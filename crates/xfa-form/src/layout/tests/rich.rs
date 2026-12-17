@@ -578,3 +578,161 @@ fn an_ex_data_of_another_type_is_declined_by_name() {
     );
     assert_eq!(named(&template, &layout, "F").text, []);
 }
+
+/// Page 59's `justifyAll` and page 60's `justify`, which page 1190 gives chapter 27's
+/// `text-align`: each line but the paragraph's last is spread by one blank region per breaking
+/// space between its units until it fills the region; `justify-all` spreads the last line too.
+/// In the fixed-pitch host a two-letter unit is 10 points, so the 72-point line "aa bb cc dd ee"
+/// has 22 points for its four blanks, 5.5 each.
+#[test]
+fn a_justified_paragraph_spreads_every_line_but_its_last() {
+    for (align, last) in [
+        ("justify", [("ff gg", 0.0, 18.0)].as_slice()),
+        (
+            "justify-all",
+            [("ff", 0.0, 18.0), ("gg", 62.0, 18.0)].as_slice(),
+        ),
+    ] {
+        let (template, layout) = laid(&format!(
+            "<draw name=\"J\" w=\"1in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+             <body {XHTML}><p style=\"text-align:{align}\">aa bb cc dd ee ff gg</p></body>\
+             </exData></value></draw>"
+        ));
+        assert_eq!(layout.declined, [], "{align}");
+        let mut expected = vec![
+            ("aa", 0.0, 8.0),
+            ("bb", 15.5, 8.0),
+            ("cc", 31.0, 8.0),
+            ("dd", 46.5, 8.0),
+            ("ee", 62.0, 8.0),
+        ];
+        expected.extend_from_slice(last);
+        runs_are(&named(&template, &layout, "J").text, &expected);
+    }
+}
+
+/// A run's style ends inside a unit without cutting it: "a<b>b</b>" stays one unit of two runs,
+/// moved together, and the only blank lies before "cc" (page 59: blank regions are "one per
+/// breaking whitespace character").
+#[test]
+fn a_justified_unit_keeps_its_runs_together() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"J\" w=\"1in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"text-align:justify-all\">a<b>b</b> cc</p></body>\
+         </exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    runs_are(
+        &named(&template, &layout, "J").text,
+        &[("a", 0.0, 8.0), ("b", 5.0, 8.0), ("cc", 62.0, 8.0)],
+    );
+}
+
+/// Examples 27.31 to 27.33 laid out by *List Layout* (page 1218): a list's content starts one
+/// single list indent (0.5 in, 36 points) in for each list it is nested in, and its item tag is
+/// right aligned the tag gap (6 points) short of that. In the fixed-pitch host the disc "•" is 5
+/// points wide and "1." 10, so a top-level bullet starts at 25 and a number at 20; the nested
+/// unordered list of Example 27.33 starts its content at 72 and its disc at 61, and the ordered
+/// list's numbering goes on after it.
+#[test]
+fn examples_27_31_to_27_33s_lists_are_indented_and_tagged() {
+    let laid_list = |list: &str| {
+        let (template, layout) = laid(&format!(
+            "<draw name=\"L\" w=\"4in\" h=\"2in\"><value><exData contentType=\"text/html\">\
+             <body {XHTML}>{list}</body></exData></value></draw>"
+        ));
+        assert_eq!(layout.declined, [], "{list}");
+        named(&template, &layout, "L").text.clone()
+    };
+    runs_are(
+        &laid_list("<ul><li>One</li><li>Two</li><li>Three</li></ul>"),
+        &[
+            ("\u{2022}", 25.0, 8.0),
+            ("One", 36.0, 8.0),
+            ("\u{2022}", 25.0, 18.0),
+            ("Two", 36.0, 18.0),
+            ("\u{2022}", 25.0, 28.0),
+            ("Three", 36.0, 28.0),
+        ],
+    );
+    runs_are(
+        &laid_list("<ol><li>First</li><li>Second</li><li>Third</li></ol>"),
+        &[
+            ("1.", 20.0, 8.0),
+            ("First", 36.0, 8.0),
+            ("2.", 20.0, 18.0),
+            ("Second", 36.0, 18.0),
+            ("3.", 20.0, 28.0),
+            ("Third", 36.0, 28.0),
+        ],
+    );
+    let nested = laid_list(
+        "<ol><li>Apple</li><li>Orange</li><li>Grape</li><ul><li>Strawberry</li>\
+         <li>Banana</li></ul><li>Pomegranate</li><li>Peach</li></ol>",
+    );
+    let lines: Vec<(&str, f64)> = nested
+        .iter()
+        .map(|run| (run.text.as_str(), run.x))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("1.", 20.0),
+            ("Apple", 36.0),
+            ("2.", 20.0),
+            ("Orange", 36.0),
+            ("3.", 20.0),
+            ("Grape", 36.0),
+            ("\u{2022}", 61.0),
+            ("Strawberry", 72.0),
+            ("\u{2022}", 61.0),
+            ("Banana", 72.0),
+            ("4.", 20.0),
+            ("Pomegranate", 36.0),
+            ("5.", 20.0),
+            ("Peach", 36.0),
+        ]
+    );
+}
+
+/// Example 27.34 (page 1218): text inside a list that is in no item aligns with the items'
+/// content ("Both list item and non-list-item content align at this position"), the list's own
+/// left margin (0.3 in) beneath its indent; and an item outside any list has "minimal list indent",
+/// room for its tag and the tag gap alone (page 1217).
+#[test]
+fn example_27_34s_content_outside_an_item_and_an_item_outside_a_list() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"L\" w=\"4in\" h=\"2in\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><ol style=\"margin-left:0.3in\"><li>First</li>No list item\
+         <li>Second</li></ol><li>Alone</li></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let lines: Vec<(&str, f64)> = named(&template, &layout, "L")
+        .text
+        .iter()
+        .map(|run| (run.text.as_str(), run.x))
+        .collect();
+    let content = 0.3 * 72.0 + 36.0;
+    assert_eq!(lines.len(), 7, "{lines:?}");
+    for (at, (text, x)) in [
+        ("1.", content - 16.0),
+        ("First", content),
+        ("No list item", content),
+        ("2.", content - 16.0),
+        ("Second", content),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(lines[at].0 == text && near(lines[at].1, x), "{lines:?}");
+    }
+    // The disc's 5 points and the gap's 6 are the whole indent: the tag at the margin.
+    assert!(
+        lines[5].0 == "\u{2022}" && near(lines[5].1, 0.0),
+        "{lines:?}"
+    );
+    assert!(
+        lines[6].0 == "Alone" && near(lines[6].1, 5.0 + 6.0),
+        "{lines:?}"
+    );
+}

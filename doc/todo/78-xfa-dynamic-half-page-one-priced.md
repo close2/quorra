@@ -331,9 +331,9 @@ posture and colour, paragraphs by their alignment, margins, indent, line height 
 lines broken by ADR 7581's algorithm measuring each run in its own font. Each run's underline and line
 through (page 1208) drawn by the host in its colour (ADR 7845); an embedded object named by a
 same-document `#ID` URI replaced by that field's displayed value (pages 221, 228 and 1222; ADR 7845).
-A raised run, spaced, scaled or stretched glyphs, kerning, tabs, lists, justified rich lines, body
-margins above or below, an embedded object named any other way, malformed markup and rich text from a
-field's data are declined by name.
+Tabs (ADR 7869), a raised run (ADR 8133), justified lines and lists (ADR 8278) are set; spaced,
+scaled or stretched glyphs, kerning, body margins above or below, an embedded object named any other
+way, malformed markup and rich text from a field's data are declined by name.
 
 **The next slices, in order** — the order section 5's census printed on 2026-12-15, most documents held
 back first:

@@ -16,7 +16,7 @@
 //! is the one exception (page 1220): inside a span styled `xfa-spacerun:yes`, every space is kept
 //! and every no-break space is read as an ordinary one.
 
-use super::style::{self, Block, Character, Declarations, Unapplied};
+use super::style::{self, Block, Character, Declarations, Linear, Unapplied};
 
 /// The most markup this module reads, in bytes.
 ///
@@ -347,6 +347,10 @@ struct List {
     ancestry: Vec<String>,
     /// The uncompounded tag of the item open in this list, for a list nested inside it.
     current: Option<String>,
+    /// Its own margins with those of the lists enclosing it: the box every paragraph inside it
+    /// lies in, which *List Layout* measures the list indent from (page 1218, Example 27.34's
+    /// `margin-left` on an `ol`).
+    margins: [Linear; 4],
 }
 
 /// The walk's state.
@@ -504,7 +508,7 @@ impl Walk {
                 self.end_paragraph();
                 self.start_paragraph(block.clone(), character.clone());
             }
-            Kind::List => self.open_list(element),
+            Kind::List => self.open_list(element, &mut block),
             Kind::Item => self.open_item(element, &character),
             Kind::Character | Kind::Ignored => {}
         }
@@ -668,7 +672,13 @@ impl Walk {
         }
     }
 
-    fn start_paragraph(&mut self, block: Block, strut: Character) {
+    fn start_paragraph(&mut self, mut block: Block, strut: Character) {
+        // A paragraph inside a list lies in the list's box (page 1218).
+        if let Some(list) = self.lists.last() {
+            for (own, outer) in block.margins.iter_mut().zip(list.margins) {
+                *own = own.plus(outer);
+            }
+        }
         let list = self
             .tag_waiting
             .as_ref()
@@ -727,8 +737,17 @@ impl Walk {
         self.after_space = true;
     }
 
-    fn open_list(&mut self, element: &Pending) {
+    /// Opens the list `element`, whose block `block` is: its margins become the list's own, for
+    /// every paragraph inside it, and leave the block, so that text directly inside the list
+    /// does not take them twice.
+    fn open_list(&mut self, element: &Pending, block: &mut Block) {
         self.end_paragraph();
+        let mut margins = std::mem::replace(&mut block.margins, Block::root().margins);
+        if let Some(enclosing) = self.lists.last() {
+            for (own, outer) in margins.iter_mut().zip(enclosing.margins) {
+                *own = own.plus(outer);
+            }
+        }
         let ordered = element.name == "ol";
         let declarations = element
             .attribute("", "style")
@@ -786,6 +805,7 @@ impl Walk {
             compound,
             ancestry,
             current: None,
+            margins,
         });
     }
 

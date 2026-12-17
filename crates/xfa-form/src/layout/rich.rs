@@ -10,10 +10,12 @@
 //! underline and line through (page 1208), which the host draws (ADR 7845), and advances each
 //! tab to its stop, filling the room it crosses with the stop's leader (pages 61–65 and 1205–1208,
 //! ADR 7869), a rule leader as a run that carries its rule (ADR 7941), and a raised or lowered
-//! run on its own baseline (page 1199, ADR 8133). What the subset admits and this module does not
-//! set is declined by name rather than drawn as plain text: spaced, scaled or stretched glyphs,
-//! pair kerning, a list, a justified rich line and a property chapter 27 names that the reader
-//! does not carry out (ADR 7798).
+//! run on its own baseline (page 1199, ADR 8133). A justified paragraph's lines are spread by
+//! blank regions as page 59 spreads plain text's, and a list's paragraphs are indented and its
+//! items tagged as *List Layout* places them (page 1218, ADR 8278). What the subset admits and this
+//! module does not set is declined by name rather than drawn as plain text: spaced, scaled or
+//! stretched glyphs, pair kerning and a property chapter 27 names that the reader does not carry
+//! out (ADR 7798).
 
 use std::borrow::Cow;
 
@@ -98,15 +100,6 @@ pub(super) fn read(
         );
     }
     for paragraph in &rich.paragraphs {
-        if paragraph.tag.is_some() || paragraph.list != ListIndent::None {
-            declined.push("holds a rich text list (page 1209), which this layout does not set yet");
-        }
-        if matches!(
-            paragraph.block.align,
-            Some(Align::Justify | Align::JustifyAll)
-        ) {
-            declined.push("justifies rich text (page 1190), which this layout does not spread yet");
-        }
         for piece in &paragraph.pieces {
             if let Piece::Text(_, character) = piece {
                 declined.extend(unset(character));
@@ -118,9 +111,6 @@ pub(super) fn read(
             "states a margin above or below the rich text's body (page 1195), which this layout \
              does not set yet",
         );
-    }
-    if matches!(rich.body.align, Some(Align::Justify | Align::JustifyAll)) {
-        declined.push("justifies rich text (page 1190), which this layout does not spread yet");
     }
     declined.sort_unstable();
     declined.dedup();
@@ -232,7 +222,32 @@ struct Line {
     right: f64,
     /// Its alignment.
     align: HAlign,
+    /// Its text layout units, where its alignment spreads it (page 59); empty otherwise.
+    units: Vec<Unit>,
+    /// Whether it is its paragraph's last line holding text, which `justify` does not spread
+    /// (pages 60 and 1190).
+    last: bool,
+    /// The item tag it carries, its `x` from the region's left edge (page 1218).
+    tag: Option<Segment>,
 }
+
+/// One text layout unit of a line that may be spread (page 59): its runs, each at its offset from
+/// where the unit starts; its advance; and how many breaking white-space characters follow it
+/// before the next unit, each of which a spread line replaces by one blank region.
+struct Unit {
+    segments: Vec<Segment>,
+    advance: f64,
+    blanks: f64,
+}
+
+/// *List Layout*'s single list indent, "the additional amount that a list indents its content
+/// over its left margin and the accumulated list indents of its list element ancestry": 0.5 in,
+/// in points (page 1218).
+const SINGLE_LIST_INDENT: f64 = 36.0;
+
+/// *List Layout*'s tag gap, "the width of the space between the right-most edge of the list item
+/// tag and the start of the list content": 6 pt (page 1218).
+const TAG_GAP: f64 = 6.0;
 
 /// Rich text measured: its lines and the size it fills.
 pub(super) struct Block {
@@ -309,7 +324,9 @@ pub(super) fn measure(
     let mut previous_below: Option<f64> = None;
     for (index, paragraph) in rich.paragraphs.iter().enumerate() {
         let strut = font_of(&paragraph.strut, font);
-        let resolved = resolve(&paragraph.block, &rich.body, para, strut.size);
+        let mut resolved = resolve(&paragraph.block, &rich.body, para, strut.size);
+        let mut tag = listed(paragraph, &mut resolved, font, metrics);
+        let paragraph_start = lines.len();
         // Page 45: the markup's stops and interval where it states them, the `para`'s otherwise
         // (pages 61 and 1206 make them the container-level counterparts).
         let stated: &[TabStop] = if paragraph.block.tab_stops.is_empty() {
@@ -340,9 +357,12 @@ pub(super) fn measure(
             };
             first = false;
             for line in built {
+                // The tag sits on its item's first line, which is as tall as it needs.
+                let tag = tag.take();
                 let line_metrics = line
                     .segments
                     .iter()
+                    .chain(tag.as_ref())
                     .map(|segment| {
                         // Page 1191 derives a line's spacing "from the tallest object on any
                         // given line"; a raised run reaches as far above the baseline as it is
@@ -377,10 +397,15 @@ pub(super) fn measure(
                     left: resolved.left + line.indent,
                     right: resolved.right,
                     align: line.align,
+                    units: line.units,
+                    last: false,
+                    tag,
                 });
                 above = 0.0;
             }
         }
+        // not a repair: `paragraph_start` is this paragraph's first line, at most `lines.len()`.
+        mark_last(lines.get_mut(paragraph_start..).unwrap_or_default());
     }
     let width = lines
         .iter()
@@ -397,6 +422,60 @@ pub(super) fn measure(
         width,
         height,
         v_align,
+    }
+}
+
+/// `paragraph`'s place in a list (page 1218): its `resolved` left edge moved by its list indent —
+/// "List content then starts at a position calculated as the sum of the left margin plus the list
+/// indent" — and its item tag, in the item's own style, right aligned the tag gap short of where
+/// the content starts, its `x` from the region's left edge. `list-style-type:none` tags an item
+/// with nothing (page 1213), which is no run.
+fn listed(
+    paragraph: &markup::Paragraph,
+    resolved: &mut Resolved,
+    root: &Font,
+    metrics: &dyn TextMetrics,
+) -> Option<Segment> {
+    let mut tag = paragraph
+        .tag
+        .as_ref()
+        .filter(|tag| !tag.text.is_empty())
+        .map(|tag| {
+            let font = font_of(&tag.style, root);
+            Segment {
+                advance: metrics.advance(&font, &tag.text),
+                text: tag.text.clone(),
+                font,
+                x: 0.0,
+                decoration: Decoration::default(),
+                rule: None,
+                page: None,
+                rise: 0.0,
+            }
+        });
+    resolved.left += match paragraph.list {
+        ListIndent::None => 0.0,
+        ListIndent::Levels(levels) => f64::from(levels) * SINGLE_LIST_INDENT,
+        // Page 1217: an item outside any list has "minimal list indent", the room its tag and
+        // the tag gap take; an item tagged with nothing takes the gap alone.
+        ListIndent::Minimal => tag.as_ref().map_or(0.0, |tag| tag.advance) + TAG_GAP,
+    };
+    if let Some(tag) = &mut tag {
+        tag.x = resolved.left - TAG_GAP - tag.advance;
+    }
+    tag
+}
+
+/// Marks a paragraph's last line among its `lines`, which `justify` does not spread: page 60's
+/// "All lines are justified except the last one in the paragraph", read as the last that holds
+/// text, so that the empty record after a closing `br` is not it (ADR 8278).
+fn mark_last(lines: &mut [Line]) {
+    let holding = lines.iter().rposition(|line| !line.segments.is_empty());
+    if let Some(line) = holding
+        .or(lines.len().checked_sub(1))
+        .and_then(|at| lines.get_mut(at))
+    {
+        line.last = true;
     }
 }
 
@@ -428,12 +507,18 @@ fn untabbed(
             segment.x = x;
             x += segment.advance;
         }
+        let units = if matches!(align, HAlign::Justify | HAlign::JustifyAll) {
+            spread_units(record, metrics, start, units_end)
+        } else {
+            Vec::new()
+        };
         built.push(Built {
             segments,
             indent: if built.is_empty() { indent } else { 0.0 },
             advance: advance(start, end),
             reach: advance(start, units_end),
             align,
+            units,
         });
     }
     built
@@ -448,6 +533,41 @@ struct Built {
     advance: f64,
     reach: f64,
     align: HAlign,
+    units: Vec<Unit>,
+}
+
+/// The bytes `start..end` of `record`, one line, cut into the units page 59 spreads: text layout
+/// units ([`text::unit_bounds`]) joined wherever no white space lies between them, since only a
+/// breaking white-space character becomes a blank region, each unit's runs measured in their own
+/// fonts.
+fn spread_units(record: &Record, metrics: &dyn TextMetrics, start: usize, end: usize) -> Vec<Unit> {
+    let Some(line) = record.text.get(start..end) else {
+        return Vec::new();
+    };
+    let mut joined: Vec<(usize, usize, f64)> = Vec::new();
+    for (from, to, blanks) in text::unit_bounds(line) {
+        match joined.last_mut() {
+            Some(last) if last.2 == 0.0 => *last = (last.0, to, blanks),
+            _ => joined.push((from, to, blanks)),
+        }
+    }
+    joined
+        .into_iter()
+        .map(|(from, to, blanks)| {
+            let (from, to) = (start.saturating_add(from), start.saturating_add(to));
+            let mut segments = record.segments(metrics, from, to);
+            let mut x = 0.0;
+            for segment in &mut segments {
+                segment.x = x;
+                x += segment.advance;
+            }
+            Unit {
+                segments,
+                advance: x,
+                blanks,
+            }
+        })
+        .collect()
 }
 
 /// A record that holds a tab laid out stop by stop (pages 61–62 and 1205–1207, ADR 7869): the text
@@ -477,6 +597,7 @@ fn tabbed(
         advance: 0.0,
         reach: 0.0,
         align: HAlign::Left,
+        units: Vec::new(),
     };
     let mut built = Vec::new();
     let mut line = fresh(indent);
@@ -759,19 +880,31 @@ impl Block {
             y += line.above;
             let baseline = y + line.height - line.metrics.descent;
             y += line.height;
-            last = super::LastLine {
-                runs: line.segments.len(),
-                baseline,
-            };
             let left = region.x + line.left;
             let right = region.right() - line.right;
             let x = match line.align {
                 HAlign::Right => right - line.reach,
                 HAlign::Center => left + (right - left - line.reach) / 2.0,
-                // A justified rich line is declined by name when it is read, and set at the left.
                 HAlign::Left | HAlign::Justify | HAlign::JustifyAll | HAlign::Radix => left,
             };
-            for segment in line.segments {
+            let spreads = match line.align {
+                HAlign::JustifyAll => true,
+                HAlign::Justify => !line.last,
+                HAlign::Left | HAlign::Center | HAlign::Right | HAlign::Radix => false,
+            };
+            let segments = match spreads.then(|| spread(line.units, right - left)).flatten() {
+                Some(spread) => spread,
+                None => line.segments,
+            };
+            let tag = line.tag.map(|mut tag| {
+                tag.x += region.x - x;
+                tag
+            });
+            last = super::LastLine {
+                runs: segments.len().saturating_add(usize::from(tag.is_some())),
+                baseline,
+            };
+            for segment in tag.into_iter().chain(segments) {
                 runs.push((
                     TextRun {
                         text: segment.text,
@@ -792,6 +925,35 @@ impl Block {
         }
         (runs, last)
     }
+}
+
+/// A line's `units` spread over `width` as page 59's `justifyAll` spreads plain text: "blank
+/// regions are inserted between layout units, one per breaking whitespace character in the
+/// original text, sized, until the line fills the region from left to right". The white space
+/// is replaced, not drawn, and so is the decoration it would carry. `None` where no white space
+/// lies between units, or the units alone are wider than `width`, which leaves the line set at
+/// the left, as plain text's is.
+fn spread(units: Vec<Unit>, width: f64) -> Option<Vec<Segment>> {
+    // White space after the last unit lies between no units, so it is no blank region.
+    let blanks: f64 = units
+        .split_last()
+        .map(|(_, before)| before.iter().map(|unit| unit.blanks).sum())
+        .filter(|&blanks| blanks > 0.0)?;
+    let filled: f64 = units.iter().map(|unit| unit.advance).sum();
+    let blank = (width - filled) / blanks;
+    if blank < 0.0 {
+        return None;
+    }
+    let mut x = 0.0;
+    let mut segments = Vec::new();
+    for unit in units {
+        segments.extend(unit.segments.into_iter().map(|mut segment| {
+            segment.x += x;
+            segment
+        }));
+        x += unit.advance + blank * unit.blanks;
+    }
+    Some(segments)
 }
 
 /// One record of a paragraph — the characters between two `br`s (page 56: a record ends at a

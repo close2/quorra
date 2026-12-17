@@ -785,32 +785,40 @@ impl Classified {
 /// and the count of those spaces (page 59's blank regions are one per such character). White
 /// space before the first unit stays with it.
 pub(super) fn units(line: &str) -> Vec<(&str, f64)> {
-    let mut units = Vec::new();
-    let mut start = 0;
-    for end in opportunities(line) {
-        if let Some(unit) = line.get(start..end) {
-            if unit.trim_start_matches(breaks_after).is_empty() {
-                continue;
-            }
-            units.push(unit);
-            start = end;
-        }
-    }
-    if let Some(unit) = line.get(start..) {
-        units.push(unit);
-    }
-    units
+    unit_bounds(line)
         .into_iter()
-        .map(|unit| {
-            let word = unit.trim_end_matches(breaks_after);
+        // not a repair: `unit_bounds` hands out character boundaries of `line` itself.
+        .map(|(from, to, spaces)| (line.get(from..to).unwrap_or_default(), spaces))
+        .collect()
+}
+
+/// [`units`] as byte ranges of `line`: where each unit starts and where its characters end, before
+/// the breaking white space that follows it, with the count of that white space.
+pub(super) fn unit_bounds(line: &str) -> Vec<(usize, usize, f64)> {
+    let mut bounds = Vec::new();
+    let mut unit = |from: usize, end: usize| {
+        if let Some(unit) = line.get(from..end) {
+            let word = unit.trim_end_matches(breaks_after).len();
             let spaces = unit
                 .chars()
                 .rev()
                 .take_while(|&c| breaks_after(c))
                 .fold(0.0, |n, _| n + 1.0);
-            (word, spaces)
-        })
-        .collect()
+            bounds.push((from, from.saturating_add(word), spaces));
+        }
+    };
+    let mut start = 0;
+    for end in opportunities(line) {
+        if let Some(part) = line.get(start..end) {
+            if part.trim_start_matches(breaks_after).is_empty() {
+                continue;
+            }
+            unit(start, end);
+            start = end;
+        }
+    }
+    unit(start, line.len());
+    bounds
 }
 
 #[cfg(test)]

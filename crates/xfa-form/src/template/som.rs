@@ -17,6 +17,14 @@
 //! index is inferred, level by level, from the container's own full name (pages 115–119), and a
 //! relative index moves it (page 120).
 //!
+//! **Properties as steps.** A node's properties are reached "using the same syntax as elements"
+//! (page 97), an explicitly named child winning a clash (page 98). `parent` climbs one level
+//! (pages 103 and 114, `$.parent.parent`), to the template or form object above a top-level
+//! subform; after a climb an unstated index is `[0]`, the line page 119 infers along being
+//! broken. Any other property — an attribute such as `x`, or an element such as `border` — names
+//! a value or a node no layout places, where page 360 asks for "an object", and is declined by
+//! name; so is an expression that ends on the template or form object (ADR 8277).
+//!
 //! **What the template answers.** The template answers for the Form DOM wherever an index counts
 //! nodes that each stand for one instance: the page set, its page areas and their content areas
 //! are copied once, and a subform whose `occur` is exactly one has one instance. Where an index
@@ -27,6 +35,8 @@
 //! [`MAX_EXPRESSION`] bytes or of more than [`MAX_STEPS`] steps is declined, and so is a search
 //! that visits more than [`MAX_VISITS`] nodes; a transparent subtree is walked with an explicit
 //! stack, never the call stack.
+
+mod properties;
 
 use std::collections::BTreeMap;
 
@@ -89,6 +99,11 @@ pub enum Construct {
     NotSom,
     /// A step into a `proto`, whose members are reached by an XML ID alone here.
     Proto,
+    /// A property rather than a node a layout places: an attribute or a property element of a
+    /// container, draw or content area (pages 97–99), or the template or form object itself,
+    /// which `parent` climbs to from a top-level subform (page 103). Page 360 asks for "an
+    /// object" to lay out to, and a property is none.
+    Property,
     /// An expression or a search past the resolver's bounds.
     Bound,
 }
@@ -140,6 +155,12 @@ macro_rules! som_declined {
             $crate::template::Construct::Proto => {
                 concat!($head, "a step into a `proto` (page 225)", $tail)
             }
+            $crate::template::Construct::Property => concat!(
+                $head,
+                "a property, an attribute or property element (pages 97–99) or the root \
+                 `parent` climbs to (page 103), which is no object to lay out to (page 360)",
+                $tail
+            ),
             $crate::template::Construct::Bound => concat!(
                 $head,
                 "more than the resolver's bound on length, steps or search allows",
@@ -352,9 +373,17 @@ impl Tree for InTemplate<'_> {
                 .get(at)
                 .and_then(|container| container.parent)
                 .map(SomNode::Container),
-            // A draw or a content area is reached only as a step's last match, never as the
-            // container an expression is evaluated for.
-            SomNode::Draw(_) | SomNode::ContentArea(_) => None,
+            // The container whose members hold it, which a `parent` step after it climbs to
+            // (page 103); a template states few, and one is looked for only on such a step.
+            SomNode::Draw(_) | SomNode::ContentArea(_) => (0..)
+                .map_while(|at| self.0.get(at).map(|container| (at, container)))
+                .find(|(_, container)| {
+                    container
+                        .members
+                        .iter()
+                        .any(|&member| node_of(member) == node)
+                })
+                .map(|(at, _)| SomNode::Container(at)),
         }
     }
 
@@ -538,6 +567,13 @@ impl InForm<'_> {
     }
 }
 
+/// The property every object but `xfa` has that "points to the object's parent node": a step
+/// naming it goes "back up the tree one level" (page 103).
+const PARENT: &str = "parent";
+
+/// The node a `parent` step climbs to; `None` for the top level, the template or form object.
+struct Up<N>(Option<N>);
+
 /// One resolution over a [`Tree`]: chapter 3's grammar, bounded by [`MAX_VISITS`].
 struct Resolution<'r, T> {
     tree: &'r T,
@@ -568,6 +604,12 @@ impl<T: Tree> Resolution<'_, T> {
     fn walk(&mut self, mut at: Option<T::Node>, steps: &[Step<'_>]) -> Result<T::Node, Unresolved> {
         for &step in steps {
             let found = self.matching(at, step)?;
+            if found.is_empty()
+                && let Some(Up(up)) = self.property(at, step)?
+            {
+                at = up;
+                continue;
+            }
             let index = match step.index {
                 Index::Unstated => 0,
                 Index::At(index) => index,
@@ -577,7 +619,9 @@ impl<T: Tree> Resolution<'_, T> {
             };
             at = Some(self.choose(&found, index)?);
         }
-        at.ok_or(Unresolved::Nothing)
+        // Only a `parent` step leaves `at` at the top level: the expression names the template or
+        // form object.
+        at.ok_or(Unresolved::Declined(Construct::Property))
     }
 
     /// An unqualified expression: page 114's search for the first step — the container's
@@ -594,6 +638,12 @@ impl<T: Tree> Resolution<'_, T> {
         if !below.is_empty() {
             return self.follow(below, steps, &[]);
         }
+        // The container's own properties come next among its children (page 98), `parent`
+        // among them (page 103), and no index is inferred below a climb (page 119).
+        if let Some(Up(up)) = self.property(Some(here), first)? {
+            // not a repair: `steps` holds `first`, so the steps after it are a range of it.
+            return self.follow_from(up, steps.get(1..).unwrap_or_default());
+        }
         let mut level = here;
         loop {
             self.budget.spend()?;
@@ -603,6 +653,8 @@ impl<T: Tree> Resolution<'_, T> {
                 let beside = self.levels(here, level)?;
                 return self.follow(found, steps, &beside);
             }
+            // A level's properties are among its children as its named nodes are (page 97).
+            self.property(parent, first)?;
             match parent {
                 Some(parent) => level = parent,
                 None => return Err(Unresolved::Nothing),
@@ -642,11 +694,74 @@ impl<T: Tree> Resolution<'_, T> {
         for (k, &step) in steps.iter().enumerate() {
             if k > 0 {
                 found = self.matching(at, step)?;
+                if found.is_empty()
+                    && let Some(Up(up)) = self.property(at, step)?
+                {
+                    // not a repair: `k` indexes `steps`, so the steps after it are a range of it.
+                    let after = steps.get(k.saturating_add(1)..).unwrap_or_default();
+                    return self.follow_from(up, after);
+                }
             }
             let index = self.index(&found, step, beside.get(k).copied())?;
             at = Some(self.choose(&found, index)?);
         }
         at.ok_or(Unresolved::Nothing)
+    }
+
+    /// The steps of an unqualified expression that follow a `parent` step, from the node it
+    /// climbed to (the top level for `None`). Page 119's inference lines a step up with the
+    /// container's own name level by level, and a climb breaks that line, so an unstated index
+    /// is `[0]` here and a relative one moves from `[0]`.
+    fn follow_from(
+        &mut self,
+        mut at: Option<T::Node>,
+        steps: &[Step<'_>],
+    ) -> Result<T::Node, Unresolved> {
+        for &step in steps {
+            let found = self.matching(at, step)?;
+            if found.is_empty()
+                && let Some(Up(up)) = self.property(at, step)?
+            {
+                at = up;
+                continue;
+            }
+            let index = self.index(&found, step, None)?;
+            at = Some(self.choose(&found, index)?);
+        }
+        at.ok_or(Unresolved::Declined(Construct::Property))
+    }
+
+    /// What a step that matches no node among `at`'s children names among its properties (pages
+    /// 97–99): `parent`, the node above (page 103), as [`Up`]; a property chapter 17 gives `at`'s
+    /// class, declined as [`Construct::Property`]; and otherwise nothing, `None`. A property is
+    /// one node, so an index other than `[0]` on it names nothing (page 97: "it is never
+    /// necessary to use array-subscripting when referring to attributes"). `xfa`, above the top
+    /// level, is another DOM (page 91).
+    fn property(
+        &mut self,
+        at: Option<T::Node>,
+        step: Step<'_>,
+    ) -> Result<Option<Up<T::Node>>, Unresolved> {
+        self.budget.spend()?;
+        let one = matches!(step.index, Index::Unstated | Index::At(0));
+        if step.name == PARENT {
+            let node = at.ok_or(Unresolved::Declined(Construct::AnotherDom))?;
+            return if one {
+                Ok(Some(Up(self.tree.parent(node))))
+            } else {
+                Err(Unresolved::Nothing)
+            };
+        }
+        match at {
+            Some(node) if properties::is_property(self.tree.class(node), step.name) => {
+                if one {
+                    Err(Unresolved::Declined(Construct::Property))
+                } else {
+                    Err(Unresolved::Nothing)
+                }
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The index of `step` among its matches `found`, `level` the node at its level of the
@@ -1257,6 +1372,144 @@ mod tests {
     /// shortcut (page 91), `..` (page 103), `[*]` and predicates (pages 100–101), a relative
     /// index in a qualified expression (page 120), a call such as page 227's `som(...)`, a `proto`, and an expression past
     /// the bound on its length.
+    /// Page 114, Example 3.37: `$.Total_Price` from Detail is Detail's own field, and "$.parent",
+    /// "$.parent.parent" climb levels "all the way to the root" — the template object above the
+    /// top-level subform, which no layout targets (page 360), and `xfa` above it another DOM.
+    /// Unqualified, `parent` is the container's own property (page 103); an explicitly named
+    /// child called `parent` wins (page 98); a property is one node, so `[1]` names nothing.
+    #[test]
+    fn example_3_37_and_page_103_parent_climbs() {
+        let t = template(
+            "<template><subform name=\"Receipt\"><subform name=\"Detail\"><field \
+             name=\"Total_Price\"/><draw name=\"D\"/></subform><field name=\"Total_Price\"/>\
+             <subform name=\"Odd\"><field name=\"parent\"/></subform></subform></template>",
+        );
+        let detail = at(&t, "Receipt.Detail");
+        let field = |path: &str| Ok(SomNode::Container(at(&t, path)));
+        assert_eq!(
+            t.resolve_from(detail, "$.Total_Price"),
+            field("Receipt.Detail.Total_Price")
+        );
+        for expression in [
+            "$.parent.Total_Price",
+            "parent.Total_Price",
+            "$.D.parent.parent.Total_Price",
+            "$template.Receipt.Detail.parent.Total_Price",
+            "$.parent.parent.Receipt.Total_Price",
+            "$.#parent.Total_Price",
+        ] {
+            assert_eq!(
+                t.resolve_from(detail, expression),
+                field("Receipt.Total_Price"),
+                "{expression}"
+            );
+        }
+        assert_eq!(
+            t.resolve_from(detail, "$.parent.parent"),
+            Err(Unresolved::Declined(Construct::Property))
+        );
+        assert_eq!(
+            t.resolve_from(detail, "$.parent.parent.parent"),
+            Err(Unresolved::Declined(Construct::AnotherDom))
+        );
+        assert_eq!(
+            t.resolve_from(detail, "$.parent[1]"),
+            Err(Unresolved::Nothing)
+        );
+        let odd = at(&t, "Receipt.Odd");
+        assert_eq!(t.resolve_from(odd, "$.parent"), field("Receipt.Odd.parent"));
+        assert_eq!(t.resolve_from(odd, "$.#parent"), field("Receipt"));
+    }
+
+    /// Page 103: `$data.Receipt.Detail[1].parent.Tax` "is equivalent to" `$data.Receipt.Tax`,
+    /// and the facility "works in any DOM": over the Form DOM's instances, as unqualified.
+    #[test]
+    fn page_103_parent_over_the_form_dom() {
+        let t = template(
+            "<template><subform name=\"Receipt\"><subform name=\"Detail\"><occur \
+             initial=\"2\" max=\"-1\"/><field name=\"Units\"/></subform><field \
+             name=\"Tax\"/></subform></template>",
+        );
+        let form = FormDom::merge(&t, None, &MergeOptions::default()).expect("merges");
+        let root = *form.roots().first().expect("a root");
+        let instance = |path: &str| match form.resolve_from(&t, root, path) {
+            Ok(FormSomNode::Instance(at)) => at,
+            other => panic!("{path}: {other:?}"),
+        };
+        let tax = Ok(FormSomNode::Instance(instance("$form.Receipt.Tax")));
+        let units = instance("$form.Receipt.Detail[1].Units");
+        for expression in [
+            "$form.Receipt.Detail[1].parent.Tax",
+            "Detail[1].parent.Tax",
+            "$.parent.parent.Tax",
+        ] {
+            assert_eq!(
+                form.resolve_from(&t, units, expression),
+                tax,
+                "{expression}"
+            );
+        }
+        assert_eq!(
+            form.resolve_from(&t, units, "parent"),
+            Ok(FormSomNode::Instance(instance("$form.Receipt.Detail[1]")))
+        );
+        assert_eq!(
+            form.resolve_from(&t, units, "$.parent.parent.parent"),
+            Err(Unresolved::Declined(Construct::Property))
+        );
+    }
+
+    /// Pages 98–99, Examples 3.18 and 3.19: `$template.Detail.x` is the field named `x`, while
+    /// `$template.Detail.#x` is the attribute, and `$template.Detail.#name` the property `name`
+    /// beside a field named `name` — values, not objects to lay out to (page 360). A property the
+    /// template does not state is one all the same (chapter 17's syntax summary), and a scripting
+    /// property chapter 17 does not list is none the template holds.
+    #[test]
+    fn examples_3_18_and_3_19_properties_and_name_clashes() {
+        let t = template(
+            "<template><subform name=\"Detail\" x=\"7.76mm\" y=\"6.17mm\"><field \
+             name=\"x\"/><field name=\"y\"/><field name=\"name\"/></subform></template>",
+        );
+        let detail = at(&t, "Detail");
+        let x = at(&t, "Detail.x");
+        assert_eq!(
+            t.resolve_from(detail, "$template.Detail.x"),
+            Ok(SomNode::Container(x))
+        );
+        assert_eq!(
+            t.resolve_from(detail, "$template.Detail.name"),
+            Ok(SomNode::Container(at(&t, "Detail.name")))
+        );
+        for expression in [
+            "$template.Detail.#x",
+            "$template.Detail.#name",
+            "$.w",
+            "$.border",
+            "$.occur.max",
+            "occur",
+            "#x",
+        ] {
+            assert_eq!(
+                t.resolve_from(detail, expression),
+                Err(Unresolved::Declined(Construct::Property)),
+                "{expression}"
+            );
+        }
+        // From the field `x`, page 114 reaches `occur` at Detail's level, among its properties.
+        assert_eq!(
+            t.resolve_from(x, "occur"),
+            Err(Unresolved::Declined(Construct::Property))
+        );
+        assert_eq!(
+            t.resolve_from(detail, "$.rawValue"),
+            Err(Unresolved::Nothing)
+        );
+        assert_eq!(
+            t.resolve_from(detail, "$.border[1]"),
+            Err(Unresolved::Nothing)
+        );
+    }
+
     #[test]
     fn what_is_not_followed_is_declined_by_name() {
         let t =
