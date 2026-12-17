@@ -276,7 +276,8 @@ public:
     /// drawn in different weights of the same platform colour. `highlights` is Annex O's, which
     /// says how the document was opened rather than what is being done to it now.
     void setShapes(QVector<QtQuad> selection, QVector<QtQuad> matches, QVector<QtQuad> highlights,
-                   QVector<QtQuad> focus, QVector<QPointF> measuring, qreal scale);
+                   QVector<QtQuad> focus, QVector<QPointF> measuring, QVector<QtQuad> held,
+                   qreal scale);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -292,6 +293,8 @@ private:
     /// host's and what they look like is this platform's; Query::Measure answers what they mean
     /// and never sees a pixel of this. ADR 1264.
     QVector<QPointF> measuring_;
+    /// The annotation a person holds to delete, move or resize, with a handle at each corner.
+    QVector<QtQuad> held_;
     qreal scale_ = 1.0;
 };
 

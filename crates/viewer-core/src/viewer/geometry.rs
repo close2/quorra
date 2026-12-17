@@ -93,6 +93,41 @@ impl Viewer {
         Some((object, self.rect_quad(open, on, object)?))
     }
 
+    /// [`crate::Query::Annotation`]: the annotation a person takes hold of, and its `/Rect` as
+    /// shown, in device pixels — under a point, the last of `pdf_model::view::arrangeable_on`'s
+    /// whose rectangle holds it, that list being in §12.5.5's painting order; by object, on
+    /// whichever placed page now shows it.
+    pub(super) fn held_annotation(
+        &self,
+        open: &Open,
+        holding: crate::query::Holding,
+    ) -> Option<(ObjectId, [f32; 8])> {
+        let (page, annotation, rect) = match holding {
+            crate::query::Holding::At(at) => {
+                let (page, (x, y)) = self.user_space(open, at)?;
+                let placed = open.placed_page(page)?;
+                let (annotation, rect) =
+                    pdf_model::view::arrangeable_on(&open.document, placed, &open.view)
+                        .into_iter()
+                        .rev()
+                        .find(|(_, [x0, y0, x1, y1])| {
+                            (*x0..=*x1).contains(&x) && (*y0..=*y1).contains(&y)
+                        })?;
+                (page, annotation, rect)
+            }
+            crate::query::Holding::Object(object) => {
+                open.on_screen.iter().find_map(|on_screen| {
+                    let placed = open.placed_page(on_screen.page)?;
+                    pdf_model::view::arrangeable_on(&open.document, placed, &open.view)
+                        .into_iter()
+                        .find(|(id, _)| *id == object)
+                        .map(|(id, rect)| (on_screen.page, id, rect))
+                })?
+            }
+        };
+        Some((annotation, self.device_quad(open, page, rect)?))
+    }
+
     /// The placed page that carries `object` among its `/Annots`, where one does.
     fn placed_page_of(open: &Open, object: ObjectId) -> Option<usize> {
         open.on_screen

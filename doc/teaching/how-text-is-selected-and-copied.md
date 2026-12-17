@@ -378,7 +378,10 @@ button is down, `PointerAction::Dragged` from
 with `quorra_pointer`. GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
 its other window does; `quorra-confined`'s
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no
-drag. No host computes a character.
+drag. No host computes a character. One mode takes the press before the selection does: with `e`'s
+arranging mode on, a press and its drag are an annotation held, moved or resized
+(`viewer_host::Annotating`, `Query::Annotation`, ADR 8389), and no `Command::Pointer` anchors a
+selection until the mode is left.
 
 1. **The press anchors an empty selection.** `crates/viewer-core/src/viewer/pointer.rs::pointer`
    asks where in the text the point lands *before* anything the press changes — §12.5.5's down

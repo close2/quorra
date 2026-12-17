@@ -706,6 +706,13 @@ pub(crate) struct App {
     /// the standard describes the annotation and says nothing about how a person comes to make
     /// one.
     pub(crate) drawing: Option<Drawing>,
+    /// `e`'s mode: an annotation already on the page held, moved, resized and deleted.
+    ///
+    /// **`viewer_host::Annotating`'s, the same state the two toolkit windows keep**, used for its
+    /// arranging half alone: this window's free text is [`Self::drawing`], because its editor is
+    /// drawn on its own page, but holding an annotation is the same gesture in every window and
+    /// the same edits at its end (ADR 8389).
+    pub(crate) arranging: viewer_host::Annotating,
     /// Whether §8.11.4.5's print operation is running, which is what this window shows while it is.
     ///
     /// **This host prints by showing, and RFC 0004 names what it would take not to.** There is no
@@ -1030,6 +1037,7 @@ impl App {
             // needed to show page one, so the session is not asked for one until somebody copies.
             platform_clipboard: viewer_ui::clipboard::Clipboard::new(),
             drawing: None,
+            arranging: viewer_host::Annotating::default(),
             printing: false,
             separations,
             guidelines: false,

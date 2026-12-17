@@ -1051,6 +1051,8 @@ impl Window {
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::FreeText
+            | WindowAct::Arrange
+            | WindowAct::DeleteHeld
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument => return ActKind::of(act),

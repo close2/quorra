@@ -12,7 +12,7 @@
 use pdf_model::restriction::Operation;
 use pdf_syntax::{Document, Object, ObjectId};
 use viewer_core::{
-    Answer, Command, DocumentId, Edit, Event, Query, RestrictionLevel, RestrictionPolicy,
+    Answer, Command, DocumentId, Edit, Event, Holding, Query, RestrictionLevel, RestrictionPolicy,
     RestrictionScope, Viewer,
 };
 
@@ -311,4 +311,77 @@ fn table_167_bit_8_gates_a_resize_at_the_readers_level() {
         ((rect[2] - rect[0]) - 20.0).abs() > 1.0,
         "at off the reader's resize stands: {rect:?}"
     );
+}
+
+/// Where the note is on the screen, by object.
+fn held_quad(viewer: &Viewer) -> Option<[f32; 8]> {
+    match viewer.query(Query::Annotation(Holding::Object(NOTE))) {
+        Answer::Annotation { annotation, quad } => {
+            assert_eq!(annotation, NOTE);
+            Some(quad)
+        }
+        _ => None,
+    }
+}
+
+/// The middle of a quadrilateral.
+fn middle(quad: [f32; 8]) -> (f32, f32) {
+    (
+        (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0,
+        (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0,
+    )
+}
+
+/// `Query::Annotation` is the way in to the three edits: under a point inside the note's `/Rect`
+/// it answers the note, a point beside it answers nothing, and after a move it answers by object
+/// with the rectangle translated by the drag — Table 166's `/Rect` as the session shows it, the
+/// rectangle §12.5.5's Algorithm 8.1 draws the appearance into (ADR 8389).
+#[test]
+fn the_annotation_a_host_takes_hold_of_is_answered_where_it_now_is() {
+    let mut viewer = opened(fixture(0), None);
+    let quad = held_quad(&viewer).expect("the note is on the placed page");
+    let centre = middle(quad);
+    assert!(matches!(
+        viewer.query(Query::Annotation(Holding::At(centre))),
+        Answer::Annotation {
+            annotation: NOTE,
+            ..
+        }
+    ));
+    let beside = (centre.0 + 200.0, centre.1 + 200.0);
+    assert!(matches!(
+        viewer.query(Query::Annotation(Holding::At(beside))),
+        Answer::None
+    ));
+    viewer
+        .handle(Command::Edit(Edit::Move {
+            annotation: NOTE,
+            from: centre,
+            to: (centre.0 + 40.0, centre.1 + 20.0),
+        }))
+        .for_each(drop);
+    let moved = held_quad(&viewer).expect("the moved note is still held");
+    for (index, (after, before)) in moved.iter().zip(quad).enumerate() {
+        let by = if index % 2 == 0 { 40.0 } else { 20.0 };
+        assert!((after - before - by).abs() < 1e-2, "{quad:?} → {moved:?}");
+    }
+    viewer
+        .handle(Command::Edit(Edit::Delete { annotation: NOTE }))
+        .for_each(drop);
+    assert_eq!(held_quad(&viewer), None, "a deleted note is held nowhere");
+}
+
+/// §8.11.3.1, NOTE 2: "Tools to select and move annotations need to honour the current on-screen
+/// visibility of annotations". Table 167's bit 2, `Hidden`, takes the note off the screen, so
+/// nothing is taken hold of where it is.
+#[test]
+fn a_hidden_annotation_is_not_taken_hold_of() {
+    let shown = opened(fixture(0), None);
+    let centre = middle(held_quad(&shown).expect("the shown note is held"));
+    let hidden = opened(fixture(1 << 1), None);
+    assert!(matches!(
+        hidden.query(Query::Annotation(Holding::At(centre))),
+        Answer::None
+    ));
+    assert_eq!(held_quad(&hidden), None);
 }

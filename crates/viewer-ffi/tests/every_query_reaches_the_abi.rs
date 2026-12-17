@@ -103,6 +103,8 @@ fn entry_points(query: &Query<'_>) -> &'static [&'static str] {
         Query::LogicalSelection => &["quorra_selection_copy_text"],
         Query::Focus => &["quorra_focused_annotation"],
         Query::Screen(_) => &["quorra_screen_quad"],
+        Query::Annotation(viewer_core::Holding::At(_)) => &["quorra_annotation_at"],
+        Query::Annotation(viewer_core::Holding::Object(_)) => &["quorra_annotation_quad"],
         Query::Highlight => &["quorra_highlight_quads"],
         Query::Popups => &[
             "quorra_popups_read",
@@ -209,6 +211,7 @@ fn every_query() -> Vec<Query<'static>> {
         Query::LogicalSelection,
         Query::Focus,
         Query::Screen(pdf_syntax::ObjectId::new(1, 0)),
+        Query::Annotation(viewer_core::Holding::At(at)),
         Query::Highlight,
         Query::Popups,
         Query::Selection,

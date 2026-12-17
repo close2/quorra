@@ -222,6 +222,8 @@ pub const ENTRIES: &[Entry] = &[
     key(Heading::Edit, "Highlight the selection", Key::H),
     key(Heading::Edit, "Strike out the selection", Key::K),
     key(Heading::Edit, "Free text annotation", Key::T),
+    key(Heading::Edit, "Hold an annotation", Key::E),
+    key(Heading::Edit, "Delete the held annotation", Key::Delete),
     files(
         Heading::Edit,
         "Attach a file to the document…",
@@ -446,6 +448,8 @@ mod tests {
             ("Highlight the selection", "Highlight"),
             ("Strike out the selection", "StrikeOut"),
             ("Free text annotation", "Window(FreeText)"),
+            ("Hold an annotation", "Window(Arrange)"),
+            ("Delete the held annotation", "Window(DeleteHeld)"),
             ("Zoom in", "zoom: In"),
             ("Zoom out", "zoom: Out"),
             ("Fit the page", "zoom: FitPage"),

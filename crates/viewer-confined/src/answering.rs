@@ -79,6 +79,10 @@ pub(crate) fn check(query: Query<'_>, reply: &Reply) -> Result<(), &'static str>
         ),
         Query::Focus => (matches!(reply, Reply::Focus { .. }), "Reply::Focus"),
         Query::Screen(_) => (matches!(reply, Reply::Screen(_)), "Reply::Screen"),
+        Query::Annotation(_) => (
+            matches!(reply, Reply::Annotation { .. }),
+            "Reply::Annotation",
+        ),
         Query::Highlight => (matches!(reply, Reply::Highlighted(_)), "Reply::Highlighted"),
         Query::Popups => (matches!(reply, Reply::Popups(_)), "Reply::Popups"),
         Query::Selection => (matches!(reply, Reply::Selected { .. }), "Reply::Selected"),

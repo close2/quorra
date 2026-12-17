@@ -784,13 +784,14 @@ ChromeOverlay::ChromeOverlay(QWidget* parent) : QWidget(parent)
 
 void ChromeOverlay::setShapes(QVector<QtQuad> selection, QVector<QtQuad> matches,
                               QVector<QtQuad> highlights, QVector<QtQuad> focus,
-                              QVector<QPointF> measuring, qreal scale)
+                              QVector<QPointF> measuring, QVector<QtQuad> held, qreal scale)
 {
     selection_ = std::move(selection);
     matches_ = std::move(matches);
     highlights_ = std::move(highlights);
     focus_ = std::move(focus);
     measuring_ = std::move(measuring);
+    held_ = std::move(held);
     scale_ = scale > 0.0 ? scale : 1.0;
     update();
 }
@@ -798,7 +799,7 @@ void ChromeOverlay::setShapes(QVector<QtQuad> selection, QVector<QtQuad> matches
 void ChromeOverlay::paintEvent(QPaintEvent*)
 {
     if (selection_.isEmpty() && matches_.isEmpty() && highlights_.isEmpty() && focus_.isEmpty()
-        && measuring_.isEmpty()) {
+        && measuring_.isEmpty() && held_.isEmpty()) {
         return;
     }
     QPainter painter(this);
@@ -877,6 +878,21 @@ void ChromeOverlay::paintEvent(QPaintEvent*)
     painter.setPen(QPen(accentOf(colours).colour, 2.0));
     for (const QtQuad& quad : focus_) {
         painter.drawPath(pathOf(quad, scale_));
+    }
+    // The annotation a person holds: its outline and a square at each corner, where a drag
+    // resizes it. The square's side is twice viewer_host::annotating::GRIP, in device pixels.
+    painter.setPen(QPen(accentOf(colours).colour, 1.0));
+    for (const QtQuad& quad : held_) {
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(pathOf(quad, scale_));
+        painter.setBrush(accentOf(colours).colour);
+        const qreal side = 10.0 / scale_;
+        const float corners[4][2] = {{quad.x0, quad.y0}, {quad.x1, quad.y1}, {quad.x2, quad.y2},
+                                     {quad.x3, quad.y3}};
+        for (const auto& corner : corners) {
+            const QPointF at(corner[0] / scale_, corner[1] / scale_);
+            painter.drawRect(QRectF(at.x() - side / 2.0, at.y() - side / 2.0, side, side));
+        }
     }
 }
 
@@ -3059,8 +3075,12 @@ void MainWindow::applyUpdates()
             measuring.push_back(QPointF(static_cast<qreal>(traced[index]),
                                         static_cast<qreal>(traced[index + 1])));
         }
+        QVector<QtQuad> held;
+        for (const QtQuad& quad : host_->held()) {
+            held.push_back(quad);
+        }
         page_->chrome()->setShapes(std::move(selection), std::move(matches), std::move(highlights),
-                                   std::move(focus), std::move(measuring),
+                                   std::move(focus), std::move(measuring), std::move(held),
                                    page_->devicePixelRatioF());
     }
     if (update.documents) {

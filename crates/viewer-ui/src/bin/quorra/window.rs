@@ -26,6 +26,48 @@ use crate::typing::Drawing;
 use viewer_host::Clock;
 
 impl App {
+    /// One pointer event of `e`'s mode at `at`, through `viewer_host::Annotating`: the edit it
+    /// ends with sent, and the outline redrawn (ADR 8389).
+    pub(crate) fn arrange(&mut self, at: (f32, f32), action: PointerAction) {
+        if let viewer_host::Placed::Arranged(Some(command)) =
+            self.arranging.pointer(&self.viewer, at, action)
+        {
+            self.dispatch(command);
+        }
+        self.redraw();
+    }
+
+    /// The pointer moved: while `e`'s mode holds a drag, the outline follows it.
+    pub(crate) fn arranging_dragged(&mut self) {
+        if self.dragging && self.arranging.is_arranging() {
+            self.arrange(self.on_page(self.cursor), PointerAction::Dragged);
+        }
+    }
+
+    /// `e`, and Delete: the mode toggled, or the held annotation deleted.
+    fn arranging_act(&mut self, act: viewer_host::WindowAct) {
+        if matches!(act, viewer_host::WindowAct::DeleteHeld) {
+            match self.arranging.delete_held() {
+                Some(command) => self.dispatch(command),
+                None => println!("note: {}", viewer_host::annotating::NOTHING_HELD),
+            }
+        } else {
+            println!("note: {}", self.arranging.toggle_arranging());
+            self.drawing = None;
+        }
+        self.redraw();
+    }
+
+    /// Escape while `e`'s mode is on: it lets go, and the selection stays. Whether it was on.
+    fn let_go_of_annotations(&mut self) -> bool {
+        let arranging = self.arranging.let_go();
+        if arranging {
+            println!("note: the page's annotations are let go");
+            self.redraw();
+        }
+        arranging
+    }
+
     /// One end of a click on the page, at a point of the page's own viewport.
     ///
     /// **What a click *is* on this host, in one place rather than in the mouse handler.** It is
@@ -40,6 +82,19 @@ impl App {
     /// screen reader's click cannot become a *different* click from a person's by drifting from
     /// it (ADR 0425).
     pub(crate) fn click_page(&mut self, at: (f32, f32), element: ElementState) {
+        // `e`'s mode takes the press as §12.9's does: a person holding annotations has not said
+        // "follow the link underneath" (ADR 8389).
+        if self.arranging.is_arranging() {
+            let pressed = element == ElementState::Pressed;
+            self.dragging = pressed;
+            let action = if pressed {
+                PointerAction::Pressed
+            } else {
+                PointerAction::Released
+            };
+            self.arrange(at, action);
+            return;
+        }
         // §12.9's mode takes the press before the text selection does, which is the one thing it
         // takes away: the two gestures are the same gesture and a window cannot tell them apart
         // from the pointer alone (ADR 1191).
@@ -632,6 +687,9 @@ impl App {
             if self.stop_the_sound() || pictures {
                 return;
             }
+            if self.let_go_of_annotations() {
+                return;
+            }
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -870,6 +928,9 @@ impl App {
             viewer_host::WindowAct::FetchRevocation => self.fetch_revocation(),
             viewer_host::WindowAct::SaveRevocation => self.dispatch(Command::SaveRevocation),
             viewer_host::WindowAct::SignedRevision => self.show_signed_revision(),
+            viewer_host::WindowAct::Arrange | viewer_host::WindowAct::DeleteHeld => {
+                self.arranging_act(act);
+            }
             viewer_host::WindowAct::FreeText => {
                 self.drawing = if self.drawing.is_some() {
                     println!("note: not drawing a free text annotation after all");
@@ -950,6 +1011,7 @@ fn press(key: &Key<&str>) -> Option<viewer_host::Key> {
     use viewer_host::Key as Stated;
     Some(match *key {
         Key::Named(NamedKey::Escape) => Stated::Escape,
+        Key::Named(NamedKey::Delete) => Stated::Delete,
         Key::Named(NamedKey::Tab) => Stated::Tab,
         Key::Named(NamedKey::Space) => Stated::Space,
         Key::Named(NamedKey::Enter) => Stated::Enter,
@@ -984,6 +1046,7 @@ fn character(text: &str) -> Option<viewer_host::Key> {
         'a' => Stated::A,
         'b' => Stated::B,
         'c' => Stated::C,
+        'e' => Stated::E,
         'f' => Stated::F,
         'h' => Stated::H,
         'k' => Stated::K,
@@ -1316,6 +1379,7 @@ mod tests {
                 Stated::A => Key::Character("a"),
                 Stated::B => Key::Character("b"),
                 Stated::C => Key::Character("c"),
+                Stated::E => Key::Character("e"),
                 Stated::F => Key::Character("f"),
                 Stated::H => Key::Character("h"),
                 Stated::K => Key::Character("k"),
@@ -1336,6 +1400,7 @@ mod tests {
                 Stated::Slash => Key::Character("/"),
                 Stated::Question => Key::Character("?"),
                 Stated::Escape => Key::Named(NamedKey::Escape),
+                Stated::Delete => Key::Named(NamedKey::Delete),
                 Stated::Tab => Key::Named(NamedKey::Tab),
                 Stated::Space => Key::Named(NamedKey::Space),
                 Stated::Enter => Key::Named(NamedKey::Enter),

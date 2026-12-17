@@ -47,6 +47,12 @@ impl Host {
             if self.state.sounds.stop() || pictures {
                 return;
             }
+            // Holding an annotation takes Escape next: it lets go, and the selection stays.
+            if self.state.showing.annotating.let_go() {
+                self.say("the page's annotations are let go");
+                self.update.chrome = true;
+                return;
+            }
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -253,6 +259,22 @@ impl Host {
             viewer_host::WindowAct::FreeText => {
                 let said = self.state.showing.annotating.toggle_free_text();
                 self.say(said);
+                self.update.chrome = true;
+            }
+            // An annotation already on the page is held, moved, resized and deleted by
+            // `viewer_host::Annotating`'s gesture; the edits and their restriction are the core's
+            // (ADR 8389).
+            viewer_host::WindowAct::Arrange => {
+                let said = self.state.showing.annotating.toggle_arranging();
+                self.say(said);
+                self.update.chrome = true;
+            }
+            viewer_host::WindowAct::DeleteHeld => {
+                match self.state.showing.annotating.delete_held() {
+                    Some(command) => self.dispatch(command),
+                    None => self.say(viewer_host::annotating::NOTHING_HELD),
+                }
+                self.update.chrome = true;
             }
             // §7.6.4.2's bit 3, and then RFC 0004 §6's preview — which is what this host has
             // (ADRs 1180, 2157).

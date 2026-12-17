@@ -224,7 +224,9 @@ internal static partial class Native
     internal const uint QUORRA_KEY_PAGE_UP = 31;
     internal const uint QUORRA_KEY_PAGE_DOWN = 32;
     internal const uint QUORRA_KEY_B = 33;
-    internal const uint QUORRA_KEY_COUNT = 34;
+    internal const uint QUORRA_KEY_E = 34;
+    internal const uint QUORRA_KEY_DELETE = 35;
+    internal const uint QUORRA_KEY_COUNT = 36;
 
     internal const uint QUORRA_ACT_NOTHING = 0;
     internal const uint QUORRA_ACT_SAY = 1;
@@ -255,7 +257,9 @@ internal static partial class Native
     internal const uint QUORRA_ACT_FETCH_REVOCATION = 26;
     internal const uint QUORRA_ACT_SAVE_REVOCATION = 27;
     internal const uint QUORRA_ACT_STOP_ARCHIVE = 28;
-    internal const uint QUORRA_ACT_COUNT = 29;
+    internal const uint QUORRA_ACT_ARRANGE = 29;
+    internal const uint QUORRA_ACT_DELETE_HELD = 30;
+    internal const uint QUORRA_ACT_COUNT = 31;
 
     internal const uint QUORRA_CONTROL_ENTRY = 0;
     internal const uint QUORRA_CONTROL_CHECK = 1;

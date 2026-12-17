@@ -108,6 +108,24 @@ impl<'a> Reads<'a> {
         }
     }
 
+    /// The annotation a person takes hold of to delete, move or resize — under a point in device
+    /// pixels, or by object — and its `/Rect` as shown, in device pixels of the viewport.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where none is under the point, or the object is on no page now placed.
+    pub fn annotation(
+        &self,
+        holding: viewer_core::Holding,
+    ) -> Result<((u32, u16), [f32; 8]), Status> {
+        match self.viewer.query(Query::Annotation(holding)) {
+            Answer::Annotation { annotation, quad } => {
+                Ok(((annotation.number, annotation.generation), quad))
+            }
+            _ => Err(Status::NoAnswer),
+        }
+    }
+
     /// §12.7's fields with a widget on the page being shown.
     ///
     /// # Errors

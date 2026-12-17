@@ -389,7 +389,9 @@ extern "C" {
 #define QUORRA_KEY_PAGE_UP    31u
 #define QUORRA_KEY_PAGE_DOWN  32u
 #define QUORRA_KEY_B          33u
-#define QUORRA_KEY_COUNT 34u
+#define QUORRA_KEY_E          34u
+#define QUORRA_KEY_DELETE     35u
+#define QUORRA_KEY_COUNT 36u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -428,7 +430,9 @@ extern "C" {
 #define QUORRA_ACT_FETCH_REVOCATION   26u
 #define QUORRA_ACT_SAVE_REVOCATION    27u
 #define QUORRA_ACT_STOP_ARCHIVE       28u
-#define QUORRA_ACT_COUNT 29u
+#define QUORRA_ACT_ARRANGE            29u
+#define QUORRA_ACT_DELETE_HELD        30u
+#define QUORRA_ACT_COUNT 31u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per
@@ -1741,6 +1745,15 @@ int32_t quorra_focused_annotation(const quorra_viewer *viewer, uint32_t *number,
    where no page now placed carries it. `quad` takes eight floats, as quorra_quads_get's. */
 int32_t quorra_screen_quad(const quorra_viewer *viewer, uint32_t number, uint16_t generation,
                          float *quad);
+/* The annotation a person takes hold of to delete, move or resize: the one on top under (x, y),
+   on the screen for a person and not a popup or a widget, with its /Rect as shown. QUORRA_NO_ANSWER
+   where none is there. `quad` takes eight floats, as quorra_quads_get's; the other two may be NULL. */
+int32_t quorra_annotation_at(const quorra_viewer *viewer, float x, float y, uint32_t *number,
+                           uint16_t *generation, float *quad);
+/* Where the annotation a person holds now is, after an edit or a scroll. QUORRA_NO_ANSWER where it
+   is on no page now placed. */
+int32_t quorra_annotation_quad(const quorra_viewer *viewer, uint32_t number, uint16_t generation,
+                             float *quad);
 
 /* ------------------------------------------------------------------------------------------- */
 /* §12.7's form, as controls a caller builds rather than as pixels off the raster.                */

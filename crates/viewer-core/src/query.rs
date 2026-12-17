@@ -14,6 +14,15 @@ use pdf_syntax::ObjectId;
 use crate::command::Viewing;
 use crate::viewer::DocumentId;
 
+/// Which annotation [`Query::Annotation`] asks about.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Holding {
+    /// The one on top under a point, in device pixels from the viewport's top-left corner.
+    At((f32, f32)),
+    /// This one, wherever it now is.
+    Object(ObjectId),
+}
+
 /// A question about the viewer's state.
 ///
 /// The lifetime is [`Query::Find`]'s alone: a search takes a string a host already has, and
@@ -323,6 +332,19 @@ pub enum Query<'a> {
         /// Device pixels from the viewport's top-left corner, as [`Query::FieldAt`] takes.
         at: (f32, f32),
     },
+    /// The annotation a person takes hold of to delete, move or resize it, and where it is.
+    ///
+    /// **The way in to [`crate::Edit::Delete`], [`crate::Edit::Move`] and
+    /// [`crate::Edit::Resize`]**, which name an annotation by object: a host asks at the press
+    /// for the one under the pointer, then by object for where it now is, after each edit and on
+    /// every scroll, to draw the selection and its handles in its own colour. The rectangle is
+    /// Table 166's `/Rect` as this session shows it — moved and resized where a person did —
+    /// which is the rectangle §12.5.5's Algorithm 8.1 fits the appearance into.
+    ///
+    /// Answered by `pdf_model::view::arrangeable_on`: an annotation on the screen for a person
+    /// (§8.11.3.1's NOTE 2), not a `Popup` or a `Widget`. [`Answer::None`] where none is under
+    /// the point, or where the object is on no page now placed.
+    Annotation(Holding),
     /// §12.9's measurement: what a path a person traced across the page comes to.
     ///
     /// Viewport points, in the order they were put down. Two of them are the measurement §12.9.1
@@ -797,6 +819,15 @@ pub enum Answer<'a> {
         annotation: ObjectId,
         /// What it says. Empty for one a person has just drawn and not yet typed into.
         text: String,
+    },
+    /// [`Query::Annotation`]'s annotation, and its rectangle as `[x0, y0, … x3, y3]` in device
+    /// pixels of the viewport, corners in [`Selected::quads`]' order: top left, top right, bottom
+    /// right, bottom left of the page's unrotated rectangle.
+    Annotation {
+        /// The object, which the edits name it by.
+        annotation: ObjectId,
+        /// Its `/Rect`, in device pixels.
+        quad: [f32; 8],
     },
     /// Where a string occurs, one entry per occurrence in the order they are shown.
     ///

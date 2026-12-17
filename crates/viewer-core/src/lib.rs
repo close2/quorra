@@ -138,8 +138,8 @@ pub use pdf_model::view::Entered;
 /// not have to name the crate that reads them to show.
 pub use pdf_syntax::HandlerCipher;
 pub use query::{
-    Answer, FormField, FormWidget, FrameView, Layer, PageGeometry, PageReadback, PageReports,
-    PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, Tagging,
+    Answer, FormField, FormWidget, FrameView, Holding, Layer, PageGeometry, PageReadback,
+    PageReports, PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, Tagging,
 };
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;

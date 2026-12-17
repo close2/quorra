@@ -286,6 +286,10 @@ pub(crate) struct Chrome {
     /// sees a pixel of this. Drawn over everything else, because it is the one shape a person is
     /// making rather than one the document or a search put there (ADR 1264).
     measuring: Vec<[f32; 2]>,
+    /// The annotation a person holds to delete, move or resize, as `viewer_host::Annotating`
+    /// outlines it — where it is, or where the drag in progress would put it — in the same pixels.
+    /// Its handles are this platform's to draw (ADR 8389).
+    held: Option<[f32; 8]>,
     /// Device pixels per logical pixel, because GTK draws in logical ones.
     scale: f64,
 }

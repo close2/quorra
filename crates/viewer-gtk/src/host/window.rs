@@ -40,6 +40,7 @@ impl Host {
             chrome.highlights = highlights;
             chrome.focus = focus;
             chrome.measuring = self.state.showing.measuring.points().to_vec();
+            chrome.held = self.state.showing.annotating.outline(&self.state.viewer);
             chrome.scale = self.scale;
         }
         self.ui.chrome.queue_draw();
@@ -807,7 +808,36 @@ fn draw_chrome(
         trace_quad(cr, quad, scale);
         cr.stroke()?;
     }
+    if let Some(quad) = chrome.held {
+        draw_held(cr, colour, quad, scale)?;
+    }
     Ok(())
+}
+
+/// The held annotation: its outline and a square at each corner, the corners being where a drag
+/// resizes it (`viewer_host::annotating::GRIP`). Solid, as the measuring path is, because it is a
+/// shape a person is handling (ADR 8389).
+fn draw_held(
+    cr: &gtk4::cairo::Context,
+    colour: gtk4::gdk::RGBA,
+    quad: [f32; 8],
+    scale: f64,
+) -> Result<(), gtk4::cairo::Error> {
+    cr.set_source_rgba(
+        f64::from(colour.red()),
+        f64::from(colour.green()),
+        f64::from(colour.blue()),
+        0.9,
+    );
+    cr.set_line_width(1.0);
+    trace_quad(cr, quad, scale);
+    cr.stroke()?;
+    let side = 2.0 * f64::from(viewer_host::annotating::GRIP) / scale;
+    for corner in quad.as_chunks::<2>().0 {
+        let (x, y) = (f64::from(corner[0]) / scale, f64::from(corner[1]) / scale);
+        cr.rectangle(x - side / 2.0, y - side / 2.0, side, side);
+    }
+    cr.fill()
 }
 
 /// One `[x0, y0, … x3, y3]` in device pixels, as a closed path in logical ones.

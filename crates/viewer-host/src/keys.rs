@@ -155,6 +155,9 @@ pub enum Key {
     B,
     /// The letter `c` — §14.8.2.5's copy.
     C,
+    /// The letter `e` — take hold of an annotation on the page, to delete, move or resize it
+    /// ([`crate::annotating`], ADR 8389).
+    E,
     /// The letter `f` — the find bar.
     F,
     /// The letter `h` — §12.5.6.10's highlight.
@@ -196,6 +199,8 @@ pub enum Key {
     Question,
     /// Escape.
     Escape,
+    /// Delete — the held annotation deleted ([`crate::annotating`], ADR 8389).
+    Delete,
     /// Tab — §12.5.1's own key.
     Tab,
     /// The space bar.
@@ -231,6 +236,7 @@ impl Key {
         Self::A,
         Self::B,
         Self::C,
+        Self::E,
         Self::F,
         Self::H,
         Self::K,
@@ -251,6 +257,7 @@ impl Key {
         Self::Slash,
         Self::Question,
         Self::Escape,
+        Self::Delete,
         Self::Tab,
         Self::Space,
         Self::Enter,
@@ -406,6 +413,15 @@ pub enum WindowAct {
     FitControls,
     /// Arm §12.5.6.6's free-text drag: the next drag on the page draws the annotation's rectangle.
     FreeText,
+    /// Start or stop taking hold of the page's annotations ([`crate::Annotating::toggle_arranging`]):
+    /// while it is on, a press holds the annotation under it, a drag moves it and a corner's drag
+    /// resizes it. A window act because the mode, the handles and the drag are chrome; what
+    /// crosses the boundary is `viewer_core::Edit::Move` or `viewer_core::Edit::Resize` at the
+    /// release (ADR 8389).
+    Arrange,
+    /// Delete the annotation held ([`crate::Annotating::delete_held`]), which only the window
+    /// knows; with none held the window says so.
+    DeleteHeld,
     /// Start or stop §12.9's measuring: while it is on, presses on the page put down points.
     ///
     /// **A window act rather than a [`Command`]**, and it is the clearest case in this half of
@@ -667,6 +683,11 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         // the question this asks is held as the trusted lists' is (ADR 4216).
         Key::R if shift => Meaning::Window(WindowAct::FetchRevocation),
         Key::T => Meaning::Window(WindowAct::FreeText),
+        // Taking hold of an annotation, on the first letter of "edit" and on no modifier: no
+        // clause names a key, and `a`, `m` and `s` — "arrange", "move", "select" — are bound
+        // (ADR 8389). Delete deletes what is held, and nothing where nothing is.
+        Key::E => Meaning::Window(WindowAct::Arrange),
+        Key::Delete => Meaning::Window(WindowAct::DeleteHeld),
         // §12.9's measuring, on the letter it is named after and on no modifier: the clause
         // names no key, and the three letters a measurement could be called after — `m`, `d` for
         // a distance, `u` for units — leave only this one that nothing else binds.
@@ -967,6 +988,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             38 => Key::A,
             56 => Key::B,
             54 => Key::C,
+            26 => Key::E,
             41 => Key::F,
             43 => Key::H,
             45 => Key::K,
@@ -987,6 +1009,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x41 => Key::A,
             0x42 => Key::B,
             0x43 => Key::C,
+            0x45 => Key::E,
             0x46 => Key::F,
             0x48 => Key::H,
             0x4b => Key::K,
@@ -1084,6 +1107,7 @@ mod tests {
                 Key::A
                 | Key::B
                 | Key::C
+                | Key::E
                 | Key::F
                 | Key::H
                 | Key::K
@@ -1104,6 +1128,7 @@ mod tests {
                 | Key::Slash
                 | Key::Question
                 | Key::Escape
+                | Key::Delete
                 | Key::Tab
                 | Key::Space
                 | Key::Enter
@@ -1124,7 +1149,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            34,
+            36,
             "the list is the enumeration, and no shorter"
         );
     }

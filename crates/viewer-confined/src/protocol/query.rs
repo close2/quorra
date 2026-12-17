@@ -92,6 +92,10 @@ mod query_kind {
     // Whether a save would read the typing language. It crosses because the worker holds the
     // document's claim and the person's edits; the window holds the person it asks (ADR 5125).
     pub(in crate::protocol) const SAVE_READS_TYPING_LANGUAGE: u8 = 45;
+    // `viewer_core::Query::Annotation`, by a point and by an object: what a person takes hold of
+    // to delete, move or resize, asked by the window that draws the handles.
+    pub(in crate::protocol) const ANNOTATION_AT: u8 = 46;
+    pub(in crate::protocol) const ANNOTATION_OBJECT: u8 = 47;
 }
 
 /// Encodes one question.
@@ -179,6 +183,12 @@ pub(crate) fn encode_query(query: Query<'_>) -> Result<Vec<u8>, Uncarried> {
         }
         Query::Screen(object) => {
             writer.u8(k::SCREEN).object(object);
+        }
+        Query::Annotation(viewer_core::Holding::At(at)) => {
+            writer.u8(k::ANNOTATION_AT).point(at);
+        }
+        Query::Annotation(viewer_core::Holding::Object(object)) => {
+            writer.u8(k::ANNOTATION_OBJECT).object(object);
         }
         Query::Highlight => {
             writer.u8(k::HIGHLIGHT);
@@ -318,6 +328,7 @@ pub(crate) enum PlainQuery {
     LogicalSelection,
     Focus,
     Screen(ObjectId),
+    Annotation(viewer_core::Holding),
     Highlight,
     Frame,
     Reports,
@@ -371,6 +382,7 @@ impl OwnedQuery {
                 PlainQuery::LogicalSelection => Query::LogicalSelection,
                 PlainQuery::Focus => Query::Focus,
                 PlainQuery::Screen(object) => Query::Screen(object),
+                PlainQuery::Annotation(holding) => Query::Annotation(holding),
                 PlainQuery::Highlight => Query::Highlight,
                 PlainQuery::Frame => Query::Frame,
                 PlainQuery::Reports => Query::Reports,
@@ -449,6 +461,12 @@ pub(crate) fn decode_query(bytes: &[u8]) -> Result<OwnedQuery, ProtocolError> {
         k::LOGICAL_SELECTION => OwnedQuery::Plain(PlainQuery::LogicalSelection),
         k::FOCUS => OwnedQuery::Plain(PlainQuery::Focus),
         k::SCREEN => OwnedQuery::Plain(PlainQuery::Screen(reader.object("a screen annotation")?)),
+        k::ANNOTATION_AT => OwnedQuery::Plain(PlainQuery::Annotation(viewer_core::Holding::At(
+            reader.point("a point")?,
+        ))),
+        k::ANNOTATION_OBJECT => OwnedQuery::Plain(PlainQuery::Annotation(
+            viewer_core::Holding::Object(reader.object("an annotation")?),
+        )),
         k::HIGHLIGHT => OwnedQuery::Plain(PlainQuery::Highlight),
         k::FRAME => OwnedQuery::Plain(PlainQuery::Frame),
         k::REPORTS => OwnedQuery::Plain(PlainQuery::Reports),

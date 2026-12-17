@@ -77,6 +77,12 @@ impl Host {
             if self.state.sounds.stop() || pictures {
                 return true;
             }
+            // Holding an annotation takes Escape next: it lets go, and the selection stays.
+            if self.state.showing.annotating.let_go() {
+                self.say("the page's annotations are let go");
+                self.refresh_chrome();
+                return true;
+            }
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -400,6 +406,22 @@ impl Host {
             viewer_host::WindowAct::FreeText => {
                 let said = self.state.showing.annotating.toggle_free_text();
                 self.say(said);
+                self.refresh_chrome();
+            }
+            // An annotation already on the page is held, moved, resized and deleted by
+            // `viewer_host::Annotating`'s gesture; the edits and their restriction are the core's
+            // (ADR 8389).
+            viewer_host::WindowAct::Arrange => {
+                let said = self.state.showing.annotating.toggle_arranging();
+                self.say(said);
+                self.refresh_chrome();
+            }
+            viewer_host::WindowAct::DeleteHeld => {
+                match self.state.showing.annotating.delete_held() {
+                    Some(command) => self.dispatch(command),
+                    None => self.say(viewer_host::annotating::NOTHING_HELD),
+                }
+                self.refresh_chrome();
             }
             viewer_host::WindowAct::Print => self.ask_to_print(),
             viewer_host::WindowAct::Archive => self.ask_to_archive(),
@@ -1012,7 +1034,7 @@ pub(crate) fn in_widget(widget: &gtk4::Widget, event: &gtk4::gdk::Event) -> Opti
 /// `KP_Add`, and with Num Lock off `KP_Home` or `KP_Left` — where Qt reports the main key with
 /// `KeypadModifier` and winit reports the character, so without these rows zoom, fit and every
 /// page-turning key were dead on the keypad in this window alone. A keypad key whose twin the
-/// table binds nothing for (`KP_Insert`, `KP_Delete`, `KP_Begin`) stays unbound with it.
+/// table binds nothing for (`KP_Insert`, `KP_Begin`) stays unbound with it.
 pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
     use gtk4::gdk::Key as Gdk;
     use viewer_host::Key as Stated;
@@ -1020,6 +1042,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::a | Gdk::A => Stated::A,
         Gdk::b | Gdk::B => Stated::B,
         Gdk::c | Gdk::C => Stated::C,
+        Gdk::e | Gdk::E => Stated::E,
         Gdk::f | Gdk::F => Stated::F,
         Gdk::h | Gdk::H => Stated::H,
         Gdk::k | Gdk::K => Stated::K,
@@ -1040,6 +1063,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::slash | Gdk::KP_Divide => Stated::Slash,
         Gdk::question => Stated::Question,
         Gdk::Escape => Stated::Escape,
+        Gdk::Delete | Gdk::KP_Delete => Stated::Delete,
         Gdk::Tab | Gdk::ISO_Left_Tab | Gdk::KP_Tab => Stated::Tab,
         Gdk::space | Gdk::KP_Space => Stated::Space,
         Gdk::Return | Gdk::KP_Enter => Stated::Enter,
@@ -1085,6 +1109,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::A => Gdk::a,
         Stated::B => Gdk::b,
         Stated::C => Gdk::c,
+        Stated::E => Gdk::e,
         Stated::F => Gdk::f,
         Stated::H => Gdk::h,
         Stated::K => Gdk::k,
@@ -1105,6 +1130,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::Slash => Gdk::slash,
         Stated::Question => Gdk::question,
         Stated::Escape => Gdk::Escape,
+        Stated::Delete => Gdk::Delete,
         Stated::Tab => Gdk::Tab,
         Stated::Space => Gdk::space,
         Stated::Enter => Gdk::Return,

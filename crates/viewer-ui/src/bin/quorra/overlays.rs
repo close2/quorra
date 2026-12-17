@@ -277,6 +277,72 @@ impl App {
         Some(list)
     }
 
+    /// The annotation `e`'s mode holds: its outline in the focus ring's colour, and a filled
+    /// square at each corner where a drag resizes it, of side twice
+    /// `viewer_host::annotating::GRIP`. Where it is, or where the drag in progress would put it,
+    /// as `viewer_host::Annotating::outline` answers; nothing while nothing is held.
+    pub(crate) fn held_list(
+        &self,
+        edge: f32,
+        width: u32,
+        height: u32,
+    ) -> Option<pdf_render::DisplayList> {
+        let mut quad = self.arranging.outline(&self.viewer)?;
+        for x in quad.iter_mut().step_by(2) {
+            *x += edge;
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "window dimensions are far below f32's exact integer range"
+        )]
+        let mut list = pdf_render::DisplayList::new(Size::new(width as f32, height as f32));
+        let corners = quad.as_chunks::<2>().0;
+        let closed = |points: &[[f32; 2]]| {
+            let mut path = Path::new();
+            for (index, corner) in points.iter().enumerate() {
+                let point = Point::new(corner[0], corner[1]);
+                path.push(if index == 0 {
+                    PathCommand::MoveTo(point)
+                } else {
+                    PathCommand::LineTo(point)
+                });
+            }
+            path.push(PathCommand::Close);
+            Arc::new(path)
+        };
+        list.push(DrawCommand::Stroke {
+            path: closed(corners),
+            transform: Transform::IDENTITY,
+            stroke: pdf_render::Stroke {
+                width: 1.0,
+                ..pdf_render::Stroke::default()
+            },
+            paint: Paint::Solid(FOCUS_RING),
+            clip: None,
+            mask: None,
+            blend: BlendMode::Normal,
+        });
+        let half = viewer_host::annotating::GRIP;
+        for [x, y] in corners {
+            let square = [
+                [x - half, y - half],
+                [x + half, y - half],
+                [x + half, y + half],
+                [x - half, y + half],
+            ];
+            list.push(DrawCommand::Fill {
+                path: closed(&square),
+                transform: Transform::IDENTITY,
+                fill_rule: FillRule::NonZero,
+                paint: Paint::Solid(FOCUS_RING),
+                clip: None,
+                mask: None,
+                blend: BlendMode::Normal,
+            });
+        }
+        Some(list)
+    }
+
     /// What is selected *inside* a field's value, in the window's own pixels.
     ///
     /// The same blue `Query::Selection`'s shapes are drawn in, deliberately: a person sweeping
@@ -569,6 +635,8 @@ pub(crate) struct Overlays {
     field_selection: Option<pdf_render::DisplayList>,
     /// §12.5.1's focus ring, round whatever the tab key last landed on.
     focus: Option<pdf_render::DisplayList>,
+    /// The annotation `e`'s mode holds, with a handle at each corner (ADR 8389).
+    held: Option<pdf_render::DisplayList>,
     /// §12.7.4.3's caret, where the next character goes (ADR 0211).
     caret: Option<pdf_render::DisplayList>,
     /// §12.9's traced path, over the page: it is the shape a *person* is drawing, and everything
@@ -623,6 +691,7 @@ impl Overlays {
             controller: app.controller_list(width, height),
             field_selection: app.field_selection_list(edge, width, height),
             focus: app.focus_list(edge, width, height),
+            held: app.held_list(edge, width, height),
             caret: app.caret_list(edge, width, height, false),
             measuring: app.measuring_list(edge, width, height),
             popups: app.popup_list(edge, width, height),
@@ -654,6 +723,7 @@ impl Overlays {
             self.selection.as_ref(),
             self.field_selection.as_ref(),
             self.focus.as_ref(),
+            self.held.as_ref(),
             self.caret.as_ref(),
             self.measuring.as_ref(),
             self.popups.as_ref(),

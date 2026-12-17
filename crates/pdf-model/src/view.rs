@@ -50,8 +50,8 @@ mod writing;
 
 use crate::optional_content::{Audience, OptionalContent, Purpose};
 pub use annotations::{
-    annotation_at, annotation_interacts, annotation_present, hover_changes_appearance, link_at,
-    press_changes_appearance,
+    annotation_at, annotation_interacts, annotation_present, arrangeable_on,
+    hover_changes_appearance, link_at, press_changes_appearance,
 };
 pub use comments::{CommentState, Placement, RearrangeRefusal, ReplyRefusal};
 pub use field_name::{

@@ -476,6 +476,41 @@ pub fn annotation_at(
     found
 }
 
+/// The annotations of `page` a person can take hold of to delete, move or resize, each with its
+/// `/Rect` as this session shows it (normalised, §12.5.5), in §12.5.5's painting order: the
+/// page's `/Annots`, then what the session added, less what was deleted and with every move and
+/// resize applied, so that the last whose rectangle holds a point is the one on top of it.
+///
+/// **Only what is on the screen for a person** (`Gate::Present`), on §8.11.3.1's NOTE 2:
+///
+/// > Tools to select and move annotations need to honour the current on-screen visibility of
+/// > annotations when performing cursor tracking and mouse-click processing.
+///
+/// A `Popup` and a `Widget` are left out because `ViewState::removal` and
+/// `ViewState::resizing` refuse both: a popup goes with its parent and a widget's place is its
+/// field's (ADRs 8125, 8166). Table 167's bit 8, `Locked`, does **not** leave one out — it is
+/// asked at the reader's level when the edit arrives, and a refusal there is said by name.
+/// An annotation with no usable `/Rect` is left out, having no rectangle to take hold of.
+#[must_use]
+pub fn arrangeable_on(
+    document: &Document,
+    page: &crate::Page,
+    view: &ViewState,
+) -> Vec<(ObjectId, [f32; 4])> {
+    view.seen_on(document, page)
+        .into_iter()
+        .filter(|(id, dict)| {
+            let subtype = document.get_key(dict, "Subtype");
+            let kept = !matches!(
+                subtype.as_name().map(pdf_syntax::Name::as_bytes),
+                Some(b"Popup" | b"Widget")
+            );
+            kept && passes(Gate::Present, document, Some(*id), dict, Some(view))
+        })
+        .filter_map(|(id, dict)| Some((id, crate::annotation::rectangle(document, &dict, "Rect")?)))
+        .collect()
+}
+
 /// The link a point activates on one page, where one does: [`annotation_at`]'s test, gate
 /// included, over the page's §12.5.6.5 link annotations alone.
 ///

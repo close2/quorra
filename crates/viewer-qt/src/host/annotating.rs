@@ -111,7 +111,26 @@ impl Host {
                 self.edit_free_text(annotation, text);
                 true
             }
+            Placed::Arranged(command) => {
+                if let Some(command) = command {
+                    self.dispatch(command);
+                }
+                self.update.chrome = true;
+                true
+            }
         }
+    }
+
+    /// The annotation a person holds, outlined where it is or where the drag in progress would
+    /// put it: one quadrilateral, or none. Its handles are the overlay's to draw (ADR 8389).
+    pub(crate) fn held(&self) -> Vec<crate::bridge::ffi::QtQuad> {
+        self.state
+            .showing
+            .annotating
+            .outline(&self.state.viewer)
+            .map(super::quad)
+            .into_iter()
+            .collect()
     }
 
     /// Puts the free text editor up on `annotation`, holding what it says now.

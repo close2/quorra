@@ -1150,6 +1150,9 @@ pub mod ffi {
         fn selection(self: &Host) -> Vec<QtQuad>;
         /// §12.5.1's focus ring: one quadrilateral, or none.
         fn focus(self: &Host) -> Vec<QtQuad>;
+        /// The annotation a person holds to delete, move or resize: one quadrilateral, or none,
+        /// drawn with a handle at each corner (ADR 8389).
+        fn held(self: &Host) -> Vec<QtQuad>;
         /// §12.5.6.14's open popup windows, placed. Asked when `QtUpdate::popups` says so.
         ///
         /// `base` is the point size of the font the window's labels are set in, which a rich

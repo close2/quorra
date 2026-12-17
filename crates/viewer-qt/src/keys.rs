@@ -67,6 +67,10 @@ const A: u32 = 0x41;
 const B: u32 = 0x42;
 /// `Qt::Key_C`.
 const C: u32 = 0x43;
+/// `Qt::Key_E`.
+const E: u32 = 0x45;
+/// `Qt::Key_Delete`.
+const DELETE: u32 = 0x0100_0007;
 /// `Qt::Key_F`.
 const F: u32 = 0x46;
 /// `Qt::Key_H`.
@@ -104,6 +108,7 @@ pub(crate) fn stated(code: u32) -> Option<Stated> {
         A => Stated::A,
         B => Stated::B,
         C => Stated::C,
+        E => Stated::E,
         F => Stated::F,
         H => Stated::H,
         K => Stated::K,
@@ -124,6 +129,7 @@ pub(crate) fn stated(code: u32) -> Option<Stated> {
         SLASH => Stated::Slash,
         QUESTION => Stated::Question,
         ESCAPE => Stated::Escape,
+        DELETE => Stated::Delete,
         TAB | BACKTAB => Stated::Tab,
         SPACE => Stated::Space,
         RETURN | ENTER => Stated::Enter,
@@ -169,6 +175,7 @@ pub(crate) const fn code(key: Stated) -> u32 {
         Stated::A => A,
         Stated::B => B,
         Stated::C => C,
+        Stated::E => E,
         Stated::F => F,
         Stated::H => H,
         Stated::K => K,
@@ -189,6 +196,7 @@ pub(crate) const fn code(key: Stated) -> u32 {
         Stated::Slash => SLASH,
         Stated::Question => QUESTION,
         Stated::Escape => ESCAPE,
+        Stated::Delete => DELETE,
         Stated::Tab => TAB,
         Stated::Space => SPACE,
         Stated::Enter => RETURN,
@@ -235,6 +243,7 @@ mod tests {
                 Stated::A => 0x41,
                 Stated::B => 0x42,
                 Stated::C => 0x43,
+                Stated::E => 0x45,
                 Stated::F => 0x46,
                 Stated::H => 0x48,
                 Stated::K => 0x4b,
@@ -255,6 +264,7 @@ mod tests {
                 Stated::Slash => 0x2f,
                 Stated::Question => 0x3f,
                 Stated::Escape => 0x0100_0000,
+                Stated::Delete => 0x0100_0007,
                 Stated::Tab => 0x0100_0001,
                 Stated::Space => 0x20,
                 Stated::Enter => 0x0100_0004,

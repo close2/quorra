@@ -185,6 +185,13 @@ impl Viewer {
                     annotation,
                     text,
                 }),
+            Query::Annotation(holding) => {
+                self.held_annotation(open, holding)
+                    .map_or(Answer::None, |(annotation, quad)| Answer::Annotation {
+                        annotation,
+                        quad,
+                    })
+            }
             Query::Measure(points) => {
                 self.measured(open, points)
                     .map_or(Answer::None, |(traced, located)| Answer::Measured {

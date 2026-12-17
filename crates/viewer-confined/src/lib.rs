@@ -660,6 +660,14 @@ pub enum Reply {
     TimerDue(Option<u32>),
     /// The quadrilateral of the screen annotation a clip plays in (ADR 3538).
     Screen([f32; 8]),
+    /// The annotation a person takes hold of, and its rectangle in device pixels.
+    Annotation {
+        /// The object, which [`viewer_core::Edit::Delete`], [`viewer_core::Edit::Move`] and
+        /// [`viewer_core::Edit::Resize`] name it by.
+        annotation: ObjectId,
+        /// Its `/Rect` as shown, in device pixels of the viewport.
+        quad: [f32; 8],
+    },
     /// The focused annotation and the quadrilateral covering it.
     Focus {
         /// The annotation itself.

@@ -152,6 +152,13 @@ impl Host {
                 self.edit_free_text(annotation, &text);
                 true
             }
+            Placed::Arranged(command) => {
+                if let Some(command) = command {
+                    self.dispatch(command);
+                }
+                self.refresh_chrome();
+                true
+            }
         }
     }
 

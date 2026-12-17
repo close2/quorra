@@ -84,6 +84,9 @@ pub(super) mod answer_kind {
     pub(in crate::protocol) const REVOCATION_LOCATIONS: u8 = 44;
     // `query_kind::SAVE_READS_TYPING_LANGUAGE`'s answer: a flag (ADR 5125).
     pub(in crate::protocol) const SAVE_READS_TYPING_LANGUAGE: u8 = 45;
+    // `query_kind::ANNOTATION_AT`'s and `ANNOTATION_OBJECT`'s answer: the object and its
+    // rectangle in device pixels.
+    pub(in crate::protocol) const ANNOTATION: u8 = 46;
 }
 
 /// Encodes one answer.
@@ -206,6 +209,9 @@ pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8
         }
         Answer::Screen(quad) => {
             writer.u8(k::SCREEN).quad(*quad);
+        }
+        Answer::Annotation { annotation, quad } => {
+            writer.u8(k::ANNOTATION).object(*annotation).quad(*quad);
         }
         Answer::Focus { object, quad } => {
             writer.u8(k::FOCUS).object(*object).quad(*quad);
@@ -592,6 +598,10 @@ pub(crate) fn decode_answer_reusing(
             Reply::TimerDue(held.then_some(due))
         }
         k::SCREEN => Reply::Screen(reader.quad("a screen annotation's rectangle")?),
+        k::ANNOTATION => Reply::Annotation {
+            annotation: reader.object("an annotation")?,
+            quad: reader.quad("an annotation's rectangle")?,
+        },
         k::FOCUS => Reply::Focus {
             object: reader.object("an annotation")?,
             quad: reader.quad("a focus ring")?,

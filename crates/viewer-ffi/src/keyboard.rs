@@ -104,6 +104,11 @@ pub enum KeyKind {
     /// The letter `b`. Numbered after the rest rather than in its alphabetical place, so that no
     /// number a caller already passes changes its meaning (ADR 2440).
     B = 33,
+    /// The letter `e`: an annotation taken hold of (ADR 8389). Numbered after the rest, for
+    /// [`Self::B`]'s reason.
+    E = 34,
+    /// Delete: the held annotation deleted (ADR 8389).
+    Delete = 35,
 }
 
 impl KeyKind {
@@ -113,7 +118,7 @@ impl KeyKind {
     /// the caller passes, and one this build does not define is refused by name. What the count is
     /// for is the other direction — a caller held to translating every key the library binds, as
     /// each window is held to [`Key::ALL`].
-    pub const COUNT: u32 = 34;
+    pub const COUNT: u32 = 36;
 
     /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
     #[must_use]
@@ -153,6 +158,8 @@ impl KeyKind {
             Key::PageUp => Self::PageUp,
             Key::PageDown => Self::PageDown,
             Key::B => Self::B,
+            Key::E => Self::E,
+            Key::Delete => Self::Delete,
         }
     }
 
@@ -194,6 +201,8 @@ impl KeyKind {
             31 => Self::PageUp,
             32 => Self::PageDown,
             33 => Self::B,
+            34 => Self::E,
+            35 => Self::Delete,
             _ => return None,
         })
     }
@@ -236,6 +245,8 @@ impl KeyKind {
             Self::PageUp => Key::PageUp,
             Self::PageDown => Key::PageDown,
             Self::B => Key::B,
+            Self::E => Key::E,
+            Self::Delete => Key::Delete,
         }
     }
 }
@@ -308,12 +319,18 @@ pub enum ActKind {
     /// Stop the conversion to ISO 19005 running in the window: its worker is ended and nothing is
     /// written (ADR 4442).
     StopArchive = 28,
+    /// Start or stop taking hold of annotations on the page: the caller's own gesture, with
+    /// `quorra_annotation_at` and `quorra_annotation_quad` for what is under the pointer and
+    /// where the held one is (ADR 8389).
+    Arrange = 29,
+    /// Delete the annotation the caller holds; with none held the caller says so (ADR 8389).
+    DeleteHeld = 30,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 29;
+    pub const COUNT: u32 = 31;
 
     /// The act a window act is, and the distance [`WindowAct::ScrollBy`] carries (zero for every
     /// other). Exhaustive with no catch-all arm.
@@ -347,6 +364,8 @@ impl ActKind {
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
             WindowAct::StopArchive => Self::StopArchive,
+            WindowAct::Arrange => Self::Arrange,
+            WindowAct::DeleteHeld => Self::DeleteHeld,
         };
         (kind, 0.0)
     }
@@ -384,6 +403,8 @@ impl ActKind {
             26 => Self::FetchRevocation,
             27 => Self::SaveRevocation,
             28 => Self::StopArchive,
+            29 => Self::Arrange,
+            30 => Self::DeleteHeld,
             _ => return None,
         })
     }
@@ -421,6 +442,8 @@ impl ActKind {
             Self::FetchRevocation => "FetchRevocation\0",
             Self::SaveRevocation => "SaveRevocation\0",
             Self::StopArchive => "StopArchive\0",
+            Self::Arrange => "Arrange\0",
+            Self::DeleteHeld => "DeleteHeld\0",
         }
     }
 

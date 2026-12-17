@@ -351,6 +351,76 @@ pub unsafe extern "C" fn quorra_screen_quad(
     }
 }
 
+/// The annotation a person takes hold of under the point `x`, `y` (device pixels of the viewport)
+/// to delete, move or resize it, and its `/Rect` as shown: the one on top, among those on the
+/// screen for a person (ISO 32000-2 §8.11.3.1, NOTE 2), not a popup or a widget.
+///
+/// # Safety
+///
+/// See the module documentation. `quad` is writable for eight `float`s; `number` and
+/// `generation` are writable or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_annotation_at(
+    viewer: *const Session,
+    x: f32,
+    y: f32,
+    number: *mut u32,
+    generation: *mut u16,
+    quad: *mut f32,
+) -> c_int {
+    let Some(viewer) = viewer.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    if quad.is_null() {
+        return Status::NullArgument.code();
+    }
+    match viewer.reads().annotation(viewer_core::Holding::At((x, y))) {
+        Ok(((found, made), shape)) => {
+            if let Some(number) = number.as_mut() {
+                *number = found;
+            }
+            if let Some(generation) = generation.as_mut() {
+                *generation = made;
+            }
+            core::slice::from_raw_parts_mut(quad, shape.len()).copy_from_slice(&shape);
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
+/// Where the annotation `number`/`generation` a person holds now is, as
+/// [`quorra_annotation_at`] answers it: asked after each edit and scroll, to draw its handles.
+///
+/// # Safety
+///
+/// See the module documentation. `quad` is writable for eight `float`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_annotation_quad(
+    viewer: *const Session,
+    number: u32,
+    generation: u16,
+    quad: *mut f32,
+) -> c_int {
+    let Some(viewer) = viewer.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    if quad.is_null() {
+        return Status::NullArgument.code();
+    }
+    let object = pdf_syntax::ObjectId::new(number, generation);
+    match viewer
+        .reads()
+        .annotation(viewer_core::Holding::Object(object))
+    {
+        Ok((_, shape)) => {
+            core::slice::from_raw_parts_mut(quad, shape.len()).copy_from_slice(&shape);
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// Which annotation holds §12.5.1's focus, and the quadrilateral covering it.
 ///
 /// The *ring* is the caller's, drawn in its platform's focus colour; this is the geometry it needs.

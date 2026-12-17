@@ -244,6 +244,7 @@ impl App {
     /// appearance on the page are both answers to "what is under the pointer", and answering
     /// both would leave an annotation lit up behind a panel.
     pub(crate) fn pointer_moved(&mut self) {
+        self.arranging_dragged();
         if self.about.shown {
             return;
         }

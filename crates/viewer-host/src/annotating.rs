@@ -12,9 +12,19 @@
 //! `viewer_core::Query::FreeTextAt` answers only for one of those — a file's own free text is the
 //! producer's object and `doc/todo/33`'s — so the press is taken for typing exactly where typing can
 //! do something, and every other press goes to the page as before.
+//!
+//! **An annotation already on the page is taken hold of in a mode of its own** (`e`, ADR 8389):
+//! a press there is otherwise the annotation's — a link followed, a note's window opened — so the
+//! press that selects one cannot be the ordinary press. While the mode is on, a press on an
+//! annotation holds it and its handles are drawn; a drag from inside it is
+//! `viewer_core::Edit::Move`, a drag from a corner handle is `viewer_core::Edit::Resize` with the
+//! opposite corner kept, and Delete is `viewer_core::Edit::Delete`. Which annotation is under the
+//! pointer, and where the held one now is, are `viewer_core::Query::Annotation`'s answers; what a
+//! move or a resize does to the appearance, and whether Table 167's `Locked` lets it, are the
+//! core's.
 
 use pdf_syntax::ObjectId;
-use viewer_core::{Answer, AttachHome, Command, Edit, PointerAction, Query, Viewer};
+use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query, Viewer};
 
 use crate::attaching::Chosen;
 
@@ -46,7 +56,36 @@ enum State {
     Carrying(Box<Chosen>),
     /// A press was taken; the rest of its gesture goes nowhere until the release.
     Swallowing,
+    /// `e` was pressed: a press takes hold of the annotation under it, if any.
+    Arranging(Option<ObjectId>),
+    /// The held annotation is being dragged by its body or by a corner.
+    Dragging(Drag),
 }
+
+/// A drag of the held annotation, in device pixels of the viewport.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    annotation: ObjectId,
+    grip: Grip,
+    /// Where the pointer is now, for the outline drawn while the drag lasts.
+    now: (f32, f32),
+}
+
+/// What a drag of the held annotation took hold of.
+#[derive(Debug, Clone, Copy)]
+enum Grip {
+    /// Its body, from this point: `Edit::Move` from here to the release.
+    Body((f32, f32)),
+    /// A corner, the opposite one being this point: `Edit::Resize` spanning it and the release.
+    Corner((f32, f32)),
+}
+
+/// How near a corner of the held annotation a press must be to take the corner rather than the
+/// body, in device pixels; the side of the square handle a window draws there is twice this.
+///
+/// **A choice**: no clause sizes a handle. Large enough for a pointer to find at ordinary
+/// magnification, small enough that a small annotation keeps a body to move it by.
+pub const GRIP: f32 = 5.0;
 
 /// What the window does with a pointer event while [`Annotating`] holds it.
 #[derive(Debug)]
@@ -65,6 +104,9 @@ pub enum Placed {
     },
     /// The file's icon is placed: send `command`, `Edit::Attach` at the press.
     Attached(Command),
+    /// What is held, or where it is, changed: send `command` if there is one — `Edit::Move` or
+    /// `Edit::Resize` — then draw [`Annotating::outline`] again.
+    Arranged(Option<Command>),
     /// The press landed on a free text annotation this session added: put the editor up on it.
     Retype {
         /// The annotation, which `Edit::SetFreeText` names back.
@@ -80,7 +122,7 @@ impl Annotating {
     /// Answers the sentence the window says, since the mode changes nothing on the screen.
     pub fn toggle_free_text(&mut self) -> &'static str {
         match self.state {
-            State::Idle | State::Swallowing => {
+            State::Idle | State::Swallowing | State::Arranging(_) | State::Dragging(_) => {
                 self.state = State::FreeTextArmed;
                 "drag out a rectangle for a free text annotation (ISO 32000-2 §12.5.6.6)"
             }
@@ -93,6 +135,83 @@ impl Annotating {
                 "not drawing a free text annotation after all"
             }
         }
+    }
+
+    /// `e`: start taking hold of annotations on the page, or stop.
+    ///
+    /// Answers the sentence the window says. Replaces whatever else was armed, because the person
+    /// has just asked for this instead.
+    pub fn toggle_arranging(&mut self) -> &'static str {
+        if matches!(self.state, State::Arranging(_) | State::Dragging(_)) {
+            self.state = State::Idle;
+            "the page's annotations are let go"
+        } else {
+            self.state = State::Arranging(None);
+            "press an annotation to hold it: drag it to move it, drag a corner to resize it, Delete \
+             to delete it, `e` to stop (ISO 32000-2 §12.5.2, §12.5.5)"
+        }
+    }
+
+    /// Whether annotations are being taken hold of, which is what decides that Escape lets go.
+    #[must_use]
+    pub const fn is_arranging(&self) -> bool {
+        matches!(self.state, State::Arranging(_) | State::Dragging(_))
+    }
+
+    /// Escape while arranging: let go of the held annotation and leave the mode. `false` where
+    /// the mode was not on, so that the key keeps its other meanings.
+    pub fn let_go(&mut self) -> bool {
+        let arranging = self.is_arranging();
+        if arranging {
+            self.state = State::Idle;
+        }
+        arranging
+    }
+
+    /// Delete: the edit that deletes the held annotation, with its popup and its replies, or
+    /// `None` where nothing is held. The mode stays on with nothing held.
+    pub fn delete_held(&mut self) -> Option<Command> {
+        let State::Arranging(Some(annotation)) = self.state else {
+            return None;
+        };
+        self.state = State::Arranging(None);
+        Some(Command::Edit(Edit::Delete { annotation }))
+    }
+
+    /// The annotation held, if one is.
+    #[must_use]
+    pub const fn held(&self) -> Option<ObjectId> {
+        match self.state {
+            State::Arranging(held) => held,
+            State::Dragging(drag) => Some(drag.annotation),
+            _ => None,
+        }
+    }
+
+    /// The held annotation's outline, in device pixels of the viewport, for the window to draw
+    /// with a square of side `2 × GRIP` at each corner: where it is, or while a drag lasts, where
+    /// the drag would put it. `None` where nothing is held or it is on no page now placed.
+    #[must_use]
+    pub fn outline(&self, viewer: &Viewer) -> Option<[f32; 8]> {
+        let (annotation, drag) = match self.state {
+            State::Arranging(Some(annotation)) => (annotation, None),
+            State::Dragging(drag) => (drag.annotation, Some(drag)),
+            _ => return None,
+        };
+        let quad = quad_of(viewer, annotation)?;
+        Some(match drag {
+            None => quad,
+            Some(Drag {
+                grip: Grip::Body(from),
+                now,
+                ..
+            }) => translated(quad, (now.0 - from.0, now.1 - from.1)),
+            Some(Drag {
+                grip: Grip::Corner(kept),
+                now,
+                ..
+            }) => spanned(kept, now),
+        })
     }
 
     /// A file chosen for a page: the next press places its icon (§12.5.6.15).
@@ -112,7 +231,11 @@ impl Annotating {
     pub const fn is_armed(&self) -> bool {
         matches!(
             self.state,
-            State::FreeTextArmed | State::FreeTextFrom(_) | State::Carrying(_)
+            State::FreeTextArmed
+                | State::FreeTextFrom(_)
+                | State::Carrying(_)
+                | State::Arranging(_)
+                | State::Dragging(_)
         )
     }
 
@@ -148,6 +271,50 @@ impl Annotating {
                 Placed::Attached(chosen.into_command(AttachHome::Page { at }))
             }
             State::Swallowing if released => Placed::Taken,
+            State::Arranging(held) if pressed => {
+                let grip = held.and_then(|annotation| {
+                    let quad = quad_of(viewer, annotation)?;
+                    Some((annotation, grip_at(quad, at)?))
+                });
+                if let Some((annotation, grip)) = grip {
+                    self.state = State::Dragging(Drag {
+                        annotation,
+                        grip,
+                        now: at,
+                    });
+                    return Placed::Taken;
+                }
+                let under = match viewer.query(Query::Annotation(Holding::At(at))) {
+                    Answer::Annotation { annotation, .. } => Some(annotation),
+                    _ => None,
+                };
+                self.state = State::Arranging(under);
+                Placed::Arranged(None)
+            }
+            State::Dragging(mut drag) if !released => {
+                drag.now = at;
+                self.state = State::Dragging(drag);
+                Placed::Arranged(None)
+            }
+            State::Dragging(drag) => {
+                self.state = State::Arranging(Some(drag.annotation));
+                let annotation = drag.annotation;
+                // A press that never moved changes nothing, and the core would log no edit for it.
+                let command = match drag.grip {
+                    Grip::Body(from) if from == at => None,
+                    Grip::Body(from) => Some(Edit::Move {
+                        annotation,
+                        from,
+                        to: at,
+                    }),
+                    Grip::Corner(kept) => Some(Edit::Resize {
+                        annotation,
+                        from: kept,
+                        to: at,
+                    }),
+                };
+                Placed::Arranged(command.map(Command::Edit))
+            }
             kept => {
                 self.state = kept;
                 Placed::Taken
@@ -164,6 +331,71 @@ pub fn free_text_at(viewer: &Viewer, at: (f32, f32)) -> Option<(ObjectId, String
         _ => None,
     }
 }
+
+/// Where `annotation` is now, in device pixels of the viewport.
+fn quad_of(viewer: &Viewer, annotation: ObjectId) -> Option<[f32; 8]> {
+    match viewer.query(Query::Annotation(Holding::Object(annotation))) {
+        Answer::Annotation { quad, .. } => Some(quad),
+        _ => None,
+    }
+}
+
+/// The axis-aligned box around a quadrilateral's four corners, as `(left, top, right, bottom)`.
+///
+/// The quad is a `/Rect` carried through a page's §7.7.3.3 rotation, which is a multiple of 90
+/// degrees, so on the screen it is already such a box; the corners' order follows the rotation.
+fn bounds(quad: [f32; 8]) -> (f32, f32, f32, f32) {
+    let corners = quad.as_chunks::<2>().0;
+    corners.iter().fold(
+        (
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ),
+        |(left, top, right, bottom), [x, y]| {
+            (left.min(*x), top.min(*y), right.max(*x), bottom.max(*y))
+        },
+    )
+}
+
+/// What a press at `at` takes of the held annotation at `quad`: a corner within [`GRIP`], whose
+/// opposite corner the resize keeps, before the body, so that a small annotation is still
+/// resizable; `None` outside both.
+fn grip_at(quad: [f32; 8], at: (f32, f32)) -> Option<Grip> {
+    let (left, top, right, bottom) = bounds(quad);
+    let near = |a: f32, b: f32| (a - b).abs() <= GRIP;
+    let corner = [(left, top), (right, top), (right, bottom), (left, bottom)]
+        .into_iter()
+        .find(|corner| near(corner.0, at.0) && near(corner.1, at.1));
+    if let Some((x, y)) = corner {
+        let kept = (left + right - x, top + bottom - y);
+        return Some(Grip::Corner(kept));
+    }
+    let inside = (left..=right).contains(&at.0) && (top..=bottom).contains(&at.1);
+    inside.then_some(Grip::Body(at))
+}
+
+/// `quad` moved by `by`.
+fn translated(quad: [f32; 8], by: (f32, f32)) -> [f32; 8] {
+    let mut moved = quad;
+    for corner in moved.as_chunks_mut::<2>().0 {
+        corner[0] += by.0;
+        corner[1] += by.1;
+    }
+    moved
+}
+
+/// The box two opposite corners span, top left first as [`viewer_core::Selected::quads`] are.
+fn spanned(a: (f32, f32), b: (f32, f32)) -> [f32; 8] {
+    let (left, right) = (a.0.min(b.0), a.0.max(b.0));
+    let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
+    [left, top, right, top, right, bottom, left, bottom]
+}
+
+/// What the window says where Delete found nothing held.
+pub const NOTHING_HELD: &str = "no annotation is held: press `e`, then press the annotation to \
+                                delete";
 
 /// What the window says where a rectangle made no annotation to type into.
 pub const NO_FREE_TEXT: &str = "no free text annotation was made there: a rectangle with no area \
