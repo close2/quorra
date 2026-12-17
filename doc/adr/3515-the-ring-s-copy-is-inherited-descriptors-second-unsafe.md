@@ -1,5 +1,7 @@
 # 3515 — The ring's copy is `inherited-descriptors`' second `unsafe`
 
+> **Amended by ADR 8213**: the host's copy out is relaxed atomic loads, not `copy_nonoverlapping`.
+
 Session 2203. Status: accepted. Context: ADRs 1945, 3361, 3513; `doc/questions/A979` (one shared
 crate, "so future confined helpers do not widen the list again"); `viewer-qt/tests/unsafe_position.rs`;
 `doc/questions/Q1024` asks about the crate's name.
