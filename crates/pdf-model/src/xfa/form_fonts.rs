@@ -184,12 +184,15 @@ pub struct Unsupplied {
     pub source: FaceSource,
 }
 
-/// A character a face has no code for, which is measured as nothing and drawn as nothing.
+/// A character a face has no code for, which is measured as nothing and drawn as nothing; or a
+/// letter whose joined form no face reached by character can draw, which is measured and drawn in
+/// its nominal form (`FormFonts::glyphs`, ADR 8318).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unset {
     /// The template's font.
     pub font: Font,
-    /// The character.
+    /// The character: the presentation form a face had no code for, or a letter the Unicode
+    /// Standard gives no presentation form in the position its neighbours put it in.
     pub character: char,
 }
 
@@ -273,18 +276,95 @@ impl<'d> FormFonts<'d> {
     pub(crate) fn code(&self, font: &Font, face: &Face, character: char) -> Option<pdf_font::Code> {
         let code = face.font.code_for(character);
         if code.is_none() {
-            let mut unset = self.unset.borrow_mut();
-            if !unset
-                .iter()
-                .any(|kept| kept.character == character && same_face(&kept.font, font))
-            {
-                unset.push(Unset {
-                    font: font.clone(),
-                    character,
-                });
-            }
+            self.record(font, character);
         }
         code
+    }
+
+    /// `character` recorded once for `font`'s face among [`FormFonts::unset`].
+    fn record(&self, font: &Font, character: char) {
+        let mut unset = self.unset.borrow_mut();
+        if !unset
+            .iter()
+            .any(|kept| kept.character == character && same_face(&kept.font, font))
+        {
+            unset.push(Unset {
+                font: font.clone(),
+                character,
+            });
+        }
+    }
+
+    /// The codes `text` is drawn with in `face`, in stored order, each with the stored character
+    /// it was reached from; mirrored where the text is a run the layout marked `right_to_left`.
+    ///
+    /// Unicode text is stored in nominal forms, and a cursive script is not drawn by setting its
+    /// letters one after another (XFA 3.3 page 1242 names Arabic among the complex scripts a text
+    /// engine supports). The text is shaped first by `pdf_font::shaping::shape`, the Unicode
+    /// Standard's cursive joining (its section 9.2, rules R1 to R7 and the lam-alef ligature) over
+    /// `ArabicShaping.txt`, each joined form reached as the Arabic Presentation Forms code point
+    /// `UnicodeData.txt` decomposes to it, as a field's value is (ADR 1414); a character at an odd
+    /// level is then drawn by its mirror image, UAX #9's rule L4. A face's own `GSUB` is not read
+    /// (ADR 8318). Where the face has no code for a joined form, or the Unicode Standard gives
+    /// the letter none in its position, the letter is drawn in its nominal form and recorded
+    /// among [`FormFonts::unset`], so the page is not shown as complete. For text with no cursive
+    /// letter every one of these is the identity.
+    pub(crate) fn glyphs(
+        &self,
+        font: &Font,
+        face: &Face,
+        text: &str,
+        right_to_left: bool,
+    ) -> Vec<(pdf_font::Code, char)> {
+        let mirrored = |character: char| {
+            if right_to_left {
+                // not a repair: a character `BidiMirroring.txt` names no mirror for is its own
+                //   glyph in either direction (rule L4).
+                pdf_font::shaping::mirrored(character).unwrap_or(character)
+            } else {
+                character
+            }
+        };
+        let letters: Vec<char> = text.chars().collect();
+        let mut glyphs = Vec::with_capacity(letters.len());
+        // No ASCII character joins, so the text is its own shape.
+        if text.is_ascii() {
+            for character in letters {
+                if let Some(code) = self.code(font, face, mirrored(character)) {
+                    glyphs.push((code, character));
+                }
+            }
+            return glyphs;
+        }
+        for shaped in pdf_font::shaping::shape(&letters) {
+            let Some(&stored) = letters.get(shaped.source) else {
+                continue;
+            };
+            let drawn = mirrored(shaped.character);
+            if shaped.unformed {
+                self.record(font, stored);
+            } else if drawn != mirrored(stored) {
+                // A joined form or a ligature: the face's own code for it where it has one.
+                if let Some(code) = face.font.code_for(drawn) {
+                    glyphs.push((code, stored));
+                    continue;
+                }
+                self.record(font, drawn);
+                let second = shaped
+                    .joined_with
+                    .and_then(|index| letters.get(index).copied());
+                for letter in std::iter::once(stored).chain(second) {
+                    if let Some(code) = self.code(font, face, letter) {
+                        glyphs.push((code, letter));
+                    }
+                }
+                continue;
+            }
+            if let Some(code) = self.code(font, face, drawn) {
+                glyphs.push((code, stored));
+            }
+        }
+        glyphs
     }
 
     fn load(&self, font: &Font) -> Result<Face, String> {
@@ -400,8 +480,9 @@ fn stand_in_name(font: &Font) -> String {
 }
 
 impl TextMetrics for FormFonts<'_> {
-    /// The sum of each character's width (§9.2.4) at the font's size. A character the face has no
-    /// code for advances nothing and is recorded ([`FormFonts::unset`]); a face that will not load
+    /// The sum of each glyph's width (§9.2.4) at the font's size, the text shaped as it is drawn
+    /// (`FormFonts::glyphs`). A character the face has no code for advances nothing and is
+    /// recorded ([`FormFonts::unset`]); a face that will not load
     /// at all measures nothing, and the conversion says so where it draws.
     ///
     /// No kerning: page 743's `kerningMode` defaults to `none`, and the template reading does not
@@ -410,10 +491,10 @@ impl TextMetrics for FormFonts<'_> {
         let Ok(face) = self.face(font) else {
             return 0.0;
         };
-        let ems: f64 = text
-            .chars()
-            .filter_map(|character| self.code(font, &face, character))
-            .map(|code| f64::from(face.font.advance(code)))
+        let ems: f64 = self
+            .glyphs(font, &face, text, false)
+            .into_iter()
+            .map(|(code, _)| f64::from(face.font.advance(code)))
             .sum();
         ems * font.size
     }

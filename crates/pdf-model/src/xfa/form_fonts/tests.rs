@@ -136,3 +136,59 @@ fn a_character_the_face_cannot_set_is_recorded() {
     assert_eq!(unset.len(), 1);
     assert_eq!(unset[0].character, '\u{4e00}');
 }
+
+/// A `/DR` font named `Naskh` whose codes 65 on are `names`, glyph names of the Adobe Glyph List's
+/// `uniXXXX` form, each `widths` wide in order.
+fn naskh(names: &[&str], widths: &[&str]) -> pdf_syntax::Document {
+    let last = names.len().saturating_add(64);
+    with_fonts(
+        "/Naskh 3 0 R",
+        &[&format!(
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Naskh /FirstChar 65 /LastChar {last} \
+             /Widths [{}] /Encoding << /Differences [65 {}] >> >>",
+            widths.join(" "),
+            names.join(" ")
+        )],
+    )
+}
+
+/// The Unicode Standard's cursive joining (section 9.2, ADR 8318): three beh in a row are drawn
+/// initial, medial and final, each reached as the presentation form `UnicodeData.txt` gives it
+/// (U+FE91, U+FE92, U+FE90), and measured by those forms' widths, 300, 200 and 400.
+#[test]
+fn arabic_letters_are_measured_and_drawn_in_their_joined_forms() {
+    let document = naskh(
+        &["/uniFE91", "/uniFE92", "/uniFE90", "/uniFE8F", "/uni0628"],
+        &["300", "200", "400", "500", "600"],
+    );
+    let fonts = FormFonts::new(&document);
+    let naskh = font("Naskh", false, false);
+    let face = fonts.face(&naskh).expect("a face");
+    let beh = "\u{628}\u{628}\u{628}";
+    assert!((fonts.advance(&naskh, beh) - 9.0).abs() < 1e-4);
+    let codes: Vec<char> = fonts
+        .glyphs(&naskh, &face, beh, true)
+        .into_iter()
+        .map(|(_, stored)| stored)
+        .collect();
+    assert_eq!(codes, vec!['\u{628}'; 3]);
+    // A beh standing alone is its nominal character, the isolated form (rule R7's `Xn`).
+    assert!((fonts.advance(&naskh, "\u{628}") - 6.0).abs() < 1e-4);
+    assert_eq!(fonts.unset(), Vec::new());
+}
+
+/// A face that has the letter and not its joined forms draws it unjoined, and the forms it lacks
+/// are recorded, so the page is not shown as complete.
+#[test]
+fn a_joined_form_the_face_lacks_is_drawn_nominal_and_recorded() {
+    let document = naskh(&["/uni0628"], &["600"]);
+    let fonts = FormFonts::new(&document);
+    let naskh = font("Naskh", false, false);
+    assert!((fonts.advance(&naskh, "\u{628}\u{628}") - 12.0).abs() < 1e-4);
+    let unset: Vec<char> = fonts
+        .unset()
+        .into_iter()
+        .map(|unset| unset.character)
+        .collect();
+    assert_eq!(unset, vec!['\u{FE91}', '\u{FE90}']);
+}

@@ -288,6 +288,20 @@ struct Resolved {
 }
 
 impl Resolved {
+    /// Plain text's formatting, which is the `para`'s alone (pages 58–61): plain text states no
+    /// markup to override it.
+    fn plain(para: &Para, right_to_left: bool) -> Self {
+        Self {
+            align: para_align(para, right_to_left),
+            left: para.margin_left,
+            right: para.margin_right,
+            indent: para.text_indent,
+            line_height: para.line_height,
+            above: para.space_above,
+            below: para.space_below,
+        }
+    }
+
     /// A line's height: page 61's "greater of the calculated line height and the specified
     /// lineHeight".
     fn height(&self, metrics: LineMetrics) -> f64 {
@@ -324,10 +338,7 @@ fn resolve(
         Some(Align::Right) => HAlign::Right,
         Some(Align::Justify) => HAlign::Justify,
         Some(Align::JustifyAll) => HAlign::JustifyAll,
-        // Page 282: an unstated alignment is "left for Left-To-Right layout and right for
-        // Right-To-Left layout" (ADR 8293).
-        None if right_to_left && !para.h_align_stated => HAlign::Right,
-        None => para.h_align,
+        None => para_align(para, right_to_left),
     };
     let [top, right, bottom, left] = formatting.margins.map(at);
     let [_, body_right, _, body_left] = body.margins.map(at);
@@ -349,6 +360,16 @@ fn resolve(
         } else {
             para.space_below
         },
+    }
+}
+
+/// The `para`'s alignment, where the text states none of its own. Page 282: an unstated
+/// alignment is "left for Left-To-Right layout and right for Right-To-Left layout" (ADR 8293).
+fn para_align(para: &Para, right_to_left: bool) -> HAlign {
+    if right_to_left && !para.h_align_stated {
+        HAlign::Right
+    } else {
+        para.h_align
     }
 }
 
@@ -406,11 +427,8 @@ pub(super) fn measure(
     localised: Localised,
     unread_breaks: &mut bool,
 ) -> Block {
-    let (radix, right_to_left) = (localised.radix, localised.right_to_left);
     let rich = &read.rich;
-    let mut lines: Vec<Line> = Vec::new();
-    let mut declined = Vec::new();
-    let mut previous_below: Option<f64> = None;
+    let mut measuring = Measuring::new(metrics, limit, localised);
     for (index, paragraph) in rich.paragraphs.iter().enumerate() {
         let strut = font_of(&paragraph.strut, font);
         let mut resolved = resolve(
@@ -418,21 +436,105 @@ pub(super) fn measure(
             &rich.body,
             para,
             strut.size,
-            right_to_left,
+            localised.right_to_left,
         );
-        let mut tag = listed(paragraph, &mut resolved, font, metrics, right_to_left);
+        let tag = listed(
+            paragraph,
+            &mut resolved,
+            font,
+            metrics,
+            localised.right_to_left,
+        );
         let cut = records(&paragraph.pieces, font);
-        let bidi = resolved_whole(&cut, right_to_left);
-        let mut offset = 0_usize;
-        let paragraph_start = lines.len();
         let stops = paragraph_stops(paragraph, para, &strut);
+        measuring.paragraph(index, &cut, &resolved, tag, &stops, &strut);
+    }
+    let v_align = rich.body.valign.map(|valign| match valign {
+        VerticalAlign::Top => VAlign::Top,
+        VerticalAlign::Middle => VAlign::Middle,
+        VerticalAlign::Bottom => VAlign::Bottom,
+    });
+    measuring.block(v_align, unread_breaks)
+}
+
+/// Plain text measured as [`measure`] measures rich text, for text whose direction is not simply
+/// left to right (ADR 8317): page 57 states one flow-direction rule for "a paragraph", plain or
+/// rich, and plain text is rich text of one span — the reading [`plain_tabbed`] already makes of
+/// page 61's tabs — so one resolution by UAX #9 serves both. Paragraphs are separated by U+2029
+/// and records by a line feed (page 56), and every paragraph takes the `para`'s formatting.
+pub(super) fn measure_plain(
+    text: &str,
+    metrics: &dyn TextMetrics,
+    font: &Font,
+    para: &Para,
+    limit: Option<f64>,
+    localised: Localised,
+    unread_breaks: &mut bool,
+) -> Block {
+    let resolved = Resolved::plain(para, localised.right_to_left);
+    let stops = para_stops(para, font);
+    let mut measuring = Measuring::new(metrics, limit, localised);
+    for (index, paragraph) in text.split('\u{2029}').enumerate() {
+        let cut: Vec<Record> = paragraph
+            .split('\n')
+            .map(|record| plain_record(record.trim_end_matches('\r'), font))
+            .collect();
+        measuring.paragraph(index, &cut, &resolved, Vec::new(), &stops, font);
+    }
+    measuring.block(None, unread_breaks)
+}
+
+/// Lines being measured, paragraph by paragraph, and what the measure declined on the way.
+struct Measuring<'m> {
+    metrics: &'m dyn TextMetrics,
+    limit: Option<f64>,
+    localised: Localised,
+    lines: Vec<Line>,
+    declined: Vec<&'static str>,
+    unread_breaks: bool,
+    /// The space below the paragraph before, which page 61 sets against the next one's above.
+    previous_below: Option<f64>,
+}
+
+impl<'m> Measuring<'m> {
+    fn new(metrics: &'m dyn TextMetrics, limit: Option<f64>, localised: Localised) -> Self {
+        Self {
+            metrics,
+            limit,
+            localised,
+            lines: Vec::new(),
+            declined: Vec::new(),
+            unread_breaks: false,
+            previous_below: None,
+        }
+    }
+
+    /// The paragraph `index`, cut into `records`, measured at its `resolved` formatting, `tag`
+    /// on its first line, its tabs reaching `stops`, and `strut` its own font.
+    fn paragraph(
+        &mut self,
+        index: usize,
+        records: &[Record],
+        resolved: &Resolved,
+        mut tag: Vec<Segment>,
+        stops: &Stops<'_>,
+        strut: &Font,
+    ) {
+        let (metrics, radix) = (self.metrics, self.localised.radix);
+        let bidi = resolved_whole(records, self.localised.right_to_left);
+        let mut offset = 0_usize;
+        let paragraph_start = self.lines.len();
         // Page 61: between lines of different paragraphs the greater of the one's space below
         // and the other's above; nothing above the first.
-        let mut above = previous_below.map_or(0.0, |below| below.max(resolved.above));
-        previous_below = Some(resolved.below);
-        let room = limit.map(|limit| limit - resolved.left - resolved.right);
+        let mut above = self
+            .previous_below
+            .map_or(0.0, |below| below.max(resolved.above));
+        self.previous_below = Some(resolved.below);
+        let room = self
+            .limit
+            .map(|limit| limit - resolved.left - resolved.right);
         let mut first = true;
-        for record in &cut {
+        for record in records {
             let indent = if first { resolved.indent } else { 0.0 };
             let at = bidi.as_ref().map(|bidi| (bidi, offset));
             offset = offset
@@ -445,15 +547,15 @@ pub(super) fn measure(
                 .map(Bidi::right_to_left);
             let built = if record.tabs.is_empty() {
                 let built = untabbed(record, metrics, room, indent, resolved.align, at);
-                *unread_breaks |=
+                self.unread_breaks |=
                     built.len() > 1 && text::unread_break_class(&record.text).is_some();
                 built
             } else {
                 if bidi.is_some() {
-                    declined.push(RIGHT_TO_LEFT_TABS);
+                    self.declined.push(RIGHT_TO_LEFT_TABS);
                 }
-                let laid = tabbed(record, metrics, &stops, room, indent, radix, &strut);
-                *unread_breaks |=
+                let laid = tabbed(record, metrics, stops, room, indent, radix, strut);
+                self.unread_breaks |=
                     laid.len() > 1 && text::unread_break_class(&record.text).is_some();
                 laid
             };
@@ -461,10 +563,10 @@ pub(super) fn measure(
             for line in built {
                 // The tag sits on its item's first line, which is as tall as it needs.
                 let tag = std::mem::take(&mut tag);
-                let line_metrics = tallest(&line.segments, &tag, metrics, &strut);
+                let line_metrics = tallest(&line.segments, &tag, metrics, strut);
                 let (left, right) = resolved.edges(line.indent, direction == Some(true));
                 let height = resolved.height(line_metrics);
-                lines.push(Line {
+                self.lines.push(Line {
                     segments: line.segments,
                     paragraph: index,
                     advance: line.advance,
@@ -484,26 +586,28 @@ pub(super) fn measure(
             }
         }
         // not a repair: `paragraph_start` is this paragraph's first line, at most `lines.len()`.
-        mark_last(lines.get_mut(paragraph_start..).unwrap_or_default());
+        mark_last(self.lines.get_mut(paragraph_start..).unwrap_or_default());
     }
-    let width = lines
-        .iter()
-        .map(|line| line.advance + line.left + line.right)
-        .fold(0.0, f64::max);
-    let height = lines.iter().map(|line| line.height + line.above).sum();
-    let v_align = rich.body.valign.map(|valign| match valign {
-        VerticalAlign::Top => VAlign::Top,
-        VerticalAlign::Middle => VAlign::Middle,
-        VerticalAlign::Bottom => VAlign::Bottom,
-    });
-    declined.sort_unstable();
-    declined.dedup();
-    Block {
-        lines,
-        declined,
-        width,
-        height,
-        v_align,
+
+    /// The lines measured as a block, set at `v_align` where the markup states one;
+    /// `unread_breaks` set where a broken record held a character whose UAX #14 class is not read.
+    fn block(mut self, v_align: Option<VAlign>, unread_breaks: &mut bool) -> Block {
+        *unread_breaks |= self.unread_breaks;
+        let width = self
+            .lines
+            .iter()
+            .map(|line| line.advance + line.left + line.right)
+            .fold(0.0, f64::max);
+        let height = self.lines.iter().map(|line| line.height + line.above).sum();
+        self.declined.sort_unstable();
+        self.declined.dedup();
+        Block {
+            lines: self.lines,
+            declined: self.declined,
+            width,
+            height,
+            v_align,
+        }
     }
 }
 
@@ -541,10 +645,17 @@ fn resolved_whole(records: &[Record], right_to_left: bool) -> Option<Bidi> {
 /// space, as a `br`'s line break is.
 const LINE_SEPARATOR: &str = "\u{2028}";
 
-/// What a right-to-left paragraph's line that holds a tab is declined as.
-const RIGHT_TO_LEFT_TABS: &str = "holds a tab in rich text that flows right to left or holds a \
-                                  right-to-left segment (pages 57 and 61), which this layout sets \
-                                  from the left margin in stored order";
+/// What a right-to-left paragraph's line that holds a tab is declined as, plain or rich (ADR 8317):
+/// page 61 says of the next tab stop "Depending upon the overall direction of text flow this could
+/// be the next tab stop on the right or the next tab stop on the left", and page 802 gives each
+/// stop as "the distance of the tab stop from the left margin" while for right-to-left text "the
+/// affected region starts at the right margin and extends to the leftmost tab stop in the list",
+/// the default stops then right-aligned (page 61's `after`). Neither page says where the cursor
+/// stands after the text before a tab, nor where an aligned group's segments of the other
+/// direction stand against its stop, so the line is set as a left-to-right one is.
+const RIGHT_TO_LEFT_TABS: &str = "holds a tab in text that flows right to left or holds a \
+                                  right-to-left segment (pages 57, 61-62 and 802), which this \
+                                  layout sets from the left margin in stored order";
 
 /// `paragraph`'s place in a list (page 1218): its `resolved` left edge moved by its list indent —
 /// "List content then starts at a position calculated as the sum of the left margin plus the list
@@ -895,25 +1006,7 @@ pub(super) fn plain_tabbed(
     indent: f64,
     radix: char,
 ) -> Vec<PlainTabbed> {
-    let mut text = String::with_capacity(record.len());
-    let mut tabs = Vec::new();
-    for (at, group) in record.split('\t').enumerate() {
-        if at > 0 {
-            tabs.push(Tab {
-                at: text.len(),
-                count: 1,
-            });
-        }
-        text.push_str(group);
-    }
-    let spans = vec![Span {
-        from: 0,
-        to: text.len(),
-        font: font.clone(),
-        decoration: Decoration::default(),
-        rise: 0.0,
-    }];
-    let record = Record { text, spans, tabs };
+    let record = plain_record(record, font);
     tabbed(&record, metrics, stops, room, indent, radix, font)
         .into_iter()
         .map(|line| PlainTabbed {
@@ -932,6 +1025,31 @@ pub(super) fn plain_tabbed(
             reach: line.reach,
         })
         .collect()
+}
+
+/// A plain-text `record` in `font` as a record of one span, each tab in it one that advances by one
+/// stop (page 61: "a tab character (U+0009) is interpreted as a command to align with the next tab
+/// stop").
+fn plain_record(record: &str, font: &Font) -> Record {
+    let mut text = String::with_capacity(record.len());
+    let mut tabs = Vec::new();
+    for (at, group) in record.split('\t').enumerate() {
+        if at > 0 {
+            tabs.push(Tab {
+                at: text.len(),
+                count: 1,
+            });
+        }
+        text.push_str(group);
+    }
+    let spans = vec![Span {
+        from: 0,
+        to: text.len(),
+        font: font.clone(),
+        decoration: Decoration::default(),
+        rise: 0.0,
+    }];
+    Record { text, spans, tabs }
 }
 
 /// The stops plain text in `font` reaches by its `para`: `tabStops`, and `tabDefault`'s beyond the

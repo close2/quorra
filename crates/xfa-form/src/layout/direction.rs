@@ -41,6 +41,14 @@ pub(super) fn right_to_left(locale: &str) -> bool {
     }
 }
 
+/// Whether `text`, in paragraphs at level 1 where `right_to_left` and 0 otherwise, is displayed in
+/// any order but its stored one: the paragraphs flow right to left, or a character in them
+/// resolves to a right-to-left level. No ASCII character's class is right to left, so ASCII text
+/// in a left-to-right paragraph is answered without a resolution.
+pub(super) fn reordered(text: &str, right_to_left: bool) -> bool {
+    right_to_left || (!text.is_ascii() && Resolved::new(text, false).is_some())
+}
+
 /// One text resolved by UAX #9 at a stated paragraph level: each byte's level, and each byte's
 /// original class, which rule L1 reads.
 pub(super) struct Resolved {

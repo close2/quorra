@@ -16,7 +16,8 @@
 //!   holds, and a `draw`'s `line`, `rectangle` or `arc` in its content region — the `drawing`
 //!   module says how, page by page;
 //! - a **text run** is its glyphs, each the outline of the face [`FormFonts`] measured the run with,
-//!   advanced by the same width the layout measured (§9.2.4), its baseline where the layout put it,
+//!   its text shaped as the measure shaped it (Arabic joining, ADR 8318) and advanced by the same
+//!   width the layout measured (§9.2.4), its baseline where the layout put it,
 //!   and filled in the font's colour (page 734), an sRGB triple drawn as `DeviceRGB` draws one;
 //!   a run that is a **rule leader**'s room is its rule, drawn in that colour across it (page 63,
 //!   ADR 7941);
@@ -49,7 +50,7 @@ use crate::forms_data::{MAX_FIELD_DEPTH, MAX_FIELDS};
 
 mod drawing;
 pub mod switch;
-use super::form_fonts::{FaceSource, FormFonts, Unset, Unsupplied, same_face};
+use super::form_fonts::{Face, FaceSource, FormFonts, Unset, Unsupplied, same_face};
 
 /// Why a laid-out page was not converted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -164,10 +165,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
             let size = run.font.size;
             let mut pen = run.x;
             let mut words = Words::new(run.decoration.underline.by_word());
-            for character in displayed(run) {
-                let Some(code) = fonts.code(&run.font, &face, character) else {
-                    continue;
-                };
+            for (code, character) in displayed(fonts, &face, run) {
                 words.at(pen, character.is_whitespace());
                 if let Some(outline) = face.font.outline(code) {
                     list.push(glyph(
@@ -241,21 +239,20 @@ impl Words {
     }
 }
 
-/// `run`'s characters in the order they are drawn, left to right. A right-to-left run (XFA 3.3
-/// page 57) is drawn from its right end: UAX #9's rule L2 displays its characters last first, and
-/// rule L4 each by its mirrored glyph where `BidiMirroring.txt` names one (ADR 8293).
-fn displayed(run: &layout::TextRun) -> Vec<char> {
+/// `run`'s glyphs in the order they are drawn, left to right, each with the stored character it
+/// came from: its text shaped as [`FormFonts::glyphs`] shapes it (ADR 8318), and a right-to-left
+/// run (XFA 3.3 page 57) drawn from its right end, UAX #9's rule L2 displaying its characters last
+/// first and rule L4 each by its mirrored glyph (ADR 8293).
+fn displayed(
+    fonts: &FormFonts<'_>,
+    face: &Face,
+    run: &layout::TextRun,
+) -> Vec<(pdf_font::Code, char)> {
+    let mut glyphs = fonts.glyphs(&run.font, face, &run.text, run.right_to_left);
     if run.right_to_left {
-        run.text
-            .chars()
-            .rev()
-            // not a repair: a character `BidiMirroring.txt` names no mirror for is its own glyph
-            //   in either direction (rule L4).
-            .map(|character| pdf_font::shaping::mirrored(character).unwrap_or(character))
-            .collect()
-    } else {
-        run.text.chars().collect()
+        glyphs.reverse();
     }
+    glyphs
 }
 
 /// `run`'s underline and line through, filled in its colour: page 1208 has underlining "rendered

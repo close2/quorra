@@ -19,6 +19,7 @@ mod leaders;
 mod page_aligned;
 mod page_sets;
 mod paginated;
+mod plain_direction;
 mod rich;
 mod tables;
 mod tabs;

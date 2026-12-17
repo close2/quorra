@@ -1619,9 +1619,7 @@ impl Run<'_> {
             .map(|w| beside(w - inner.left - inner.right, caption.as_ref()));
         let para = &first_line(object.para, caption.as_ref());
         let block = match &object.content {
-            Content::Text(text) => self
-                .measure(object, text, object.font, para, limit)
-                .map(Measured::Plain),
+            Content::Text(text) => self.measure(object, text, object.font, para, limit),
             Content::Rich(read) => Some(self.measure_rich(object, read, object.font, para, limit)),
             Content::Box(..) | Content::Barcode(_) | Content::Nothing => None,
         };
@@ -1882,7 +1880,7 @@ impl Run<'_> {
         font: &Font,
         para: &Para,
         limit: Option<f64>,
-    ) -> Option<Block> {
+    ) -> Option<Measured> {
         if text.is_empty() {
             return None;
         }
@@ -1891,6 +1889,26 @@ impl Run<'_> {
                 object,
                 "aligns its text on the radix (page 60), which this layout does not set yet",
             );
+        }
+        // Pages 57 and 282: the direction is the locale's; text that is not simply left to right
+        // is measured as rich text of one span is, by one UAX #9 resolution (ADR 8317).
+        let right_to_left = direction::right_to_left(&self.locales.prevailing(object.locale));
+        if direction::reordered(text, right_to_left) {
+            let localised = rich::Localised {
+                radix: self.radix(object),
+                right_to_left,
+            };
+            let mut unread_breaks = false;
+            let block = rich::measure_plain(
+                text,
+                self.metrics,
+                font,
+                para,
+                limit,
+                localised,
+                &mut unread_breaks,
+            );
+            return Some(self.measured_rich(object, block, unread_breaks));
         }
         let room = limit.map(|limit| limit - para.margin_left - para.margin_right);
         let mut lines = Vec::new();
@@ -1963,14 +1981,14 @@ impl Run<'_> {
             })
             .fold(0.0, f64::max);
         let count = lines.iter().fold(0.0, |n, _| n + 1.0);
-        Some(Block {
+        Some(Measured::Plain(Block {
             width: widest + para.margin_left + para.margin_right,
             height: count * line_height + (paragraphs - 1.0) * between,
             lines,
             metrics,
             line_height,
             between,
-        })
+        }))
     }
 
     /// A plain-text `record` that holds a tab laid out at `para`'s stops (page 61), as rich text's
@@ -2257,6 +2275,18 @@ impl Run<'_> {
             localised,
             &mut unread_breaks,
         );
+        self.measured_rich(object, block, unread_breaks)
+    }
+
+    /// `block`, measured as rich text is for `object`, with what its measure declined said by
+    /// name: each construction it did not set, and a broken record's unread break class where
+    /// `unread_breaks`.
+    fn measured_rich(
+        &mut self,
+        object: &Object<'_>,
+        block: rich::Block,
+        unread_breaks: bool,
+    ) -> Measured {
         if unread_breaks {
             self.declined(object, UNREAD_BREAKS);
         }
@@ -2327,9 +2357,9 @@ impl Run<'_> {
         };
         let limit = region.map(|w| w - caption.margin.left - caption.margin.right);
         let block = match &caption.content {
-            Fixed::Text(text) | Fixed::Typed(_, text) => self
-                .measure(object, text, &caption.font, &caption.para, limit)
-                .map(Measured::Plain),
+            Fixed::Text(text) | Fixed::Typed(_, text) => {
+                self.measure(object, text, &caption.font, &caption.para, limit)
+            }
             // Page 54: an image's `w` and `h` are mandatory, and a caption states neither, so its
             // image takes the 0 page 54 allows; page 1513: a figure's size is the `w` and `h`
             // stated, which a caption cannot state. Each fills the region `reserve` and the

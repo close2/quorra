@@ -883,7 +883,7 @@ fn a_tab_in_right_to_left_rich_text_is_declined_by_name() {
     assert!(
         layout.declined.iter().any(|remark| remark
             .what
-            .contains("holds a tab in rich text that flows right to left")),
+            .contains("holds a tab in text that flows right to left")),
         "{:?}",
         layout.declined
     );
