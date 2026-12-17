@@ -26,7 +26,10 @@
 //! entered only by a break, which terminates the page set it leaves (pages 310–311). Breaks
 //! (pages 269–270 and 360–363) are cuts made where the subform that states them begins or ends;
 //! a subform that overflows goes on in the content area or page area its overflow's `target`
-//! names by an XML ID, where it names one (pages 366 and 791, ADR 8230).
+//! names, where it names one (pages 366 and 791, ADR 8230). A target names its layout container
+//! by `#` and an XML ID or by a SOM expression, which [`Template::resolve_from`] evaluates in the
+//! context of the object that states it, at the moment the break or the cut is taken (page 360,
+//! ADR 8253).
 //!
 //! Leaders and trailers (pages 314–326) sit at the edges of the galley's stretches. A break's
 //! leader ends the stretch before it and its trailer begins the next (page 315); an overflow's
@@ -38,8 +41,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Cut, Flow, LayoutError, Node, Page, Rect, Remark, Run, Source, Tag};
+use crate::som_declined;
 use crate::template::{
     Blank, Break, BreakTo, Class, Fixed, Keeping, Member, PagePosition, Pagination, Parity,
+    SomNode, Template, Unresolved,
 };
 
 /// How close two heights are to be one, in points: far below anything a page shows, and far
@@ -367,6 +372,32 @@ struct Edge<'a> {
     shift: f64,
 }
 
+/// The object a break's or an overflow's target is evaluated for: page 360 evaluates a SOM
+/// target "in the context of the object that is currently being laid down", the template
+/// container `here` of the object that states it.
+#[derive(Clone, Copy)]
+struct Scope<'t> {
+    template: &'t Template,
+    here: usize,
+}
+
+/// An overflow target with the context its stating container gives it in `template`.
+fn scoped<'t, 's>(
+    template: &'t Template,
+    target: Option<(&'s str, usize)>,
+) -> Option<(&'s str, Scope<'t>)> {
+    target.map(|(target, here)| (target, Scope { template, here }))
+}
+
+/// What resolving a target said, where it names no layout container.
+#[derive(Debug, Clone, Copy)]
+enum Said {
+    /// A target that names nothing of its type, of which pages 361 and 366 make a warning.
+    Warned(&'static str),
+    /// A SOM construction this layout does not follow.
+    Declined(&'static str),
+}
+
 /// The pages of the page set tree, chosen as content needs them (pages 294–311).
 #[derive(Debug, Clone)]
 struct Pager {
@@ -422,23 +453,86 @@ impl Pager {
         self.next_content_page()
     }
 
-    /// The break an overflow's `target` makes (pages 366 and 791): to the content area or page
-    /// area it names by `#` and an XML ID, which "becomes the next layout container" — never the
-    /// one that overflowed, so it starts a new one. `None` where it names neither.
-    fn overflow_break(&self, target: &str) -> Option<Break> {
-        let id = target.strip_prefix('#')?;
-        let to = self.areas.iter().find_map(|area| {
-            if area.id.as_deref() == Some(id) {
-                Some(BreakTo::PageArea)
-            } else {
+    /// The page area, and the content area where it names one, that `target` names for the
+    /// object `scope` lays down, of the type `to` allows (`None` for either, as an overflow's
+    /// target has no type, page 366): by `#` and an XML ID, or by a SOM expression evaluated in
+    /// that object's context (page 360, ADR 8253). What it names otherwise is said: a SOM
+    /// construction this layout does not follow is declined, a target naming nothing of the
+    /// type is warned of.
+    fn locate(
+        &self,
+        target: &str,
+        to: Option<BreakTo>,
+        scope: Scope<'_>,
+    ) -> Result<(usize, Option<usize>), Said> {
+        let page_area = to.is_none_or(|to| to == BreakTo::PageArea);
+        let content_area = to.is_none_or(|to| to == BreakTo::ContentArea);
+        let found = if let Some(id) = target.strip_prefix('#') {
+            self.areas.iter().enumerate().find_map(|(at, area)| {
+                if page_area && area.id.as_deref() == Some(id) {
+                    return Some((at, None));
+                }
                 area.contents
                     .iter()
-                    .any(|(_, _, own)| own.as_deref() == Some(id))
-                    .then_some(BreakTo::ContentArea)
+                    .position(|(_, _, own)| own.as_deref() == Some(id))
+                    .filter(|_| content_area)
+                    .map(|content| (at, Some(content)))
+            })
+        } else {
+            match scope.template.resolve_from(scope.here, target) {
+                Ok(SomNode::Container(named)) if page_area => self
+                    .areas
+                    .iter()
+                    .position(|area| area.template == named)
+                    .map(|at| (at, None)),
+                Ok(SomNode::ContentArea(named)) if content_area => {
+                    self.areas.iter().enumerate().find_map(|(at, area)| {
+                        area.contents
+                            .iter()
+                            .position(|&(index, _, _)| index == named)
+                            .map(|content| (at, Some(content)))
+                    })
+                }
+                Ok(_) | Err(Unresolved::Nothing) => None,
+                Err(Unresolved::Declined(construct)) => {
+                    return Err(Said::Declined(if to.is_some() {
+                        som_declined!(
+                            construct,
+                            "names its break target by a SOM expression using ",
+                            ", which this layout does not resolve (page 360); the next content \
+                             area or page is taken"
+                        )
+                    } else {
+                        som_declined!(
+                            construct,
+                            "names its overflow target by a SOM expression using ",
+                            ", which this layout does not resolve (page 791); the next content \
+                             area is taken"
+                        )
+                    }));
+                }
             }
-        })?;
-        Some(Break {
-            to,
+        };
+        found.ok_or(Said::Warned(if to.is_some() {
+            "names a break target that is no page area or content area of its type (page 361); \
+             the next content area or page is taken"
+        } else {
+            "names an overflow target that is no page area or content area (pages 366 and 791); \
+             the next content area is taken"
+        }))
+    }
+
+    /// The break an overflow's `target` makes (pages 366 and 791): to the content area or page
+    /// area it names, which "becomes the next layout container" — never the one that overflowed,
+    /// so it starts a new one.
+    fn overflow_break(&self, target: &str, scope: Scope<'_>) -> Result<Break, Said> {
+        let (_, content) = self.locate(target, None, scope)?;
+        Ok(Break {
+            to: if content.is_some() {
+                BreakTo::ContentArea
+            } else {
+                BreakTo::PageArea
+            },
             target: Some(target.to_owned()),
             start_new: true,
             leader: None,
@@ -450,31 +544,40 @@ impl Pager {
     /// Whether the layout container an overflow from `slot` goes to is on the same page: the
     /// next content area of the page, or the content area `target` names where it names one
     /// later on this page (pages 366 and 791). A `pageArea` keep reads it (page 292).
-    fn overflows_on_page(&self, slot: Slot, target: Option<&str>) -> bool {
-        let Some(rule) = target.and_then(|target| self.overflow_break(target)) else {
+    fn overflows_on_page(&self, slot: Slot, target: Option<(&str, Scope<'_>)>) -> bool {
+        let Some((target, scope)) = target else {
+            return self.has_next_content(slot);
+        };
+        let Ok(found) = self.locate(target, None, scope) else {
             return self.has_next_content(slot);
         };
         let on = self.sheets.get(slot.sheet).map(|sheet| sheet.area);
-        matches!(self.find_target(&rule), Ok(Some((area, Some(content))))
-            if Some(area) == on && content > slot.content)
+        matches!(found, (area, Some(content)) if Some(area) == on && content > slot.content)
     }
 
-    /// The layout container an overflow from `slot` goes to: the one `target` names by `#` and
-    /// an XML ID, where the overflowing subform states one (pages 366 and 791), else the next
-    /// content area (page 294). A target that names no content area or page area is warned of
-    /// and the next content area taken.
-    fn overflow_to(&mut self, slot: Slot, target: Option<&str>) -> Option<Slot> {
-        let Some(target) = target else {
+    /// The layout container an overflow from `slot` goes to: the one `target` names, where the
+    /// overflowing subform states one (pages 366 and 791), else the next content area (page
+    /// 294). A target that names no content area or page area is warned of, one this layout
+    /// cannot resolve declined, and the next content area taken.
+    fn overflow_to(&mut self, slot: Slot, target: Option<(&str, Scope<'_>)>) -> Option<Slot> {
+        let Some((target, scope)) = target else {
             return self.next_slot(slot);
         };
-        if let Some(rule) = self.overflow_break(target) {
-            return self.break_to(Some(slot), &rule);
+        match self.overflow_break(target, scope) {
+            Ok(rule) => self.break_to(Some(slot), &rule, scope),
+            Err(said) => {
+                self.say(said);
+                self.next_slot(slot)
+            }
         }
-        self.warned.push(
-            "names an overflow target that is no page area or content area (pages 366 and 791); \
-             the next content area is taken",
-        );
-        self.next_slot(slot)
+    }
+
+    /// Records what [`Self::locate`] said.
+    fn say(&mut self, said: Said) {
+        match said {
+            Said::Warned(what) => self.warned.push(what),
+            Said::Declined(what) => self.declined.push(what),
+        }
     }
 
     /// The next page holding a content area; a page area of none between is laid down as it is
@@ -832,65 +935,41 @@ impl Pager {
         }
     }
 
-    /// The page area and content area a break's target names, by `#` and an XML ID (page 360),
-    /// or what is said where it names none.
-    fn find_target(&self, rule: &Break) -> Result<Option<(usize, Option<usize>)>, &'static str> {
-        let Some(target) = rule.target.as_deref() else {
-            return Ok(None);
-        };
-        let Some(id) = target.strip_prefix('#') else {
-            return Err(
-                "names its break target by a SOM expression (page 360), which this \
-                        layout does not evaluate; the next content area or page is taken",
-            );
-        };
-        let found = self.areas.iter().enumerate().find_map(|(at, area)| {
-            if rule.to == BreakTo::PageArea && area.id.as_deref() == Some(id) {
-                return Some((at, None));
-            }
-            let content = area
-                .contents
-                .iter()
-                .position(|(_, _, own)| own.as_deref() == Some(id));
-            content
-                .filter(|_| rule.to == BreakTo::ContentArea)
-                .map(|content| (at, Some(content)))
-        });
-        match found {
-            Some(found) => Ok(Some(found)),
-            None => Err(
-                "names a break target that is no page area or content area of its type \
-                         (page 361); the next content area or page is taken",
-            ),
+    /// The page area and content area a break's target names (page 360), `None` where it states
+    /// none, or what is said where it names none.
+    fn find_target(
+        &self,
+        rule: &Break,
+        scope: Scope<'_>,
+    ) -> Result<Option<(usize, Option<usize>)>, Said> {
+        match rule.target.as_deref() {
+            Some(target) => self.locate(target, Some(rule.to), scope).map(Some),
+            None => Ok(None),
         }
     }
 
-    /// [`Self::find_target`], what it says recorded: a SOM target declined, a missing one warned.
-    fn target(&mut self, rule: &Break) -> Option<(usize, Option<usize>)> {
-        match self.find_target(rule) {
+    /// [`Self::find_target`], what it says recorded.
+    fn target(&mut self, rule: &Break, scope: Scope<'_>) -> Option<(usize, Option<usize>)> {
+        match self.find_target(rule, scope) {
             Ok(found) => found,
-            Err(what) if rule.target.as_deref().is_some_and(|t| !t.starts_with('#')) => {
-                self.declined.push(what);
-                None
-            }
-            Err(what) => {
-                self.warned.push(what);
+            Err(said) => {
+                self.say(said);
                 None
             }
         }
     }
 
     /// Whether `rule` takes the layout out of the page set it is in (page 310).
-    fn leaves_set(&self, rule: &Break) -> bool {
-        matches!(self.find_target(rule), Ok(Some((area, _)))
+    fn leaves_set(&self, rule: &Break, scope: Scope<'_>) -> bool {
+        matches!(self.find_target(rule, scope), Ok(Some((area, _)))
             if self.areas.get(area).is_some_and(|it| it.set != self.active))
     }
 
     /// Where `rule` sends the layout from `slot` (`None` before the first page): pages 269–270,
     /// 305 and 360–363.
-    fn break_to(&mut self, slot: Option<Slot>, rule: &Break) -> Option<Slot> {
+    fn break_to(&mut self, slot: Option<Slot>, rule: &Break, scope: Scope<'_>) -> Option<Slot> {
         let current = slot.and_then(|slot| self.sheets.get(slot.sheet).map(|it| (slot, it.area)));
-        match (rule.to, self.target(rule)) {
+        match (rule.to, self.target(rule, scope)) {
             (BreakTo::ContentArea | BreakTo::PageArea, Some((area, content))) => {
                 // not a repair: page 361 takes a page area's first content area.
                 let content = content.unwrap_or_default();
@@ -982,9 +1061,9 @@ struct Overflow {
     /// which inherits, and an empty list where it asserts an empty one, which stops that.
     leaders: Vec<Option<Vec<Target>>>,
     trailers: Vec<Option<Vec<Target>>>,
-    /// Beside each galley node, its overflow's `target` where it names one by `#` and an XML ID
-    /// (pages 366 and 791); one named by a SOM expression is declined where the node is laid out.
-    targets: Vec<Option<String>>,
+    /// Beside each galley node, its overflow's `target` where it states one (pages 366 and 791),
+    /// with the template container that states it, the context a SOM target is evaluated in.
+    targets: Vec<Option<(String, usize)>>,
     /// Occurrences spent, by asserting galley node and leader or trailer template container:
     /// leader and trailer together (page 322).
     spent: BTreeMap<(usize, usize), u32>,
@@ -1022,11 +1101,11 @@ impl Overflow {
     /// The overflow target for a cut at `y` (pages 366 and 791): that of the innermost subform the
     /// cut crosses that states one, as page 366's "\[a] layout object may specify that when it
     /// does not fit" has each object that does not fit state where it goes (ADR 8230).
-    fn target_at(&self, galley: &Galley, y: f64) -> Option<&str> {
+    fn target_at(&self, galley: &Galley, y: f64) -> Option<(&str, usize)> {
         let mut at = self.overflowing(galley, y)?;
         for _ in 0..galley.nodes.len() {
-            if let Some(target) = self.targets.get(at).and_then(Option::as_deref) {
-                return Some(target);
+            if let Some((target, here)) = self.targets.get(at).and_then(Option::as_ref) {
+                return Some((target, *here));
             }
             at = galley.nodes.get(at)?.parent?;
         }
@@ -1111,7 +1190,18 @@ impl Overflow {
     }
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    /// The context a target stated by the Form DOM node `form` is evaluated in (page 360).
+    fn scope(&self, form: usize) -> Scope<'a> {
+        Scope {
+            template: self.template,
+            // not a repair: every Form DOM node the layout lays down is one of its own, and an
+            //   index past the template's names no container, from which a SOM target names
+            //   nothing.
+            here: self.node(form).map_or(usize::MAX, |node| node.template),
+        }
+    }
+
     /// Page 288's start and pages 294–310's pagination: the root subform laid out into its
     /// first page set's content areas, page after page.
     pub(super) fn paginate(&mut self, root: usize) -> Result<(), LayoutError> {
@@ -1501,7 +1591,7 @@ impl Run<'_> {
                     .paging
                     .overflow_target
                     .clone()
-                    .filter(|target| target.starts_with('#'));
+                    .map(|target| (target, t));
             }
             // Page 332: a table's leader or trailer may be a row, which takes its columns.
             self.leading_table = self.plans.contains_key(&form).then_some(form);
@@ -1707,7 +1797,7 @@ impl Run<'_> {
             let space = pager.height(slot) - at - start.map_or(0.0, |piece| piece.height);
             let floor = top + space;
             if let Some(event) = events.next_if(|event| event.y <= floor + EPSILON) {
-                if !Self::take_break(galley, pager, &mut bands, overflow, &mut pour, &event) {
+                if !self.take_break(galley, pager, &mut bands, overflow, &mut pour, &event) {
                     self.exhausted(root, pager);
                     return bands;
                 }
@@ -1727,6 +1817,7 @@ impl Run<'_> {
             }
             let next_break = events.peek().map(|event| event.y);
             Self::pour_out(
+                self.template,
                 galley,
                 pager,
                 &mut bands,
@@ -1738,7 +1829,10 @@ impl Run<'_> {
             if pour.top >= end - EPSILON && events.peek().is_none() {
                 break;
             }
-            let Some(next) = pager.overflow_to(slot, overflow.target_at(galley, pour.top)) else {
+            let Some(next) = pager.overflow_to(
+                slot,
+                scoped(self.template, overflow.target_at(galley, pour.top)),
+            ) else {
                 self.exhausted(root, pager);
                 return bands;
             };
@@ -1767,6 +1861,7 @@ impl Run<'_> {
     /// boundary overridden — never past the next break — and the next content area's overflow
     /// leader chosen. `space` is what the content area has left, `end` the galley's end.
     fn pour_out(
+        template: &Template,
         galley: &Galley,
         pager: &Pager,
         bands: &mut Vec<Band>,
@@ -1788,9 +1883,11 @@ impl Run<'_> {
         // A `pageArea` keep asks whether the next layout container is on this page, which an
         // overflow target decides, and the target is the overflowing subform's at the cut: the
         // cut is taken by the target at the floor and taken again where its own target differs.
-        let same = pager.overflows_on_page(slot, overflow.target_at(galley, floor));
+        let same =
+            pager.overflows_on_page(slot, scoped(template, overflow.target_at(galley, floor)));
         let (mut cut, mut trailer) = overflow.cut(galley, groot, floor, same);
-        let same_at_cut = pager.overflows_on_page(slot, overflow.target_at(galley, cut));
+        let same_at_cut =
+            pager.overflows_on_page(slot, scoped(template, overflow.target_at(galley, cut)));
         if same_at_cut != same {
             (cut, trailer) = overflow.cut(galley, groot, floor, same_at_cut);
         }
@@ -1829,6 +1926,7 @@ impl Run<'_> {
     /// the pour moved where it goes, to begin with the break's trailer; `false` where the page
     /// sets have no page left for it.
     fn take_break(
+        &self,
         galley: &Galley,
         pager: &mut Pager,
         bands: &mut Vec<Band>,
@@ -1850,12 +1948,14 @@ impl Run<'_> {
             broke: true,
         };
         // Page 310: a qualified page set left by a break is terminated first.
-        let leaves = pager.strategy() != Pagination::Ordered && pager.leaves_set(&event.rule);
+        let scope = self.scope(event.form);
+        let leaves =
+            pager.strategy() != Pagination::Ordered && pager.leaves_set(&event.rule, scope);
         if leaves {
             bands.push(band);
             Self::terminate(galley, groot, pager, bands, y, overflow, &pour.began.1);
         }
-        let Some(next) = pager.break_to(Some(pour.slot), &event.rule) else {
+        let Some(next) = pager.break_to(Some(pour.slot), &event.rule, scope) else {
             return false;
         };
         // Page 315: the leader where the break is, the trailer where it goes, even where it
@@ -1902,9 +2002,9 @@ impl Run<'_> {
         if let Some(chose) = chose {
             events.retain(|event| !(event.before && event.form == chose));
         }
-        match &start {
-            Some(rule) => pager.break_to(None, rule),
-            None => pager.next_content_page(),
+        match (&start, chose) {
+            (Some(rule), Some(chose)) => pager.break_to(None, rule, self.scope(chose)),
+            _ => pager.next_content_page(),
         }
     }
 

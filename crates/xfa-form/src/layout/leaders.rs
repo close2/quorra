@@ -3,7 +3,8 @@
 //! 317–318), and where a subform overflows one content area into the next (pages 318–325).
 //!
 //! A leader or trailer is a subform a `#` and an XML ID names, often inside a `proto` so that it
-//! takes no part in the merge (page 322). The layout keeps its own instance of each: Form DOM
+//! takes no part in the merge (page 322), or a SOM expression names, evaluated in the context of
+//! the subform that asserts it (pages 322 and 360, ADR 8254). The layout keeps its own instance of each: Form DOM
 //! nodes made from the template as a merge with no data makes them — each container its
 //! `initial` instances (page 339), each field its default value (page 182) — numbered after the
 //! Form DOM's own, so that the layout lays one down exactly as it lays down any other subform.
@@ -20,7 +21,8 @@ use std::collections::BTreeMap;
 
 use super::{Cut, LayoutError, Node, Run, Source};
 use crate::merge::{FormNode, MAX_FORM_NODES};
-use crate::template::{Class, Template};
+use crate::som_declined;
+use crate::template::{Class, Construct, SomNode, Template, Unresolved};
 
 /// The layout's own instances of the leaders and trailers a template names: their Form DOM
 /// nodes, numbered from `offset`, and each leader or trailer subform's instance root, by its
@@ -30,7 +32,7 @@ pub(super) struct Instances {
     pub(super) roots: BTreeMap<usize, usize>,
 }
 
-/// The instances of every subform a `#` target of a leader or trailer names in `template`,
+/// The instances of every subform a target of a leader or trailer names in `template`,
 /// their nodes numbered from `offset`, the Form DOM's length.
 pub(super) fn instances(template: &Template, offset: usize) -> Instances {
     let mut made = Instances {
@@ -57,11 +59,8 @@ pub(super) fn instances(template: &Template, offset: usize) -> Instances {
         )
         .flatten();
         for spec in specs {
-            for id in spec
-                .split(' ')
-                .filter_map(|target| target.strip_prefix('#'))
-            {
-                if let Ok(Some(subform)) = template.subform_by_id(id)
+            for target in spec.split(' ').filter(|target| !target.is_empty()) {
+                if let Ok(Some(subform)) = named(template, at, target)
                     && !made.roots.contains_key(&subform)
                 {
                     let root = offset.saturating_add(made.nodes.len());
@@ -73,6 +72,39 @@ pub(super) fn instances(template: &Template, offset: usize) -> Instances {
         }
     }
     made
+}
+
+/// The subform the leader or trailer `target` names for the template container `here` that
+/// asserts it: by `#` and an XML ID, or by a SOM expression evaluated in `here`'s context, the
+/// object that uses it (pages 322 and 360, ADR 8254). `Ok(None)` where it names nothing.
+///
+/// # Errors
+///
+/// [`Named::Class`] where it names a container that is no subform, [`Named::Other`] another node,
+/// and [`Named::Declined`] a SOM construction this layout does not follow.
+fn named(template: &Template, here: usize, target: &str) -> Result<Option<usize>, Named> {
+    if let Some(id) = target.strip_prefix('#') {
+        return template.subform_by_id(id).map_err(Named::Class);
+    }
+    match template.resolve_from(here, target) {
+        Ok(SomNode::Container(at)) => match template.get(at).map(|c| c.class) {
+            Some(Class::Subform) | None => Ok(Some(at)),
+            Some(class) => Err(Named::Class(class)),
+        },
+        Ok(SomNode::Draw(_) | SomNode::ContentArea(_)) => Err(Named::Other),
+        Err(Unresolved::Nothing) => Ok(None),
+        Err(Unresolved::Declined(construct)) => Err(Named::Declined(construct)),
+    }
+}
+
+/// What a leader's or trailer's target names where it is no subform.
+enum Named {
+    /// A container of this class.
+    Class(Class),
+    /// A `draw` or a content area.
+    Other,
+    /// A SOM construction this layout does not follow.
+    Declined(Construct),
 }
 
 /// Adds the instance of the subform `subform` and what it holds to `nodes`, numbered from
@@ -131,15 +163,10 @@ impl<'a> Run<'a> {
         if spec.is_empty() {
             return None;
         }
-        let Some(id) = spec.strip_prefix('#') else {
-            self.decline(
-                form,
-                "names a leader or trailer by a SOM expression (page 322), which this layout \
-                 does not evaluate; it is not laid down",
-            );
-            return None;
-        };
-        match self.template.subform_by_id(id) {
+        // not a repair: every Form DOM node the layout lays down is one of its own, and an index
+        //   past the template's names no container, from which a SOM target names nothing.
+        let here = self.node(form).map_or(usize::MAX, |node| node.template);
+        match named(self.template, here, spec) {
             Ok(Some(subform)) => self.laid_roots.get(&subform).copied(),
             Ok(None) => {
                 self.note(
@@ -150,7 +177,18 @@ impl<'a> Run<'a> {
                 );
                 None
             }
-            Err(Class::SubformSet) => {
+            Err(Named::Declined(construct)) => {
+                self.decline(
+                    form,
+                    som_declined!(
+                        construct,
+                        "names a leader or trailer by a SOM expression using ",
+                        ", which this layout does not resolve (page 322); it is not laid down"
+                    ),
+                );
+                None
+            }
+            Err(Named::Class(Class::SubformSet)) => {
                 self.decline(
                     form,
                     "names a subform set as a leader or trailer (page 625), which this layout \
@@ -158,7 +196,7 @@ impl<'a> Run<'a> {
                 );
                 None
             }
-            Err(_) => {
+            Err(Named::Class(_) | Named::Other) => {
                 self.note(
                     form,
                     "names as a leader or trailer an object that is no subform, of which page \

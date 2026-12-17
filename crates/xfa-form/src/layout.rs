@@ -917,7 +917,6 @@ impl Run<'_> {
         let Some(at) = self.open(&object, parent)? else {
             return Ok(());
         };
-        self.som_overflow_target(form, container);
         // Pages 317–318: a subform's bookend leader is its first content and its trailer its
         // last; the root's bracket the document.
         let bookend = (container.class == Class::Subform).then(|| container.paging.bookend.clone());
@@ -946,24 +945,6 @@ impl Run<'_> {
         }
         self.close(&object, at);
         Ok(())
-    }
-
-    /// Declines the overflow target of the Form DOM node `form` where `container` names it by a
-    /// SOM expression, which this layout does not evaluate; one named by `#` and an XML ID is
-    /// taken where the subform overflows (pages 366 and 791, ADR 8230).
-    fn som_overflow_target(&mut self, form: usize, container: &Container) {
-        if container
-            .paging
-            .overflow_target
-            .as_deref()
-            .is_some_and(|target| !target.starts_with('#'))
-        {
-            self.decline(
-                form,
-                "names its overflow target by a SOM expression (page 791), which this layout \
-                 does not evaluate; the next content area is taken",
-            );
-        }
     }
 
     /// The node `at` of the Form DOM node `form`, in `parent`, opened as a flow by `flow`: a table

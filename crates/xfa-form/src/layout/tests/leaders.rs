@@ -307,3 +307,60 @@ fn example_8_46_bookend_and_overflow_leaders_combine() {
     assert!(at(&tops(&template, &layout, "X"), &[150.0, 300.0, 450.0]));
     assert!(at(&tops(&template, &layout, "Source"), &[540.0]));
 }
+
+/// Page 324, Example 8.43's break target `A` is a SOM expression, evaluated in the context of the
+/// subform it breaks (page 360): page 114's search finds the content area among the siblings of
+/// the subform, through the nameless page set and page area, which page 94 makes transparent. A
+/// named page area is not: from E, `C` then names nothing, which page 361 has warned of, and
+/// `P.C` names the content area.
+#[test]
+fn example_8_43_a_break_target_named_by_a_som_expression() {
+    let nameless = "<pageSet><pageArea><medium short=\"8.5in\" long=\"11in\"/><contentArea \
+                    name=\"A\" w=\"8in\" h=\"100pt\"/><contentArea name=\"B\" y=\"150pt\" \
+                    w=\"8in\" h=\"100pt\"/><contentArea name=\"C\" y=\"300pt\" w=\"8in\" \
+                    h=\"100pt\"/></pageArea></pageSet>";
+    let body = |target: &str| {
+        subform(
+            "E",
+            "",
+            &format!(
+                "<breakBefore targetType=\"contentArea\" target=\"{target}\"/>{}",
+                lines("F", 3, "")
+            ),
+        )
+    };
+    let (template, layout) = paged(nameless, &body("C"));
+    assert!(at(&tops(&template, &layout, "F"), &[300.0]));
+    assert!(layout.warned.is_empty() && layout.declined.is_empty());
+    let (template, layout) = paged(&four(), &body("C"));
+    assert!(at(&tops(&template, &layout, "F"), &[0.0]));
+    assert!(layout.warned.iter().any(|r| r.what.contains("page 361")));
+    let (template, layout) = paged(&four(), &body("P.C"));
+    assert!(at(&tops(&template, &layout, "F"), &[300.0]));
+    assert!(layout.warned.is_empty() && layout.declined.is_empty());
+}
+
+/// Page 322: an overflow leader named by a SOM expression, as a table names its header row, is
+/// the subform the expression names from the subform that asserts it — here its own child Head,
+/// laid down as its first content and again as the leader of B. One naming nothing is warned of,
+/// as page 323 asks.
+#[test]
+fn an_overflow_leader_named_by_a_som_expression() {
+    let body = |leader: &str| {
+        subform(
+            "O",
+            "",
+            &format!(
+                "<overflow leader=\"{leader}\"/><subform name=\"Head\" w=\"2in\" \
+                 h=\"10pt\"/>{}",
+                lines("P", 15, "")
+            ),
+        )
+    };
+    let (template, layout) = paged(&four(), &body("Head"));
+    assert!(at(&tops(&template, &layout, "Head"), &[0.0, 150.0]));
+    assert!(layout.warned.is_empty() && layout.declined.is_empty());
+    let (template, layout) = paged(&four(), &body("Nobody"));
+    assert!(at(&tops(&template, &layout, "Head"), &[0.0]));
+    assert!(layout.warned.iter().any(|r| r.what.contains("page 323")));
+}

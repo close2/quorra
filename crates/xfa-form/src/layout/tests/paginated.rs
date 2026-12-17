@@ -507,9 +507,9 @@ fn a_cut_object_s_pieces_say_where_they_were_cut() {
 }
 
 /// What pagination does not place yet is said by name: a break target named by a SOM expression
-/// (page 360), a break decided by a script (page 363), a leader named by a SOM expression (page
-/// 322) and an overflow target named by a SOM expression (page 791); a leader that does not exist
-/// is warned of (page 323).
+/// of a construction layout does not resolve (page 360), a break decided by a script (page 363)
+/// and a leader named by such an expression (page 322); a leader that does not exist is warned of
+/// (page 323).
 #[test]
 fn what_pagination_does_not_place_is_declined_by_name() {
     let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
@@ -518,30 +518,37 @@ fn what_pagination_does_not_place_is_declined_by_name() {
         subform(
             "S",
             "",
-            "<breakBefore targetType=\"pageArea\" target=\"X\"/>",
+            "<breakBefore targetType=\"pageArea\" target=\"som(X)\"/>",
         ),
         subform(
             "T",
             "",
             "<breakBefore targetType=\"contentArea\"><script>true</script></breakBefore>",
         ),
-        subform("U", "", "<overflow leader=\"lead\" trailer=\"#nowhere\"/>"),
-        subform("W", "", "<overflow target=\"elsewhere\"/>"),
+        subform(
+            "U",
+            "",
+            "<overflow leader=\"$record.lead\" trailer=\"#nowhere\"/>",
+        ),
     ]
     .concat();
     let (_, layout) = paged(&set, &body);
     let declined: Vec<&str> = layout.declined.iter().map(|r| r.object.as_str()).collect();
-    for name in ["R", "T", "U", "W"] {
+    for name in ["R", "T", "U"] {
         assert!(declined.contains(&name), "{name}: {declined:?}");
     }
+    let said = |what: &str| layout.declined.iter().any(|r| r.what.contains(what));
+    assert!(said("page 227") && said("page 91"), "{:?}", layout.declined);
     let warned: Vec<&str> = layout.warned.iter().map(|r| r.object.as_str()).collect();
     assert!(warned.contains(&"U"), "{warned:?}");
 }
 
 /// Pages 366–367, Example 9.28: a subform that overflows its content area goes on in the content
-/// area its overflow's `target` names by `#` and an XML ID — F, on a page of the other page area —
-/// rather than in the next one of its page, D. A target that names nothing is warned of and the
-/// next content area taken; one named by a SOM expression is declined by name and the same.
+/// area its overflow's `target` names — F, on a page of the other page area — rather than in the
+/// next one of its page, D, whether the target names it by `#` and an XML ID or by the SOM
+/// expression `E.F`, evaluated from X (pages 114 and 360). A target that names nothing is warned
+/// of and the next content area taken; one of a construction layout does not resolve is declined
+/// by name and the same.
 #[test]
 fn example_9_28_an_overflow_target_is_the_next_layout_container() {
     let set = format!(
@@ -566,14 +573,16 @@ fn example_9_28_an_overflow_target_is_the_next_layout_container() {
         );
         paged(&set, &body)
     };
-    let (template, layout) = laid("#F_ID");
-    // C holds one ten-point line; the other four go on in F, at its top left.
-    assert_eq!(page_areas(&template, &layout), ["B", "E"]);
-    let rest = one(&template, &layout, 1, "Y");
-    assert!(near(rest.extent.x, IN) && near(rest.extent.y, 2.0 * IN));
-    assert!(near(rest.extent.h, 40.0), "{:?}", rest.extent);
-    assert!(layout.declined.is_empty() && layout.warned.is_empty());
-    for (target, said) in [("#nothing", false), ("E.F", true)] {
+    for target in ["#F_ID", "E.F", "$template.R.#pageSet.E.F"] {
+        let (template, layout) = laid(target);
+        // C holds one ten-point line; the other four go on in F, at its top left.
+        assert_eq!(page_areas(&template, &layout), ["B", "E"], "{target}");
+        let rest = one(&template, &layout, 1, "Y");
+        assert!(near(rest.extent.x, IN) && near(rest.extent.y, 2.0 * IN));
+        assert!(near(rest.extent.h, 40.0), "{:?}", rest.extent);
+        assert!(layout.declined.is_empty() && layout.warned.is_empty());
+    }
+    for (target, said) in [("#nothing", false), ("nothing", false), ("E.F[*]", true)] {
         let (template, layout) = laid(target);
         assert_eq!(page_areas(&template, &layout), ["B"], "{target}");
         let rest = &on(&template, &layout, 0, "Y")[1];

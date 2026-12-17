@@ -18,13 +18,16 @@
 //! 94–96), is the part of that grammar the expression uses. **Which data node the container binds
 //! to**: chapter 4, *Basic Data Binding to Produce the XFA Form DOM* (pages 171–215) — a direct
 //! match by name and by index among same-named siblings, through the transparent nodes page 193
-//! lists. XFA 3.3 is cited and paraphrased, never quoted (RFC 0011's preamble).
+//! lists. Both, and the layout's targets, are SOM expressions, which the `som` module resolves
+//! (chapter 3, pages 86–121; ADR 8253). XFA 3.3 is cited and paraphrased, never quoted (RFC
+//! 0011's preamble).
 
 mod drawing;
 mod event;
 mod geometry;
 mod pagination;
 mod prototype;
+mod som;
 
 pub use drawing::{
     Aspect, Barcode, Border, Cap, Corner, DataPrep, Edge, Figure, Fill, Hand, Hatch, ImageContent,
@@ -39,6 +42,7 @@ pub use pagination::{
     Blank, Break, BreakTo, Keep, Keeping, Leaders, PagePosition, Pagination, Paging, Parity,
 };
 pub use prototype::Unfollowed;
+pub use som::{Construct, MAX_EXPRESSION, MAX_STEPS, MAX_VISITS, SomNode, Unresolved};
 
 use crate::merge::MergeMode;
 use crate::xml::{Element, Tree};
@@ -1129,124 +1133,6 @@ impl Template {
     #[must_use]
     pub fn prototyped(&self) -> bool {
         self.prototyped
-    }
-
-    /// The container an XFAF form's PDF field name points at (chapter 2, *Field Names*).
-    ///
-    /// The name is a SOM expression: steps separated by `.`, each a name or a `#class`, each
-    /// with an optional `[index]`, counted from 0. Page 72 writes the expression with a leading
-    /// `form`; the hybrids of the corpora write it without, starting at the root subform, so a
-    /// leading `form` that does not itself resolve is skipped.
-    #[must_use]
-    pub fn resolve(&self, expression: &str) -> Option<usize> {
-        let steps: Vec<&str> = expression.split('.').collect();
-        self.resolve_steps(&steps)
-            .or_else(|| match steps.split_first() {
-                Some((&"form", rest)) => self.resolve_steps(rest),
-                _ => None,
-            })
-    }
-
-    fn resolve_steps(&self, steps: &[&str]) -> Option<usize> {
-        let mut at: Option<usize> = None;
-        for step in steps {
-            let (name, index) = match step.split_once('[') {
-                // not a repair: a step whose index is not a number makes the expression
-                // unresolvable (None); nothing is substituted.
-                Some((name, rest)) => (name, rest.strip_suffix(']')?.trim().parse().ok()?),
-                None => (*step, 0_usize),
-            };
-            let siblings = match at {
-                Some(parent) => self.get(parent)?.children.clone(),
-                None => self.roots.clone(),
-            };
-            // Page 96's note: the index of a `#class` counts every true sibling of the class,
-            // transparent or not.
-            at = Some(if let Some(class) = name.strip_prefix('#') {
-                siblings
-                    .into_iter()
-                    .filter(|&c| self.get(c).is_some_and(|c| c.class.name() == class))
-                    .nth(index)?
-            } else {
-                let mut named = Vec::new();
-                self.som_named(&siblings, name, &mut named);
-                named.into_iter().nth(index)?
-            });
-        }
-        at
-    }
-
-    /// The containers among `siblings` named `name`, nameless ones and areas looked through,
-    /// because page 94 makes them invisible to the normal syntax and page 95 areas always.
-    fn som_named(&self, siblings: &[usize], name: &str, out: &mut Vec<usize>) {
-        for &sibling in siblings {
-            let Some(container) = self.get(sibling) else {
-                continue;
-            };
-            match container.name.as_deref() {
-                Some(own) if container.class != Class::Area => {
-                    if own == name {
-                        out.push(sibling);
-                    }
-                }
-                _ => self.som_named(&container.children, name, out),
-            }
-        }
-    }
-
-    /// The containers named `name` among `parent`'s own, nameless ones and areas looked through
-    /// (pages 94 and 95); a `None` parent is the template's top level.
-    #[must_use]
-    pub fn named_within(&self, parent: Option<usize>, name: &str) -> Vec<usize> {
-        let mut found = Vec::new();
-        match parent {
-            Some(at) => {
-                if let Some(container) = self.get(at) {
-                    self.som_named(&container.children, name, &mut found);
-                }
-            }
-            None => self.som_named(&self.roots, name, &mut found),
-        }
-        found
-    }
-
-    /// The containers an unqualified SOM name reaches from the script container `here`, by page
-    /// 114's order: the container's children; the container and its siblings; its parent and the
-    /// parent's siblings; and so up to the root, the first level that holds a match deciding.
-    #[must_use]
-    pub fn unqualified(&self, here: usize, name: &str) -> Vec<usize> {
-        let below = self.named_within(Some(here), name);
-        if !below.is_empty() {
-            return below;
-        }
-        let mut level = Some(here);
-        while let Some(at) = level {
-            let parent = self.get(at).and_then(|container| container.parent);
-            let found = self.named_within(parent, name);
-            if !found.is_empty() {
-                return found;
-            }
-            level = parent;
-        }
-        Vec::new()
-    }
-
-    /// The index of the container at `at` among the containers of its own name beside it, which
-    /// page 115 infers for a reference that states none; 0 for a nameless one.
-    #[must_use]
-    pub fn own_index(&self, at: usize) -> usize {
-        let Some(container) = self.get(at) else {
-            return 0;
-        };
-        let Some(name) = container.name.as_deref() else {
-            return 0;
-        };
-        // not a repair: the position of a node among this reader's own sibling list, not a value
-        // the file states.
-        self.named_within(container.parent, name)
-            .iter()
-            .position(|&sibling| sibling == at)
-            .unwrap_or(0)
     }
 
     /// The root subform's `mergeMode`, as [`MergeMode::read`] reads it.
