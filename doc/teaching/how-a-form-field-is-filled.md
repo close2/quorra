@@ -272,7 +272,9 @@ and where is it kept?
 1. **It asks whether the edit may happen.** First, a tab that shows a signature's signed revision
    is read-only, and `crates/viewer-core/src/viewer/signed_revision.rs::read_only` refuses an edit
    there before anything else: it is not a restriction the document asserts, so no level lifts it
-   — the view is the file as somebody signed it (ADR 3992). Then the reader's policy, which is
+   — the view is the file as somebody signed it (ADR 3992). The same view declines a form reset or
+   an import out loud, refuses a submission's answer and runs no script, so no path changes a value
+   there (`crates/viewer-core/src/interact.rs::unchanging`, ADR 8183). Then the reader's policy, which is
    asked of two restrictions. A document can restrict filling in a form — Table 22's bit 9,
    "[f]ill in existing interactive form fields (including signature fields), even if bit 6 is
    clear" — and it can mark the field itself read-only, Table 227's bit 1. `CLAUDE.md` makes how
@@ -607,7 +609,9 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    resized or deleted (`write_rearrangements`: the annotation again under its own number, or the
    page's `/Annots` without it, its objects marked free and its §14.7.5.3 object reference taken out
    of its structure element, ADRs 8125, 8126, 8165, 8166), every field an import replaced
-   (`write_imported_values`), every field a reset set back (`write_resets`) and every §12.7.8.3.3
+   (`write_imported_values`), every field a reset set back (`write_resets`, a sibling that inherited
+   the value a reset took from their parent given it on itself unless a later pass writes one, ADR
+   8181) and every §12.7.8.3.3
    template page an import added, written after the document's last page through the page-tree
    splice (`write_appended_pages`, ADR 6110) with copies of its annotations and its widgets'
    fields under the names Table 252's `/Rename` decides

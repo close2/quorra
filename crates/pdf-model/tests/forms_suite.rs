@@ -53,6 +53,7 @@ mod max_len_model;
 mod need_appearances_all_visible_widgets_spec_audit;
 mod quadding_field_tree_precedence_spec_audit;
 mod radios_in_unison;
+mod reset_beside_a_valueless_import;
 mod rich_text;
 mod rich_text_default_style_noninheritance_spec_audit;
 mod saved_appearance_objects_audit;

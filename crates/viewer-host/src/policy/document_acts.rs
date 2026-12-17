@@ -140,9 +140,19 @@ pub enum Importing {
     Refuse(String),
 }
 
-/// §12.7.6.4's import of `name` at `level`.
+/// The file `purpose` names, `name`, at the import level `level`.
+///
+/// The level governs §12.7.6.4's act only, reading another file's values into the form, so only
+/// [`viewer_core::Purpose::ImportData`] meets it. [`viewer_core::Purpose::TargetRoot`] is
+/// §12.6.4.4's root document of an embedded go-to: it reads nothing into a form, and asking a
+/// reader about an import there would misname the act. It is read under [`super::read_import`]'s
+/// rule alone, where ADRs 1227 and 1239 left it, and this one function is where every window
+/// learns so (ADR 8182). The purposes [`super::under_remote_documents`] routes never reach it.
 #[must_use]
-pub fn importing(name: &str, level: ImportedData) -> Importing {
+pub fn importing(purpose: viewer_core::Purpose, name: &str, level: ImportedData) -> Importing {
+    if purpose != viewer_core::Purpose::ImportData {
+        return Importing::Read(None);
+    }
     match level {
         ImportedData::Refuse => Importing::Refuse(format!(
             "ImportData: this document asks to read {name} into its form (ISO 32000-2 §12.7.6.4); \
@@ -289,25 +299,59 @@ mod tests {
     /// says so, read reads.
     #[test]
     fn the_import_at_each_level() {
-        let Importing::Refuse(said) = importing("data.fdf", ImportedData::Refuse) else {
+        let Importing::Refuse(said) = importing(
+            viewer_core::Purpose::ImportData,
+            "data.fdf",
+            ImportedData::Refuse,
+        ) else {
             panic!("refuse reads nothing");
         };
         assert!(
             said.contains("data.fdf") && said.contains("12.7.6.4"),
             "{said}"
         );
-        let Importing::Ask(question) = importing("data.fdf", ImportedData::Ask) else {
+        let Importing::Ask(question) = importing(
+            viewer_core::Purpose::ImportData,
+            "data.fdf",
+            ImportedData::Ask,
+        ) else {
             panic!("ask asks");
         };
         assert!(question.reasons.contains("data.fdf"), "{question:?}");
-        let Importing::Read(Some(said)) = importing("data.fdf", ImportedData::Warn) else {
+        let Importing::Read(Some(said)) = importing(
+            viewer_core::Purpose::ImportData,
+            "data.fdf",
+            ImportedData::Warn,
+        ) else {
             panic!("warn reads and says so");
         };
         assert!(said.contains("without asking"), "{said}");
         assert_eq!(
-            importing("data.fdf", ImportedData::Read),
+            importing(
+                viewer_core::Purpose::ImportData,
+                "data.fdf",
+                ImportedData::Read
+            ),
             Importing::Read(None)
         );
+    }
+
+    /// §12.6.4.4's root document is a go-to, not §12.7.6.4's import: no level of the import
+    /// asks about it, refuses it or words it as one (2388-Y01, ADR 8182).
+    #[test]
+    fn a_go_to_embeddeds_root_document_is_not_an_import_at_any_level() {
+        for level in [
+            ImportedData::Refuse,
+            ImportedData::Ask,
+            ImportedData::Warn,
+            ImportedData::Read,
+        ] {
+            assert_eq!(
+                importing(viewer_core::Purpose::TargetRoot, "root.pdf", level),
+                Importing::Read(None),
+                "{level:?}"
+            );
+        }
     }
 
     /// The four levels of full screen, with the same shape.

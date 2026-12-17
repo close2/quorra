@@ -531,6 +531,7 @@ impl ViewState {
             .edited
             .keys()
             .chain(self.imported.keys())
+            .filter(|widget| self.writes_its_own_value(document, **widget))
             .filter_map(|widget| {
                 let dict = document.get(*widget).as_dict().cloned()?;
                 Some(holder(document, *widget, dict).0)
@@ -545,6 +546,34 @@ impl ViewState {
                 update.put(field, Object::Dictionary(current));
             }
         }
+    }
+
+    /// Whether a later pass writes a `/V` onto the field holding `widget`'s value: a typed value,
+    /// or an import that stated one, either of them not withheld as a password's.
+    ///
+    /// [`Self::keep_inherited`] leaves such a field to that write. An import that stated no value
+    /// writes none (ADR 3965), and a withheld value is not written, so neither restates the field:
+    /// removing the ancestor's `/V` without moving it down would leave the field reading nothing
+    /// where the view showed the inherited value (§12.7.4.1; ADR 8181).
+    fn writes_its_own_value(&self, document: &Document, widget: ObjectId) -> bool {
+        let Some(dict) = document.get(widget).as_dict().cloned() else {
+            return false;
+        };
+        let value = if let Some(entered) = self.edited.get(&widget) {
+            entered.as_field_value(self.imported_flags(widget))
+        } else if let Some(import) = self.imported.get(&widget)
+            && import.value.is_some()
+        {
+            FieldValue::Imported {
+                value: import.value.as_ref(),
+                flags: import.field_flags,
+                rich: import.rich_value.as_deref(),
+            }
+        } else {
+            return false;
+        };
+        !crate::appearance::field_text_value(document, &dict, value)
+            .is_some_and(|shown| shown.obscured)
     }
 
     /// Writes §12.7.8's imported values onto the fields that took them: Table 249's `/V`, `/RV`,

@@ -89,6 +89,15 @@ impl Viewer {
         bytes: &[u8],
         events: &mut Vec<Event>,
     ) {
+        // A signed revision's view is read-only (ADR 3992): §12.7.8's values from a server would
+        // be values nobody signed shown under the signature's name, so they are refused out loud
+        // as a typed value is (ADR 8183).
+        if let Some(refused) =
+            self.read_only(document, pdf_model::restriction::Operation::FillInForm)
+        {
+            events.push(refused);
+            return;
+        }
         let in_front = self.focused == Some(document);
         let Some(open) = self.documents.get_mut(&document) else {
             return;

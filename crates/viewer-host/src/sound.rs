@@ -702,7 +702,7 @@ impl Thread {
                 annotation,
                 operation,
             } => self.operated(*document, *annotation, *operation),
-            Order::Progress(serial, progress) => self.progressed(*serial, *progress),
+            Order::Progress(serial, progress) => self.progressed(*serial, progress.clone()),
             Order::Stop => self.silence(),
             Order::Closed(document) => {
                 if self
@@ -800,6 +800,8 @@ impl Thread {
         }
         let mut converted = Vec::new();
         let ready = match feed.converter.as_mut() {
+            // Past the section's end every converted sample is dropped, so none is converted.
+            Some(_) if feed.keep == 0 => Ok(()),
             Some(conversion) => conversion
                 .push(run.samples, &mut converted)
                 .map_err(|error| error.to_string()),
@@ -852,20 +854,31 @@ impl Thread {
     /// is known, the conversion made, the sink told a new sound comes, the section placed, and the
     /// sentence for the window made.
     fn first_run(&mut self, played: &Played, feed: &mut Feed, run: &Run<'_>) -> Result<(), String> {
-        if self.sink.is_none() {
-            self.sink = Some((self.open)().map_err(|why| format!("the audio device: {why}"))?);
-        }
+        let replaced = self.loaded()?;
         let Some(sink) = self.sink.as_mut() else {
             return Err("the audio device was not opened".to_owned());
         };
         let device = sink.format();
         let direction = Direction::of(&played.sound.playing);
+        let channels = usize::from(device.channels.max(1));
+        let (begin, end) = sectioned(played.sound.playing.section, device.rate);
         // A sound whose length is known is refused before any of it sounds, as a whole one was.
+        // What is bounded is what the sink holds, which is Table 291's section of the converted
+        // sound: a short section of a long clip is a short sound to hold (ADR 8184).
         if let Some(frames) = run.at_most {
             let samples = samples_after(frames, run.rate, device);
-            if usize::try_from(samples).map_or(true, |samples| samples > MAX_PLAYED_SAMPLES) {
+            let to_hold = end
+                .map_or(samples, |end| {
+                    samples.min(
+                        u64::try_from(end)
+                            .unwrap_or(u64::MAX)
+                            .saturating_mul(u64::try_from(channels).unwrap_or(u64::MAX)),
+                    )
+                })
+                .saturating_sub(u64::try_from(begin.saturating_mul(channels)).unwrap_or(u64::MAX));
+            if usize::try_from(to_hold).map_or(true, |held| held > MAX_PLAYED_SAMPLES) {
                 return Err(ConversionError::TooLarge {
-                    samples,
+                    samples: to_hold,
                     limit: MAX_PLAYED_SAMPLES,
                 }
                 .to_string());
@@ -880,20 +893,13 @@ impl Thread {
                 return Err(reversed::too_long(samples));
             }
         }
+        // The converter's own count is not the bound: what it writes before the section begins is
+        // dropped run by run, nothing is converted past the section's end, and what is held is
+        // bounded in `handed`, where the section has cut it (ADR 8184).
         feed.converter = Some(
-            Converter::new(
-                run.rate,
-                run.channels,
-                run.speakers,
-                device,
-                MAX_PLAYED_SAMPLES,
-            )
-            .map_err(|error| error.to_string())?,
+            Converter::new(run.rate, run.channels, run.speakers, device, usize::MAX)
+                .map_err(|error| error.to_string())?,
         );
-        sink.load()
-            .map_err(|why| format!("the audio device: {why}"))?;
-        let channels = usize::from(device.channels.max(1));
-        let (begin, end) = sectioned(played.sound.playing.section, device.rate);
         feed.channels = channels;
         feed.turning = direction.holds().then(|| Turning::new(channels));
         feed.skip = begin.saturating_mul(channels);
@@ -912,6 +918,10 @@ impl Thread {
              (ISO 32000-2 {clause})",
             played.label, run.rate, run.channels, device.rate, device.channels
         );
+        if let Some(ended) = replaced {
+            said.push_str("; ");
+            said.push_str(&ended);
+        }
         let speakers = speakers_said(run.speakers, run.channels, device);
         for note in run.notes.iter().chain(&speakers) {
             said.push_str("; ");
@@ -924,6 +934,35 @@ impl Thread {
         }
         feed.said = said;
         Ok(())
+    }
+
+    /// The sink told a new sound comes, opened at the first sound; and, where the one that served
+    /// an earlier sound no longer takes one, replaced. Answers the sentence saying it was replaced.
+    ///
+    /// ADR 3317 decision 5's "the next sound tries again" is for every helper, not only one that
+    /// never opened: a helper that crashed, was killed or ended on the pipe's error answers the
+    /// next sound's `load` with that error, so it is dropped and a new one is started once, for
+    /// this sound, and the reader is told why (ADR 8185). A new one that fails too is this sound's
+    /// refusal, and the sound after it tries again.
+    fn loaded(&mut self) -> Result<Option<String>, String> {
+        let mut replaced = None;
+        if let Some(sink) = self.sink.as_mut() {
+            match sink.load() {
+                Ok(()) => return Ok(None),
+                Err(why) => {
+                    self.sink = None;
+                    replaced = Some(format!(
+                        "the sound helper that played an earlier sound had ended ({why}), so a \
+                         new one was started"
+                    ));
+                }
+            }
+        }
+        let mut sink = (self.open)().map_err(|why| format!("the audio device: {why}"))?;
+        sink.load()
+            .map_err(|why| format!("the audio device: {why}"))?;
+        self.sink = Some(sink);
+        Ok(replaced)
     }
 
     /// Converted samples levelled, cut to the section, and handed to the sink.
@@ -940,6 +979,19 @@ impl Thread {
         feed.keep = feed.keep.saturating_sub(samples.len());
         if samples.is_empty() {
             return Ok(());
+        }
+        // `MAX_PLAYED_SAMPLES` bounds the sink's one held copy, so it is counted here, on what is
+        // held, for a sound whose length was not known at its first run too (ADR 8184).
+        let held = usize::try_from(feed.sent)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(feed.channels)
+            .saturating_add(samples.len());
+        if held > MAX_PLAYED_SAMPLES {
+            return Err(ConversionError::TooLarge {
+                samples: u64::try_from(held).unwrap_or(u64::MAX),
+                limit: MAX_PLAYED_SAMPLES,
+            }
+            .to_string());
         }
         levelled(&mut samples, played.sound.playing.level);
         if let Some(turning) = feed.turning.as_mut() {
@@ -1103,6 +1155,11 @@ impl Thread {
         match progress {
             Progress::Played(frames) => self.with_clock(|clock| clock.played(frames)),
             Progress::Heard(frames) => self.with_clock(|clock| clock.heard(frames, Instant::now())),
+            // The device failed, or the helper ended, during the pass: nothing more of the sound
+            // can sound, so it ends here and the window is told why — a `/Synchronous` sound
+            // releases the reader, and a repeat does not wait for a pass that will not end
+            // (ADR 8186).
+            Progress::Failed(why) => self.silence_saying(&format!(", because {why}")),
             Progress::Ended => {
                 self.with_clock(|clock| clock.sounded(pass.sounding));
                 if pass.frozen == Some(0) {

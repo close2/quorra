@@ -1030,7 +1030,11 @@ answers in two places"
                     return;
                 }
                 // §12.7.6.4's file, at the level this window holds (ADR 3991).
-                match viewer_host::policy::importing(&name, self.restrictions.import_data()) {
+                match viewer_host::policy::importing(
+                    purpose,
+                    &name,
+                    self.restrictions.import_data(),
+                ) {
                     viewer_host::Importing::Read(warned) => {
                         if let Some(warned) = warned {
                             println!("note: {warned}");

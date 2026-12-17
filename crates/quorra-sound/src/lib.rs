@@ -39,7 +39,7 @@ pub use wire::Format;
 ///
 /// Frames are counted as the device takes them, so a clock read from them runs at the device's
 /// rate and not the processor's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Progress {
     /// This many of the pass's frames have been written to the device since it started.
     Played(u64),
@@ -49,10 +49,14 @@ pub enum Progress {
     Heard(u64),
     /// The pass's last frame has been written.
     Ended,
+    /// The pass ended before its last frame, and this is why: the device failed while it
+    /// sounded, or the helper's pipe ended. No sound comes of it, so a player ends the sound
+    /// there and says why (ADR 8186).
+    Failed(String),
 }
 
 /// Where a device reports a pass's [`Progress`], from whichever thread it runs on. Called with
-/// [`Progress::Ended`] at most once, and never after it.
+/// [`Progress::Ended`] or [`Progress::Failed`] at most once, and never after either.
 pub type Report = Box<dyn FnMut(Progress) + Send>;
 
 /// The helper program's name, which is also the name its diagnostics are reported under.

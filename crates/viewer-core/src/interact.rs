@@ -149,8 +149,12 @@ pub(crate) fn activate(open: &mut Open, page: usize, x: f32, y: f32) -> Outcome 
     let Some(link) = pdf_model::view::link_at(&open.document, object, &open.view, x, y) else {
         return Outcome::default();
     };
-    let (actions, destination, rect, link_id) =
-        (link.actions, link.destination, link.rect, link.id);
+    let (actions, destination, rect, link_id) = (
+        unchanging(open, link.actions),
+        link.destination,
+        link.rect,
+        link.id,
+    );
     // The click is Table 197's `/U` on the link, and a link's `/A` is that event's chain by the
     // table's own precedence, so its scripts are handed to the runner here as a widget's are at
     // the same event (ADRs 1750, 1752), each where the chain puts it among the other actions
@@ -724,6 +728,40 @@ impl Jump {
     }
 }
 
+/// Why a signed revision's view declines §12.7.6.3's reset (ADR 8183).
+const SIGNED_VIEW_RESETS_NOTHING: &str = "ResetForm: this view shows the document as a signature \
+     signed it and is read-only, so no field is reset; open the file itself to reset its fields \
+     (ISO 32000-2 §12.7.6.3)";
+
+/// Why a signed revision's view declines §12.7.6.4's import (ADR 8183).
+const SIGNED_VIEW_IMPORTS_NOTHING: &str = "ImportData: this view shows the document as a \
+     signature signed it and is read-only, so no file is read into its form; open the file itself \
+     to import into it (ISO 32000-2 §12.7.6.4)";
+
+/// `actions`, with each that would change a signed revision's field values or pages declined out
+/// loud where `open` is that revision's read-only view, and unchanged for any other document.
+///
+/// The view is the file as somebody signed it (ISO 32000-2 §12.8.1 NOTE 1), so a value or a page
+/// it shows that the signer did not sign would be shown under that signature's name — ADR 3992's
+/// reason for refusing an edit, which reaches an action as much as a keystroke. §12.7.6.3's reset
+/// and §12.7.6.4's import are the two actions Table 201 lists that change values or, through
+/// Table 245's templates, pages; each becomes [`Action::Refused`], which [`resolve`] says. A
+/// layer's state and an annotation's Hidden flag change what the view shows, not what the file
+/// states, and stay (ADR 8183).
+fn unchanging(open: &Open, actions: Vec<Action>) -> Vec<Action> {
+    if open.signed_view.is_none() {
+        return actions;
+    }
+    actions
+        .into_iter()
+        .map(|action| match action {
+            Action::ResetForm(_) => Action::Refused(SIGNED_VIEW_RESETS_NOTHING),
+            Action::ImportData(_) => Action::Refused(SIGNED_VIEW_IMPORTS_NOTHING),
+            other => other,
+        })
+        .collect()
+}
+
 /// `subject` is how a refusal names itself to a person — "this link declines", "this item
 /// declines" — and nothing else depends on it.
 fn perform(
@@ -737,11 +775,12 @@ fn perform(
     // §12.6.4's actions first, because two of the eleven this program performs change what the
     // *current* page draws — a layer's state (§12.6.4.13) and an annotation's Hidden flag
     // (§12.6.4.11) — and a link may do both and then jump.
+    let actions = unchanging(open, actions.to_vec());
     let before = open.view.clone();
-    let requests = open.view.perform_all(&open.document, actions);
+    let requests = open.view.perform_all(&open.document, &actions);
     resolve(
         open,
-        actions,
+        &actions,
         Performed { before, requests },
         destination,
         at,

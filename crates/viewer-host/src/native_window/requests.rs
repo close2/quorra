@@ -118,8 +118,8 @@ pub enum Asked {
     },
     /// §12.7.6.4's file beside the document, answered by reading it and supplying it (ADR 3991).
     Import {
-        /// Which purpose asked — the import itself, or Table 253's target root inside it — so
-        /// that the answer goes back to the right one.
+        /// Which purpose asked, so that the answer goes back to it: §12.7.6.4's import is the one
+        /// [`crate::policy::importing`] puts a question about.
         purpose: Purpose,
         /// The file as the *document* named it.
         name: String,
@@ -734,7 +734,7 @@ fn import<W: NativeWindow + ?Sized>(
     name: &str,
     queue: &mut VecDeque<Command>,
 ) {
-    match crate::policy::importing(name, window.state().restrictions.import_data()) {
+    match crate::policy::importing(purpose, name, window.state().restrictions.import_data()) {
         crate::policy::Importing::Read(warned) => {
             if let Some(warned) = warned {
                 window.tell(&warned);

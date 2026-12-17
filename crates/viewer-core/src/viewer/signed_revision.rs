@@ -98,12 +98,16 @@ impl Viewer {
         self.open(id, bytes, None, None, events);
         if let Some(view) = self.documents.get_mut(&id) {
             view.signed_view = Some(named.clone());
+            // No script runs on the view: its open sequence has not run yet, since that waits
+            // for the first frame, so withdrawing the runner here is before any could (ADR 8183).
+            view.view.run_scripts_with(None);
             events.push(Event::Reported {
                 document: id,
                 page: None,
                 notes: vec![format!(
                     "this document is shown as {named} signed it — the revision ISO 32000-2 \
-                     §12.8.1 NOTE 1 says can be recreated — and is read-only; {updates} \
+                     §12.8.1 NOTE 1 says can be recreated — and is read-only: no edit, save, \
+                     form reset, import, submission's answer or script changes it; {updates} \
                      incremental update(s) after it (§7.5.6) are not shown"
                 )],
             });

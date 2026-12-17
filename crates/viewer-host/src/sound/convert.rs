@@ -58,12 +58,15 @@ pub struct DeviceFormat {
     pub channels: u16,
 }
 
-/// The most samples a sound converted for a device may hold.
+/// The most samples a sound converted for a device may hold, counted on Table 291's section of
+/// it; also the most a sound's source may carry into the media worker.
 ///
-/// Sixteen mebisamples, 64 MiB of `f32`: six minutes of 22,050 Hz stereo, §13.3's largest
-/// recommended format, at 48,000 Hz. A sound longer than that is a document asking this window
-/// to hold more than a sound object was ever meant to be, and is said rather than played.
-pub const MAX_PLAYED_SAMPLES: usize = 1 << 24;
+/// 2²⁶ samples, 256 MiB of `f32` in the sound helper's one held copy (ADR 3457): 699 seconds
+/// (11.6 minutes) on a 48,000 Hz stereo device, 349 seconds at 96,000 Hz stereo, and 174 seconds
+/// on a 48,000 Hz device of eight channels, since the count is the device's samples. A
+/// song-length clip on an ordinary device is §13.2.3.3's viable rendition and is played; a sound
+/// longer than that is said rather than played (ADR 8184).
+pub const MAX_PLAYED_SAMPLES: usize = 1 << 26;
 
 /// Why a sound was not converted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

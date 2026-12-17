@@ -62,11 +62,14 @@ pub const PAUSED: u8 = 7;
 /// The device had reached this many frames of the pass with this serial as it was reported
 /// (ADR 3555).
 pub const HEARD: u8 = 8;
+/// The pass with this serial ended before its last frame, because the device failed while it
+/// sounded, and this is why (ADR 8186).
+pub const BROKE: u8 = 9;
 
 /// The most samples one sound may carry: `viewer_host::sound::MAX_PLAYED_SAMPLES`, which bounds
-/// what the window converts, held by the helper as its own bound on what it reads (64 MiB of
-/// `f32`).
-pub const MAX_SAMPLES: usize = 1 << 24;
+/// what the window holds of a sound, held by the helper as its own bound on what it reads (256 MiB
+/// of `f32`, ADR 8184).
+pub const MAX_SAMPLES: usize = 1 << 26;
 
 /// The longest text either side reads, in bytes: a sentence from the device, never a document's.
 pub const MAX_TEXT: usize = 4096;
@@ -149,6 +152,13 @@ pub enum Reply {
         serial: u64,
         /// Frames written, less those the device still held unplayed.
         frames: u64,
+    },
+    /// The pass with this serial ended before its last frame: the device failed while it sounded.
+    Broke {
+        /// Its serial.
+        serial: u64,
+        /// The device's failure, as it said it.
+        why: String,
     },
 }
 
@@ -352,6 +362,11 @@ pub fn write_reply(to: &mut impl Write, reply: &Reply) -> Result<(), WireError> 
             to.write_all(&serial.to_le_bytes())?;
             to.write_all(&frames.to_le_bytes())?;
         }
+        Reply::Broke { serial, why } => {
+            to.write_all(&[BROKE])?;
+            to.write_all(&serial.to_le_bytes())?;
+            write_text(to, why)?;
+        }
     }
     to.flush()?;
     Ok(())
@@ -390,6 +405,10 @@ pub fn read_reply(from: &mut impl Read) -> Result<Option<Reply>, WireError> {
         PAUSED => Reply::Paused {
             serial: u64::from_le_bytes(read_array(from)?),
             frames: u64::from_le_bytes(read_array(from)?),
+        },
+        BROKE => Reply::Broke {
+            serial: u64::from_le_bytes(read_array(from)?),
+            why: read_text(from)?,
         },
         other => return Err(WireError::UnknownTag(other)),
     };
@@ -502,6 +521,10 @@ mod tests {
                 serial: 3,
                 frames: 4000,
             },
+            Reply::Broke {
+                serial: 3,
+                why: "the device was unplugged".to_owned(),
+            },
         ];
         let mut pipe = Vec::new();
         for reply in &replies {
@@ -545,8 +568,8 @@ mod tests {
         let cut = pipe.get(..3).expect("longer than three bytes");
         assert!(matches!(read_reply(&mut &cut[..]), Err(WireError::Pipe(_))));
         assert!(matches!(
-            read_reply(&mut &[9_u8][..]),
-            Err(WireError::UnknownTag(9))
+            read_reply(&mut &[0xFF_u8][..]),
+            Err(WireError::UnknownTag(0xFF))
         ));
     }
 }

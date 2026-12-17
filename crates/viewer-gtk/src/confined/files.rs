@@ -461,7 +461,7 @@ impl ConfinedWindow {
     /// §12.7.6.4's file beside the document, at the reader's import level, under
     /// `viewer_host::read_import`'s rule at every level (ADR 3991).
     fn import(&mut self, purpose: Purpose, name: &str) {
-        match viewer_host::policy::importing(name, self.confining.import_data) {
+        match viewer_host::policy::importing(purpose, name, self.confining.import_data) {
             viewer_host::policy::Importing::Read(warned) => {
                 if let Some(warned) = warned {
                     self.say(&warned);

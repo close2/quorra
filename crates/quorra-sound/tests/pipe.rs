@@ -132,7 +132,8 @@ fn ended_into(sender: std::sync::mpsc::Sender<(u32, u64)>, which: u32) -> Report
     Box::new(move |said| {
         let _ = sender.send(match said {
             Progress::Played(frames) | Progress::Heard(frames) => (which, frames),
-            Progress::Ended => (which, u64::MAX),
+            // No test here fails a pass through this report; one that did would see it end.
+            Progress::Ended | Progress::Failed(_) => (which, u64::MAX),
         });
     })
 }
@@ -286,6 +287,108 @@ fn a_sound_the_device_refuses_is_said() {
         .join()
         .expect("ended")
         .expect("every order was read");
+}
+
+/// A pass's report, whose terminal word is sent on: its end, or why it failed.
+fn terminal_into(sender: std::sync::mpsc::Sender<Result<(), String>>) -> Report {
+    Box::new(move |said| match said {
+        Progress::Ended => {
+            let _ = sender.send(Ok(()));
+        }
+        Progress::Failed(why) => {
+            let _ = sender.send(Err(why));
+        }
+        Progress::Played(_) | Progress::Heard(_) => {}
+    })
+}
+
+/// A helper's pipe that ends while a pass sounds ends that pass: its report is told it failed,
+/// rather than left waiting for an end no reply will bring (2389-S03, ADR 8186). The helper's half
+/// is written by hand here: it opens, answers the pass's start, and ends.
+#[test]
+fn a_helper_that_dies_mid_pass_ends_the_pass() {
+    use quorra_sound::wire::{Order, Reply, read_order, write_reply};
+    let (mut orders_read, orders_write) = std::io::pipe().expect("a pipe");
+    let (replies_read, mut replies_write) = std::io::pipe().expect("a pipe");
+    let dying = std::thread::spawn(move || {
+        write_reply(
+            &mut replies_write,
+            &Reply::Opened(Format {
+                rate: 8000,
+                channels: 1,
+            }),
+        )?;
+        while let Some(order) = read_order(&mut orders_read)? {
+            if let Order::Play { serial, .. } = order {
+                write_reply(&mut replies_write, &Reply::Started(serial))?;
+                break;
+            }
+        }
+        // The pipe ends here, as a helper's does when it crashes or is killed mid-pass.
+        drop(replies_write);
+        Ok::<_, quorra_sound::wire::WireError>(orders_read)
+    });
+    let mut helper = Helper::over(orders_write, replies_read).expect("the helper opened");
+    sent(&mut helper, &[0.0; 800]).expect("the sound is sent");
+    let (told, terminal) = channel();
+    helper
+        .play(0, 800, terminal_into(told))
+        .expect("the pass started");
+    let ended = terminal.recv_timeout(Duration::from_secs(1));
+    assert!(
+        matches!(&ended, Ok(Err(why)) if why.contains("ended")),
+        "the pass's report hears why it ended: {ended:?}"
+    );
+    let _ = dying.join();
+}
+
+/// A device that fails while a pass sounds ends the pass through the wire's own reply, with the
+/// device's sentence (2389-S03, ADR 8186).
+#[test]
+fn a_device_that_fails_mid_pass_ends_the_pass_with_its_reason() {
+    let (orders_read, orders_write) = std::io::pipe().expect("a pipe");
+    let (replies_read, replies_write) = std::io::pipe().expect("a pipe");
+    let serving =
+        std::thread::spawn(move || quorra_sound::serve(orders_read, replies_write, || Ok(Failing)));
+    let mut helper = Helper::over(orders_write, replies_read).expect("the helper opened");
+    sent(&mut helper, &[0.0; 800]).expect("the sound is sent");
+    let (told, terminal) = channel();
+    helper
+        .play(0, 400, terminal_into(told))
+        .expect("the pass started");
+    let ended = terminal.recv_timeout(Duration::from_secs(1));
+    assert!(
+        matches!(&ended, Ok(Err(why)) if why.contains("the device was unplugged")),
+        "{ended:?}"
+    );
+    drop(helper);
+    serving
+        .join()
+        .expect("ended")
+        .expect("every order was read");
+}
+
+/// A device that starts a pass and fails at once, as `cpal`'s error callback reports one.
+struct Failing;
+
+impl Device for Failing {
+    fn format(&self) -> Format {
+        Format {
+            rate: 8000,
+            channels: 1,
+        }
+    }
+
+    fn start(&mut self, _pass: Pass, mut report: Report) -> Result<(), String> {
+        report(Progress::Failed("the device was unplugged".to_owned()));
+        Ok(())
+    }
+
+    fn pause(&mut self) -> Option<u64> {
+        None
+    }
+
+    fn stop(&mut self) {}
 }
 
 #[test]

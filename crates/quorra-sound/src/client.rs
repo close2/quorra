@@ -263,7 +263,8 @@ impl Helper {
                         | Reply::Failed(_)
                         | Reply::Ended(_)
                         | Reply::Played { .. }
-                        | Reply::Heard { .. } => {
+                        | Reply::Heard { .. }
+                        | Reply::Broke { .. } => {
                             break Err(HelperError::OutOfTurn);
                         }
                     }
@@ -297,7 +298,8 @@ impl Helper {
                     | Reply::Failed(_)
                     | Reply::Ended(_)
                     | Reply::Played { .. }
-                    | Reply::Heard { .. } => break Err(HelperError::OutOfTurn),
+                    | Reply::Heard { .. }
+                    | Reply::Broke { .. } => break Err(HelperError::OutOfTurn),
                 }
             }
         });
@@ -389,9 +391,17 @@ impl Drop for Helper {
 
 /// The reader thread: each sound's end is called here, every other reply is passed on.
 fn read_replies(mut output: impl Read, said: &std::sync::mpsc::Sender<Reply>, waiting: &Waiting) {
-    // An end of the pipe or a malformed reply both end the helper as far as this side is concerned;
-    // the sender's drop is what tells the window's side so.
-    while let Ok(Some(reply)) = wire::read_reply(&mut output) {
+    // An end of the pipe or a malformed reply both end the helper as far as this side is concerned:
+    // the sender's drop tells an order waiting for its answer, and the pass waiting for its end is
+    // told it failed, since no reply of it can follow (ADR 8186).
+    let ended = loop {
+        let reply = match wire::read_reply(&mut output) {
+            Ok(Some(reply)) => reply,
+            Ok(None) => break "the sound helper ended while the sound played".to_owned(),
+            Err(error) => {
+                break format!("the sound helper's reply could not be read ({error})");
+            }
+        };
         match reply {
             Reply::Ended(serial) => {
                 let mut slot = waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -420,11 +430,29 @@ fn read_replies(mut output: impl Read, said: &std::sync::mpsc::Sender<Reply>, wa
                     report(Progress::Heard(frames));
                 }
             }
+            Reply::Broke { serial, why } => {
+                let mut slot = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                if slot.as_ref().is_some_and(|(waited, _)| *waited == serial)
+                    && let Some((_, mut report)) = slot.take()
+                {
+                    drop(slot);
+                    report(Progress::Failed(format!(
+                        "the audio device failed while the sound played: {why}"
+                    )));
+                }
+            }
             reply => {
                 if said.send(reply).is_err() {
-                    return;
+                    break "the window stopped listening to the sound helper".to_owned();
                 }
             }
         }
+    };
+    let waited = waiting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some((_, mut report)) = waited {
+        report(Progress::Failed(ended));
     }
 }

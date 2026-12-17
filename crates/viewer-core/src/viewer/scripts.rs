@@ -19,6 +19,13 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
+        // A signed revision's view runs no script at any level: a script's field write would be
+        // a value nobody signed shown under the signature's name, and the view draws the
+        // appearances the signer signed (ADR 8183).
+        if open.signed_view.is_some() {
+            open.view.run_scripts_with(None);
+            return;
+        }
         let runner = crate::scripting::runner_for(&self.scripting, &mut open.consent);
         open.view.run_scripts_with(runner);
         if !crate::scripting::runs(&self.scripting, &open.consent) {

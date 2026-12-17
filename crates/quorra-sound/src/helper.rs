@@ -150,6 +150,7 @@ fn played(
                             Progress::Played(frames) => Reply::Played { serial, frames },
                             Progress::Heard(frames) => Reply::Heard { serial, frames },
                             Progress::Ended => Reply::Ended(serial),
+                            Progress::Failed(why) => Reply::Broke { serial, why },
                         });
                     }),
                 ) {

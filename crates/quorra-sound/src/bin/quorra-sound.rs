@@ -184,7 +184,7 @@ fn stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     pass: &Pass,
-    mut report: Report,
+    report: Report,
     timing: Arc<Mutex<Timing>>,
 ) -> Result<cpal::Stream, String>
 where
@@ -207,7 +207,20 @@ where
     // device's period, and at the end.
     let step = u64::from(config.sample_rate / 20).max(1);
     let mut reported = 0_u64;
-    let said = Arc::new(AtomicBool::new(false));
+    // The report is the data callback's and the error callback's both, on the device's threads:
+    // whichever ends the pass first ends it, and the other says nothing more of it (ADR 8186).
+    let report = Arc::new(Mutex::new(Some(report)));
+    let failing = failed(Arc::clone(&report));
+    let tell = move |progress: Progress| {
+        let mut slot = report.lock().unwrap_or_else(PoisonError::into_inner);
+        let ends = matches!(progress, Progress::Ended);
+        if let Some(report) = slot.as_mut() {
+            report(progress);
+        }
+        if ends {
+            *slot = None;
+        }
+    };
     let mut trace = Trace::asked(&pass.held);
     device
         .build_output_stream::<T, _, _>(
@@ -267,28 +280,37 @@ where
                     // What the device had reached goes first, so that a clock reading both never
                     // sees the written count ahead of a stale heard one (ADR 3555).
                     if let Some(heard) = heard {
-                        report(Progress::Heard(heard));
+                        tell(Progress::Heard(heard));
                     }
-                    report(Progress::Played(frames));
+                    tell(Progress::Played(frames));
                 }
                 if read.over {
                     ended = true;
-                    report(Progress::Ended);
+                    tell(Progress::Ended);
                 }
             },
-            // The device's own failure, mid-sound, on its own thread: said once, on the standard
-            // error the helper shares with the window's terminal, rather than once per callback.
-            move |error| {
-                if !said.swap(true, Ordering::Relaxed) {
-                    eprintln!(
-                        "note: {}: the audio device failed while playing a sound: {error}",
-                        quorra_sound::HELPER_PROGRAM
-                    );
-                }
-            },
+            failing,
             None,
         )
         .map_err(|error| format!("no output stream: {error}"))
+}
+
+/// The device's own failure, mid-sound, on its own thread: the pass's end, reported to the window,
+/// which says it where its reader sees it (ADR 8186); and said once on the standard error the
+/// helper shares with the window's terminal, rather than once per callback.
+fn failed(report: Arc<Mutex<Option<Report>>>) -> impl FnMut(cpal::Error) + Send + 'static {
+    let said = AtomicBool::new(false);
+    move |error| {
+        if let Some(mut report) = report.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            report(Progress::Failed(error.to_string()));
+        }
+        if !said.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "note: {}: the audio device failed while playing a sound: {error}",
+                quorra_sound::HELPER_PROGRAM
+            );
+        }
+    }
 }
 
 /// A trace of every callback of one pass, kept where `QUORRA_SOUND_TRACE` names a directory and

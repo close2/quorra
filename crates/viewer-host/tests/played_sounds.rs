@@ -36,6 +36,12 @@ struct Record {
     started: Vec<Vec<f32>>,
     /// How many stops it was asked for.
     stops: usize,
+    /// The sinks opened up to this many have ended, as a helper that crashed has: each answers
+    /// its next `load` with the pipe's error.
+    ended_up_to: usize,
+    /// Where set, the device fails at each pass's start, with this sentence, as `cpal`'s error
+    /// callback reports one.
+    fails_with: Option<String>,
 }
 
 /// The audio device's double: a format, and a record of what reached it.
@@ -46,6 +52,8 @@ struct Recording {
     ends: bool,
     /// The sound held, which each pass reads.
     held: Held,
+    /// Which opening of the device this sink is, counted from one.
+    opening: usize,
 }
 
 impl Sink for Recording {
@@ -54,6 +62,14 @@ impl Sink for Recording {
     }
 
     fn load(&mut self) -> Result<(), String> {
+        let ended = self
+            .record
+            .lock()
+            .map_err(|_| "the record is poisoned".to_owned())?
+            .ended_up_to;
+        if self.opening <= ended {
+            return Err("the sound helper ended: Broken pipe (os error 32)".to_owned());
+        }
         self.held = Held::new();
         Ok(())
     }
@@ -88,11 +104,19 @@ impl Sink for Recording {
                 .unwrap_or_default(),
         )
         .unwrap_or(u64::MAX);
-        self.record
-            .lock()
-            .map_err(|_| "the record is poisoned".to_owned())?
-            .started
-            .push(samples);
+        let fails_with = {
+            let mut record = self
+                .record
+                .lock()
+                .map_err(|_| "the record is poisoned".to_owned())?;
+            record.started.push(samples);
+            record.fails_with.clone()
+        };
+        if let Some(why) = fails_with {
+            report(Progress::Played(frames / 2));
+            report(Progress::Failed(why));
+            return Ok(());
+        }
         // The device's count, as the sound helper reports it: half the frames, then all of them,
         // then the end — the media clock's master (ADR 3342).
         if self.ends {
@@ -118,14 +142,16 @@ fn player(format: DeviceFormat, ends: bool) -> (Player, Arc<Mutex<Record>>, Rece
     let (wake, woken) = channel();
     let player = Player::new(
         Box::new(move || {
-            if let Ok(mut record) = shared.lock() {
+            let opening = shared.lock().map_or(0, |mut record| {
                 record.opened = record.opened.saturating_add(1);
-            }
+                record.opened
+            });
             Ok(Box::new(Recording {
                 format,
                 record: Arc::clone(&shared),
                 ends,
                 held: Held::new(),
+                opening,
             }) as Box<dyn Sink>)
         }),
         Box::new(move || {
@@ -717,4 +743,113 @@ fn a_palindrome_s_sound_alternates_pass_by_pass() {
             "first backward: {first_backward}"
         );
     }
+}
+
+/// `seconds` of 8-bit samples at 8000 Hz, mono, alternating `+½` and `−½` of full scale.
+fn seconds_of_sound(seconds: u32) -> Vec<u8> {
+    (0..seconds.saturating_mul(8000))
+        .map(|n| if n % 2 == 0 { 0x40 } else { 0xC0 })
+        .collect()
+}
+
+/// A four-minute sound on a 48,000 Hz stereo device is §13.2.3.3's viable rendition and is played:
+/// it converts to 23,040,000 samples, under `MAX_PLAYED_SAMPLES` (2²⁶, ADR 8184; review 2389,
+/// S01), where the bound of 2²⁴ refused it.
+#[test]
+fn a_four_minute_sound_on_a_stereo_48k_device_is_played() {
+    let (mut player, _recorded, woken) = player(
+        DeviceFormat {
+            rate: 48_000,
+            channels: 2,
+        },
+        false,
+    );
+    player.play(played(1, &seconds_of_sound(240)));
+    let said = heard(&mut player, &woken, 1);
+    assert!(matches!(said.as_slice(), [Heard::Playing(_)]), "{said:?}");
+}
+
+/// The bound is counted on Table 291's section, which is what the device holds: fifteen minutes
+/// convert to 86,400,000 samples at 48,000 Hz stereo, past `MAX_PLAYED_SAMPLES`, and are refused
+/// whole; their first ten seconds are 960,000 samples and are played (ADR 8184; review 2389, S01).
+#[test]
+fn a_short_section_of_a_long_clip_is_played() {
+    let format = DeviceFormat {
+        rate: 48_000,
+        channels: 2,
+    };
+    let long = seconds_of_sound(900);
+    let (mut whole, _recorded, woken) = player(format, false);
+    whole.play(played(1, &long));
+    let said = heard(&mut whole, &woken, 1);
+    assert!(
+        matches!(said.as_slice(), [Heard::Refused(why)] if why.contains("86400000")),
+        "the whole sound is past the bound: {said:?}"
+    );
+    let (mut cut, recorded, woken) = player(format, true);
+    let mut section = played(2, &long);
+    section.sound.playing.section = pdf_model::media::Section {
+        begin: 0.0,
+        end: Some(10.0),
+    };
+    cut.play(section);
+    let said = heard(&mut cut, &woken, 1);
+    assert!(matches!(said.first(), Some(Heard::Playing(_))), "{said:?}");
+    let held = record(&recorded).started.first().map_or(0, Vec::len);
+    assert!(
+        held > 0 && held <= 960_000,
+        "the pass holds the section: {held} samples"
+    );
+}
+
+/// A sound helper that ended after it served a sound is replaced at the next sound, which is
+/// played and says so, rather than every later sound being refused until the window restarts
+/// (ADR 3317 decision 5, ADR 8185; review 2389, S02).
+#[test]
+fn a_sound_after_the_helper_ended_starts_a_new_one() {
+    let (mut player, recorded, woken) = player(
+        DeviceFormat {
+            rate: 8000,
+            channels: 1,
+        },
+        false,
+    );
+    player.play(played(1, &[0x40, 0xC0]));
+    let said = heard(&mut player, &woken, 1);
+    assert!(matches!(said.as_slice(), [Heard::Playing(_)]), "{said:?}");
+    record(&recorded).ended_up_to = 1;
+    player.play(played(2, &[0x40, 0xC0]));
+    // The second sound stops the first (Table 210's `/Mix` at its default), then plays.
+    let said = heard(&mut player, &woken, 2);
+    assert!(
+        matches!(
+            said.as_slice(),
+            [Heard::Stopped(_), Heard::Playing(playing)] if playing.contains("a new one was started")
+        ),
+        "{said:?}"
+    );
+    assert_eq!(record(&recorded).opened, 2, "a second helper was started");
+}
+
+/// A device that fails during a pass ends the sound, said to the window with the device's own
+/// sentence, rather than holding the sound as playing for ever (ADR 8186; review 2389, S03).
+#[test]
+fn a_device_that_fails_mid_pass_ends_the_sound_and_says_why() {
+    let (mut player, recorded, woken) = player(
+        DeviceFormat {
+            rate: 8000,
+            channels: 1,
+        },
+        false,
+    );
+    record(&recorded).fails_with = Some("the device was unplugged".to_owned());
+    player.play(played(1, &[0x40, 0xC0, 0x40, 0xC0]));
+    let said = heard(&mut player, &woken, 2);
+    assert!(
+        matches!(
+            said.as_slice(),
+            [Heard::Playing(_), Heard::Stopped(why)] if why.contains("the device was unplugged")
+        ),
+        "{said:?}"
+    );
 }
