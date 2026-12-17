@@ -132,24 +132,42 @@ fn open_the_media_window<W: ShowsPictures>(
     let mut asked = None;
     match &window.kind {
         WindowKind::Floating(floating) => {
-            let scale = f64::from(shows.toplevel().scale_factor().max(1));
-            let logical = |pixels: u32| {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "a window side in pixels over a scale of one or more"
-                )]
-                let side = (f64::from(pixels) / scale).round() as i32;
-                side.max(1)
-            };
-            toplevel.set_default_size(logical(floating.size.0), logical(floating.size.1));
+            // The fractional scale, as the page area reads it (ADR 2250): at 1.5 the whole
+            // number would size the window for 2.
+            let scale = super::surface_scale(&shows.toplevel());
+            let room = gdk::Display::default().and_then(|display| {
+                let surface = shows.toplevel().surface()?;
+                let geometry = display.monitor_at_surface(&surface)?.geometry();
+                Some((geometry.width(), geometry.height()))
+            });
+            let sized = floating_default(floating.size, scale, room);
+            toplevel.set_default_size(sized.size.0, sized.size.1);
             // Table 295's `/R`: 2 lets the reader resize it; 0 does not, and 1 — "only if
             // aspect ratio is preserved" — is honoured by not resizing, since GTK 4 keeps no
-            // aspect for a toplevel (ADR 3587).
-            toplevel.set_resizable(floating.resize == Resize::Free);
-            asked = Some(floating.size);
+            // aspect for a toplevel (ADR 3587). A window the bound made smaller than `/D` is
+            // resizable whatever `/R` says: the clause's `/R` is about the size it stated, which
+            // this window is not (ADR 8274).
+            toplevel.set_resizable(floating.resize == Resize::Free || sized.bounded);
+            // The picture drawn before GTK allocates the widget is drawn at this size, so it is
+            // the bounded one, in device pixels at the whole scale the picture is drawn at.
+            asked = Some(if sized.bounded {
+                let whole = u32::try_from(shows.toplevel().scale_factor().max(1)).unwrap_or(1);
+                let pixels = |side: i32| u32::try_from(side).unwrap_or(1).saturating_mul(whole);
+                (pixels(sized.size.0), pixels(sized.size.1))
+            } else {
+                floating.size
+            });
+            let bounded = if sized.bounded {
+                format!(
+                    ", bounded to {} by {} so that it fits the display, and resizable",
+                    sized.size.0, sized.size.1
+                )
+            } else {
+                String::new()
+            };
             shows.say_about_pictures(&format!(
-                "{label}: shown in a floating window of {} by {} pixels, which the window \
-                 manager places: GTK 4 places no window",
+                "{label}: shown in a floating window of {} by {} pixels{bounded}, which the \
+                 window manager places: GTK 4 places no window",
                 floating.size.0, floating.size.1
             ));
         }
@@ -164,6 +182,66 @@ fn open_the_media_window<W: ShowsPictures>(
         picture,
         asked,
     });
+}
+
+/// The bound on a floating window's side, in logical pixels, where no monitor says how large the
+/// display is: the bound the rich-media path holds a window to (`pdf_model::media::rich_media`).
+const NO_MONITOR_SIDE: i32 = 65_536;
+
+/// A floating window's default size in logical pixels, and whether a bound made it smaller than
+/// the document asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FloatingDefault {
+    /// Width and height, each at least one.
+    pub(crate) size: (i32, i32),
+    /// Whether either side is smaller than Table 295's `/D` asked.
+    pub(crate) bounded: bool,
+}
+
+/// Table 295's `/D`, "the width and height of the window in pixels", as a toplevel's default size
+/// at `scale` device pixels to the logical one, each side held within `room`, the logical size
+/// of the monitor holding the document's window, or [`NO_MONITOR_SIDE`] where none is known
+/// (ADR 8274).
+///
+/// **The size is the document's, and a document is not trusted with a window's size**
+/// (principle 3's budgets). `/D` may be any integer a file can write, and GTK asked for a toplevel
+/// of `i32::MAX` logical pixels tries to allocate its surface; a window larger than every
+/// monitor, made unresizable by `/R 0`, is one the reader cannot shrink. The model keeps the
+/// document's value; the bound is placed here, where the display is known.
+pub(crate) fn floating_default(
+    asked: (u32, u32),
+    scale: f64,
+    room: Option<(i32, i32)>,
+) -> FloatingDefault {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let (wide, high) = room.map_or((NO_MONITOR_SIDE, NO_MONITOR_SIDE), |(wide, high)| {
+        (
+            wide.clamp(1, NO_MONITOR_SIDE),
+            high.clamp(1, NO_MONITOR_SIDE),
+        )
+    });
+    let side = |pixels: u32, bound: i32| -> (i32, bool) {
+        let logical = (f64::from(pixels) / scale).round().max(1.0);
+        if logical > f64::from(bound) {
+            return (bound, true);
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "at least one and at most the bound, itself an i32, before the cast"
+        )]
+        let logical = logical as i32;
+        (logical, false)
+    };
+    let (width, narrowed) = side(asked.0, wide);
+    let (height, shortened) = side(asked.1, high);
+    FloatingDefault {
+        size: (width, height),
+        bounded: narrowed || shortened,
+    }
 }
 
 /// Puts a full-screen window on the monitor Table 294's `/M` names among GDK's, and says
@@ -370,5 +448,49 @@ fn describe(specifier: MonitorSpecifier) -> &'static str {
         MonitorSpecifier::Area => "the monitor with the greatest area",
         MonitorSpecifier::Height => "the monitor with the greatest height",
         MonitorSpecifier::Width => "the monitor with the greatest width",
+    }
+}
+
+/// Table 295's `/D` as a floating window's default size, bounded by the display (ADR 8274).
+#[cfg(test)]
+mod tests {
+    use super::{FloatingDefault, NO_MONITOR_SIDE, floating_default};
+
+    /// A `/D` that fits is the window's size at the fractional scale, not the whole one: at 1.5,
+    /// 600 by 300 pixels is 400 by 200 logical pixels, where the whole scale of 2 made 300 by 150.
+    #[test]
+    fn a_size_that_fits_is_the_documents_at_the_fractional_scale() {
+        assert_eq!(
+            floating_default((600, 300), 1.5, Some((1920, 1080))),
+            FloatingDefault {
+                size: (400, 200),
+                bounded: false
+            }
+        );
+    }
+
+    /// Table 295's `/D` at the largest integer a file can write is held to the monitor, and said
+    /// to be bounded, which is what makes the window resizable whatever `/R` says.
+    #[test]
+    fn a_size_past_the_display_is_held_to_it() {
+        assert_eq!(
+            floating_default((u32::MAX, 300), 1.0, Some((1920, 1080))),
+            FloatingDefault {
+                size: (1920, 300),
+                bounded: true
+            }
+        );
+    }
+
+    /// Where no monitor is known the window is still bounded, at the rich-media path's bound.
+    #[test]
+    fn with_no_monitor_known_the_size_is_still_bounded() {
+        assert_eq!(
+            floating_default((u32::MAX, u32::MAX), 1.0, None),
+            FloatingDefault {
+                size: (NO_MONITOR_SIDE, NO_MONITOR_SIDE),
+                bounded: true
+            }
+        );
     }
 }

@@ -248,11 +248,11 @@ impl ConfinedWindow {
         };
         for one in bridge.requested() {
             let Some(means) = one.means else {
-                eprintln!(
-                    "note: an assistive technology asked for {:?} on node {:?}, which this host \
-                     does not carry out",
-                    one.action, one.node
+                self.trace.say(
+                    Topic::Access,
+                    format_args!("refused: {:?} on node {:?}", one.action, one.node),
                 );
+                self.say(&crate::access::not_carried_out(one.action));
                 continue;
             };
             match means {
@@ -305,7 +305,7 @@ impl ConfinedWindow {
         if let Some(said) = clicked.note() {
             self.trace
                 .say(Topic::Access, format_args!("refused: {said}"));
-            eprintln!("note: {said}");
+            self.say(&said);
         }
         match clicked {
             viewer_host::Clicked::Toggles {
@@ -350,7 +350,7 @@ impl ConfinedWindow {
             let said = format!("the field {} has no control placed over it", name.shown());
             self.trace
                 .say(Topic::Access, format_args!("refused: {said}"));
-            eprintln!("note: {said}");
+            self.say(&said);
             return;
         };
         self.trace.say(

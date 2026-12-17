@@ -1529,9 +1529,11 @@ fn scheme_of(uri: &str) -> Option<String> {
 /// program's questions has met the other and no window may word either for itself. What differs is
 /// the subject: the restriction prompt says what the *document* asserts, and this one says what the
 /// document asked this machine to **start** — so the URI is in the first string whole and
-/// unabbreviated, because the URI is the only thing a person can judge this by.
+/// unabbreviated, because the URI is the only thing a person can judge this by, and written
+/// through [`shown_in_a_question`] so that what is asked is what would be opened.
 #[must_use]
 pub fn asked_to_open(uri: &str) -> crate::restriction::Question {
+    let uri = shown_in_a_question(uri);
     crate::restriction::Question {
         reasons: format!(
             "A link in this document asks to open {uri}. This reader would hand that URI to \
@@ -2033,6 +2035,27 @@ pub fn remote(
     }
 }
 
+/// A string a document chose — a URI, a file name, the path it resolves to — as a question shows
+/// it: whole, every character of [`crate::untrusted::ESCAPED`]'s set written as its escape, and
+/// the whole held in a first-strong isolate (U+2068 … U+2069).
+///
+/// **What is asked must be what would be opened** (review 2393's H06, ADR 8271). A question's
+/// label applies Unicode's bidirectional algorithm, so a URI carrying U+202E shows its characters
+/// reversed — `https://evil.example/\u{202e}moc.knab.www//:sptth` reads as a bank's address — and
+/// one carrying a line break shows a second line the question did not write. ISO 32000-2 Table 210
+/// types `/URI` as an ASCII string and RFC 3986 admits neither class of character, so nothing a
+/// valid URI holds is changed by the escape; the string handed over stays the document's. The
+/// isolate keeps the string's own right-to-left letters, which no escape touches, from reordering
+/// the sentence around it (UAX #9's explicit directional isolates).
+///
+/// Never cut: the bound is one no escaped string can reach, since an escape is at most ten bytes
+/// (`\u{10ffff}`) for a character of at least one.
+#[must_use]
+pub fn shown_in_a_question(text: &str) -> String {
+    let whole = crate::untrusted::said(text, text.len().saturating_mul(10).saturating_add(1));
+    format!("\u{2068}{whole}\u{2069}")
+}
+
 /// What a window puts in front of a person at [`RemoteDocuments::Ask`].
 ///
 /// [`asked_to_open`]'s two-string shape and for its reason: a reader who has met one of this
@@ -2050,8 +2073,9 @@ pub fn asked_to_open_remote(
 ) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "This document asks to open {name}, which is {} beside the document. {}",
-            path.display(),
+            "This document asks to open {}, which is {} beside the document. {}",
+            shown_in_a_question(name),
+            shown_in_a_question(&path.display().to_string()),
             what_would_happen(purpose, beside)
         ),
         choice: format!(

@@ -262,8 +262,8 @@ pub use policy::{
     offers_machine_fonts, open_chosen, open_uri, opening_embedded, opens_as_document, read_import,
     reference_files, refused, remote, remote_declined, remote_documents, remote_note,
     resolve_import, resolve_uri, restrictions, scripting, scripts, scripts_answered, separations,
-    separations_note, submissions, supply_note, trust_anchors, trusted_lists, unanswerable,
-    under_remote_documents, uri_note, warned,
+    separations_note, shown_in_a_question, submissions, supply_note, trust_anchors, trusted_lists,
+    unanswerable, under_remote_documents, uri_note, warned,
 };
 pub use policy::{
     Entering, FULL_SCREEN, FullScreen, IMPORT_DATA, ImportedData, Importing, LAUNCHED_DOCUMENTS,

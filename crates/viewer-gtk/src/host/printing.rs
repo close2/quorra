@@ -7,6 +7,7 @@
 //! the paper by page size, Table 22 bit 12's refused file, the paper sent before a page is drawn,
 //! and the sentence the job ends on.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk4::glib;
@@ -54,7 +55,15 @@ pub(crate) struct Sheet {
     /// width and height ([`placed_on_the_context`]); `None` for the context's corner at the
     /// page's own size.
     pub(crate) into: Option<[f64; 4]>,
+    /// The sentence the job ends on where it was stopped for a reason ([`Spooling::stop_on`]),
+    /// shared with the closing of [`run_the_print_dialogue`].
+    pub(crate) ending: Ending,
 }
+
+/// The sentence a job that was stopped for a reason ends on, in place of "printing cancelled" or
+/// "the print job was sent" (ADR 8269): one cell the operation's closures share, set where the
+/// job is stopped and read once `run` returns.
+pub(crate) type Ending = Rc<RefCell<Option<String>>>;
 
 /// What a page drawn for the printer does with its sheet: the operations of `GtkPrintOperation`
 /// a deferred page needs, named so that a test drives the hold and the page without a printer
@@ -64,6 +73,10 @@ pub(crate) trait Spooling {
     fn defer(&self);
     /// `gtk_print_operation_cancel`: nothing more is spooled.
     fn cancel(&self);
+    /// The job stops at this page for a reason, and ends on `ending` rather than on "printing
+    /// cancelled", which would say the person stopped it, or "the print job was sent", which
+    /// would say it printed: [`Self::cancel`], with the sentence kept for the job's end (ADR 8269).
+    fn stop_on(&self, ending: String);
     /// `gtk_print_operation_draw_page_finish`: the deferred page is over. **After [`Self::cancel`]
     /// this is what lets the operation end**: GTK 4.18.6 reads its cancel only once the deferred
     /// page is finished, and spools nothing when it is set (`doc/todo/15`, ADR 5261).
@@ -86,6 +99,11 @@ impl Spooling for Sheet {
     }
 
     fn cancel(&self) {
+        self.operation.cancel();
+    }
+
+    fn stop_on(&self, ending: String) {
+        self.ending.replace(Some(ending));
         self.operation.cancel();
     }
 
@@ -126,9 +144,23 @@ pub(crate) fn drawing_note(page: usize, of: i32) -> String {
     )
 }
 
+/// What a job ends on where a page could not be drawn, `why` naming it: it stops there, and
+/// nothing is sent (ADR 8269).
+///
+/// **Stopped rather than printed without the page.** A sheet GTK took as drawn with nothing
+/// painted on it is spooled blank, so going on would hand the person a printout that is not the
+/// document — a page white where the producer's marks were — while the window said the job was
+/// sent. A job that stops says which page and why, and GTK, which reads the cancel once the
+/// deferred page is finished, spools none of it (`doc/todo/15`, ADR 5261): the same ending a job
+/// refused by its losses has (ADR 4797).
+pub(crate) fn stopped_at(why: &str) -> String {
+    format!("printing stopped and nothing was sent: {why}")
+}
+
 /// A page whose draw is over, finished on its sheet: painted at 1/scale — a raster in printer
 /// pixels on a context measured in §8.3.2.3's points — or, where the reader stopped it, the job
-/// cancelled at this page; then the deferred page is finished. Answers what the window says.
+/// cancelled at this page, or, where it could not be drawn or painted, the job stopped there on
+/// the reason ([`stopped_at`]); then the deferred page is finished. Answers what the window says.
 ///
 /// Everything the page could not draw is said rather than swallowed, which is trap 5 applied to a
 /// page nobody is looking at while it prints.
@@ -144,10 +176,20 @@ pub(crate) fn finish_the_printed_page(
         // which `run` answers as a cancel.
         said.push(format!("printing was stopped at page {number}"));
         spooling.cancel();
-    } else if let Some(raster) = printed.raster
-        && let Err(error) = spooling.paint(&raster)
-    {
-        said.push(format!("page {number} did not print: {error}"));
+    } else if let Some(raster) = printed.raster {
+        if let Err(error) = spooling.paint(&raster) {
+            let why = format!("page {number} did not print: {error}");
+            spooling.stop_on(stopped_at(&why));
+            said.push(why);
+        }
+    } else {
+        // No raster and not stopped: the page's own reports say why it was not drawn
+        // (`viewer_host::printing::PrintedSheet::reports`), its refusal last.
+        let why = said
+            .last()
+            .cloned()
+            .unwrap_or_else(|| format!("page {number} could not be drawn"));
+        spooling.stop_on(stopped_at(&why));
     }
     spooling.finish();
     said
@@ -220,10 +262,10 @@ pub(crate) fn run_the_print_dialogue(
             }
         });
         let begin = Rc::clone(&side);
-        // The sentence a job held before its first page ends on, in place of "printing
-        // cancelled": the reason is the thing the person is owed (ADR 4797).
-        let held_back: Rc<std::cell::RefCell<Option<String>>> = Rc::default();
-        let holding = Rc::clone(&held_back);
+        // The sentence a job stopped for a reason ends on, in place of "printing cancelled": the
+        // reason is the thing the person is owed (ADRs 4797, 8269).
+        let ending: Ending = Rc::default();
+        let holding = Rc::clone(&ending);
         operation.connect_begin_print(move |operation, context| {
             // Table 22 bit 12's other half, and the one a resolution cannot answer: a job written
             // to a file is a document a faithful copy could be generated from whatever it was
@@ -234,6 +276,7 @@ pub(crate) fn run_the_print_dialogue(
                 && let Some(note) = refused(fidelity)
             {
                 begin.say(note);
+                holding.replace(Some(note.to_owned()));
                 operation.cancel();
                 return;
             }
@@ -252,6 +295,7 @@ pub(crate) fn run_the_print_dialogue(
             }
         });
         let draw = Rc::clone(&side);
+        let stopping = Rc::clone(&ending);
         let last_sheet: Rc<std::cell::Cell<Option<viewer_core::Sheet>>> = Rc::default();
         operation.connect_draw_page(move |operation, context, page| {
             // A page on paper of its own size is placed at it, as the tray box asks; otherwise at
@@ -279,6 +323,7 @@ pub(crate) fn run_the_print_dialogue(
                     context: context.clone(),
                     fidelity,
                     into: placed.into,
+                    ending: Rc::clone(&stopping),
                 }),
                 page,
             );
@@ -288,15 +333,31 @@ pub(crate) fn run_the_print_dialogue(
         // job is over, however it ended, which is the duration the clause names.
         let outcome = operation.run(gtk4::PrintOperationAction::PrintDialog, Some(&window));
         let refused_later = side.end();
-        side.say(&match outcome {
-            Ok(gtk4::PrintOperationResult::Cancel) => held_back
-                .take()
-                .or(refused_later)
-                .unwrap_or_else(|| "printing cancelled".to_owned()),
-            Ok(_) => "the print job was sent".to_owned(),
-            Err(error) => format!("the print job failed: {error}"),
-        });
+        side.say(&the_job_ends_on(
+            outcome.map_err(|error| error.to_string()),
+            ending.take().or(refused_later),
+        ));
     });
+}
+
+/// The sentence a job ends on once `run` answered `outcome`, where `stopped` is the reason it was
+/// stopped for, if it was (ADRs 4797, 8269).
+///
+/// **A reason outranks the outcome.** GTK answers a job cancelled from `begin-print` or
+/// `draw-page` as `Cancel` — `gtk_print_operation_run` ends on `priv->cancelled` — which is also
+/// its answer for the person's own Cancel, so "printing cancelled" would put a cancel the person
+/// did not press in place of the refusal they are owed: Table 22 bit 12's refused file would be
+/// said for an instant and then overwritten. Only a job nothing stopped is said to be sent.
+pub(crate) fn the_job_ends_on(
+    outcome: Result<gtk4::PrintOperationResult, String>,
+    stopped: Option<String>,
+) -> String {
+    match (outcome, stopped) {
+        (Err(error), _) => format!("the print job failed: {error}"),
+        (Ok(_), Some(reason)) => reason,
+        (Ok(gtk4::PrintOperationResult::Cancel), None) => "printing cancelled".to_owned(),
+        (Ok(_), None) => "the print job was sent".to_owned(),
+    }
 }
 
 /// §12.2, Table 147's `/PickTrayByPDFSize`, for one page: its paper is the page's own size.
@@ -437,7 +498,7 @@ fn opening_scaling(
 }
 
 /// The in-process window, as the dialogue asks it: its own viewer answers at once.
-struct InProcess(std::rc::Weak<std::cell::RefCell<Host>>);
+struct InProcess(std::rc::Weak<RefCell<Host>>);
 
 impl PrintingWindow for InProcess {
     fn say(&self, note: &str) {
@@ -573,7 +634,11 @@ impl Host {
             return;
         };
         let Answer::PrintPage(printed) = self.state.viewer.query(Query::PrintPage(index)) else {
-            self.say(&not_to_print(index));
+            // Not deferred, so GTK reads the stop once `draw-page` returns, and spools nothing
+            // blank in the page's place (ADR 8269).
+            let why = not_to_print(index);
+            self.say(&why);
+            sheet.stop_on(stopped_at(&why));
             return;
         };
         let drawing = viewer_host::printing::PrintingPage::start(printed);
@@ -711,10 +776,7 @@ pub(crate) fn pages_to_print(operation: &gtk4::PrintOperation, pages: usize) -> 
 /// GTK draws the first page as soon as `begin-print` returns, so the job waits in a loop of its
 /// own while the person reads it — the turn `gtk_print_operation_run` itself takes for its
 /// dialogue. A window that could not be put, because the host was busy, answers no.
-fn answered_now(
-    me: &std::rc::Weak<std::cell::RefCell<Host>>,
-    question: &viewer_host::Question,
-) -> bool {
+fn answered_now(me: &std::rc::Weak<RefCell<Host>>, question: &viewer_host::Question) -> bool {
     let answer = Rc::new(std::cell::Cell::new(None));
     let turning = glib::MainLoop::new(None, false);
     let mut put = false;
@@ -869,7 +931,7 @@ fn the_paper_tab(
     // **The handler keeps the tab it answers with.** The signal's return is `transfer none` and
     // gtk-rs hands GTK a borrowed pointer, so a tab nothing on this side still holds is finalised
     // before the dialogue takes it, and GTK finds no tab at all.
-    let kept: std::cell::RefCell<Option<gtk4::Box>> = std::cell::RefCell::new(None);
+    let kept: RefCell<Option<gtk4::Box>> = RefCell::new(None);
     operation.connect_create_custom_widget(move |_| {
         let tab = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
         kept.replace(Some(tab.clone()));
@@ -1439,6 +1501,141 @@ mod placement_tests {
         let placed = placed_on(A4, None, Scaling::ShrinkToFit, 2.0);
         assert_eq!(placed.into, None);
         assert!((placed.sheet.page_scale - 1.0).abs() < f32::EPSILON);
+    }
+}
+
+/// What a print job ends on: a reason it was stopped for outlives GTK's `Cancel`, and a page that
+/// cannot be drawn stops the job rather than going to paper blank (ADR 8269).
+#[cfg(test)]
+mod ending_tests {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    use super::{Spooling, finish_the_printed_page, stopped_at, the_job_ends_on};
+
+    /// A sheet that records what was done to it, whose paint fails where `paint_fails` says so.
+    #[derive(Default)]
+    struct Recorded {
+        done: RefCell<Vec<String>>,
+        paint_fails: bool,
+    }
+
+    impl Spooling for Recorded {
+        fn defer(&self) {
+            self.done.borrow_mut().push("defer".to_owned());
+        }
+        fn cancel(&self) {
+            self.done.borrow_mut().push("cancel".to_owned());
+        }
+        fn stop_on(&self, ending: String) {
+            self.done.borrow_mut().push(format!("stop: {ending}"));
+        }
+        fn finish(&self) {
+            self.done.borrow_mut().push("finish".to_owned());
+        }
+        fn paint(&self, _raster: &pdf_render::Raster) -> Result<(), String> {
+            if self.paint_fails {
+                Err("out of memory".to_owned())
+            } else {
+                self.done.borrow_mut().push("paint".to_owned());
+                Ok(())
+            }
+        }
+        fn chosen(&self, pages: usize) -> Vec<usize> {
+            (0..pages).collect()
+        }
+        fn of(&self) -> i32 {
+            3
+        }
+    }
+
+    /// An empty ten-point page drawn at its own size, so that its draw finishes at once.
+    fn a_page(
+        page: usize,
+        drawn: bool,
+        reports: Vec<String>,
+    ) -> viewer_host::printing::PrintingPage {
+        let list = pdf_render::DisplayList::new(pdf_render::Size {
+            width: 10.0,
+            height: 10.0,
+        });
+        let target = drawn.then_some(pdf_render::TargetSpec {
+            width: 10,
+            height: 10,
+            transform: pdf_render::Transform::IDENTITY,
+        });
+        viewer_host::printing::PrintingPage::crossed(page, Arc::new(list), target, reports)
+    }
+
+    /// **ISO 32000-2 §7.6.4.2, Table 22 bit 12**: a file destination the bit withholds is refused
+    /// by name, and GTK then answers the job as `Cancel`. The refusal is the sentence the job ends
+    /// on, not "printing cancelled", which the person did not press.
+    #[test]
+    fn a_refused_file_destination_is_what_the_job_ends_on() {
+        let refusal = "this document withholds a faithful copy, so it is not printed to a file";
+        assert_eq!(
+            the_job_ends_on(
+                Ok(gtk4::PrintOperationResult::Cancel),
+                Some(refusal.to_owned())
+            ),
+            refusal
+        );
+        assert_eq!(
+            the_job_ends_on(Ok(gtk4::PrintOperationResult::Cancel), None),
+            "printing cancelled",
+            "the person's own Cancel is still said as one"
+        );
+        assert_eq!(
+            the_job_ends_on(Ok(gtk4::PrintOperationResult::Apply), None),
+            "the print job was sent"
+        );
+        assert_eq!(
+            the_job_ends_on(
+                Ok(gtk4::PrintOperationResult::Apply),
+                Some("printing stopped and nothing was sent: page 2 did not print".to_owned())
+            ),
+            "printing stopped and nothing was sent: page 2 did not print",
+            "a stopped job is never said to be sent"
+        );
+    }
+
+    /// **A page that could not be painted stops the job** (principle 1, ADR 8269): the sheet is
+    /// stopped on the reason before it is finished, so GTK spools nothing blank in its place.
+    #[test]
+    fn a_page_that_cannot_be_painted_stops_the_job_before_its_sheet_is_finished() {
+        let sheet = Recorded {
+            paint_fails: true,
+            ..Recorded::default()
+        };
+        let said = finish_the_printed_page(a_page(1, true, Vec::new()), &sheet);
+        let why = "page 2 did not print: out of memory";
+        assert_eq!(said, vec![why.to_owned()]);
+        assert_eq!(
+            sheet.done.into_inner(),
+            vec![format!("stop: {}", stopped_at(why)), "finish".to_owned()]
+        );
+    }
+
+    /// A page the viewer gave no target, its reports saying why, stops the job on that reason.
+    #[test]
+    fn a_page_with_nothing_to_draw_onto_stops_the_job_on_its_reason() {
+        let reason = "page 3 did not print: it needs more pixels than a page may have";
+        let sheet = Recorded::default();
+        let said = finish_the_printed_page(a_page(2, false, vec![reason.to_owned()]), &sheet);
+        assert_eq!(said, vec![reason.to_owned()]);
+        assert_eq!(
+            sheet.done.into_inner(),
+            vec![format!("stop: {}", stopped_at(reason)), "finish".to_owned()]
+        );
+    }
+
+    /// A page that drew and painted goes on as before: nothing stops the job.
+    #[test]
+    fn a_page_that_drew_is_painted_and_the_job_goes_on() {
+        let sheet = Recorded::default();
+        let said = finish_the_printed_page(a_page(0, true, Vec::new()), &sheet);
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(sheet.done.into_inner(), vec!["paint", "finish"]);
     }
 }
 

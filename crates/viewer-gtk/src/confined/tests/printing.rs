@@ -41,6 +41,10 @@ impl Spooling for Recorded {
         self.did("cancel");
     }
 
+    fn stop_on(&self, ending: String) {
+        self.did(format!("stop: {ending}"));
+    }
+
     fn finish(&self) {
         self.did("finish");
     }

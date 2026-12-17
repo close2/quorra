@@ -39,6 +39,7 @@ use viewer_host::printing::{Held, Loss, PrintingPage};
 use crate::host::printing::{
     PRINT_HELD, PrintingWindow, Spooling, TOO_MANY_PAGES, default_printer, drawing_note,
     finish_the_printed_page, not_to_print, run_the_print_dialogue, said_before_the_dialogue,
+    stopped_at,
 };
 
 use super::ConfinedWindow;
@@ -416,7 +417,9 @@ impl ConfinedWindow {
             return;
         };
         let Some(crossed) = crossed else {
-            self.say(&not_to_print(deferred.page));
+            let why = not_to_print(deferred.page);
+            self.say(&why);
+            deferred.sheet.stop_on(stopped_at(&why));
             deferred.sheet.finish();
             return;
         };

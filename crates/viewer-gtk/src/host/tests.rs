@@ -145,6 +145,36 @@ fn a_capital_letter_is_the_same_key_as_its_lower_case() {
     assert_eq!(key_pressed(Gdk::Z), key_pressed(Gdk::z));
 }
 
+/// A keypad key is the key its main keyboard's twin is (ADR 8272), with Num Lock on and off, and
+/// a keypad key whose twin is unbound stays unbound.
+#[test]
+fn a_keypad_key_is_its_main_keyboards_twin() {
+    let twins = [
+        (Gdk::KP_Add, Gdk::plus),
+        (Gdk::KP_Subtract, Gdk::minus),
+        (Gdk::KP_Equal, Gdk::equal),
+        (Gdk::KP_Divide, Gdk::slash),
+        (Gdk::KP_0, Gdk::_0),
+        (Gdk::KP_Tab, Gdk::Tab),
+        (Gdk::KP_Space, Gdk::space),
+        (Gdk::KP_Enter, Gdk::Return),
+        (Gdk::KP_Home, Gdk::Home),
+        (Gdk::KP_End, Gdk::End),
+        (Gdk::KP_Left, Gdk::Left),
+        (Gdk::KP_Right, Gdk::Right),
+        (Gdk::KP_Up, Gdk::Up),
+        (Gdk::KP_Down, Gdk::Down),
+        (Gdk::KP_Page_Up, Gdk::Page_Up),
+        (Gdk::KP_Page_Down, Gdk::Page_Down),
+    ];
+    for (keypad, main) in twins {
+        assert!(key_pressed(main).is_some(), "{main:?} is bound");
+        assert_eq!(key_pressed(keypad), key_pressed(main), "{keypad:?}");
+    }
+    assert_eq!(key_pressed(Gdk::KP_Insert), key_pressed(Gdk::Insert));
+    assert_eq!(key_pressed(Gdk::KP_Insert), None);
+}
+
 /// A key this host does not bind produces nothing rather than a default.
 #[test]
 fn an_unbound_key_is_nothing_rather_than_something() {

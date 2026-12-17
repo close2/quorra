@@ -197,7 +197,8 @@ impl Host {
     ///
     /// Everything a request means is a **place**, in the same device pixels a pointer works in
     /// ([`Act`]), so this is three commands this host already sends and no new message. A request
-    /// this program cannot place is printed by name rather than dropped (trap 5).
+    /// this program cannot place is said by name in the window's status line rather than dropped
+    /// (trap 5): the person who asked is the one least able to read a terminal (ADR 8270).
     ///
     /// The match over [`Act`] is exhaustive in all three windows, which is what makes a fourth
     /// action a compile error in three places rather than a silent no-op in two.
@@ -210,11 +211,11 @@ impl Host {
         };
         for one in bridge.requested() {
             let Some(means) = one.means else {
-                eprintln!(
-                    "note: an assistive technology asked for {:?} on node {:?}, which this host \
-                     does not carry out",
-                    one.action, one.node
+                self.state.trace.say(
+                    Topic::Access,
+                    format_args!("refused: {:?} on node {:?}", one.action, one.node),
                 );
+                self.say(&not_carried_out(one.action));
                 continue;
             };
             match means {
@@ -284,7 +285,7 @@ impl Host {
             self.state
                 .trace
                 .say(Topic::Access, format_args!("refused: {said}"));
-            eprintln!("note: {said}");
+            self.say(&said);
         }
         match clicked {
             viewer_host::Clicked::Toggles {
@@ -336,6 +337,14 @@ impl Host {
     }
 }
 
+/// What the window says of an action an assistive technology asked for and this program does not
+/// carry out: said in the status line, where the window's other refusals are, rather than only on
+/// standard error, which a person using a screen reader on a desktop launch never hears (principle
+/// 1, ADR 8270). Both GTK windows say it.
+pub(crate) fn not_carried_out(action: impl std::fmt::Debug) -> String {
+    format!("an assistive technology asked for {action:?}, which this window does not carry out")
+}
+
 /// How far the content must move along one axis to bring `low..high` inside `0..extent`.
 ///
 /// Zero where it is already inside, which is what makes a client's repeated `ScrollTo` on the
@@ -356,7 +365,22 @@ pub(crate) fn delta(low: f32, high: f32, extent: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::delta;
+    use super::{delta, not_carried_out};
+
+    /// An action this window cannot place is said by name, as a sentence for the status line
+    /// (ADR 8270), rather than printed on standard error alone.
+    #[test]
+    fn an_action_not_carried_out_is_said_by_name() {
+        // `accesskit::Action`'s own `Debug`, which is a variant's name.
+        #[derive(Debug)]
+        enum Action {
+            Expand,
+        }
+        assert_eq!(
+            not_carried_out(Action::Expand),
+            "an assistive technology asked for Expand, which this window does not carry out"
+        );
+    }
 
     /// The smallest move that brings a span inside the viewport, and none where it already is.
     #[test]

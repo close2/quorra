@@ -174,15 +174,40 @@ pub(crate) fn build(
         // control to build and Table 226's absent `/FT` names none.
         ControlKind::Push | ControlKind::Signature | ControlKind::Unstated => return None,
     };
-    // Table 227 bit 1: "the field shall not be modified by the user". The platform's own way of
-    // saying so, rather than a refusal after the fact.
-    control.set_sensitive(!field.read_only);
+    states_its_flags(&control, field);
     names_itself(&control, field, described);
     Some(Placed {
         key: (field.name.qualified.clone(), widget.annotation),
         widget: control,
         kind,
     })
+}
+
+/// Table 227's bit 1 as the control takes no pointer, and bits 1 and 2 as GTK's accessibility tree
+/// states them (ADR 8273).
+///
+/// ISO 32000-2 §12.7.4.1, Table 227 bit 1:
+///
+/// > If set, an interactive PDF processor shall not allow a user to change the value of the field.
+/// > Additionally, any associated widget annotations should not interact with the user; that is,
+/// > they should not respond to mouse clicks nor change their appearance in response to mouse
+/// > motions.
+///
+/// **Neither sentence makes the field unavailable.** An insensitive control drew the producer's
+/// value in the theme's disabled style, an appearance the clause does not ask for, and left
+/// keyboard focus, so a screen reader following focus could not land on it. So the control takes
+/// no pointer — the second sentence — and keeps its look and its focus; each control holds its
+/// value against the keyboard where it is built — a text control is not editable ([`entry`],
+/// [`editable_combo`]), a toggle's change is refused and put back ([`toggle`], by
+/// [`viewer_host::toggling`]), and a selection is put back where it was ([`combo`], [`list`]) —
+/// and this says both bits to an assistive technology as the properties they are, where the
+/// tooltip alone said only the second.
+fn states_its_flags(control: &gtk4::Widget, field: &FormField) {
+    control.set_can_target(!field.read_only);
+    control.update_property(&[
+        gtk4::accessible::Property::ReadOnly(field.read_only),
+        gtk4::accessible::Property::Required(field.required),
+    ]);
 }
 
 /// §14.9.3's name, and Table 227 bit 2 beside it. ISO 32000-2 §14.9.3:
@@ -312,6 +337,8 @@ fn entry(
         // hold one, which is why the clause's flag decides the *control* and not a property of it.
         let view = gtk4::TextView::new();
         view.buffer().set_text(&value);
+        // Table 227 bit 1 (ADR 8273): not editable, and still focusable, selectable and copied.
+        view.set_editable(!field.read_only);
         if let Some(max) = max_len {
             limits_the_buffer(&view.buffer(), max);
         }
@@ -349,6 +376,7 @@ fn entry(
         // answer's own `ShownValue::obscured` rather than on this control's kind.
         let secure = gtk4::PasswordEntry::new();
         secure.set_show_peek_icon(true);
+        secure.set_editable(!field.read_only);
         if let Some(max) = max_len {
             limits_the_line(&secure, max);
         }
@@ -371,6 +399,7 @@ fn entry(
     }
     let entry = gtk4::Entry::new();
     entry.set_text(&value);
+    entry.set_editable(!field.read_only);
     if let Some(max) = max_len {
         limits_the_line(&entry, max);
     }
@@ -390,7 +419,7 @@ fn entry(
     commits_on_leaving(&entry, &commits, change);
     abandons_on_escape(&entry, &commits, change);
     holds_on_entering(&entry, &commits, change);
-    if choose_a_file {
+    if choose_a_file && !field.read_only {
         offer_a_chooser(&entry, &commits, change);
     }
     entry.upcast()
@@ -702,10 +731,19 @@ fn combo(
     let arrow = arrows_choose(&drop, suppress);
     commits_on_leaving(&drop, &name, change);
     let commits = commits_on_selection(field);
+    let read_only = field.read_only;
+    let held = drop.selected();
     let suppress = Rc::clone(suppress);
     let change = Rc::clone(change);
     drop.connect_selected_notify(move |drop| {
         if suppress.get() {
+            return;
+        }
+        if read_only {
+            // Table 227 bit 1 (ADR 8273): the choice is put back, as a refused toggle is.
+            suppress.set(true);
+            drop.set_selected(held);
+            suppress.set(false);
             return;
         }
         let Ok(index) = usize::try_from(drop.selected()) else {
@@ -795,6 +833,9 @@ fn editable_combo(
     entry.set_hexpand(true);
     // Before the signal is connected, so that seeding the control is not a keystroke.
     entry.set_text(field.value.as_ref().map_or("", |shown| shown.text.as_str()));
+    // Table 227 bit 1 (ADR 8273): the text stays readable and copied, and the list that would
+    // choose another value is not offered (the button below).
+    entry.set_editable(!field.read_only);
     // The row an arrow in the list last sent, so that the Enter which then closes the list does
     // not send the same selection a second time; typing makes the value the characters again.
     let arrowed: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
@@ -842,6 +883,7 @@ fn editable_combo(
     reports_shown(&popover, &name, change);
     let button = gtk4::MenuButton::new();
     button.set_icon_name("pan-down-symbolic");
+    button.set_sensitive(!field.read_only);
     button.set_popover(Some(&popover));
     arrows_choose_rows(
         &list,
@@ -1001,10 +1043,23 @@ fn list(
     let name = field.name.qualified.clone();
     commits_on_leaving(&view, &name, change);
     let commits = commits_on_selection(field);
+    let held = field.read_only.then(|| chosen(&selection));
     let suppress = Rc::clone(suppress);
     let change = Rc::clone(change);
     selection.connect_selection_changed(move |selection, _, _| {
         if suppress.get() {
+            return;
+        }
+        if let Some(held) = &held {
+            // Table 227 bit 1 (ADR 8273): the selection is put back, as a refused toggle is.
+            suppress.set(true);
+            selection.unselect_all();
+            for (nth, index) in held.iter().enumerate() {
+                if let Ok(index) = u32::try_from(*index) {
+                    selection.select_item(index, nth == 0);
+                }
+            }
+            suppress.set(false);
             return;
         }
         let arrows = arrow.get();
@@ -1373,3 +1428,6 @@ mod file_select_reads;
 mod max_len_audit;
 #[cfg(test)]
 mod selection_commits;
+
+#[cfg(test)]
+mod read_only;

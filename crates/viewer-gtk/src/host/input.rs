@@ -213,7 +213,7 @@ impl Host {
             self.state
                 .trace
                 .say(Topic::Access, format_args!("refused: {said}"));
-            eprintln!("note: {said}");
+            self.say(&said);
             return;
         };
         self.state.trace.say(
@@ -1007,6 +1007,12 @@ pub(crate) fn in_widget(widget: &gtk4::Widget, event: &gtk4::gdk::Event) -> Opti
 ///
 /// A letter arrives in both cases because GDK reports the shifted one and none of the letters the
 /// table binds means a second thing when shifted.
+///
+/// **A keypad key is its main keyboard's twin** (ADR 8272): GDK reports the keypad's own keysyms —
+/// `KP_Add`, and with Num Lock off `KP_Home` or `KP_Left` — where Qt reports the main key with
+/// `KeypadModifier` and winit reports the character, so without these rows zoom, fit and every
+/// page-turning key were dead on the keypad in this window alone. A keypad key whose twin the
+/// table binds nothing for (`KP_Insert`, `KP_Delete`, `KP_Begin`) stays unbound with it.
 pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
     use gtk4::gdk::Key as Gdk;
     use viewer_host::Key as Stated;
@@ -1027,24 +1033,24 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::w | Gdk::W => Stated::W,
         Gdk::y | Gdk::Y => Stated::Y,
         Gdk::z | Gdk::Z => Stated::Z,
-        Gdk::_0 => Stated::Zero,
-        Gdk::plus => Stated::Plus,
-        Gdk::minus => Stated::Minus,
-        Gdk::equal => Stated::Equals,
-        Gdk::slash => Stated::Slash,
+        Gdk::_0 | Gdk::KP_0 => Stated::Zero,
+        Gdk::plus | Gdk::KP_Add => Stated::Plus,
+        Gdk::minus | Gdk::KP_Subtract => Stated::Minus,
+        Gdk::equal | Gdk::KP_Equal => Stated::Equals,
+        Gdk::slash | Gdk::KP_Divide => Stated::Slash,
         Gdk::question => Stated::Question,
         Gdk::Escape => Stated::Escape,
-        Gdk::Tab | Gdk::ISO_Left_Tab => Stated::Tab,
-        Gdk::space => Stated::Space,
+        Gdk::Tab | Gdk::ISO_Left_Tab | Gdk::KP_Tab => Stated::Tab,
+        Gdk::space | Gdk::KP_Space => Stated::Space,
         Gdk::Return | Gdk::KP_Enter => Stated::Enter,
-        Gdk::Home => Stated::Home,
-        Gdk::End => Stated::End,
-        Gdk::Left => Stated::Left,
-        Gdk::Right => Stated::Right,
-        Gdk::Up => Stated::Up,
-        Gdk::Down => Stated::Down,
-        Gdk::Page_Up => Stated::PageUp,
-        Gdk::Page_Down => Stated::PageDown,
+        Gdk::Home | Gdk::KP_Home => Stated::Home,
+        Gdk::End | Gdk::KP_End => Stated::End,
+        Gdk::Left | Gdk::KP_Left => Stated::Left,
+        Gdk::Right | Gdk::KP_Right => Stated::Right,
+        Gdk::Up | Gdk::KP_Up => Stated::Up,
+        Gdk::Down | Gdk::KP_Down => Stated::Down,
+        Gdk::Page_Up | Gdk::KP_Page_Up => Stated::PageUp,
+        Gdk::Page_Down | Gdk::KP_Page_Down => Stated::PageDown,
         _ => return None,
     })
 }
