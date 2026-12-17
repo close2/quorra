@@ -295,6 +295,34 @@ fn breaks_go_to_the_next_content_area_or_the_named_page_area() {
     assert!(near(one(&template, &layout, 1, "U").extent.y, IN));
 }
 
+/// Pages 269–270 and 360: a break to a content area of the page the layout is on, before the one
+/// it is in by document order but not yet used, is taken there rather than on a new page (ADR
+/// 8374). The page's three content areas are `top`, `middle` and `bottom`; `A` breaks to `bottom`,
+/// `B` to `top` and `C` to `middle`, each named by a SOM expression, and all three are on page one.
+#[test]
+fn a_break_takes_an_unused_content_area_before_the_current_one() {
+    let three = "<contentArea name=\"top\" w=\"8in\" h=\"3in\"/>\
+                 <contentArea name=\"middle\" y=\"3in\" w=\"8in\" h=\"3in\"/>\
+                 <contentArea name=\"bottom\" y=\"6in\" w=\"8in\" h=\"3in\"/>";
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", three));
+    let to = |name: &str, target: &str| {
+        subform(
+            name,
+            "",
+            &format!(
+                "<breakBefore targetType=\"contentArea\" target=\"X.{target}\"/>{}",
+                block(&format!("{name}1"), "1in")
+            ),
+        )
+    };
+    let body = [to("A", "bottom"), to("B", "top"), to("C", "middle")].concat();
+    let (template, layout) = paged(&set, &body);
+    assert_eq!(page_areas(&template, &layout), ["X"]);
+    assert!(near(one(&template, &layout, 0, "A").extent.y, 6.0 * IN));
+    assert!(near(one(&template, &layout, 0, "B").extent.y, 0.0));
+    assert!(near(one(&template, &layout, 0, "C").extent.y, 3.0 * IN));
+}
+
 /// Page 296's start: the first subform child of the root states a break before it, and the layout
 /// starts on the page area that break names rather than on the first.
 #[test]

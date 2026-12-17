@@ -123,16 +123,21 @@ pub(super) fn read(
 /// What `character` states that this module does not set, each by name.
 fn unset(character: &Character) -> Vec<&'static str> {
     let mut unset = Vec::new();
-    let spaced = character.letter_spacing != Spacing::Length(Linear::default());
+    if matches!(character.letter_spacing, Spacing::OfSpace(_)) {
+        unset.push(
+            "spaces rich text's glyphs by a percentage of a space (page 1204), which this layout \
+             does not set yet",
+        );
+    }
     #[expect(
         clippy::float_cmp,
         reason = "a scale the markup does not state is exactly 1, the value `Character::root` holds"
     )]
-    let scaled = character.horizontal_scale != 1.0 || character.vertical_scale != 1.0;
-    if spaced || scaled || character.stretch != NORMAL_STRETCH {
+    let tall = character.vertical_scale != 1.0;
+    if tall || character.stretch != NORMAL_STRETCH {
         unset.push(
-            "spaces, scales or stretches rich text's glyphs (pages 1200 and 1204), which this \
-             layout does not set yet",
+            "scales rich text's glyphs vertically or stretches them (pages 1200 and 1202), which \
+             this layout does not set yet",
         );
     }
     if character.kerning != Kerning::None {
@@ -152,7 +157,13 @@ fn font_of(character: &Character, root: &Font) -> Font {
         .first()
         .cloned()
         .unwrap_or_else(|| root.typeface.clone());
-    let size = f64::from(character.size.at(points(root.size)));
+    let root_points = points(root.size);
+    let size = f64::from(character.size.at(root_points));
+    // A percentage of a space is declined by `unset`, so it spaces nothing here.
+    let letter_spacing = match character.letter_spacing {
+        Spacing::Length(length) => f64::from(length.at(root_points)),
+        Spacing::OfSpace(_) => 0.0,
+    };
     Font {
         typeface,
         size,
@@ -162,6 +173,8 @@ fn font_of(character: &Character, root: &Font) -> Font {
             .colour
             // not a repair: the markup states no colour, so the containing element's stands.
             .map_or(root.colour, |colour| colour.map(channel)),
+        letter_spacing,
+        horizontal_scale: f64::from(character.horizontal_scale),
     }
 }
 

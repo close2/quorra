@@ -50,7 +50,9 @@ use crate::forms_data::{MAX_FIELD_DEPTH, MAX_FIELDS};
 
 mod drawing;
 pub mod switch;
-use super::form_fonts::{Face, FaceSource, FormFonts, Unset, Unsupplied, same_face};
+use super::form_fonts::{
+    Face, FaceSource, FormFonts, Glyph, Unset, Unsupplied, same_face, spacing,
+};
 
 /// Why a laid-out page was not converted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -161,37 +163,15 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
                     source: face.source.clone(),
                 });
             }
-            let paint = Paint::Solid(colour(run.font.colour));
-            let size = run.font.size;
-            let mut pen = run.x;
-            let mut words = Words::new(run.decoration.underline.by_word());
-            for (code, character) in displayed(fonts, &face, run) {
-                words.at(pen, character.is_whitespace());
-                if let Some(outline) = face.font.outline(code) {
-                    list.push(glyph(
-                        outline,
-                        Transform::new(
-                            narrow(size),
-                            0.0,
-                            0.0,
-                            narrow(size),
-                            narrow(pen),
-                            narrow(height - run.baseline),
-                        )
-                        .then(place),
-                        paint.clone(),
-                    ));
-                }
-                pen += f64::from(face.font.advance(code)) * size;
-            }
-            decorate(
-                &mut list,
-                run,
-                &words.ended(pen),
-                (run.x, pen),
-                (height, place),
-                &paint,
-            );
+            text_run(&mut list, fonts, &face, run, (height, place));
+        }
+    }
+    for lent in fonts.supplemented() {
+        if !unsupplied
+            .iter()
+            .any(|kept| same_face(&kept.font, &lent.font))
+        {
+            unsupplied.push(lent);
         }
     }
     Ok(Converted {
@@ -200,6 +180,52 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
         unsupplied,
         unpainted,
     })
+}
+
+/// `run`'s glyphs drawn in its colour, each in the face [`FormFonts::glyphs`] reached it in, widened
+/// by the font's `horizontal_scale` and followed by its `letter_spacing` (pages 1202 and 1204, ADR
+/// 8375), and then its decorations.
+fn text_run(
+    list: &mut DisplayList,
+    fonts: &FormFonts<'_>,
+    face: &Face,
+    run: &layout::TextRun,
+    (height, place): (f64, Transform),
+) {
+    let paint = Paint::Solid(colour(run.font.colour));
+    let size = run.font.size;
+    let mut pen = run.x;
+    let mut words = Words::new(run.decoration.underline.by_word());
+    for drawn in displayed(fonts, face, run) {
+        words.at(pen, drawn.character.is_whitespace());
+        if let Some(outline) = drawn.face.outline(drawn.code) {
+            list.push(glyph(
+                outline,
+                Transform::new(
+                    narrow(size * run.font.horizontal_scale),
+                    0.0,
+                    0.0,
+                    narrow(size),
+                    narrow(pen),
+                    narrow(height - run.baseline),
+                )
+                .then(place),
+                paint.clone(),
+            ));
+        }
+        pen += f64::from(drawn.face.advance(drawn.code)).mul_add(
+            size * run.font.horizontal_scale,
+            spacing(&run.font, drawn.character),
+        );
+    }
+    decorate(
+        list,
+        run,
+        &words.ended(pen),
+        (run.x, pen),
+        (height, place),
+        &paint,
+    );
 }
 
 /// The stretches of a run an underline is drawn under: the whole run, or each word of it where
@@ -243,11 +269,7 @@ impl Words {
 /// came from: its text shaped as [`FormFonts::glyphs`] shapes it (ADR 8318), and a right-to-left
 /// run (XFA 3.3 page 57) drawn from its right end, UAX #9's rule L2 displaying its characters last
 /// first and rule L4 each by its mirrored glyph (ADR 8293).
-fn displayed(
-    fonts: &FormFonts<'_>,
-    face: &Face,
-    run: &layout::TextRun,
-) -> Vec<(pdf_font::Code, char)> {
+fn displayed(fonts: &FormFonts<'_>, face: &Face, run: &layout::TextRun) -> Vec<Glyph> {
     let mut glyphs = fonts.glyphs(
         &run.font,
         face,

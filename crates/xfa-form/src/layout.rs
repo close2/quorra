@@ -122,6 +122,12 @@ use crate::template::{
     SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
 };
 
+/// How far, in points, members may reach past a tiled line's width and still be on it: far below
+/// anything a page shows, and far above the rounding of a sum of widths stated in another unit —
+/// 3.3mm and 40.7mm converted to points exceed 44mm by 1.4e-14, and members a template sized to
+/// fill the line exactly would otherwise each take a line of their own (ADR 8374).
+const FIT_TOLERANCE: f64 = 1e-6;
+
 /// What a member of a tiled flow that aligns itself other than by its flow's direction is
 /// declined with: pages 283–284 give `hAlign` in `lr-tb` and `rl-tb` parents only as examples
 /// whose results are figures, and no sentence of the text says where such a member lies.
@@ -1805,7 +1811,7 @@ impl Run<'_> {
                 width = width.max(extent.w);
                 continue;
             }
-            if line_open && room.is_some_and(|room| x + extent.w > room) {
+            if line_open && room.is_some_and(|room| x + extent.w > room + FIT_TOLERANCE) {
                 y += line;
                 (x, line) = (0.0, 0.0);
             }

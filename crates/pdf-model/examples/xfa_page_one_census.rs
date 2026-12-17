@@ -8,6 +8,14 @@
 //!     | <target>/release/examples/xfa_page_one_census
 //! ```
 //!
+//! **The sandbox worker is found before the first document is read, or the census does not run.**
+//! An XFA image is decoded by `pdf-sandbox-worker` exactly as the viewer decodes it (principle 3:
+//! no decoder outside the sandbox), and a census run without the worker beside it counts every
+//! JPEG as undecoded — a row that measures the harness rather than the layout, and one that holds
+//! back every document with a photograph. The worker is looked for where the decoder looks:
+//! `$PDF_SANDBOX_WORKER`, then [`pdf_sandbox::beside::program`]'s places beside this example, so
+//! the sandbox package's programs are built in the same profile as the census first.
+//!
 //! Paths are read one per line from standard input. A document whose catalog does not state
 //! ISO 32000-2 Table 29's `/NeedsRendering` true is skipped. For each other one,
 //! [`pdf_model::xfa::generated::page_one`] runs and one line is printed with what
@@ -46,9 +54,32 @@ impl Holding {
     }
 }
 
+/// The worker program the sandbox's decoder will start, found by the same two steps it takes:
+/// the variable a deployment sets, then the places beside this executable.
+fn worker_beside() -> Result<std::path::PathBuf, String> {
+    if let Some(named) = std::env::var_os(pdf_sandbox::WORKER_PATH_VARIABLE) {
+        return Ok(named.into());
+    }
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    pdf_sandbox::beside::program(&executable, &pdf_sandbox::worker_file_name()).ok_or_else(|| {
+        format!(
+            "the sandbox worker `{}` is not beside {} — build the sandbox package's programs in \
+             this example's profile, or name the worker with ${}; without it every JPEG would be \
+             counted undecoded",
+            pdf_sandbox::worker_file_name(),
+            executable.display(),
+            pdf_sandbox::WORKER_PATH_VARIABLE
+        )
+    })
+}
+
 fn main() {
     if std::env::args().len() > 1 {
         eprintln!("usage: xfa_page_one_census < paths");
+        std::process::exit(2);
+    }
+    if let Err(missing) = worker_beside() {
+        eprintln!("xfa_page_one_census: {missing}");
         std::process::exit(2);
     }
     let mut holding = Holding::default();

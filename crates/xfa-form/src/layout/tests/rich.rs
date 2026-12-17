@@ -920,3 +920,36 @@ fn a_run_carries_its_line_s_text_either_side_of_it() {
         ]
     );
 }
+
+/// Pages 1202 and 1204: a span's `letter-spacing` and `xfa-font-horizontal-scale` travel with its
+/// run's font for the host to measure and draw with — 0.25em of the span's ten points is 2.5
+/// points, 80% a factor of 0.8 — and the text around it states neither; a vertical scale is still
+/// declined by name (ADR 8375).
+#[test]
+fn letter_spacing_and_a_horizontal_scale_travel_with_the_run() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"S\" w=\"4in\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p>a <span style=\"letter-spacing:0.25em; xfa-font-horizontal-scale:80%\">bc</span></p>\
+         </body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let text = &named(&template, &layout, "S").text;
+    let spaced = text
+        .iter()
+        .find(|run| run.text == "bc")
+        .expect("the span's run");
+    assert!(near(spaced.font.letter_spacing, 2.5));
+    assert!(near(spaced.font.horizontal_scale, 0.8));
+    let plain = text
+        .iter()
+        .find(|run| run.text.starts_with('a'))
+        .expect("the text before it");
+    assert!(near(plain.font.letter_spacing, 0.0));
+    assert!(near(plain.font.horizontal_scale, 1.0));
+    let (_, tall) = laid(&format!(
+        "<draw name=\"T\" w=\"4in\"><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p><span style=\"xfa-font-vertical-scale:50%\">bc</span></p></body></exData></value>\
+         </draw>"
+    ));
+    assert_eq!(tall.declined.len(), 1, "{:?}", tall.declined);
+}

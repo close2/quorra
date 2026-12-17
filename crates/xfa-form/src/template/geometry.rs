@@ -286,6 +286,12 @@ pub struct Font {
     /// The colour of its `fill`, red, green and blue from 0 to 255: solid black where the font
     /// states no `fill` (page 734).
     pub colour: [u8; 3],
+    /// The room, in points, added after each grapheme cluster: rich text's `letter-spacing` (page
+    /// 1204), the subproperty page 57 names `letterSpacing`; nought where nothing states one.
+    pub letter_spacing: f64,
+    /// The factor glyphs are widened by: rich text's `xfa-font-horizontal-scale` (page 1202), the
+    /// subproperty page 57 names `fontHorizontalScale`; one where nothing states one.
+    pub horizontal_scale: f64,
 }
 
 impl Default for Font {
@@ -296,6 +302,8 @@ impl Default for Font {
             bold: false,
             italic: false,
             colour: [0, 0, 0],
+            letter_spacing: 0.0,
+            horizontal_scale: 1.0,
         }
     }
 }
@@ -326,6 +334,7 @@ impl Font {
             bold: font.attribute("weight").map(str::trim) == Some("bold"),
             italic: font.attribute("posture").map(str::trim) == Some("italic"),
             colour: Self::colour(tree, tree.child(at, "font"), noted),
+            ..default
         }
     }
 

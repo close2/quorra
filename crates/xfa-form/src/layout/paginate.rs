@@ -416,6 +416,9 @@ struct Pager {
     /// Page areas of no content area chosen in a row by a qualified strategy.
     boilerplate: usize,
     sheets: Vec<Sheet>,
+    /// The content areas the layout has entered, each once: the rest of a page's are its unused
+    /// ones (pages 269–270 and 360).
+    entered: Vec<Slot>,
     /// What was said, with the page each is on; drained into the layout's remarks.
     warned: Vec<&'static str>,
     declined: Vec<&'static str>,
@@ -453,12 +456,22 @@ impl Pager {
     /// page that has one.
     fn next_slot(&mut self, slot: Slot) -> Option<Slot> {
         if self.has_next_content(slot) {
-            return Some(Slot {
+            return self.entering(Some(Slot {
                 sheet: slot.sheet,
                 content: slot.content.saturating_add(1),
-            });
+            }));
         }
         self.next_content_page()
+    }
+
+    /// `slot`, recorded among the content areas entered.
+    fn entering(&mut self, slot: Option<Slot>) -> Option<Slot> {
+        if let Some(slot) = slot
+            && !self.entered.contains(&slot)
+        {
+            self.entered.push(slot);
+        }
+        slot
     }
 
     /// The page area, and the content area where it names one, that `target` names for the
@@ -594,7 +607,7 @@ impl Pager {
         loop {
             let sheet = self.next_page(false)?;
             if !self.contents(sheet).is_empty() {
-                return Some(Slot { sheet, content: 0 });
+                return self.entering(Some(Slot { sheet, content: 0 }));
             }
         }
     }
@@ -976,6 +989,12 @@ impl Pager {
     /// Where `rule` sends the layout from `slot` (`None` before the first page): pages 269–270,
     /// 305 and 360–363.
     fn break_to(&mut self, slot: Option<Slot>, rule: &Break, scope: Scope<'_>) -> Option<Slot> {
+        let to = self.breaking_to(slot, rule, scope);
+        self.entering(to)
+    }
+
+    /// [`Self::break_to`], the slot it reaches not yet recorded as entered.
+    fn breaking_to(&mut self, slot: Option<Slot>, rule: &Break, scope: Scope<'_>) -> Option<Slot> {
         let current = slot.and_then(|slot| self.sheets.get(slot.sheet).map(|it| (slot, it.area)));
         match (rule.to, self.target(rule, scope)) {
             (BreakTo::ContentArea | BreakTo::PageArea, Some((area, content))) => {
@@ -986,16 +1005,22 @@ impl Pager {
                 {
                     // Page 634: without `startNew` the content area or page it is in already
                     // satisfies a target it is an instance of; page 269 takes an unused content
-                    // area of the same page before a new page.
+                    // area of the same page before a new page, and page 360 "breaks to the
+                    // specified target" without an order among the page's content areas, so an
+                    // unused one before the current one in document order is taken too (ADR 8374).
                     let here = rule.to == BreakTo::PageArea || content == slot.content;
                     if here && !rule.start_new {
                         return Some(slot);
                     }
-                    if rule.to == BreakTo::ContentArea && content > slot.content {
-                        return Some(Slot {
-                            sheet: slot.sheet,
-                            content,
-                        });
+                    let named = Slot {
+                        sheet: slot.sheet,
+                        content,
+                    };
+                    if rule.to == BreakTo::ContentArea
+                        && content != slot.content
+                        && !self.entered.contains(&named)
+                    {
+                        return Some(named);
                     }
                 }
                 let sheet = self.page_of(area)?;
@@ -1337,6 +1362,7 @@ impl<'a> Run<'a> {
             areas,
             boilerplate: 0,
             sheets: Vec::new(),
+            entered: Vec::new(),
             warned: Vec::new(),
             declined: Vec::new(),
         })

@@ -347,11 +347,23 @@ puts in two runs joins across the boundary, across faces too, with no lam-alef l
 runs, choices both. Still unset by name: a character outside the standard Latin set in such a
 stand-in, one a `/DR` subset has no glyph for, one a machine stand-in has no code for.
 
+**Built (ADRs 8373, 8374, 8375)**, the census's instrument and its next two declines: the census
+finds the sandbox worker before it reads a document, so a JPEG is decoded as the viewer decodes it;
+a character a face has no code for — a `/DR` subset's or a stand-in's — is lent by the typeface's
+stand-in, loaded with `/Differences` naming its glyph (page 58, a choice per character) and the
+`/DR` font named `Supplemented`; rich text's `letter-spacing` and `xfa-font-horizontal-scale`
+(pages 1202 and 1204) travel on `template::Font` and are measured and drawn by the host. Found by
+the look: a break to an unused content area earlier on the page is taken there (pages 270 and
+360), and an `lr-tb` line fits within a rounding. Still declined by name: a vertical scale, a
+stretch, spacing as a percentage of a space; unread: the template `font`'s own `letterSpacing`,
+`fontHorizontalScale` and `fontVerticalScale` (page 741), which census documents state.
+
 **The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
 back first:
-1. **Characters a `/DR` font has no glyph for** (the census's first decline still), **rich text's
-   spaced, scaled or stretched glyphs** (pages 1200 and 1204), **a choice list displayed open**
-   (page 653), **a caption whose content is not text**, then SOM-named break targets and leaders
+1. **The template `font`'s `letterSpacing`, `fontHorizontalScale` and `fontVerticalScale`** (pages
+   741–742; read today by no one, so not declined either), **a choice list displayed open** (page
+   653), **characters no stand-in has a glyph for** (`ć` in the bundled Courier, U+2012, a pi
+   font's arrows), **a caption whose content is not text**, then SOM-named break targets and leaders
    (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF, GIF) and a signature's signed state
    are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's

@@ -164,6 +164,32 @@ pub enum FaceSource {
         /// The name the stand-in was asked for.
         stand_in: String,
     },
+    /// The `/DR` font of this key, whose program — typically a subset — has no glyph for some of
+    /// the characters set in it; those characters are set in the stand-in of this name, as page
+    /// 58 permits (ADR 8373).
+    Supplemented {
+        /// Its key in `/DR`'s `/Font`.
+        resource: String,
+        /// The name the stand-in was asked for.
+        stand_in: String,
+    },
+}
+
+/// A stand-in's name and a character, and the face that name lends the character from: `None`
+/// where it will not load or has no glyph by the character's name.
+type Lender = ((String, char), Option<Arc<LoadedFont>>);
+
+/// One glyph as it is drawn: its code in the face that draws it, that face, and the stored
+/// character it was reached from.
+#[derive(Debug, Clone)]
+pub(crate) struct Glyph {
+    /// The code in [`Self::face`].
+    pub(crate) code: pdf_font::Code,
+    /// The stored character.
+    pub(crate) character: char,
+    /// The face that draws it: the run's own, or the stand-in a character it has no code for is
+    /// lent by ([`FormFonts::code`]).
+    pub(crate) face: Arc<LoadedFont>,
 }
 
 /// The face a [`Font`] is measured and drawn with, and where it came from.
@@ -211,6 +237,12 @@ pub struct FormFonts<'d> {
     faces: RefCell<Vec<(Font, Face)>>,
     /// The characters a face could not set, each once.
     unset: RefCell<Vec<Unset>>,
+    /// The faces that lend a character its run's face has no code for, by stand-in name and
+    /// character, each loaded once; `None` where that stand-in will not load or name the
+    /// character.
+    lenders: RefCell<Vec<Lender>>,
+    /// The `/DR` fonts a stand-in lent characters to, each once.
+    supplemented: RefCell<Vec<Unsupplied>>,
 }
 
 impl std::fmt::Debug for FormFonts<'_> {
@@ -243,6 +275,8 @@ impl<'d> FormFonts<'d> {
             supplied,
             faces: RefCell::new(Vec::new()),
             unset: RefCell::new(Vec::new()),
+            lenders: RefCell::new(Vec::new()),
+            supplemented: RefCell::new(Vec::new()),
         }
     }
 
@@ -272,7 +306,15 @@ impl<'d> FormFonts<'d> {
         self.unset.borrow().clone()
     }
 
-    /// The code `character` is set with in `face`, or `None`, recorded, where the face has none.
+    /// The `/DR` fonts some of whose characters were set in a stand-in, each once
+    /// ([`FaceSource::Supplemented`]).
+    #[must_use]
+    pub fn supplemented(&self) -> Vec<Unsupplied> {
+        self.supplemented.borrow().clone()
+    }
+
+    /// The code `character` is set with, and the face that sets it; `None`, recorded among
+    /// [`FormFonts::unset`], where no face reached has a code for it.
     ///
     /// A no-break space the face has no code of its own for is set with the face's space: the
     /// Unicode Standard (chapter 6.2, its space characters) gives U+00A0 the width of U+0020 and
@@ -281,16 +323,79 @@ impl<'d> FormFonts<'d> {
     /// side: `WinAnsiEncoding`'s code 240 (octal) is `space`, and Windows Code Page 1252
     /// "associates this character code with the non-breaking space (U+00A0) character" (Table
     /// D.2, note 6). ADR 8350.
-    pub(crate) fn code(&self, font: &Font, face: &Face, character: char) -> Option<pdf_font::Code> {
-        let code = face.font.code_for(character).or_else(|| {
+    ///
+    /// **A character the face has no code for is lent by the typeface's stand-in** (ADR 8373).
+    /// Page 58: "When the XFA processor is unable to supply the requested font it substitutes
+    /// whatever font is available that it considers the best match." A `/DR` font that is a
+    /// subset supplies the requested font for the characters its producer set and not for the
+    /// others, and a stand-in is a simple font whose 256 codes its encoding has already given out;
+    /// either way the font is not supplied for that character, so the character is set in the
+    /// face that stands in for the typeface where `/DR` holds none, loaded with an encoding that
+    /// gives the character a code ([`lending_face`]). Substituting character by character rather
+    /// than the whole run is a choice: the characters the document's own face draws stay in it.
+    pub(crate) fn code(&self, font: &Font, face: &Face, character: char) -> Option<Glyph> {
+        let glyph = self.coded(font, face, character);
+        if glyph.is_none() {
+            self.record(font, character);
+        }
+        glyph
+    }
+
+    /// As [`Self::code`], with nothing recorded.
+    fn coded(&self, font: &Font, face: &Face, character: char) -> Option<Glyph> {
+        let own = face.font.code_for(character).or_else(|| {
             (character == NO_BREAK_SPACE)
                 .then(|| face.font.code_for(' '))
                 .flatten()
         });
-        if code.is_none() {
-            self.record(font, character);
+        if let Some(code) = own {
+            return Some(Glyph {
+                code,
+                character,
+                face: Arc::clone(&face.font),
+            });
         }
-        code
+        let stand_in = stand_in_name(font);
+        let lender = self.lender(&stand_in, character)?;
+        let code = lender.code_for(character)?;
+        if let FaceSource::Supplied { resource } | FaceSource::Unreadable { resource, .. } =
+            &face.source
+        {
+            let mut supplemented = self.supplemented.borrow_mut();
+            if !supplemented.iter().any(|kept| same_face(&kept.font, font)) {
+                supplemented.push(Unsupplied {
+                    font: font.clone(),
+                    source: FaceSource::Supplemented {
+                        resource: resource.clone(),
+                        stand_in,
+                    },
+                });
+            }
+        }
+        Some(Glyph {
+            code,
+            character,
+            face: lender,
+        })
+    }
+
+    /// The face `stand_in` lends `character` from, loaded on first use and kept.
+    fn lender(&self, stand_in: &str, character: char) -> Option<Arc<LoadedFont>> {
+        if let Some((_, kept)) = self
+            .lenders
+            .borrow()
+            .iter()
+            .find(|((name, kept), _)| *kept == character && name == stand_in)
+        {
+            return kept.clone();
+        }
+        // not a repair: a stand-in that will not load lends nothing, and the character is then
+        //   recorded among `unset` by the caller, so the page is not shown as complete.
+        let lender = lending_face(stand_in, character).ok().map(Arc::new);
+        self.lenders
+            .borrow_mut()
+            .push(((stand_in.to_owned(), character), lender.clone()));
+        lender
     }
 
     /// `character` recorded once for `font`'s face among [`FormFonts::unset`].
@@ -335,7 +440,7 @@ impl<'d> FormFonts<'d> {
         text: &str,
         right_to_left: bool,
         neighbours: &Neighbours,
-    ) -> Vec<(pdf_font::Code, char)> {
+    ) -> Vec<Glyph> {
         let mirrored = |character: char| {
             if right_to_left {
                 // not a repair: a character `BidiMirroring.txt` names no mirror for is its own
@@ -350,8 +455,8 @@ impl<'d> FormFonts<'d> {
         // No ASCII character joins, so the text is its own shape.
         if text.is_ascii() {
             for character in letters {
-                if let Some(code) = self.code(font, face, mirrored(character)) {
-                    glyphs.push((code, character));
+                if let Some(glyph) = self.code(font, face, mirrored(character)) {
+                    glyphs.push(Glyph { character, ..glyph });
                 }
             }
             return glyphs;
@@ -378,9 +483,14 @@ impl<'d> FormFonts<'d> {
             if shaped.unformed {
                 self.record(font, stored);
             } else if drawn != mirrored(stored) {
-                // A joined form or a ligature: the face's own code for it where it has one.
+                // A joined form or a ligature: the face's own code for it where it has one. Never a
+                // stand-in's: a word's joined letters drawn in two faces would not meet.
                 if let Some(code) = face.font.code_for(drawn) {
-                    glyphs.push((code, stored));
+                    glyphs.push(Glyph {
+                        code,
+                        character: stored,
+                        face: Arc::clone(&face.font),
+                    });
                     continue;
                 }
                 self.record(font, drawn);
@@ -388,14 +498,17 @@ impl<'d> FormFonts<'d> {
                     .joined_with
                     .and_then(|index| letters.get(index.checked_sub(offset)?).copied());
                 for letter in std::iter::once(stored).chain(second) {
-                    if let Some(code) = self.code(font, face, letter) {
-                        glyphs.push((code, letter));
+                    if let Some(glyph) = self.code(font, face, letter) {
+                        glyphs.push(glyph);
                     }
                 }
                 continue;
             }
-            if let Some(code) = self.code(font, face, drawn) {
-                glyphs.push((code, stored));
+            if let Some(glyph) = self.code(font, face, drawn) {
+                glyphs.push(Glyph {
+                    character: stored,
+                    ..glyph
+                });
             }
         }
         glyphs
@@ -526,6 +639,50 @@ fn stand_in_face(stand_in: &str) -> Result<LoadedFont, pdf_font::FontError> {
     LoadedFont::load(&Document::empty(), &dict, stand_in)
 }
 
+/// The face `stand_in` lends `character` from (ADR 8373): the font dictionary
+/// [`LoadedFont::standard`] assembles for the name, its `/Encoding` stating only `/Differences`
+/// placing the character's glyph name (the Adobe Glyph List's, [`pdf_font::encoding::glyph_name`])
+/// at code 1, which no base encoding of Annex D uses. §9.6.5.1 makes a `/Differences` entry a
+/// glyph name, so this is the route by which a simple font reaches a glyph its base encoding gives
+/// no code; whether the face has that glyph is [`LoadedFont::code_for`]'s question.
+fn lending_face(stand_in: &str, character: char) -> Result<LoadedFont, pdf_font::FontError> {
+    let name = |value: &str| Object::Name(pdf_syntax::Name::new(value.as_bytes().to_vec()));
+    let mut dict = Dictionary::new();
+    for (key, value) in [
+        ("Type", "Font"),
+        ("Subtype", "Type1"),
+        ("BaseFont", stand_in),
+    ] {
+        dict.insert(pdf_syntax::Name::new(key.as_bytes().to_vec()), name(value));
+    }
+    if let Some(glyph) = pdf_font::encoding::glyph_name(character) {
+        let mut encoding = Dictionary::new();
+        encoding.insert(
+            pdf_syntax::Name::new(b"Differences".to_vec()),
+            Object::Array(vec![Object::Integer(1), name(&glyph)].into()),
+        );
+        dict.insert(
+            pdf_syntax::Name::new(b"Encoding".to_vec()),
+            Object::Dictionary(encoding),
+        );
+    }
+    LoadedFont::load(&Document::empty(), &dict, stand_in)
+}
+
+/// The room `font`'s `letter_spacing` adds after the glyph of `character`: page 1204 adjusts "the
+/// normal spacing between successive grapheme clusters", and a character the Unicode Standard
+/// makes transparent to joining (`ArabicShaping.txt`'s type `T`: nonspacing and enclosing marks
+/// and format characters) extends the cluster before it rather than beginning one, so it adds
+/// nothing. The room follows every cluster, the run's last one too, a choice: page 1204 does not
+/// say whether a line's last cluster has a successor across a run or a line end (ADR 8375).
+pub(crate) fn spacing(font: &Font, character: char) -> f64 {
+    if pdf_font::shaping::joining_type(character) == pdf_font::shaping::JoiningType::Transparent {
+        0.0
+    } else {
+        font.letter_spacing
+    }
+}
+
 /// Whether two template fonts are set in one face: the size and the colour do not choose it.
 pub(crate) fn same_face(a: &Font, b: &Font) -> bool {
     a.typeface == b.typeface && a.bold == b.bold && a.italic == b.italic
@@ -605,6 +762,9 @@ impl TextMetrics for FormFonts<'_> {
     ///
     /// No kerning: page 743's `kerningMode` defaults to `none`, and the template reading does not
     /// yet read the attribute.
+    ///
+    /// The font's `horizontal_scale` widens every glyph (page 1202) and its `letter_spacing` is
+    /// added after each grapheme cluster (page 1204), as they are drawn (`spacing`).
     fn advance(&self, font: &Font, text: &str) -> f64 {
         self.advance_between(font, text, &Neighbours::default())
     }
@@ -615,12 +775,15 @@ impl TextMetrics for FormFonts<'_> {
         let Ok(face) = self.face(font) else {
             return 0.0;
         };
-        let ems: f64 = self
-            .glyphs(font, &face, text, false, neighbours)
+        self.glyphs(font, &face, text, false, neighbours)
             .into_iter()
-            .map(|(code, _)| f64::from(face.font.advance(code)))
-            .sum();
-        ems * font.size
+            .map(|glyph| {
+                f64::from(glyph.face.advance(glyph.code)).mul_add(
+                    font.size * font.horizontal_scale,
+                    spacing(font, glyph.character),
+                )
+            })
+            .sum()
     }
 
     /// Table 120's `/Ascent` and `/Descent` at the font's size, as `pdf_font` reads them for a

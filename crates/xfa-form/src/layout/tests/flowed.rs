@@ -146,6 +146,20 @@ fn left_to_right_keeps_a_member_that_exactly_fills_the_line() {
     at(named(&template, &layout, "D"), 4.0 * IN, 0.0);
 }
 
+/// Page 281: members whose widths, stated in millimetres, fill the line exactly fit it, though
+/// their sum converted to points exceeds the line's by a rounding (ADR 8374): 3.3mm and 40.7mm in
+/// a line of 44mm, the second at 3.3mm, 9.354 points, from the left.
+#[test]
+fn left_to_right_keeps_members_that_fill_the_line_in_another_unit() {
+    let body = format!(
+        "<subform name=\"S\" layout=\"lr-tb\" w=\"44mm\">{}{}</subform>",
+        block("B", "3.3mm", "1in"),
+        block("C", "40.7mm", "1in"),
+    );
+    let (template, layout) = laid(&body);
+    at(named(&template, &layout, "C"), 3.3 * 72.0 / 25.4, 0.0);
+}
+
 /// Pages 280–281: a member wider than the line takes a line of its own and extends past the
 /// container's right edge, and the member after it starts the next line.
 #[test]

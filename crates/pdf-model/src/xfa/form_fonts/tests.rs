@@ -150,13 +150,17 @@ fn a_no_break_space_the_face_has_no_code_for_is_set_with_its_space() {
     let helvetica = font("Helvetica", false, false);
     let face = fonts.face(&helvetica).expect("a face");
     assert!((fonts.advance(&helvetica, "H\u{a0}H") - 17.22).abs() < 1e-4);
-    let glyphs = fonts.glyphs(&helvetica, &face, "\u{a0}", false, &Neighbours::default());
+    let glyphs: Vec<_> = fonts
+        .glyphs(&helvetica, &face, "\u{a0}", false, &Neighbours::default())
+        .into_iter()
+        .map(|glyph| (glyph.code, glyph.character))
+        .collect();
     assert_eq!(
         glyphs,
         fonts
             .glyphs(&helvetica, &face, " ", false, &Neighbours::default())
             .into_iter()
-            .map(|(code, _)| (code, '\u{a0}'))
+            .map(|glyph| (glyph.code, '\u{a0}'))
             .collect::<Vec<_>>()
     );
     assert_eq!(fonts.unset(), Vec::new());
@@ -213,7 +217,7 @@ fn arabic_letters_are_measured_and_drawn_in_their_joined_forms() {
     let codes: Vec<char> = fonts
         .glyphs(&naskh, &face, beh, true, &Neighbours::default())
         .into_iter()
-        .map(|(_, stored)| stored)
+        .map(|glyph| glyph.character)
         .collect();
     assert_eq!(codes, vec!['\u{628}'; 3]);
     // A beh standing alone is its nominal character, the isolated form (rule R7's `Xn`).
@@ -256,7 +260,7 @@ fn a_letter_joins_across_its_run_s_ends() {
     };
     let medial = fonts.glyphs(&naskh, &face, beh, true, &between);
     assert_eq!(medial.len(), 1);
-    assert_eq!(medial[0].1, '\u{628}');
+    assert_eq!(medial[0].character, '\u{628}');
     assert!((fonts.advance_between(&naskh, beh, &between) - 2.0).abs() < 1e-4);
     let after = Neighbours {
         before: "\u{628}\u{64E}".to_owned(),
@@ -292,4 +296,54 @@ fn a_lam_and_an_alef_in_two_runs_are_drawn_as_two_joined_letters() {
     // In one run the pair is the ligature, U+FEFB.
     assert!((fonts.advance(&naskh, "\u{644}\u{627}") - 7.0).abs() < 1e-4);
     assert_eq!(fonts.unset(), Vec::new());
+}
+
+/// A character a `/DR` subset has no glyph for is lent by the typeface's stand-in (ADR 8373): the
+/// subset here is 700 wide at `A` (65) and encoded by `WinAnsiEncoding`, which gives `ł` no code
+/// (Table D.2), and `ł` is set in the stand-in for Helvetica,
+/// whose §9.6.2.2 metrics give `lslash` 222, 2.22 points at 10. The font is then named among the
+/// faces `/DR` did not wholly supply, and nothing is unset.
+#[test]
+fn a_character_a_subset_lacks_is_lent_by_the_stand_in() {
+    let document = with_fonts(
+        "/Helv 3 0 R",
+        &[
+            "<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+Helvetica /FirstChar 65 /LastChar 65 \
+           /Widths [700] /Encoding /WinAnsiEncoding >>",
+        ],
+    );
+    let fonts = FormFonts::new(&document);
+    let helvetica = font("Helvetica", false, false);
+    assert!((fonts.advance(&helvetica, "A\u{142}") - 9.22).abs() < 1e-4);
+    assert_eq!(fonts.unset(), Vec::new());
+    let supplemented: Vec<FaceSource> = fonts
+        .supplemented()
+        .into_iter()
+        .map(|lent| lent.source)
+        .collect();
+    assert_eq!(
+        supplemented,
+        vec![FaceSource::Supplemented {
+            resource: "Helv".to_owned(),
+            stand_in: "Helvetica".to_owned(),
+        }]
+    );
+}
+
+/// A font's horizontal scale widens each glyph and its letter spacing follows each grapheme
+/// cluster (pages 1202 and 1204, ADR 8375): Helvetica's `H` is 722 (§9.6.2.2), 7.22 points at 10,
+/// 3.61 at half width, and a point after each makes `HH` 9.22; a combining acute accent (U+0301)
+/// extends the cluster before it and is followed by no room.
+#[test]
+fn a_horizontal_scale_and_letter_spacing_widen_the_measure() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let narrow = Font {
+        letter_spacing: 1.0,
+        horizontal_scale: 0.5,
+        ..font("Helvetica", false, false)
+    };
+    assert!((fonts.advance(&narrow, "HH") - 9.22).abs() < 1e-4);
+    assert!(super::spacing(&narrow, '\u{301}').abs() < f64::EPSILON);
+    assert!((super::spacing(&narrow, 'H') - 1.0).abs() < f64::EPSILON);
 }
