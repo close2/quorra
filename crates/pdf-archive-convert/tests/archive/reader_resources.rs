@@ -298,9 +298,14 @@ fn page_with_square_font(target: Target, content: &str) -> Vec<u8> {
 /// The mask and not the pixels, because the output's intent manages the device colours the
 /// source left unmanaged (`doc/adr/2691`), and the question is where the marks stand.
 fn dark_pixels(bytes: &[u8]) -> Vec<bool> {
+    dark_pixels_on(bytes, 0)
+}
+
+/// [`dark_pixels`] for page `index`.
+fn dark_pixels_on(bytes: &[u8], index: usize) -> Vec<bool> {
     use pdf_render::Rasterizer as _;
     let document = Document::open(bytes.to_vec()).expect("document");
-    let page = pdf_model::Pages::new(&document).get(0).expect("page");
+    let page = pdf_model::Pages::new(&document).get(index).expect("page");
     let drawn = pdf_model::interpret(&document, &page);
     let target =
         pdf_render::TargetSpec::for_page(&drawn.display_list, 2.0, 32 << 20).expect("target");
@@ -755,6 +760,105 @@ fn a_form_reached_from_pages_with_different_resources_is_copied_for_each_diction
             seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2],
             "the three pages resolve /G1 to three different states"
         );
+    }
+}
+
+/// Three pages drawing `/F1`, a form stating no `/Resources` that draws `/S`, each page writing
+/// its resources in its own page dictionary: the first page's `/S` marks the lower left corner,
+/// the second's and the third's, equal dictionaries, the upper right.
+fn direct_pages_sharing_a_form(target: Target) -> Vec<u8> {
+    let page = |square: u32| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << \
+             /F1 8 0 R /S {square} 0 R >> >> /Contents 4 0 R >>"
+        )
+    };
+    let square = |at: &str| {
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+            format!("{at} 50 50 re f").as_bytes(),
+        )
+    };
+    Conforming {
+        objects: vec![page(10), page(10)],
+        more_pages: vec![6, 7],
+        binary_objects: vec![
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+                b"/S Do",
+            ),
+            square("0 0"),
+            square("100 100"),
+        ],
+        ..page_of(target, "/XObject << /F1 8 0 R /S 9 0 R >>", "/F1 Do")
+    }
+    .build()
+}
+
+/// The form page `index` names `/F1`, and the object its own resources and the page's resolve
+/// `/S` to.
+fn form_and_squares(document: &Document, index: usize) -> (Object, Object, Object) {
+    let page = pdf_model::Pages::new(document)
+        .get(index)
+        .expect("page")
+        .dict;
+    let resources = document.get_key(&page, "Resources");
+    let table = document.get_key(resources.as_dict().expect("resources"), "XObject");
+    let table = table.as_dict().expect("the page's table");
+    let form = table.get("F1").cloned().expect("/F1");
+    let own = document.get_key(
+        &document.resolve(&form).as_stream().expect("a form").dict,
+        "Resources",
+    );
+    let through_form = document
+        .get_key(own.as_dict().expect("the form's resources"), "XObject")
+        .as_dict()
+        .and_then(|table| table.get("S").cloned())
+        .expect("/S through the form");
+    (form, through_form, table.get("S").cloned().expect("/S"))
+}
+
+#[test]
+fn a_form_reached_from_pages_writing_different_resources_in_their_own_dictionaries_is_copied() {
+    // ISO 32000-2 §7.8.3 hands a form stating no resources the page's, so `/S` inside `/F1` is
+    // each page's own square; ISO 19005-2 section 6.2.2 asks the association to be explicit. The
+    // pages write their dictionaries in themselves, so the page's own table is made to name a
+    // copy stating that page's bindings, equal dictionaries sharing one copy (ADR 8310, ADR
+    // 2523's construction for a page's direct dictionary). The proof is the drawing: each page
+    // marks where it marked before.
+    for target in TARGETS {
+        let source = direct_pages_sharing_a_form(target);
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert!(
+            matches!(
+                decision(&report, EXPLICIT),
+                Decision::Mechanical(Rewrite::PageResources)
+            ),
+            "{}",
+            super::conversion(&report).render()
+        );
+        let output = output.unwrap_or_else(|| panic!("{}", super::conversion(&report).render()));
+        let slug = target.to_string().replace(['/', ' '], "-");
+        super::for_verapdf(&format!("form-copied-for-direct-pages-{slug}.pdf"), &output);
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let document = Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("output");
+        let mut forms = Vec::new();
+        for index in 0..3 {
+            let (form, through_form, through_page) = form_and_squares(&document, index);
+            assert_eq!(
+                through_form, through_page,
+                "page {index}: the form resolves /S to the page's own square"
+            );
+            assert_eq!(content_of(&document, &form), b"/S Do");
+            forms.push(form);
+            let before = dark_pixels_on(&source, index);
+            assert!(before.contains(&true), "page {index} marks something");
+            assert_eq!(dark_pixels_on(&output, index), before, "page {index}");
+        }
+        assert_ne!(forms[0], forms[1], "the first page keeps a form of its own");
+        assert_eq!(forms[1], forms[2], "equal dictionaries share one copy");
+        assert_ne!(dark_pixels_on(&source, 0), dark_pixels_on(&source, 1));
     }
 }
 

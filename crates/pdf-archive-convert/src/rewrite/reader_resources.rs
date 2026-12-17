@@ -35,7 +35,12 @@ impl Rewriter<'_> {
                     count(applied, Rewrite::PageResources);
                     changed = true;
                 }
-                Edit::Retarget { name, from, to } if retarget(out, name, *from, *to) => {
+                Edit::Retarget {
+                    place,
+                    name,
+                    from,
+                    to,
+                } if retarget_at(place, out, name, *from, *to) => {
                     count(applied, Rewrite::PageResources);
                     changed = true;
                 }
@@ -132,6 +137,33 @@ impl Rewriter<'_> {
             }
         }
         changed
+    }
+}
+
+/// [`retarget`] in the table the place names: the object's own, or the one in its direct
+/// `/Resources` (a page writing its resources in its own dictionary, `doc/adr/8310`).
+fn retarget_at(
+    place: &Place,
+    out: &mut Dictionary,
+    name: &[u8],
+    from: ObjectId,
+    to: ObjectId,
+) -> bool {
+    match place {
+        Place::Itself => retarget(out, name, from, to),
+        Place::OwnResources => match out.remove("Resources") {
+            Some(Object::Dictionary(mut resources)) => {
+                let changed = retarget(&mut resources, name, from, to);
+                out.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
+                changed
+            }
+            Some(other) => {
+                out.insert(Name::new(&b"Resources"[..]), other);
+                false
+            }
+            None => false,
+        },
+        Place::Table => false,
     }
 }
 

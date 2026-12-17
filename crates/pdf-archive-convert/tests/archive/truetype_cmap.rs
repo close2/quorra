@@ -224,6 +224,168 @@ fn a_difference_naming_no_glyph_in_the_list_is_restated_in_the_program() {
     );
 }
 
+/// A page showing `AB` (codes 65 and 66) in a non-symbolic TrueType font over `WinAnsiEncoding`
+/// whose `/Differences` array is `differences`, with a `/ToUnicode` stating `stated`'s characters.
+///
+/// The names the fixtures use are in neither the Adobe Glyph List nor the program's `post` table,
+/// so this reader reaches each such code's glyph through the `/ToUnicode` (ADR 1943) — a mapping
+/// of its choosing, which is what both rows of ISO 19005-2 section 6.2.11.6 see.
+fn a_font_with_differences_and_a_to_unicode(differences: &str, stated: &[(u8, u32)]) -> Vec<u8> {
+    let mut chars = String::new();
+    for (code, character) in stated {
+        write!(chars, "<{code:02x}> <{character:04x}> ").expect("writing to a String");
+    }
+    let cmap = format!(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+         1 begincodespacerange <00> <ff> endcodespacerange \
+         {} beginbfchar {chars}endbfchar endcmap CMapName currentdict /CMap defineresource pop \
+         end end",
+        stated.len()
+    );
+    Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (AB) Tj ET".to_vec(),
+        )),
+        objects: vec![
+            format!(
+                "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /FirstChar 65 \
+                 /LastChar 67 /Widths [667 667 667] /FontDescriptor 7 0 R /Encoding << /Type \
+                 /Encoding /BaseEncoding /WinAnsiEncoding /Differences [{differences}] >> \
+                 /ToUnicode 9 0 R >>"
+            ),
+            "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox \
+             [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 \
+             /StemV 80 /FontFile2 8 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![
+            stream(
+                &format!("/Length {}", LIBERATION_SANS.len()),
+                LIBERATION_SANS,
+            ),
+            stream(&format!("/Length {}", cmap.len()), cmap.as_bytes()),
+        ],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// The `/Differences` array the one font of `bytes` states, as `(code, name)` pairs.
+fn differences_of(bytes: &[u8]) -> Vec<(i64, String)> {
+    let held = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
+    let font = font_of(&held);
+    let encoding = held.get_key(&font, "Encoding");
+    let array = held.get_key(
+        encoding.as_dict().expect("an encoding dictionary"),
+        "Differences",
+    );
+    let mut pairs = Vec::new();
+    let mut next = 0_i64;
+    for item in array.as_array().expect("an array") {
+        match held.resolve(item) {
+            Object::Integer(code) => next = code,
+            Object::Name(name) => {
+                pairs.push((next, String::from_utf8_lossy(name.as_bytes()).into_owned()));
+                next = next.saturating_add(1);
+            }
+            other => panic!("not a Differences item: {other:?}"),
+        }
+    }
+    pairs
+}
+
+#[test]
+fn a_difference_outside_the_list_is_named_by_its_stated_character() {
+    // ISO 19005-2 section 6.2.11.6's third paragraph: a non-symbolic TrueType font states a
+    // Differences array only where every name in it is in the Adobe Glyph List. The file's own
+    // ToUnicode says code 65 is U+0041, code 66 U+0042 and the unshown code 67 U+0043, and the
+    // program's (3, 1) subtable maps each to the glyph this reader drew, so the list's own names
+    // put every code on ISO 32000-2 §9.6.5.4's route with the program untouched (ADR 8309,
+    // ADR 1942's construction widened). Code 67 is renamed though no page shows it, because the
+    // row asks of every name the array states.
+    let source = a_font_with_differences_and_a_to_unicode(
+        "65 /qzA /qzB /qzC",
+        &[(65, 0x41), (66, 0x42), (67, 0x43)],
+    );
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&DIFFERENCES), "{failed:?}");
+    let before = glyphs_of(&source);
+    assert!(before[65].is_some() && before[66].is_some(), "{before:?}");
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let decided = decision(&report, DIFFERENCES);
+    assert!(
+        matches!(
+            decided,
+            Decision::Stated {
+                rewrite: Rewrite::StandardRouteNames,
+                ..
+            }
+        ),
+        "{decided:?}"
+    );
+    let output = output.unwrap_or_else(|| panic!("{:?}", report.report.refused));
+    super::for_verapdf("differences-named-by-to-unicode-2b.pdf", &output);
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert_eq!(
+        differences_of(&output),
+        vec![
+            (65, "A".to_owned()),
+            (66, "B".to_owned()),
+            (67, "C".to_owned())
+        ],
+        "each name is the list's own for the character the ToUnicode states"
+    );
+    assert_eq!(
+        glyphs_of(&output),
+        before,
+        "every code reaches the glyph it reached"
+    );
+    let (flags, encoding) = flags_and_encoding(&output);
+    assert_eq!(
+        flags & NONSYMBOLIC,
+        NONSYMBOLIC,
+        "the font stays non-symbolic"
+    );
+    assert!(encoding, "and keeps its encoding");
+    assert_eq!(
+        cmap_records(&output),
+        cmap_records(&source),
+        "the program is not touched"
+    );
+}
+
+#[test]
+fn a_difference_whose_stated_character_the_list_does_not_name_is_restated_in_the_program() {
+    // The construction's own limit (ADR 8309): U+E000 is a private-use character the Adobe Glyph
+    // List names nothing for, so no listed name says which glyph code 65 is, and the names keep
+    // their refusal. The restated cmap (ADR 2520) answers the row instead.
+    let source =
+        a_font_with_differences_and_a_to_unicode("65 /qzA /qzB", &[(65, 0xE000), (66, 0x42)]);
+    let before = glyphs_of(&source);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let decided = decision(&report, DIFFERENCES);
+    assert!(
+        matches!(
+            decided,
+            Decision::Stated {
+                rewrite: Rewrite::TrueTypeCmapRestated,
+                ..
+            }
+        ),
+        "{decided:?}"
+    );
+    let output = output.unwrap_or_else(|| panic!("{:?}", report.report.refused));
+    assert_eq!(glyphs_of(&output), before);
+}
+
 /// The program the `cmap` restatement writes is its source's with a `cmap` of the conversion's,
 /// so a departure inside another table comes with it: a composite's flag bit 4, which the sfnt
 /// format's answer clears in the program as written, not in the source (`doc/adr/7621`).
@@ -436,11 +598,14 @@ fn fonts_past_the_places_the_checker_keeps_are_restated_too() {
 
 #[test]
 fn programs_past_the_byte_budget_are_refused_with_their_own_sentence() {
-    // The same Liberation program followed by 1.2 MiB of zeros (trailing bytes no table names),
-    // shared by every font: the count of fonts is far under the checker's 32 places, and the
-    // programs a conversion would copy are 1.2 MiB each, so 30 of them pass the 32 MiB budget
-    // and 20 do not (`MAX_COPIED_BYTES`, ADR 2520 section 5).
-    let mut padded = LIBERATION_SANS.to_vec();
+    // The Liberation program without its (3, 1) subtable followed by 1.2 MiB of zeros (trailing
+    // bytes no table names), shared by every font: the count of fonts is far under the checker's
+    // 32 places, and the programs a conversion would copy are 1.2 MiB each, so 30 of them pass
+    // the 32 MiB budget and 20 do not (`MAX_COPIED_BYTES`, ADR 2520 section 5). Without the
+    // subtable the fonts fail a row only the restatement answers, which is where its sentence
+    // stands; the Differences row is answered by names first, and where both refuse the names'
+    // sentence is its reason (ADR 2590, ADR 8309).
+    let mut padded = liberation_without_a_unicode_subtable();
     padded.resize(padded.len().saturating_add(1_258_291), 0);
     let target = Target::Two(Level::B);
     let within = fonts_sharing(20, &padded, false);
@@ -451,13 +616,17 @@ fn programs_past_the_byte_budget_are_refused_with_their_own_sentence() {
 
     let past = fonts_sharing(30, &padded, false);
     let (report, output) = convert(&past, target, Authorisations::default());
-    let Decision::Refused(because) = decision(&report, DIFFERENCES) else {
+    let Decision::Refused(because) = decision(&report, NEEDS_UNICODE) else {
         panic!("programs past the budget keep the refusal");
     };
     assert!(
         because.sentence().contains("32 MiB of font program"),
         "{because:?}"
     );
+    assert!(matches!(
+        decision(&report, DIFFERENCES),
+        Decision::Refused(_)
+    ));
     assert!(output.is_none());
 }
 

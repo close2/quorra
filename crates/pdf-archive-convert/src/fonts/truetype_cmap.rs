@@ -47,19 +47,21 @@ use super::notdef_glyph::NewOutline;
 use super::{cff_notdef_glyph, cid_cff_notdef_glyph, cid_notdef_glyph, notdef_glyph};
 
 /// The requirements a font's restated `cmap` answers.
-pub(crate) const ANSWERED: [&str; 4] = [
-    "fonts/non-symbolic-truetype-differences-are-listed-names",
+pub(crate) const ANSWERED: [&str; 3] = [
     "fonts/non-symbolic-truetype-differences-need-the-unicode-cmap",
     "fonts/non-symbolic-truetype-program-maps-every-code",
     "fonts/symbolic-truetype-program-has-a-usable-cmap",
 ];
 
-/// The three rows whose own rewrites name a font's encoding, which this restatement answers for
-/// a font whose own preparation refused (`super::super::decision::Answer::OrStated`).
-pub(crate) const STANDARD_ROUTE_ROWS: [&str; 3] = [
+/// The four rows whose own rewrites name a font's encoding, which this restatement answers for
+/// a font whose own preparation refused (`super::super::decision::Answer::OrStated`). The last
+/// is answered by the same names as the first (`super::super::sites::STANDARD_ROUTE_NAME_ROWS`,
+/// `doc/adr/8309`).
+pub(crate) const STANDARD_ROUTE_ROWS: [&str; 4] = [
     "fonts/truetype-codes-reach-glyphs-by-the-standard-route",
     "fonts/symbolic-truetype-states-no-encoding",
     "fonts/non-symbolic-truetype-uses-a-standard-encoding",
+    "fonts/non-symbolic-truetype-differences-are-listed-names",
 ];
 
 /// The most font program, decoded, one conversion copies: 32 MiB.

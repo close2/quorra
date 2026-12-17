@@ -31,7 +31,7 @@ use std::fmt::Write as _;
 
 use pdf_archive::survey::Survey;
 use pdf_archive::{Outcome, Part, Target};
-use pdf_font::LoadedFont;
+use pdf_font::{Code, LoadedFont};
 use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::{Document, Version};
@@ -2738,14 +2738,20 @@ pub(super) fn type3_notdef_renames(
 /// [`standard_route_names`] says where it does.
 const STANDARD_ROUTE_NOT_PROVEN: &str = "a TrueType font in this file shows a character code \
      that reaches its glyph only through a mapping ISO 32000-2 \u{a7}9.6.5.4 leaves to the \
-     processor, and ISO 19005 requires the subclause's own route. This conversion names such a \
+     processor, or its encoding's Differences array states a name the Adobe Glyph List does not \
+     hold, and ISO 19005-2 section 6.2.11.6 requires the subclause's own route and only the \
+     list's names. This conversion names such a \
      code's glyph in the encoding's Differences array where the file itself says which glyph it \
      is \u{2014} a non-symbolic font, a ToUnicode stating the code's one character, and a (3, 1) \
      subtable in the program mapping that character to the glyph this reader drew \u{2014} and \
      then proves it: the font is loaded again with the names written, and every code its \
      content streams showed has to reach the glyph it reached before, by the subclause's own \
-     steps. This font did not meet one of those conditions, failed the proof, also states a base \
-     encoding ISO 19005 does not admit, or showed more text than the survey kept. Where this \
+     steps. A name the encoding's Differences array states outside the Adobe Glyph List is \
+     renamed the same way, at its code, to the list's own name for the character the ToUnicode \
+     states, and proved the same way. This font did not meet one of those conditions, failed the \
+     proof, states a Differences name whose code the ToUnicode gives no single character the \
+     list names, also states a base encoding ISO 19005 does not admit, or showed more text than \
+     the survey kept. Where this \
      conversion can also prove it, the same row is met by stating the route in the program's \
      cmap instead, and it did not do that for this file either";
 
@@ -2757,7 +2763,8 @@ pub(super) struct StandardRouteNames {
     pub(super) at: BTreeMap<ObjectId, Object>,
 }
 
-/// Every TrueType font whose shown codes are to be named in a `/Differences` array.
+/// Every TrueType font whose shown codes, and whose names outside the Adobe Glyph List, are to be
+/// named in a `/Differences` array by the list's own names.
 ///
 /// ISO 19005-2 section 6.2.11.6, ISO 19005-4 section 6.2.10.6: a rendered TrueType font's codes
 /// reach glyphs by ISO 32000-2 §9.6.5.4's route, never by a mapping the reader chose. For a
@@ -2775,6 +2782,13 @@ pub(super) struct StandardRouteNames {
 /// preparation refuses, the row is met by the restated `cmap` instead
 /// (`super::fonts::truetype_cmaps_restated`, `doc/adr/2520`).
 ///
+/// **The same names answer the clause's third paragraph** (`doc/adr/8309`): a non-symbolic font
+/// states a `/Differences` array only where every name in it is in the Adobe Glyph List. A name
+/// outside it is replaced, at its code, by the list's own name for the one character the font's
+/// `/ToUnicode` states for that code; a code the `/ToUnicode` gives no such character keeps the
+/// refusal. Every such code is proved as a shown one is, whether a page shows it or not, and the
+/// array written is asked the validator's own question again.
+///
 /// # The proof
 ///
 /// [`SymbolicTrueTypeEncodingRemoved`](super::rewrite::Rewrite)'s, made stricter: the font is
@@ -2787,10 +2801,7 @@ pub(super) fn standard_route_names(
     survey: &Survey,
 ) -> Result<StandardRouteNames, Because> {
     let refused = Because::NotBuiltYet(STANDARD_ROUTE_NOT_PROVEN);
-    let (named, elsewhere) = objects_named(
-        input,
-        &["fonts/truetype-codes-reach-glyphs-by-the-standard-route"],
-    )?;
+    let (named, elsewhere) = objects_named(input, &STANDARD_ROUTE_NAME_ROWS)?;
     // A font whose base encoding is also being restated would have two values written into one
     // entry; the two proofs are each made against the font as the file states it.
     let (restated, _) = objects_named(
@@ -2816,26 +2827,89 @@ pub(super) fn standard_route_names(
                     continue;
                 }
                 let character = before.stated_character(code).ok_or(refused.clone())?;
-                let name = pdf_font::encoding::glyph_name(character).ok_or(refused.clone())?;
+                let name = listed_name_of(character).ok_or(refused.clone())?;
                 differences.insert(code.value(), name);
             }
+        }
+        // A name the Adobe Glyph List does not hold is renamed at its code whether a page shows
+        // it or not, because the row asks of every name the array states (`doc/adr/8309`).
+        let unlisted = unlisted_codes(document, dict).ok_or(refused.clone())?;
+        for &code in &unlisted {
+            let character = before
+                .stated_character(Code::single_byte(code))
+                .ok_or(refused.clone())?;
+            let name = listed_name_of(character).ok_or(refused.clone())?;
+            differences.insert(u32::from(code), name);
         }
         let value = with_differences(document, dict, &differences).ok_or(refused.clone())?;
         let mut candidate = dict.clone();
         candidate.insert(Name::new(&b"Encoding"[..]), value.clone());
         let after = LoadedFont::load(document, &candidate, "").map_err(|_| refused.clone())?;
-        let by_the_route = shown.iter().all(|text| {
-            before.decode(text).into_iter().all(|code| {
-                before.glyph_index(code) == after.glyph_index(code)
-                    && !after.glyph_needed_a_reader_chosen_mapping(code)
-            })
-        });
+        let same_glyph_by_the_route = |code: Code| {
+            before.glyph_index(code) == after.glyph_index(code)
+                && !after.glyph_needed_a_reader_chosen_mapping(code)
+        };
+        let by_the_route = shown
+            .iter()
+            .all(|text| before.decode(text).into_iter().all(same_glyph_by_the_route))
+            && unlisted
+                .iter()
+                .all(|&code| same_glyph_by_the_route(Code::single_byte(code)))
+            && pdf_font::stated::unlisted_differences(document, &candidate).is_empty();
         if !by_the_route {
             return Err(refused);
         }
         found.at.insert(id, value);
     }
     Ok(found)
+}
+
+/// The two rows [`standard_route_names`] answers by naming glyphs in a font's `/Differences`.
+pub(super) const STANDARD_ROUTE_NAME_ROWS: [&str; 2] = [
+    "fonts/truetype-codes-reach-glyphs-by-the-standard-route",
+    "fonts/non-symbolic-truetype-differences-are-listed-names",
+];
+
+/// The Adobe Glyph List's own row for `character`, or `None` where the list holds none.
+///
+/// ISO 19005-2 section 6.2.11.6 asks whether a name is *in* the list, so a `uniXXXX` name the
+/// list's algorithm would derive is not an answer ([`pdf_font::encoding::is_listed`],
+/// `doc/adr/2540`).
+fn listed_name_of(character: char) -> Option<String> {
+    pdf_font::encoding::glyph_name(character).filter(|name| pdf_font::encoding::is_listed(name))
+}
+
+/// The codes the font's `/Differences` array names with a glyph name the Adobe Glyph List does
+/// not hold, in the array's own reading (§9.6.5.1: an integer starts a run of codes).
+///
+/// Empty for a font whose encoding states no array; `None` for an array this does not read,
+/// which [`with_differences`] would not rewrite either.
+fn unlisted_codes(document: &Document, font: &Dictionary) -> Option<Vec<u8>> {
+    let encoding = document.get_key(font, "Encoding");
+    let Some(encoding) = encoding.as_dict() else {
+        return Some(Vec::new());
+    };
+    let Object::Array(stated) = document.get_key(encoding, "Differences") else {
+        return Some(Vec::new());
+    };
+    let mut next: Option<u32> = None;
+    let mut unlisted = Vec::new();
+    for item in stated.iter() {
+        match document.resolve(item) {
+            Object::Integer(start) => next = u32::try_from(start).ok(),
+            Object::Name(name) => {
+                let code = next?;
+                // Read as the validator reads it (`pdf_font::stated::unlisted_differences`).
+                let text = String::from_utf8_lossy(name.as_bytes());
+                if !pdf_font::encoding::is_listed(&text) {
+                    unlisted.push(u8::try_from(code).ok()?);
+                }
+                next = code.checked_add(1);
+            }
+            _ => return None,
+        }
+    }
+    Some(unlisted)
 }
 
 /// The font's `/Encoding` with these codes' names stated in its `/Differences` array.

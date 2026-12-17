@@ -2428,10 +2428,10 @@ const TRUETYPE_ROUTE_ROWS: [&str; 7] = [
     super::fonts::TRUETYPE_CMAP_ROWS[0],
     super::fonts::TRUETYPE_CMAP_ROWS[1],
     super::fonts::TRUETYPE_CMAP_ROWS[2],
-    super::fonts::TRUETYPE_CMAP_ROWS[3],
     super::fonts::TRUETYPE_ENCODING_ROWS[0],
     super::fonts::TRUETYPE_ENCODING_ROWS[1],
     super::fonts::TRUETYPE_ENCODING_ROWS[2],
+    super::fonts::TRUETYPE_ENCODING_ROWS[3],
 ];
 
 /// Whether every place `judgement` fails is a font object the photographs took out of the file,

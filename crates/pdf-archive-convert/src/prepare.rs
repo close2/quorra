@@ -1760,6 +1760,7 @@ impl Prepared {
                 (rows[0], standard_route.is_err()),
                 (rows[1], symbolic_encodings.is_err()),
                 (rows[2], standard_encodings.is_err()),
+                (rows[3], standard_route.is_err()),
             ]
             .iter()
             .any(|(row, refused)| *refused && failed.contains(row));

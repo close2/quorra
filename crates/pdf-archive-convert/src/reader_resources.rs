@@ -11,7 +11,8 @@
 //!   (`doc/adr/0255`). [`assign`] writes that dictionary into the stream's own dictionary: the
 //!   reference where the page's is an object, a copy where it is direct. A form reached from
 //!   pages whose dictionaries differ is written again for each such dictionary, and the
-//!   dictionary's `XObject` table names the copy (`doc/adr/2523`).
+//!   dictionary's `XObject` table names the copy (`doc/adr/2523`), whether the page names that
+//!   dictionary as an object or writes it in its own page dictionary (`doc/adr/8310`).
 //! - **A tiling pattern that states no `/Resources`.** §7.8.3's fallback names forms and Type 3
 //!   fonts and not patterns, so this reader reads such a cell against nothing (`doc/adr/1059`).
 //!   [`assign`] writes that: an empty dictionary, which [`supply`] then fills with an empty
@@ -66,8 +67,10 @@ const PAGES_DIFFER: &str = "a form XObject, tiling pattern or appearance that st
      Resources is reached from pages whose resource dictionaries differ, so each page resolves \
      its names to other objects and no one dictionary answers for all of them; the remedy is a \
      copy of the form for each of those dictionaries, and it needs the form to be named only in \
-     the XObject table written directly in each page's own resources object, which this one is \
-     not";
+     an XObject table written directly in the page's resources, where the page names them as an \
+     object no other stream states or writes them in its own page dictionary, and this page \
+     inherits them from the page tree, or names the form only through another route or another \
+     table";
 
 /// Why the copies of forms stopped: more than the bound, or more bytes than the budget.
 const TOO_MANY_COPIES: &str = "a form XObject that states no Resources is reached from pages \
@@ -151,9 +154,12 @@ pub(super) enum Edit {
     Assign(Object),
     /// A name defined as an empty resource, in the place [`Place`] says.
     Define(Place, Addition),
-    /// The entry of the object's own `XObject` table that names `from` is made to name `to`, the
-    /// copy of the form that is given this object as its resources.
+    /// The entry of the `XObject` table at [`Place`] that names `from` is made to name `to`, the
+    /// copy of the form that is given these resources: [`Place::Itself`] for a resources object,
+    /// [`Place::OwnResources`] for a page writing its resources in its own dictionary.
     Retarget {
+        /// Where the table is: in the object, or in its direct `/Resources`.
+        place: Place,
         /// The name in the table.
         name: Vec<u8>,
         /// The form the entry named.
@@ -187,6 +193,8 @@ pub(super) struct ReaderResources {
     /// The copy made of each form for each resources object, so that pages sharing one object
     /// share one copy.
     copied_for: BTreeMap<(ObjectId, ObjectId), ObjectId>,
+    /// The holders whose table is made to name a copy of each form, so that one is filed once.
+    retargeted: BTreeSet<(ObjectId, ObjectId)>,
     /// The stored bytes of the forms copied so far.
     copied_bytes: usize,
     /// The objects an [`Edit::Assign`] was filed against, so that one is filed once.
@@ -287,9 +295,25 @@ impl ReaderResources {
     }
 }
 
+/// Where the `XObject` table that names a form copied for a page is, and what the copy states.
+enum CopyHolder<'d> {
+    /// The resources object the page names, which the copy states as well.
+    Object(ObjectId),
+    /// The page's own direct `/Resources`, and the object [`ReaderResources::share`] wrote for
+    /// the page's dictionary, which the copy states.
+    InPage {
+        /// The page object.
+        page: ObjectId,
+        /// The page's direct dictionary.
+        dict: &'d Dictionary,
+        /// The object written for it.
+        shared: ObjectId,
+    },
+}
+
 impl ReaderResources {
-    /// Gives `form` a copy to be read against `resources`, the object a page states for its
-    /// resources, and makes that object's table name the copy.
+    /// Gives `form` a copy to be read against the resources a page states, and makes the
+    /// `XObject` table of those resources name the copy.
     ///
     /// ISO 32000-2 §7.8.3 hands a form stating no `/Resources` the page's, so two pages with
     /// different dictionaries resolve one form's names to different objects. The copy states the
@@ -297,26 +321,49 @@ impl ReaderResources {
     /// place the pages name the form (`through_page_table`, which the survey clears for any other
     /// route to it), so the original keeps serving the pages it was assigned for and no content
     /// stream changes (`doc/adr/2523`).
+    ///
+    /// A page writing its resources in its own dictionary holds the table there, so that page's
+    /// entry is retargeted, and the copy states the object [`Self::share`] wrote for the
+    /// dictionary, which holds the same bindings; pages whose dictionaries are equal share that
+    /// object, so they share one copy too, and each page's own table is made to name it
+    /// (`doc/adr/8310`).
     fn copy_for_page(
         &mut self,
         document: &Document,
         spare: &mut Spare,
         opened: &OpenedStream,
         form: ObjectId,
-        resources: ObjectId,
+        holder: &CopyHolder<'_>,
         stated_by_streams: &BTreeSet<ObjectId>,
     ) -> Result<(), Because> {
-        // A stream stating the very object as its own resources reads its names against it
-        // whichever page reaches it, so a table changed for a page would change that stream too.
-        if !opened.through_page_table || stated_by_streams.contains(&resources) {
+        let (resources, at, place, dict) = match holder {
+            // A stream stating the very object as its own resources reads its names against it
+            // whichever page reaches it, so a table changed for a page would change that stream
+            // too.
+            CopyHolder::Object(id) if stated_by_streams.contains(id) => {
+                return Err(Because::NotBuiltYet(PAGES_DIFFER));
+            }
+            CopyHolder::Object(id) => (
+                *id,
+                *id,
+                Place::Itself,
+                document
+                    .get(*id)
+                    .as_dict()
+                    .cloned()
+                    .ok_or(Because::NotBuiltYet(PAGES_DIFFER))?,
+            ),
+            CopyHolder::InPage { page, dict, shared } => {
+                (*shared, *page, Place::OwnResources, (*dict).clone())
+            }
+        };
+        if !opened.through_page_table {
             return Err(Because::NotBuiltYet(PAGES_DIFFER));
         }
-        if self.copied_for.contains_key(&(form, resources)) {
+        if self.retargeted.contains(&(at, form)) {
             return Ok(());
         }
-        let dict = document.get(resources);
-        let Some(Object::Dictionary(table)) = dict.as_dict().and_then(|dict| dict.get("XObject"))
-        else {
+        let Some(Object::Dictionary(table)) = dict.get("XObject") else {
             return Err(Because::NotBuiltYet(PAGES_DIFFER));
         };
         let names: Vec<Vec<u8>> = table
@@ -324,34 +371,42 @@ impl ReaderResources {
             .filter(|(_, value)| value.as_reference() == Some(form))
             .map(|(name, _)| name.as_bytes().to_vec())
             .collect();
-        let Object::Stream(stream) = document.get(form) else {
-            return Err(Because::NotBuiltYet(PAGES_DIFFER));
-        };
-        let bytes = self.copied_bytes.saturating_add(stream.data.len());
-        if self.copies.len() >= MAX_FORM_COPIES || bytes > MAX_COPIED_BYTES {
-            return Err(Because::NotBuiltYet(TOO_MANY_COPIES));
-        }
         if names.is_empty() {
             return Err(Because::NotBuiltYet(PAGES_DIFFER));
         }
-        let copy = spare
-            .take(document)
-            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
-        self.copied_bytes = bytes;
-        self.copied_for.insert((form, resources), copy);
-        self.copies.insert(
-            copy,
-            FormCopy {
-                of: form,
-                resources,
-            },
-        );
-        // Added so that the object exists in the numbering; the rewriter builds its value.
-        self.written.push((copy, Object::Null));
+        let copy = if let Some(copy) = self.copied_for.get(&(form, resources)) {
+            *copy
+        } else {
+            let Object::Stream(stream) = document.get(form) else {
+                return Err(Because::NotBuiltYet(PAGES_DIFFER));
+            };
+            let bytes = self.copied_bytes.saturating_add(stream.data.len());
+            if self.copies.len() >= MAX_FORM_COPIES || bytes > MAX_COPIED_BYTES {
+                return Err(Because::NotBuiltYet(TOO_MANY_COPIES));
+            }
+            let copy = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+            self.copied_bytes = bytes;
+            self.copied_for.insert((form, resources), copy);
+            self.copies.insert(
+                copy,
+                FormCopy {
+                    of: form,
+                    resources,
+                },
+            );
+            // Added so that the object exists in the numbering; the rewriter builds its
+            // value.
+            self.written.push((copy, Object::Null));
+            copy
+        };
+        self.retargeted.insert((at, form));
         for name in names {
             self.file(
-                resources,
+                at,
                 Edit::Retarget {
+                    place: place.clone(),
                     name,
                     from: form,
                     to: copy,
@@ -440,18 +495,29 @@ pub(super) fn assign(
         };
         match given.get(&object) {
             Some(earlier) if *earlier != value => {
-                // Only a page that states its resources as an object of its own can be given a
-                // copy by editing that object; a direct dictionary is the page's own entry.
-                let Some(Location::Object(resources)) = location_of(document, &pages, opened.page)
-                else {
-                    return Err(Because::NotBuiltYet(PAGES_DIFFER));
+                // A page naming its resources as an object is given the copy by an edit of that
+                // object, and a page writing them in its own dictionary by an edit of the page.
+                // A dictionary inherited from the page tree is every page's beneath that node,
+                // and a page beneath it given a copy of it (`target_of`) would keep naming the
+                // original, so it keeps the refusal.
+                let location = location_of(document, &pages, opened.page);
+                let holder = match (&location, &value) {
+                    (Some(Location::Object(resources)), _) => CopyHolder::Object(*resources),
+                    (Some(Location::InPage(page, dict)), Object::Reference(shared)) => {
+                        CopyHolder::InPage {
+                            page: *page,
+                            dict,
+                            shared: *shared,
+                        }
+                    }
+                    _ => return Err(Because::NotBuiltYet(PAGES_DIFFER)),
                 };
                 found.copy_for_page(
                     document,
                     spare,
                     opened,
                     object,
-                    resources,
+                    &holder,
                     &stated_by_streams,
                 )?;
             }

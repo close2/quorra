@@ -42,7 +42,9 @@ const STANDARD_ROUTE_REINTERPRETS: &str = "a TrueType font's encoding now names 
      the font program's own Unicode cmap subtable, which is the glyph this renderer drew. A \
      reader that chose another mapping drew another glyph before and draws this one now; no \
      glyph changes for this renderer, the program is untouched, and the code's text is what \
-     the ToUnicode already said";
+     the ToUnicode already said. A Differences name the Adobe Glyph List does not hold is \
+     replaced at its code by the list's name for that same stated character, proved to select \
+     the same glyph";
 
 /// What restating a TrueType font's `cmap` asserts (`doc/adr/2520`).
 ///
@@ -370,20 +372,28 @@ pub(super) const REMEDIES: &[Remedy] = &[
             TRUETYPE_CMAP_REINTERPRETS,
         ),
     },
-    // ISO 19005-2 section 6.2.11.6, ISO 19005-4 section 6.2.10.6, the four paragraphs that hold a
+    // The same subclause's third paragraph: a name outside the Adobe Glyph List is replaced by the
+    // list's name for the character the file's own `/ToUnicode` states for its code, proved by
+    // loading the font again, and the program is not touched (`doc/adr/8309`, ADR 1942's names
+    // widened); where that cannot be proved, the restated `cmap` below, as for the route's row.
+    Remedy {
+        requirement: "fonts/non-symbolic-truetype-differences-are-listed-names",
+        answer: Answer::OrStated(
+            &Answer::Stated(
+                None,
+                Rewrite::StandardRouteNames,
+                STANDARD_ROUTE_REINTERPRETS,
+            ),
+            Rewrite::TrueTypeCmapRestated,
+            TRUETYPE_CMAP_REINTERPRETS,
+        ),
+    },
+    // ISO 19005-2 section 6.2.11.6, ISO 19005-4 section 6.2.10.6, the paragraphs that hold a
     // rendered TrueType font's program and its encoding to each other: the font becomes the
     // symbolic font §9.6.5.4 describes, its program's cmap stating the glyph this reader drew for
     // each code. Stated, because the route was the reader's choice and is now the file's
     // (`doc/questions/A694` item 3, `doc/adr/2520`); refused by `super::super::fonts` wherever it cannot
     // prove the font loads again with every code on the glyph it reached before.
-    Remedy {
-        requirement: "fonts/non-symbolic-truetype-differences-are-listed-names",
-        answer: Answer::Stated(
-            None,
-            Rewrite::TrueTypeCmapRestated,
-            TRUETYPE_CMAP_REINTERPRETS,
-        ),
-    },
     Remedy {
         requirement: "fonts/non-symbolic-truetype-differences-need-the-unicode-cmap",
         answer: Answer::Stated(

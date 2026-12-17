@@ -66,16 +66,20 @@ here takes a fence site by argument (ADR 0816), the largest first, or the veraPD
    Type 3 font that paints nothing at width zero where the shows moved nothing but widths), and a
    form, pattern or appearance that states no resources is given its page's. Left: a colour
    space, a pattern or a shading (no empty value), a font whose text moved more than its widths, a
-   Type 3 glyph procedure's names, and a form reached from pages whose resources differ (a copy per
-   page, owed); where the viewer draws such a page, the loss can be stated on an appended page
-   under the profile.
+   Type 3 glyph procedure's names, and a form reached from pages that inherit differing
+   dictionaries from the page tree; where the viewer draws such a page, the loss can be stated on
+   an appended page under the profile. A form reached from pages whose resources differ is
+   **built**, a copy per page whether the page names its dictionary as an object (ADR 2523) or
+   writes it in its own page dictionary (ADR 8310).
 6. `file-structure/stream-filters-are-standard` — **built for Table 92's abbreviations** (ADR
    1952: the name written in full, the bytes kept). Left: `XXXDecode`, `BrotliDecode`, `DCTecode`,
    names this tree does not decode.
 7. `implementation-limits/values-written-in-content-streams` (not this target) — part 4 lifts it.
-8. `fonts/non-symbolic-truetype-differences-are-listed-names` (fence) — a `/Differences` name
-   outside the Adobe Glyph List; ADR 1942's construction names the glyph by its `/ToUnicode`
-   character instead, proved the same way — the same build widened.
+8. `fonts/non-symbolic-truetype-differences-are-listed-names` — **built**: the restated `cmap`
+   (ADR 2520), and first ADR 1942's names widened (ADR 8309): a name outside the Adobe Glyph List
+   is replaced by the list's name for the character the `/ToUnicode` states, proved by loading the
+   font again. Left: a code whose `/ToUnicode` gives no single listed character, where the
+   restatement also refuses.
 9. `graphics/no-halftone-name` — **built** as the loss `halftone-name`, `discard` under `as-shown`
    (ADR 1965): `endchar.pdf` converts to 2b. `graphics/halftone-type-is-one-or-five` and part 4's
    `…-no-halftone-origin-…` — **built** as the loss `halftone` (ADR 2034): a threshold halftone's
