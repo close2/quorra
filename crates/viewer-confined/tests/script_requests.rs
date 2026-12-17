@@ -21,6 +21,7 @@
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use viewer_confined::Confined;
 use viewer_core::{Command, DocumentId, Event, Viewer};
@@ -97,16 +98,46 @@ fn script_worker_is_built() -> bool {
     here
 }
 
+/// A deadline, a wall and a sequence budget no run of these tests is meant to reach.
+const OUT_OF_THE_WAY: Duration = Duration::from_mins(1);
+
+/// The worker `Scripts::On` makes, with its deadline and its wall out of the way (ADR 5014).
+///
+/// The open action's two calls cross to the worker and back, and three clocks stand over that
+/// exchange: the worker's deadline per trigger, the engine's wall per run and the view state's
+/// one-second sequence budget. On a loaded machine any of them can stop the script before its
+/// calls are made, and the test would then measure the machine rather than whether the calls
+/// reach the window. The first two are this runner's; the third is [`opening`]'s
+/// `Command::SequenceBudget` (ADR 8247).
+#[derive(Debug)]
+struct Unhurried;
+
+impl viewer_core::ScriptRunners for Unhurried {
+    fn runner(&self) -> std::sync::Arc<dyn pdf_model::view::ScriptRunner> {
+        std::sync::Arc::new(
+            pdf_script_worker::ScriptWorker::new()
+                .with_deadline(OUT_OF_THE_WAY)
+                .with_wall(OUT_OF_THE_WAY),
+        )
+    }
+}
+
 /// The commands that open the document at the reader's scripts `level` and present its first
-/// frame, after which its open action runs (RFC 0008 section 6.6).
+/// frame, after which its open action runs (RFC 0008 section 6.6): at `on`, by [`Unhurried`]'s
+/// worker under a sequence budget held to [`OUT_OF_THE_WAY`].
 fn opening(level: Scripts) -> Vec<Command> {
+    let scripting = match level {
+        Scripts::On => viewer_core::Scripting::Run(std::sync::Arc::new(Unhurried)),
+        other => viewer_host::scripting(other),
+    };
     vec![
         Command::Resize {
             width: 400,
             height: 400,
             scale: 1.0,
         },
-        Command::Scripts(viewer_host::scripting(level)),
+        Command::SequenceBudget(OUT_OF_THE_WAY),
+        Command::Scripts(scripting),
         Command::Open {
             id: DOCUMENT,
             bytes: asking().into(),

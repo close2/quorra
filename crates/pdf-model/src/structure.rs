@@ -199,7 +199,7 @@ const MAX_CHILDREN: usize = 65_536;
 /// One million items is eight times that tree and 40 MB of `(usize, Child)` at this crate's
 /// sizes — measured, `size_of` is 40 — which is the shape of a bound that stops a malformed
 /// file without stopping a large one. The whole 129 389 take **151 ms** to produce.
-const MAX_ELEMENTS: usize = 1 << 20;
+pub(crate) const MAX_ELEMENTS: usize = 1 << 20;
 
 /// Most structure elements [`Tree::unkeyed_widget_owners`]'s search may enter.
 ///
@@ -710,21 +710,26 @@ impl Tree {
     }
 }
 
-/// [`Tree::unkeyed_widget_owners`]'s state, in one place because it is one search.
+/// [`Tree::reference_holders`]'s state, in one place because it is one search.
 ///
-/// Four things travel together down a descent that is looking for something: what it is looking
-/// for, which elements it has entered, how many more it may enter, and what it has found. Passing
+/// Five things travel together down a descent that is looking for something: what it is looking
+/// for, which elements it has entered, how many more it may enter, what it could not enter, and
+/// what it has found. Passing
 /// them separately is what the argument count above seven is warning about, and a struct that
 /// exists once per search is what they are.
-struct OwnerSearch<'a> {
-    /// The objects whose element is wanted: this page's widgets that state no `/StructParent`.
+pub(crate) struct OwnerSearch<'a> {
+    /// The objects whose element is wanted: a page's widgets that state no `/StructParent`, or
+    /// the annotations a save deletes.
     wanted: &'a BTreeSet<ObjectId>,
     /// Every element entered, by identity, so that a `/K` naming its own ancestor terminates.
     entered: BTreeSet<ObjectId>,
-    /// How many more elements may be entered, from [`MAX_OBJECT_SEARCH`] downwards.
+    /// How many more elements may be entered, from the caller's budget downwards.
     budget: usize,
+    /// Whether an element written inline in its parent's `/K`, which has no identity to enter by,
+    /// was passed over unsearched.
+    pub(crate) passed_over: bool,
     /// The elements found, and whether the budget ran out before the tree did.
-    found: Reading<ObjectId>,
+    pub(crate) found: Reading<ObjectId>,
 }
 
 /// A reading of the structure tree, and whether the bound cut it short.

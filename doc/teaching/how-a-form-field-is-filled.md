@@ -608,7 +608,9 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    of the file's own that a person retyped (`write_retypings`), every annotation a person moved,
    resized or deleted (`write_rearrangements`: the annotation again under its own number, or the
    page's `/Annots` without it, its objects marked free and its §14.7.5.3 object reference taken out
-   of its structure element, ADRs 8125, 8126, 8165, 8166), every field an import replaced
+   of its structure element — found through its `/StructParent`, or searched for from the root where
+   no key leads to it, `Written::structure_unsearched` naming one the bounded search could not reach —
+   ADRs 8125, 8126, 8165, 8166, 8245), every field an import replaced
    (`write_imported_values`), every field a reset set back (`write_resets`, a sibling that inherited
    the value a reset took from their parent given it on itself unless a later pass writes one, ADR
    8181) and every §12.7.8.3.3
@@ -671,7 +673,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157 and ADR 6205. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205 and ADR 8245. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Saved` changes.
 

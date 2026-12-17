@@ -1520,6 +1520,16 @@ pub struct Written {
     /// detached file and a script's hidden flag touch nothing the part reads, so a save of only
     /// those keeps the claim.
     pub accessibility: crate::pdfua::Settlement,
+    /// Every annotation the save deleted whose §14.7.5.3 object reference may still stand in the
+    /// structure tree, because the search for it was cut short.
+    ///
+    /// Table 358 makes an object reference's `/Obj` required, so the save takes the reference to
+    /// a deleted annotation out of the element that holds it; an annotation that states no
+    /// `/StructParent` is searched for from the root, and that search is bounded, because the
+    /// tree is the file's to state. Named here where it stopped at its bound, or where it passed
+    /// over an element written inline in its parent, which has no number to write it again under
+    /// (ADR 8245). Empty for every save that deletes no such annotation.
+    pub structure_unsearched: Vec<ObjectId>,
 }
 
 /// What a field says now, and whether saying it was Table 231 bit 14's substitution.

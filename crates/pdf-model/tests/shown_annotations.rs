@@ -35,6 +35,8 @@ const HIGHLIGHT: ObjectId = id(6);
 const SQUARE_APPEARANCE: ObjectId = id(7);
 const LINK_ELEMENT: ObjectId = id(9);
 const SQUARE_ELEMENT: ObjectId = id(10);
+/// In [`unkeyed_fixture`], the element whose `/K` names the highlight.
+const HIGHLIGHT_ELEMENT: ObjectId = id(12);
 
 /// One tagged page whose `/Tabs /R` orders its three annotations by row, topmost first.
 fn fixture() -> Vec<u8> {
@@ -115,13 +117,49 @@ fn numbers(document: &Document, dict: &pdf_syntax::Dictionary, key: &str) -> Vec
 }
 
 fn saved(document: &Document, view: &ViewState) -> Document {
-    let original = fixture();
-    let out = view.save(document).expect("it can be written").bytes;
+    saved_over(&fixture(), document, view).0
+}
+
+/// The save of `view` over the document opened from `original`, read back, and what it said.
+fn saved_over(
+    original: &[u8],
+    document: &Document,
+    view: &ViewState,
+) -> (Document, pdf_model::view::Written) {
+    let mut written = view.save(document).expect("it can be written");
+    let out = std::mem::take(&mut written.bytes);
     assert!(
-        out.starts_with(&original),
+        out.starts_with(original),
         "§7.5.6 appends: the producer's bytes are untouched underneath"
     );
-    Document::open(out).expect("what was written can be read")
+    (
+        Document::open(out).expect("what was written can be read"),
+        written,
+    )
+}
+
+/// The fixture with the highlight, which states no `/StructParent`, named by an object reference
+/// two levels below the root: in element 12, inside section 11, beside a marked-content sequence.
+/// With `inline`, the section also holds an element written inline in its `/K`, which no search by
+/// number can write again.
+fn unkeyed_fixture(inline: bool) -> Vec<u8> {
+    let fixture = String::from_utf8(fixture()).expect("the fixture is text");
+    let body_end = fixture.find("xref\n").expect("the fixture has a table");
+    let inline_kid = if inline {
+        " << /Type /StructElem /S /Span /P 11 0 R /K [<< /Type /OBJR /Obj 6 0 R >>] >>"
+    } else {
+        ""
+    };
+    let objects = fixture
+        .get("%PDF-1.7\n".len()..body_end)
+        .expect("the objects")
+        .replace("/K [9 0 R 10 0 R]", "/K [9 0 R 10 0 R 11 0 R]")
+        + &format!(
+            "11 0 obj << /Type /StructElem /S /Sect /P 8 0 R /K [12 0 R{inline_kid}] >> endobj\n\
+             12 0 obj << /Type /StructElem /S /Annot /P 11 0 R /Pg 3 0 R \
+             /K [<< /Type /OBJR /Obj 6 0 R >> 0] >> endobj\n"
+        );
+    assembled(&objects)
 }
 
 /// §12.5.1's `R`: "rows running horizontally across the page", the topmost first. A highlight moved
@@ -226,6 +264,95 @@ fn a_deleted_annotations_object_reference_leaves_the_structure_tree_on_save() {
         reopened.get(SQUARE).as_dict().is_none(),
         "the square is free in the update"
     );
+}
+
+/// An annotation stating no `/StructParent` is found by the element's own `/K`, which §14.7.5.3
+/// has identify it: the highlight's reference two levels down is taken out on save, and the
+/// marked-content sequence beside it stays (Table 358, ADR 8245).
+#[test]
+fn a_deleted_annotation_without_a_key_is_found_in_the_tree() {
+    let original = unkeyed_fixture(false);
+    let document = Document::open(original.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    view.remove_annotation(&document, HIGHLIGHT)
+        .expect("a highlight is deleted");
+    let (reopened, written) = saved_over(&original, &document, &view);
+    assert_eq!(
+        written.structure_unsearched,
+        Vec::<ObjectId>::new(),
+        "every element was searched"
+    );
+    let element = reopened.get(HIGHLIGHT_ELEMENT);
+    let element = element.as_dict().expect("the element is still there");
+    let kids = reopened.get_key(element, "K");
+    let kids = kids.as_array().expect("its /K is an array");
+    assert_eq!(
+        kids.iter().map(Object::as_integer).collect::<Vec<_>>(),
+        [Some(0)],
+        "the reference is gone and the sequence stays"
+    );
+    let square = reopened.get(SQUARE_ELEMENT);
+    let square = square.as_dict().expect("the square's element");
+    assert!(
+        square.get("K").is_some(),
+        "an element naming no deleted annotation is as it was"
+    );
+}
+
+/// A search that passed over an element written inline, which has no number to write it again
+/// under, names the annotation it was looking for rather than reporting the tree clean.
+#[test]
+fn a_search_that_could_not_enter_an_element_says_so() {
+    let original = unkeyed_fixture(true);
+    let document = Document::open(original.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    view.remove_annotation(&document, HIGHLIGHT)
+        .expect("a highlight is deleted");
+    let (reopened, written) = saved_over(&original, &document, &view);
+    assert_eq!(written.structure_unsearched, [HIGHLIGHT]);
+    let element = reopened.get(HIGHLIGHT_ELEMENT);
+    let element = element.as_dict().expect("the element is still there");
+    let kids = reopened.get_key(element, "K");
+    assert_eq!(
+        kids.as_array().map(<[Object]>::len),
+        Some(1),
+        "the element it did enter loses its reference all the same"
+    );
+}
+
+/// A resize keeps Table 168's `/W` and dash array and Table 166's `/Border`: each is a length "in
+/// points" or "in default user space units", the unit `/Rect` is stated in, and not a share of the
+/// rectangle a resize maps (ADR 8246).
+#[test]
+fn a_resize_keeps_the_stated_border() {
+    let original = assembled(
+        &String::from_utf8(fixture())
+            .expect("the fixture is text")
+            .replace(
+                "/RD [2 4 2 4]",
+                "/RD [2 4 2 4] /BS << /W 3 /D [3 2] >> /Border [4 4 2]",
+            )
+            .split_once("xref\n")
+            .expect("the fixture has a table")
+            .0
+            .replace("%PDF-1.7\n", ""),
+    );
+    let document = Document::open(original.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    view.resize_annotation(&document, SQUARE, [100.0, 100.0, 400.0, 300.0])
+        .expect("a square is resized");
+    let (reopened, _) = saved_over(&original, &document, &view);
+    let square = reopened.get(SQUARE);
+    let square = square.as_dict().expect("the square");
+    assert_eq!(
+        numbers(&reopened, square, "Rect"),
+        [100.0, 100.0, 400.0, 300.0]
+    );
+    let style = reopened.get_key(square, "BS");
+    let style = style.as_dict().expect("the border style");
+    assert_eq!(reopened.get_key(style, "W").as_number(), Some(3.0));
+    assert_eq!(numbers(&reopened, style, "D"), [3.0, 2.0]);
+    assert_eq!(numbers(&reopened, square, "Border"), [4.0, 4.0, 2.0]);
 }
 
 /// A resize maps the square's rectangle onto the new one: Table 166's `/Rect` is the new rectangle,

@@ -319,6 +319,37 @@ fn a_widget_without_table_359s_key_is_found_through_its_elements_object_referenc
     );
 }
 
+/// The search a save runs for a deleted annotation is bounded by the caller's budget, and says
+/// when the budget bit: two elements to enter and a budget of one finds nothing below the first
+/// and reports the read cut short, while a budget of two finds the element (ADR 8245).
+#[test]
+fn a_search_for_an_object_reference_reports_its_budget() {
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [7 0 R] >>",
+        "<< /Type /StructTreeRoot /K [5 0 R] >>",
+        "<< /Type /StructElem /S /Sect /P 4 0 R /K [6 0 R] >>",
+        "<< /Type /StructElem /S /Annot /P 5 0 R \
+         /K [<< /Type /OBJR /Obj 7 0 R /Pg 3 0 R >>] >>",
+        "<< /Type /Annot /Subtype /Square /Rect [0 0 1 1] >>",
+    ]);
+    let tree = Tree::of(&doc).expect("a structure tree root");
+    let reference = |number| pdf_syntax::ObjectId {
+        number,
+        generation: 0,
+    };
+    let wanted = [reference(7)].into_iter().collect::<BTreeSet<_>>();
+
+    let cut = tree.reference_holders(&doc, &wanted, 1);
+    assert_eq!(cut.found.items, Vec::<pdf_syntax::ObjectId>::new());
+    assert!(cut.found.truncated, "the budget stopped the search");
+
+    let whole = tree.reference_holders(&doc, &wanted, 2);
+    assert_eq!(whole.found.items, [reference(6)]);
+    assert!(!whole.found.truncated && !whole.passed_over);
+}
+
 /// And nothing is searched for where every widget states the key Table 359 requires.
 ///
 /// The cost of running §14.7.5.3's association backwards is a search of the tree, which is

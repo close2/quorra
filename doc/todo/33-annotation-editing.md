@@ -231,13 +231,15 @@ In the order to build them, each with the test that closes it:
    an annotation filing a file attached this session are refused, said before the log. **Still owed**: ADR
    4176's "until it can replace" — a refused import of a name the page holds replacing the holder. Tab order,
    links, retrieval and §14.7.5.3's object references read the page through the view state, and a save takes
-   a deleted annotation's object reference out of its element (ADR 8165).
+   a deleted annotation's object reference out of its element (ADR 8165), searching the tree for it where
+   the annotation states no `/StructParent` (ADR 8245).
 5. ~~**Move**~~ — **done as a translation** (ADR 8126: `ViewState::move_annotation`, `Edit::Move {
    annotation, from, to }`, a drag's two ends). `/Rect` and every coordinate entry `comments::PLACED` names
    translated in default user space, the `/AP` kept, since §12.5.5 maps the form's `/BBox` into a rectangle
    of the same size by Algorithm 8.1. **A resize** (ADR 8166: `ViewState::resize_annotation`, `Edit::Resize`)
    maps the rectangle onto the new one and every coordinate entry with it, `/RD` scaled, and keeps the `/AP`:
-   Algorithm 8.1 scales it into the new rectangle, so no appearance is constructed. No host sends either
+   Algorithm 8.1 scales it into the new rectangle, so no appearance is constructed; Table 168's `/W` and
+   Table 166's `/Border` are lengths in `/Rect`'s unit and are kept (ADR 8246). No host sends either
    gesture yet.
 
 **What all five share** is a stamp: each is something a person made or changed, so each carries

@@ -207,6 +207,7 @@ impl Viewer {
                         )],
                     });
                 }
+                events.extend(structure_unsearched(id, written.structure_unsearched));
                 // ISO 14289's claim, settled once in `pdf_model::pdfua` (ADR 4346): a save that
                 // took it out says which part went and why.
                 events.extend(accessibility_loss(id, &written.accessibility));
@@ -1202,6 +1203,27 @@ fn xfa_unkept(id: DocumentId, unkept: Vec<(String, String)>) -> impl Iterator<It
             notes: vec![format!(
                 "{field}'s value was written to the PDF field and not to the XFA form's data, \
              because {reason}, so the file states two values for it (ISO 32000-2 §K.2)"
+            )],
+        })
+}
+
+/// One report per deleted annotation the structure tree may still name.
+///
+/// Table 358 makes an object reference's `/Obj` required, so the save takes a deleted annotation's
+/// reference out of the element holding it; the search for an element no `/StructParent` leads to
+/// is bounded, and where it stopped short the person who saved is told which annotation the tree
+/// may still name (ADR 8245).
+fn structure_unsearched(id: DocumentId, annotations: Vec<ObjectId>) -> impl Iterator<Item = Event> {
+    annotations
+        .into_iter()
+        .map(move |annotation| Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![format!(
+                "annotation {} {} R was deleted, and the structure tree may still hold an object \
+                 reference to it: the bounded search for the element naming it did not reach \
+                 every element (ISO 32000-2 §14.7.5.3, Table 358)",
+                annotation.number, annotation.generation
             )],
         })
 }

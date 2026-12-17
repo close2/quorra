@@ -1461,7 +1461,10 @@ fn a_text_fields_value_is_a_run_below_the_control() {
 
     let (_, runs, _) = read(filled(Control::Text(TextControl::default()), "", false));
     assert_eq!(runs[0].value(), Some(""), "an empty field says it is empty");
-    assert_eq!(runs[0].character_lengths(), []);
+    // A bare `[]` takes its element type from whichever `PartialEq` impls are in scope, and
+    // `serde_json`'s `impl PartialEq<Value> for u8` arrives under feature unification, so the
+    // empty array states its element type (ADR 8247).
+    assert_eq!(runs[0].character_lengths(), [0_u8; 0]);
 
     let password = Control::Text(TextControl {
         password: true,

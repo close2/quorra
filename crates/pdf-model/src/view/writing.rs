@@ -261,7 +261,7 @@ impl ViewState {
         let (xfa_unkept, xfa_invalid) = Self::write_xfa_data(document, &mut update);
         // Last of the annotation writers, so that a move translates whatever a retyping wrote and
         // nothing written above survives for an object this frees.
-        freed.extend(self.write_rearrangements(document, &mut update));
+        let structure_unsearched = self.write_rearrangements(document, &mut update, &mut freed);
         // Table 224's flag is written only for what this program could not write itself. §12.7.2
         // states what setting it admits — "[i]f such an object defines an appearance stream, the
         // appearance shall be consistent with the object's current value as a field" — so a
@@ -303,6 +303,7 @@ impl ViewState {
             unchanged,
             unsigned_copy,
             accessibility,
+            structure_unsearched,
         })
     }
 
@@ -1251,8 +1252,8 @@ impl ViewState {
         unappeared
     }
 
-    /// Writes every move and every deletion of an annotation the file states, and answers the
-    /// objects to mark free.
+    /// Writes every move and every deletion of an annotation the file states, adds the objects to
+    /// mark free to `freed`, and answers [`Written::structure_unsearched`].
     ///
     /// A move or a resize is the annotation written again under its own number with every entry
     /// `comments::placed` puts where a person moved or resized it, its `/AP` as it was and Table
@@ -1266,9 +1267,14 @@ impl ViewState {
     /// > means of their cross-reference entries.
     ///
     /// So the producer's bytes stay in the earlier revision, byte for byte, under what the person
-    /// removed (ADR 8125). A structure tree's `/OBJR` that named one then names a free object,
-    /// which §7.3.10 reads as null.
-    fn write_rearrangements(&self, document: &Document, update: &mut Update) -> Vec<ObjectId> {
+    /// removed (ADR 8125). A structure tree's `/OBJR` that named one would then name a free
+    /// object, which §7.3.10 reads as null, so it is taken out ([`unreferenced_in_structure`]).
+    fn write_rearrangements(
+        &self,
+        document: &Document,
+        update: &mut Update,
+        freed_out: &mut Vec<ObjectId>,
+    ) -> Vec<ObjectId> {
         for (annotation, map) in &self.moved {
             let Some(dict) = update.current(document, *annotation) else {
                 continue;
@@ -1311,12 +1317,13 @@ impl ViewState {
             }
             freed.extend(gone);
         }
-        let references = unreferenced_in_structure(document, update, &freed);
+        let (references, unsearched) = unreferenced_in_structure(document, update, &freed);
         freed.extend(references);
         for annotation in &freed {
             update.replacements.remove(annotation);
         }
-        freed
+        freed_out.extend(freed);
+        unsearched
     }
 
     /// Files every added annotation into the structure tree of a document that claims PDF/UA, in
@@ -2805,7 +2812,8 @@ fn replaced_stream(document: &Document, id: ObjectId, data: Vec<u8>) -> Object {
 
 /// Takes each deleted annotation's §14.7.5.3 object reference out of the structure element that
 /// holds it, in the same update, and answers the references that were objects of their own, for
-/// the caller to free with the annotation (ADR 8165).
+/// the caller to free with the annotation, and the deleted annotations a reference to which may be
+/// left where the bounded search did not reach (ADRs 8165, 8245).
 ///
 /// Table 358 makes `/Obj` "(Required; shall be an indirect reference)", and §7.3.10 reads a
 /// reference to a free object as `null`; a reference left naming the freed annotation would be an
@@ -2815,41 +2823,85 @@ fn replaced_stream(document: &Document, id: ObjectId, data: Vec<u8>) -> Object {
 /// item, and an element left with none states no `/K`, which Table 355 makes optional. The parent
 /// tree's entry for the key is left: it names an element that still exists, and no object holds
 /// the key any more.
+///
+/// An annotation that states no `/StructParent`, or whose key leads to an element that does not
+/// name it, has broken Table 359's "\[r]equired for all objects that are structural content items"
+/// if any element names it at all, and the half still standing is the element's own `/K`, which
+/// §14.7.5.3 has identify the object. So those annotations are searched for, from the root,
+/// through [`crate::structure::Tree::reference_holders`]: the tree is the file's to state, so the
+/// search enters each element once, no deeper than §14.7.2's bound and no more than
+/// `MAX_ELEMENTS` of them, the bound a walk of the whole tree keeps. Where it stopped short, or
+/// passed over an element written inline in its parent, which has no number to write it again
+/// under, the annotations it was looking for are answered, for the person to be told.
 fn unreferenced_in_structure(
     document: &Document,
     update: &mut Update,
     freed: &[ObjectId],
-) -> Vec<ObjectId> {
+) -> (Vec<ObjectId>, Vec<ObjectId>) {
     let Some(tree) = crate::structure::Tree::of(document) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
-    let mut referenced_objects = Vec::new();
+    let gone: BTreeSet<ObjectId> = freed.iter().copied().collect();
+    let naming = |kid: &Object| {
+        let resolved = document.resolve(kid);
+        resolved.as_dict().is_some_and(|reference| {
+            reference
+                .get("Obj")
+                .and_then(Object::as_reference)
+                .is_some_and(|object| gone.contains(&object))
+        })
+    };
+    let kids_of = |element: &Dictionary| match element.get("K") {
+        Some(Object::Array(kids)) => kids.to_vec(),
+        Some(kid) => vec![kid.clone()],
+        None => Vec::new(),
+    };
+    let mut holders = BTreeSet::new();
+    let mut unkeyed = BTreeSet::new();
     for annotation in freed {
         let Some(dict) = document.get(*annotation).as_dict().cloned() else {
             continue;
         };
-        let Some(element_id) = tree.object_owner(document, &dict) else {
-            continue;
-        };
+        let keyed = tree.object_owner(document, &dict).filter(|element| {
+            document.get(*element).as_dict().is_some_and(|element| {
+                kids_of(element).iter().any(|kid| {
+                    document
+                        .resolve(kid)
+                        .as_dict()
+                        .and_then(|reference| reference.get("Obj"))
+                        .and_then(Object::as_reference)
+                        == Some(*annotation)
+                })
+            })
+        });
+        match keyed {
+            Some(element) => {
+                holders.insert(element);
+            }
+            None => {
+                unkeyed.insert(*annotation);
+            }
+        }
+    }
+    let mut unsearched = Vec::new();
+    if !unkeyed.is_empty() {
+        let search = tree.reference_holders(document, &unkeyed, crate::structure::MAX_ELEMENTS);
+        if search.found.truncated || search.passed_over {
+            unsearched.extend(unkeyed.iter().copied());
+        }
+        holders.extend(search.found.items);
+    }
+    let mut referenced_objects = Vec::new();
+    for element_id in holders {
         let Some(mut element) = update.current(document, element_id) else {
             continue;
         };
-        let naming = |kid: &Object| {
-            let resolved = document.resolve(kid);
-            resolved.as_dict().is_some_and(|reference| {
-                reference.get("Obj").and_then(Object::as_reference) == Some(*annotation)
-            })
-        };
-        let kids = match element.get("K") {
-            Some(Object::Array(kids)) => kids.to_vec(),
-            Some(kid) => vec![kid.clone()],
-            None => continue,
-        };
+        let kids = kids_of(&element);
         if !kids.iter().any(naming) {
             continue;
         }
-        let (gone, kept): (Vec<Object>, Vec<Object>) = kids.into_iter().partition(naming);
-        referenced_objects.extend(gone.iter().filter_map(Object::as_reference));
+        let (named, kept): (Vec<Object>, Vec<Object>) = kids.into_iter().partition(naming);
+        referenced_objects.extend(named.iter().filter_map(Object::as_reference));
         if kept.is_empty() {
             element.remove("K");
         } else {
@@ -2857,7 +2909,7 @@ fn unreferenced_in_structure(
         }
         update.put(element_id, Object::Dictionary(element));
     }
-    referenced_objects
+    (referenced_objects, unsearched)
 }
 
 #[cfg(test)]

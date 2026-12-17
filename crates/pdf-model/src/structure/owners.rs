@@ -211,14 +211,35 @@ impl Tree {
         if wanted.is_empty() {
             return nothing;
         }
+        self.reference_holders(document, &wanted, MAX_OBJECT_SEARCH)
+            .found
+    }
+
+    /// Every element whose `/K` holds a §14.7.5.3 object reference naming one of `wanted`, found
+    /// by entering at most `budget` elements, and whether an element was passed over.
+    ///
+    /// The search [`Self::unkeyed_widget_owners`] runs for one page's widgets, with its budget
+    /// the caller's: a page turn spends `MAX_OBJECT_SEARCH`, while a save that deletes an
+    /// annotation stating no `/StructParent` runs once per save and may walk as far as
+    /// [`Self::walk`] does (ADR 8245).
+    pub(crate) fn reference_holders<'a>(
+        &self,
+        document: &Document,
+        wanted: &'a BTreeSet<ObjectId>,
+        budget: usize,
+    ) -> OwnerSearch<'a> {
         let mut search = OwnerSearch {
-            wanted: &wanted,
+            wanted,
             entered: BTreeSet::new(),
-            budget: MAX_OBJECT_SEARCH,
-            found: nothing,
+            budget,
+            passed_over: false,
+            found: Reading {
+                items: Vec::new(),
+                truncated: false,
+            },
         };
         self.search_owners(document, None, 0, &mut search);
-        search.found
+        search
     }
 
     /// The page's `/Widget` annotations that state none of §14.7.5.4 Table 359's `/StructParent`,
@@ -281,6 +302,7 @@ impl Tree {
                     // makes `/P` an indirect reference, so a walk pruned to a set of identities
                     // could not enter it even if this found something below it.
                     let Some(id) = id else {
+                        search.passed_over = true;
                         continue;
                     };
                     if !search.entered.insert(id) {
