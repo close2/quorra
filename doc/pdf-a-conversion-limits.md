@@ -1207,7 +1207,10 @@ past ISO 19005-2 section 6.1.13's bound written as the real of the same value, a
 last digit, only as an operand of an operator whose operands are numbers (ADR 3533). §7.3.3 makes
 the integer and the real two spellings of one number, so no mark moves. ADR 2638's
 `content-as-drawn` writes the number this reader draws in place of a run that is no number, and is
-argued there.
+argued there. Under the same loss, an operator no table defines inside a `BX`/`EX`
+compatibility section is taken out with its operands: §7.8.2 and Table 33 have every reader ignore
+both there, so no mark moves (ADR 8302). Outside a section the standard states an error, and an
+operator with operands before it stays fenced.
 
 The same holds for a stream this reader had to **repair** to read — a `Q` with nothing saved, an
 operator short of its operands, three `sc` operands under `DeviceGray`, a string with no end. The

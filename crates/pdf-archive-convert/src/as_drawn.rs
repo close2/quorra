@@ -38,6 +38,22 @@
 //! inside an array or a dictionary, does change what the reader draws by being there, and is left
 //! where it is: its stream keeps the operator and the row its answer.
 //!
+//! # An operator no table defines, inside a compatibility section
+//!
+//! ISO 32000-2 §7.8.2 states what a reader does with such an operator there:
+//!
+//! > They bracket a compatibility section, a portion of a content stream within which
+//! > unrecognised operators shall be ignored without error.
+//!
+//! and Table 33's `BX` has "Unrecognised operators (along with their operands) shall be ignored
+//! without error until the balancing EX operator is encountered". So the operator and its operands are written as one
+//! white-space character, under the same loss and the same proof as above: what any reader of the
+//! standard draws is the page without them, and what is gone is the meaning a later edition might
+//! give the operator (`doc/adr/8302`, amending ADR 0816's fence). Operands begun in an earlier stream
+//! of the page's `/Contents`, or holding a write of their own, leave the operator where it is, and
+//! outside a section an operator after an operand keeps the fence's refusal: there the standard
+//! states an error, and what the page then draws is this reader's tolerance.
+//!
 //! # An operator the reader repaired, where it drew the page the same without it
 //!
 //! ISO 19005-2 and ISO 19005-4 section 5.1 refuse a content stream this reader had to repair to
@@ -1080,6 +1096,10 @@ struct Walk {
     added_text_object: Option<usize>,
     /// The text leading this reader holds, where the walk can state it (`doc/adr/3801`).
     leading: Leading,
+    /// How many `BX` sections are open in this content: ISO 32000-2 §7.8.2 has the reader ignore
+    /// an operator no table defines inside one, with its operands (`doc/adr/8302`). A form starts
+    /// at none whatever invoked it, so the walk never counts one the reader does not.
+    compatibility: usize,
 }
 
 /// What the walk knows of the text leading Tl (ISO 32000-2 §9.3.5), which `T*`, `'` and `"` move
@@ -1407,6 +1427,16 @@ impl Walk {
     /// Whether no operand stands since the last operator, in this stream or an earlier one.
     const fn has_no_operands(&self) -> bool {
         self.operands_from.is_none() && !self.operands_elsewhere && !self.starts_lost
+    }
+
+    /// Opens a compatibility section at `BX` and closes one at `EX`, an `EX` with none open closing
+    /// nothing (§7.8.2's pairs).
+    fn compatibility_operator(&mut self, word: &[u8]) {
+        match word {
+            b"BX" => self.compatibility = self.compatibility.saturating_add(1),
+            b"EX" => self.compatibility = self.compatibility.saturating_sub(1),
+            _ => {}
+        }
     }
 
     /// A keyword that is no operator ended the operands before it, as the reader's clearing does.
@@ -1827,6 +1857,27 @@ fn salvaged_runs(
                 walk.cleared();
                 continue;
             }
+            // Inside a compatibility section ISO 32000-2 §7.8.2 has a reader ignore the keyword
+            // with its operands, so both are written as one white-space character, under the same
+            // proof (`doc/adr/8302`). Operands begun in an earlier stream, or holding a place of
+            // their own, leave it.
+            if let Some(from) = walk.operands_from.or(Some(start)).filter(|from| {
+                depth == 0
+                    && undefined
+                    && walk.compatibility > 0
+                    && !walk.operands_elsewhere
+                    && out.last().is_none_or(|place| place.end <= *from)
+            }) {
+                placed(
+                    &mut out,
+                    most,
+                    Place::undefined_operator(from, lexer.position()),
+                )?;
+                pending = 0;
+                unknown_intent = None;
+                walk.cleared();
+                continue;
+            }
             left = true;
         }
         if depth == 0
@@ -1883,6 +1934,7 @@ fn salvaged_runs(
                 }
                 unknown_intent = None;
                 pending = 0;
+                walk.compatibility_operator(word);
                 let (written, text_object) =
                     walk.operator(document, resources, data, word, (start, lexer.position()));
                 if operators {

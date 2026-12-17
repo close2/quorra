@@ -187,8 +187,9 @@ const CONTENT_STREAM_IS_THE_PRODUCERS: &str = "this requirement is failed by byt
      final hexadecimal digit §7.3.4.3 assumes (doc/adr/1176); doc/questions/A978's inline image /I \
      written false under the loss image-smoothing; an integer past the bound written as the real \
      of the same value (doc/adr/3533); and, under the loss content-as-drawn, the number this \
-     reader draws written in place of a run that is no number (doc/adr/2638) — and none of them \
-     answers these bytes. A profile granting page-as-image photographs the \
+     reader draws written in place of a run that is no number (doc/adr/2638) and an operator no \
+     table defines taken out with its operands inside a BX/EX compatibility section, where \
+     §7.8.2 has every reader ignore both (doc/adr/8302) — and none of them answers these bytes. A profile granting page-as-image photographs the \
      page at PDF/A-2b and PDF/A-4, which leaves the stream out of the output (doc/questions/A1176); \
      PDF/A-2u and PDF/A-2a keep this refusal, because a photograph's page has no text";
 
@@ -199,8 +200,9 @@ const RUN_NOT_GRANTED: &str = "a content stream of this file holds an operator I
      not define, and the stream crosses this verb byte for byte: meeting the requirement means \
      editing the producer's page, which ADR 0816's fence stops — doc/pdf-a-conversion-limits.md \
      section 5.2. Where every such operator is a run this reader draws as a number, --authorise \
-     content-as-drawn, or a profile granting it, writes that number in its place (doc/adr/2638); \
-     nothing here granted that loss, so whether these operators are such runs was not asked. A \
+     content-as-drawn, or a profile granting it, writes that number in its place (doc/adr/2638), \
+     and takes out with its operands one inside a BX/EX compatibility section, which §7.8.2 has \
+     every reader ignore (doc/adr/8302); nothing here granted that loss, so whether these operators are such runs was not asked. A \
      profile granting page-as-image photographs the page at PDF/A-2b and PDF/A-4, which leaves \
      the stream out of the output (doc/questions/A1176); PDF/A-2u and PDF/A-2a keep this refusal, \
      because a photograph's page has no text";

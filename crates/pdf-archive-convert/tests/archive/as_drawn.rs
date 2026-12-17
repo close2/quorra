@@ -259,6 +259,65 @@ fn an_undefined_operator_after_an_operand_keeps_the_fence_under_as_shown() {
     assert!(output.is_none());
 }
 
+// An operator no table defines inside a compatibility section, with operands before it: ISO
+// 32000-2 Table 33's `BX` has "Unrecognised operators (along with their operands) shall be ignored
+// without error until the balancing EX operator is encountered", so the operator and its operands
+// are written as one white-space character, under the loss and the proof (`doc/adr/8302`).
+#[test]
+fn an_undefined_operator_inside_a_compatibility_section_is_written_out_with_its_operands() {
+    let source =
+        a_page_drawing(b"BT /F1 12 Tf 10 80 Td (Hello) Tj ET BX 1 2 /Frame frob EX 0 0 m 5 5 l S");
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
+            panic!("{:?}", decision(&report, OPERATORS));
+        };
+        assert!(
+            losses.iter().eq([Loss::ContentAsDrawn]),
+            "{}",
+            losses.words()
+        );
+        let output = output.expect("a file is written");
+        let part = if matches!(target, Target::Two(_)) {
+            "2b"
+        } else {
+            "4"
+        };
+        for_verapdf(&format!("compatibility-section-{part}.pdf"), &output);
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        let conversion = conversion(&report);
+        assert!(conversion.photographed.is_empty(), "the page stays text");
+        let [written] = conversion.runs_written_as_drawn.as_slice() else {
+            panic!("one operator: {:?}", conversion.runs_written_as_drawn);
+        };
+        assert_eq!(written.run, b"1 2 /Frame frob");
+        assert_eq!(written.number, [] as [u8; 0]);
+        let contents = decoded_contents(&output);
+        assert!(
+            holds_bytes(&contents, b"ET BX   EX 0 0 m"),
+            "{}",
+            String::from_utf8_lossy(&contents)
+        );
+    }
+}
+
+// The control: `EX` closes the section, and after it §7.8.2's error stands again, so an undefined
+// operator after an operand is left and `as-shown` keeps the fence's refusal (`doc/adr/8302`).
+#[test]
+fn an_undefined_operator_after_the_section_closes_keeps_the_fence_under_as_shown() {
+    let source = a_page_drawing(b"BX EX 1 0 0 frob rg 0 0 m 5 5 l S");
+    let (report, output) = convert_with_plan(&source, &under("as-shown", Target::Two(Level::B)));
+    assert!(
+        matches!(
+            decision(&report, OPERATORS),
+            Decision::Refused(Because::TheFence(_))
+        ),
+        "{:?}",
+        decision(&report, OPERATORS)
+    );
+    assert!(output.is_none());
+}
+
 // The control: a `>` after operands is where the reader's clearing discards them, so it is left
 // and `as-shown` keeps the fence's refusal.
 #[test]

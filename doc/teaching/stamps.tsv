@@ -15,7 +15,7 @@ how-a-document-becomes-pdfa.md	Stage 1	doc/profiles	ea0d329a6db73e8d
 how-a-document-becomes-pdfa.md	Stage 1	doc/profiles/as-if-printed.toml	0bca80560408bc06
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/accessibility.rs	b3f47594b90f1735
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/actions.rs	e26372ef85428283
-how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision	1d6498addcb61614
+how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision	c18db9ffd393aae8
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision.rs	242b6773c75e1cb9
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/hidden_for_good.rs	5b45609934fcef03
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/lib.rs	bc7fa93d1809c38a

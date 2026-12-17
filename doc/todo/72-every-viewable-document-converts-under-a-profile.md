@@ -46,9 +46,10 @@ here takes a fence site by argument (ADR 0816), the largest first, or the veraPD
    lower-bound profiles name a configuration that states none `Configuration {n}`. Left: a name
    two configurations share (no corpus document does).
 2. `graphics/only-operators-the-base-standard-defines` (fence) — an operator the standard does
-   not define. §7.8.2 makes one an error outside a `BX`/`EX` section and has it ignored inside
-   one (Table 33), so removing one *inside* such a section changes nothing a conforming reader
-   draws; outside, what the page means is this reader's tolerance. Argue the first half.
+   not define. **Inside a `BX`/`EX` section: built** (ADR 8302): §7.8.2 and Table 33 have it
+   ignored with its operands, so both are taken out under `content-as-drawn`. Left, fenced by
+   name: one outside a section with an operand before it, where §7.8.2 states an error and what
+   the page means is this reader's tolerance.
 3. `fonts/embedded-programs-define-every-glyph-shown` (fence) — a shown code the program has no
    glyph for: 29 pdf.js and corpora documents at 2b, 22 of the veraPDF corpus. The row asks
    `pdf_font`'s own `glyph_index`, which carries ADR 1943's step, so every code it counts is one

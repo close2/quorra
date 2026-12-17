@@ -446,6 +446,33 @@ fn format_4_segments_out_of_order_depart() {
     );
 }
 
+/// The `cmap` page, format 4, in both texts: the segments are sorted by increasing end code, and a
+/// code is mapped by the first segment whose end is at or past it, the missing glyph where that
+/// segment starts after it. Neither text forbids format 4's segments to overlap (OpenType forbids it
+/// for format 12's groups alone), so the search decides every code and the program conforms as
+/// written: here 0x20 is the missing glyph although segment 1 holds it (`doc/adr/8301`).
+#[test]
+fn overlapping_format_4_segments_with_increasing_ends_conform() {
+    let mut cmap = Vec::new();
+    for field in [0_u16, 1, 3, 1] {
+        cmap.extend(be16(field));
+    }
+    cmap.extend(12_u32.to_be_bytes());
+    let fields: [u16; 20] = [
+        4, 40, 0, // format, length, language
+        6, 4, 1, 2, // segCountX2, searchRange, entrySelector, rangeShift
+        0x60, 0x70, 0xFFFF, // endCode
+        0,      // reservedPad
+        0x50, 0x10, 0xFFFF, // startCode: segment 1 begins before segment 0 and holds it
+        0, 0, 1, // idDelta
+        0, 0, 0, // idRangeOffset
+    ];
+    for field in fields {
+        cmap.extend(be16(field));
+    }
+    assert_eq!(faults(&with_table(*b"cmap", &cmap)), []);
+}
+
 /// Past the budget a program is named as not judged, and what was found before stands.
 #[test]
 fn a_program_past_its_budget_is_not_judged() {

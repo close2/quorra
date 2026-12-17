@@ -106,6 +106,34 @@ fn the_restatement_reads_the_texts_answer_through_read_fonts() {
     );
 }
 
+/// Overlap whose `endCode`s strictly increase, which the judge admits (ADR 8301): segment 1 starts
+/// before segment 0 and holds all of it. The text's first `endCode` at or past 0x20 is segment 0's,
+/// which starts after it, so 0x20 is the missing glyph; a reader asking which segment holds 0x20
+/// answers segment 1's glyph. The restatement cuts segment 1 to 0x61–0x70, and `read-fonts` then
+/// reads the text's answer for every code.
+#[test]
+fn a_segment_holding_an_earlier_one_is_cut_to_the_codes_past_it() {
+    let segments = |from| {
+        [
+            (0x60, 0x50, 1u16.wrapping_sub(0x50), 0),
+            (0x70, from, 40u16.wrapping_sub(0x10), 0),
+            (0xFFFF, 0xFFFF, 1, 0),
+        ]
+    };
+    let subtable = format_4(&segments(0x10), &[]);
+    assert_eq!(text_search(&subtable, 0x20), 0);
+    assert_eq!(text_search(&subtable, 0x55), 6);
+    assert_eq!(text_search(&subtable, 0x65), 0x65 + 40 - 0x10);
+    assert_eq!(read_fonts(&subtable, 0x20), 0x20 + 40 - 0x10);
+    let expected = format_4(&segments(0x61), &[]);
+    assert_eq!(
+        searched_subtable(&subtable, 0),
+        Searched::Restated(expected.clone())
+    );
+    assert_eq!(read_fonts(&expected, 0x20), 0);
+    assert_eq!(first_code_searched_otherwise(&subtable, 0, &expected), None);
+}
+
 /// A subtable whose segments neither overlap nor share an `endCode` is read as it stands.
 #[test]
 fn segments_in_order_are_stated() {
