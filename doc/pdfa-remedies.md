@@ -408,6 +408,7 @@ at 4e is for the round that builds the row to read in Annex B and in §13.7 — 
 | `unshown-codes-re-split` | presentation or behaviour | `fonts/embedded-programs-define-every-glyph-shown`, `fonts/no-notdef-glyph-shown` | stop | stop | discard | discard | stop | append-statement | kept, else append-statement |
 | `refused-map-as-drawn` | presentation or behaviour | `fonts/cid-to-gid-map-present` | stop | stop | discard | discard | stop | append-statement | kept, else append-statement |
 | `counter-control-hint` | presentation or behaviour | `fonts/type1-programs-follow-their-format` | stop | stop | discard | discard | stop | append-statement | kept, else append-statement |
+| `unheld-cmap-entries` | presentation or behaviour | `fonts/sfnt-programs-follow-their-format` | stop | stop | discard | discard | stop | append-statement | kept, else append-statement |
 | `automatic-states` | presentation or behaviour | `optional-content/no-automatic-states` | stop | stop | discard | discard | stop | append-statement | kept, else append-statement |
 | `field-appearances` | presentation or behaviour | `forms/need-appearances-absent-or-false` | stop | stop | discard | discard | stop | append-statement | kept, else append-statement |
 | `xfa-form` | presentation or behaviour | `forms/no-xfa-key` | stop | stop | discard | discard | preserve/stop | append-statement | kept, else append-statement |

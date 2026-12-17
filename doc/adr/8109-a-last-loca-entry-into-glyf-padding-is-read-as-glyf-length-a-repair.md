@@ -1,10 +1,9 @@
 # 8109 — A last `loca` entry reaching into `glyf`'s padding is read as `glyf`'s length, a repair
 
-Session 2988. Status: **proposed**, held for `doc/questions/Q2489` — the round landed without it, and
-the change (`repaired_loca_past_glyf` in `crates/pdf-font/src/sfnt.rs`, composed in
+Session 2988. Status: **accepted, built** — the owner took it with its moved `raster_golden` line
+(`doc/questions/A2489`). The change is `repaired_loca_past_glyf` in `crates/pdf-font/src/sfnt.rs`, composed in
 `repaired_font_program_noting`, its class `font/sfnt-loca-past-glyf` in `crates/pdf-font/src/repair.rs`
-and mapped in `crates/pdf-archive/src/repairs.rs`, its test, and the moved `raster_golden` line) is the patch in
-`doc/questions/Q2489`. Context: ADRs 0468, 3565, 5134, 8077, 8078. Clauses: ISO 32000-2
+and mapped in `crates/pdf-archive/src/repairs.rs`, with its test and `issue4398.pdf p1`'s `raster_golden` line. Context: ADRs 0468, 3565, 5134, 8077, 8078. Clauses: ISO 32000-2
 §9.9 (Table 124); the OpenType specification 1.9.1's `loca` page and font file chapter, read online
 on 2026-12-16 and quoted inline below, the TrueType Reference Manual's `loca` page as ADR 8078 reads it.
 
@@ -46,8 +45,8 @@ draws, so the source and the converted file draw alike in this tree as they do i
 
 ## Consequences
 
-With the patch applied, `issue4398` page 1 draws its "8"; `raster_golden` moves for the pages whose last glyph this reaches,
-which is why the change waits for Q2489 rather than regenerating it. The test
+`issue4398` page 1 draws its "8", and that page's `raster_golden` line is the one that moved, by the owner's leave
+(`doc/questions/A2489`). The test
 `the_reader_draws_a_last_glyph_whose_loca_entry_reaches_into_glyf_padding` builds the program to
 both texts and the departing one, and has the repaired program draw every glyph as the conforming
 one does and the departing one fail at the last glyph; past the padding, or where a short `loca`

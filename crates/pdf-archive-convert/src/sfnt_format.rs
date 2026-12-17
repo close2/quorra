@@ -54,12 +54,21 @@
 //!   drawn beside the source's (ADR 7758). The table is not run through `super::compact_reals`:
 //!   `fonts/compact-font-reals-state-a-number` does not read a program `/OpenType` wraps, so a
 //!   real in the table is written as the program states it.
+//! - **A (1, 0) format 6 `cmap` subtable stating more entries than its bytes hold**, in a program
+//!   embedded only by `CIDFontType2` fonts whose `/CIDToGIDMap` is a stream, is written with
+//!   `entryCount` as the entries held and `length` to match
+//!   (`pdf_font::sfnt_conformance::with_format_six_held`), and then restated as above. ISO 32000-2
+//!   Table 115 has such a font reach every glyph through its map, so no PDF reader consults the
+//!   subtable; the codes past the held entries no longer reach a glyph the bytes never held, which
+//!   is the loss `unheld-cmap-entries` (ADR 8333, `doc/questions/A2501`), and a conversion that
+//!   has not authorised it is refused. A program any other font embeds, or one a metrics or `cmap`
+//!   route wrote at a number of its own, is refused as before.
 //! - **Every other departure is refused by name**, with the page that states the rule: what such a
 //!   program states — a glyph description, a `cmap` segment, a `head` field, a table the bytes do
 //!   not hold (ADR 7679 names those a corpus shows), a table named twice, a `CFF ` table departing from its notes otherwise — is the producer's,
 //!   and choosing another would be this converter's decision rather than its producer's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
@@ -90,7 +99,10 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      the glyf table's length where it reaches past it only into the zeros that pad it, a \
      numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
      and a zero side bearing written for each glyph with no outline whose bearing hmtx omits; and \
-     an OpenType program's CFF table restated as a bare CFF program is. \
+     an OpenType program's CFF table restated as a bare CFF program is; and, at the loss \
+     unheld-cmap-entries, a Macintosh Roman format 6 cmap subtable stating more entries than its \
+     bytes hold written with the entries held, where only CIDFontType2 fonts with a CIDToGIDMap \
+     stream embed the program. \
      This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so choosing another would be \
      this converter's decision rather than its producer's";
 
@@ -106,6 +118,17 @@ pub(super) struct Followed {
     /// Each program stream, whole: new bytes, the `/Filter` they are written under, and the
     /// `/Length1` Table 125 states where the dictionary states one.
     pub(super) programs: BTreeMap<ObjectId, Object>,
+    /// The programs among them whose (1, 0) format 6 `cmap` subtable was written with the entries
+    /// it holds, the loss `unheld-cmap-entries` (ADR 8333).
+    entries_unheld: BTreeSet<ObjectId>,
+}
+
+impl Followed {
+    /// Whether a program was written with a format 6 subtable's unheld entries no longer stated,
+    /// the loss `unheld-cmap-entries` (ADR 8333).
+    pub(super) fn leaves_cmap_entries_unheld(&self) -> bool {
+        !self.entries_unheld.is_empty()
+    }
 }
 
 /// Every program [`ROW`] failed at, as the module comment answers it.
@@ -129,6 +152,7 @@ pub(super) fn followed(
         return Err(unread);
     }
     let mut followed = Followed::default();
+    let unconsulted = mapped_by_stream_only(document);
     for id in named {
         if refiled.is_some_and(|refiled| filed_otherwise(refiled, id))
             || substitutes.is_some_and(|substitutes| substitutes.dropped.contains(&id))
@@ -147,8 +171,11 @@ pub(super) fn followed(
                 _ => return Err(unread),
             },
         };
-        if let Some(restated) = restated(document, &stream)? {
+        if let Some((restated, unheld)) = restated(document, &stream, unconsulted.contains(&id))? {
             followed.programs.insert(id, restated);
+            if unheld {
+                followed.entries_unheld.insert(id);
+            }
         }
     }
     // not a repair: no metrics route ran, so it wrote no copies.
@@ -167,7 +194,7 @@ pub(super) fn followed(
             .collect::<Vec<_>>()
     }));
     for (id, stream) in copies(&added) {
-        if let Some(restated) = restated(document, stream)? {
+        if let Some((restated, _)) = restated(document, stream, false)? {
             followed.programs.insert(id, restated);
         }
     }
@@ -217,19 +244,75 @@ fn states_open_type(stream: &Stream) -> bool {
         .is_some_and(|name| name.as_bytes() == b"OpenType")
 }
 
-/// The program `stream` holds restated, as a whole stream; `None` where it follows the texts
-/// already.
-fn restated(document: &Document, stream: &Stream) -> Result<Option<Object>, Because> {
+/// The program objects that only `CIDFontType2` fonts with a `/CIDToGIDMap` stream embed, each
+/// under its descriptor's `/FontFile2`: ISO 32000-2 Table 115 has such a font reach every glyph
+/// through the map, so no reader of the file looks a glyph up through the program's `cmap`. A
+/// program another font embeds too is left out, because that font may read it (ADR 8333).
+fn mapped_by_stream_only(document: &Document) -> BTreeSet<ObjectId> {
+    let (mut mapped, mut read) = (BTreeSet::new(), BTreeSet::new());
+    for number in document.xref().object_numbers() {
+        let Object::Dictionary(font) = document.get(document.defined_id(number)) else {
+            continue;
+        };
+        let Some(program) = document
+            .get_key(&font, "FontDescriptor")
+            .as_dict()
+            .and_then(|descriptor| descriptor.get("FontFile2"))
+            .and_then(Object::as_reference)
+        else {
+            continue;
+        };
+        let by_stream = document
+            .get_key(&font, "Subtype")
+            .as_name()
+            .is_some_and(|name| name.as_bytes() == b"CIDFontType2")
+            && matches!(document.get_key(&font, "CIDToGIDMap"), Object::Stream(_));
+        if by_stream {
+            mapped.insert(program);
+        } else {
+            read.insert(program);
+        }
+    }
+    mapped.difference(&read).copied().collect()
+}
+
+/// The program `stream` holds restated, as a whole stream, and whether its format 6 subtable was
+/// written with the entries it holds; `None` where it follows the texts already. Only where
+/// `unconsulted` — no reader looks a glyph up through its `cmap` — is that subtable restated.
+fn restated(
+    document: &Document,
+    stream: &Stream,
+    unconsulted: bool,
+) -> Result<Option<(Object, bool)>, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let decoded = document.decoded_stream_data(stream).ok_or(unread.clone())?;
-    let restated = match pdf_font::sfnt_conformance::with_format_followed(&decoded) {
-        Ok(Some(restated)) => restated,
+    let (restated, unheld) = match pdf_font::sfnt_conformance::with_format_followed(&decoded) {
+        Ok(Some(restated)) => (restated, false),
         Ok(None) => return Ok(None),
         Err(refused) => {
-            return Err(Because::NotBuiltYetFrom(
-                NOT_FOLLOWED,
-                Box::new(Cause::SfntFormat(refused)),
-            ));
+            let held = unconsulted
+                .then(|| pdf_font::sfnt_conformance::with_format_six_held(&decoded))
+                .flatten()
+                .and_then(
+                    |held| match pdf_font::sfnt_conformance::with_format_followed(&held) {
+                        Ok(Some(restated)) => Some(restated),
+                        // not a repair: the held count was the program's only departure, so the
+                        // program with it is the one written.
+                        Ok(None) => Some(held),
+                        // not a repair: the held count does not answer the program, which the first
+                        // refusal names.
+                        Err(_) => None,
+                    },
+                );
+            match held {
+                Some(restated) => (restated, true),
+                None => {
+                    return Err(Because::NotBuiltYetFrom(
+                        NOT_FOLLOWED,
+                        Box::new(Cause::SfntFormat(refused)),
+                    ));
+                }
+            }
         }
     };
     let mut dict: Dictionary = stream.dict.clone();
@@ -244,6 +327,6 @@ fn restated(document: &Document, stream: &Stream) -> Result<Option<Object>, Beca
         dict.insert(Name::new(&b"Length1"[..]), Object::Integer(length));
     }
     super::remedies::restated_stream(&dict, &restated)
-        .map(Some)
+        .map(|written| Some((written, unheld)))
         .ok_or(unread)
 }

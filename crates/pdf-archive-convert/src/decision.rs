@@ -727,11 +727,23 @@ pub enum Loss {
     /// counters between them will all be controlled", which a hinting rasterizer reads at small
     /// sizes and which the producer stated with numbers the format does not let it state with.
     CounterControlHint,
+    /// ISO 19005-2 section 6.2.11.2, ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
+    /// Table 124 and the OpenType specification's `cmap` page: an embedded TrueType program's
+    /// (1, 0) format 6 `cmap` subtable whose `entryCount` passes the bytes it holds is written with
+    /// `entryCount` as the entries held, where only `CIDFontType2` fonts with a `/CIDToGIDMap`
+    /// stream embed the program (ADR 8333, `doc/questions/A2501`).
+    ///
+    /// Table 115 has such a font reach every glyph through its map, so no PDF reader looks a
+    /// glyph up through this subtable, and every page draws as it drew. What is lost is the
+    /// producer's statement that the codes past the held entries have glyphs, a statement whose
+    /// glyphs the bytes never held; a program reader outside a PDF that consulted the subtable now
+    /// finds no glyph for them.
+    UnheldCmapEntries,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -784,6 +796,7 @@ impl Loss {
         Self::UnshownCodesReSplit,
         Self::RefusedMapAsDrawn,
         Self::CounterControlHint,
+        Self::UnheldCmapEntries,
     ];
 
     /// The word a caller authorises it by.
@@ -842,6 +855,7 @@ impl Loss {
             Self::UnshownCodesReSplit => "unshown-codes-re-split",
             Self::RefusedMapAsDrawn => "refused-map-as-drawn",
             Self::CounterControlHint => "counter-control-hint",
+            Self::UnheldCmapEntries => "unheld-cmap-entries",
         }
     }
 
@@ -1242,6 +1256,14 @@ impl Loss {
                  unchanged; the request that the counters between the three stems be controlled \
                  is gone, which a hinting rasterizer reads at small sizes"
             }
+            Self::UnheldCmapEntries => {
+                "an embedded TrueType program whose Macintosh Roman format 6 cmap subtable states \
+                 more entries than its bytes hold, embedded only by CIDFontType2 fonts that reach \
+                 every glyph through a CIDToGIDMap stream, has the subtable's entryCount and \
+                 length written as the entries it holds, so no page draws otherwise; the \
+                 statement that the codes past them have glyphs, which the bytes never held, is \
+                 gone, and a reader of the program outside a PDF finds no glyph for those codes"
+            }
         }
     }
 
@@ -1451,6 +1473,8 @@ pub struct Authorisations {
     pub refused_map_as_drawn: bool,
     /// Whether [`Loss::CounterControlHint`] was authorised.
     pub counter_control_hint: bool,
+    /// Whether [`Loss::UnheldCmapEntries`] was authorised.
+    pub unheld_cmap_entries: bool,
 }
 
 impl Authorisations {
@@ -1510,6 +1534,7 @@ impl Authorisations {
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split,
             Loss::RefusedMapAsDrawn => self.refused_map_as_drawn,
             Loss::CounterControlHint => self.counter_control_hint,
+            Loss::UnheldCmapEntries => self.unheld_cmap_entries,
         }
     }
 
@@ -1576,6 +1601,7 @@ impl Authorisations {
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split = true,
             Loss::RefusedMapAsDrawn => self.refused_map_as_drawn = true,
             Loss::CounterControlHint => self.counter_control_hint = true,
+            Loss::UnheldCmapEntries => self.unheld_cmap_entries = true,
         }
     }
 }
@@ -3084,6 +3110,21 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 authorised,
             ),
             (None, _) => Decision::Mechanical(Rewrite::Type1FontFormatFollowed),
+        },
+        // An embedded TrueType program's format 6 subtable stating entries it does not hold is
+        // written with the entries held where no reader consults it, at the loss
+        // `unheld-cmap-entries` (ADR 8333); every other restatement loses nothing.
+        Answer::Mechanical(Rewrite::SfntFontFormatFollowed) => match (
+            prepared.obstacle(Rewrite::SfntFontFormatFollowed),
+            &prepared.owed.sfnt_format,
+        ) {
+            (Some(because), _) => Decision::Refused(because),
+            (None, Ok(followed)) if followed.leaves_cmap_entries_unheld() => losing(
+                Losses::one(Loss::UnheldCmapEntries),
+                Rewrite::SfntFontFormatFollowed,
+                authorised,
+            ),
+            (None, _) => Decision::Mechanical(Rewrite::SfntFontFormatFollowed),
         },
         Answer::Mechanical(rewrite) => prepared
             .obstacle(rewrite)

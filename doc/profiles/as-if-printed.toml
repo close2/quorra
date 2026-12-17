@@ -297,6 +297,14 @@ remedy = "discard"
 [site."fonts/type1-programs-follow-their-format"]
 remedy = "discard"
 
+# The loss `unheld-cmap-entries`: an embedded TrueType program's Macintosh Roman format 6 cmap
+# subtable that states more entries than its bytes hold, in a program only CIDFontType2 fonts with a
+# CIDToGIDMap stream embed, is written with the entries it holds. No reader of the PDF looks a glyph
+# up through it (ISO 32000-2 Table 115), so no page draws otherwise; what goes is the statement that
+# the codes past them have glyphs the bytes never held (ADR 8333, doc/questions/A2501).
+[site."fonts/sfnt-programs-follow-their-format"]
+remedy = "discard"
+
 # Stream data a filter decodes only in part — it runs out before the filter's end-of-data, breaks
 # the filter's grammar part way, or decodes to bytes its check value disagrees with (ISO 32000-2
 # 7.4) — which section 5.1 of both parts forbids through the base standard: the data states nothing

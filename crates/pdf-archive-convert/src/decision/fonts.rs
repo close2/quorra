@@ -464,6 +464,13 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         super::super::type1_format::ROW,
         Conditional::PerDocument(Losses::one(Loss::CounterControlHint)),
     ),
+    // A TrueType program's format 6 `cmap` subtable stating entries it does not hold is written
+    // with the entries held where only fonts mapping glyphs through a `/CIDToGIDMap` stream embed
+    // it, which no longer states the codes past them (ADR 8333).
+    (
+        super::super::sfnt_format::ROW,
+        Conditional::PerDocument(Losses::one(Loss::UnheldCmapEntries)),
+    ),
     (
         "fonts/embedded-programs-define-every-glyph-shown",
         Conditional::PerDocument(Losses::one(Loss::UnshownCodesReSplit)),

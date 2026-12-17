@@ -20,8 +20,8 @@ use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use super::{
-    Authorisations, Conforming, Decision, LIBERATION_SANS, LIBERATION_SANS_ADVANCES, Level,
-    Rewrite, Target, Verdict, conversion, convert, decision, holds, stream,
+    Authorisations, Conforming, Decision, LIBERATION_SANS, LIBERATION_SANS_ADVANCES, Level, Loss,
+    Losses, Rewrite, Target, Verdict, conversion, convert, decision, holds, stream,
 };
 
 const ROW: &str = "fonts/sfnt-programs-follow-their-format";
@@ -460,4 +460,200 @@ fn a_departure_inside_a_table_is_refused_by_its_page() {
         .cause()
         .map_or_else(String::new, ToString::to_string);
     assert!(cause.contains("'head' table"), "{cause}");
+}
+
+/// Where Liberation Sans's (1, 0) format 6 `cmap` subtable starts, and the `entryCount` it states.
+fn macintosh_roman(program: &[u8]) -> (usize, u16) {
+    let (_, _, cmap, _) = records(program)
+        .into_iter()
+        .find(|(tag, ..)| tag == b"cmap")
+        .expect("a cmap table");
+    let count = usize::from(u16_at(program, cmap.saturating_add(2)));
+    (0..count)
+        .map(|index| {
+            cmap.saturating_add(4)
+                .saturating_add(index.saturating_mul(8))
+        })
+        .find(|&record| {
+            (
+                u16_at(program, record),
+                u16_at(program, record.saturating_add(2)),
+            ) == (1, 0)
+        })
+        .map(|record| {
+            let offset = program
+                .get(record.saturating_add(4)..record.saturating_add(8))
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(u32::from_be_bytes)
+                .expect("the record's offset");
+            let at = cmap.saturating_add(usize::try_from(offset).expect("small"));
+            assert_eq!(
+                u16_at(program, at),
+                6,
+                "Liberation Sans's (1, 0) subtable is format 6"
+            );
+            (at, u16_at(program, at.saturating_add(8)))
+        })
+        .expect("a (1, 0) record")
+}
+
+/// Liberation Sans with its (1, 0) format 6 subtable stating 100 entries past the ones its
+/// `length` holds, `issue7544.pdf`'s shape (ADR 8159).
+fn format_six_past_its_bytes() -> Vec<u8> {
+    let mut program = LIBERATION_SANS.to_vec();
+    let (at, held) = macintosh_roman(LIBERATION_SANS);
+    program
+        .get_mut(at.saturating_add(8)..at.saturating_add(10))
+        .expect("entryCount")
+        .copy_from_slice(&held.saturating_add(100).to_be_bytes());
+    program
+}
+
+/// A page showing CID 36 in an `Identity-H` font over a `CIDFontType2` whose `/CIDToGIDMap`
+/// stream sends it to glyph 36, Liberation Sans's `A`, and whose `/FontFile2` is `program`.
+fn a_page_mapped_by_stream(program: &[u8]) -> Vec<u8> {
+    let entries: Vec<u8> = (0..=36_u16)
+        .flat_map(|cid| if cid == 36 { 36_u16 } else { 0 }.to_be_bytes())
+        .collect();
+    Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td <0024> Tj ET".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
+             /DescendantFonts [7 0 R] >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo << \
+             /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
+             /DW 1000 /W [36 [667]] /CIDToGIDMap 10 0 R >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 4 /FontBBox [-543 -303 \
+             1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80 \
+             /FontFile2 9 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![
+            stream(&format!("/Length {0} /Length1 {0}", program.len()), program),
+            stream(&format!("/Length {}", entries.len()), &entries),
+        ],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// The program the `CIDFontType2` under font 6 embeds, decoded.
+fn descendant_program(bytes: &[u8]) -> Vec<u8> {
+    let held = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
+    let font = held
+        .get(ObjectId::new(6, 0))
+        .as_dict()
+        .cloned()
+        .expect("the font object");
+    let descendant = held
+        .get_key(&font, "DescendantFonts")
+        .as_array()
+        .and_then(|fonts| fonts.first().cloned())
+        .map(|first| held.resolve(&first))
+        .and_then(|first| first.as_dict().cloned())
+        .expect("a descendant");
+    let descriptor = held
+        .get_key(&descendant, "FontDescriptor")
+        .as_dict()
+        .cloned()
+        .expect("a descriptor");
+    let Object::Stream(program) = held.get_key(&descriptor, "FontFile2") else {
+        panic!("a FontFile2 stream");
+    };
+    held.decoded_stream_data(&program)
+        .expect("the program decodes")
+        .to_vec()
+}
+
+/// A2501: a (1, 0) format 6 subtable stating entries its bytes do not hold, in a program only a
+/// `CIDFontType2` with a `/CIDToGIDMap` stream embeds, is written with `entryCount` as the entries
+/// held at the loss `unheld-cmap-entries`, which an unauthorised conversion is refused over;
+/// authorised, the output conforms at both parts, the subtable states the count its bytes hold,
+/// and every other table keeps its bytes (ADR 8333).
+#[test]
+fn a_format_6_past_its_bytes_no_reader_consults_is_held_at_the_loss_unheld_cmap_entries() {
+    let source = a_page_mapped_by_stream(&format_six_past_its_bytes());
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&ROW), "{failed:?}");
+    let lost = Losses::one(Loss::UnheldCmapEntries);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    assert!(
+        output.is_none(),
+        "an unauthorised loss stops the conversion"
+    );
+    assert_eq!(
+        decision(&report, ROW),
+        Decision::Unauthorised {
+            losses: lost,
+            rewrite: Rewrite::SfntFontFormatFollowed
+        }
+    );
+    let authorised = Authorisations {
+        unheld_cmap_entries: true,
+        ..Authorisations::default()
+    };
+    let (_, held) = macintosh_roman(LIBERATION_SANS);
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let (report, output) = convert(&source, target, authorised);
+        assert_eq!(
+            decision(&report, ROW),
+            Decision::Authorised {
+                losses: lost,
+                rewrite: Rewrite::SfntFontFormatFollowed
+            }
+        );
+        let output = output.expect("written");
+        let verdict = holds(&output, target);
+        assert_eq!(verdict.verdict(), Verdict::Conforms, "{}", verdict.render());
+        let after = descendant_program(&output);
+        assert!(pdf_font::sfnt_conformance::judge(&after).conforms());
+        let (at, stated) = macintosh_roman(&after);
+        assert_eq!(stated, held, "entryCount is the entries the bytes hold");
+        assert_eq!(
+            usize::from(u16_at(&after, at.saturating_add(2))),
+            10 + 2 * usize::from(held),
+            "length is the bytes those entries take"
+        );
+        assert_eq!(
+            tables(&after),
+            tables(LIBERATION_SANS),
+            "every table keeps its bytes"
+        );
+    }
+}
+
+/// The same program under a simple TrueType font, whose glyphs §9.6.5.4 reaches through the
+/// program's `cmap`, is refused as before: A2501 restates only a subtable no reader consults.
+#[test]
+fn a_format_6_past_its_bytes_a_simple_font_reads_stays_refused() {
+    let (report, output) = convert(
+        &a_page(&format_six_past_its_bytes()),
+        Target::Two(Level::B),
+        Authorisations {
+            unheld_cmap_entries: true,
+            ..Authorisations::default()
+        },
+    );
+    assert!(output.is_none(), "refused");
+    let Decision::Refused(because) = decision(&report, ROW) else {
+        panic!("{:?}", decision(&report, ROW));
+    };
+    let cause = because
+        .cause()
+        .map_or_else(String::new, ToString::to_string);
+    assert!(cause.contains("format 6"), "{cause}");
 }

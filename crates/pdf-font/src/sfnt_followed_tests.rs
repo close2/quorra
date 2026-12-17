@@ -809,6 +809,40 @@ fn a_last_loca_entry_past_glyf_padding_or_unstatable_stays_refused() {
     ));
 }
 
+/// The reader's side of the same program: the OpenType `loca` page ends the last glyph's data at
+/// the extra entry and its font file chapter records a table's length "not the padded length", so
+/// the entry is read as `glyf`'s length where the last glyph's own fields end inside it, and the
+/// glyph draws as the program written to both texts draws it; past the padding, or where a short
+/// `loca` cannot state the length, the program is read as written (ADR 8109).
+#[test]
+fn the_reader_draws_a_last_glyph_whose_loca_entry_reaches_into_glyf_padding() {
+    use crate::as_read::{Apart, sfnt_draws_alike_or_newly};
+    use crate::repair::SFNT_LOCA_PAST_GLYF;
+    use crate::sfnt::repaired_font_program_noting;
+    use pdf_syntax::RepairClass;
+
+    let written = program(&with_last_glyph(3, 62), |_| {});
+    let font = program(&with_last_glyph(3, 64), |_| {});
+    assert!(matches!(
+        sfnt_draws_alike_or_newly(&written, &font),
+        Err(Apart::Glyph(2))
+    ));
+    let (read, made) = repaired_font_program_noting(&font);
+    assert_eq!(made, [&SFNT_LOCA_PAST_GLYF]);
+    assert!(sfnt_draws_alike_or_newly(&written, &read).is_ok());
+    assert_eq!(
+        repaired_font_program_noting(&read).1,
+        [] as [&RepairClass; 0]
+    );
+    for (instructions, stated) in [(3, 66), (4, 64)] {
+        let font = program(&with_last_glyph(instructions, stated), |_| {});
+        assert_eq!(
+            repaired_font_program_noting(&font).1,
+            [] as [&RepairClass; 0]
+        );
+    }
+}
+
 /// OpenType's directory holds "one for each top-level table in the font", and every byte of a tag
 /// lies in 0x20 to 0x7E. A `numTables` one past the records, so that the last "record" is the
 /// first table's first sixteen bytes — a tag beginning 0x00 and a range past the program's end —

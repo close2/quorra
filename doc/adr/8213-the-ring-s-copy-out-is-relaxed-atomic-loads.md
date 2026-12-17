@@ -1,6 +1,7 @@
 # 8213 — The ring's copy out is relaxed atomic loads
 
-Session 3001. Status: **accepted**. Amends ADR 3515 decision 3's first bullet. Owner's answer
+Session 3001. Status: **accepted**; its cost to `bug1815476.pdf`'s first frame, 3.3 % more
+instructions, taken by the owner with that row's band widened (`doc/questions/A2502`). Amends ADR 3515 decision 3's first bullet. Owner's answer
 `doc/questions/A2486` (Q2486, from round 2985 on finding 2485-O09). Context: ADRs 3513, 3515, 4502;
 `crates/inherited-descriptors/src/shared_mapping.rs`; `crates/confined-transport/src/ring.rs`.
 

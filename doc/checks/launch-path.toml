@@ -713,7 +713,12 @@ open_kinstructions = 1474 .. 1505
 # trees differ by 2.0 thousand at most, inside each one's own spread, at 1522 commands either way.
 # Moved for ADR 7703: 42796.6 thousand in one child of `round-2937` built by Rust 1.100.0 on 2026-12-15, this file's rule — its
 # page one's predicted streams walk their rows in step with the output (ADR 7701).
-frame_kinstructions = 42368 .. 43225
+# Moved for ADR 8213 by the owner's leave (`doc/questions/A2502`): 44625.0 thousand in one child of
+# `round-3016` built by Rust 1.100.0 on 2026-12-17, this file's rule — the confined ring's copy out
+# reads the shared mapping eight bytes at a time with relaxed atomic loads, where `memcpy` moved
+# thirty-two, and page one's images come back through it (round 3001 read 44624.7 beside `main`'s
+# 43213.6).
+frame_kinstructions = 44178 .. 45072
 script_first_run_kinstructions = none
 why = "the launch path's expensive case, and the one the other three rows cannot see: this page names a font it does not embed, so drawing it walks the machine's font directories (ADR 0870) — 23 files opened under share/fonts and 47 more directory listings than a document whose fonts are its own, and the row whose page one costs the most to interpret, 20 ms of the device's 23. `CLAUDE.md` principle 2's first bullet says `[n]o system font enumeration` flat, and this row is where that sentence meets the clock"
 

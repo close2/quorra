@@ -63,6 +63,11 @@ classes! {
     SFNT_LOCA_ORDER = "font/sfnt-loca-order", "ISO 32000-2 §9.9",
         "an embedded TrueType program whose loca offsets do not ascend was read with glyf and loca \
          rebuilt in ascending order";
+    /// A `loca` whose last entry reaches past `glyf`'s length into the zeros that pad it (ADR 8109).
+    SFNT_LOCA_PAST_GLYF = "font/sfnt-loca-past-glyf", "ISO 32000-2 §9.9",
+        "an embedded TrueType program whose last loca entry reached past the glyf table's stated \
+         length into the zero padding after it was read with that entry as the table's length, \
+         the last glyph's own data ending inside the table";
     /// A format 4 `cmap` subtable whose segments are not in increasing `endCode` order.
     SFNT_CMAP_ORDER = "font/sfnt-cmap-order", "ISO 32000-2 §9.9",
         "an embedded TrueType program whose format 4 cmap subtable lists its segments out of \
