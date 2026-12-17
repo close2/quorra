@@ -508,7 +508,8 @@ fn a_cut_object_s_pieces_say_where_they_were_cut() {
 
 /// What pagination does not place yet is said by name: a break target named by a SOM expression
 /// (page 360), a break decided by a script (page 363), a leader named by a SOM expression (page
-/// 322) and an overflow target (page 791); a leader that does not exist is warned of (page 323).
+/// 322) and an overflow target named by a SOM expression (page 791); a leader that does not exist
+/// is warned of (page 323).
 #[test]
 fn what_pagination_does_not_place_is_declined_by_name() {
     let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
@@ -525,7 +526,7 @@ fn what_pagination_does_not_place_is_declined_by_name() {
             "<breakBefore targetType=\"contentArea\"><script>true</script></breakBefore>",
         ),
         subform("U", "", "<overflow leader=\"lead\" trailer=\"#nowhere\"/>"),
-        subform("W", "", "<overflow target=\"#elsewhere\"/>"),
+        subform("W", "", "<overflow target=\"elsewhere\"/>"),
     ]
     .concat();
     let (_, layout) = paged(&set, &body);
@@ -535,4 +536,57 @@ fn what_pagination_does_not_place_is_declined_by_name() {
     }
     let warned: Vec<&str> = layout.warned.iter().map(|r| r.object.as_str()).collect();
     assert!(warned.contains(&"U"), "{warned:?}");
+}
+
+/// Pages 366–367, Example 9.28: a subform that overflows its content area goes on in the content
+/// area its overflow's `target` names by `#` and an XML ID — F, on a page of the other page area —
+/// rather than in the next one of its page, D. A target that names nothing is warned of and the
+/// next content area taken; one named by a SOM expression is declined by name and the same.
+#[test]
+fn example_9_28_an_overflow_target_is_the_next_layout_container() {
+    let set = format!(
+        "<pageSet>{}{}</pageSet>",
+        area(
+            "B",
+            "",
+            "<contentArea name=\"C\" w=\"8in\" h=\"0.2in\"/><contentArea name=\"D\" y=\"1in\" \
+             w=\"8in\" h=\"5in\"/>"
+        ),
+        area(
+            "E",
+            "",
+            "<contentArea name=\"F\" id=\"F_ID\" x=\"1in\" y=\"2in\" w=\"6in\" h=\"1in\"/>"
+        ),
+    );
+    let laid = |target: &str| {
+        let body = subform(
+            "X",
+            "",
+            &format!("<overflow target=\"{target}\"/>{}", lines("Y", 5, "")),
+        );
+        paged(&set, &body)
+    };
+    let (template, layout) = laid("#F_ID");
+    // C holds one ten-point line; the other four go on in F, at its top left.
+    assert_eq!(page_areas(&template, &layout), ["B", "E"]);
+    let rest = one(&template, &layout, 1, "Y");
+    assert!(near(rest.extent.x, IN) && near(rest.extent.y, 2.0 * IN));
+    assert!(near(rest.extent.h, 40.0), "{:?}", rest.extent);
+    assert!(layout.declined.is_empty() && layout.warned.is_empty());
+    for (target, said) in [("#nothing", false), ("E.F", true)] {
+        let (template, layout) = laid(target);
+        assert_eq!(page_areas(&template, &layout), ["B"], "{target}");
+        let rest = &on(&template, &layout, 0, "Y")[1];
+        assert!(near(rest.extent.y, IN), "{target}");
+        let remarks = if said {
+            &layout.declined
+        } else {
+            &layout.warned
+        };
+        assert!(
+            remarks.iter().any(|remark| remark.what.contains("page 791")
+                || remark.what.contains("pages 366 and 791")),
+            "{target}"
+        );
+    }
 }

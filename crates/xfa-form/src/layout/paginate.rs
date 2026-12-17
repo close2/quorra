@@ -24,7 +24,9 @@
 //! ordered one is a member of it, entered for each of its own occurrences and left for its
 //! parent's next member when they are spent (pages 309–310); one nested in a qualified one is
 //! entered only by a break, which terminates the page set it leaves (pages 310–311). Breaks
-//! (pages 269–270 and 360–363) are cuts made where the subform that states them begins or ends.
+//! (pages 269–270 and 360–363) are cuts made where the subform that states them begins or ends;
+//! a subform that overflows goes on in the content area or page area its overflow's `target`
+//! names by an XML ID, where it names one (pages 366 and 791, ADR 8230).
 //!
 //! Leaders and trailers (pages 314–326) sit at the edges of the galley's stretches. A break's
 //! leader ends the stretch before it and its trailer begins the next (page 315); an overflow's
@@ -418,6 +420,61 @@ impl Pager {
             });
         }
         self.next_content_page()
+    }
+
+    /// The break an overflow's `target` makes (pages 366 and 791): to the content area or page
+    /// area it names by `#` and an XML ID, which "becomes the next layout container" — never the
+    /// one that overflowed, so it starts a new one. `None` where it names neither.
+    fn overflow_break(&self, target: &str) -> Option<Break> {
+        let id = target.strip_prefix('#')?;
+        let to = self.areas.iter().find_map(|area| {
+            if area.id.as_deref() == Some(id) {
+                Some(BreakTo::PageArea)
+            } else {
+                area.contents
+                    .iter()
+                    .any(|(_, _, own)| own.as_deref() == Some(id))
+                    .then_some(BreakTo::ContentArea)
+            }
+        })?;
+        Some(Break {
+            to,
+            target: Some(target.to_owned()),
+            start_new: true,
+            leader: None,
+            trailer: None,
+            scripted: false,
+        })
+    }
+
+    /// Whether the layout container an overflow from `slot` goes to is on the same page: the
+    /// next content area of the page, or the content area `target` names where it names one
+    /// later on this page (pages 366 and 791). A `pageArea` keep reads it (page 292).
+    fn overflows_on_page(&self, slot: Slot, target: Option<&str>) -> bool {
+        let Some(rule) = target.and_then(|target| self.overflow_break(target)) else {
+            return self.has_next_content(slot);
+        };
+        let on = self.sheets.get(slot.sheet).map(|sheet| sheet.area);
+        matches!(self.find_target(&rule), Ok(Some((area, Some(content))))
+            if Some(area) == on && content > slot.content)
+    }
+
+    /// The layout container an overflow from `slot` goes to: the one `target` names by `#` and
+    /// an XML ID, where the overflowing subform states one (pages 366 and 791), else the next
+    /// content area (page 294). A target that names no content area or page area is warned of
+    /// and the next content area taken.
+    fn overflow_to(&mut self, slot: Slot, target: Option<&str>) -> Option<Slot> {
+        let Some(target) = target else {
+            return self.next_slot(slot);
+        };
+        if let Some(rule) = self.overflow_break(target) {
+            return self.break_to(Some(slot), &rule);
+        }
+        self.warned.push(
+            "names an overflow target that is no page area or content area (pages 366 and 791); \
+             the next content area is taken",
+        );
+        self.next_slot(slot)
     }
 
     /// The next page holding a content area; a page area of none between is laid down as it is
@@ -925,6 +982,9 @@ struct Overflow {
     /// which inherits, and an empty list where it asserts an empty one, which stops that.
     leaders: Vec<Option<Vec<Target>>>,
     trailers: Vec<Option<Vec<Target>>>,
+    /// Beside each galley node, its overflow's `target` where it names one by `#` and an XML ID
+    /// (pages 366 and 791); one named by a SOM expression is declined where the node is laid out.
+    targets: Vec<Option<String>>,
     /// Occurrences spent, by asserting galley node and leader or trailer template container:
     /// leader and trailer together (page 322).
     spent: BTreeMap<(usize, usize), u32>,
@@ -957,6 +1017,20 @@ impl Overflow {
             }
         }
         found
+    }
+
+    /// The overflow target for a cut at `y` (pages 366 and 791): that of the innermost subform the
+    /// cut crosses that states one, as page 366's "\[a] layout object may specify that when it
+    /// does not fit" has each object that does not fit state where it goes (ADR 8230).
+    fn target_at(&self, galley: &Galley, y: f64) -> Option<&str> {
+        let mut at = self.overflowing(galley, y)?;
+        for _ in 0..galley.nodes.len() {
+            if let Some(target) = self.targets.get(at).and_then(Option::as_deref) {
+                return Some(target);
+            }
+            at = galley.nodes.get(at)?.parent?;
+        }
+        None
     }
 
     /// Pages 320 and 322–325: the leader or trailer the subform `subform` lays down next — the
@@ -1406,6 +1480,7 @@ impl Run<'_> {
             subform: vec![false; galley.nodes.len()],
             leaders: vec![None; galley.nodes.len()],
             trailers: vec![None; galley.nodes.len()],
+            targets: vec![None; galley.nodes.len()],
             spent: BTreeMap::new(),
         };
         for (at, node) in galley.nodes.iter().enumerate() {
@@ -1420,6 +1495,13 @@ impl Run<'_> {
             }
             if let Some(flag) = overflow.subform.get_mut(at) {
                 *flag = true;
+            }
+            if let Some(target) = overflow.targets.get_mut(at) {
+                *target = container
+                    .paging
+                    .overflow_target
+                    .clone()
+                    .filter(|target| target.starts_with('#'));
             }
             // Page 332: a table's leader or trailer may be a row, which takes its columns.
             self.leading_table = self.plans.contains_key(&form).then_some(form);
@@ -1656,7 +1738,7 @@ impl Run<'_> {
             if pour.top >= end - EPSILON && events.peek().is_none() {
                 break;
             }
-            let Some(next) = pager.next_slot(slot) else {
+            let Some(next) = pager.overflow_to(slot, overflow.target_at(galley, pour.top)) else {
                 self.exhausted(root, pager);
                 return bands;
             };
@@ -1703,8 +1785,15 @@ impl Run<'_> {
             ..
         } = *pour;
         let floor = top + space;
-        let same = pager.has_next_content(slot);
+        // A `pageArea` keep asks whether the next layout container is on this page, which an
+        // overflow target decides, and the target is the overflowing subform's at the cut: the
+        // cut is taken by the target at the floor and taken again where its own target differs.
+        let same = pager.overflows_on_page(slot, overflow.target_at(galley, floor));
         let (mut cut, mut trailer) = overflow.cut(galley, groot, floor, same);
+        let same_at_cut = pager.overflows_on_page(slot, overflow.target_at(galley, cut));
+        if same_at_cut != same {
+            (cut, trailer) = overflow.cut(galley, groot, floor, same_at_cut);
+        }
         if cut <= top + EPSILON {
             cut = Self::overriding(galley, pager, slot, top, end, space);
             if let Some(y) = next_break {

@@ -186,8 +186,10 @@ pub struct Paging {
     pub bookend: Leaders,
     /// Its `overflow`'s leader and trailer lists (pages 318–325 and 791).
     pub overflow: Leaders,
-    /// Whether its `overflow` names a `target`, the next layout container (page 791).
-    pub overflow_target: bool,
+    /// Its `overflow`'s `target`, where it states a non-blank one: the content area or page area
+    /// that becomes the next layout container when it overflows (pages 366 and 791), by `#` and
+    /// an XML ID or by a SOM expression.
+    pub overflow_target: Option<String>,
     /// A page set's `relation` (page 295).
     pub pagination: Pagination,
     /// A page area's `pagePosition` (page 302).
@@ -266,7 +268,10 @@ impl Paging {
                         asserted(property, "overflowLeader"),
                         asserted(property, "overflowTrailer"),
                     );
-                    paging.overflow_target |= stated(property, "overflowTarget").is_some();
+                    paging.overflow_target = paging
+                        .overflow_target
+                        .take()
+                        .or_else(|| stated(property, "overflowTarget"));
                 }
                 "bookend" => {
                     paging.bookend = Leaders::default();
@@ -279,7 +284,7 @@ impl Paging {
                     paging
                         .overflow
                         .fill(asserted(property, "leader"), asserted(property, "trailer"));
-                    paging.overflow_target = stated(property, "target").is_some();
+                    paging.overflow_target = stated(property, "target");
                 }
                 _ => {}
             }

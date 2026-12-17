@@ -13,6 +13,7 @@ use crate::template::{Aspect, Figure, Font, Template};
 use crate::xml::parse;
 
 mod barcodes;
+mod draw_widgets;
 mod flowed;
 mod leaders;
 mod page_aligned;

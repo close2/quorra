@@ -87,8 +87,8 @@
 //! **What it does not place yet is said, never guessed.** A row outside a table (page 327) is
 //! declined by name and its cells placed left to right; content flowed past a container's
 //! bounded height extends past it, which page 290 allows (ADR 8173); a break inside a positioned
-//! or tiled container, a break target or a leader named
-//! by a SOM expression, a subform set as a leader, an overflow target and a break decided by a
+//! or tiled container, a break target, a leader or an overflow target named
+//! by a SOM expression, a subform set as a leader and a break decided by a
 //! script are declined by name; a member aligned against a tiled flow's direction (pages 283–284 show it only in figures)
 //! and an angle that is not a multiple of 90 (page 732), placed unturned, are declined by name; so are the contents whose size this
 //! layout does not read — rich text — an inline caption before a
@@ -917,13 +917,7 @@ impl Run<'_> {
         let Some(at) = self.open(&object, parent)? else {
             return Ok(());
         };
-        if container.paging.overflow_target {
-            self.decline(
-                form,
-                "names an overflow target (page 791), the next layout container, which this \
-                 layout does not take; the next content area is",
-            );
-        }
+        self.som_overflow_target(form, container);
         // Pages 317–318: a subform's bookend leader is its first content and its trailer its
         // last; the root's bracket the document.
         let bookend = (container.class == Class::Subform).then(|| container.paging.bookend.clone());
@@ -952,6 +946,24 @@ impl Run<'_> {
         }
         self.close(&object, at);
         Ok(())
+    }
+
+    /// Declines the overflow target of the Form DOM node `form` where `container` names it by a
+    /// SOM expression, which this layout does not evaluate; one named by `#` and an XML ID is
+    /// taken where the subform overflows (pages 366 and 791, ADR 8230).
+    fn som_overflow_target(&mut self, form: usize, container: &Container) {
+        if container
+            .paging
+            .overflow_target
+            .as_deref()
+            .is_some_and(|target| !target.starts_with('#'))
+        {
+            self.decline(
+                form,
+                "names its overflow target by a SOM expression (page 791), which this layout \
+                 does not evaluate; the next content area is taken",
+            );
+        }
     }
 
     /// The node `at` of the Form DOM node `form`, in `parent`, opened as a flow by `flow`: a table
@@ -1178,9 +1190,12 @@ impl Run<'_> {
         (border, margin)
     }
 
-    /// A `draw`'s `ui` (page 877), which only controls how its fixed content is presented: a
-    /// text widget frames it and a `barcode` draws it as a symbol, each in the widget's own border
-    /// and margin (page 54). Any other widget is declined by name and its content set as text.
+    /// A `draw`'s `ui` (page 877), which only controls how its fixed content is presented, as
+    /// a field's does when the field takes no input: a text widget frames it, a `barcode` draws it
+    /// as a symbol and an `imageEdit` shows its image, each in the widget's own border and margin
+    /// (page 54); a `defaultUi` presents it through the widget [`default_widget`] chooses. A
+    /// widget this layout does not draw for a draw is declined by name and its content set as
+    /// text.
     fn draw_ui(
         &mut self,
         draw: &Draw,
@@ -1188,29 +1203,57 @@ impl Run<'_> {
         font: &Font,
         content: Content,
     ) -> (Content, Option<WidgetPlan>) {
-        let ui = draw.ui.as_deref();
+        let ui = match draw.ui.as_deref() {
+            None => return (content, None),
+            Some("defaultUi") => match default_widget(&draw.content, &content) {
+                Ok(widget) => widget,
+                Err(what) => {
+                    self.layout.declined.push(Remark {
+                        object: name.to_owned(),
+                        what,
+                    });
+                    return (content, None);
+                }
+            },
+            Some(ui) => ui,
+        };
         let content = match (ui, content) {
-            (None, content) => return (content, None),
-            (Some("textEdit" | "numericEdit" | "dateTimeEdit" | "barcode"), Content::Nothing) => {
+            ("textEdit" | "numericEdit" | "dateTimeEdit" | "barcode", Content::Nothing) => {
                 Content::Nothing
             }
-            (Some("textEdit" | "numericEdit" | "dateTimeEdit"), content) => content,
-            (Some("barcode"), Content::Text(value)) => match &draw.barcode {
+            ("textEdit" | "numericEdit" | "dateTimeEdit", content) => content,
+            ("barcode", Content::Text(value)) => match &draw.barcode {
                 Some(barcode) => Content::Barcode(Box::new(barcode::Plan::new(barcode, &value))),
                 None => Content::Text(value),
             },
-            (Some(_), content) => {
+            // Page 491: an image edit widget that is not selected presents the image that is its
+            // container's value, which a draw's `image` is; an empty value is a null image.
+            ("imageEdit", Content::Nothing)
+                if matches!(draw.content, Fixed::Image | Fixed::Empty) =>
+            {
+                Content::Nothing
+            }
+            ("imageEdit", content) => {
                 self.layout.declined.push(Remark {
                     object: name.to_owned(),
-                    what: "is a draw whose ui is neither a text widget nor a barcode (page 877), \
-                           whose widget this layout does not draw for a draw; its value is set \
-                           as text",
+                    what: "is a draw whose image edit widget presents a value that is not an \
+                           image, where page 491 says only that the widget presents the image \
+                           specified as its value; the value is presented without the widget",
+                });
+                return (content, None);
+            }
+            (_, content) => {
+                self.layout.declined.push(Remark {
+                    object: name.to_owned(),
+                    what: "is a draw whose ui is neither a text widget, a barcode nor an image \
+                           edit widget (page 877), whose widget this layout does not draw for a \
+                           draw; its value is set as text",
                 });
                 return (content, None);
             }
         };
         let plan = draw.widget.clone().map(|widget| {
-            let (border, margin) = self.framing(widget, ui, font);
+            let (border, margin) = self.framing(widget, Some(ui), font);
             WidgetPlan {
                 border,
                 margin,
@@ -2606,6 +2649,37 @@ fn shown_image(container: &Container, value: Option<&str>) -> Option<ImageConten
         //   750's defaults.
         ..container.image.clone().unwrap_or_default()
     })
+}
+
+/// The widget a `draw`'s `defaultUi` presents its value through. Pages 877 and 673 delegate the
+/// choice to the application, which examines the content's type, and pages 490–491 name the
+/// associations "\[a]s a minimum the XFA processor should make": `text` a `textEdit`, `integer`,
+/// `decimal` and `float` a `numericEdit`, `date`, `time` and `dateTime` a `dateTimeEdit`, `image`
+/// an `imageEdit` and `boolean` a `checkButton`. A `defaultUi` holds no border or margin of its
+/// own (page 673), so the widget chosen frames nothing. `content` is the draw's content as the
+/// layout reads it, a value copied into it included. `Err` names what is not presented through a
+/// widget: a value the table pairs with none, which the application decides, and a `boolean`,
+/// whose check box states no on value in a draw (page 759). ADR 8229 has the reading.
+fn default_widget(value: &Fixed, content: &Content) -> Result<&'static str, &'static str> {
+    match (value, content) {
+        (Fixed::Typed(kind, _), _) if kind == "boolean" => Err(
+            "is a draw whose defaultUi presents a boolean through a check box (page 491), whose \
+             on value a draw holds no items to state (page 759); its value is set as text",
+        ),
+        (Fixed::Typed(kind, _), _) if kind == "date" || kind == "time" || kind == "dateTime" => {
+            Ok("dateTimeEdit")
+        }
+        (Fixed::Typed(..), _) => Ok("numericEdit"),
+        (Fixed::Image, _) => Ok("imageEdit"),
+        // An empty value has no type to examine; whichever widget presents it frames nothing,
+        // the `defaultUi` holding no border or margin, so a `textEdit` stands for it.
+        (_, Content::Text(_)) | (Fixed::Empty, _) => Ok("textEdit"),
+        _ => Err(
+            "is a draw whose defaultUi leaves its widget to the application (page 877), and pages \
+             490–491 pair its value, a figure or rich text, with none; it is drawn as itself, \
+             through no widget",
+        ),
+    }
 }
 
 /// The paragraph `para` sets an object's content in: where an inline caption comes before the
