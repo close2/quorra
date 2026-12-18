@@ -247,12 +247,16 @@ groups, in the order a slot should take them:
    existing `/DefaultRGB` writer beside the actually prepared shipped sRGB profile.
    Other independent targets, arbitrary consumers and producer/supplied RGB profiles
    remain outside that proof; this is not a general page-intent remedy.
-2. **Converter defects, owed a fix and a test.** None is open. (`6-1-3-t01-fail-b`'s `/ID [<><>]`
-   was the last: the whole-file rewrite carried the source's empty first identifier as §14.4's
+2. **Converter defects, owed a fix and a test.** None is open. (`6-6-2-3-1-t07-pass-j` and `-fail-j`
+   were the last, the validator's: a value stated with qualifiers through ISO 16684-1 section 7.8's
+   `rdf:value` was read as a structure field in the RDF namespace, so a conforming packet was replaced
+   and its page had no face; it is now the value it qualifies, `-pass-j` conforms and `-fail-j`
+   converts by removing its `rdf:Seq` `xmp:Identifier` — ADR 8581. `6-1-3-t01-fail-b`'s `/ID [<><>]`
+   was the one before: the whole-file rewrite carried the source's empty first identifier as §14.4's
    permanent one, so the output failed section 6.1.3 again; a first element shorter than ISO 32000-2
    Table 15's sixteen bytes is no permanent identifier, and the output is then written as a first
    file — ADR 7229. `6-6-1-t01-fail-m`'s `Trans`
-   action in a widget's `/AA` was the one before: the edit was tagged with the `/AA` rule nobody failed,
+   action in a widget's `/AA` was another: the edit was tagged with the `/AA` rule nobody failed,
    so the rewriter skipped it, and it is now the type rule's. A PostScript XObject the page invokes
    was the other: ADR 2115 writes it as a form that draws nothing.)
 3. **The colour family the profile in hand cannot answer.** `DeviceCMYK`, or a group blending in

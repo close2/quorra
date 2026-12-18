@@ -19841,6 +19841,8 @@ mod claimed_edition;
 mod history_entries_cut;
 #[path = "archive/integer_reals.rs"]
 mod integer_reals;
+#[path = "archive/qualified_values.rs"]
+mod qualified_values;
 #[path = "archive/stand_in_face.rs"]
 mod stand_in_face;
 #[path = "archive/stray_character_data.rs"]

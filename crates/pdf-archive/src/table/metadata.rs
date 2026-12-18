@@ -898,6 +898,12 @@ fn xmp_packets_describe_one_resource(exam: &Examination<'_>, findings: &mut Find
 /// Two of clause 6's requirements are not here and each has a row of its own saying so: section
 /// 6.1's single-resource rule, which needs the `rdf:about` this reader drops, and section 6.4's
 /// qualifier names, which it drops for all but `xml:lang`.
+///
+/// **A value stated with qualifiers is judged as the value it qualifies** ([`unqualified`]): the
+/// reader keeps section 7.8's general qualifier form as a structure whose fields are `rdf:value`
+/// and the qualifiers, and `rdf:value` there is the serialisation's carrier of the value, not a
+/// field borrowing the RDF namespace. The qualifiers beside it are held to the name rules a field
+/// is held to, which section 6.2 states for qualifiers as well.
 fn xmp_packets_meet_the_xmp_data_model(exam: &Examination<'_>, findings: &mut Findings) {
     for_each_packet(exam, |id, properties| {
         report_repeated_names(id, properties, "the packet", findings);
@@ -963,6 +969,13 @@ fn judge_value_against_the_data_model(
 ) {
     match value {
         Detail::Text(_) => {}
+        Detail::Structure(fields) if value.field(RDF, "value").is_some() => {
+            report_repeated_names(id, fields, "a qualified value", findings);
+            for qualifier in fields.iter().filter(|field| !is_rdf_value(field)) {
+                judge_against_the_data_model(id, qualifier, findings);
+            }
+            judge_value_against_the_data_model(id, name, unqualified(value), findings);
+        }
         Detail::Structure(fields) => {
             report_repeated_names(id, fields, "a structure", findings);
             for field in fields {
@@ -1006,6 +1019,24 @@ fn report_mixed_array(id: ObjectId, name: &str, items: &[&Detail], findings: &mu
             ),
         );
     }
+}
+
+/// The value a value stated with qualifiers carries, and any other value as it is.
+///
+/// ISO 16684-1 section 6.4 lets a qualifier annotate any value without changing that value's form.
+/// Section 7.8 serialises such a value, where the qualifiers are not `xml:lang` alone, as a
+/// structure-like description whose `rdf:value` holds the value and whose other children are the
+/// qualifiers (paraphrased: the text is Adobe's XMP Specification Part 1, cited by section, ADR
+/// 7110). `pdf_model::xmp` reads that spelling as a structure with an `rdf:value` field, so this is
+/// where the value's own form is recovered — a qualified simple value is a simple value, and an
+/// array of qualified texts is an array of texts.
+fn unqualified(value: &Detail) -> &Detail {
+    value.field(RDF, "value").map_or(value, |held| &held.value)
+}
+
+/// Whether a field is section 7.8's `rdf:value`, the carrier of a qualified value.
+fn is_rdf_value(field: &XmpProperty) -> bool {
+    field.name.namespace == RDF && field.name.local == "value"
 }
 
 /// How much of a metadata stream is scanned for the packet header.
@@ -1549,7 +1580,7 @@ impl Shape {
     /// separates them is the requirement on the items, which [`judge_against_schema`] checks.
     fn accepts(self, stated: &Detail) -> bool {
         matches!(
-            (self, stated),
+            (self, unqualified(stated)),
             (Self::Simple, Detail::Text(_))
                 | (Self::Language | Self::Alternative, Detail::Alt(_))
                 | (Self::Ordered, Detail::Seq(_))
@@ -3061,13 +3092,13 @@ fn judge_against_description(property: &XmpProperty, described: &Described) -> O
     if !shape.accepts(&property.value) {
         return Some(refused(shaped(&property.value)));
     }
-    let items: Vec<&Detail> = match &property.value {
+    let items: Vec<&Detail> = match unqualified(&property.value) {
         Detail::Alt(items) => items.iter().map(|(_, item)| item).collect(),
         Detail::Seq(items) | Detail::Bag(items) => items.iter().collect(),
         Detail::Text(_) | Detail::Structure(_) => return None,
     };
     let (ordinal, item) = (1usize..).zip(items).find(|(_, item)| {
-        let stated = match item {
+        let stated = match unqualified(item) {
             Detail::Text(_) => ItemForm::Text,
             Detail::Structure(_) => ItemForm::Structure,
             Detail::Alt(_) | Detail::Seq(_) | Detail::Bag(_) => return true,
@@ -3139,7 +3170,7 @@ fn judge_against_schema(property: &XmpProperty) -> Vec<String> {
         let mut fields = Vec::new();
         // `xmp:Thumbnails` is an alternative array of `Thumbnail`, so an `rdf:Alt`'s items are
         // items here as a `Seq`'s and a `Bag`'s are.
-        let items: Option<Vec<&Detail>> = match &property.value {
+        let items: Option<Vec<&Detail>> = match unqualified(&property.value) {
             Detail::Alt(items) => Some(items.iter().map(|(_, item)| item).collect()),
             value => value.array().map(|items| items.iter().collect()),
         };
@@ -3149,17 +3180,22 @@ fn judge_against_schema(property: &XmpProperty) -> Vec<String> {
                     undefined_fields(
                         &format!("item {ordinal} of {holder}"),
                         structure,
-                        item,
+                        unqualified(item),
                         &mut fields,
                     );
                 }
             }
-            None => undefined_fields(&holder, structure, &property.value, &mut fields),
+            None => undefined_fields(
+                &holder,
+                structure,
+                unqualified(&property.value),
+                &mut fields,
+            ),
         }
         out.extend(fields.into_iter().take(1));
     }
     if shape == Shape::Language
-        && let Some(items) = property.value.alternatives()
+        && let Some(items) = unqualified(&property.value).alternatives()
         && items.iter().any(|(language, _)| language.is_none())
     {
         out.push(format!(
@@ -3191,9 +3227,10 @@ fn rendered(value: &Detail) -> String {
     short(&scalars.join(", "))
 }
 
-/// What to call the shape a packet actually stated, for a finding.
+/// What to call the shape a packet actually stated, for a finding, a qualified value's being the
+/// shape of the value it qualifies ([`unqualified`]).
 fn shaped(stated: &Detail) -> &'static str {
-    match stated {
+    match unqualified(stated) {
         Detail::Text(_) => Shape::Simple.describe(),
         Detail::Alt(_) => Shape::Alternative.describe(),
         Detail::Seq(_) => Shape::Ordered.describe(),
@@ -3207,10 +3244,16 @@ fn shaped(stated: &Detail) -> &'static str {
 /// A structure's fields are not among them: the specification types a field inside its own value
 /// type's table rather than in the schema's, and this reader carries the schema tables only.
 fn scalars(value: &Detail) -> Vec<&str> {
-    match value {
+    match unqualified(value) {
         Detail::Text(text) => vec![text.as_str()],
-        Detail::Alt(items) => items.iter().filter_map(|(_, item)| item.text()).collect(),
-        Detail::Seq(items) | Detail::Bag(items) => items.iter().filter_map(Detail::text).collect(),
+        Detail::Alt(items) => items
+            .iter()
+            .filter_map(|(_, item)| unqualified(item).text())
+            .collect(),
+        Detail::Seq(items) | Detail::Bag(items) => items
+            .iter()
+            .filter_map(|item| unqualified(item).text())
+            .collect(),
         Detail::Structure(_) => Vec::new(),
     }
 }
@@ -5187,6 +5230,43 @@ mod tests {
                 1,
             ),
             (
+                // ISO 16684-1 section 6.4 attaches qualifiers without changing the form of the
+                // value, and section 7.8 spells them as `rdf:value` beside the qualifiers: the
+                // shape of veraPDF's 6-6-2-3-1-t07-pass-j, which ISO 19005-2 section 6.6.2.1 admits.
+                "an array of values each stated with a qualifier, beside one stated bare",
+                described(
+                    "<dc:subject><rdf:Bag>\
+                     <rdf:li rdf:parseType=\"Resource\"><rdf:value>one</rdf:value>\
+                     <xe:scheme>first</xe:scheme></rdf:li>\
+                     <rdf:li><rdf:Description><rdf:value>two</rdf:value>\
+                     <xe:scheme>second</xe:scheme></rdf:Description></rdf:li>\
+                     <rdf:li>three</rdf:li>\
+                     </rdf:Bag></dc:subject>",
+                ),
+                0,
+            ),
+            (
+                // Section 6.2 keeps the RDF namespace from a qualifier save for rdf:type, so only
+                // `rdf:value` itself is the serialisation's.
+                "a qualifier in the RDF namespace",
+                described(
+                    "<xe:note rdf:parseType=\"Resource\"><rdf:value>text</rdf:value>\
+                     <rdf:borrowed>no</rdf:borrowed></xe:note>",
+                ),
+                1,
+            ),
+            (
+                "a qualified value whose array mixes text and a structure",
+                described(
+                    "<dc:subject><rdf:Bag>\
+                     <rdf:li rdf:parseType=\"Resource\"><rdf:value>one</rdf:value>\
+                     <xe:scheme>first</xe:scheme></rdf:li>\
+                     <rdf:li rdf:parseType=\"Resource\"><xe:w>1</xe:w></rdf:li>\
+                     </rdf:Bag></dc:subject>",
+                ),
+                1,
+            ),
+            (
                 "a packet that breaks none of them",
                 described(
                     "<dc:format>application/pdf</dc:format>\
@@ -5320,6 +5400,16 @@ mod tests {
              <dm:projectRef rdf:parseType=\"Resource\"><dm:type>custom</dm:type></dm:projectRef>",
         ));
         assert_eq!(found(properties_use_known_schemas, &right), 0);
+
+        // ISO 16684-1 section 6.4: a qualifier changes nothing about the form of the value it is
+        // attached to, so a text stated with one through section 7.8's `rdf:value` is still text.
+        let qualified = document(&schema_packet(
+            "dm",
+            DM,
+            "<dm:logComment rdf:parseType=\"Resource\"><rdf:value>a comment</rdf:value>\
+             <dm:note>a qualifier</dm:note></dm:logComment>",
+        ));
+        assert_eq!(found(properties_use_known_schemas, &qualified), 0);
     }
 
     /// The scalar half of the same rule, and the one property whose type the current edition of
