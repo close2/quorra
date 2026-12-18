@@ -243,7 +243,10 @@ In the order to build them, each with the test that closes it:
    windows send all three by `e`'s mode (ADR 8389: a press holds, a drag moves, a corner's drag resizes,
    Delete deletes), asking `Query::Annotation` what is under the pointer; the confined GTK window keeps the
    same state over its worker's answers (ADR 8397), and a `quorra_window` carries the gesture out for
-   its caller, the Windows host drawing the outline it reads (ADR 8398).
+   its caller, the Windows host drawing the outline it reads (ADR 8398). `t`'s free text and a file carried
+   to a page reach the same two hosts by the same `Annotating`: the confined window asks its worker
+   `Query::FreeTextAt` and gives it the file's bytes (ADR 8429), and a `quorra_window` owes its caller the
+   editor and reads the path its picker named (ADR 8430).
 
 **What all five share** is a stamp: each is something a person made or changed, so each carries
 Table 166's `/M` from the host's clock (`Update::stamp`) and, where the person named themselves,

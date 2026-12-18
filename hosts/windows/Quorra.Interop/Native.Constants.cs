@@ -503,7 +503,8 @@ internal static partial class Native
     internal const uint QUORRA_OWED_PREFERENCES = 20;
     internal const uint QUORRA_OWED_FRESH_COPY = 21;
     internal const uint QUORRA_OWED_TYPING_LANGUAGE = 22;
-    internal const uint QUORRA_OWED_KIND_COUNT = 23;
+    internal const uint QUORRA_OWED_FREE_TEXT = 23;
+    internal const uint QUORRA_OWED_KIND_COUNT = 24;
     internal const uint QUORRA_REPAINT_FRAMES = 1;
     internal const uint QUORRA_REPAINT_PLACES = 2;
     internal const uint QUORRA_REPAINT_MARKS = 4;

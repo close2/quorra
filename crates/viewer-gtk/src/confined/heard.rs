@@ -90,7 +90,13 @@ pub(crate) struct Heard {
     /// [`Query::Screen`] of each annotation a clip's picture or poster is held up over, where it is
     /// on a page now placed (ADR 5357).
     screens: Vec<(ObjectId, [f32; 8])>,
+    /// [`Query::FreeTextAt`] at each point the batch asked about, and the annotation this session
+    /// added there with what it says, where there is one (ADR 8429).
+    free_texts: Vec<FreeTextAt>,
 }
+
+/// One point [`Query::FreeTextAt`] was asked about, and its answer.
+type FreeTextAt = ((f32, f32), Option<(ObjectId, String)>);
 
 /// One of §7.11.4's files as the worker listed it, which the files panel's rows read
 /// (ADR 5301).
@@ -523,6 +529,7 @@ impl Heard {
             })
             .collect::<Result<_, ConfinedError>>()?;
         let screens = Self::screens(confined, &batch.screens)?;
+        let free_texts = Self::free_texts(confined, &batch.free_texts)?;
         Ok(Self {
             selected,
             found,
@@ -539,7 +546,25 @@ impl Heard {
             miniatures,
             previews,
             screens,
+            free_texts,
         })
+    }
+
+    /// [`Query::FreeTextAt`] at each of `asked` (ADR 8429).
+    fn free_texts(
+        confined: &mut Confined,
+        asked: &[(f32, f32)],
+    ) -> Result<Vec<FreeTextAt>, ConfinedError> {
+        asked
+            .iter()
+            .map(|&at| {
+                let found = match confined.query(Query::FreeTextAt { at })? {
+                    Reply::FreeText { annotation, text } => Some((annotation, text)),
+                    _ => None,
+                };
+                Ok((at, found))
+            })
+            .collect()
     }
 
     /// [`Query::Screen`] of each of `asked`, the annotations a picture or a poster is held up over
@@ -648,6 +673,12 @@ impl Heard {
             .is_some_and(|pointed| pointed.at == at && pointed.annotation != Holdable::Unasked)
     }
 
+    /// Whether the worker was asked [`Query::FreeTextAt`] at `at`, whatever it answered: until it
+    /// was, a press there cannot yet be told from a press on the page (ADR 8429).
+    pub(crate) fn asked_free_text_at(&self, at: (f32, f32)) -> bool {
+        self.free_texts.iter().any(|(asked, _)| *asked == at)
+    }
+
     /// The selected text, where anything is selected.
     #[cfg(test)]
     pub(crate) fn selected_text(&self) -> Option<&str> {
@@ -698,6 +729,17 @@ impl Answering for Heard {
                 _ => Answer::None,
             },
             Query::Annotation(holding) => self.holding(holding),
+            // Only a point that was asked, for the pointer's questions' reason: an answer about
+            // another point would put the editor up on the wrong annotation.
+            Query::FreeTextAt { at } => self
+                .free_texts
+                .iter()
+                .find(|(asked, _)| *asked == at)
+                .and_then(|(_, found)| found.as_ref())
+                .map_or(Answer::None, |(annotation, text)| Answer::FreeText {
+                    annotation: *annotation,
+                    text: text.clone(),
+                }),
             // Only the annotations the batch asked about, as the pointer's questions are: a clip
             // started since is placed by the next exchange (ADR 5357).
             Query::Screen(annotation) => self
@@ -845,6 +887,7 @@ mod tests {
             miniatures: Vec::new(),
             previews: Vec::new(),
             screens: Vec::new(),
+            free_texts: Vec::new(),
         };
         let Answer::Selected(selected) = heard.query(Query::Selection) else {
             panic!("a held selection is answered");

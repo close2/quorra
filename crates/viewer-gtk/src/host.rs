@@ -55,7 +55,7 @@ use crate::controls::Placed;
 use viewer_host::panel::{self, Miniatures};
 use viewer_host::trace::{Topic, Trace};
 
-mod annotating;
+pub(crate) mod annotating;
 #[cfg(test)]
 mod archive_in_the_worker;
 mod archiving;

@@ -33,6 +33,10 @@ mod opening;
 /// in-process viewer (ADR 8397).
 mod arranging;
 
+/// `t`'s free text drawn and typed into, and a file carried to a page, through the worker, beside
+/// the in-process viewer (ADR 8429).
+mod annotating;
+
 /// Fields filled and popups opened, against the in-process viewer (ADRs 5141, 5142).
 mod filling;
 

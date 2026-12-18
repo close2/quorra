@@ -268,6 +268,7 @@ public sealed partial class MainWindow : Window
     {
         ChromeLayout shown = chrome.Apply(state, Navigation.IsPaneOpen, panel);
         PermissionsButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
+        AttachButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
         StatusLine.Visibility = shown.Status ? Visibility.Visible : Visibility.Collapsed;
         Navigation.IsPaneToggleButtonVisible = shown.Navigation;
         panels.SetAvailable(shown.Panels, shown.PaneOpen, panel);
@@ -425,6 +426,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_OWED_PREFERENCES:
             case Native.QUORRA_OWED_FRESH_COPY:
             case Native.QUORRA_OWED_TYPING_LANGUAGE:
+            case Native.QUORRA_OWED_FREE_TEXT:
                 dialogs.Enqueue(owed);
                 break;
             case Native.QUORRA_OWED_SCRIPT_WITHDRAWN:
@@ -519,6 +521,22 @@ public sealed partial class MainWindow : Window
                 .Append(',').Append(picture.ShownWidth).Append(',').Append(picture.ShownHeight);
         }
         return at.ToString();
+    }
+
+    // "Attach a file to a page…", the in-process windows' Edit menu entry (ADR 4147): this host's
+    // picker names the file, the library reads it and carries it to the next press on the page,
+    // where §12.5.6.15's annotation goes (ADR 8430). A picker dismissed names nothing.
+    private async void OnAttachToPage(object sender, RoutedEventArgs e)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        StorageFile? chosen = await picker.PickSingleFileAsync();
+        if (chosen is not null)
+        {
+            Commit("a file chosen to attach", open => open.AttachChosen(chosen.Path, true));
+            Area.Focus(FocusState.Programmatic);
+        }
     }
 
     // What a person did to a control, carried to the window, and then what it owes: the controls

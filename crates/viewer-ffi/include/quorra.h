@@ -2308,7 +2308,10 @@ typedef struct quorra_owed quorra_owed;
                                         * the library read nothing, and a host starts the entry on
                                         * its platform's reading, on Windows the window thread's
                                         * keyboard layout (ADR 5181) */
-#define QUORRA_OWED_KIND_COUNT 23u
+#define QUORRA_OWED_FREE_TEXT 23u /* quorra_owed_text: what the free text annotation the person
+                                  * drew or pressed on says now; quorra_window_set_free_text is the
+                                  * answer, null where the editor was closed (ADRs 4148, 8430) */
+#define QUORRA_OWED_KIND_COUNT 24u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2693,6 +2696,13 @@ int32_t quorra_window_focused_annotation(const quorra_window *window, uint32_t *
  * QUORRA_KEY_DELETE deletes. Its outline in device pixels of the viewport, where a drag would put
  * it while one lasts, drawn with a square of side 10 device pixels at each corner. QUORRA_NO_ANSWER
  * where nothing is held. */
+/* The answer to a QUORRA_OWED_FREE_TEXT: what the annotation says next, or null where the editor
+ * was closed. QUORRA_NO_ANSWER where no editor is owed or up (ADR 8430). */
+int32_t quorra_window_set_free_text(quorra_window *window, const char *text);
+/* The file at `path`, chosen in the caller's chooser, read to be attached: into the document, or
+ * where `to_page` carried to the next press on the page, which puts §12.5.6.15's annotation there.
+ * A path that names no file to attach is owed as a sentence (ADRs 4147, 8430). */
+int32_t quorra_window_attach_chosen(quorra_window *window, const char *path, bool to_page);
 int32_t quorra_window_held_annotation(const quorra_window *window, uint32_t *number,
                                       uint16_t *generation, float *quad);
 /* §12.9's traced path while measuring, flat x, y pairs in device pixels of the viewport; none

@@ -282,6 +282,24 @@ internal sealed class WindowDialogs
                     _ => null,
                 });
                 break;
+            case Native.QUORRA_OWED_FREE_TEXT:
+                // ADRs 4148, 8430: the editor on a free text annotation the person drew or pressed
+                // on; the record is what it says now. OK sends what the box holds, Cancel nothing.
+                var freeTextBox = new TextBox
+                {
+                    Text = record.Text,
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    MinHeight = 120,
+                };
+                card.Title = "Free text annotation";
+                card.Content = Stack(Text("What the annotation says:"), freeTextBox);
+                card.PrimaryButtonText = "OK";
+                card.CloseButtonText = "Cancel";
+                card.DefaultButton = ContentDialogButton.Primary;
+                answer = (open, result) =>
+                    open.SetFreeText(result == ContentDialogResult.Primary ? freeTextBox.Text : null);
+                break;
             default:
                 throw new QuorraException($"no dialogue for {Library.OwedName(record.Kind)}");
         }
@@ -302,6 +320,7 @@ internal sealed class WindowDialogs
                 open.AnswerScript(record.Document, Native.QUORRA_SCRIPT_ANSWER_UNANSWERABLE); break;
             case Native.QUORRA_OWED_PRINT: open.PrintFinished(); break;
             case Native.QUORRA_OWED_TYPING_LANGUAGE: open.TypingLanguage(null); break;
+            case Native.QUORRA_OWED_FREE_TEXT: open.SetFreeText(null); break;
         }
     }
 

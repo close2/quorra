@@ -32,6 +32,9 @@ pub(super) struct Arranging {
     /// A press at a point the worker has not yet been asked about, and whether its release has
     /// come too: played to the gesture once the answer crosses.
     pub(super) press_waiting: Option<((f32, f32), bool)>,
+    /// The free text and attachment gestures' waits on the worker, beside the same shared state
+    /// (ADR 8429).
+    pub(super) typing: super::annotating::Typing,
 }
 
 impl ConfinedWindow {

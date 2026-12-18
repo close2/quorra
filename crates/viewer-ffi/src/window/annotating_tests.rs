@@ -1,0 +1,164 @@
+//! `t`'s free text and a file carried to a page in a `quorra_window`, driven through the window's
+//! own key and pointer entry points as the Windows host drives them (ADR 8430): §12.5.6.6's
+//! annotation is made over the rectangle drawn and says what was typed into it (Table 166's
+//! `/Contents`), §12.5.6.15's annotation is put on the page at the press, and none of the presses
+//! reaches the page.
+
+use viewer_core::{Answer, Holding, PointerAction, Query};
+use viewer_host::{Key, Modifiers};
+
+use super::arranging_tests::{agree, bounds, document};
+use super::{ActKind, OwedKind, Window};
+use crate::Status;
+
+/// A window on a page of 300 by 300 points, sized, with nothing the document restricts.
+fn opened(name: &str) -> Window {
+    let path = std::env::temp_dir().join(format!(
+        "quorra-annotating-{name}-{}.pdf",
+        std::process::id()
+    ));
+    document(&path);
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(400, 400, 1.0).expect("resize");
+    let _ = window.take_owed();
+    window
+}
+
+/// The point `(u, v)` of page one's default user space, in device pixels of the viewport.
+fn on_page(window: &Window, (u, v): (f32, f32)) -> (f32, f32) {
+    let Answer::Geometry(geometry) = window.state.viewer.query(Query::PageGeometry(0)) else {
+        panic!("page one is shown");
+    };
+    (
+        geometry.origin.0 + u * geometry.scale,
+        geometry.origin.1 + (geometry.page.height - v) * geometry.scale,
+    )
+}
+
+/// What the editor the window owes says, where it owes one.
+fn editor_owed(window: &mut Window) -> Option<String> {
+    let owed = window.take_owed();
+    (0..owed.len())
+        .find(|&index| owed.kind(index) == Some(OwedKind::FreeText))
+        .map(|index| owed.text(index).expect("the editor's text").to_owned())
+}
+
+/// What the window owed to say, joined.
+fn said(window: &mut Window) -> String {
+    let owed = window.take_owed();
+    (0..owed.len())
+        .filter(|&index| owed.kind(index) == Some(OwedKind::Said))
+        .filter_map(|index| owed.text(index).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// **`t` through the key table, then a drag, makes the annotation over the rectangle and owes its
+/// editor**; the answer is what it says, and a press on it owes the editor again on that text.
+#[test]
+fn a_free_text_is_drawn_typed_and_typed_again_through_the_window() {
+    let mut window = opened("free-text");
+    assert!(matches!(
+        window.press(Key::T, Modifiers::NONE).0,
+        ActKind::Nothing
+    ));
+    assert!(window.state.showing.annotating.is_armed());
+    let from = on_page(&window, (180.0, 280.0));
+    let to = on_page(&window, (280.0, 200.0));
+    let middle = (f32::midpoint(from.0, to.0), f32::midpoint(from.1, to.1));
+    assert!(!window.pointer(from, PointerAction::Pressed));
+    assert!(!window.pointer(to, PointerAction::Dragged));
+    assert!(!window.pointer(to, PointerAction::Released));
+    assert!(!window.state.showing.annotating.is_armed());
+    assert_eq!(editor_owed(&mut window).as_deref(), Some(""));
+    let Answer::Annotation { quad, .. } = window
+        .state
+        .viewer
+        .query(Query::Annotation(Holding::At(middle)))
+    else {
+        panic!("the free text annotation is on the page");
+    };
+    let expected = (from.0, from.1, to.0, to.1);
+    assert!(
+        agree(bounds(quad), expected),
+        "{:?} spans the drag {expected:?}",
+        bounds(quad)
+    );
+
+    window
+        .free_text_typed(Some("typed through the window"))
+        .expect("the editor was owed");
+    let Answer::FreeText { text, .. } = window.state.viewer.query(Query::FreeTextAt { at: middle })
+    else {
+        panic!("the annotation answers at its middle");
+    };
+    assert_eq!(text, "typed through the window");
+
+    assert!(!window.pointer(middle, PointerAction::Pressed));
+    assert!(!window.pointer(middle, PointerAction::Released));
+    assert_eq!(
+        editor_owed(&mut window).as_deref(),
+        Some("typed through the window")
+    );
+    window.free_text_typed(None).expect("the editor was up");
+    assert_eq!(window.free_text_typed(None), Err(Status::NoAnswer));
+}
+
+/// **A file the caller's chooser named is read here and carried to the next press**, where
+/// §12.5.6.15's annotation is put; one for the document goes into §7.7.4's tree at once; a path
+/// that names no file is said and carries nothing.
+#[test]
+fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
+    let mut window = opened("attach");
+    window.attach_chosen(&std::env::temp_dir(), true);
+    assert!(said(&mut window).contains("is not a file"));
+    assert!(!window.state.showing.annotating.is_armed());
+
+    let dirty =
+        |window: &Window| matches!(window.state.viewer.query(Query::Dirty), Answer::Dirty(true));
+    let file = std::env::temp_dir().join(format!("quorra-carried-{}.txt", std::process::id()));
+    std::fs::write(&file, b"carried by the window\n").expect("the test's file writes");
+    window.attach_chosen(&file, true);
+    assert!(window.state.showing.annotating.is_armed());
+    assert!(!dirty(&window), "nothing is placed before the press");
+    let at = on_page(&window, (220.0, 60.0));
+    assert!(!window.pointer(at, PointerAction::Pressed));
+    assert!(!window.pointer(at, PointerAction::Released));
+    assert!(!window.state.showing.annotating.is_armed());
+    // §12.5.6.15's file is the annotation's rather than §7.7.4's tree's, so the press is seen in
+    // the edit log and on the page rather than in `Query::Attachments`' list.
+    assert!(dirty(&window), "the press placed the file");
+    assert_eq!(
+        viewer_host::attaching::detachable(&window.state.viewer),
+        Vec::<String>::new()
+    );
+    let placed = [(4.0, 4.0), (4.0, -4.0), (-4.0, 4.0), (-4.0, -4.0)]
+        .into_iter()
+        .any(|(dx, dy)| {
+            matches!(
+                window
+                    .state
+                    .viewer
+                    .query(Query::Annotation(Holding::At((at.0 + dx, at.1 + dy)))),
+                Answer::Annotation { .. }
+            )
+        });
+    assert!(placed, "the file attachment annotation is at the press");
+
+    let _ = std::fs::remove_file(&file);
+    // Another name: the annotation's file already holds this one, and §7.9.6's keys do not overlap.
+    let filed = std::env::temp_dir().join(format!("quorra-filed-{}.txt", std::process::id()));
+    std::fs::write(&filed, b"filed by the window\n").expect("the test's file writes");
+    window.attach_chosen(&filed, false);
+    let _ = std::fs::remove_file(&filed);
+    let name = filed
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .expect("the test's file has a name");
+    assert_eq!(
+        viewer_host::attaching::detachable(&window.state.viewer),
+        vec![name],
+        "a file for the document is filed in its tree at once"
+    );
+}

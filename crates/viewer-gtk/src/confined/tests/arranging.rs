@@ -23,7 +23,7 @@ use crate::confined::ConfinedWindow;
 const NOTE: ObjectId = ObjectId::new(5, 0);
 
 /// One page of 300 by 300 points with one text note of the producer's over [100 100 160 160].
-fn a_page_with_a_note() -> Vec<u8> {
+pub(super) fn a_page_with_a_note() -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -54,7 +54,7 @@ fn a_page_with_a_note() -> Vec<u8> {
 }
 
 /// `key` with no modifier, as the reader presses it.
-fn press_key(window: &Rc<RefCell<ConfinedWindow>>, key: gtk4::gdk::Key) {
+pub(super) fn press_key(window: &Rc<RefCell<ConfinedWindow>>, key: gtk4::gdk::Key) {
     window
         .borrow_mut()
         .pressed(key, gtk4::gdk::ModifierType::empty());
@@ -62,7 +62,7 @@ fn press_key(window: &Rc<RefCell<ConfinedWindow>>, key: gtk4::gdk::Key) {
 
 /// The pointer at `at` (device pixels) told to the confined window alone, in its logical pixels as
 /// GTK would: in `e`'s mode no pointer command reaches either viewer.
-fn pointer(window: &Rc<RefCell<ConfinedWindow>>, at: (f32, f32), action: PointerAction) {
+pub(super) fn pointer(window: &Rc<RefCell<ConfinedWindow>>, at: (f32, f32), action: PointerAction) {
     let scale = f64::from(window.borrow().viewport.map_or(1.0, |viewport| viewport.2));
     window
         .borrow_mut()
@@ -70,7 +70,7 @@ fn pointer(window: &Rc<RefCell<ConfinedWindow>>, at: (f32, f32), action: Pointer
 }
 
 /// Turns the loop until the worker is idle and `done` holds of what it last answered.
-fn answered(
+pub(super) fn answered(
     window: &Rc<RefCell<ConfinedWindow>>,
     what: &str,
     done: impl Fn(&ConfinedWindow) -> bool,
@@ -78,6 +78,40 @@ fn answered(
     turn_until(window, what, |window| {
         window.worker.as_ref().is_some_and(|worker| !worker.busy) && done(window)
     });
+}
+
+/// The pointer hovered at `at` until the worker has answered about it and `done` holds.
+///
+/// The X server's own pointer may lie over the page area, and a crossing it sends — a leave,
+/// which forgets the point — moves the window's pointer away from the test's; the hover is then
+/// told again, as a person's hand would be, rather than the answer waited for about a point
+/// nobody is asked about.
+pub(super) fn hovered(
+    window: &Rc<RefCell<ConfinedWindow>>,
+    at: (f32, f32),
+    what: &str,
+    done: impl Fn(&ConfinedWindow) -> bool,
+) {
+    let began = std::time::Instant::now();
+    let context = gtk4::glib::MainContext::default();
+    loop {
+        if window.borrow().pointer != Some(at) {
+            pointer(window, at, PointerAction::Moved);
+        }
+        {
+            let shown = window.borrow();
+            if shown.worker.as_ref().is_some_and(|worker| !worker.busy) && done(&shown) {
+                return;
+            }
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_mins(2),
+            "the confined window never {what}"
+        );
+        if !context.iteration(false) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
 }
 
 /// Where the note is, as `answering` says.
@@ -89,10 +123,10 @@ fn quad(answering: &dyn Answering) -> Option<[f32; 8]> {
 }
 
 /// `(left, top, right, bottom)`, in device pixels of the viewport.
-type Bounds = (f32, f32, f32, f32);
+pub(super) type Bounds = (f32, f32, f32, f32);
 
 /// The [`Bounds`] of a quadrilateral.
-fn bounds(quad: [f32; 8]) -> Bounds {
+pub(super) fn bounds(quad: [f32; 8]) -> Bounds {
     let corners = quad.as_chunks::<2>().0;
     corners.iter().fold(
         (
@@ -108,7 +142,7 @@ fn bounds(quad: [f32; 8]) -> Bounds {
 }
 
 /// Whether two boxes agree to a hundredth of a device pixel.
-fn agree(a: Bounds, b: Bounds) -> bool {
+pub(super) fn agree(a: Bounds, b: Bounds) -> bool {
     [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)]
         .iter()
         .all(|(x, y)| (x - y).abs() < 1e-2)
@@ -186,10 +220,12 @@ fn a_note_is_held_moved_and_deleted_through_the_worker() {
             .asked_what_is_held_at(window.pointer.unwrap_or_default())
     });
     let moved_middle = (middle.0 + 30.0, middle.1 + 12.0);
-    pointer(&window, moved_middle, PointerAction::Moved);
-    answered(&window, "answered about where the note was", |window| {
-        window.heard.asked_what_is_held_at(moved_middle)
-    });
+    hovered(
+        &window,
+        moved_middle,
+        "answered about where the note was",
+        |window| window.heard.asked_what_is_held_at(moved_middle),
+    );
     assert!(matches!(
         window
             .borrow()
@@ -212,10 +248,12 @@ fn a_note_is_held_moved_and_deleted_through_the_worker() {
 fn a_corner_dragged_resizes_through_the_worker_as_in_process() {
     let (window, mut viewer, (left, top, right, bottom)) = arranging("arranging-resize");
     let middle = (f32::midpoint(left, right), f32::midpoint(top, bottom));
-    pointer(&window, middle, PointerAction::Moved);
-    answered(&window, "answered about the note's middle", |window| {
-        window.heard.asked_what_is_held_at(middle)
-    });
+    hovered(
+        &window,
+        middle,
+        "answered about the note's middle",
+        |window| window.heard.asked_what_is_held_at(middle),
+    );
     pointer(&window, middle, PointerAction::Pressed);
     assert!(
         window.borrow().arranging.press_waiting.is_none(),

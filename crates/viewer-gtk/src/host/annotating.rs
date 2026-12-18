@@ -47,35 +47,12 @@ impl Host {
 
     /// `gtk4::FileDialog`, whose file [`Self::attach_chosen`] reads.
     fn choose_a_file_to_attach(&self, to_page: bool) {
-        let files = if to_page {
-            Files::AttachToPage
-        } else {
-            Files::AttachToDocument
-        };
-        let dialog = gtk4::FileDialog::new();
-        dialog.set_title(files.title());
-        dialog.set_modal(true);
-        if let Some(directory) = self
-            .state
-            .showing
-            .directory
-            .as_deref()
-            .filter(|directory| !directory.as_os_str().is_empty())
-        {
-            dialog.set_initial_folder(Some(&gio::File::for_path(directory)));
-        }
         let me = self.me.clone();
-        dialog.open(
-            Some(&self.ui.window),
-            gio::Cancellable::NONE,
-            move |chosen| {
-                // A dismissal is `Err` as much as a failure is, and either way there is no file.
-                if let Ok(file) = chosen
-                    && let Some(path) = file.path()
-                {
-                    with(&me, |host| host.attach_chosen(&path, to_page));
-                }
-            },
+        choose_a_file_to_attach(
+            self.ui.window.upcast_ref(),
+            to_page,
+            self.state.showing.directory.as_deref(),
+            move |path| with(&me, |host| host.attach_chosen(&path, to_page)),
         );
     }
 
@@ -162,7 +139,8 @@ impl Host {
         }
     }
 
-    /// A `GtkTextView` on what `annotation` says now; its text, accepted, is what it says next.
+    /// [`free_text_editor`] on what `annotation` says now; its text, accepted, is what it says
+    /// next.
     fn edit_free_text(&mut self, annotation: ObjectId, text: &str) {
         self.state.trace.say(
             Topic::Events,
@@ -171,32 +149,12 @@ impl Host {
                 annotation.number, annotation.generation
             ),
         );
-        let dialog = gtk4::Window::new();
-        dialog.set_title(Some("Free text annotation"));
-        dialog.set_modal(true);
-        dialog.set_transient_for(Some(&self.ui.window));
-        dialog.set_default_size(420, 220);
-        let column = framed();
-        column.append(&gtk4::Label::new(Some("What the annotation says:")));
-        let view = gtk4::TextView::new();
-        view.set_wrap_mode(gtk4::WrapMode::WordChar);
-        view.set_vexpand(true);
-        view.buffer().set_text(text);
-        column.append(&view);
         let me = self.me.clone();
-        let accept = gtk4::Button::with_label("OK");
-        let (dialogue, typed) = (dialog.clone(), view.buffer());
-        accept.connect_clicked(move |_| {
-            let (start, end) = typed.bounds();
-            let command = annotating::set_free_text(annotation, &typed.text(&start, &end, false));
-            with(&me, |host| host.dispatch(command));
-            dialogue.close();
+        free_text_editor(self.ui.window.upcast_ref(), text, move |typed| {
+            with(&me, |host| {
+                host.dispatch(annotating::set_free_text(annotation, &typed));
+            });
         });
-        column.append(&buttons(&dialog, &accept));
-        dialog.set_child(Some(&column));
-        closes_on_escape(&dialog);
-        dialog.present();
-        view.grab_focus();
     }
 
     /// A drop of `uri` on the window: a file on this machine opens beside the document in front,
@@ -249,6 +207,71 @@ pub(super) fn take_drops(window: &gtk4::ApplicationWindow, me: &Weak<RefCell<Hos
         true
     });
     window.add_controller(target);
+}
+
+/// `gtk4::FileDialog` for a file to attach — to a page where `to_page`, else to the document —
+/// opening in `directory` where there is one, and the path a person chose handed to `chosen`.
+///
+/// The dialogue is this process's in both GTK windows: in the confined one it is the broker's, and
+/// the worker is given the file's bytes rather than its path (CLAUDE.md principle 3, ADR 8429).
+pub(crate) fn choose_a_file_to_attach(
+    parent: &gtk4::Window,
+    to_page: bool,
+    directory: Option<&Path>,
+    chosen: impl FnOnce(PathBuf) + 'static,
+) {
+    let files = if to_page {
+        Files::AttachToPage
+    } else {
+        Files::AttachToDocument
+    };
+    let dialog = gtk4::FileDialog::new();
+    dialog.set_title(files.title());
+    dialog.set_modal(true);
+    if let Some(directory) = directory.filter(|directory| !directory.as_os_str().is_empty()) {
+        dialog.set_initial_folder(Some(&gio::File::for_path(directory)));
+    }
+    dialog.open(Some(parent), gio::Cancellable::NONE, move |answer| {
+        // A dismissal is `Err` as much as a failure is, and either way there is no file.
+        if let Ok(file) = answer
+            && let Some(path) = file.path()
+        {
+            chosen(path);
+        }
+    });
+}
+
+/// A `GtkTextView` on `text`, what a free text annotation says now; what is in it when OK is
+/// pressed is handed to `accepted`, which sends `Edit::SetFreeText` (ADR 4148).
+pub(crate) fn free_text_editor(
+    parent: &gtk4::Window,
+    text: &str,
+    accepted: impl Fn(String) + 'static,
+) {
+    let dialog = gtk4::Window::new();
+    dialog.set_title(Some("Free text annotation"));
+    dialog.set_modal(true);
+    dialog.set_transient_for(Some(parent));
+    dialog.set_default_size(420, 220);
+    let column = framed();
+    column.append(&gtk4::Label::new(Some("What the annotation says:")));
+    let view = gtk4::TextView::new();
+    view.set_wrap_mode(gtk4::WrapMode::WordChar);
+    view.set_vexpand(true);
+    view.buffer().set_text(text);
+    column.append(&view);
+    let accept = gtk4::Button::with_label("OK");
+    let (dialogue, typed) = (dialog.clone(), view.buffer());
+    accept.connect_clicked(move |_| {
+        let (start, end) = typed.bounds();
+        accepted(typed.text(&start, &end, false).into());
+        dialogue.close();
+    });
+    column.append(&buttons(&dialog, &accept));
+    dialog.set_child(Some(&column));
+    closes_on_escape(&dialog);
+    dialog.present();
+    view.grab_focus();
 }
 
 /// A dialogue's column, with the margins the other dialogues of this window have.

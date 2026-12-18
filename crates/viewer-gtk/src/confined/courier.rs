@@ -80,6 +80,10 @@ pub(crate) struct Batch {
     /// held at the pointer's point, and where the held one is, are asked after the commands
     /// (ADR 8397).
     pub holding: Hold,
+    /// The points `Query::FreeTextAt` is asked about after the commands: the middle of a
+    /// rectangle just drawn, whose annotation the editor is put up on, and the pointer's point once
+    /// this window has made a free text annotation a press could type into again (ADR 8429).
+    pub free_texts: Vec<(f32, f32)>,
 }
 
 /// What a batch asks about an annotation a person takes hold of (ADR 8397).

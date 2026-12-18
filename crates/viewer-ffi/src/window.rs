@@ -34,6 +34,9 @@
 //! chooser, a script's question and a print let through — are records the caller answers, the
 //! window asking each as every window asks it (ADR 2121).
 
+mod annotating;
+#[cfg(test)]
+mod annotating_tests;
 #[cfg(test)]
 mod archive_tests;
 mod arranging;
@@ -553,6 +556,12 @@ impl Window {
             self.settle();
             return false;
         }
+        // §12.5.6.6's rectangle and §12.5.6.15's file take the press while one is armed, and a
+        // press on a free text annotation this session added goes back into it (ADRs 4148, 8430).
+        if self.annotate(at, action) {
+            self.settle();
+            return false;
+        }
         if self.state.showing.measuring.is_on() {
             if matches!(action, viewer_core::PointerAction::Pressed) {
                 self.measure(at);
@@ -1057,6 +1066,8 @@ impl Window {
             // An annotation already on the page is held, moved, resized and deleted by
             // `viewer_host::Annotating`'s gesture, carried out here (ADR 8398).
             WindowAct::Arrange => self.toggle_arranging(),
+            // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
+            WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
@@ -1068,7 +1079,6 @@ impl Window {
             | WindowAct::Panel
             | WindowAct::Restrictions
             | WindowAct::Notices
-            | WindowAct::FreeText
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument => return ActKind::of(act),

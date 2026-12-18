@@ -104,11 +104,15 @@ pub enum OwedKind {
     /// elsewhere starts the entry on its own reading — on Windows, the window thread's keyboard
     /// layout, which the library does not read (ADR 5181).
     TypingLanguage = 22,
+    /// §12.5.6.6's editor, on a free text annotation the person has just drawn or pressed on to
+    /// type into again: `quorra_owed_text` is what it says now, and `quorra_window_set_free_text`
+    /// is the answer — what it says next, or null where the editor was closed (ADRs 4148, 8430).
+    FreeText = 23,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 23;
+    pub const COUNT: u32 = 24;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -143,6 +147,7 @@ impl OwedKind {
             20 => Self::Preferences,
             21 => Self::FreshCopy,
             22 => Self::TypingLanguage,
+            23 => Self::FreeText,
             _ => return None,
         })
     }
@@ -174,6 +179,7 @@ impl OwedKind {
             Self::Preferences => "preferences\0",
             Self::FreshCopy => "fresh-copy\0",
             Self::TypingLanguage => "typing language\0",
+            Self::FreeText => "free text\0",
         }
     }
 }
@@ -260,6 +266,8 @@ pub(crate) enum Owed {
     FreshCopy(String),
     /// The language question's words.
     TypingLanguage(String),
+    /// The free text editor, on what the annotation says now.
+    FreeText(String),
 }
 
 impl Owed {
@@ -290,6 +298,7 @@ impl Owed {
             Self::Preferences(_) => OwedKind::Preferences,
             Self::FreshCopy(_) => OwedKind::FreshCopy,
             Self::TypingLanguage(_) => OwedKind::TypingLanguage,
+            Self::FreeText(_) => OwedKind::FreeText,
         }
     }
 
@@ -306,6 +315,7 @@ impl Owed {
             | Self::Preferences(text)
             | Self::FreshCopy(text)
             | Self::TypingLanguage(text)
+            | Self::FreeText(text)
             | Self::Password { words: text, .. }
             | Self::Script { title: text, .. }
             | Self::Print { words: text, .. }

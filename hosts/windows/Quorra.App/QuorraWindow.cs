@@ -347,6 +347,14 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void TypingLanguage(string? answer) =>
         Library.Check("quorra_window_typing_language", Native.quorra_window_typing_language(handle, answer));
 
+    /// <summary>The answer to a FREE_TEXT record: what the free text annotation says next, or null where the editor was closed and nothing is sent (ADR 8430).</summary>
+    internal void SetFreeText(string? text) =>
+        Library.Check("quorra_window_set_free_text", Native.quorra_window_set_free_text(handle, text));
+
+    /// <summary>The file at <paramref name="path"/>, chosen in this host's picker, read by the library to be attached: carried to the next press on the page where <paramref name="toPage"/>, else into the document (ADRs 4147, 8430).</summary>
+    internal void AttachChosen(string path, bool toPage) =>
+        Library.Check("quorra_window_attach_chosen", Native.quorra_window_attach_chosen(handle, path, toPage));
+
     /// <summary>The default answer to a FRESH_COPY record: the copy under the document's own handler is written beside the document (ADR 4219).</summary>
     internal void FreshCopy() =>
         Library.Check("quorra_window_fresh_copy", Native.quorra_window_fresh_copy(handle));
@@ -921,5 +929,6 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         or Native.QUORRA_OWED_PRINT
         or Native.QUORRA_OWED_PREFERENCES
         or Native.QUORRA_OWED_FRESH_COPY
-        or Native.QUORRA_OWED_TYPING_LANGUAGE;
+        or Native.QUORRA_OWED_TYPING_LANGUAGE
+        or Native.QUORRA_OWED_FREE_TEXT;
 }

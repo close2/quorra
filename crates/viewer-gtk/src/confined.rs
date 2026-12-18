@@ -116,6 +116,7 @@ use viewer_device::renderer::ReadBack;
 use viewer_host::drawing::{DrawRequest, Drawing, Finished, PageLane, SETTLE};
 use viewer_host::trace::{Topic, Trace};
 
+mod annotating;
 mod archiving;
 mod arranging;
 mod asking;
@@ -742,6 +743,7 @@ impl ConfinedWindow {
             }
         });
         area.add_controller(drag);
+        Self::offer_files(this, area);
     }
 
     /// The commands that open the document in a new worker: the reader's words and levels first,
@@ -877,6 +879,7 @@ impl ConfinedWindow {
             pointer: self.pointer,
             screens: self.screens_asked.clone(),
             holding: self.holding(),
+            free_texts: Vec::new(),
             dirty: false,
             panels: false,
             reading: false,
@@ -968,6 +971,7 @@ impl ConfinedWindow {
     fn send_held(&mut self) {
         let screens = self.screens_held_up();
         let holding = self.holding();
+        let free_texts = self.free_texts_asked();
         let Some(worker) = self.worker.as_mut() else {
             return;
         };
@@ -988,6 +992,7 @@ impl ConfinedWindow {
             previews: self.side.wanted_previews.borrow().iter().cloned().collect(),
             screens: screens.clone(),
             holding,
+            free_texts,
         };
         if worker.asks.send(batch).is_err() {
             // The courier has ended; what it said on the way out is in `told`, and `look` takes it.
@@ -1074,6 +1079,11 @@ impl ConfinedWindow {
                 self.toggle_arranging();
                 return true;
             }
+            // `viewer_host::WindowAct::FreeText`'s key, unshifted as the table binds it (ADR 8429).
+            Key::t => {
+                self.toggle_free_text();
+                return true;
+            }
             Key::Delete | Key::KP_Delete => {
                 self.delete_held();
                 return true;
@@ -1140,8 +1150,17 @@ impl ConfinedWindow {
             self.arrange(at, action);
             return;
         }
+        // A free text drawn or typed into again, or a carried file placed (ADR 8429).
+        if self.annotate(at, (x, y), action) {
+            return;
+        }
+        self.give_the_page(at, (x, y), action);
+    }
+
+    /// A pointer event that is the page's: an open note's, or the worker viewer's.
+    fn give_the_page(&mut self, at: (f32, f32), logical: (f64, f64), action: PointerAction) {
         self.pointer = Some(at);
-        if self.a_note_takes(at, (x, y), action) {
+        if self.a_note_takes(at, logical, action) {
             return;
         }
         if action == PointerAction::Pressed {
@@ -1385,6 +1404,7 @@ impl ConfinedWindow {
         } = exchanged;
         self.heard = heard;
         self.play_the_waiting_press();
+        self.after_the_answers();
         // Before the events: `Event::Printing` opens the dialogue on what this carried.
         self.print_answered(printing);
         self.mark();

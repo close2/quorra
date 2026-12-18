@@ -17,7 +17,7 @@ use crate::Status;
 const NOTE: ObjectId = ObjectId::new(5, 0);
 
 /// One page of 300 by 300 points with one text note of the producer's over [100 100 160 160].
-fn document(path: &std::path::Path) {
+pub(super) fn document(path: &std::path::Path) {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -77,7 +77,7 @@ fn quad(window: &Window) -> Option<[f32; 8]> {
 }
 
 /// `(left, top, right, bottom)` of a quadrilateral.
-fn bounds(quad: [f32; 8]) -> (f32, f32, f32, f32) {
+pub(super) fn bounds(quad: [f32; 8]) -> (f32, f32, f32, f32) {
     let corners = quad.as_chunks::<2>().0;
     corners.iter().fold(
         (
@@ -93,7 +93,7 @@ fn bounds(quad: [f32; 8]) -> (f32, f32, f32, f32) {
 }
 
 /// Whether two boxes agree to a hundredth of a device pixel.
-fn agree(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+pub(super) fn agree(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)]
         .iter()
         .all(|(x, y)| (x - y).abs() < 1e-2)

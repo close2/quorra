@@ -380,11 +380,14 @@ with `quorra_pointer`, and a host of a whole window, as the Windows host of
 GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
 its other window does; `quorra-confined`'s
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no
-drag. No host computes a character. One mode takes the press before the selection does: with `e`'s
-arranging mode on, a press and its drag are an annotation held, moved or resized
-(`viewer_host::Annotating`, `Query::Annotation`, ADR 8389), and no `Command::Pointer` anchors a
-selection until the mode is left — in every window, the confined one over its worker's answers
-(ADR 8397) and a `quorra_window` for its caller (ADR 8398) included.
+drag. No host computes a character. Two gestures take the press before the selection does, both
+kept by `viewer_host::Annotating`. With `e`'s arranging mode on, a press and its drag are an
+annotation held, moved or resized (`Query::Annotation`, ADR 8389). With `t`'s rectangle armed or a
+chosen file carried, the press and its drag are §12.5.6.6's free text drawn or §12.5.6.15's icon
+placed, and a press on a free text annotation this session made puts its editor up
+(`Query::FreeTextAt`, ADR 4148). Neither sends a `Command::Pointer` that anchors a selection — in
+every window, the confined one over its worker's answers (ADRs 8397, 8429) and a `quorra_window` for
+its caller (ADRs 8398, 8430) included.
 
 1. **The press anchors an empty selection.** `crates/viewer-core/src/viewer/pointer.rs::pointer`
    asks where in the text the point lands *before* anything the press changes — §12.5.5's down
@@ -474,7 +477,8 @@ flowchart TD
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
 `crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
-ADR 7149, ADR 7189, ADR 7213, ADR 7286 and ADR 8165. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429
+and ADR 8430. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

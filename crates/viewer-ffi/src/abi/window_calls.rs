@@ -2092,6 +2092,57 @@ pub unsafe extern "C" fn quorra_window_held_annotation(
     }
 }
 
+/// The answer to a `QUORRA_OWED_FREE_TEXT`: what the annotation says next, as
+/// `viewer_core::Edit::SetFreeText`, or null where the editor was closed and nothing is sent
+/// (ADR 8430). `QUORRA_NO_ANSWER` where no editor is owed or up.
+///
+/// # Safety
+///
+/// See the module documentation. `text` is null or NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_set_free_text(
+    window: *mut Window,
+    text: *const c_char,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    let Ok(typed) = owned_text(text) else {
+        return Status::NotUtf8.code();
+    };
+    match window.free_text_typed(typed.as_deref()) {
+        Ok(()) => Status::Ok.code(),
+        Err(status) => status.code(),
+    }
+}
+
+/// The file at `path`, chosen in the caller's file chooser, read to be attached: into the document,
+/// or where `to_page` carried to the next press on the page, which puts §12.5.6.15's annotation
+/// there (ADRs 4147, 8430). A path that names no file to attach, or one over the limit, is owed as
+/// a sentence.
+///
+/// # Safety
+///
+/// See the module documentation. `path` is NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_attach_chosen(
+    window: *mut Window,
+    path: *const c_char,
+    to_page: bool,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    match owned_text(path) {
+        Ok(Some(path)) => {
+            window.attach_chosen(std::path::Path::new(&path), to_page);
+            Status::Ok.code()
+        }
+        Ok(None) => Status::NullArgument.code(),
+        Err(()) => Status::NotUtf8.code(),
+    }
+}
+
 /// §12.9's traced path while measuring, in device pixels of the viewport as flat `x, y` pairs,
 /// drawn over the page on a repaint whose marks changed; none while the mode is off (ADR 2168).
 /// Two-call idiom over `float`s: `needed` is twice the points.
