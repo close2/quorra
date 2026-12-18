@@ -559,6 +559,13 @@ impl Graph {
             None => Some(value),
         }
     }
+
+    /// Whether an object is an embedded file stream or a `DPart` node, which §F.3.10 places in
+    /// categories of their own, so that no other category's walk claims one.
+    fn reserved_by_default(&self, index: usize) -> bool {
+        self.embedded.get(index).copied().unwrap_or(true)
+            || self.dpart.get(index).copied().unwrap_or(true)
+    }
 }
 
 /// Every reference inside `value`, with how each was reached, and the `/EF` and `/RF` entries of
@@ -1376,13 +1383,55 @@ struct Placement {
     roots: Vec<(Category, Vec<usize>)>,
 }
 
+/// What §F.3.7's page walks stop at, and what part 9's page tree holds, fixed before either runs.
+#[derive(Debug)]
+struct Boundaries {
+    /// The catalog.
+    root: usize,
+    /// Whether an object is one of the plan's pages.
+    is_page: Vec<bool>,
+    /// §7.7.3.2's page tree nodes, in the order a walk down `/Kids` meets them.
+    nodes: Vec<usize>,
+    /// Whether an object is one of `nodes`.
+    is_node: Vec<bool>,
+    /// Whether an object is one of part 4's.
+    in_part4: Vec<bool>,
+}
+
+/// What §F.3.7's page walks found, before any of it is claimed for parts 6 to 8.
+#[derive(Debug)]
+struct Walks {
+    /// Each page's walk: every object it reaches and the stage that first reached it.
+    closures: Vec<Vec<(usize, Stage)>>,
+    /// Each page's content stream objects.
+    contents: Vec<Vec<usize>>,
+    /// Whether the first page's walk reaches an object.
+    first_reach: Vec<bool>,
+    /// `None`: reached by no other page; `Some(Some(p))`: by page `p` alone; `Some(None)`: by two
+    /// or more.
+    #[expect(
+        clippy::option_option,
+        reason = "no other page, one page and two or more are the three answers parts 6 to 8 \
+                  ask of an object, and `flatten` reads them as part 6 asks"
+    )]
+    others: Vec<Option<Option<usize>>>,
+}
+
+/// Claims an object for a list, unless an earlier claim already took it.
+fn claim(index: usize, claimed: &mut [bool], list: &mut Vec<usize>) {
+    if let Some(flag) = claimed.get_mut(index)
+        && !*flag
+    {
+        *flag = true;
+        list.push(index);
+    }
+}
+
 /// Assigns every object to its part, in §F.3's order.
-#[expect(
-    clippy::too_many_lines,
-    reason = "F.3.5 to F.3.10 are one ordered sequence of claims, each depending on what the \
-              ones before it took; splitting it would scatter the order across functions that \
-              only make sense in this one"
-)]
+///
+/// F.3.5 to F.3.10 are one ordered sequence of claims, each depending on what the ones before it
+/// took, so the order is this function's body and each step is a function of its own: part 4, the
+/// page walks, parts 6 to 8, the outline where §F.3.7 puts it, and part 9.
 fn place(
     graph: &Graph,
     root: usize,
@@ -1408,42 +1457,122 @@ fn place(
             *flag = true;
         }
     }
+    let (nodes, is_node) = page_tree_nodes(graph, root, &is_page);
+    let part4 = part_four(graph, root, &is_page, &is_node, &mut claimed);
+    let mut in_part4 = vec![false; count];
+    for index in &part4 {
+        if let Some(flag) = in_part4.get_mut(*index) {
+            *flag = true;
+        }
+    }
+    let boundaries = Boundaries {
+        root,
+        is_page,
+        nodes,
+        is_node,
+        in_part4,
+    };
 
-    // §7.7.3.2's tree nodes, walked down `/Kids` from the catalog's `/Pages`: §F.3.7 excludes
-    // "page tree nodes" from every page's objects, and §F.3.10 places "[t]he page tree" in part 9.
-    let mut nodes: Vec<usize> = Vec::new();
-    let mut is_node = vec![false; count];
-    {
-        let mut stack: Vec<usize> = graph.targets(graph.entry(root, "Pages"));
-        stack.reverse();
-        while let Some(node) = stack.pop() {
-            if is_page.get(node).copied().unwrap_or(true)
-                || is_node.get(node).copied().unwrap_or(true)
-            {
-                continue;
-            }
-            if let Some(flag) = is_node.get_mut(node) {
-                *flag = true;
-            }
-            nodes.push(node);
-            let mut kids = graph.targets(graph.entry_resolved(node, "Kids"));
-            kids.reverse();
-            stack.extend(kids);
+    // §F.3.7's page walks.
+    let mut seen = Seen::new(count);
+    let walks = walk_pages(graph, &boundaries, pages, first, reentries, &mut seen)?;
+
+    // Part 6: the first page's own objects, in its walk's order, then the ones another page uses.
+    let first_closure = walks.closures.get(first).cloned().unwrap_or_default();
+    let mut first_private = Vec::new();
+    let mut first_shared = Vec::new();
+    for (index, _) in &first_closure {
+        if walks.others.get(*index).copied().flatten().is_none() {
+            claim(*index, &mut claimed, &mut first_private);
+        } else {
+            claim(*index, &mut claimed, &mut first_shared);
         }
     }
 
-    // §F.3.5's part 4: the catalog, and "the values of the following entries if they are present
-    // and are indirect objects".
-    let claim = |index: usize, claimed: &mut Vec<bool>, list: &mut Vec<usize>| {
-        if let Some(flag) = claimed.get_mut(index)
-            && !*flag
+    // §F.3.7: "The entire outline hierarchy, if the value of the PageMode entry in the catalog
+    // dictionary is UseOutlines."
+    let use_outlines = graph
+        .entry_resolved(root, "PageMode")
+        .and_then(Object::as_name)
+        .is_some_and(|name| name.as_bytes() == b"UseOutlines");
+    let outline_present = graph
+        .entry_resolved(root, "Outlines")
+        .is_some_and(|value| value.as_dict().is_some());
+    let reserved_default = |target: usize| graph.reserved_by_default(target);
+
+    let (sections, shared) = parts_seven_and_eight(
+        graph,
+        &boundaries,
+        pages,
+        first,
+        &walks,
+        &mut claimed,
+        &mut seen,
+    );
+    placement.sections = sections;
+    placement.shared = shared;
+    // Claimed only now, so that an object some page reaches stays that page's; it is still
+    // written in part 6, where §F.3.7 puts it.
+    if use_outlines && outline_present {
+        let outline = outline_claim(graph, root, &mut claimed, &reserved_default, &mut seen);
+        first_private.extend(outline.iter().copied());
+        placement.outline_in_first_page = Some(outline);
+    }
+    placement.closures = walks.closures;
+    placement.contents = walks.contents;
+    placement.part4 = part4;
+    placement.first_private = first_private;
+    placement.first_shared = first_shared;
+
+    placement.nine = part_nine(
+        graph,
+        &boundaries,
+        info,
+        outline_present && !use_outlines,
+        &mut claimed,
+        &mut seen,
+        &mut placement,
+    );
+    Ok(placement)
+}
+
+/// §7.7.3.2's tree nodes, walked down `/Kids` from the catalog's `/Pages`: §F.3.7 excludes "page
+/// tree nodes" from every page's objects, and §F.3.10 places "\[t]he page tree" in part 9.
+///
+/// Answers the nodes in the order the walk meets them, and a flag per object.
+fn page_tree_nodes(graph: &Graph, root: usize, is_page: &[bool]) -> (Vec<usize>, Vec<bool>) {
+    let count = graph.objects.len();
+    let mut nodes: Vec<usize> = Vec::new();
+    let mut is_node = vec![false; count];
+    let mut stack: Vec<usize> = graph.targets(graph.entry(root, "Pages"));
+    stack.reverse();
+    while let Some(node) = stack.pop() {
+        if is_page.get(node).copied().unwrap_or(true) || is_node.get(node).copied().unwrap_or(true)
         {
-            *flag = true;
-            list.push(index);
+            continue;
         }
-    };
+        if let Some(flag) = is_node.get_mut(node) {
+            *flag = true;
+        }
+        nodes.push(node);
+        let mut kids = graph.targets(graph.entry_resolved(node, "Kids"));
+        kids.reverse();
+        stack.extend(kids);
+    }
+    (nodes, is_node)
+}
+
+/// §F.3.5's part 4: the catalog, and "the values of the following entries if they are present and
+/// are indirect objects".
+fn part_four(
+    graph: &Graph,
+    root: usize,
+    is_page: &[bool],
+    is_node: &[bool],
+    claimed: &mut [bool],
+) -> Vec<usize> {
     let mut part4 = Vec::new();
-    claim(root, &mut claimed, &mut part4);
+    claim(root, claimed, &mut part4);
     // A value that is a page or a page tree node is placed by F.3.7 and F.3.10 instead: Table 29
     // makes `/OpenAction` "either an array defining a destination … or an action dictionary", so
     // one naming a page object directly is a malformed destination, and its page is still a page.
@@ -1462,7 +1591,7 @@ fn place(
             .and_then(|value| graph.index_of(value))
             && !placed_by_the_tree(index)
         {
-            claim(index, &mut claimed, &mut part4);
+            claim(index, claimed, &mut part4);
         }
     }
     // "The Threads entry …, along with all thread dictionaries it refers to. This does not include
@@ -1470,23 +1599,36 @@ fn place(
     let threads = graph.targets(graph.entry_resolved(root, "Threads"));
     for thread in &threads {
         if !placed_by_the_tree(*thread) {
-            claim(*thread, &mut claimed, &mut part4);
+            claim(*thread, claimed, &mut part4);
         }
     }
-    let mut in_part4 = vec![false; count];
-    for index in &part4 {
-        if let Some(flag) = in_part4.get_mut(*index) {
-            *flag = true;
-        }
-    }
+    part4
+}
 
-    // §F.3.7's page walks.
-    let mut seen = Seen::new(count);
+/// §F.3.7's page walks: what each page reaches, and which pages reach each object.
+///
+/// Refuses where the walks together enter objects more often than `reentries` allows.
+fn walk_pages(
+    graph: &Graph,
+    boundaries: &Boundaries,
+    pages: &[usize],
+    first: usize,
+    reentries: u64,
+    seen: &mut Seen,
+) -> Result<Walks, LinearizeError> {
+    let count = graph.objects.len();
+    let root = boundaries.root;
+    let Boundaries {
+        is_page,
+        is_node,
+        in_part4,
+        ..
+    } = boundaries;
     let mut queued = Seen::new(count);
     let mut first_reach = vec![false; count];
-    // `None`: reached by no other page; `Some(Some(p))`: by page `p` alone; `Some(None)`: by two
-    // or more.
     let mut others: Vec<Option<Option<usize>>> = vec![None; count];
+    let mut closures = Vec::with_capacity(pages.len());
+    let mut contents = Vec::with_capacity(pages.len());
     // What an earlier page's walk entered, and how often a later one entered it again, charged a
     // page at a time: one walk enters each object at most once, so a charge after the walk runs
     // past the figure by at most the object count (ADR 6262).
@@ -1502,7 +1644,7 @@ fn place(
                     || graph.embedded.get(target).copied().unwrap_or(true)
                     || in_part4.get(target).copied().unwrap_or(true))
         };
-        let closure = page_walk(graph, *page, &stop, &mut seen, &mut queued);
+        let closure = page_walk(graph, *page, &stop, seen, &mut queued);
         for (index, _) in &closure {
             match entered_before.get_mut(*index) {
                 Some(entered) if *entered => charged = charged.saturating_add(1),
@@ -1529,38 +1671,42 @@ fn place(
                 };
             }
         }
-        placement.contents.push(contents_of(graph, *page));
-        placement.closures.push(closure);
+        contents.push(contents_of(graph, *page));
+        closures.push(closure);
     }
+    Ok(Walks {
+        closures,
+        contents,
+        first_reach,
+        others,
+    })
+}
 
-    // Part 6: the first page's own objects, in its walk's order, then the ones another page uses.
-    let first_closure = placement.closures.get(first).cloned().unwrap_or_default();
-    let mut first_private = Vec::new();
-    let mut first_shared = Vec::new();
-    for (index, _) in &first_closure {
-        if others.get(*index).copied().flatten().is_none() {
-            claim(*index, &mut claimed, &mut first_private);
-        } else {
-            claim(*index, &mut claimed, &mut first_shared);
-        }
-    }
-
-    // §F.3.7: "The entire outline hierarchy, if the value of the PageMode entry in the catalog
-    // dictionary is UseOutlines."
-    let use_outlines = graph
-        .entry_resolved(root, "PageMode")
-        .and_then(Object::as_name)
-        .is_some_and(|name| name.as_bytes() == b"UseOutlines");
-    let outline_present = graph
-        .entry_resolved(root, "Outlines")
-        .is_some_and(|value| value.as_dict().is_some());
-    let reserved_default = |target: usize| {
-        graph.embedded.get(target).copied().unwrap_or(true)
-            || graph.dpart.get(target).copied().unwrap_or(true)
-    };
-
-    // Part 7: every other page's own objects, and part 8: what two or more of them share.
-    for (at, closure) in placement.closures.iter().enumerate() {
+/// Part 7: every other page's own objects, and part 8: what two or more of them share.
+fn parts_seven_and_eight(
+    graph: &Graph,
+    boundaries: &Boundaries,
+    pages: &[usize],
+    first: usize,
+    walks: &Walks,
+    claimed: &mut [bool],
+    seen: &mut Seen,
+) -> (Vec<(usize, Vec<usize>)>, Vec<usize>) {
+    let root = boundaries.root;
+    let Boundaries {
+        is_page,
+        is_node,
+        in_part4,
+        ..
+    } = boundaries;
+    let Walks {
+        closures,
+        first_reach,
+        others,
+        ..
+    } = walks;
+    let mut sections = Vec::new();
+    for (at, closure) in closures.iter().enumerate() {
         if at == first {
             continue;
         }
@@ -1569,15 +1715,16 @@ fn place(
             if !first_reach.get(*index).copied().unwrap_or(true)
                 && others.get(*index).copied().flatten() == Some(Some(at))
             {
-                claim(*index, &mut claimed, &mut section);
+                claim(*index, claimed, &mut section);
             }
         }
-        placement.sections.push((at, section));
+        sections.push((at, section));
     }
     // §F.3.9: "wherever a resource consists of a multiple-level structure, all components of the
     // structure shall be grouped together" — so part 8 is ordered by a plain depth-first walk of
     // each page in page order, which keeps a structure's components adjacent where §F.3.7's order
     // deferred some of them.
+    let mut shared = Vec::new();
     for (at, page) in pages.iter().enumerate() {
         if at == first {
             continue;
@@ -1598,128 +1745,190 @@ fn place(
                 .flat_map(|(_, value)| graph.targets(Some(value)))
                 .collect()
         });
-        for index in preorder(graph, &starts, &stop, &mut seen) {
+        for index in preorder(graph, &starts, &stop, seen) {
             if !first_reach.get(index).copied().unwrap_or(true)
                 && others.get(index).copied().flatten() == Some(None)
             {
-                claim(index, &mut claimed, &mut placement.shared);
+                claim(index, claimed, &mut shared);
             }
         }
     }
-    // Claimed only now, so that an object some page reaches stays that page's; it is still
-    // written in part 6, where §F.3.7 puts it.
-    if use_outlines && outline_present {
-        let outline = outline_claim(graph, root, &mut claimed, &reserved_default, &mut seen);
-        first_private.extend(outline.iter().copied());
-        placement.outline_in_first_page = Some(outline);
-    }
-    placement.part4 = part4;
-    placement.first_private = first_private;
-    placement.first_shared = first_shared;
+    (sections, shared)
+}
 
-    // Part 9, §F.3.10's categories in its own order.
+/// Part 9, §F.3.10's categories in its own order.
+///
+/// Records in `placement` where the thumbnail and embedded file runs sit among the categories, the
+/// runs themselves, and the roots of the extended groups.
+fn part_nine(
+    graph: &Graph,
+    boundaries: &Boundaries,
+    info: Option<usize>,
+    outline_here: bool,
+    claimed: &mut [bool],
+    seen: &mut Seen,
+    placement: &mut Placement,
+) -> Vec<(Option<Category>, Vec<usize>)> {
+    let root = boundaries.root;
+    let reserved_default = |target: usize| graph.reserved_by_default(target);
     let mut nine: Vec<(Option<Category>, Vec<usize>)> = Vec::new();
 
     // "The page tree."
     let mut tree = Vec::new();
-    for node in &nodes {
-        claim(*node, &mut claimed, &mut tree);
+    for node in &boundaries.nodes {
+        claim(*node, claimed, &mut tree);
     }
     tree.extend(claim_walk(
         graph,
         &[],
-        &nodes,
-        &mut claimed,
+        &boundaries.nodes,
+        claimed,
         &reserved_default,
-        &mut seen,
+        seen,
     ));
     nine.push((None, tree));
 
-    // "Thumbnail images. These objects shall simply be ordered by page number." Then "[t]humbnail
-    // shared objects".
     placement.thumbnails_at = nine.len();
+    placement.thumbnails = thumbnail_runs(graph, boundaries, info, &placement.pages, claimed, seen);
+
+    // "The outline hierarchy, if not located in part 6."
+    if outline_here {
+        let outline = outline_claim(graph, root, claimed, &reserved_default, seen);
+        nine.push((Some(Category::Outline), outline));
+    }
+    if let Some(group) = thread_information(graph, root, claimed, seen) {
+        nine.push((Some(Category::Threads), group));
+    }
+    if let Some(group) = named_destinations(graph, root, claimed, seen) {
+        nine.push((Some(Category::Destinations), group));
+    }
+
+    // "The document information dictionary and the objects contained within it."
+    if let Some(info) = info {
+        let group = claim_walk(graph, &[info], &[], claimed, &reserved_default, seen);
+        nine.push((Some(Category::Information), group));
+    }
+
+    for (category, roots, group) in hierarchies(graph, root, claimed, seen) {
+        placement.roots.push((category, roots));
+        nine.push((Some(category), group));
+    }
+
+    placement.embedded_at = nine.len();
+    placement.embedded = embedded_file_groups(graph, claimed, seen);
+
+    nine.extend(the_rest(graph, root, claimed, seen));
+    nine
+}
+
+/// "Thumbnail images. These objects shall simply be ordered by page number." Then "\[t]humbnail
+/// shared objects": each page's thumbnail objects, then the ones thumbnails share, or `None` where
+/// no page has a thumbnail.
+fn thumbnail_runs(
+    graph: &Graph,
+    boundaries: &Boundaries,
+    info: Option<usize>,
+    pages: &[usize],
+    claimed: &mut [bool],
+    seen: &mut Seen,
+) -> Option<ThumbnailRuns> {
+    let count = graph.objects.len();
     let thumbed: Vec<(usize, Vec<usize>)> = pages
         .iter()
         .enumerate()
         .filter(|(_, page)| graph.entry(**page, "Thumb").is_some())
         .map(|(at, page)| (at, graph.targets(graph.entry(*page, "Thumb"))))
         .collect();
-    if !thumbed.is_empty() {
-        // "Thumbnail shared objects. These are objects that shall be shared among some or all
-        // thumbnail images and shall not be referenced from any other objects." So an object
-        // something other than a thumbnail reaches is not a thumbnail's at all, and waits for the
-        // category that reaches it.
-        let elsewhere = reached_without_thumbnails(graph, root, info, &is_page);
-        let mut reach: Vec<u32> = vec![0; count];
-        let mut walks = Vec::new();
-        for (at, starts) in &thumbed {
-            let blocked = |target: usize| {
-                claimed.get(target).copied().unwrap_or(true)
-                    || reserved_default(target)
-                    || elsewhere.get(target).copied().unwrap_or(true)
-            };
-            let walk = preorder(graph, starts, &blocked, &mut seen);
-            for index in &walk {
-                if let Some(slot) = reach.get_mut(*index) {
-                    *slot = slot.saturating_add(1);
-                }
-            }
-            walks.push((*at, walk));
-        }
-        let mut images = Vec::new();
-        for (at, walk) in &walks {
-            let mut own = Vec::new();
-            for index in walk {
-                if reach.get(*index).copied() == Some(1) {
-                    claim(*index, &mut claimed, &mut own);
-                }
-            }
-            images.push((*at, own));
-        }
-        let mut shared = Vec::new();
-        for (_, walk) in &walks {
-            for index in walk {
-                claim(*index, &mut claimed, &mut shared);
-            }
-        }
-        placement.thumbnails = Some((images, shared));
+    if thumbed.is_empty() {
+        return None;
     }
-
-    // "The outline hierarchy, if not located in part 6."
-    if outline_present && !use_outlines {
-        let outline = outline_claim(graph, root, &mut claimed, &reserved_default, &mut seen);
-        nine.push((Some(Category::Outline), outline));
+    // "Thumbnail shared objects. These are objects that shall be shared among some or all
+    // thumbnail images and shall not be referenced from any other objects." So an object
+    // something other than a thumbnail reaches is not a thumbnail's at all, and waits for the
+    // category that reaches it.
+    let elsewhere = reached_without_thumbnails(graph, boundaries.root, info, &boundaries.is_page);
+    let mut reach: Vec<u32> = vec![0; count];
+    let mut walks = Vec::new();
+    for (at, starts) in &thumbed {
+        let blocked = |target: usize| {
+            claimed.get(target).copied().unwrap_or(true)
+                || graph.reserved_by_default(target)
+                || elsewhere.get(target).copied().unwrap_or(true)
+        };
+        let walk = preorder(graph, starts, &blocked, seen);
+        for index in &walk {
+            if let Some(slot) = reach.get_mut(*index) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+        walks.push((*at, walk));
     }
+    let mut images = Vec::new();
+    for (at, walk) in &walks {
+        let mut own = Vec::new();
+        for index in walk {
+            if reach.get(*index).copied() == Some(1) {
+                claim(*index, claimed, &mut own);
+            }
+        }
+        images.push((*at, own));
+    }
+    let mut shared = Vec::new();
+    for (_, walk) in &walks {
+        for index in walk {
+            claim(*index, claimed, &mut shared);
+        }
+    }
+    Some((images, shared))
+}
 
-    // "Thread information dictionaries, referenced from the I entries of thread dictionaries."
-    // Table F.2's `/A` is "( Required only if article threads exist )": a `/Threads` array with a
-    // thread in it, whether its elements are references or, against Table 29's own wording, the
-    // dictionaries themselves.
+/// "Thread information dictionaries, referenced from the I entries of thread dictionaries", or
+/// `None` where the document has no thread.
+///
+/// Table F.2's `/A` is "( Required only if article threads exist )": a `/Threads` array with a
+/// thread in it, whether its elements are references or, against Table 29's own wording, the
+/// dictionaries themselves.
+fn thread_information(
+    graph: &Graph,
+    root: usize,
+    claimed: &mut [bool],
+    seen: &mut Seen,
+) -> Option<Vec<usize>> {
+    let reserved_default = |target: usize| graph.reserved_by_default(target);
     let thread_array = graph
         .entry_resolved(root, "Threads")
         .and_then(Object::as_array)
         .unwrap_or_default();
-    if !thread_array.is_empty() {
-        let starts: Vec<usize> = thread_array
-            .iter()
-            .flat_map(|thread| match graph.index_of(thread) {
-                Some(index) => graph.targets(graph.entry(index, "I")),
-                None => graph.targets(thread.as_dict().and_then(|dict| dict.get("I"))),
-            })
-            .collect();
-        let group = claim_walk(
-            graph,
-            &starts,
-            &[],
-            &mut claimed,
-            &reserved_default,
-            &mut seen,
-        );
-        nine.push((Some(Category::Threads), group));
+    if thread_array.is_empty() {
+        return None;
     }
+    let starts: Vec<usize> = thread_array
+        .iter()
+        .flat_map(|thread| match graph.index_of(thread) {
+            Some(index) => graph.targets(graph.entry(index, "I")),
+            None => graph.targets(thread.as_dict().and_then(|dict| dict.get("I"))),
+        })
+        .collect();
+    Some(claim_walk(
+        graph,
+        &starts,
+        &[],
+        claimed,
+        &reserved_default,
+        seen,
+    ))
+}
 
-    // "Named destinations. These objects include the value of the Dests or Names entry in the
-    // document catalog dictionary and all the destination objects that it refers to".
+/// "Named destinations. These objects include the value of the Dests or Names entry in the
+/// document catalog dictionary and all the destination objects that it refers to", or `None`
+/// where the catalog names none.
+fn named_destinations(
+    graph: &Graph,
+    root: usize,
+    claimed: &mut [bool],
+    seen: &mut Seen,
+) -> Option<Vec<usize>> {
+    let reserved_default = |target: usize| graph.reserved_by_default(target);
     let names = graph
         .entry(root, "Names")
         .and_then(|value| graph.index_of(value));
@@ -1728,38 +1937,38 @@ fn place(
         .and_then(Object::as_dict);
     let dests_in_names = names_dict.and_then(|dict| dict.get("Dests"));
     let dests_in_catalog = graph.entry(root, "Dests");
-    if dests_in_catalog.is_some() || dests_in_names.is_some() {
-        let mut group = Vec::new();
-        if let Some(names) = names
-            && dests_in_names.is_some()
-        {
-            claim(names, &mut claimed, &mut group);
-        }
-        let mut starts = graph.targets(dests_in_catalog);
-        starts.extend(graph.targets(dests_in_names));
-        group.extend(claim_walk(
-            graph,
-            &starts,
-            &[],
-            &mut claimed,
-            &reserved_default,
-            &mut seen,
-        ));
-        nine.push((Some(Category::Destinations), group));
+    if dests_in_catalog.is_none() && dests_in_names.is_none() {
+        return None;
     }
+    let mut group = Vec::new();
+    if let Some(names) = names
+        && dests_in_names.is_some()
+    {
+        claim(names, claimed, &mut group);
+    }
+    let mut starts = graph.targets(dests_in_catalog);
+    starts.extend(graph.targets(dests_in_names));
+    group.extend(claim_walk(
+        graph,
+        &starts,
+        &[],
+        claimed,
+        &reserved_default,
+        seen,
+    ));
+    Some(group)
+}
 
-    // "The document information dictionary and the objects contained within it."
-    if let Some(info) = info {
-        let group = claim_walk(
-            graph,
-            &[info],
-            &[],
-            &mut claimed,
-            &reserved_default,
-            &mut seen,
-        );
-        nine.push((Some(Category::Information), group));
-    }
+/// The three hierarchies §F.3.10 lists next, each an extended group whose roots' references count
+/// as the group's: each one present, with its category, its roots and its objects.
+fn hierarchies(
+    graph: &Graph,
+    root: usize,
+    claimed: &mut [bool],
+    seen: &mut Seen,
+) -> Vec<(Category, Vec<usize>, Vec<usize>)> {
+    let reserved_default = |target: usize| graph.reserved_by_default(target);
+    let mut groups = Vec::new();
 
     // "The interactive form field hierarchy. This group of objects shall not include the top-level
     // interactive form dictionary, which is located with the document catalog dictionary."
@@ -1768,73 +1977,70 @@ fn place(
             Some(index) => (Vec::new(), vec![index]),
             None => (graph.targets(Some(form)), Vec::new()),
         };
-        let group = claim_walk(
-            graph,
-            &starts,
-            &through,
-            &mut claimed,
-            &reserved_default,
-            &mut seen,
-        );
+        let group = claim_walk(graph, &starts, &through, claimed, &reserved_default, seen);
         let mut roots = starts;
         roots.extend(through);
-        placement.roots.push((Category::Form, roots));
-        nine.push((Some(Category::Form), group));
+        groups.push((Category::Form, roots, group));
     }
 
     // "(PDF 1.3) The logical structure hierarchy."
     if let Some(structure) = graph.entry(root, "StructTreeRoot") {
         let starts = graph.targets(Some(structure));
-        let group = claim_walk(
-            graph,
-            &starts,
-            &[],
-            &mut claimed,
-            &reserved_default,
-            &mut seen,
-        );
-        placement.roots.push((Category::Structure, starts));
-        nine.push((Some(Category::Structure), group));
+        let group = claim_walk(graph, &starts, &[], claimed, &reserved_default, seen);
+        groups.push((Category::Structure, starts, group));
     }
 
     // "(PDF 1.5) The renditions name tree hierarchy."
+    let names_dict = graph
+        .entry_resolved(root, "Names")
+        .and_then(Object::as_dict);
     if let Some(renditions) = names_dict.and_then(|dict| dict.get("Renditions")) {
         let starts = graph.targets(Some(renditions));
-        let group = claim_walk(
-            graph,
-            &starts,
-            &[],
-            &mut claimed,
-            &reserved_default,
-            &mut seen,
-        );
-        placement.roots.push((Category::Renditions, starts));
-        nine.push((Some(Category::Renditions), group));
+        let group = claim_walk(graph, &starts, &[], claimed, &reserved_default, seen);
+        groups.push((Category::Renditions, starts, group));
     }
+    groups
+}
 
-    // "(PDF 1.5) Embedded file streams." Each one with what it alone refers to, so that §F.4.7's
-    // groups are runs of adjacent objects.
-    placement.embedded_at = nine.len();
+/// "(PDF 1.5) Embedded file streams." Each one with what it alone refers to, so that §F.4.7's
+/// groups are runs of adjacent objects.
+fn embedded_file_groups(graph: &Graph, claimed: &mut [bool], seen: &mut Seen) -> Vec<Vec<usize>> {
+    let count = graph.objects.len();
+    let mut embedded = Vec::new();
     let others_of_its_kind = |target: usize| graph.embedded.get(target).copied().unwrap_or(true);
     for index in 0..count {
         if graph.embedded.get(index).copied().unwrap_or(false)
             && !claimed.get(index).copied().unwrap_or(true)
         {
             let mut group = Vec::new();
-            claim(index, &mut claimed, &mut group);
+            claim(index, claimed, &mut group);
             group.extend(claim_walk(
                 graph,
                 &[],
                 &[index],
-                &mut claimed,
+                claimed,
                 &|target| {
                     others_of_its_kind(target) || graph.dpart.get(target).copied().unwrap_or(true)
                 },
-                &mut seen,
+                seen,
             ));
-            placement.embedded.push(group);
+            embedded.push(group);
         }
     }
+    embedded
+}
+
+/// Part 9's last four groups, in §F.3.10's order: the `DPart` tree, the page labels, the
+/// catalog's other entries, and whatever nothing reaches.
+fn the_rest(
+    graph: &Graph,
+    root: usize,
+    claimed: &mut [bool],
+    seen: &mut Seen,
+) -> Vec<(Option<Category>, Vec<usize>)> {
+    let count = graph.objects.len();
+    let reserved_default = |target: usize| graph.reserved_by_default(target);
+    let mut nine = Vec::new();
 
     // "(PDF 2.0) DPart tree and Document Part Metadata".
     if let Some(parts) = graph.entry(root, "DPartRoot") {
@@ -1843,9 +2049,9 @@ fn place(
             graph,
             &starts,
             &[],
-            &mut claimed,
+            claimed,
             &|target| graph.embedded.get(target).copied().unwrap_or(true),
-            &mut seen,
+            seen,
         );
         nine.push((None, group));
     }
@@ -1854,26 +2060,12 @@ fn place(
     // grouped on their own so that a generic hint table can describe them.
     if let Some(labels) = graph.entry(root, "PageLabels") {
         let starts = graph.targets(Some(labels));
-        let group = claim_walk(
-            graph,
-            &starts,
-            &[],
-            &mut claimed,
-            &reserved_default,
-            &mut seen,
-        );
+        let group = claim_walk(graph, &starts, &[], claimed, &reserved_default, seen);
         nine.push((Some(Category::Labels), group));
     }
 
     // "Other entries in the document catalog dictionary that are not referenced from any page."
-    let group = claim_walk(
-        graph,
-        &[],
-        &[root],
-        &mut claimed,
-        &reserved_default,
-        &mut seen,
-    );
+    let group = claim_walk(graph, &[], &[root], claimed, &reserved_default, seen);
     nine.push((None, group));
 
     // Whatever nothing reaches — an assembly written without pruning keeps such objects, and
@@ -1881,12 +2073,10 @@ fn place(
     // for displaying pages".
     let mut rest = Vec::new();
     for index in 0..count {
-        claim(index, &mut claimed, &mut rest);
+        claim(index, claimed, &mut rest);
     }
     nine.push((None, rest));
-
-    placement.nine = nine;
-    Ok(placement)
+    nine
 }
 
 /// Which objects the trailer's roots reach without passing through a page's `/Thumb`.

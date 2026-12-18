@@ -203,7 +203,7 @@ implementation and original tests remain in `signature.rs`.
 
 ## 16. Functions
 
-`archive/prepare.rs::of`, `linearize.rs::place` and `lay_out`, `archive/rewrite.rs::describe`,
+`archive/prepare.rs::of`, `linearize.rs::lay_out`, `archive/rewrite.rs::describe`,
 `notes.rs::about_one` and `function.rs::apply_operator`; in `content/run.rs`, `run_text_op` and
 `run_marked_content_op`'s `BDC` arm, which reads six property-list entries in turn. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
@@ -211,6 +211,11 @@ functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command
 `viewer-core` enum on purpose and want splitting only if the vocabulary does. The longest functions
 the census prints are tests — `protocol/tests/panel_answers.rs`'s round trip and `launch_path.rs`'s
 bands — which are lists of cases, the remedy section 15 names for test files.
+
+`linearize.rs::place` is split (ADR 8574): `place` keeps §F.3's order as a sequence of calls, one
+function a step — `page_tree_nodes`, `part_four`, `walk_pages`, `parts_seven_and_eight`,
+`part_nine` and the six groups of categories `part_nine` calls — with the two structs the steps
+share.
 
 ## 17. Next, in the census's order
 

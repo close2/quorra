@@ -502,6 +502,13 @@ because §F.3.6 says an incremental update invalidates the hint tables and §F.1
 "shall be treated as ordinary PDF". A route that trusted `/O` on one of those would open the wrong
 page and report nothing. Whoever takes this item runs the census first and reads that column.
 
+**Where the figure stands (ADR 8573).** Under the cross-reference index that reads one record a lookup
+(ADR 7485), the page-one walk resolves two to four objects, almost always exactly one of them at or
+beyond `E`: that one object is all `/N` and `/O` would remove. Cold, on the three launch-path rows
+that are linearised, locating page one costs 0.08 to 0.26 ms in all, against `first_page_ms` bands
+about forty milliseconds wide, so neither part is built. What reopens it is that census, cold,
+printing a launch-path row whose page one is located in a measured share of its band.
+
 ## 8. A document's scripts are timed after the frame — **closed, a stage of the gate**
 
 The gate's first-page child hands its viewer the runner a window at `on` hands it, so every row's
