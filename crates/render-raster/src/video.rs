@@ -411,6 +411,7 @@ fn make_sized(
         .checked_mul(u64::from(height))
         .and_then(|words| words.checked_mul(4))
         .ok_or_else(|| format!("a {width} by {height} picture's bytes"))?;
+    within_the_device(gpu, width, height, bytes)?;
     let plane = |label, width, height| {
         gpu.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -561,12 +562,56 @@ fn unpad(padded: &[u8], width: u32, height: u32, row_words: u32) -> Vec<u8> {
         .collect()
 }
 
-/// `make` under the device's validation and internal error scopes, and what either caught.
+/// `make` under the device's out-of-memory, validation and internal error scopes, and what any
+/// of them caught: an allocation the device cannot make is a refusal of this picture, never a
+/// report to the uncaptured handler (review 2475, R06; ADR 8559).
 pub(crate) fn captured<T>(gpu: &wgpu::Device, create: impl FnOnce() -> T) -> (T, Option<String>) {
+    let memory = gpu.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let internal = gpu.push_error_scope(wgpu::ErrorFilter::Internal);
     let validation = gpu.push_error_scope(wgpu::ErrorFilter::Validation);
     let made = create();
     let invalid = pollster::block_on(validation.pop());
     let failed = pollster::block_on(internal.pop());
-    (made, invalid.or(failed).map(|error| error.to_string()))
+    let exhausted = pollster::block_on(memory.pop());
+    (
+        made,
+        invalid
+            .or(failed)
+            .or(exhausted)
+            .map(|error| error.to_string()),
+    )
+}
+
+/// Whether a `width` × `height` picture's textures and buffers are inside what `gpu` states it
+/// makes, said as a refusal where they are not: the device is asked for nothing it has said it
+/// cannot hold (review 2475, R06; ADR 8559).
+fn within_the_device(
+    gpu: &wgpu::Device,
+    width: u32,
+    height: u32,
+    bytes: u64,
+) -> Result<(), Refusal> {
+    let limits = gpu.limits();
+    let side = limits.max_texture_dimension_2d;
+    if width > side || height > side {
+        return Err(format!(
+            "a {width} by {height} picture is past the device's {side}-texel side \
+             (max_texture_dimension_2d)"
+        ));
+    }
+    if bytes > limits.max_buffer_size {
+        return Err(format!(
+            "a {width} by {height} picture's {bytes} bytes are past the device's {} \
+             (max_buffer_size)",
+            limits.max_buffer_size
+        ));
+    }
+    if bytes > limits.max_storage_buffer_binding_size {
+        return Err(format!(
+            "a {width} by {height} picture's {bytes} bytes are past the device's {} \
+             (max_storage_buffer_binding_size)",
+            limits.max_storage_buffer_binding_size
+        ));
+    }
+    Ok(())
 }

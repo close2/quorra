@@ -342,8 +342,7 @@ impl MaskCache {
         let kept = self.take_group_buffer(width, height);
         match kept {
             Some(buffer) => Ok(buffer),
-            None => tiny_skia::Pixmap::new(width, height)
-                .ok_or(CpuRasterError::Allocation { width, height }),
+            None => crate::buffer::pixmap(width, height),
         }
     }
 
@@ -810,7 +809,8 @@ impl MaskCache {
     /// # Errors
     ///
     /// [`CpuRasterError::UnknownSoftMask`] for a mask never evaluated, and
-    /// [`CpuRasterError::Allocation`] where the expanded raster cannot be built.
+    /// [`CpuRasterError::Misplaced`] where the expanded values do not make a mask of the rows'
+    /// size.
     fn expand_soft_mask(&mut self, id: SoftMaskId) -> Result<(), CpuRasterError> {
         let rows = self.surface.rows;
         let width = self.surface.width();
@@ -834,12 +834,12 @@ impl MaskCache {
         let outside = entry.outside;
         let mask = tiny_skia::Mask::from_vec(
             values,
-            tiny_skia::IntSize::from_wh(width, rows.height).ok_or(CpuRasterError::Allocation {
+            tiny_skia::IntSize::from_wh(width, rows.height).ok_or(CpuRasterError::Misplaced {
                 width,
                 height: rows.height,
             })?,
         )
-        .ok_or(CpuRasterError::Allocation {
+        .ok_or(CpuRasterError::Misplaced {
             width,
             height: rows.height,
         })?;
@@ -1182,10 +1182,7 @@ impl MaskCache {
 
     /// A clear mask `width` pixels across and the height of `band`.
     fn band_mask(width: u32, band: Band) -> Result<tiny_skia::Mask, CpuRasterError> {
-        tiny_skia::Mask::new(width, band.height).ok_or(CpuRasterError::Allocation {
-            width,
-            height: band.height,
-        })
+        crate::buffer::mask(width, band.height)
     }
 
     /// This surface narrowed to the page columns `rounded` reaches, or the surface itself where

@@ -70,12 +70,7 @@ impl CpuRasterizer {
         let mut spots = Vec::with_capacity(separation.planes().len());
         for plane in separation.planes() {
             pdf_render::check_group_blit(plane, target)?;
-            let mut raster = tiny_skia::Pixmap::new(target.width, target.height).ok_or(
-                CpuRasterError::Allocation {
-                    width: target.width,
-                    height: target.height,
-                },
-            )?;
+            let mut raster = crate::buffer::pixmap(target.width, target.height)?;
             self.encode_in_strips(&mut raster, plane, surface, None)?;
             spots.push(raster);
         }
@@ -98,12 +93,7 @@ impl CpuRasterizer {
         target: TargetSpec,
         surface: Surface,
     ) -> Result<Vec<u8>, CpuRasterError> {
-        let mut coverage = tiny_skia::Pixmap::new(target.width, target.height).ok_or(
-            CpuRasterError::Allocation {
-                width: target.width,
-                height: target.height,
-            },
-        )?;
+        let mut coverage = crate::buffer::pixmap(target.width, target.height)?;
         self.encode_in_strips(&mut coverage, shapes, surface, None)?;
         Ok(coverage.take())
     }
@@ -242,7 +232,7 @@ impl CpuRasterizer {
                         ..whole
                     };
                     let mut piece = tiny_skia::PixmapMut::from_bytes(piece, width, rows).ok_or(
-                        CpuRasterError::Allocation {
+                        CpuRasterError::Misplaced {
                             width,
                             height: rows,
                         },

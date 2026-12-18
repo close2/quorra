@@ -179,7 +179,7 @@ fn unit_square() -> Result<tiny_skia::Path, CpuRasterError> {
 /// A one-byte sample is premultiplied as the four bytes its layout states, so a grey image or a
 /// stencil's coverage is the pixmap its four-byte twin is (ADR 6453).
 pub(crate) fn premultiplied_pixmap(image: &pdf_render::Image) -> Option<tiny_skia::Pixmap> {
-    let mut samples = tiny_skia::Pixmap::new(image.width, image.height)?;
+    let mut samples = crate::buffer::pixmap(image.width, image.height).ok()?;
     let premultiplied = |[red, green, blue, a]: [u8; 4]| {
         // `from_rgba` rejects a channel exceeding its alpha, which `premultiply` cannot produce;
         // a fully transparent pixel is the safe fallback if it ever does, since it changes

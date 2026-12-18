@@ -213,18 +213,31 @@ fn same_arrangement(one: &[crate::stale::Placed], other: &[crate::stale::Placed]
 struct Link {
     jobs: Sender<Job>,
     done: Receiver<Finished>,
+    /// The interrupt of the job last sent, raised as the window closes.
+    drawing: Option<Interrupt>,
+    /// Raised as the window closes, and never otherwise: it takes back a whole page the thread is
+    /// drawing while idle, and tells the loop to begin nothing more.
+    closing: Interrupt,
     /// Joined on the way out, so the thread ends with the program rather than being abandoned.
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Link {
-    /// Ends the thread by taking its work away, then waits for it.
+    /// Ends the thread by taking its work back and away, then waits for it.
     ///
-    /// **Dropping the sender is the signal**, which is why there is no stop flag: `recv` on a
-    /// channel with no senders returns an error and the loop ends. A join that panicked is ignored
-    /// deliberately — this runs while the program is exiting, and a second panic there would
-    /// replace whatever the first one said.
+    /// **The processor's draws are taken back first** (review 2479, K08; ADR 8287): a window closed
+    /// during a frame, which on the processor can take seconds, waited for the whole of it. The job's
+    /// interrupt was made before the job was sent, so a raise cannot fall between its arrival and
+    /// its draw; `closing` reaches the idle whole-page draw and the loop's next turn.
+    ///
+    /// Dropping the sender is still what ends a thread that was idle. A join that panicked is
+    /// ignored deliberately — this runs while the program is exiting, and a second panic there
+    /// would replace whatever the first one said.
     fn drop(&mut self) {
+        self.closing.raise();
+        if let Some(interrupt) = self.drawing.take() {
+            interrupt.raise();
+        }
         let (jobs, _) = channel();
         drop(std::mem::replace(&mut self.jobs, jobs));
         if let Some(thread) = self.thread.take() {
@@ -627,7 +640,7 @@ impl Composer {
             // spawn in `resumed` would put a scheduler decision in front of a launch milestone.
             self.thread = Some(spawn(self.proxies.extent(), self.waker.clone()));
         }
-        let Some(link) = self.thread.as_ref() else {
+        let Some(link) = self.thread.as_mut() else {
             return;
         };
         // **One interrupt per job**, never one per composer: a flag that outlived the draw it was
@@ -645,6 +658,7 @@ impl Composer {
         // A send that fails is a thread that has ended; the frame is not in flight, so the window
         // keeps presenting what it has and asks again.
         if link.jobs.send(job).is_ok() {
+            link.drawing = Some(interrupt.clone());
             self.in_flight = Some(InFlight {
                 asked: now,
                 pages,
@@ -757,6 +771,8 @@ impl Composer {
 fn spawn(proxy_pages: usize, waker: Option<winit::event_loop::EventLoopProxy<()>>) -> Link {
     let (jobs, incoming) = channel::<Job>();
     let (outgoing, done) = channel::<Finished>();
+    let closing = Interrupt::new();
+    let closed = closing.clone();
     // A spawn this machine refuses is a machine with no thread to spare, and the window then
     // presents whatever it has and asks for frames nobody answers — which is what `Link::jobs.send`
     // failing already means, so there is one path rather than two.
@@ -770,10 +786,16 @@ fn spawn(proxy_pages: usize, waker: Option<winit::event_loop::EventLoopProxy<()>
                     let _ = waker.send_event(());
                 }
             };
-            compose_until_told_to_stop(proxy_pages, &wake, &incoming, &outgoing);
+            compose_until_told_to_stop(proxy_pages, &wake, &closed, &incoming, &outgoing);
         })
         .ok();
-    Link { jobs, done, thread }
+    Link {
+        jobs,
+        done,
+        drawing: None,
+        closing,
+        thread,
+    }
 }
 
 /// The composing thread's whole life: draw what is asked for, send it back, and draw a whole page
@@ -786,10 +808,12 @@ fn spawn(proxy_pages: usize, waker: Option<winit::event_loop::EventLoopProxy<()>
 /// page is drawn per idle turn so that a view change arriving mid-way waits for one low-resolution
 /// frame rather than for a set of them.
 ///
-/// `wake` tells the event loop that a frame or a look has been sent (ADR 1936).
+/// `wake` tells the event loop that a frame or a look has been sent (ADR 1936); once `closing` is
+/// raised nothing more is begun, and a whole page being drawn is taken back (ADR 8287).
 fn compose_until_told_to_stop(
     proxy_pages: usize,
     wake: &dyn Fn(),
+    closing: &Interrupt,
     jobs: &Receiver<Job>,
     done: &Sender<Finished>,
 ) {
@@ -800,6 +824,9 @@ fn compose_until_told_to_stop(
     let mut showing: Vec<crate::stale::Placed> = Vec::new();
     let mut waiting: Option<Job> = None;
     loop {
+        if closing.raised() {
+            return;
+        }
         let job = match waiting.take() {
             Some(job) => Some(job),
             None => match jobs.try_recv() {
@@ -823,7 +850,7 @@ fn compose_until_told_to_stop(
             continue;
         }
         if let Some(page) = proxies.wanted(&showing)
-            && let Some(retained) = draw_whole_page(&page)
+            && let Some(retained) = draw_whole_page(&page, closing)
         {
             // Kept here as well as sent, because this thread is the one that decides what to draw
             // next and a store that forgot would draw the same page for ever.
@@ -941,9 +968,18 @@ fn compose(job: Job, done: &Sender<Finished>, wake: &dyn Fn()) -> Done {
 /// of the view the reader asked for says its own, at the size they see it, and a stand-in's told
 /// first would spend the page's one sentence for its condition on a picture nobody looked at
 /// (ADR 2316).
-fn draw_whole_page(page: &crate::stale::Placed) -> Option<crate::stale::Retained<Arc<Raster>>> {
+///
+/// `closing` takes the draw back as the window closes; a page so abandoned is `None` as well.
+fn draw_whole_page(
+    page: &crate::stale::Placed,
+    closing: &Interrupt,
+) -> Option<crate::stale::Retained<Arc<Raster>>> {
     let target = crate::stale::proxy_target(&page.list)?;
-    let raster = viewer_ui::software::compose_pages(&[(page.list.as_ref(), target)]).ok()?;
+    let raster = viewer_ui::software::compose_pages_interruptibly(
+        &[(page.list.as_ref(), target)],
+        Some(closing),
+    )
+    .ok()?;
     Some(crate::stale::Retained {
         of: page.of,
         target,
@@ -957,10 +993,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use pdf_render::{DisplayList, Interrupt, Size, TargetSpec, Transform};
+    use pdf_render::{
+        BlendMode, Color, Command, DisplayList, FillRule, Interrupt, Paint, Path, PathCommand,
+        Point, Size, TargetSpec, Transform,
+    };
     use viewer_core::DocumentId;
 
-    use super::{Finished, Job, compose_until_told_to_stop};
+    use super::{Finished, Job, compose_until_told_to_stop, spawn};
     use crate::stale::{Depicts, Picture, Placed};
 
     /// Every wake the composing thread sends comes after the news it wakes for is in the channel,
@@ -995,7 +1034,7 @@ mod tests {
                         .collect();
                     let _ = woken.send(found);
                 };
-                compose_until_told_to_stop(0, &wake, &incoming, &outgoing);
+                compose_until_told_to_stop(0, &wake, &Interrupt::new(), &incoming, &outgoing);
             })
         };
         let page = Placed {
@@ -1034,5 +1073,64 @@ mod tests {
         thread
             .join()
             .expect("the composing thread ends when its jobs do");
+    }
+
+    /// **A close during a frame returns without waiting for it** (review 2479, K08; ADR 8287): the
+    /// link's drop raises the job's interrupt before it joins. Before, the composing thread drew the
+    /// whole frame first — twenty thousand whole-window fills at 2000 × 1500 on the processor.
+    #[test]
+    fn a_close_during_a_frame_returns_without_waiting_for_it() {
+        let size = Size::new(400.0, 300.0);
+        let mut whole = Path::new();
+        whole.extend(&[
+            PathCommand::MoveTo(Point::new(0.0, 0.0)),
+            PathCommand::LineTo(Point::new(size.width, 0.0)),
+            PathCommand::LineTo(Point::new(size.width, size.height)),
+            PathCommand::LineTo(Point::new(0.0, size.height)),
+            PathCommand::Close,
+        ]);
+        let whole = Arc::new(whole);
+        let mut list = DisplayList::new(size);
+        for _ in 0..20_000 {
+            list.push(Command::Fill {
+                path: Arc::clone(&whole),
+                transform: Transform::IDENTITY,
+                fill_rule: FillRule::NonZero,
+                paint: Paint::Solid(Color::rgb(0.2, 0.4, 0.6)),
+                clip: None,
+                mask: None,
+                blend: BlendMode::Multiply,
+            });
+        }
+        let page = Placed {
+            of: Picture::new(DocumentId(1), 0, 0),
+            list: Arc::new(list),
+            target: TargetSpec {
+                width: 2000,
+                height: 1500,
+                transform: Transform::scale(5.0, -5.0).then(Transform::translate(0.0, 1500.0)),
+            },
+            depicts: Depicts::Page,
+        };
+        let mut link = spawn(0, None);
+        let interrupt = Interrupt::new();
+        link.jobs
+            .send(Job {
+                pages: vec![page],
+                interrupt: interrupt.clone(),
+                ahead: None,
+            })
+            .expect("the composing thread is running");
+        link.drawing = Some(interrupt);
+        // Long enough for the thread to have taken the job and begun drawing it.
+        std::thread::sleep(Duration::from_millis(300));
+        let closed_at = std::time::Instant::now();
+        drop(link);
+        let took = closed_at.elapsed();
+        println!("the close took {took:?}");
+        assert!(
+            took < Duration::from_secs(2),
+            "the close waited for the frame: {took:?}"
+        );
     }
 }

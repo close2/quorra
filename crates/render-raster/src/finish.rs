@@ -336,10 +336,14 @@ pub(crate) fn draw(
     if target.width <= limits.max_target_size && target.height <= limits.max_target_size {
         return draw_once(parts, list, target, cost, None);
     }
-    let mut residue = (0, 0);
+    let mut residue: (u32, u32) = (0, 0);
     let stitched = crate::tiles::render_in_tiles(limits, target, cost, |tile, tile_cost| {
-        let (data, tile_residue) = draw_once(parts, list, tile, tile_cost, None)?;
-        residue = tile_residue;
+        let (data, (regions, tiles)) = draw_once(parts, list, tile, tile_cost, None)?;
+        // The pair is the target's, so each tile's adds to it (review 2475, R09).
+        residue = (
+            residue.0.saturating_add(regions),
+            residue.1.saturating_add(tiles),
+        );
         Ok(data)
     })?;
     Ok((stitched, residue))

@@ -38,6 +38,7 @@
 
 mod area;
 mod blend;
+mod buffer;
 mod compose;
 mod composited;
 mod convert;
@@ -613,12 +614,7 @@ impl CpuRasterizer {
             }
         }
 
-        let mut pixmap = tiny_skia::Pixmap::new(target.width, target.height).ok_or(
-            CpuRasterError::Allocation {
-                width: target.width,
-                height: target.height,
-            },
-        )?;
+        let mut pixmap = buffer::pixmap(target.width, target.height)?;
         // Not filled with the background: §11.4.7 makes the page group *isolated*, so the
         // page's elements composite onto transparency and the medium's colour is applied to
         // the result — see `impose_on_medium`, which both backends end with.
@@ -653,12 +649,7 @@ impl CpuRasterizer {
         let onto_press = list
             .press_conversion()
             .filter(|_| list.blending().is_none());
-        let empty_plane = || {
-            tiny_skia::Pixmap::new(target.width, target.height).ok_or(CpuRasterError::Allocation {
-                width: target.width,
-                height: target.height,
-            })
-        };
+        let empty_plane = || buffer::pixmap(target.width, target.height);
         let pair = match (list.blending(), list.black(), onto_press) {
             (Some(space), Some(black), _) => {
                 let mut ink = empty_plane()?;
@@ -776,12 +767,36 @@ impl CpuRasterizer {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CpuRasterError {
-    /// A pixmap or mask of the requested size could not be allocated.
-    #[error("could not allocate a {width}x{height} buffer")]
+    /// The memory of a `width` × `height` buffer could not be reserved: the system refused the
+    /// reservation, or its byte count passes `usize`.
+    ///
+    /// Every pixmap and mask this backend makes is reserved fallibly before it is written
+    /// (`buffer.rs`, ADR 8564), so a request the system will not commit is this error rather than
+    /// the process aborting inside an allocation. What this crate cannot see is a reservation the
+    /// system grants and later cannot back — an overcommitting kernel's choice, made after the
+    /// reservation returned. How large a target a caller may ask for is that caller's pixel budget
+    /// ([`TargetSpec::for_page`]'s `max_pixels`); this crate bounds each side by [`MAX_EXTENT`] and
+    /// the product by what can be reserved.
+    #[error(
+        "could not reserve the {} bytes of a {width}x{height} buffer",
+        buffer::bytes(*width, *height)
+    )]
     Allocation {
         /// Requested width in pixels.
         width: u32,
         /// Requested height in pixels.
+        height: u32,
+    },
+    /// A buffer or window this backend sized or placed is empty, or does not lie where it was
+    /// put: a window outside the surface it is cut from, a band past the pixmap it is drawn into.
+    ///
+    /// A defect of this backend's own arithmetic, never of the document; it is returned rather
+    /// than written past an end, and it names the size so that the defect can be found.
+    #[error("a {width}x{height} buffer is empty or does not lie where this backend placed it")]
+    Misplaced {
+        /// Width in pixels.
+        width: u32,
+        /// Height in pixels.
         height: u32,
     },
     /// A path was empty or contained non-finite coordinates.

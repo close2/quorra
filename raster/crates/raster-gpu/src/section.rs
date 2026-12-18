@@ -172,6 +172,24 @@ impl<T> InSection<T> {
     pub fn in_section<U>(&self, value: U) -> InSection<U> {
         InSection::new(value, Arc::clone(&self.section))
     }
+
+    /// `work` on the value, inside a [`DeviceWork::Frame`] section of the device it shares.
+    ///
+    /// For a caller that records, submits and waits on the device through its own handles
+    /// ([`Device::wgpu`](crate::Device::wgpu)) rather than through this crate's calls, each of
+    /// which opens its own section: without one, that work is inside the device's lifetime
+    /// section and no other, so a hook that times holds or serialises frames is told nothing of
+    /// it (the caller's ADR 2664, ADR 8560).
+    pub fn framed<'value, R>(&'value self, work: impl FnOnce(&'value T) -> R) -> R {
+        let _frame = Open::begin(DeviceWork::Frame, self.section.section.device_type);
+        work(&self.value)
+    }
+
+    /// [`Self::framed`], for work that changes the value.
+    pub fn framed_mut<'value, R>(&'value mut self, work: impl FnOnce(&'value mut T) -> R) -> R {
+        let _frame = Open::begin(DeviceWork::Frame, self.section.section.device_type);
+        work(&mut self.value)
+    }
 }
 
 impl<T> std::ops::Deref for InSection<T> {

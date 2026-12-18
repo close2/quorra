@@ -124,7 +124,7 @@ impl CpuRasterizer {
         // start at the band's first row. Both are page rows, so the difference is what the
         // buffer has to be shifted by.
         let top = i32::try_from(band.top.saturating_sub(surface.rows.top)).map_err(|_| {
-            CpuRasterError::Allocation {
+            CpuRasterError::Misplaced {
                 width: surface.width(),
                 height: band.height,
             }
@@ -136,7 +136,7 @@ impl CpuRasterizer {
 
         let mut rows = band
             .rows(pixmap, surface)
-            .ok_or(CpuRasterError::Allocation {
+            .ok_or(CpuRasterError::Misplaced {
                 width: surface.width(),
                 height: band.height,
             })?;
@@ -162,7 +162,7 @@ impl CpuRasterizer {
 ///
 /// # Errors
 ///
-/// As [`composite_back`], and [`CpuRasterError::Allocation`] if the window does not lie inside the
+/// As [`composite_back`], and [`CpuRasterError::Misplaced`] if the window does not lie inside the
 /// band.
 fn composite_window(
     rows: &mut tiny_skia::PixmapMut<'_>,
@@ -218,8 +218,8 @@ fn composite_window(
 ///
 /// # Errors
 ///
-/// [`CpuRasterError::Allocation`] if the layer a computed blend mode is composited through does
-/// not fit.
+/// [`CpuRasterError::Allocation`] if the layer a computed blend mode is composited through
+/// cannot be reserved.
 fn composite_back(
     rows: &mut tiny_skia::PixmapMut<'_>,
     buffer: &tiny_skia::Pixmap,
@@ -266,12 +266,7 @@ fn composite_back(
     // the group's clip, alpha and offset are applied onto transparency, and the result is
     // composited by `blend`. The extra buffer is the price of the mode, not of every group.
     if let Some(mode) = group.into.computed(group.blend) {
-        let mut layer = tiny_skia::Pixmap::new(rows.width(), rows.height()).ok_or(
-            CpuRasterError::Allocation {
-                width: rows.width(),
-                height: rows.height(),
-            },
-        )?;
+        let mut layer = crate::buffer::pixmap(rows.width(), rows.height())?;
         layer.as_mut().draw_pixmap(
             0,
             from_row.saturating_neg(),
@@ -310,7 +305,7 @@ impl CpuRasterizer {
     ///
     /// # Errors
     ///
-    /// As [`CpuRasterizer::encode`], plus [`CpuRasterError::Allocation`] and the refusals
+    /// As [`CpuRasterizer::encode`], plus [`CpuRasterError::Allocation`], [`CpuRasterError::Misplaced`] and the refusals
     /// [`initial_backdrop`], [`CpuRasterizer::composite_in_own_space`] and
     /// [`CpuRasterizer::knockout_on_backdrop`] state.
     fn group_buffer(
@@ -395,12 +390,7 @@ impl CpuRasterizer {
         masks: &mut MaskCache,
         depth: usize,
     ) -> Result<(), CpuRasterError> {
-        let mut own = tiny_skia::Pixmap::new(surface.width(), surface.rows.height).ok_or(
-            CpuRasterError::Allocation {
-                width: surface.width(),
-                height: surface.rows.height,
-            },
-        )?;
+        let mut own = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
         self.encode(
             &mut own.as_mut(),
             list,
@@ -449,12 +439,7 @@ impl CpuRasterizer {
                     .to_owned(),
             ));
         }
-        let allocation = || CpuRasterError::Allocation {
-            width: surface.width(),
-            height: surface.rows.height,
-        };
-        let mut composited =
-            tiny_skia::Pixmap::new(surface.width(), surface.rows.height).ok_or_else(allocation)?;
+        let mut composited = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
         self.encode(
             &mut composited.as_mut(),
             list,
@@ -466,8 +451,7 @@ impl CpuRasterizer {
         )?;
         match blending {
             pdf_render::GroupBlending::FourComponents { space, black } => {
-                let mut ink = tiny_skia::Pixmap::new(surface.width(), surface.rows.height)
-                    .ok_or_else(allocation)?;
+                let mut ink = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
                 self.encode(
                     &mut ink.as_mut(),
                     list,
@@ -561,7 +545,7 @@ impl CpuRasterizer {
                     .to_owned(),
             ));
         }
-        let allocation = || CpuRasterError::Allocation {
+        let misplaced = || CpuRasterError::Misplaced {
             width: surface.width(),
             height: surface.rows.height,
         };
@@ -572,8 +556,7 @@ impl CpuRasterizer {
         // per-element scratches below are clones of this buffer and so hold the same rows,
         // and no operation moves a value between rows — so a row outside the band, which
         // here is transparency rather than the page, can never reach the page.
-        let mut backdrop =
-            tiny_skia::Pixmap::new(surface.width(), surface.rows.height).ok_or_else(allocation)?;
+        let mut backdrop = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
         let stride = (surface.width() as usize).saturating_mul(4);
         let start = (band.top.saturating_sub(surface.rows.top) as usize).saturating_mul(stride);
         let end = start.saturating_add((band.height as usize).saturating_mul(stride));
@@ -581,17 +564,16 @@ impl CpuRasterizer {
             .as_ref()
             .data()
             .get(start..end)
-            .ok_or_else(allocation)?;
+            .ok_or_else(misplaced)?;
         backdrop
             .data_mut()
             .get_mut(start..end)
-            .ok_or_else(allocation)?
+            .ok_or_else(misplaced)?
             .copy_from_slice(source);
         let mut accumulated = backdrop.clone();
         // Table 140's group alpha, kept only where §11.4.4's result step will read it: the
         // Normal composite at the `Do` is the collapse above and needs no second set.
-        let transparent =
-            tiny_skia::Pixmap::new(surface.width(), surface.rows.height).ok_or_else(allocation)?;
+        let transparent = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
         let mut group_alpha =
             (group.blend != pdf_render::BlendMode::Normal).then(|| transparent.clone());
         for element in group.commands {
@@ -614,8 +596,7 @@ impl CpuRasterizer {
                 Compose::Over,
             )?;
             // §11.6.4.2's shape, drawn onto transparency so its alpha *is* the shape.
-            let mut stated = tiny_skia::Pixmap::new(surface.width(), surface.rows.height)
-                .ok_or_else(allocation)?;
+            let mut stated = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
             self.encode(
                 &mut stated.as_mut(),
                 list,
@@ -867,17 +848,18 @@ fn window_rows(
 ///
 /// # Errors
 ///
-/// [`CpuRasterError::Allocation`] if the window does not fit or does not lie inside `surface`.
+/// [`CpuRasterError::Allocation`] if the window's buffer cannot be reserved, and
+/// [`CpuRasterError::Misplaced`] if the window does not lie inside `surface`.
 fn cut_window(
     pixmap: &tiny_skia::PixmapRef<'_>,
     surface: Surface,
     window: Shown,
 ) -> Result<tiny_skia::Pixmap, CpuRasterError> {
-    let refused = || CpuRasterError::Allocation {
+    let refused = || CpuRasterError::Misplaced {
         width: window.width,
         height: window.height,
     };
-    let mut part = tiny_skia::Pixmap::new(window.width, window.height).ok_or_else(refused)?;
+    let mut part = crate::buffer::pixmap(window.width, window.height)?;
     for (from, to) in window_rows(surface, window) {
         let source = pixmap.data().get(from).ok_or_else(refused)?;
         part.data_mut()
@@ -893,13 +875,13 @@ fn cut_window(
 ///
 /// # Errors
 ///
-/// [`CpuRasterError::Allocation`] if the window does not lie inside `surface`.
+/// [`CpuRasterError::Misplaced`] if the window does not lie inside `surface`.
 fn cut_mask(
     mask: &tiny_skia::Mask,
     surface: Surface,
     window: Shown,
 ) -> Result<tiny_skia::Mask, CpuRasterError> {
-    let refused = || CpuRasterError::Allocation {
+    let refused = || CpuRasterError::Misplaced {
         width: window.width,
         height: window.height,
     };
@@ -918,14 +900,14 @@ fn cut_mask(
 ///
 /// # Errors
 ///
-/// [`CpuRasterError::Allocation`] if the window does not lie inside `surface`.
+/// [`CpuRasterError::Misplaced`] if the window does not lie inside `surface`.
 fn put_window(
     pixmap: &mut tiny_skia::PixmapMut<'_>,
     surface: Surface,
     window: Shown,
     part: &tiny_skia::Pixmap,
 ) -> Result<(), CpuRasterError> {
-    let refused = || CpuRasterError::Allocation {
+    let refused = || CpuRasterError::Misplaced {
         width: window.width,
         height: window.height,
     };
@@ -952,7 +934,8 @@ fn put_window(
 ///
 /// # Errors
 ///
-/// [`CpuRasterError::Allocation`] if the buffer does not fit or `band` lies outside it, and
+/// [`CpuRasterError::Allocation`] if the buffer cannot be reserved, [`CpuRasterError::Misplaced`]
+/// if `band` lies outside it, and
 /// [`CpuRasterError::UnsupportedCommand`] for a non-isolated group composited by §11.4.6's
 /// staged pair, whose transparent start is not this group's backdrop.
 fn initial_backdrop(
@@ -970,19 +953,14 @@ fn initial_backdrop(
                 .to_owned(),
         ));
     }
-    let unplaced = || CpuRasterError::Allocation {
+    let unplaced = || CpuRasterError::Misplaced {
         width: surface.width(),
         height: band.height,
     };
     let reused_one = reused.is_some();
     let mut buffer = match reused {
         Some(buffer) => buffer,
-        None => tiny_skia::Pixmap::new(surface.width(), surface.rows.height).ok_or(
-            CpuRasterError::Allocation {
-                width: surface.width(),
-                height: surface.rows.height,
-            },
-        )?,
+        None => crate::buffer::pixmap(surface.width(), surface.rows.height)?,
     };
     if group.isolated && !reused_one {
         return Ok(buffer);

@@ -342,11 +342,21 @@ impl Encoder<'_> {
             }))
         });
         let commands = def.commands.clone();
+        // §11.6.5.1's mask group is rendered on its own onto its own backdrop, so it has no
+        // §11.4.6 knockout parent whatever the element that first names it: the body is walked
+        // with both counters at zero, and the realisation cached below is the one every later use
+        // of the mask reads (ADR 8557).
+        let (outer, outer_element) = (self.knockouts, self.element_of_knockout);
+        self.knockouts = 0;
+        self.element_of_knockout = false;
         let mut walked = Ok(());
-        let mapped = builder.mask(kind, transfer, |body| {
+        let built = builder.mask(kind, transfer, |body| {
             walked = self.commands(body, &commands);
             Ok(())
-        })?;
+        });
+        self.knockouts = outer;
+        self.element_of_knockout = outer_element;
+        let mapped = built?;
         walked?;
         self.masks.insert(id.index(), mapped);
         Ok(Some(mapped))

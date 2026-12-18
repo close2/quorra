@@ -483,12 +483,21 @@ impl ResourceCaches {
         &mut self,
         device: &mut raster_gpu::Device,
     ) -> Result<(), QuorraRasterError> {
+        // Every id is asked even after one is refused, and the first refusal is what returns: an
+        // entry is gone from its map before its id is released, so an id skipped here would stay
+        // charged to the device's budget for the device's life (ADR 8558).
+        let mut refused: Option<raster_gpu::DeviceError> = None;
+        let mut release = |device: &mut raster_gpu::Device, id: ResourceId| {
+            if let Err(error) = device.release(id) {
+                refused.get_or_insert(error);
+            }
+        };
         for id in self.drop_unreachable() {
-            device.release(id)?;
+            release(device, id);
         }
         let target = device.limits().max_resource_bytes / 2;
         if device.resource_bytes_in_use() <= target {
-            return Ok(());
+            return refused.map_or(Ok(()), |error| Err(error.into()));
         }
         // Everything evictable, oldest first, addressed by its own map key so a
         // removal is a lookup. Entries touched this frame stay: releasing what
@@ -552,9 +561,9 @@ impl ResourceCaches {
                     None => continue,
                 },
             };
-            device.release(id)?;
+            release(device, id);
         }
-        Ok(())
+        refused.map_or(Ok(()), |error| Err(error.into()))
     }
 }
 
@@ -829,5 +838,77 @@ mod entries {
             caches.image((&held, RGBA), (4, 4), (2, 2)),
             Some(ImageId(1))
         );
+    }
+
+    /// **A refused release does not stop the others** (review 2475, R05; ADR 8558): every id the
+    /// eviction takes out of the maps is asked, and the first refusal is what comes back. Before,
+    /// the first refusal returned and every id after it stayed charged to the device's budget for
+    /// the device's life.
+    ///
+    /// The budget pass is the one used, because it takes entries oldest first: the refused id is
+    /// asked before the other, which a pass over a map's order could not promise. The device's
+    /// budget is the two outlines' bytes exactly, measured on a device of their own first, so that
+    /// once the older is gone behind the cache's back the larger still holds more than half.
+    #[test]
+    fn a_refused_release_leaves_none_of_the_others_held() {
+        crate::gpu_lock_hook::install();
+        let polyline = |points: u16| -> Vec<raster_scene::Segment> {
+            let mut path = vec![raster_scene::Segment::MoveTo(raster_scene::Point::new(
+                0.0, 0.0,
+            ))];
+            path.extend((1..=points).map(|k| {
+                let x = f32::from(k);
+                raster_scene::Segment::LineTo(raster_scene::Point::new(x, x * x / 64.0))
+            }));
+            path.push(raster_scene::Segment::Close);
+            path
+        };
+        let (older, newer) = (polyline(4), polyline(64));
+        let device = |options: &raster_gpu::Options| {
+            raster_gpu::Device::headless(options)
+                .unwrap_or_else(|_| panic!("no adapter for raster — this test does not skip"))
+        };
+        let bytes = {
+            let mut probe = device(&crate::options());
+            let empty = probe.resource_bytes_in_use();
+            probe.upload_outline(&older).expect("an outline");
+            let after_older = probe.resource_bytes_in_use();
+            probe.upload_outline(&newer).expect("an outline");
+            (
+                after_older - empty,
+                probe.resource_bytes_in_use() - after_older,
+            )
+        };
+        assert!(bytes.1 > bytes.0, "the newer outline is the larger");
+        let mut device = device(&raster_gpu::Options {
+            max_resource_bytes: bytes.0 + bytes.1,
+            ..crate::options()
+        });
+        let empty = device.resource_bytes_in_use();
+
+        let mut caches = ResourceCaches::new();
+        let (one, two) = (line(), line());
+        caches.begin_frame();
+        let first = device.upload_outline(&older).expect("an outline");
+        caches.store_outline(&one, first);
+        caches.begin_frame();
+        let second = device.upload_outline(&newer).expect("an outline");
+        caches.store_outline(&two, second);
+        caches.begin_frame();
+        // Released behind the cache's back, so that the cache's own release of it is refused.
+        device
+            .release(first)
+            .expect("the first outline is the device's");
+
+        assert!(
+            caches.evict_settled(&mut device).is_err(),
+            "the refusal of the older id is said"
+        );
+        assert_eq!(
+            device.resource_bytes_in_use(),
+            empty,
+            "the newer outline was released although the older was refused"
+        );
+        drop((one, two));
     }
 }

@@ -60,6 +60,17 @@ fn decode(file: &[u8]) -> Raster {
 
 /// Writes `planes` and reads every sample back.
 fn round_trip(colour: Colour, planes: &[Vec<u64>], depths: &[u8], opacity: Option<Opacity>) {
+    round_trip_on(GRID, colour, planes, depths, opacity);
+}
+
+/// [`round_trip`] on a grid of the caller's.
+fn round_trip_on(
+    grid: (u32, u32),
+    colour: Colour,
+    planes: &[Vec<u64>],
+    depths: &[u8],
+    opacity: Option<Opacity>,
+) {
     let colours = colour.channels();
     let all: Vec<Plane<'_>> = planes
         .iter()
@@ -70,14 +81,14 @@ fn round_trip(colour: Colour, planes: &[Vec<u64>], depths: &[u8], opacity: Optio
         })
         .collect();
     let file = jp2(
-        GRID,
+        grid,
         colour,
         &all[..colours],
         opacity.map(|kind| (all[colours], kind)),
     )
     .expect("the planes fit");
     let raster = decode(&file);
-    assert_eq!((raster.width, raster.height), GRID);
+    assert_eq!((raster.width, raster.height), grid);
     assert_eq!(usize::from(raster.components), colours);
     assert_eq!(raster.has_opacity, opacity.is_some());
     let channels = raster.channels();
@@ -113,6 +124,32 @@ fn every_depth_reads_back_exactly() {
             .collect();
         round_trip(Colour::Srgb, &rgb, &[depth; 3], None);
     }
+}
+
+/// **A plane past one precinct reads back** (review 2475, R13; ADR 8563): the codestream states
+/// ISO/IEC 15444-1's default precincts of 2^15 and writes one packet per precinct in B.12.1.1's
+/// order, and tier 2's tag trees are sized for the code-blocks of a precinct. A grid of 71 × 67 is
+/// one precinct of two by two code-blocks, so neither a second precinct, the order across
+/// precincts, nor a tag tree wider than a few code-blocks was ever decoded back. A side of 32 769
+/// is two precincts, the second one sample wide, and 512 code-blocks in the first.
+#[test]
+fn a_plane_two_precincts_wide_or_tall_reads_back() {
+    const LONG: u32 = 32_769;
+    let count = usize::try_from(LONG * 2).expect("small");
+    round_trip_on(
+        (LONG, 2),
+        Colour::Greyscale,
+        &[samples(1, count, 5)],
+        &[1],
+        None,
+    );
+    round_trip_on(
+        (2, LONG),
+        Colour::Greyscale,
+        &[samples(12, count, 7)],
+        &[12],
+        None,
+    );
 }
 
 /// Components at different depths keep each its own, and an opacity channel of either kind is

@@ -244,7 +244,7 @@ impl CpuRasterizer {
 
         let mut rows = band
             .rows(pixmap, surface)
-            .ok_or(CpuRasterError::Allocation {
+            .ok_or(CpuRasterError::Misplaced {
                 width: surface.width(),
                 height: band.height,
             })?;
@@ -271,7 +271,7 @@ impl CpuRasterizer {
     ///
     /// # Errors
     ///
-    /// As [`CpuRasterizer::draw`], and [`CpuRasterError::Allocation`] if the band does not lie
+    /// As [`CpuRasterizer::draw`], and [`CpuRasterError::Misplaced`] if the band does not lie
     /// within the surface.
     #[expect(
         clippy::too_many_arguments,
@@ -288,7 +288,7 @@ impl CpuRasterizer {
         clip: (scan::Clip<'_>, Option<tiny_skia::Rect>),
         (compose, mode): (Compose, blend::Computed),
     ) -> Result<(), CpuRasterError> {
-        let unplaced = || CpuRasterError::Allocation {
+        let unplaced = || CpuRasterError::Misplaced {
             width: surface.width(),
             height: band.height,
         };

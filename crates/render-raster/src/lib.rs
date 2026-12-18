@@ -30,6 +30,12 @@ use pdf_render::{
 
 mod cache;
 mod finish;
+#[cfg(test)]
+#[path = "../../../tools/conformance/test-support/gpu_lock.rs"]
+mod gpu_lock;
+#[cfg(test)]
+#[path = "../../../tools/conformance/test-support/gpu_lock_hook.rs"]
+mod gpu_lock_hook;
 mod present;
 mod scene;
 mod stroke;
@@ -102,14 +108,19 @@ impl VideoSink {
             }
             .into());
         }
-        let SinkParts { gpu, queue, pass } = &mut *self.parts;
-        let pass = match pass {
-            Some(pass) => pass,
-            empty => empty
-                .insert(video::VideoPass::compile(gpu).map_err(QuorraRasterError::VideoDevice)?),
-        };
-        pass.convert_on_device(gpu, queue, planes, conversion)
-            .map_err(QuorraRasterError::VideoDevice)
+        // One frame section around the whole conversion, compile and submission included: the
+        // pass records and submits through the device's own handles, which open none (review
+        // 2475, R07; ADR 8560).
+        self.parts.framed_mut(|SinkParts { gpu, queue, pass }| {
+            let pass = match pass {
+                Some(pass) => pass,
+                empty => empty.insert(
+                    video::VideoPass::compile(gpu).map_err(QuorraRasterError::VideoDevice)?,
+                ),
+            };
+            pass.convert_on_device(gpu, queue, planes, conversion)
+                .map_err(QuorraRasterError::VideoDevice)
+        })
     }
 
     /// The kept texture read back as an RGBA8 raster: what the oracle comparison reads of the
@@ -120,12 +131,13 @@ impl VideoSink {
     ///
     /// [`QuorraRasterError::VideoDevice`] where nothing was converted, or the device refused.
     pub fn read_back(&self) -> Result<Raster, QuorraRasterError> {
-        let pass = self.parts.pass.as_ref().ok_or_else(|| {
-            QuorraRasterError::VideoDevice("no picture has been converted".to_owned())
+        let (data, width, height) = self.parts.framed(|parts| {
+            let pass = parts.pass.as_ref().ok_or_else(|| {
+                QuorraRasterError::VideoDevice("no picture has been converted".to_owned())
+            })?;
+            pass.read_kept(&parts.gpu, &parts.queue)
+                .map_err(QuorraRasterError::VideoDevice)
         })?;
-        let (data, width, height) = pass
-            .read_kept(&self.parts.gpu, &self.parts.queue)
-            .map_err(QuorraRasterError::VideoDevice)?;
         Ok(Raster {
             width,
             height,
@@ -195,6 +207,25 @@ pub enum QuorraRasterError {
         width: u32,
         /// The target's height in pixels.
         height: u32,
+    },
+    /// A tile of a target drawn in tiles came back other than its size, or would land outside the
+    /// raster it is stitched into: a defect of the tiled path, said rather than left as zeroes in
+    /// the picture (ADR 1472, ADR 8561).
+    #[error(
+        "the {width}x{height} tile at ({left}, {top}) came back as {bytes} bytes or does not lie \
+         inside the raster it is stitched into"
+    )]
+    Stitch {
+        /// The tile's left column in the target.
+        left: u32,
+        /// The tile's top row in the target.
+        top: u32,
+        /// The tile's width in pixels.
+        width: u32,
+        /// The tile's height in pixels.
+        height: u32,
+        /// The bytes the tile came back as.
+        bytes: usize,
     },
     /// A video picture's signal or planes have no conversion (ADR 3529).
     #[error("{0}")]
@@ -403,14 +434,17 @@ impl QuorraRasterizer {
             .into());
         }
         let (gpu, queue) = self.device.wgpu();
-        let pass = match &mut *self.video {
-            Some(pass) => pass,
-            empty => empty
-                .insert(video::VideoPass::compile(gpu).map_err(QuorraRasterError::VideoDevice)?),
-        };
-        let (data, cost) = pass
-            .convert(gpu, queue, planes, conversion)
-            .map_err(QuorraRasterError::VideoDevice)?;
+        // As [`VideoSink::convert`]: one frame section around the conversion (ADR 8560).
+        let (data, cost) = self.video.framed_mut(|video| {
+            let pass = match video {
+                Some(pass) => pass,
+                empty => empty.insert(
+                    video::VideoPass::compile(gpu).map_err(QuorraRasterError::VideoDevice)?,
+                ),
+            };
+            pass.convert(gpu, queue, planes, conversion)
+                .map_err(QuorraRasterError::VideoDevice)
+        })?;
         self.video_cost = cost;
         Ok(Raster {
             width: planes.width,
@@ -617,7 +651,8 @@ impl QuorraRasterizer {
     /// census is the right one, and a census needs a way to ask.
     ///
     /// A four-component page renders twice ([`Rasterizer::rasterize`] draws the ink pass against
-    /// the same device), and what is reported is the **last** of those renders.
+    /// the same device), and what is reported is the **last** of those renders. A target past the
+    /// adapter's side is drawn in tiles, and its pair is the sum over every tile.
     #[must_use]
     pub fn last_clip_residue(&self) -> (u32, u32) {
         self.residue

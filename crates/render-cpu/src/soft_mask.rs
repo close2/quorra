@@ -90,12 +90,7 @@ impl CpuRasterizer {
         let paint = |commands: &[Command],
                      masks: &mut MaskCache|
          -> Result<tiny_skia::Pixmap, CpuRasterError> {
-            let mut buffer = tiny_skia::Pixmap::new(draw.width(), draw.rows.height).ok_or(
-                CpuRasterError::Allocation {
-                    width: draw.width(),
-                    height: draw.rows.height,
-                },
-            )?;
+            let mut buffer = crate::buffer::pixmap(draw.width(), draw.rows.height)?;
             if narrowed {
                 // A cache of its own, because a clip mask is banded against the surface it
                 // was built for and this one is narrower than `masks.surface`: an entry built
@@ -248,7 +243,7 @@ fn marked_rows(list: &DisplayList, commands: &[Command], surface: Surface) -> Ba
 ///
 /// # Errors
 ///
-/// [`CpuRasterError::Allocation`] where the rows asked for are not in the buffer, or where the
+/// [`CpuRasterError::Misplaced`] where the rows asked for are not in the buffer, or where the
 /// values do not make a mask of that size.
 fn mask_values(
     mask: &pdf_render::SoftMask,
@@ -260,7 +255,7 @@ fn mask_values(
     let stride = draw.width() as usize;
     let start = (reach.top.saturating_sub(draw.rows.top) as usize).saturating_mul(stride);
     let end = start.saturating_add((reach.height as usize).saturating_mul(stride));
-    let short = || CpuRasterError::Allocation {
+    let short = || CpuRasterError::Misplaced {
         width,
         height: reach.height,
     };

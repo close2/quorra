@@ -70,9 +70,11 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
 ///
 /// # Errors
 ///
-/// [`Error::NotACodestream`] where `SOC` and a whole `SIZ` do not open the data,
+/// [`Error::NotACodestream`] where `SOC` and a whole `SIZ` do not open the data — `Lsiz` included,
+/// which must be A.5.1's 38 + 3 · `Csiz` —
 /// [`Error::BeyondPartOne`] where `Rsiz` asks for more than ISO/IEC 15444-1, [`Error::EmptyGrid`]
-/// and [`Error::Components`] where the fields state no sample.
+/// where the fields state no sample, and [`Error::Components`] where `Csiz` is outside Table A-9's
+/// 1 to 16 384.
 fn size(codestream: &[u8]) -> Result<Size, Error> {
     if !is_bare_codestream(codestream) {
         return Err(Error::NotACodestream);
@@ -90,8 +92,20 @@ fn size(codestream: &[u8]) -> Result<Size, Error> {
         return Err(Error::EmptyGrid);
     }
     let count = usize::from(u16_at(codestream, FIXED_FIELDS - 2).ok_or(Error::NotACodestream)?);
-    if count == 0 {
-        return Err(Error::Components(0));
+    if count == 0 || count > crate::MAX_COMPONENTS {
+        return Err(Error::Components(count));
+    }
+    // ISO/IEC 15444-1 A.5.1 states the segment's length from its count:
+    //
+    // > Lsiz: Length of marker segment in bytes (not including the marker). The value of this
+    // > parameter is determined by the following equation:
+    //
+    // which is equation A.1, Lsiz = 38 + 3 · Csiz. A `SIZ` whose length disagrees with its count
+    // does not hold every component it counts, and the `Ssiz` bytes read below would be another
+    // segment's (ADR 8562).
+    let length = usize::from(u16_at(codestream, 4).ok_or(Error::NotACodestream)?);
+    if Some(length) != count.checked_mul(3).and_then(|ssiz| ssiz.checked_add(38)) {
+        return Err(Error::NotACodestream);
     }
     let mut depths = Vec::with_capacity(count);
     let mut signed = Vec::with_capacity(count);
@@ -220,6 +234,15 @@ mod tests {
         assert_eq!(
             around(&header(0, 4, 4, &[7, 7, 7])[..20], Colour::Srgb),
             Err(Error::NotACodestream)
+        );
+        // Review 2475, R12: a `SIZ` whose Lsiz states one component where Csiz counts three.
+        let mut short = header(0, 4, 4, &[7, 7, 7]);
+        short[4..6].copy_from_slice(&41u16.to_be_bytes());
+        assert_eq!(around(&short, Colour::Srgb), Err(Error::NotACodestream));
+        // And a Csiz past Table A-9's 16 384, which `codestream` refuses as well.
+        assert_eq!(
+            around(&header(0, 4, 4, &vec![7; 16_385]), Colour::Greyscale),
+            Err(Error::Components(16_385))
         );
         assert_eq!(
             around(&header(0x8000, 4, 4, &[7, 7, 7]), Colour::Srgb),

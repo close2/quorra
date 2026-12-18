@@ -218,6 +218,35 @@ fn planes_of_the_wrong_size_are_refused_on_the_device_too() {
     assert!(device.convert_picture(&planes, &conversion).is_err());
 }
 
+/// **A picture past what the device states it holds is refused before the device is asked**
+/// (review 2475, R06; ADR 8559): its sides against `max_texture_dimension_2d`, its buffers against
+/// `max_buffer_size` and `max_storage_buffer_binding_size`. Before, the device decided, and an
+/// allocation it could not make was caught by no error scope.
+#[test]
+fn a_picture_past_the_device_s_side_is_refused_by_name() {
+    let device = device();
+    let mut sink = device.video_sink();
+    let width = sink.device().limits().max_texture_dimension_2d + 1;
+    let [y, cb, cr] = planes_of(width, 1, 3);
+    let planes = Planes {
+        width,
+        height: 1,
+        y: &y,
+        cb: &cb,
+        cr: &cr,
+    };
+    let conversion = Conversion::for_signal(Signal::default(), 1).expect("drawn");
+    match sink.convert(&planes, &conversion) {
+        Err(render_raster::QuorraRasterError::VideoDevice(said)) => assert!(
+            said.contains("max_texture_dimension_2d"),
+            "refused by the device's own words rather than by the limit: {said}"
+        ),
+        Err(other) => panic!("refused as something else: {other}"),
+        Ok(_) => panic!("a picture past the device's side was converted"),
+    }
+    drop(sink);
+}
+
 /// The conformance streams' pictures (`tools/fetch-h264-conformance.sh`, ADR 3527),
 /// the first ten of each stream the worker's decoder reads, each by its own signal, on the device
 /// against the oracle. `PDF_MEDIA_H264_STREAMS` names the streams' directory.
