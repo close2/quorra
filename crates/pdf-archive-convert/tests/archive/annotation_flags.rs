@@ -503,9 +503,12 @@ fn invisible_on_a_standard_subtype_is_read_as_the_flags_beside_it() {
     // ISO 32000-2 Table 167: Invisible "[a]pplies only to annotations which do not belong to one
     // of the standard annotation types", and Square is one (Table 171). So /F 1 is the
     // visible-nonprinting shape, kept and written with section 6.3.2's flags (Print set, the four
-    // forbidden bits clear: 4), and /F 3 (Hidden) is hidden-at-rest and leaves (ADR 2851).
+    // forbidden bits clear: 4), and /F 3 (Hidden) is hidden-at-rest and leaves (ADR 2851). /F 5
+    // and /F 21 (Print beside it) are read as flags section 6.3.2 already permits, so the
+    // annotation stays as drawn and printed, with only the bit Table 167 gives no meaning here
+    // cleared, whatever the configured shapes answer (veraPDF's part 4 `6-3-2-t02-fail-a`).
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        for (flags, kept) in [(1, true), (3, false), (17, true)] {
+        for (flags, kept) in [(1, true), (3, false), (17, true), (5, true), (21, true)] {
             let base = if matches!(target, Target::Two(_)) {
                 Conforming::part_two()
             } else {

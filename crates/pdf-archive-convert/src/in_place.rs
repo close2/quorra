@@ -206,6 +206,12 @@ pub(super) const BY_SHAPE: &str = "each annotation is answered by its flag shape
 ///
 /// **A closed popup leaves with the hidden annotation it belongs to** ([`linked_popups::prove`]):
 /// its own flags may conform, so no row names it, and it is still nothing a reader can show.
+///
+/// **A shape section 6.3.2 already permits is kept, whatever the shapes answer** (ADR 8605). An
+/// annotation is in `rows` because its stated `/F` fails; where the flags [`shape_flags`] reads
+/// pass, the one bit that failed is an `Invisible` Table 167 gives no meaning on this subtype, so
+/// the annotation is drawn and printed as it was and is written with that bit clear. Neither
+/// configured shape is about it: it is neither hidden at rest nor kept off paper.
 pub(super) fn partition_flags(
     document: &Document,
     answers: super::config::AnnotationFlagAnswers,
@@ -219,7 +225,13 @@ pub(super) fn partition_flags(
     let mut kept = Vec::new();
     let failing: BTreeSet<ObjectId> = rows.iter().map(|row| row.at).collect();
     for row in rows {
-        let answer = shape_flags(&row).and_then(|flags| answers.for_flags(flags));
+        let answer = shape_flags(&row).and_then(|flags| {
+            if pdf_archive::flags_permitted(flags) {
+                Some(Kind::Preserve)
+            } else {
+                answers.for_flags(flags)
+            }
+        });
         match answer {
             Some(Kind::Preserve) => kept.push(row),
             Some(Kind::Discard) => {

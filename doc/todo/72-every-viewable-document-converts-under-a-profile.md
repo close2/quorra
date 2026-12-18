@@ -247,6 +247,12 @@ groups, in the order a slot should take them:
    existing `/DefaultRGB` writer beside the actually prepared shipped sRGB profile.
    Other independent targets, arbitrary consumers and producer/supplied RGB profiles
    remain outside that proof; this is not a general page-intent remedy.
+   `annotations/printable-and-visible` under `as-shown` at part 4: an annotation whose flags, read
+   without an `Invisible` bit Table 167 gives no meaning on a standard subtype, already pass is kept
+   with that bit cleared, whatever the configured shapes answer (ADR 8605; veraPDF's
+   `6-3-2-t02-fail-a` converts). `as-if-printed`'s site-wide removal still takes such an annotation,
+   a mark that prints, and is the next to build. `-e`'s ToggleNoView beside a clear NoView keeps the
+   refusal: clearing it loses what hovering hides, which no shipped profile names (Q2551).
 2. **Converter defects, owed a fix and a test.** None is open. (`6-6-2-3-1-t07-pass-j` and `-fail-j`
    were the last, the validator's: a value stated with qualifiers through ISO 16684-1 section 7.8's
    `rdf:value` was read as a structure field in the RDF namespace, so a conforming packet was replaced

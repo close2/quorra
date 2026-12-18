@@ -2421,8 +2421,11 @@ impl Conversion {
         if !self.shown_annotations.is_empty() {
             let _ = writeln!(
                 out,
-                "  {} annotation(s) its producer hid or kept off paper are shown instead of \
-                 removed, each with the Print flag set and the four ISO 19005 forbids clear:",
+                "  {} annotation(s) whose F ISO 19005 forbids are kept instead of removed, \
+                 each with the Print flag set and the four ISO 19005 forbids clear; one its \
+                 producer hid or kept off paper is now shown, and an Invisible bit ISO 32000-2 \
+                 Table 167 gives no meaning on a standard subtype goes with nothing else \
+                 changed:",
                 self.shown_annotations.len()
             );
             for shown in &self.shown_annotations {
