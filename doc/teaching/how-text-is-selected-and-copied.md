@@ -136,7 +136,8 @@ what was drawn. The drawing half is the page walk's stage 3; this is the other h
 reads the code back, `place_in_text_layer` builds the text rendering matrix and pushes the code's box,
 `draw_code` paints the glyph or, through `account_for_a_missing_mark`, counts why no mark was made, and
 `advance_past` moves the text matrix. The string's constants and tallies travel between them as one
-`ShowString`.
+`ShowString`, which `ShowString::begin` makes once `font_to_show` and `painting_of_show` have decided
+the font and the paint for the whole string (ADR 8645).
 
 1. **The string becomes codes.** `crates/pdf-model/src/content/font.rs::decode` hands a program
    font's string to `crates/pdf-font/src/loading/codes.rs::decode`, which splits it — one byte per

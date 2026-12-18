@@ -46,6 +46,19 @@ impl Interpreter<'_> {
         }
     }
 
+    /// Files `bytes` under the font the text state's survey names, where a survey is being made
+    /// (ADR 4685).
+    fn survey_shown(&self, bytes: &[u8], state: &GraphicsState) {
+        if let Some(surveyed) = &state.text.surveyed_font
+            && let Some(ledger) = self.ledger
+            && let Some((_, survey)) = ledger.borrow_mut().surveyed()
+        {
+            // §9.3.6: mode 3 neither fills, strokes nor clips, and is the one that renders
+            // nothing.
+            survey.shown(surveyed, bytes, state.text.render_mode != 3);
+        }
+    }
+
     /// Draws a string, advancing the text matrix.
     ///
     /// # The positioning arithmetic
@@ -62,7 +75,8 @@ impl Interpreter<'_> {
     /// # The rendering mode
     ///
     /// §9.3.6 Table 104's eight modes are three independent operations — fill, stroke, add
-    /// to the clipping path — rather than eight cases, and they are read that way below.
+    /// to the clipping path — rather than eight cases, and [`Self::painting_of_show`] reads them
+    /// that way.
     /// The clause makes each behave as it would for a path: "Stroking, filling, and clipping
     /// shall have the same effects for a text object as they do for a path object … although
     /// they are specified in an entirely different way."
@@ -71,25 +85,9 @@ impl Interpreter<'_> {
     /// constants and tallies as one [`ShowString`] (ADR 2320): [`Self::read_code`] reads a
     /// code back, [`Self::place_in_text_layer`] builds the text rendering matrix and the text
     /// layer's quadrilateral, [`Self::draw_code`] paints the glyph or accounts for the mark
-    /// that was not made, and [`Self::advance_past`] moves the text matrix.
-    /// Files `bytes` under the font the text state's survey names, where a survey is being made
-    /// (ADR 4685).
-    fn survey_shown(&self, bytes: &[u8], state: &GraphicsState) {
-        if let Some(surveyed) = &state.text.surveyed_font
-            && let Some(ledger) = self.ledger
-            && let Some((_, survey)) = ledger.borrow_mut().surveyed()
-        {
-            // §9.3.6: mode 3 neither fills, strokes nor clips, and is the one that renders
-            // nothing.
-            survey.shown(surveyed, bytes, state.text.render_mode != 3);
-        }
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one show is one pass over its codes, and the list's ask inside it (ADR 5607) is \
-                  the line past the bound; splitting the loop would split the pass"
-    )]
+    /// that was not made, and [`Self::advance_past`] moves the text matrix. Before the pass is
+    /// what one show-text operator decides once for all its codes: [`Self::font_to_show`],
+    /// [`Self::painting_of_show`] and [`ShowString::begin`] (ADR 8645).
     pub(in crate::content) fn show_text(
         &mut self,
         bytes: &[u8],
@@ -97,125 +95,30 @@ impl Interpreter<'_> {
         text: &mut TextObject,
     ) {
         self.survey_shown(bytes, state);
-        let Some(font) = state.text.font.clone() else {
-            // Text we cannot draw is counted so the page says it is incomplete — unless the
-            // layer it belongs to is off, in which case not drawing it is correct. A font name
-            // that reached no dictionary is said here, by the mark it cost (`doc/adr/2550`).
-            if !self.is_hidden() {
-                self.text_operations = self.text_operations.saturating_add(1);
-                if let Some(detail) = state.text.owed_font_report.clone() {
-                    self.note(Unsupported::Font { detail });
-                }
-            }
+        let Some(font) = self.font_to_show(state) else {
             return;
         };
-        // A font drawn where the entry reached no dictionary is the reader's substitute (ADR
-        // 2612), and the page owes the same sentence as when it drew nothing, said by the same
-        // show, so a guess is never mistaken for the producer's face.
-        if let Some(detail) = &state.text.owed_font_report
-            && !self.is_hidden()
-        {
-            self.note(Unsupported::Font {
-                detail: detail.clone(),
-            });
-        }
 
         if font.is_metrics_only() {
             self.advance_through_a_refused_font(&font, bytes, state, text);
             return;
         }
 
-        // The three operations of Table 104, and the two clauses that ask about the paint
-        // behind them; see `GlyphPainting::read`. Mode 3 does none of the three and mode 7
-        // only the last, which is what an OCR layer under a scanned image uses; either way
-        // the text matrix still advances and the extracted text still accumulates, because
-        // §9.3.6 requires it — "The e and f components of Tm shall be updated for each glyph
-        // drawn when using text rendering mode 3 or 7 in exactly the same way as would be
-        // done for other text rendering modes."
-        // ISO 32000-2 §11.7.4.3's special overprinting blend mode, once per show-text operator
-        // rather than once per glyph: it is a function of the graphics state, which no glyph of
-        // one operator changes. `state.blend` on every page that does not overprint inside a
-        // four-component blending colour space.
-        let mut parts = Parts {
-            fill: self.overprint_blend(state, false),
-            stroke: self.overprint_blend(state, true),
-            first_bullet: FirstBullet::No,
-        };
-        if matches!(state.text.render_mode, 2 | 6) && !self.is_hidden() {
-            parts.first_bullet = Interpreter::combined_overprint(state, [parts.fill, parts.stroke]);
-        }
-        let painting = GlyphPainting::read(state.text.render_mode, self.is_hidden(), state, parts);
-        // Once per show-text operator, for the parts its glyphs paint (ADR 1311).
-        if painting.fills {
-            self.note_colourants_without_a_plane(&state.fill_space, state.fill_pattern.as_ref());
-        }
-        if painting.strokes {
-            self.note_colourants_without_a_plane(
-                &state.stroke_space,
-                state.stroke_pattern.as_ref(),
-            );
-        }
+        let (painting, first_bullet) = self.painting_of_show(state);
         // Inside §11.7.4.4's first-bullet group "the fill and stroke shall be performed with an
         // alpha value of 1.0", so the two constants are lifted off the parts and on to the group
         // `show_program_glyph` wraps them in. Once per show-text operator rather than once per
         // glyph, because it is a function of the graphics state and no glyph of one operator
         // changes that; only the *paint* is built from it, since §11.7.5.2's opacity conditions
         // are about the object as it composites and `state` is what says that.
-        let lifted =
-            (parts.first_bullet == FirstBullet::Group).then(|| state.with_opaque_constants());
+        let lifted = (first_bullet == FirstBullet::Group).then(|| state.with_opaque_constants());
         // not a repair: a graphics state this reader derived, not a value the file states.
         let paints = lifted.as_ref().unwrap_or(state);
         let size = state.text.size;
         let scale = state.text.horizontal_scale;
 
         let space = Self::space(&font, size);
-        let vertical = font.is_vertical();
-
-        // §14.8.2.5.3: inside a `ReversedChars` sequence, "the sequence of the characters as
-        // found in the show string operator shall be reversed before using them. If the
-        // sequence encompasses multiple show strings, only the individual characters within
-        // each string shall be reversed." So the readback of *this* string is collected per
-        // code and appended backwards, and the reversal is per code rather than per `char`:
-        // what the clause reverses are the characters the show string states, and one code
-        // may map to several — a ligature's `/ToUnicode` says `fi`, which reversing by `char`
-        // would spell `if`.
-        //
-        // The inferred word breaks `separate_text` adds are suppressed inside the string for
-        // the same clause: such a block "may have a SPACE (U+0020) character or other
-        // whitespace characters at the beginning or end to indicate a word break … but shall
-        // not contain interior SPACE characters", so a break is something the file states
-        // rather than something a gap implies — and the glyphs of a reversed string run
-        // against the writing direction, where a gap means nothing.
-        let reversing = self.reversed_chars > 0;
-        let pieces: Vec<String> = Vec::new();
-        // The quadrilaterals of a reversed string, in the order the glyphs were *placed*, so
-        // that they can be paired with their pieces when those are appended backwards.
-        let reversed_quads: Vec<[f32; 8]> = Vec::new();
-        // One show string's worth of glyph coverage, applied to the font's tally once at the
-        // end: see `tally_glyph` for why it is not applied per code.
-        let coverage = Coverage::default();
-
-        // Table 120's `/Ascent` and `/Descent`, which say how tall this font's line is. Read
-        // once per show operation: they are a property of the font. Table 120 requires neither
-        // of a Type 3 font, so its box is the em box.
-        let extent = match &font {
-            Font::Program(program) => program.extent(),
-            Font::Type3(_) => (1.0, 0.0),
-        };
-        let mut show = ShowString {
-            font: &font,
-            state,
-            paints,
-            painting,
-            size,
-            scale,
-            vertical,
-            extent,
-            reversing,
-            pieces,
-            reversed_quads,
-            coverage,
-        };
+        let mut show = ShowString::begin(&font, state, paints, painting, self.reversed_chars > 0);
 
         // One separation decision per show string, taken before its first glyph, because
         // §9.4.4 leaves nothing inside one to infer from. The clause's combined displacement
@@ -274,6 +177,79 @@ impl Interpreter<'_> {
             self.count_stand_ins(&state.text.font_name, program, &codes);
         }
         self.append_reversed(&show.pieces, show.reversed_quads);
+    }
+
+    /// The font a show draws in, with the sentence the page owes about it said, or `None` where
+    /// the text state holds no font and the show draws nothing.
+    ///
+    /// ISO 32000-2 §9.3.1 Table 103: "There is no initial value for either font or size; they
+    /// shall be specified explicitly by using Tf before any text is shown". A show before any
+    /// `Tf`, or after one whose name reached nothing, has no font to draw in.
+    fn font_to_show(&mut self, state: &GraphicsState) -> Option<Font> {
+        let Some(font) = state.text.font.clone() else {
+            // Text we cannot draw is counted so the page says it is incomplete — unless the
+            // layer it belongs to is off, in which case not drawing it is correct. A font name
+            // that reached no dictionary is said here, by the mark it cost (`doc/adr/2550`).
+            if !self.is_hidden() {
+                self.text_operations = self.text_operations.saturating_add(1);
+                if let Some(detail) = state.text.owed_font_report.clone() {
+                    self.note(Unsupported::Font { detail });
+                }
+            }
+            return None;
+        };
+        // A font drawn where the entry reached no dictionary is the reader's substitute (ADR
+        // 2612), and the page owes the same sentence as when it drew nothing, said by the same
+        // show, so a guess is never mistaken for the producer's face.
+        if let Some(detail) = &state.text.owed_font_report
+            && !self.is_hidden()
+        {
+            self.note(Unsupported::Font {
+                detail: detail.clone(),
+            });
+        }
+        Some(font)
+    }
+
+    /// What a show's glyphs have done to them, by ISO 32000-2 §9.3.6 Table 104's rendering mode
+    /// and §11.7.4's overprinting, and whether they are painted inside §11.7.4.4's first-bullet
+    /// group.
+    ///
+    /// The group's graphics state is built by the caller: returned from here it was a move of a
+    /// whole `GraphicsState` per show-text operator, 0.6% of interpretation by `callgrind` on
+    /// ISO 32000-2's pages 101 to 110 (ADR 8645).
+    fn painting_of_show(&mut self, state: &GraphicsState) -> (GlyphPainting, FirstBullet) {
+        // The three operations of Table 104, and the two clauses that ask about the paint
+        // behind them; see `GlyphPainting::read`. Mode 3 does none of the three and mode 7
+        // only the last, which is what an OCR layer under a scanned image uses; either way
+        // the text matrix still advances and the extracted text still accumulates, because
+        // §9.3.6 requires it — "The e and f components of Tm shall be updated for each glyph
+        // drawn when using text rendering mode 3 or 7 in exactly the same way as would be
+        // done for other text rendering modes."
+        // ISO 32000-2 §11.7.4.3's special overprinting blend mode, once per show-text operator
+        // rather than once per glyph: it is a function of the graphics state, which no glyph of
+        // one operator changes. `state.blend` on every page that does not overprint inside a
+        // four-component blending colour space.
+        let mut parts = Parts {
+            fill: self.overprint_blend(state, false),
+            stroke: self.overprint_blend(state, true),
+            first_bullet: FirstBullet::No,
+        };
+        if matches!(state.text.render_mode, 2 | 6) && !self.is_hidden() {
+            parts.first_bullet = Interpreter::combined_overprint(state, [parts.fill, parts.stroke]);
+        }
+        let painting = GlyphPainting::read(state.text.render_mode, self.is_hidden(), state, parts);
+        // Once per show-text operator, for the parts its glyphs paint (ADR 1311).
+        if painting.fills {
+            self.note_colourants_without_a_plane(&state.fill_space, state.fill_pattern.as_ref());
+        }
+        if painting.strokes {
+            self.note_colourants_without_a_plane(
+                &state.stroke_space,
+                state.stroke_pattern.as_ref(),
+            );
+        }
+        (painting, parts.first_bullet)
     }
 
     /// Counts one glyph about to be shown, and every few dozen asks the list's bound and the
@@ -921,6 +897,62 @@ struct ShowString<'a> {
     reversed_quads: Vec<[f32; 8]>,
     /// The string's glyph coverage, applied to the font's tally once at the end.
     coverage: Coverage,
+}
+
+impl<'a> ShowString<'a> {
+    /// A string's constants and empty tallies, before its first code is read.
+    fn begin(
+        font: &'a Font,
+        state: &'a GraphicsState,
+        paints: &'a GraphicsState,
+        painting: GlyphPainting,
+        reversing: bool,
+    ) -> Self {
+        // §14.8.2.5.3: inside a `ReversedChars` sequence, "the sequence of the characters as
+        // found in the show string operator shall be reversed before using them. If the
+        // sequence encompasses multiple show strings, only the individual characters within
+        // each string shall be reversed." So the readback of *this* string is collected per
+        // code and appended backwards, and the reversal is per code rather than per `char`:
+        // what the clause reverses are the characters the show string states, and one code
+        // may map to several — a ligature's `/ToUnicode` says `fi`, which reversing by `char`
+        // would spell `if`.
+        //
+        // The inferred word breaks `separate_text` adds are suppressed inside the string for
+        // the same clause: such a block "may have a SPACE (U+0020) character or other
+        // whitespace characters at the beginning or end to indicate a word break … but shall
+        // not contain interior SPACE characters", so a break is something the file states
+        // rather than something a gap implies — and the glyphs of a reversed string run
+        // against the writing direction, where a gap means nothing.
+        let pieces: Vec<String> = Vec::new();
+        // The quadrilaterals of a reversed string, in the order the glyphs were *placed*, so
+        // that they can be paired with their pieces when those are appended backwards.
+        let reversed_quads: Vec<[f32; 8]> = Vec::new();
+        // One show string's worth of glyph coverage, applied to the font's tally once at the
+        // end: see `tally_glyph` for why it is not applied per code.
+        let coverage = Coverage::default();
+
+        // Table 120's `/Ascent` and `/Descent`, which say how tall this font's line is. Read
+        // once per show operation: they are a property of the font. Table 120 requires neither
+        // of a Type 3 font, so its box is the em box.
+        let extent = match font {
+            Font::Program(program) => program.extent(),
+            Font::Type3(_) => (1.0, 0.0),
+        };
+        Self {
+            font,
+            state,
+            paints,
+            painting,
+            size: state.text.size,
+            scale: state.text.horizontal_scale,
+            vertical: font.is_vertical(),
+            extent,
+            reversing,
+            pieces,
+            reversed_quads,
+            coverage,
+        }
+    }
 }
 
 /// One code of a show string, after it was read back and placed.

@@ -375,9 +375,10 @@ hint-reliant TrueType glyph whose instructions did not run was drawn, from its o
 `crates/pdf-model/src/content.rs::report_unhinted_glyphs` asks each font once after the page and
 writes one `Unsupported::Font` per font naming the first such glyph, the interpreter's reason and
 how many glyphs were drawn so (ADR 3894): the redraw is said, not silent. And a font entry that
-reached no dictionary is said before any glyph, at the start of
-`crates/pdf-model/src/content/text/show.rs::show_text`, from the text state's `owed_font_report`,
-whether the string is then not drawn or drawn in the reader's substitute (ADR 2550, ADR 2612).
+reached no dictionary is said before any glyph, by
+`crates/pdf-model/src/content/text/show.rs::font_to_show`, which `show_text` asks first, from the
+text state's `owed_font_report`, whether the string is then not drawn or drawn in the reader's
+substitute (ADR 2550, ADR 2612).
 
 **A font's load has a second voice, in the page's other list.** Every class of repair `pdf-font`
 logged while it loaded the font — a `/Widths` holding a non-number, a `/Differences` it read past —
@@ -415,7 +416,7 @@ flowchart TD
     MISS --> NONE
     NONE --> MISSING --> Q --> COV --> DONE
     UNHINTED["report_unhinted_glyphs: glyphs drawn unhinted<br/>pdf-model/src/content.rs, ADR 3894"]
-    OWED["show_text: owed_font_report, before any glyph<br/>pdf-model/src/content/text/show.rs, ADR 2550"]
+    OWED["font_to_show: owed_font_report, before any glyph<br/>pdf-model/src/content/text/show.rs, ADR 2550"]
     UNHINTED --> DONE
     OWED --> DONE
 ```

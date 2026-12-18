@@ -204,8 +204,8 @@ implementation and original tests remain in `signature.rs`.
 ## 16. Functions
 
 `archive/prepare.rs::of`, `archive/rewrite.rs::describe`,
-`notes.rs::about_one`; in `content/run.rs`, `run_text_op` and
-`run_marked_content_op`'s `BDC` arm, which reads six property-list entries in turn. The codec
+`notes.rs::about_one`; and `run_marked_content_op`'s `BDC` arm, now `begin_marked_properties` in
+`content/run/marked_ops.rs`, which reads six property-list entries in turn. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
 `answer.rs`'s `encode_answer`, `event.rs`'s `encode_event`) are exhaustive matches over a
 `viewer-core` enum on purpose and want splitting only if the vocabulary does. The longest functions
@@ -226,6 +226,11 @@ fixed in as a sequence of calls — `cut_parts` (with `parts_four_and_six` and `
 `arithmetic_operator`, `relational_boolean_or_bitwise_operator` or `stack_operator`, one arm an
 operator, with the row functions inlined into every arm so that the evaluator matches once, as it
 did; the ADR has the instruction counts of the forms that matched twice.
+
+`run_text_op` is three groups of Table 50 (ADR 2336). The text path's long function is
+`content/text/show.rs::show_text`, split by what is decided once per show-text operator (ADR 8645):
+`font_to_show` (§9.3.1 Table 103), `painting_of_show` (§9.3.6 Table 104 and §11.7.4) and
+`ShowString::begin` (§14.8.2.5.3, Table 120) before the loop over its codes, which stays whole.
 
 ## 17. Next, in the census's order
 
