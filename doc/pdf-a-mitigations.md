@@ -2514,7 +2514,11 @@ ISO 19005-2 6.3.2, ISO 19005-4 6.3.2 · all six · **the `discard` built** (ADR 
   NoView with Invisible and ToggleNoView clear; the second lacks Print with all
   four forbidden flags clear. Shape rows accept only stop/discard/preserve with
   on-failure stop. Typed answers survive until preparation without granting a
-  site-wide loss. Ambiguous, negative or malformed flags and discarded widgets refuse.
+  site-wide loss. A third shape, `hidden-on-hover` (ToggleNoView with NoView clear, so drawn at
+  rest and printed), is answered `preserve` by both shipped profiles: the bit is cleared and the
+  loss of the hiding under the pointer is named per annotation in the report and in
+  `xmpMM:History` (A2551, ADR 8677); a profile naming only that shape keeps its site-wide answer
+  for the rest. Ambiguous, negative or malformed flags and discarded widgets refuse.
   Closed reciprocal hidden markup/Popup pairs may leave together only with independent
   discard answers, once-only same-page membership and no extra relationships
   (ADRs 2218–2219); other linked structures remain refused. The writer unlinks Annots;

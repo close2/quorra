@@ -538,3 +538,42 @@ fn a_table_349_value_holding_a_character_xml_excludes_is_answered_by_the_second_
         because.sentence()
     );
 }
+
+#[test]
+fn an_info_entry_that_is_not_a_dictionary_is_refused_for_what_it_is() {
+    // ISO 19005-4 section 6.1.3's row fails on any value the trailer states under /Info, and ISO
+    // 32000-2 Table 15 makes that value a reference to a dictionary. Here it refers to an integer,
+    // which states no entry the packet could take: the row is refused with that cause, and not
+    // with the sentence for a construction no failed requirement asked for (ADR 8678).
+    let dictionary = b"<< /Title (Annual report) >>";
+    let mut source = a_document_stating_information("/Title (Annual report)");
+    let at = source
+        .windows(dictionary.len())
+        .position(|window| window == dictionary)
+        .expect("the fixture writes the dictionary");
+    let mut integer = b"42".to_vec();
+    integer.resize(dictionary.len(), b' ');
+    source.splice(at..at + dictionary.len(), integer);
+    let document = Document::open_with_limits(source.clone(), Limits::DEFAULT).expect("it opens");
+    assert_eq!(
+        document.get_key(document.trailer(), "Info"),
+        pdf_syntax::Object::Integer(42)
+    );
+    for (name, profile) in [("as-shown", AS_SHOWN), ("as-if-printed", AS_IF_PRINTED)] {
+        let (report, output) = convert_with_plan(&source, &planned(profile));
+        let text = conversion(&report).render();
+        assert!(output.is_none(), "{name}: {text}");
+        let Decision::Refused(because) = decision(&report, NEEDS_PIECE_INFO) else {
+            panic!("{name}: {text}");
+        };
+        let because = format!("{because:?}");
+        assert!(
+            because.contains("the trailer's Info entry is neither a dictionary nor a reference"),
+            "{name}: {because}"
+        );
+        assert!(
+            !text.contains("no requirement this document failed asked for"),
+            "{name}: {text}"
+        );
+    }
+}

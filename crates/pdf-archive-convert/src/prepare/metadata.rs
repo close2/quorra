@@ -2133,6 +2133,10 @@ pub(super) fn prepare_fresh_packets(
             omitted: Vec::new(),
         });
     }
+    // Unreachable where the reason is read (ADR 8678): `pdf_archive`'s three rows judge exactly the
+    // streams `metadata_streams` names, by the judgement `packet_faults` asks of one packet, so a
+    // failed row leaves at least one stream in `failing`, and every stream there is respelled or
+    // replaced.
     if fresh.packets.is_empty() {
         return Err(Because::NotBuiltYet(NOT_ASKED_FOR));
     }
@@ -2330,6 +2334,9 @@ pub(super) struct Recording<'a> {
     /// Which annotations selecting no appearance were written drawing nothing, and the states
     /// that left the file (ADR 7093).
     pub(super) unselected: Option<&'a str>,
+    /// Which annotations of the `hidden-on-hover` shape were kept with `ToggleNoView` written
+    /// clear (ADR 8677).
+    pub(super) hidden_on_hover: Option<&'a str>,
     /// Which graphics states had overprint mode 1 written 0 where a `DeviceCMYK` mark was painted
     /// under it (`doc/adr/2693`).
     pub(super) overprint_modes: Option<&'a str>,
@@ -2484,7 +2491,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 32] = [
+    let actions: [(&'a str, Option<&'a str>); 33] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2503,6 +2510,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (SMOOTHING_OFF_ACTION, recording.smoothing),
         (SMOOTHING_OFF_ACTION, recording.halftone_names),
         (SMOOTHING_OFF_ACTION, recording.unselected),
+        (SMOOTHING_OFF_ACTION, recording.hidden_on_hover),
         (SMOOTHING_OFF_ACTION, recording.overprint_modes),
         (SMOOTHING_OFF_ACTION, recording.default_overprint_modes),
         (SMOOTHING_OFF_ACTION, recording.as_drawn),
@@ -2550,6 +2558,8 @@ pub(super) fn the_packet(
     let Some(catalog) = catalog else {
         return Err(Because::NotBuiltYet(NO_CATALOG));
     };
+    // Unreachable where the reason is read (ADR 8678): only the identification schema's rewrite
+    // asks for it, and a requirement answered with that rewrite makes `recording.schema` true.
     if !recording.schema && events.is_empty() && recording.supplements.is_empty() {
         return Err(Because::NotBuiltYet(NOT_ASKED_FOR));
     }
@@ -3133,6 +3143,16 @@ const RESTATED: &str = "kept in the dictionary, which ISO 19005-4 section 6.1.3 
 /// `discard`, and what becomes of a value `carry` cannot carry.
 type Answers = (Unmapped, bool, NotCarried, bool);
 
+/// Why the information dictionary is not moved where the trailer's `/Info` is not one (ADR 8678).
+///
+/// ISO 19005-4 section 6.1.3's row fails on any value the trailer states under `/Info`, so this is
+/// a failed requirement asking, never [`NOT_ASKED_FOR`]'s case. ISO 32000-2 Table 15 makes the
+/// entry a reference to a dictionary, and a value of another type states no entry the packet could
+/// take; whether dropping it loses anything is not something the file says.
+const INFORMATION_NOT_A_DICTIONARY: &str = "the trailer's Info entry is neither a dictionary nor a \
+     reference to nothing, where ISO 32000-2 Table 15 makes it a dictionary, so it states no entry \
+     that could be moved into the XMP packet, and what its producer meant by it is not in the file";
+
 /// Moves §14.3.3's document information dictionary into the XMP packet.
 ///
 /// **Nothing is decided about a value.** Each entry is written under the property Table 349's own
@@ -3157,7 +3177,7 @@ pub(super) fn prepare_information(
     let info = match document.get_key(document.trailer(), "Info") {
         Object::Dictionary(info) => info,
         Object::Null => Dictionary::new(),
-        _ => return Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
+        _ => return Err(Because::NotBuiltYet(INFORMATION_NOT_A_DICTIONARY)),
     };
     if unmapped == Unmapped::ExtensionSchema {
         return Err(Because::NotBuiltYet(UNMAPPED_NEEDS_A_NAMESPACE));

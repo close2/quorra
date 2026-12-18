@@ -4819,6 +4819,14 @@ impl Rewriter<'_> {
                 && self
                     .substitutes
                     .is_some_and(|substitutes| !substitutes.recorded().is_empty()))
+            // An annotation kept at the loss `hidden-on-hover` is kept on the condition that the
+            // file's history names it (ADR 8677), under whichever of the three flag rewrites kept it.
+            || ((self.wants(Rewrite::AnnotationFlagsByShape)
+                || self.wants(Rewrite::HiddenAnnotationRemoved)
+                || self.wants(Rewrite::HiddenAnnotationShown))
+                && self
+                    .hidden_annotations
+                    .is_some_and(|hidden| !hidden.hover.is_empty()))
     }
 }
 

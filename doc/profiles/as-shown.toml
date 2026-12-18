@@ -119,7 +119,14 @@ remedy = "discard"
 remedy = "preserve"
 # Where the two profiles part. A visible annotation that does not print was shown; one that is
 # hidden or NoView was not. Explicit shapes keep or remove each independently; combinations
-# involving Invisible or ToggleNoView remain stopped, as do unsupported removal structures.
+# involving Invisible, or ToggleNoView beside another forbidden bit, remain stopped, as do
+# unsupported removal structures.
+
+[site."annotations/printable-and-visible".shape."hidden-on-hover"]
+remedy = "preserve"
+# ToggleNoView with NoView clear: drawn at rest and printed, hidden only under the pointer or while
+# selected. The window showed it, so it stays, ToggleNoView written clear; what goes is the hiding
+# under the pointer, named per annotation in the report and in xmpMM:History (A2551, ADR 8677).
 
 [site."annotations/flags-entry-present"]
 remedy = "preserve"

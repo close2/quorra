@@ -483,7 +483,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    A removal takes only what its reason is about: an annotation whose flags fail only by an
    `Invisible` ISO 32000-2 Table 167 gives no meaning on its subtype is neither hidden nor kept off
    paper, so it stays with that bit clear (`crates/pdf-archive-convert/src/in_place.rs::already_permitted`,
-   ADR 8621).
+   ADR 8621). One drawn at rest and printed but hidden under the pointer, ToggleNoView beside a
+   clear NoView, is the flag shape `hidden-on-hover` both shipped profiles keep: the bit is cleared,
+   and the hiding is the loss its `xmpMM:History` entry names (`in_place.rs::hidden_on_hover`,
+   ADR 8677).
    A recorded action of the catalog's `xmpMM:History` stating no action or no time leaves the
    packet too, under the loss `metadata-property`, before the conversion appends its own entries,
    and the entry it appends names what went (`crates/pdf-archive-convert/src/prepare/history_entries.rs`,
@@ -584,7 +587,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501 and ADR 8621. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621 and ADR 8677. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

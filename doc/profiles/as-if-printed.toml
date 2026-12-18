@@ -135,6 +135,12 @@ keep-attachment = true     # the paperclip goes; its file stays in the name tree
 remedy = "discard"
 # The profile's clearest case. A hidden or non-printing annotation is exactly what paper lost.
 
+[site."annotations/printable-and-visible".shape."hidden-on-hover"]
+remedy = "preserve"
+# ToggleNoView with NoView clear: printed, and drawn at rest. Paper had it, so it stays,
+# ToggleNoView written clear; what goes is the hiding under the pointer, named per annotation in
+# the report and in xmpMM:History (A2551, ADR 8677). Every other shape is still removed site-wide.
+
 [site."annotations/flags-entry-present"]
 remedy = "preserve"
 # An annotation that states no F at all is kept and given the Print bit ISO 19005 section 6.3.2

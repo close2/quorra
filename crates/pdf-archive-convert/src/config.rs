@@ -1506,19 +1506,30 @@ pub struct Configuration {
     inherited: Option<Inherited>,
 }
 
-/// The two bounded Table 167 flag shapes, answered independently within one document.
+/// The bounded Table 167 flag shapes, answered independently within one document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnnotationFlagAnswers {
     /// `Hidden` or `NoView`, with `Invisible` and `ToggleNoView` clear.
     pub hidden: Kind,
     /// Missing Print alone, with all four forbidden flags clear.
     pub visible: Kind,
+    /// `ToggleNoView` with `Print` set and `Hidden`, `Invisible` and `NoView` clear: drawn at
+    /// rest and printed, hidden only under the pointer or while selected (ADR 8677). `None` where
+    /// no row names the shape, which leaves it where it was: refused beside the other two shapes,
+    /// and removed with the rest by a site-wide removal.
+    pub hover: Option<Kind>,
+    /// Whether a row names `hidden-at-rest` or `visible-nonprinting`. Where none does, the
+    /// population the hover shape leaves is answered by the site's one remedy, site-wide, exactly
+    /// as it is with no shape row at all (ADR 8677).
+    pub by_shape: bool,
 }
 
 impl AnnotationFlagAnswers {
     /// The configured answer, or no answer for a flag combination outside these shapes.
     pub(super) fn for_flags(self, flags: i64) -> Option<Kind> {
-        if flags < 0 || flags & ((1 << 0) | (1 << 8)) != 0 {
+        if super::in_place::hidden_on_hover(flags) {
+            self.hover
+        } else if flags < 0 || flags & ((1 << 0) | (1 << 8)) != 0 {
             None
         } else if flags & ((1 << 1) | (1 << 5)) != 0 {
             Some(self.hidden)
@@ -1625,12 +1636,53 @@ struct Row {
     line: usize,
 }
 
+/// The `annotations/printable-and-visible` shape a qualified row answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlagShape {
+    /// `hidden-at-rest`.
+    HiddenAtRest,
+    /// `visible-nonprinting`.
+    VisibleNonprinting,
+    /// `hidden-on-hover` (ADR 8677).
+    HiddenOnHover,
+}
+
+/// The per-shape answers the qualified rows give, each unnamed shape taking the site's own remedy;
+/// `None` where no row names a shape.
+fn flag_answers(
+    flag_shapes: Vec<(FlagShape, Row)>,
+    sites: &[Row],
+) -> Option<AnnotationFlagAnswers> {
+    if flag_shapes.is_empty() {
+        return None;
+    }
+    let fallback = sites
+        .iter()
+        .find(|row| row.site == super::in_place::PRINTABLE_AND_VISIBLE)
+        .map_or(Kind::Stop, |row| row.remedy);
+    let mut answers = AnnotationFlagAnswers {
+        hidden: fallback,
+        visible: fallback,
+        hover: None,
+        by_shape: false,
+    };
+    for (shape, row) in flag_shapes {
+        match shape {
+            FlagShape::HiddenAtRest => answers.hidden = row.remedy,
+            FlagShape::VisibleNonprinting => answers.visible = row.remedy,
+            FlagShape::HiddenOnHover => answers.hover = Some(row.remedy),
+        }
+        answers.by_shape |= shape != FlagShape::HiddenOnHover;
+    }
+    Some(answers)
+}
+
 /// Reads the bounded object qualifier without turning it into a site-wide permission.
 fn flag_shape(
     tbl: &toml::Table,
     row: &Row,
     tables: &[toml::Table],
-) -> Result<Option<bool>, ConfigError> {
+) -> Result<Option<FlagShape>, ConfigError> {
     let shaped = row.site == super::in_place::PRINTABLE_AND_VISIBLE
         && tables.iter().any(|candidate| {
             candidate.path.get(1) == Some(&row.site)
@@ -1655,8 +1707,9 @@ fn flag_shape(
         });
     }
     match qualifier(tbl, &row.site)? {
-        Qualifier::Shape("hidden-at-rest") => Ok(Some(true)),
-        Qualifier::Shape("visible-nonprinting") => Ok(Some(false)),
+        Qualifier::Shape("hidden-at-rest") => Ok(Some(FlagShape::HiddenAtRest)),
+        Qualifier::Shape("visible-nonprinting") => Ok(Some(FlagShape::VisibleNonprinting)),
+        Qualifier::Shape(super::in_place::HIDDEN_ON_HOVER) => Ok(Some(FlagShape::HiddenOnHover)),
         Qualifier::Shape(shape) => Err(ConfigError::UnknownShapeQualifier {
             line: tbl.line,
             site: row.site.clone(),
@@ -1722,8 +1775,8 @@ impl Configuration {
                     // unqualified row first and the qualified one under it means the same thing
                     // as one written the other way round, and a first-past-the-post reader made
                     // the second row dead text.
-                    if let Some(hidden) = flag_shape(tbl, &row, &tables)? {
-                        flag_shapes.push((hidden, row));
+                    if let Some(shape) = flag_shape(tbl, &row, &tables)? {
+                        flag_shapes.push((shape, row));
                     } else if applies_to(tbl, target) {
                         applicable.push((
                             !matches!(qualifier(tbl, &row.site), Ok(Qualifier::None)),
@@ -1756,24 +1809,7 @@ impl Configuration {
         // reason: whether a step is admitted cannot depend on where in the file a tool is declared.
         steps::resolve_all(&mut sites, &tools, target)?;
         check_rows(&sites, &tools, target)?;
-        let annotation_flags = (!flag_shapes.is_empty()).then(|| {
-            let fallback = sites
-                .iter()
-                .find(|row| row.site == super::in_place::PRINTABLE_AND_VISIBLE)
-                .map_or(Kind::Stop, |row| row.remedy);
-            let mut answers = AnnotationFlagAnswers {
-                hidden: fallback,
-                visible: fallback,
-            };
-            for (hidden, row) in flag_shapes {
-                if hidden {
-                    answers.hidden = row.remedy;
-                } else {
-                    answers.visible = row.remedy;
-                }
-            }
-            answers
-        });
+        let annotation_flags = flag_answers(flag_shapes, &sites);
         let read = Self {
             name,
             sentence,

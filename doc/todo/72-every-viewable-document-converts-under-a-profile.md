@@ -251,14 +251,19 @@ groups, in the order a slot should take them:
    without an `Invisible` bit Table 167 gives no meaning on a standard subtype, already pass is kept
    with that bit cleared, whatever the configured shapes answer (ADR 8605; veraPDF's
    `6-3-2-t02-fail-a` converts). `as-if-printed`'s site-wide removal keeps it the same way, and
-   where it then removes nothing the row is mechanical (ADR 8621). `-e`'s ToggleNoView beside a clear NoView keeps the
-   refusal: clearing it loses what hovering hides, which no shipped profile names (Q2551).
+   where it then removes nothing the row is mechanical (ADR 8621). `-e`'s ToggleNoView beside a clear
+   NoView is the flag shape `hidden-on-hover`, which both shipped profiles answer `preserve`
+   (`doc/questions/A2551`, ADR 8677): the bit is cleared, the line stays drawn and printed, and the
+   hiding under the pointer is the loss named per annotation in the report and in `xmpMM:History`.
 2. **Converter defects, owed a fix and a test.** None is open. `6-6-2-3-3-t02-fail-c` at 2b was the
    last: its container describes `fs:property1` with no `pdfaProperty:name`, so both section
    6.6.2.3.3's row and section 6.6.2.3.2's fail, and the container's `discard` takes `fs:property1`
    with it. The describing editor then found nothing to describe and refused with the
    `NOT_ASKED_FOR` placeholder; the row now takes the discard's decision, and `-c` converts under
-   both profiles (ADR 8653). (Before it, `6-6-2-3-1-t07-pass-j` and `-fail-j`
+   both profiles (ADR 8653). The placeholder's other returns were audited after it (ADR 8678): the
+   fresh packet's and the packet's are unreachable where their reason is read, and the information
+   dictionary's, reached at part 4 by a trailer `/Info` that is no dictionary, now names that
+   cause. (Before it, `6-6-2-3-1-t07-pass-j` and `-fail-j`
    were the validator's: a value stated with qualifiers through ISO 16684-1 section 7.8's
    `rdf:value` was read as a structure field in the RDF namespace, so a conforming packet was replaced
    and its page had no face; it is now the value it qualifies, `-pass-j` conforms and `-fail-j`

@@ -120,7 +120,11 @@ pub(super) fn met_by_removing_nothing(decided: &mut [Decided], prepared: &Prepar
     let Ok(hidden) = &prepared.hidden_annotations else {
         return;
     };
-    if hidden.kept.is_some() || !hidden.at.is_empty() || hidden.permitted.is_empty() {
+    if hidden.kept.is_some()
+        || !hidden.at.is_empty()
+        || hidden.permitted.is_empty()
+        || !hidden.hover.is_empty()
+    {
         return;
     }
     for row in decided.iter_mut().filter(|row| row.requirement == SITE) {
@@ -162,6 +166,7 @@ pub(super) fn met_by_removing_nothing_shown(
         return;
     };
     let shown_nothing = hidden.kept.is_none()
+        && hidden.hover.is_empty()
         && !hidden.removed.is_empty()
         && hidden.at.len() == hidden.removed.len()
         && hidden

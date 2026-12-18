@@ -3374,7 +3374,10 @@ fn configured_prepared(
             FOUR_F_CLIP_NOT_FILED,
         )));
     }
-    plan.annotation_flags?;
+    let answers = plan.annotation_flags?;
+    if !answers.by_shape {
+        return hover_alone(id, prepared);
+    }
     if id == in_place::FLAGS_ENTRY_PRESENT {
         return prepared
             .hidden_annotations
@@ -3390,6 +3393,23 @@ fn configured_prepared(
         },
         Err(because) => Decision::Refused(because.clone()),
     })
+}
+
+/// The section 6.3.2 row where a configuration answers the `hidden-on-hover` shape and no other
+/// (ADR 8677).
+///
+/// Where the removal takes nothing and an annotation of that shape is kept, the row is met by the
+/// flags written in place, as an explicitly shaped plan meets it, and the site's one remedy is not
+/// what happened. Anywhere else the site's remedy decides the row as it does with no shape row,
+/// and the kept annotations are written beside it.
+fn hover_alone(id: &'static str, prepared: &Prepared) -> Option<Decision> {
+    let hidden = prepared.hidden_annotations.as_ref().ok()?;
+    (id == in_place::PRINTABLE_AND_VISIBLE && hidden.at.is_empty() && !hidden.hover.is_empty())
+        .then_some(Decision::Configured {
+            kind: RemedyKind::Preserve,
+            rewrite: Rewrite::AnnotationFlagsByShape,
+            warns: in_place::BY_SHAPE,
+        })
 }
 
 #[cfg(test)]

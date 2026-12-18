@@ -2413,6 +2413,9 @@ impl Conversion {
             .shown_annotations
             .iter()
             .partition(|shown| shown.only_a_meaningless_bit());
+        let (hover, shown): (Vec<_>, Vec<_>) = shown
+            .into_iter()
+            .partition(|shown| shown.only_hidden_on_hover());
         for (kept, cause) in [
             (
                 shown,
@@ -2424,6 +2427,13 @@ impl Conversion {
                 bit_only,
                 "kept whose only forbidden bit was an Invisible ISO 32000-2 Table 167 gives no \
                  meaning on its subtype, written clear with nothing drawn or printed changed",
+            ),
+            (
+                hover,
+                "kept whose only forbidden bit was ToggleNoView with NoView clear, written clear \
+                 at the loss hidden-on-hover: each is drawn at rest and printed as before, and is \
+                 now drawn too while the pointer is over it or it is selected, where ISO 32000-2 \
+                 Table 167 had it hidden",
             ),
         ] {
             if kept.is_empty() {

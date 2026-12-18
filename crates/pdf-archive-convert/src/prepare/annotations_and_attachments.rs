@@ -653,20 +653,25 @@ pub(crate) struct HiddenAnnotations {
     pub(crate) at: BTreeSet<ObjectId>,
     /// Every annotation removed, in page order, for the report.
     pub(crate) removed: Vec<RemovedAnnotation>,
+    /// The annotations of the `hidden-on-hover` shape a configuration answered `preserve`
+    /// ([`super::super::in_place::hidden_on_hover`], ADR 8677): kept under either policy and
+    /// written with `ToggleNoView` clear, at the loss the report and `xmpMM:History` name.
+    pub(crate) hover: Vec<RemovedAnnotation>,
 }
 
 impl HiddenAnnotations {
     /// Every annotation that stays on its page and is written with section 6.3.2's flags.
     ///
     /// `shown` is whether the site-wide policy shows the population rather than removing it; an
-    /// explicitly shaped plan names its own kept part. [`Self::permitted`] stays under all three.
+    /// explicitly shaped plan names its own kept part. [`Self::permitted`] and [`Self::hover`]
+    /// stay under all three.
     pub(crate) fn written(&self, shown: bool) -> impl Iterator<Item = &RemovedAnnotation> {
         let answered: &[RemovedAnnotation] = match &self.kept {
             Some(kept) => kept,
             None if shown => &self.removed,
             None => &[],
         };
-        answered.iter().chain(&self.permitted)
+        answered.iter().chain(&self.permitted).chain(&self.hover)
     }
 }
 
@@ -685,7 +690,7 @@ pub(super) fn prepare_hidden_annotations(
     target: Target,
     answers: Option<super::super::config::AnnotationFlagAnswers>,
 ) -> Result<HiddenAnnotations, Because> {
-    if answers.is_some() {
+    if answers.is_some_and(|answers| answers.by_shape) {
         super::super::in_place::validate_flag_types(document)?;
     }
     let mut rows = Vec::new();
@@ -707,10 +712,25 @@ pub(super) fn prepare_hidden_annotations(
     let (permitted, rows): (Vec<_>, Vec<_>) = rows
         .into_iter()
         .partition(super::super::in_place::already_permitted);
-    if let Some(answers) = answers {
+    // ADR 8677: the `hidden-on-hover` shape is answered before either policy, so that a profile
+    // naming it alone keeps its site-wide removal for everything else, unchanged.
+    let hover_answer = answers.and_then(|answers| answers.hover);
+    let (hover, rows): (Vec<_>, Vec<_>) =
+        if hover_answer == Some(super::super::config::Kind::Preserve) {
+            rows.into_iter()
+                .partition(super::super::in_place::is_hidden_on_hover)
+        } else {
+            (Vec::new(), rows)
+        };
+    if let Some(answers) = answers.filter(|answers| answers.by_shape) {
         return super::super::in_place::partition_flags(
-            document, answers, rows, permitted, &failing,
+            document, answers, rows, permitted, hover, &failing,
         );
+    }
+    if hover_answer == Some(super::super::config::Kind::Stop)
+        && rows.iter().any(super::super::in_place::is_hidden_on_hover)
+    {
+        return Err(Because::NotBuiltYet(super::super::in_place::HOVER_STOPPED));
     }
     let mut at = BTreeSet::new();
     for row in &rows {
@@ -733,6 +753,7 @@ pub(super) fn prepare_hidden_annotations(
         removed,
         kept: None,
         permitted,
+        hover,
     })
 }
 

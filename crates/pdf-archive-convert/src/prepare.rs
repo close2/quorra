@@ -154,6 +154,13 @@ const NO_PLACE_TO_RECORD_A_PRESS: &str = "taking a halftone's name, or an overpr
      file's own xmpMM:History, and this document's XMP packet will not take that entry - so the \
      statement stays and no file is written (doc/adr/2693)";
 
+/// Why an annotation of the `hidden-on-hover` shape was not kept though a configuration answered
+/// the shape with `preserve` (ADR 8677).
+const NO_PLACE_TO_RECORD_HIDDEN_ON_HOVER: &str = "keeping an annotation whose ToggleNoView is \
+     set with NoView clear, and writing that bit clear, names it in this file's own \
+     xmpMM:History, and this document's XMP packet will not take that entry - so the annotation \
+     stays as it is and no file is written (doc/adr/8677)";
+
 /// Why an annotation selecting no appearance was not written drawing nothing though the loss
 /// `unselected-appearance` was authorised.
 const NO_PLACE_TO_RECORD_UNSELECTED: &str = "writing an annotation whose appearance dictionary \
@@ -1649,6 +1656,15 @@ impl Prepared {
         let unselected_history = wanted(Rewrite::NormalAppearanceFromState)
             .then(|| sites::unselected_history(document, input))
             .flatten();
+        // The annotations of the `hidden-on-hover` shape kept with `ToggleNoView` clear are named in
+        // the same history, the loss that shape's answer takes (ADR 8677).
+        let hover_history = hidden_annotations.as_ref().ok().and_then(|hidden| {
+            let citation = input
+                .failures()
+                .find(|judgement| judgement.id == super::in_place::PRINTABLE_AND_VISIBLE)
+                .map_or("", |judgement| judgement.citation.as_str());
+            super::in_place::hover_history(&hidden.hover, citation)
+        });
         // The table answers the overprint site with the restatement and the decision turns it into
         // the loss where a DeviceCMYK mark was governed, so the site is asked for by the first.
         let overprint_mode_history = survey
@@ -1941,6 +1957,7 @@ impl Prepared {
                 smoothing: smoothing_history.as_deref(),
                 halftone_names: halftone_name_history.as_deref(),
                 unselected: unselected_history.as_deref(),
+                hidden_on_hover: hover_history.as_deref(),
                 overprint_modes: overprint_mode_history.as_deref(),
                 default_overprint_modes: default_overprint_history.as_deref(),
                 as_drawn: as_drawn_history.as_deref(),
@@ -2118,6 +2135,15 @@ impl Prepared {
             _ => Ok(()),
         };
         let overprint_modes_recorded = press_recorded(overprint_mode_history.as_ref());
+        // An annotation kept at the loss `hidden-on-hover` is kept on the condition that the file's
+        // history names it, so a packet that will not take the entry refuses the flag rewrites
+        // (ADR 8677).
+        let hidden_annotations = match hidden_annotations {
+            Ok(_) if hover_history.is_some() && !recorded_it => {
+                Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_HIDDEN_ON_HOVER))
+            }
+            hidden_annotations => hidden_annotations,
+        };
         // And for the restated `xmp:ModifyDate`: the entry is where the packet's own former value
         // stays in the file, so a packet that will not take it withdraws the restatement
         // (`doc/adr/2748`).

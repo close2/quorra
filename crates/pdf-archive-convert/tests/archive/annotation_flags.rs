@@ -137,7 +137,15 @@ fn shape_configuration_preserves_unqualified_policy_and_order() {
         target,
     )
     .expect("shipped");
-    assert_eq!(shipped.annotation_flags, Some(answers));
+    // The shipped profile names the third shape as well (A2551, ADR 8677).
+    assert_eq!(answers.hover, None);
+    assert_eq!(
+        shipped.annotation_flags,
+        Some(pdf_archive_convert::AnnotationFlagAnswers {
+            hover: Some(RemedyKind::Preserve),
+            ..answers
+        })
+    );
 }
 
 #[test]
@@ -556,7 +564,13 @@ fn invisible_on_a_standard_subtype_is_read_as_the_flags_beside_it() {
 /// The plan the shipped `as-if-printed` profile makes for `target`, with the authorisations its
 /// `discard` steps stand for.
 fn as_if_printed(target: Target) -> pdf_archive_convert::ArchivePlan {
-    let text = pdf_archive_convert::profiles::named("as-if-printed")
+    shipped("as-if-printed", target)
+}
+
+/// The plan the shipped profile `name` makes for `target`, with the authorisations its `discard`
+/// steps stand for.
+fn shipped(name: &str, target: Target) -> pdf_archive_convert::ArchivePlan {
+    let text = pdf_archive_convert::profiles::named(name)
         .expect("a shipped profile")
         .text;
     let config = Configuration::read(text, target).expect("it reads");
@@ -654,6 +668,116 @@ fn a_printed_line_stays_under_the_site_wide_removal() {
                         Decision::Mechanical(Rewrite::HiddenAnnotationRemoved)
                     ),
                     "{flags}: {text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_hidden_only_on_hover_stays_under_both_shipped_profiles() {
+    // veraPDF's part 4 `6-3-2-t02-fail-e`: a Line with /F 268, NoZoom (8), Print (4) and
+    // ToggleNoView (256), NoView clear. ISO 32000-2 Table 167 has ToggleNoView "invert the
+    // interpretation of the NoView flag for annotation selection and mouse hovering", so the line
+    // is drawn at rest and printed and hidden only under the pointer. Both shipped profiles answer
+    // that shape `preserve` (A2551, ADR 8677): the line stays, written 12 (ToggleNoView clear, the
+    // producer's NoZoom kept), and the report and the file's xmpMM:History name the loss
+    // `hidden-on-hover`. Beside it, a Square with /F 2 (Hidden) still leaves under both.
+    for profile in ["as-shown", "as-if-printed"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            for hidden_beside in [false, true] {
+                let base = if matches!(target, Target::Two(_)) {
+                    Conforming::part_two()
+                } else {
+                    Conforming::default()
+                };
+                let line = "<< /Type /Annot /Subtype /Line /Rect [20 30 60 70] /L [20 30 60 70] \
+                     /F 268 /AP << /N 8 0 R >> >>"
+                    .to_owned();
+                let square = "<< /Type /Annot /Subtype /Square /Rect [70 30 90 50] /F 2 \
+                     /AP << /N 8 0 R >> >>"
+                    .to_owned();
+                let source = Conforming {
+                    page: if hidden_beside {
+                        "/Annots [6 0 R 7 0 R]"
+                    } else {
+                        "/Annots [6 0 R]"
+                    }
+                    .to_owned(),
+                    objects: vec![line, square],
+                    binary_objects: vec![stream(
+                        "/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
+                        b"0 0 m 40 40 l S",
+                    )],
+                    ..base
+                }
+                .build();
+                let at = format!("{profile} {target:?} {hidden_beside}");
+                let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+                let text = conversion(&report).render();
+                let output = output.unwrap_or_else(|| panic!("{at}: {text}"));
+                assert_eq!(holds(&output, target).verdict(), Verdict::Conforms, "{at}");
+                assert!(
+                    text.contains(
+                        "1 annotation(s) kept whose only forbidden bit was ToggleNoView with \
+                         NoView clear, written clear at the loss hidden-on-hover"
+                    ) && text.contains("a Line annotation on page 1, whose F was 268 and is 12"),
+                    "{at}: {text}"
+                );
+                if hidden_beside {
+                    assert!(
+                        text.contains("1 annotation(s) removed for an F entry ISO 19005 forbids"),
+                        "{at}: {text}"
+                    );
+                } else {
+                    assert!(!text.contains("removed for an F entry"), "{at}: {text}");
+                    assert!(
+                        matches!(
+                            decision(&report, SITE),
+                            Decision::Configured {
+                                kind: RemedyKind::Preserve,
+                                rewrite: Rewrite::AnnotationFlagsByShape,
+                                ..
+                            }
+                        ),
+                        "{at}: {text}"
+                    );
+                }
+                let packet = String::from_utf8(super::document_packet(&output))
+                    .expect("the packet is UTF-8");
+                let entry = packet
+                    .split("stEvt:parameters")
+                    .find(|part| part.contains("hidden-on-hover"))
+                    .unwrap_or_else(|| panic!("{at}: no history entry\n{packet}"));
+                assert!(
+                    entry.contains(
+                        "1 annotation(s) whose ToggleNoView was set with NoView clear written with \
+                         it clear"
+                    ) && entry.contains(
+                        "loss hidden-on-hover: annotation 6 0 R (Line on page 1, F \
+                         268 written 12)"
+                    ),
+                    "{at}: {entry}"
+                );
+                let document = Document::open_with_limits(output, Limits::DEFAULT).expect("output");
+                let page = pdf_model::Pages::new(&document).get(0).expect("page");
+                let annotations = document.get_key(&page.dict, "Annots");
+                let annotations = annotations.as_array().unwrap_or_default();
+                assert_eq!(annotations.len(), 1, "{at}: {text}");
+                let annotation = document.resolve(&annotations[0]);
+                let annotation = annotation.as_dict().expect("annotation");
+                assert_eq!(
+                    document
+                        .get_key(annotation, "Subtype")
+                        .as_name()
+                        .map(|name| name.as_bytes().to_vec()),
+                    Some(b"Line".to_vec()),
+                    "{at}"
+                );
+                assert_eq!(
+                    document.get_key(annotation, "F"),
+                    Object::Integer(12),
+                    "{at}"
                 );
             }
         }
