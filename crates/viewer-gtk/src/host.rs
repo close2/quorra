@@ -305,6 +305,17 @@ impl Chrome {
         self.scale = scale;
     }
 
+    /// The annotation held, outlined where `viewer_host::Annotating` puts it, or nothing held.
+    pub(crate) const fn hold(&mut self, held: Option<[f32; 8]>) {
+        self.held = held;
+    }
+
+    /// The held annotation's outline, as drawn.
+    #[cfg(test)]
+    pub(crate) const fn held(&self) -> Option<[f32; 8]> {
+        self.held
+    }
+
     /// The selection's shapes, as drawn.
     #[cfg(test)]
     pub(crate) fn selection(&self) -> &[[f32; 8]] {

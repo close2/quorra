@@ -76,6 +76,20 @@ pub(crate) struct Batch {
     /// asked `Query::Screen` after the commands, as the in-process window asks its viewer at each
     /// placement (ADR 5357).
     pub screens: Vec<pdf_syntax::ObjectId>,
+    /// Whether the window takes hold of annotations in `e`'s mode, and the one held: what can be
+    /// held at the pointer's point, and where the held one is, are asked after the commands
+    /// (ADR 8397).
+    pub holding: Hold,
+}
+
+/// What a batch asks about an annotation a person takes hold of (ADR 8397).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Hold {
+    /// `e`'s mode is off, and nothing is asked.
+    #[default]
+    Off,
+    /// The mode is on, holding this annotation if one is held.
+    On(Option<pdf_syntax::ObjectId>),
 }
 
 /// What the courier tells the window.

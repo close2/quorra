@@ -15,6 +15,11 @@
 //! pointer's command — and they are answered here for that point only, as the find bar's places
 //! are for its needle. Any other point is [`Answer::None`] until the next exchange.
 //!
+//! **What a person takes hold of is asked only while they are taking hold** (ADR 8397):
+//! `Query::Annotation` at the pointer's point, with the three, and of the annotation held, by its
+//! object, so that `viewer_host::Annotating` reads the worker's answers as it reads the in-process
+//! viewer's. A window not in `e`'s mode asks neither.
+//!
 //! **The fields and the open popups are asked every exchange** (ADRs 5141, 5142), whole, as the
 //! in-process window asks its viewer on every refresh: what the controls over the page and
 //! §12.5.6.14's windows show is read from them.
@@ -35,13 +40,13 @@ use pdf_model::view::{FieldName, ShownValue};
 use pdf_syntax::ObjectId;
 use viewer_confined::{Confined, ConfinedError, ReadShort, Reply, Reported, Structured};
 use viewer_core::{
-    Answer, FormField, PageGeometry, PageReadback, PageReports, PageStructure, PopupWindow, Query,
-    Selected,
+    Answer, FormField, Holding, PageGeometry, PageReadback, PageReports, PageStructure,
+    PopupWindow, Query, Selected,
 };
 use viewer_host::answering::Answering;
 use viewer_host::panel::{ListedFile, PanelRow};
 
-use super::courier::Batch;
+use super::courier::{Batch, Hold};
 
 /// The answers that crossed with the last exchange.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,9 +58,12 @@ pub(crate) struct Heard {
     /// [`Query::Highlight`].
     highlighted: Vec<[f32; 8]>,
     /// [`Query::Focus`].
-    focus: Option<(ObjectId, [f32; 8])>,
+    focus: Option<Held>,
     /// The three positional questions, at the point the batch carried.
     pointed: Option<Pointed>,
+    /// [`Query::Annotation`] of the annotation the window holds, by its object, and where it is
+    /// now; asked only while one is held (ADR 8397).
+    held: Option<Held>,
     /// [`Query::Fields`]: the form fields with a widget on the page shown, which the window's
     /// controls are placed over (ADR 5141).
     fields: Vec<FormField>,
@@ -297,11 +305,42 @@ pub(crate) struct Pointed {
     pub text: bool,
     /// [`Query::FieldAt`]: the form field whose widget is there, and what it says now.
     pub field: Option<(FieldName, Option<ShownValue>)>,
+    /// [`Query::Annotation`] by the point.
+    pub annotation: Holdable,
+}
+
+/// An annotation a person can hold, and its rectangle in device pixels of the viewport.
+type Held = (ObjectId, [f32; 8]);
+
+/// What the worker said can be held at a point (ADR 8397).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum Holdable {
+    /// Not asked, because the window was not taking hold of annotations.
+    #[default]
+    Unasked,
+    /// Asked, and nothing can be held there.
+    Nothing,
+    /// This annotation, and its rectangle in device pixels of the viewport.
+    Annotation(ObjectId, [f32; 8]),
+}
+
+impl Holdable {
+    /// The annotation and its rectangle, where there is one.
+    const fn held(self) -> Option<Held> {
+        match self {
+            Self::Annotation(annotation, quad) => Some((annotation, quad)),
+            Self::Unasked | Self::Nothing => None,
+        }
+    }
 }
 
 impl Pointed {
-    /// Asks `confined` the three questions about `at`.
-    fn ask(confined: &mut Confined, at: (f32, f32)) -> Result<Self, ConfinedError> {
+    /// Asks `confined` the three questions about `at`, and the fourth where `arranging`.
+    fn ask(
+        confined: &mut Confined,
+        at: (f32, f32),
+        arranging: bool,
+    ) -> Result<Self, ConfinedError> {
         let link = matches!(confined.query(Query::LinkAt(at))?, Reply::Link(true));
         let text = matches!(confined.query(Query::TextAt(at))?, Reply::OverText(true));
         let field = match confined.query(Query::FieldAt(at))? {
@@ -318,16 +357,76 @@ impl Pointed {
             )),
             _ => None,
         };
+        let annotation = if arranging {
+            annotation(confined, Holding::At(at))?.map_or(Holdable::Nothing, |(found, quad)| {
+                Holdable::Annotation(found, quad)
+            })
+        } else {
+            Holdable::Unasked
+        };
         Ok(Self {
             at,
             link,
             text,
             field,
+            annotation,
         })
     }
 }
 
+/// [`Query::Annotation`] asked of `confined`: what a person can take hold of there, and where it is.
+fn annotation(confined: &mut Confined, holding: Holding) -> Result<Option<Held>, ConfinedError> {
+    Ok(match confined.query(Query::Annotation(holding))? {
+        Reply::Annotation { annotation, quad } => Some((annotation, quad)),
+        _ => None,
+    })
+}
+
 impl Heard {
+    /// The positional questions at the batch's point, and where the annotation held is, where
+    /// one is (ADRs 5101, 8397).
+    fn point_and_hold(
+        confined: &mut Confined,
+        batch: &Batch,
+    ) -> Result<(Option<Pointed>, Option<Held>), ConfinedError> {
+        let arranging = matches!(batch.holding, Hold::On(_));
+        let pointed = batch
+            .pointer
+            .map(|at| Pointed::ask(confined, at, arranging))
+            .transpose()?;
+        let held = match batch.holding {
+            Hold::On(Some(object)) => annotation(confined, Holding::Object(object))?,
+            Hold::On(None) | Hold::Off => None,
+        };
+        Ok((pointed, held))
+    }
+
+    /// What can be held at a point, and where a held annotation is, as far as the last exchange
+    /// asked: the point's answer only for the point asked, and the object's only for the one held
+    /// or the one under that point, for the reason the pointer's other questions are.
+    fn holding(&self, holding: Holding) -> Answer<'static> {
+        let found = match holding {
+            Holding::At(at) => self
+                .pointed
+                .as_ref()
+                .filter(|pointed| pointed.at == at)
+                .and_then(|pointed| pointed.annotation.held()),
+            Holding::Object(object) => self
+                .held
+                .into_iter()
+                .chain(
+                    self.pointed
+                        .as_ref()
+                        .and_then(|pointed| pointed.annotation.held()),
+                )
+                .find(|(annotation, _)| *annotation == object),
+        };
+        found.map_or(Answer::None, |(annotation, quad)| Answer::Annotation {
+            annotation,
+            quad,
+        })
+    }
+
     /// Asks `confined` the questions the window reads between exchanges; `needle` is the find
     /// bar's, and an empty one is not asked about, and `point` is the pointer's last point over
     /// the pages, where it is over them. `dirty` is whether the document holds an unsaved edit,
@@ -338,7 +437,6 @@ impl Heard {
         dirty: bool,
     ) -> Result<Self, ConfinedError> {
         let needle = batch.needle.as_str();
-        let point = batch.pointer;
         let selected = match confined.query(Query::Selection)? {
             Reply::Selected { text, quads } => Some((text, quads)),
             _ => None,
@@ -359,7 +457,7 @@ impl Heard {
             Reply::Focus { object, quad } => Some((object, quad)),
             _ => None,
         };
-        let pointed = point.map(|at| Pointed::ask(confined, at)).transpose()?;
+        let (pointed, held) = Self::point_and_hold(confined, batch)?;
         // Every exchange, as the in-process window asks its viewer on every refresh: a field's
         // value, a widget's place and a window's opening are each a command's consequence, and the
         // command may be any of them — a scroll moves widgets, a click opens a window.
@@ -431,6 +529,7 @@ impl Heard {
             highlighted,
             focus,
             pointed,
+            held,
             fields,
             popups,
             save_reads_typing_language,
@@ -541,6 +640,14 @@ impl Heard {
         self.pointed.as_ref()
     }
 
+    /// Whether the worker was asked what can be held at `at`, whatever it answered: until it was,
+    /// a press there in `e`'s mode cannot yet be told from a press on nothing (ADR 8397).
+    pub(crate) fn asked_what_is_held_at(&self, at: (f32, f32)) -> bool {
+        self.pointed
+            .as_ref()
+            .is_some_and(|pointed| pointed.at == at && pointed.annotation != Holdable::Unasked)
+    }
+
     /// The selected text, where anything is selected.
     #[cfg(test)]
     pub(crate) fn selected_text(&self) -> Option<&str> {
@@ -590,6 +697,7 @@ impl Answering for Heard {
                 },
                 _ => Answer::None,
             },
+            Query::Annotation(holding) => self.holding(holding),
             // Only the annotations the batch asked about, as the pointer's questions are: a clip
             // started since is placed by the next exchange (ADR 5357).
             Query::Screen(annotation) => self
@@ -713,7 +821,7 @@ mod tests {
     use viewer_core::{Answer, Query};
     use viewer_host::answering::{Answering, marked};
 
-    use super::{Heard, Pointed};
+    use super::{Heard, Holdable, Pointed};
 
     const QUAD: [f32; 8] = [1.0, 1.0, 9.0, 1.0, 9.0, 5.0, 1.0, 5.0];
 
@@ -727,6 +835,7 @@ mod tests {
             highlighted: Vec::new(),
             focus: None,
             pointed: None,
+            held: None,
             fields: Vec::new(),
             popups: Vec::new(),
             save_reads_typing_language: false,
@@ -768,6 +877,7 @@ mod tests {
                 link: true,
                 text: false,
                 field: Some((name.clone(), None)),
+                annotation: Holdable::Unasked,
             }),
             ..Heard::default()
         };

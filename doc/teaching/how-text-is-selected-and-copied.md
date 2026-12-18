@@ -374,14 +374,17 @@ layer holds.
 button is down, `PointerAction::Dragged` from
 `crates/viewer-ui/src/bin/quorra/sidebar.rs::pointer_moved`. GTK's drag gesture sends it from
 `crates/viewer-gtk/src/host/input.rs`, Qt's C++ half by number through
-`crates/viewer-qt/src/host/input.rs::pointer` (from `crates/viewer-qt/cpp/window.cpp`), and a C host
-with `quorra_pointer`. GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
+`crates/viewer-qt/src/host/input.rs::pointer` (from `crates/viewer-qt/cpp/window.cpp`), a C host
+with `quorra_pointer`, and a host of a whole window, as the Windows host of
+`doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` is, with `quorra_window_pointer`.
+GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
 its other window does; `quorra-confined`'s
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no
 drag. No host computes a character. One mode takes the press before the selection does: with `e`'s
 arranging mode on, a press and its drag are an annotation held, moved or resized
 (`viewer_host::Annotating`, `Query::Annotation`, ADR 8389), and no `Command::Pointer` anchors a
-selection until the mode is left.
+selection until the mode is left — in every window, the confined one over its worker's answers
+(ADR 8397) and a `quorra_window` for its caller (ADR 8398) included.
 
 1. **The press anchors an empty selection.** `crates/viewer-core/src/viewer/pointer.rs::pointer`
    asks where in the text the point lands *before* anything the press changes — §12.5.5's down
@@ -472,8 +475,7 @@ flowchart TD
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
 `crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286 and ADR 8165. Redraw it when a host starts computing positions itself, when a selection stops being two
-spots, when the merge or the line rule changes, or when a new host joins — the .NET host of
-`doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will, through `quorra_pointer`.
+spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)
 

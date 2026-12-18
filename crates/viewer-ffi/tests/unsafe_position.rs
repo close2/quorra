@@ -166,11 +166,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // one for its `--route`, and ADR 5125 two for the language question: whether a save reads
     // the language, and a window's answer. ADR 5254 adds two for where a print job's document is
     // read: a job opened in a named worker, and the line saying what confines it. ADR 8389 adds
-    // two for the annotation a person takes hold of: under a point, and by object.
-    assert_eq!(no_mangle, 463, "one `#[unsafe(no_mangle)]` per entry point");
+    // two for the annotation a person takes hold of: under a point, and by object, and ADR 8398
+    // one for the window's outline of the annotation it holds.
+    assert_eq!(no_mangle, 464, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 445,
-        "441 `unsafe` entry points and four helpers"
+        signatures, 446,
+        "442 `unsafe` entry points and four helpers"
     );
 }
 

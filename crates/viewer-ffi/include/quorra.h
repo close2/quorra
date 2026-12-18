@@ -2227,8 +2227,9 @@ int32_t quorra_collection_folder_of(const char *key, uint32_t *id, char *out, si
  *                      quorra_window_frame_copy for each picture quorra_owed_repaint_fresh calls
  *                      fresh; on QUORRA_REPAINT_MARKS the marks over them —
  *                      quorra_window_selection_quads, quorra_window_find_matches,
- *                      quorra_window_highlight_quads, quorra_window_focused_annotation and
- *                      quorra_window_traced_path — and quorra_window_presented once the pixels
+ *                      quorra_window_highlight_quads, quorra_window_focused_annotation,
+ *                      quorra_window_traced_path and quorra_window_held_annotation — and
+ *                      quorra_window_presented once the pixels
  *                      are on the screen. A call that changed none of them owes no repaint;
  *                      on QUORRA_REPAINT_PICTURE a clip's picture, quorra_window_picture and
  *                      quorra_window_picture_copy, drawn over the pages, or taken down where
@@ -2687,6 +2688,13 @@ int32_t quorra_window_highlight_quads(const quorra_window *window, quorra_quads 
 int32_t quorra_window_find_matches(const quorra_window *window, quorra_matches **matches);
 int32_t quorra_window_focused_annotation(const quorra_window *window, uint32_t *number,
                                          uint16_t *generation, float *quad);
+/* The annotation held in QUORRA_KEY_E's mode, which the window carries out itself: a press holds,
+ * a drag from inside moves, a drag from a corner resizes keeping the opposite corner, and
+ * QUORRA_KEY_DELETE deletes. Its outline in device pixels of the viewport, where a drag would put
+ * it while one lasts, drawn with a square of side 10 device pixels at each corner. QUORRA_NO_ANSWER
+ * where nothing is held. */
+int32_t quorra_window_held_annotation(const quorra_window *window, uint32_t *number,
+                                      uint16_t *generation, float *quad);
 /* §12.9's traced path while measuring, flat x, y pairs in device pixels of the viewport; none
  * while the mode is off. Two-call idiom over floats: `needed` is twice the points. */
 int32_t quorra_window_traced_path(const quorra_window *window, float *out, size_t cap,

@@ -41,7 +41,7 @@ impl Repainted {
     /// `QUORRA_REPAINT_PLACES`: a picture moved, or is shown at another extent.
     pub const PLACES: u32 = 2;
     /// `QUORRA_REPAINT_MARKS`: the selection, the find bar's occurrences, Annex O's highlight,
-    /// §12.5.1's focus or §12.9's traced path moved.
+    /// §12.5.1's focus, §12.9's traced path or the held annotation's outline moved.
     pub const MARKS: u32 = 4;
     /// `QUORRA_REPAINT_PICTURE`: a clip's picture came up, a new one is due, it moved, or it came
     /// down (ADR 3578).
@@ -139,6 +139,8 @@ struct Marks {
     focus: Result<((u32, u16), [f32; 8]), Status>,
     /// `quorra_window_traced_path`.
     traced: Vec<[f32; 2]>,
+    /// `quorra_window_held_annotation`.
+    held: Result<((u32, u16), [f32; 8]), Status>,
 }
 
 impl Window {
@@ -180,6 +182,7 @@ impl Window {
             highlight: reads.highlight_quads(),
             focus: reads.focused_annotation(),
             traced: self.state.showing.measuring.points().to_vec(),
+            held: self.held_annotation(),
         };
         let painted = &mut self.shown.painted;
         let fresh: Vec<bool> = pixels

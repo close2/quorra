@@ -22,10 +22,15 @@
 //! pointer, and where the held one now is, are `viewer_core::Query::Annotation`'s answers; what a
 //! move or a resize does to the appearance, and whether Table 167's `Locked` lets it, are the
 //! core's.
+//!
+//! **The answers are asked of an [`Answering`], not of a `Viewer`** (ADR 8397), so that the confined
+//! window, whose viewer is across a pipe, keeps the same state with the answers its worker sent:
+//! one gesture, whichever side of the boundary the document is on.
 
 use pdf_syntax::ObjectId;
-use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query, Viewer};
+use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query};
 
+use crate::answering::Answering;
 use crate::attaching::Chosen;
 
 /// The colour a free text annotation's text is written in when a window creates one, as
@@ -67,6 +72,8 @@ enum State {
 struct Drag {
     annotation: ObjectId,
     grip: Grip,
+    /// Where the press was: a release there moved nothing, by the body or by a corner.
+    pressed: (f32, f32),
     /// Where the pointer is now, for the outline drawn while the drag lasts.
     now: (f32, f32),
 }
@@ -188,11 +195,21 @@ impl Annotating {
         }
     }
 
+    /// Whether a press at `at` would take the held annotation by its body or a corner, which needs
+    /// only where it is; a press anywhere else asks what is under it.
+    #[must_use]
+    pub fn grips(&self, viewer: &dyn Answering, at: (f32, f32)) -> bool {
+        let State::Arranging(Some(annotation)) = self.state else {
+            return false;
+        };
+        quad_of(viewer, annotation).is_some_and(|quad| grip_at(quad, at).is_some())
+    }
+
     /// The held annotation's outline, in device pixels of the viewport, for the window to draw
     /// with a square of side `2 × GRIP` at each corner: where it is, or while a drag lasts, where
     /// the drag would put it. `None` where nothing is held or it is on no page now placed.
     #[must_use]
-    pub fn outline(&self, viewer: &Viewer) -> Option<[f32; 8]> {
+    pub fn outline(&self, viewer: &dyn Answering) -> Option<[f32; 8]> {
         let (annotation, drag) = match self.state {
             State::Arranging(Some(annotation)) => (annotation, None),
             State::Dragging(drag) => (drag.annotation, Some(drag)),
@@ -240,7 +257,12 @@ impl Annotating {
     }
 
     /// One pointer event at `at`, in device pixels of the viewport, before the page sees it.
-    pub fn pointer(&mut self, viewer: &Viewer, at: (f32, f32), action: PointerAction) -> Placed {
+    pub fn pointer(
+        &mut self,
+        viewer: &dyn Answering,
+        at: (f32, f32),
+        action: PointerAction,
+    ) -> Placed {
         let pressed = matches!(action, PointerAction::Pressed);
         let released = matches!(action, PointerAction::Released);
         match std::mem::take(&mut self.state) {
@@ -280,6 +302,7 @@ impl Annotating {
                     self.state = State::Dragging(Drag {
                         annotation,
                         grip,
+                        pressed: at,
                         now: at,
                     });
                     return Placed::Taken;
@@ -299,9 +322,11 @@ impl Annotating {
             State::Dragging(drag) => {
                 self.state = State::Arranging(Some(drag.annotation));
                 let annotation = drag.annotation;
-                // A press that never moved changes nothing, and the core would log no edit for it.
+                // A press that never moved changes nothing: the core would log no move for it, and a
+                // corner handle pressed and let go is not a resize to wherever in the handle the
+                // press fell.
                 let command = match drag.grip {
-                    Grip::Body(from) if from == at => None,
+                    _ if drag.pressed == at => None,
                     Grip::Body(from) => Some(Edit::Move {
                         annotation,
                         from,
@@ -325,7 +350,7 @@ impl Annotating {
 
 /// §12.5.6.6's annotation this session added under `at`, and what it says now, or `None`.
 #[must_use]
-pub fn free_text_at(viewer: &Viewer, at: (f32, f32)) -> Option<(ObjectId, String)> {
+pub fn free_text_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<(ObjectId, String)> {
     match viewer.query(Query::FreeTextAt { at }) {
         Answer::FreeText { annotation, text } => Some((annotation, text)),
         _ => None,
@@ -333,7 +358,7 @@ pub fn free_text_at(viewer: &Viewer, at: (f32, f32)) -> Option<(ObjectId, String
 }
 
 /// Where `annotation` is now, in device pixels of the viewport.
-fn quad_of(viewer: &Viewer, annotation: ObjectId) -> Option<[f32; 8]> {
+fn quad_of(viewer: &dyn Answering, annotation: ObjectId) -> Option<[f32; 8]> {
     match viewer.query(Query::Annotation(Holding::Object(annotation))) {
         Answer::Annotation { quad, .. } => Some(quad),
         _ => None,

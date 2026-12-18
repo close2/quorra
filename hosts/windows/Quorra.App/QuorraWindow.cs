@@ -49,12 +49,17 @@ internal sealed record Picture(
 /// <param name="Highlights">Annex O's highlighted rectangles.</param>
 /// <param name="Focus">§12.5.1's focused annotation, or null where nothing holds the focus.</param>
 /// <param name="Traced">§12.9's traced path while measuring, flat x, y pairs; empty while the mode is off.</param>
+/// <param name="Held">
+/// The annotation held in QUORRA_KEY_E's mode, where it is or where a drag would put it, or null
+/// where nothing is held (ADR 8398).
+/// </param>
 internal sealed record Marks(
     IReadOnlyList<float[]> Selection,
     IReadOnlyList<float[]> Matches,
     IReadOnlyList<float[]> Highlights,
     float[]? Focus,
-    float[] Traced);
+    float[] Traced,
+    float[]? Held);
 
 /// <summary>One widget of a field on the page shown, which this window places a control over.</summary>
 /// <param name="Field">§12.7.4.2's qualified name, which every commit addresses.</param>
@@ -556,12 +561,23 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         {
             Library.Check("quorra_window_focused_annotation", focused);
         }
+        var outline = new float[8];
+        int holding;
+        fixed (float* quad = outline)
+        {
+            holding = Native.quorra_window_held_annotation(handle, null, null, quad);
+        }
+        if (holding != Native.QUORRA_NO_ANSWER)
+        {
+            Library.Check("quorra_window_held_annotation", holding);
+        }
         return new Marks(
             Shapes("quorra_window_selection_quads", selected, selection),
             Occurrences(),
             Shapes("quorra_window_highlight_quads", highlighted, highlight),
             focused == Native.QUORRA_OK ? corners : null,
-            Traced());
+            Traced(),
+            holding == Native.QUORRA_OK ? outline : null);
     }
 
     /// <summary>

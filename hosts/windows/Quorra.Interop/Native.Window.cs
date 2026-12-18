@@ -464,6 +464,14 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_held_annotation(
+        nint window,
+        uint* number,
+        ushort* generation,
+        float* quad);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_window_traced_path(nint window, float* @out, nuint cap, nuint* needed);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

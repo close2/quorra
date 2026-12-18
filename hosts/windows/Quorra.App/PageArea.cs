@@ -37,6 +37,10 @@ public sealed partial class PageArea : ContentControl
 
     // §12.5.1's focus ring, in logical pixels.
     private const double RingThickness = 2.0;
+    // The side of the square drawn at each corner of a held annotation, in device pixels: twice
+    // the reach within which a press takes the corner rather than the body, as quorra.h states
+    // for quorra_window_held_annotation (ADR 8389's GRIP).
+    private const double HandleSide = 10.0;
 
     private readonly Canvas canvas = new();
     private readonly Canvas pictures = new();
@@ -201,6 +205,24 @@ public sealed partial class PageArea : ContentControl
                 Stroke = new SolidColorBrush(colours.GetColorValue(UIColorType.Accent)),
                 StrokeThickness = RingThickness,
             });
+        }
+        // The annotation held in `e`'s mode: its outline, and a square at each corner where a drag
+        // resizes it. The window carries the gesture out; drawing it is this platform's (ADR 8398).
+        if (shown.Held is float[] held)
+        {
+            var accent = new SolidColorBrush(colours.GetColorValue(UIColorType.Accent));
+            Polygon outline = PolygonOf(held, scale);
+            outline.Stroke = accent;
+            outline.StrokeThickness = 1.0;
+            marks.Children.Add(outline);
+            double side = HandleSide / scale;
+            for (int corner = 0; corner + 1 < held.Length; corner += 2)
+            {
+                var handle = new Rectangle { Width = side, Height = side, Fill = accent };
+                Canvas.SetLeft(handle, held[corner] / scale - side / 2);
+                Canvas.SetTop(handle, held[corner + 1] / scale - side / 2);
+                marks.Children.Add(handle);
+            }
         }
     }
 

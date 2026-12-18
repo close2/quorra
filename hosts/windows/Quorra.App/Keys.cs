@@ -29,6 +29,7 @@ internal static class Keys
         VirtualKey.A => Native.QUORRA_KEY_A,
         VirtualKey.B => Native.QUORRA_KEY_B,
         VirtualKey.C => Native.QUORRA_KEY_C,
+        VirtualKey.E => Native.QUORRA_KEY_E,
         VirtualKey.F => Native.QUORRA_KEY_F,
         VirtualKey.H => Native.QUORRA_KEY_H,
         VirtualKey.K => Native.QUORRA_KEY_K,
@@ -60,6 +61,7 @@ internal static class Keys
         VirtualKey.Down => Native.QUORRA_KEY_DOWN,
         VirtualKey.PageUp => Native.QUORRA_KEY_PAGE_UP,
         VirtualKey.PageDown => Native.QUORRA_KEY_PAGE_DOWN,
+        VirtualKey.Delete => Native.QUORRA_KEY_DELETE,
         _ => null,
     };
 }

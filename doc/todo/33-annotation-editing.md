@@ -241,8 +241,9 @@ In the order to build them, each with the test that closes it:
    Algorithm 8.1 scales it into the new rectangle, so no appearance is constructed; Table 168's `/W` and
    Table 166's `/Border` are lengths in `/Rect`'s unit and are kept (ADR 8246). The GTK, Qt and quorra
    windows send all three by `e`'s mode (ADR 8389: a press holds, a drag moves, a corner's drag resizes,
-   Delete deletes), asking `Query::Annotation` what is under the pointer; the confined window does not
-   yet.
+   Delete deletes), asking `Query::Annotation` what is under the pointer; the confined GTK window keeps the
+   same state over its worker's answers (ADR 8397), and a `quorra_window` carries the gesture out for
+   its caller, the Windows host drawing the outline it reads (ADR 8398).
 
 **What all five share** is a stamp: each is something a person made or changed, so each carries
 Table 166's `/M` from the host's clock (`Update::stamp`) and, where the person named themselves,

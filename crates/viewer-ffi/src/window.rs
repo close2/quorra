@@ -36,6 +36,9 @@
 
 #[cfg(test)]
 mod archive_tests;
+mod arranging;
+#[cfg(test)]
+mod arranging_tests;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -442,6 +445,11 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
+        // Holding an annotation takes Escape next: it lets go, and the selection stays.
+        if matches!(key, viewer_host::Key::Escape) && self.let_go() {
+            self.settle();
+            return (ActKind::Nothing, 0.0);
+        }
         let mode = if self.state.presenting.full_screen() {
             viewer_host::Mode::Presenting
         } else {
@@ -537,6 +545,12 @@ impl Window {
         }
         // A press on a clip's controller bar is the bar's (ADR 3610): the page never sees it.
         if matches!(action, viewer_core::PointerAction::Pressed) && self.press_the_bar(at) {
+            return false;
+        }
+        // `e`'s mode takes the pointer whole, and nothing under it is a link to follow (ADR 8398).
+        if self.state.showing.annotating.is_arranging() {
+            self.arrange(at, action);
+            self.settle();
             return false;
         }
         if self.state.showing.measuring.is_on() {
@@ -1040,6 +1054,10 @@ impl Window {
             // What `w` sends is what this page's controls measured, so the window carries it out
             // from the caller's last measure, as `viewer-qt` does from its own (ADR 2169).
             WindowAct::FitControls => self.fit_the_controls(),
+            // An annotation already on the page is held, moved, resized and deleted by
+            // `viewer_host::Annotating`'s gesture, carried out here (ADR 8398).
+            WindowAct::Arrange => self.toggle_arranging(),
+            WindowAct::DeleteHeld => self.delete_held(),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {
@@ -1051,8 +1069,6 @@ impl Window {
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::FreeText
-            | WindowAct::Arrange
-            | WindowAct::DeleteHeld
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument => return ActKind::of(act),

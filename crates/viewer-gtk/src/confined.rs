@@ -117,6 +117,7 @@ use viewer_host::drawing::{DrawRequest, Drawing, Finished, PageLane, SETTLE};
 use viewer_host::trace::{Topic, Trace};
 
 mod archiving;
+mod arranging;
 mod asking;
 mod courier;
 mod files;
@@ -433,6 +434,8 @@ pub struct ConfinedWindow {
     /// Where the pointer last was over the pages, in device pixels of the viewport: the point
     /// each batch asks the positional questions about (ADR 5101). `None` once it has left.
     pointer: Option<(f32, f32)>,
+    /// `e`'s mode: the annotation a person holds to delete, move or resize (ADR 8397).
+    arranging: arranging::Arranging,
     /// §14.7's structure on AT-SPI, through the in-process window's bridge (ADR 5214).
     speaking: speaking::Speaking,
     /// What the cursor shows the pointer is over, as last set.
@@ -544,12 +547,11 @@ impl ConfinedWindow {
         column.append(&find.0);
         column.append(&beside);
         let window = strip.window.clone();
-        let name = shown_name(path);
         let this = Rc::new_cyclic(|me| {
             RefCell::new(Self {
                 path: path.to_owned(),
                 embedded,
-                name,
+                name: shown_name(path),
                 replacing: None,
                 confining,
                 trace,
@@ -599,6 +601,7 @@ impl ConfinedWindow {
                 pages_left: 0,
                 reask: false,
                 pointer: None,
+                arranging: arranging::Arranging::default(),
                 speaking: speaking::Speaking::default(),
                 under: viewer_host::Under::Nothing,
                 said: None,
@@ -873,6 +876,7 @@ impl ConfinedWindow {
             needle: self.needle.clone(),
             pointer: self.pointer,
             screens: self.screens_asked.clone(),
+            holding: self.holding(),
             dirty: false,
             panels: false,
             reading: false,
@@ -963,6 +967,7 @@ impl ConfinedWindow {
     /// Sends what is held, if the worker is free to take it.
     fn send_held(&mut self) {
         let screens = self.screens_held_up();
+        let holding = self.holding();
         let Some(worker) = self.worker.as_mut() else {
             return;
         };
@@ -982,6 +987,7 @@ impl ConfinedWindow {
             miniatures: self.side.wanted_pages.iter().copied().collect(),
             previews: self.side.wanted_previews.borrow().iter().cloned().collect(),
             screens: screens.clone(),
+            holding,
         };
         if worker.asks.send(batch).is_err() {
             // The courier has ended; what it said on the way out is in `told`, and `look` takes it.
@@ -1062,6 +1068,20 @@ impl ConfinedWindow {
             {
                 return true;
             }
+            // `viewer_host::WindowAct::Arrange` and `DeleteHeld`'s keys, and Escape letting go of
+            // what is held before it means anything else, as in the in-process window (ADR 8397).
+            Key::e | Key::E => {
+                self.toggle_arranging();
+                return true;
+            }
+            Key::Delete | Key::KP_Delete => {
+                self.delete_held();
+                return true;
+            }
+            Key::Escape if self.let_go() => {
+                self.say("the page's annotations are let go");
+                return true;
+            }
             // A page drawing for the printer is stopped first, and the worker kept (ADR 4127).
             // A sound that sounds is stopped first, as in the in-process window (ADR 3329).
             // A clip's pictures stop with its sound, and a silent clip's take the key alone (ADR
@@ -1113,6 +1133,11 @@ impl ConfinedWindow {
         // A press on a clip's controller bar, or on the snapshot standing in its picture's place,
         // is the bar's, as in the in-process window (ADR 3610, ADR 5357).
         if action == PointerAction::Pressed && self.press_the_bar(at) {
+            return;
+        }
+        // `e`'s mode takes the pointer whole: a press there holds rather than follows (ADR 8397).
+        if self.arranging.annotating.is_arranging() {
+            self.arrange(at, action);
             return;
         }
         self.pointer = Some(at);
@@ -1228,7 +1253,11 @@ impl ConfinedWindow {
     fn mark(&mut self) {
         let scale = self.viewport.map_or(1.0, |viewport| f64::from(viewport.2));
         let marked = viewer_host::answering::marked(&self.heard, &self.needle);
-        self.chrome.borrow_mut().mark(marked, scale);
+        let held = self.arranging.annotating.outline(&self.heard);
+        let mut chrome = self.chrome.borrow_mut();
+        chrome.mark(marked, scale);
+        chrome.hold(held);
+        drop(chrome);
         self.chrome_layer.queue_draw();
     }
 
@@ -1355,6 +1384,7 @@ impl ConfinedWindow {
             printing,
         } = exchanged;
         self.heard = heard;
+        self.play_the_waiting_press();
         // Before the events: `Event::Printing` opens the dialogue on what this carried.
         self.print_answered(printing);
         self.mark();
@@ -1391,6 +1421,10 @@ impl ConfinedWindow {
     fn document_opened(&mut self) {
         self.asking.opened();
         let afresh = self.replacing.is_some();
+        // Another file's objects are not the ones held, so its page starts with nothing held.
+        if afresh {
+            self.let_go();
+        }
         self.replaced();
         self.opening_is_due(afresh);
     }

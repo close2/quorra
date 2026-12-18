@@ -2058,6 +2058,40 @@ pub unsafe extern "C" fn quorra_window_focused_annotation(
     }
 }
 
+/// The annotation a person holds in `e`'s mode, and the outline the caller draws with a square of
+/// side twice `viewer_host::annotating::GRIP` at each corner: where it is, or while a drag lasts,
+/// where the drag would put it (ADR 8398). `QUORRA_NO_ANSWER` where nothing is held.
+///
+/// # Safety
+///
+/// See the module documentation. `quad` is writable for eight `float`s, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_held_annotation(
+    window: *const Window,
+    number: *mut u32,
+    generation: *mut u16,
+    quad: *mut f32,
+) -> c_int {
+    let Some(window) = window.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match window.held_annotation() {
+        Ok(((found, made), shape)) => {
+            if let Some(number) = number.as_mut() {
+                *number = found;
+            }
+            if let Some(generation) = generation.as_mut() {
+                *generation = made;
+            }
+            if !quad.is_null() {
+                core::slice::from_raw_parts_mut(quad, shape.len()).copy_from_slice(&shape);
+            }
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// §12.9's traced path while measuring, in device pixels of the viewport as flat `x, y` pairs,
 /// drawn over the page on a repaint whose marks changed; none while the mode is off (ADR 2168).
 /// Two-call idiom over `float`s: `needed` is twice the points.

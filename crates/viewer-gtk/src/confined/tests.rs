@@ -29,6 +29,10 @@ mod pointer;
 /// The password and the fragment the window opens with (ADR 5103).
 mod opening;
 
+/// `e`'s mode through the worker: an annotation held, moved, resized and deleted, beside the
+/// in-process viewer (ADR 8397).
+mod arranging;
+
 /// Fields filled and popups opened, against the in-process viewer (ADRs 5141, 5142).
 mod filling;
 
