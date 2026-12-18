@@ -106,6 +106,7 @@ fn idle(proxy_pages: usize, supersample: u32) -> Idle {
         supersample,
         coverage: crate::lane::CoverageChoice::Auto,
         interrupt: Arc::default(),
+        closing: Arc::default(),
     }
 }
 
@@ -170,7 +171,7 @@ fn a_zoom_step_is_drawn_before_the_sharp_pass_of_the_view_it_replaced() {
         "the document shows a page"
     );
 
-    let link = spawn(renderer, idle(0, 2), None);
+    let link = spawn(renderer, idle(0, 2), None).expect("this machine starts the render thread");
     // Generous, because the assertion is the order of the answers and never their duration; each
     // wait names the answer it waited for, so a timeout says which one did not come.
     let patience = Duration::from_mins(2);
@@ -265,7 +266,7 @@ fn a_frame_the_device_refused_before_is_drawn_on_the_processor_without_asking_it
     let (viewer, mut requests) = opened(size);
     let pages = arrangement(&viewer, &mut requests, size);
     assert!(!pages.is_empty(), "the document shows a page");
-    let link = spawn(renderer, idle(0, 2), None);
+    let link = spawn(renderer, idle(0, 2), None).expect("this machine starts the render thread");
     let mut asked = job(&pages, size);
     asked.known_refusal = Some(Known {
         said: "frame refused: remembered".to_owned(),
@@ -315,7 +316,7 @@ fn a_lost_device_is_asked_once() {
     assert!(!pages.is_empty(), "the document shows a page");
     let sink = renderer.video_sink();
     sink.device().destroy();
-    let link = spawn(renderer, idle(0, 2), None);
+    let link = spawn(renderer, idle(0, 2), None).expect("this machine starts the render thread");
     let mut answers = Vec::new();
     for _ in 0..2 {
         link.jobs
@@ -368,7 +369,7 @@ fn a_scene_built_ahead_after_a_processor_frame_is_kept_by_the_device_s_next_fram
     let (viewer, mut requests) = opened(size);
     let pages = arrangement(&viewer, &mut requests, size);
     assert!(!pages.is_empty(), "the document shows a page");
-    let link = spawn(renderer, idle(0, 2), None);
+    let link = spawn(renderer, idle(0, 2), None).expect("this machine starts the render thread");
     let commands = pages[0].list.commands().len();
     let mut asked = job(&pages, size);
     asked.cheaper = Some(Prediction {
@@ -415,7 +416,7 @@ fn an_interrupt_raised_before_the_processor_starts_abandons_the_frame() {
     let size = (400_u32, 500_u32);
     let (viewer, mut requests) = opened(size);
     let pages = arrangement(&viewer, &mut requests, size);
-    let link = spawn(renderer, idle(0, 1), None);
+    let link = spawn(renderer, idle(0, 1), None).expect("this machine starts the render thread");
     let mut asked = job(&pages, size);
     // The lane's refusal, which the job's own coverage was refused under (ADR 1968): the frame
     // is answered as one of the frame's own is.
@@ -461,7 +462,7 @@ fn a_frame_that_waited_behind_another_is_charged_only_its_own_drawing() {
         &mut requests,
     );
     let second = arrangement(&viewer, &mut requests, size);
-    let link = spawn(renderer, idle(0, 1), None);
+    let link = spawn(renderer, idle(0, 1), None).expect("this machine starts the render thread");
     let asked = Instant::now();
     link.jobs
         .send(job(&first, size))
@@ -538,7 +539,8 @@ fn a_zoom_gesture_out_counts_what_each_refresh_put_up() {
         &mut requests,
     );
 
-    let link = spawn(renderer, idle(2, supersample), None);
+    let link =
+        spawn(renderer, idle(2, supersample), None).expect("this machine starts the render thread");
     let mut stale = Stale::default();
     let mut proxies: crate::stale::Proxies<Arc<wgpu::Texture>> = crate::stale::Proxies::new(2);
     let mut shown: Option<Vec<Placed>> = None;

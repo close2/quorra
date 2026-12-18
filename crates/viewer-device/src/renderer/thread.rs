@@ -2,6 +2,7 @@
 //! does while nothing is.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -30,14 +31,62 @@ pub(super) struct Idle {
     ///
     /// [`Window::idle_interrupt`]: super::Window::idle_interrupt
     pub(super) interrupt: Arc<std::sync::Mutex<Option<Interrupt>>>,
+    /// Set by [`Link`]'s drop when the window closes: no job is begun after it, and every flag left
+    /// after it is raised as it is left (review 2479, K08; ADR 8287).
+    pub(super) closing: Arc<AtomicBool>,
+}
+
+/// Leaves the flag that takes a processor draw back where the window can raise it, and raises it at
+/// once where the window has already begun to close.
+///
+/// **Under the slot's lock, so that a close cannot fall between the two** (review 2479, K08; ADR 8287):
+/// [`Link`]'s drop sets `closing` before it takes this lock, so either the flag was here when it
+/// looked, and it raised it, or the flag arrives after it let go, and `closing` is already set.
+pub(super) fn leave(
+    slot: &std::sync::Mutex<Option<Interrupt>>,
+    interrupt: &Interrupt,
+    closing: &AtomicBool,
+) {
+    let mut held = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *held = Some(interrupt.clone());
+    if closing.load(Ordering::Acquire) {
+        interrupt.raise();
+    }
 }
 
 /// Starts the render thread around a renderer, and hands back the channels to it.
+///
+/// # Errors
+///
+/// The machine's refusal of the thread, as a sentence for the window to say (review 2479, K09; ADR 8288):
+/// the renderer went into the closure that never ran, so the window has no device from then on.
 pub(super) fn spawn(
     renderer: QuorraWindowRenderer,
     idle: Idle,
     waker: Option<crate::Wake>,
-) -> Link {
+) -> Result<Link, String> {
+    spawn_with(renderer, idle, waker, |body| {
+        std::thread::Builder::new()
+            .name("page renderer".to_owned())
+            .spawn(body)
+    })
+}
+
+/// [`spawn`], with the thread started by `start` — the seam a test refuses the spawn through.
+///
+/// # Errors
+///
+/// As [`spawn`].
+pub(super) fn spawn_with(
+    renderer: QuorraWindowRenderer,
+    idle: Idle,
+    waker: Option<crate::Wake>,
+    start: impl FnOnce(
+        Box<dyn FnOnce() + Send + 'static>,
+    ) -> std::io::Result<std::thread::JoinHandle<()>>,
+) -> Result<Link, String> {
     // Both ends this function keeps are inside the device's lifetime section (ADR 4313): a job
     // still queued when the thread stops early carries a pair to reuse, and the thread's
     // closure releases what it captured after the renderer, which is after the device.
@@ -45,16 +94,32 @@ pub(super) fn spawn(
     let incoming = renderer.in_section(incoming);
     let (outgoing, done) = channel::<Finished>();
     let (outgoing, done) = (renderer.in_section(outgoing), renderer.in_section(done));
-    // A spawn this machine refuses is a machine with no thread to spare, and the window then
-    // presents whatever it has and asks for frames nobody answers — which is what
-    // `Link::jobs.send` failing already means, so there is one path rather than two.
-    let thread = std::thread::Builder::new()
-        .name("page renderer".to_owned())
-        .spawn(move || {
-            draw_until_told_to_stop(renderer, &idle, waker.as_ref(), &incoming, &outgoing);
-        })
-        .ok();
-    Link { jobs, done, thread }
+    let drawing = Arc::new(std::sync::Mutex::new(None));
+    let (idle_slot, closing) = (Arc::clone(&idle.interrupt), Arc::clone(&idle.closing));
+    let frame_slot = Arc::clone(&drawing);
+    // **A spawn this machine refuses is said, not swallowed** (review 2479, K09; ADR 8288): the window
+    // would otherwise ask for frames nobody answers on every tick and draw nothing on either lane
+    // with nothing said, which is principle 1's silent failure. `read_back` names the same
+    // refusal in the same words.
+    let thread = start(Box::new(move || {
+        draw_until_told_to_stop(
+            renderer,
+            &idle,
+            &frame_slot,
+            waker.as_ref(),
+            &incoming,
+            &outgoing,
+        );
+    }))
+    .map_err(|refused| format!("the page renderer's thread was refused: {refused}"))?;
+    Ok(Link {
+        jobs,
+        done,
+        thread: Some(thread),
+        drawing,
+        idle: idle_slot,
+        closing,
+    })
 }
 
 /// The render thread's whole life: draw what is asked for, send it back, and draw a whole page at
@@ -76,6 +141,7 @@ pub(super) fn spawn(
 fn draw_until_told_to_stop(
     mut renderer: QuorraWindowRenderer,
     idle: &Idle,
+    drawing: &std::sync::Mutex<Option<Interrupt>>,
     waker: Option<&crate::Wake>,
     jobs: &Receiver<Job>,
     done: &Sender<Finished>,
@@ -127,6 +193,11 @@ fn draw_until_told_to_stop(
     let mut whole_target: Option<(u32, u32, wgpu::Texture)> = None;
     let mut waiting: Option<Job> = None;
     loop {
+        // A window that has begun to close wants nothing begun for it: a job still queued is of a
+        // view nobody will see (review 2479, K08; ADR 8287).
+        if idle.closing.load(Ordering::Acquire) {
+            return;
+        }
         let job = match waiting.take() {
             Some(job) => Some(job),
             None => match jobs.try_recv() {
@@ -166,7 +237,11 @@ fn draw_until_told_to_stop(
             }
             let asked_ahead = job.build_ahead.take();
             let drawn_lane = job.coverage;
+            leave(drawing, &job.interrupt, &idle.closing);
             let finished = draw(&mut renderer, job, done, waker);
+            if let Ok(mut held) = drawing.lock() {
+                *held = None;
+            }
             if let Some(said) = finished.fell_back.as_deref() {
                 refused_lanes.learn(finished.known.or(finished.refused_now), said);
             }
@@ -482,6 +557,105 @@ mod tests {
         }
     }
 
+    /// **A close during a processor frame returns without waiting for the frame** (review 2479,
+    /// K08; ADR 8287; ADR 1821: the processor's half is the half that can be taken back).
+    ///
+    /// The frame is twenty thousand fills of the whole of a 2000×1500 window, drawn on the
+    /// processor because the job carries the lane's refusal: 6.0 × 10¹⁰ composited pixels, under
+    /// the processor's bound of 2³⁶ for one draw, which is tens of seconds of drawing where the
+    /// interrupt is honoured between two commands. The bound is two seconds, which is the device's
+    /// teardown at the join and one fill, and nothing of the frame's remainder.
+    #[test]
+    fn a_close_during_a_processor_frame_returns_without_waiting_for_it() {
+        super::super::gpu_lock_hook::install();
+        let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
+            panic!("no adapter for raster — this test does not skip");
+        };
+        let idle = Idle {
+            proxy_pages: 0,
+            supersample: 1,
+            coverage: crate::lane::CoverageChoice::Auto,
+            interrupt: Arc::default(),
+            closing: Arc::default(),
+        };
+        let link = spawn(renderer, idle, None).expect("this machine starts the render thread");
+        let (width, height) = (2000_u32, 1500_u32);
+        let mut list = DisplayList::new(PAGE);
+        let whole = Arc::new(closed(&[
+            (0.0, 0.0),
+            (PAGE.width, 0.0),
+            (PAGE.width, PAGE.height),
+            (0.0, PAGE.height),
+        ]));
+        for _ in 0..20_000 {
+            list.push(Command::Fill {
+                path: Arc::clone(&whole),
+                transform: Transform::IDENTITY,
+                fill_rule: FillRule::NonZero,
+                paint: Paint::Solid(Color::rgb(0.2, 0.4, 0.6)),
+                clip: None,
+                mask: None,
+                blend: BlendMode::Multiply,
+            });
+        }
+        let list = Arc::new(list);
+        let mut page = placed(&list, 1.0);
+        page.target = TargetSpec {
+            width,
+            height,
+            transform: Transform::scale(5.0, -5.0).then(Transform::translate(0.0, 1500.0)),
+        };
+        let mut asked = job(page);
+        (asked.width, asked.height) = (width, height);
+        asked.known_refusal = Some(super::super::Known {
+            said: "frame refused: remembered".to_owned(),
+            of: super::super::Kept::Lane(raster_gpu::Coverage::Compute),
+        });
+        let drawing = Arc::clone(&asked.on_the_processor);
+        assert!(link.jobs.send(asked).is_ok());
+        let deadline = std::time::Instant::now() + Duration::from_mins(2);
+        while !drawing.load(std::sync::atomic::Ordering::Acquire) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the processor never began the frame"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let closed_at = std::time::Instant::now();
+        drop(link);
+        let took = closed_at.elapsed();
+        println!("the close took {took:?}");
+        assert!(
+            took < Duration::from_secs(2),
+            "the close waited for the frame: {took:?}"
+        );
+    }
+
+    /// **A render thread the machine refuses is said, in a sentence a host can show** (review
+    /// 2479, K09; ADR 8288; `CLAUDE.md` principle 1): before, the refusal became `thread: None` and every
+    /// later ask was answered by nothing.
+    #[test]
+    fn a_refused_render_thread_is_said() {
+        super::super::gpu_lock_hook::install();
+        let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
+            panic!("no adapter for raster — this test does not skip");
+        };
+        let idle = Idle {
+            proxy_pages: 0,
+            supersample: 1,
+            coverage: crate::lane::CoverageChoice::Auto,
+            interrupt: Arc::default(),
+            closing: Arc::default(),
+        };
+        let refused = super::spawn_with(renderer, idle, None, |_| {
+            Err(std::io::Error::other("no thread to spare"))
+        });
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("the page renderer's thread was refused: no thread to spare")
+        );
+    }
+
     /// **What the window never collected is released inside the device's lifetime section**
     /// (2479-K01, ADR 4313): the device goes with the render thread at the join, and the
     /// channel's textures are released before the section ends rather than after it.
@@ -503,13 +677,15 @@ mod tests {
             supersample: 2,
             coverage: crate::lane::CoverageChoice::Auto,
             interrupt: Arc::default(),
+            closing: Arc::default(),
         };
         let (wake, woken) = std::sync::mpsc::channel();
         let waker = crate::Wake::new(move || {
             // A test that stopped listening has its answer already.
             let _ = wake.send(());
         });
-        let link = spawn(renderer, idle, Some(waker));
+        let link =
+            spawn(renderer, idle, Some(waker)).expect("this machine starts the render thread");
         let list = lines();
         assert!(link.jobs.send(job(placed(&list, 1.0))).is_ok());
         assert!(
@@ -544,8 +720,9 @@ mod tests {
                 supersample: 1,
                 coverage: crate::lane::CoverageChoice::Fixed(raster_gpu::Coverage::Compute),
                 interrupt: Arc::default(),
+                closing: Arc::default(),
             };
-            let link = spawn(renderer, idle, None);
+            let link = spawn(renderer, idle, None).expect("this machine starts the render thread");
             let list = lines();
             let frame = |zoom: f32| {
                 assert!(link.jobs.send(job(placed(&list, zoom))).is_ok());

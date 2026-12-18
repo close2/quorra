@@ -113,7 +113,9 @@ pub fn evaluate_soft_masks(
 ///
 /// # Errors
 ///
-/// [`GpuRasterError::Render`] if Vello rejects the scene.
+/// [`GpuRasterError::PastTheDevice`] for a target past the adapter's side, before anything is made
+/// on the device; [`GpuRasterError::Render`] if Vello rejects the scene; and
+/// [`GpuRasterError::Device`] for what the device refused while it drew.
 fn render_to_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -122,40 +124,99 @@ fn render_to_texture(
     target: TargetSpec,
     bands: &mut Bands,
 ) -> Result<wgpu::Texture, GpuRasterError> {
-    // Vello writes its result through a storage binding, and the pixels are then copied out, so
-    // both usages are required. `COPY_DST` is for banding, which composes the result from
-    // band-sized renders.
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("render target"),
-        size: wgpu::Extent3d {
+    fits_the_device(device, target)?;
+    captured(device, || {
+        // Vello writes its result through a storage binding, and the pixels are then copied out, so
+        // both usages are required. `COPY_DST` is for banding, which composes the result from
+        // band-sized renders.
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render target"),
+            size: wgpu::Extent3d {
+                width: target.width,
+                height: target.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        render_checked(
+            device,
+            queue,
+            renderer,
+            scene,
+            &texture,
+            &vello::RenderParams {
+                base_color: vello::peniko::Color::TRANSPARENT,
+                width: target.width,
+                height: target.height,
+                antialiasing_method: vello::AaConfig::Area,
+            },
+            bands,
+        )?;
+        Ok(texture)
+    })
+}
+
+/// Refuses a target the adapter cannot hold as one texture, by name, before it is asked to.
+///
+/// wgpu answers a texture past `max_texture_dimension_2d` with a validation error, and its default
+/// handler for one is a panic inside the device call (review 2479, K07; ADR 8286): in the comparison's
+/// scripted run on the shared card that is a process dying with its device open. The band strip
+/// is as wide as the target and no taller, so this one check covers it too. `Device::limits` is a
+/// copy of what the device was created with, so asking costs no wait on the device.
+///
+/// # Errors
+///
+/// [`GpuRasterError::PastTheDevice`] naming the limit and its value.
+fn fits_the_device(device: &wgpu::Device, target: TargetSpec) -> Result<(), GpuRasterError> {
+    let side = device.limits().max_texture_dimension_2d;
+    if target.width > side || target.height > side {
+        return Err(GpuRasterError::PastTheDevice {
             width: target.width,
             height: target.height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    render_checked(
-        device,
-        queue,
-        renderer,
-        scene,
-        &texture,
-        &vello::RenderParams {
-            base_color: vello::peniko::Color::TRANSPARENT,
-            width: target.width,
-            height: target.height,
-            antialiasing_method: vello::AaConfig::Area,
-        },
-        bands,
-    )?;
-    Ok(texture)
+            limit: "max_texture_dimension_2d",
+            allowed: u64::from(side),
+        });
+    }
+    Ok(())
+}
+
+/// Runs device work inside error scopes, and returns what the device refused as an error.
+///
+/// **Every error the device can report is caught here rather than by its uncaptured-error
+/// handler**, whose default panics (review 2479, K07; ADR 8286; `CLAUDE.md` principle 1). A scope per filter,
+/// because a scope catches only its own kind: validation, out-of-memory and internal. They are
+/// popped innermost first, as wgpu requires, and the futures they return resolve on the device's
+/// next poll, which [`drive`] performs; on a native backend they are ready at once.
+///
+/// **The device's words win over the work's own result**: an error the device raised makes what
+/// the work returned afterwards meaningless — a readback of a texture that was never made, say —
+/// and the device's sentence is the one that names the cause.
+///
+/// # Errors
+///
+/// [`GpuRasterError::Device`] with the device's words, or whatever the work returned.
+fn captured<T>(
+    device: &wgpu::Device,
+    work: impl FnOnce() -> Result<T, GpuRasterError>,
+) -> Result<T, GpuRasterError> {
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let done = work();
+    let popped = [validation.pop(), memory.pop(), internal.pop()];
+    for said in popped {
+        if let Some(error) = drive(device, said)? {
+            return Err(GpuRasterError::Device(error.to_string()));
+        }
+    }
+    done
 }
 
 /// How many horizontal bands a target had to be split into for the device to draw it.
@@ -520,6 +581,8 @@ pub struct GpuContext {
     queue: wgpu::Queue,
     renderer: vello::Renderer,
     adapter_info: wgpu::AdapterInfo,
+    /// The last thing the device said outside every error scope, until it is taken.
+    uncaptured: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// Written by hand because `vello::Renderer` does not implement `Debug`. Reports the
@@ -605,6 +668,20 @@ impl GpuContext {
         }))
         .map_err(|e| GpuRasterError::NoDevice(e.to_string()))?;
 
+        // **Recorded, never a panic** (review 2479, K07; ADR 8286): wgpu's default handler panics on an error
+        // no scope caught. Every render here runs inside `captured`'s scopes, so this hears only
+        // what happens outside them — Vello's own pipeline creation, say — and `rasterize` returns
+        // it as the frame's error. Installing it is a function pointer stored, no wait on the
+        // device, so bring-up is unchanged.
+        let uncaptured = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let record = std::sync::Arc::clone(&uncaptured);
+        device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
+            let mut said = record
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *said = Some(error.to_string());
+        }));
+
         let renderer = vello::Renderer::new(
             &device,
             vello::RendererOptions {
@@ -626,7 +703,26 @@ impl GpuContext {
             queue,
             renderer,
             adapter_info,
+            uncaptured,
         })
+    }
+
+    /// The longest side of a texture this device makes — the target [`GpuRasterizer`] refuses
+    /// past it, by name.
+    #[must_use]
+    pub fn max_texture_side(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
+    }
+
+    /// What the device said outside every error scope since this was last asked, or `None`.
+    ///
+    /// Taken rather than read, so that one complaint is acted on once.
+    #[must_use]
+    pub fn take_uncaptured(&self) -> Option<String> {
+        self.uncaptured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     /// Returns a human-readable description of the adapter in use.
@@ -774,8 +870,10 @@ impl GpuRasterizer {
 ///
 /// # Errors
 ///
-/// [`GpuRasterError::TargetTooLarge`] if the row arithmetic overflows, and
-/// [`GpuRasterError::Readback`] if the copy or the mapping fails.
+/// [`GpuRasterError::TargetTooLarge`] if the row arithmetic overflows,
+/// [`GpuRasterError::PastTheDevice`] if the staging buffer would pass the device's
+/// `max_buffer_size`, [`GpuRasterError::Readback`] if the copy or the mapping fails, and
+/// [`GpuRasterError::Device`] for what the device refused.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "row offsets are bounded by the buffer that was just allocated from \
@@ -798,70 +896,83 @@ fn read_pixels(
         .checked_mul(align)
         .ok_or(GpuRasterError::TargetTooLarge)?;
     let buffer_size = u64::from(padded_row) * u64::from(target.height);
-
-    let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size: buffer_size,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("readback"),
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &staging,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded_row),
-                rows_per_image: Some(target.height),
-            },
-        },
-        wgpu::Extent3d {
+    // The staging buffer has a limit of its own, which a target inside the texture limit can still
+    // pass: the same refusal by name, for `fits_the_device`'s reason.
+    let most = device.limits().max_buffer_size;
+    if buffer_size > most {
+        return Err(GpuRasterError::PastTheDevice {
             width: target.width,
             height: target.height,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit(Some(encoder.finish()));
-
-    let slice = staging.slice(..);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        // A send failure would mean the receiver is gone, which cannot happen
-        // while this function is still on the stack waiting on it.
-        let _ = sender.send(result);
-    });
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            // Bounded rather than indefinite: a wedged driver must surface as an
-            // error instead of hanging the viewer or the test suite.
-            timeout: Some(std::time::Duration::from_secs(GPU_WAIT_TIMEOUT_SECS)),
-        })
-        .map_err(|e| GpuRasterError::Readback(e.to_string()))?;
-    receiver
-        .recv()
-        .map_err(|e| GpuRasterError::Readback(e.to_string()))?
-        .map_err(|e| GpuRasterError::Readback(e.to_string()))?;
-
-    let mapped = slice.get_mapped_range();
-    let row_len = unpadded_row as usize;
-    let mut data = Vec::with_capacity(row_len * target.height as usize);
-    for row in 0..target.height as usize {
-        let start = row * padded_row as usize;
-        data.extend_from_slice(&mapped[start..start + row_len]);
+            limit: "max_buffer_size",
+            allowed: most,
+        });
     }
-    drop(mapped);
-    staging.unmap();
-    Ok(data)
+
+    captured(device, || {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: buffer_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("readback"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(target.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: target.width,
+                height: target.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            // A send failure would mean the receiver is gone, which cannot happen
+            // while this function is still on the stack waiting on it.
+            let _ = sender.send(result);
+        });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                // Bounded rather than indefinite: a wedged driver must surface as an
+                // error instead of hanging the viewer or the test suite.
+                timeout: Some(std::time::Duration::from_secs(GPU_WAIT_TIMEOUT_SECS)),
+            })
+            .map_err(|e| GpuRasterError::Readback(e.to_string()))?;
+        receiver
+            .recv()
+            .map_err(|e| GpuRasterError::Readback(e.to_string()))?
+            .map_err(|e| GpuRasterError::Readback(e.to_string()))?;
+
+        let mapped = slice.get_mapped_range();
+        let row_len = unpadded_row as usize;
+        let mut data = Vec::with_capacity(row_len * target.height as usize);
+        for row in 0..target.height as usize {
+            let start = row * padded_row as usize;
+            data.extend_from_slice(&mapped[start..start + row_len]);
+        }
+        drop(mapped);
+        staging.unmap();
+        Ok(data)
+    })
 }
 
 impl Rasterizer for GpuRasterizer {
@@ -986,7 +1097,12 @@ impl Rasterizer for GpuRasterizer {
             &mut self.bands,
         )?;
 
-        self.read_back(list, &texture, target)
+        let raster = self.read_back(list, &texture, target)?;
+        // Anything the device said outside the scopes during this frame is this frame's error.
+        if let Some(said) = self.context.take_uncaptured() {
+            return Err(GpuRasterError::Device(said));
+        }
+        Ok(raster)
     }
 }
 
@@ -1112,6 +1228,23 @@ pub enum GpuRasterError {
     /// The requested target overflows the readback buffer layout arithmetic.
     #[error("target dimensions overflow the readback buffer layout")]
     TargetTooLarge,
+    /// The target is past one of the device's own limits, so it is refused before the device is
+    /// asked to make it (review 2479, K07; ADR 8286).
+    #[error("a {width}x{height} target is past the device's {limit} of {allowed}")]
+    PastTheDevice {
+        /// The target's width in pixels.
+        width: u32,
+        /// The target's height in pixels.
+        height: u32,
+        /// The `wgpu::Limits` field it passes.
+        limit: &'static str,
+        /// That field's value on this device.
+        allowed: u64,
+    },
+    /// The device refused work it was given, in its own words — what an error scope caught, or
+    /// what its uncaptured-error handler recorded (review 2479, K07; ADR 8286).
+    #[error("the graphics device refused the work: {0}")]
+    Device(String),
     /// The scene overflowed one of Vello's fixed working buffers, so nothing was drawn.
     ///
     /// Not a defect in the page and not one in this tree: Vello's buffer sizes are constants
@@ -1171,4 +1304,42 @@ pub enum GpuRasterError {
     /// A failure originating in the shared backend layer.
     #[error(transparent)]
     Target(#[from] pdf_render::BackendError),
+}
+
+#[cfg(test)]
+#[path = "../../../tools/conformance/test-support/gpu_lock.rs"]
+mod gpu_lock;
+
+#[cfg(test)]
+mod tests {
+    use super::{GpuContext, GpuRasterError, captured, wgpu};
+
+    /// **What the device refuses inside `captured` comes back as an error, not a panic** (review
+    /// 2479, K07): a buffer one byte past `max_buffer_size` is a validation error by wgpu's own
+    /// rule, and wgpu's default handler would panic on it.
+    #[test]
+    fn a_validation_error_inside_the_scopes_is_returned_as_the_device_s_words() {
+        let _gpu = super::gpu_lock::Hold::unless_software("vello-device");
+        let context = GpuContext::new_headless().expect("a Vulkan adapter, as the suites require");
+        let device = &context.device;
+        let past = device.limits().max_buffer_size.saturating_add(1);
+        let refused = captured(device, || {
+            let _ = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("past the limit"),
+                size: past,
+                usage: wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            Ok(())
+        });
+        assert!(
+            matches!(refused, Err(GpuRasterError::Device(_))),
+            "the device's refusal is returned: {refused:?}"
+        );
+        assert_eq!(
+            context.take_uncaptured(),
+            None,
+            "and the scope caught it, not the handler"
+        );
+    }
 }

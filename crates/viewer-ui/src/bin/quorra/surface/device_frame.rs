@@ -293,6 +293,17 @@ impl App {
         under: &[(usize, Transform)],
         stages: &mut Stages,
     ) -> Option<Rendered> {
+        // **A render thread the machine refused is said once, and the frame is a failure** (review
+        // 2479, K09): the device went with the thread that never ran, so nothing draws in this
+        // window from then on, and a window that went on asking would answer every tick with
+        // nothing said. Said in `swapchain_refused`'s words, which are this window's case too.
+        if let Some(refused) = self
+            .device_window()
+            .and_then(crate::renderer::Window::thread_refused)
+        {
+            self.swapchain_refused(&refused);
+            return Some(Rendered::Failed(refused));
+        }
         let began = std::time::Instant::now();
         let expected = self.stale.expected();
         let period = self.cadence.period();

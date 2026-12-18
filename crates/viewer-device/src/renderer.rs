@@ -131,6 +131,14 @@ pub use window::{Ungrounded, Window};
 /// texture at 1280×1600 is 8 192 000 bytes and so is its chrome, and creating two of those on
 /// every frame would spend a texture allocation per refresh for no reason. The event thread hands
 /// back whichever pair it has just stopped showing, with the next job.
+///
+/// **A look is not a frame, and makes a pair of its own** — each look at a processor draw, four a
+/// second, and each look at page one while it is read (`processor.rs`, `as_read.rs`). That is
+/// measured rather than pooled (ADR 8285): a pair cost 81 to 84 µs on the RX 580 and 198 to 265 µs
+/// on llvmpipe, mean of forty at 1280×1600 and at 3840×2160 (worst 123 µs and 1.9 ms), which at
+/// four looks a second is about 0.03 % of a processor frame's wall on the card. A pool would add a
+/// channel back from the window for that, and would not lower the peak, which is the pair on the
+/// window and the one on its way.
 #[derive(Debug)]
 struct Pair {
     page: wgpu::Texture,
@@ -363,16 +371,39 @@ struct Link {
     done: raster_gpu::InSection<Receiver<Finished>>,
     /// Joined on the way out, so that a device is shut down rather than abandoned.
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The interrupt of the frame the thread is drawing, while it draws one.
+    drawing: Arc<std::sync::Mutex<Option<Interrupt>>>,
+    /// The interrupt of the whole page the thread draws while idle ([`thread::Idle::interrupt`]).
+    idle: Arc<std::sync::Mutex<Option<Interrupt>>>,
+    /// [`thread::Idle::closing`].
+    closing: Arc<AtomicBool>,
 }
 
 impl Drop for Link {
-    /// Ends the thread by taking its work away, then waits for it.
+    /// Ends the thread by taking its work back and away, then waits for it.
     ///
-    /// **Dropping the sender is the signal**, which is why there is no stop flag: `recv` on a
-    /// channel with no senders returns an error, the loop ends, and the device is dropped on the
-    /// thread that owns it. A join that panicked is ignored deliberately — this runs while the
-    /// program is exiting, and a second panic there would replace whatever the first one said.
+    /// **The processor's draws are taken back first** (review 2479, K08; ADR 8287, ADR 1821): a window
+    /// closed during one of ADR 1831's processor frames, which take seconds, waited for the whole
+    /// of it and for any job queued behind it. `closing` is set before either flag is looked at, so
+    /// a flag the thread leaves afterwards is raised as it is left (`thread::leave`), and the loop
+    /// begins nothing after it. The device's half of a frame is one call raster cannot take back,
+    /// so a close waits for at most that one call.
+    ///
+    /// Dropping the sender is still what ends a thread that was idle. A join that panicked is
+    /// ignored deliberately — this runs while the program is exiting, and a second panic there
+    /// would replace whatever the first one said.
     fn drop(&mut self) {
+        self.closing
+            .store(true, std::sync::atomic::Ordering::Release);
+        for slot in [&self.drawing, &self.idle] {
+            if let Some(interrupt) = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                interrupt.raise();
+            }
+        }
         let (jobs, _) = channel();
         drop(std::mem::replace(&mut self.jobs, jobs));
         if let Some(thread) = self.thread.take() {

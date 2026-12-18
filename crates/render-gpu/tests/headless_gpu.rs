@@ -2426,3 +2426,33 @@ fn both_non_extended_ends_are_cut_on_the_gpu() {
 fn scale_of(scale: u32) -> f32 {
     f32::from(u16::try_from(scale).expect("a small scale"))
 }
+
+/// **A target past the adapter's side is refused by name, before the device is asked to make it**
+/// (review 2479, K07; ADR 8286). wgpu answers a texture past `max_texture_dimension_2d` with a validation
+/// error, and its default handler for one panics inside the device call; the expected value is
+/// the device's own limit, read from the context this test draws with.
+#[test]
+fn a_target_past_the_adapter_s_side_is_refused_by_name() {
+    let _gpu = gpu_lock::Hold::unless_software("vello-device");
+    let mut backend = gpu();
+    let side = backend.context().max_texture_side();
+    let list = test_scenes::basic();
+    let mut target = TargetSpec::for_page(&list, 1.0, GENEROUS).expect("A4 target is valid");
+    target.width = side + 1;
+    target.height = 1;
+    let refused = backend.rasterize(&list, target);
+    assert_eq!(
+        refused.err(),
+        Some(render_gpu::GpuRasterError::PastTheDevice {
+            width: side + 1,
+            height: 1,
+            limit: "max_texture_dimension_2d",
+            allowed: u64::from(side),
+        })
+    );
+    assert_eq!(
+        backend.context().take_uncaptured(),
+        None,
+        "the device was never asked"
+    );
+}

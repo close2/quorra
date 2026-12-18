@@ -58,6 +58,8 @@ pub struct Window {
     /// spawned by the first job costs the launch path nothing and the first frame one spawn.
     idle: Option<QuorraWindowRenderer>,
     thread: Option<Link>,
+    /// The machine's refusal of the render thread, until a host takes it ([`Self::thread_refused`]).
+    refused_thread: Option<String>,
     /// The newest finished frame, which is what every present draws.
     shown: raster_gpu::InSection<Option<Shown>>,
     /// The chrome the last accepted job was asked to draw over the page.
@@ -351,6 +353,7 @@ impl Window {
             ahead: None,
             read_looked: 0,
             idle_interrupt: Arc::default(),
+            refused_thread: None,
             declined: Vec::new(),
             serial: 0,
             description,
@@ -830,18 +833,35 @@ impl Window {
             let Some(renderer) = self.idle.take() else {
                 return None; // the thread ended and its device went with it; nothing can restart it
             };
-            self.thread = Some(spawn(
+            let started = spawn(
                 renderer,
                 Idle {
                     proxy_pages: self.proxies.extent(),
                     supersample: self.supersample,
                     coverage: self.coverage,
                     interrupt: Arc::clone(&self.idle_interrupt),
+                    closing: Arc::default(),
                 },
                 self.waker.clone(),
-            ));
+            );
+            // The renderer went into the closure the machine refused to run, so `idle` stays empty
+            // and this is asked once: every later call answers `None` from the line above.
+            match started {
+                Ok(link) => self.thread = Some(link),
+                Err(refused) => self.refused_thread = Some(refused),
+            }
         }
         self.thread.as_ref()
+    }
+
+    /// The machine's refusal of this window's render thread, once, where it refused it (review
+    /// 2479, K09; ADR 8288) — `None` otherwise, and after the first answer.
+    ///
+    /// From the refusal on, this window draws nothing on either lane: the device went with the
+    /// closure that never ran. A host says it, rather than leave every later [`Self::ask`] to be
+    /// answered by nothing at all.
+    pub fn thread_refused(&mut self) -> Option<String> {
+        self.refused_thread.take()
     }
 
     /// Where each retained page goes so that it depicts this arrangement — [`crate::stale`]'s

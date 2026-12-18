@@ -205,9 +205,7 @@ fn retain(
         }
     }
     let interrupt = Interrupt::new();
-    if let Ok(mut held) = idle.interrupt.lock() {
-        *held = Some(interrupt.clone());
-    }
+    super::thread::leave(&idle.interrupt, &interrupt, &idle.closing);
     // A job that arrived before the flag was left is a job this draw would stand in front of:
     // asked first, and the page is drawn at the next idle turn.
     if let Ok(job) = jobs.try_recv() {
