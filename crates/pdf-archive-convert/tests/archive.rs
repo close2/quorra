@@ -19862,6 +19862,8 @@ mod descriptor_extent;
 mod descriptor_inside_the_font;
 #[path = "archive/drawn_attachments.rs"]
 mod drawn_attachments;
+#[path = "archive/drew_nothing_subtypes.rs"]
+mod drew_nothing_subtypes;
 #[path = "archive/empty_glyphs.rs"]
 mod empty_glyphs;
 #[path = "archive/image_smoothing.rs"]

@@ -2350,7 +2350,10 @@ ISO 19005-2 6.2.11.7.3 · PDF/A-2a · today `the-fence`
 
 - **Mitigation** — **none.** An `/ActualText` entry covers a span of a content stream, so writing
   one means deciding where inside the producer's page the span begins and ends, and what a Private
-  Use character was for. That is the evidence Level A exists to require.
+  Use character was for. That is the evidence Level A exists to require. Nor does a file state
+  it elsewhere (ADR 8469, read over the 19 witnesses): the `/ToUnicode` is the private value
+  itself, `/Alt` is a description §14.9.4 NOTE 2 sets apart, the glyph names are absent or map
+  into the Private Use Area themselves, and U+F0xx locates a glyph without saying what it means.
 - **By target** — **the answer is a retarget, not a departure**: 2b and 2u do not state this rule,
   and neither does part 4. A document with Private Use characters and no `/ActualText` is a PDF/A-2u
   document today.
@@ -2396,8 +2399,10 @@ ISO 19005-2 6.3.1, ISO 19005-4 6.3.1 · **two of the four built** (ADR 1099)
     page. **Built**: `remedy = "preserve"`, `placement = "append"`, the producer's stream invoked
     under §12.5.5's own matrix on a page stating the source page's boxes, so no placement choice is
     this program's. Re-badging it as a `Stamp` remains fenced — that invents an annotation — and an
-    annotation that drew nothing refuses by name rather than having an appearance constructed for
-    it to preserve. The marks go back onto the page they came off where nothing forbids it
+    annotation with no `/AP` whose construction here draws a mark (a `Sound`'s icon, a movie's
+    `/Poster true`) refuses by name rather than having that picture preserved; one the window
+    draws nothing for — no `/Subtype` (ADR 3359), a `Screen`, `3D`, or a `Movie` stating no poster
+    (ADR 8470) — is removed with no page, since there is nothing of it to keep. The marks go back onto the page they came off where nothing forbids it
     (`doc/questions/A65`, ADRs 1120 and 1123). A **tagged** document is refused a structure type for
     the marks: ISO 32000-2 §14.8.2.2.1 puts the producer's real content in the structure tree,
     Table 355 makes a structure type required, and what an appearance *is* semantically is a fact

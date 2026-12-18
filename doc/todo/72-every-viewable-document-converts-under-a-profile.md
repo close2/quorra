@@ -58,7 +58,8 @@ stream's data and lists `FlateDecode` for an inline image, so the data is writte
 `doc/pdf-a-conversion-limits.md` section 5.2. Six of the seven convert under `as-shown` at 2b and
 4; the seventh names `/Lzw`, which no table lists, and keeps the fence with `Crypt`.
 `fonts/actual-text-covers-private-use-characters` (14 and 5, at 2a only) keeps its fence: an
-`/ActualText` is evidence of what a character meant, which Level A exists to require.
+`/ActualText` is evidence of what a character meant, which Level A exists to require, and none
+of the 19 witnesses states it anywhere a converter could carry it from (ADR 8469).
 
 1. `optional-content/configuration-names` — **built as a `supply`** (ADR 1952): the three shipped
    lower-bound profiles name a configuration that states none `Configuration {n}`. Left: a name
@@ -233,7 +234,9 @@ groups, in the order a slot should take them:
    and takes only the incomplete descriptions where the container is one bag holding complete
    ones beside them — ADR 2131.)
    `annotations/subtype-defined-in-iso-32000-1`
-   under `as-shown`, whose `preserve` "by keeping" is section 3's owed item. The named part 4
+   under `as-shown`, whose `preserve` "by keeping" is section 3's owed item: an annotation with no
+   `/AP` the window draws nothing for is removed with no page (ADR 8470: veraPDF's `6-3-3-t01-fail-r`,
+   `-t` and `-x` convert); a `Sound` (`-q`), whose icon is this program's picture, keeps the refusal. The named part 4
    `6-2-4-3-t04-fail-n` case is **built** (ADR 2230): it has no catalog intent, a CMYK
    page intent and a neutral Gray page group. A closed all-context proof permits the
    existing `/DefaultRGB` writer beside the actually prepared shipped sRGB profile.

@@ -1843,20 +1843,54 @@ const NO_PAGE_FOR_THE_MARKS: &str = "an annotation to be removed sits on a page 
      annotation was on. Inventing a paper size would put the producer's marks somewhere the \
      producer did not";
 
-/// Whether a removed annotation is one no reader draws anything for: it states no `/Subtype` and no
-/// normal appearance (`doc/adr/3359`).
+/// Whether a removed annotation is one the window draws nothing for: it states no normal
+/// appearance, and either no `/Subtype` (`doc/adr/3359`) or a subtype for which this reader's own
+/// construction puts no mark on the page (`doc/adr/8470`).
 ///
-/// ISO 32000-2 Table 166 makes `/Subtype` required, so such an annotation belongs to none of Table
-/// 171's types and no reader has a handler for it; Table 167's `Invisible` flag then says what a
-/// reader does with it — render it "using an appearance stream specified by its appearance
-/// dictionary, if any" — and it specifies none. The window drew nothing, so a `preserve` that
-/// keeps what the window drew keeps nothing for it, and owes no page.
+/// ISO 32000-2 Table 166 makes `/Subtype` required, so an annotation stating none belongs to none
+/// of Table 171's types and no reader has a handler for it; Table 167's `Invisible` flag then says
+/// what a reader does with it — render it "using an appearance stream specified by its appearance
+/// dictionary, if any" — and it specifies none.
+///
+/// An annotation with a subtype and no `/AP` is drawn by the window from
+/// [`pdf_model::appearance::for_annotation`]'s construction, so that is what is asked, and an empty
+/// stream is the construction for an annotation that draws nothing — a `Screen`, whose §12.5.6.18
+/// and Table 190 state no artwork; `3D` and `RichMedia` at rest, whose artwork is clause 13's; a
+/// `Movie` whose Table 306 movie dictionary states no `/Poster`. A `Sound`'s §12.5.6.16 icon is a
+/// mark this program drew, and keeps the refusal: preserving it would call this program's picture
+/// the producer's (`doc/questions/A48`). One construction is not asked: Table 306's `/Poster`
+/// `true`, whose poster the page renderer leaves undrawn and a window that shows video draws from
+/// the movie's first picture over `/Rect` (`doc/adr/3609`), so the window did draw something.
+///
+/// In every case the window drew nothing, so a `preserve` that keeps what the window drew keeps
+/// nothing for it, and owes no page.
 pub(super) fn drew_nothing(document: &Document, removed: &RemovedAnnotation) -> bool {
-    removed.appearance.is_none()
-        && document
-            .get(removed.at)
-            .as_dict()
-            .is_some_and(|annotation| document.get_key(annotation, "Subtype").is_null())
+    if removed.appearance.is_some() {
+        return false;
+    }
+    let annotation = document.get(removed.at);
+    let Some(annotation) = annotation.as_dict() else {
+        return false;
+    };
+    if document.get_key(annotation, "Subtype").is_null() {
+        return true;
+    }
+    !poster_from_the_movie(document, annotation)
+        && pdf_model::appearance::for_annotation(document, annotation).is_some_and(|written| {
+            written
+                .stream
+                .as_stream()
+                .is_some_and(|stream| stream.data.is_empty())
+        })
+}
+
+/// Whether a movie annotation's Table 306 `/Poster` is `true`: "the poster image shall be
+/// retrieved from the movie file", which a window that shows video draws (`doc/adr/3609`).
+fn poster_from_the_movie(document: &Document, annotation: &pdf_syntax::object::Dictionary) -> bool {
+    let movie = document.get_key(annotation, "Movie");
+    movie
+        .as_dict()
+        .is_some_and(|movie| matches!(document.get_key(movie, "Poster"), Object::Boolean(true)))
 }
 
 /// Each removed annotation's normal appearance, with §12.5.5's matrix and its page's geometry.
