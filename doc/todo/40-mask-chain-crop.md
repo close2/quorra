@@ -3,7 +3,8 @@
 Status: **open — the chain-sharing half, and it is now a priced choice rather than an open
 question.** The copying half is taken (ADR 0328), byte-identically. The *covering-step* half is
 taken too (ADR 0656), also byte-identically, and it is worth more on the
-page this item is about than the sharing half's departure would be.
+page this item is about than the sharing half's departure would be. Converting the steps ADR 0656
+drops costs 0.046% of that page, measured, and is left as it is (ADR 8541).
 Priority: 40
 Corpus: 1 document (the worst page in the corpus, by a wide margin); 50 of 958 first pages carry
 any covering step at all and the rest of them carry 147 between them
@@ -112,15 +113,13 @@ in 1.5 s. The census prints `soft-mask lists`, `soft-mask shading fills` and `so
 rows` arms so the next page like it is diagnosable in one command rather than a round. The
 departure and its price are ADR 0783's: one level on one pixel of one page across the 974.
 
-## The cheapest thing left, and it is not the chain
+## The conversion of a step ADR 0656 drops — **measured at 0.046% and declined** (ADR 8541)
 
-**`convert::path` runs for every chain node**, including the three in four ADR 0656 now drops, and
-it is a few per cent of what is left of that page. Deciding droppability against the **surface**
-rather than against the band would let the conversion be skipped entirely for those nodes — a
-rectangle containing the surface contains every band of it, so the test is strictly stronger and
-band-independent. What it costs is computing the chain's device bounds from the source
-`pdf_render::Path` rather than from the converted `tiny_skia::Path`, and `admits` is derived from
-those bounds, so the round that takes it owes a byte-identity run rather than an argument.
+`convert::path` runs for every chain node, including the three in four ADR 0656 drops in
+`state_regions`. Asking that question of the surface before conversion was built, held byte for byte,
+and measured with `callgrind_rasterise` on this file's page: −0.046% of its instructions, where this
+section had priced it at a few per cent. A five-command rectangle is cheap to convert; the cost of
+the page is in the chain's scanned rows, which is the half above. ADR 8541 says when to reopen it.
 
 ## The other half, which is not this file's
 
