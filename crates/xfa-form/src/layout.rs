@@ -545,6 +545,11 @@ const PROTOTYPE_UNFOLLOWED: &str = "is a prototype reference the template readin
                                     (pages 226–229), so what names it is laid out with only what \
                                     it states itself";
 
+/// Text whose paragraph enables auto-hyphenation (`hyphenation`'s `hyphenate`, page 748) and
+/// that wraps, where page 56 uses it; a text that does not wrap is laid out as it is (ADR 8463).
+const AUTO_HYPHENATION: &str = "wraps a paragraph that enables auto-hyphenation (hyphenate, pages \
+                                56 and 748), which this layout does not do";
+
 /// An embedded object that names a container whose text is not a plain value (page 1222).
 const EMBED_UNREAD: &str = "names an embedded object that is not a field of plain text (xfa:embed, \
                             page 1222), whose text this layout does not take";
@@ -628,8 +633,14 @@ fn lay_out_counting(
     };
     // Pages 226–229: an element whose prototype reference was not followed keeps only what it
     // states itself, so its font, size and box would be the defaults rather than the form's; each
-    // reference is declined by its text, once, rather than laid out silently (ADR 8447).
-    for unfollowed in template.prototypes_unfollowed() {
+    // reference is declined by its text, once, rather than laid out silently (ADR 8447). One that
+    // names no element of this template loses nothing the form states: page 229's defaults are
+    // what it specifies (ADR 8462).
+    for unfollowed in template
+        .prototypes_unfollowed()
+        .iter()
+        .filter(|unfollowed| !unfollowed.names_nothing)
+    {
         let declined = &mut run.layout.declined;
         if !declined
             .iter()
@@ -2008,7 +2019,7 @@ impl Run<'_> {
         let room = limit.map(|limit| limit - para.margin_left - para.margin_right);
         let mut lines = Vec::new();
         let mut paragraphs = 0.0;
-        let mut unread_breaks = false;
+        let (mut unread_breaks, mut wrapped) = (false, false);
         for paragraph in text.split('\u{2029}') {
             paragraphs += 1.0;
             let start = lines.len();
@@ -2023,6 +2034,7 @@ impl Run<'_> {
                     let laid = self.tabbed_record(object, record, font, para, room, first);
                     unread_breaks |= laid.len() > 1
                         && text::unread_break_class(&record.replace('\t', "")).is_some();
+                    wrapped |= laid.len() > 1;
                     lines.extend(laid);
                     continue;
                 }
@@ -2034,6 +2046,7 @@ impl Run<'_> {
                     None => vec![text::shown(record, false)],
                 };
                 unread_breaks |= broken.len() > 1 && text::unread_break_class(record).is_some();
+                wrapped |= broken.len() > 1;
                 for line in broken {
                     let advance = self.metrics.advance(font, &line);
                     let units = line.trim_end_matches(text::breaks_after);
@@ -2058,6 +2071,9 @@ impl Run<'_> {
         }
         if unread_breaks {
             self.declined(object, UNREAD_BREAKS);
+        }
+        if para.hyphenate && wrapped {
+            self.declined(object, AUTO_HYPHENATION);
         }
         let metrics = self.metrics.line(font);
         // Page 61: the greater of the font's line height and the stated `lineHeight`.

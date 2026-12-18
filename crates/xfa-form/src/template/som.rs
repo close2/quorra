@@ -99,7 +99,8 @@ pub enum Construct {
     RepeatingInstances,
     /// Text that is no expression of the grammar — a call such as `som(...)`, a space, a quote.
     NotSom,
-    /// A step into a `proto`, whose members are reached by an XML ID alone here.
+    /// A step into a `proto`, whose members play no part in the form (page 225) and are reached by
+    /// a prototype reference alone.
     Proto,
     /// A property rather than a node a layout places: an attribute or a property element of a
     /// container, draw or content area (pages 97–99), or the template or form object itself,
@@ -174,7 +175,7 @@ macro_rules! som_declined {
 
 /// Where an expression starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Start {
+pub(super) enum Start {
     /// Unqualified: page 114's search from the container, its indexes inferred (pages 115–119).
     Scope,
     /// `$`: the container itself (page 109).
@@ -186,7 +187,7 @@ enum Start {
 
 /// The index a step states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Index {
+pub(super) enum Index {
     /// None: inferred where the reference is unqualified (pages 115–119), else `[0]` (page 119).
     Unstated,
     /// `[n]`.
@@ -198,10 +199,13 @@ enum Index {
 
 /// One step: a name or a `#class`, with the index it states.
 #[derive(Debug, Clone, Copy)]
-struct Step<'e> {
-    class: bool,
-    name: &'e str,
-    index: Index,
+pub(super) struct Step<'e> {
+    /// Whether the step is `#class` (page 96).
+    pub(super) class: bool,
+    /// The name or the class, without its `#` or index.
+    pub(super) name: &'e str,
+    /// The index it states.
+    pub(super) index: Index,
 }
 
 /// The visits left to one resolution.
@@ -235,7 +239,7 @@ const OTHER_DOMS: [&str; 13] = [
 ];
 
 /// `expression` read into where it starts and its steps.
-fn parse(expression: &str) -> Result<(Start, Vec<Step<'_>>), Unresolved> {
+pub(super) fn parse(expression: &str) -> Result<(Start, Vec<Step<'_>>), Unresolved> {
     let declined = |construct| Err(Unresolved::Declined(construct));
     let expression = expression.trim();
     if expression.len() > MAX_EXPRESSION {
@@ -312,9 +316,6 @@ fn step(term: &str) -> Result<Step<'_>, Unresolved> {
         Some(class) => (true, class),
         None => (false, name),
     };
-    if class && name == "proto" {
-        return Err(Unresolved::Declined(Construct::Proto));
-    }
     Ok(Step { class, name, index })
 }
 
@@ -595,6 +596,11 @@ impl<T: Tree> Resolution<'_, T> {
         here: T::Node,
         steps: &[Step<'_>],
     ) -> Result<T::Node, Unresolved> {
+        // A `proto`'s members play no part in the form (page 225): a prototype reference reaches
+        // them (`prototype::by_som`), a layout target does not.
+        if steps.iter().any(|step| step.class && step.name == "proto") {
+            return Err(Unresolved::Declined(Construct::Proto));
+        }
         match start {
             Start::Scope => self.scope(here, steps),
             Start::Here => self.walk(Some(here), steps),

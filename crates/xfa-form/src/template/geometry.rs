@@ -613,12 +613,20 @@ pub struct Para {
     /// and leader, in chapter 2's grammar (pages 61–64), which chapter 27's `xfa-tab-stops`
     /// shares (page 1208).
     pub tab_stops: Vec<TabStop>,
+    /// `hyphenation`'s `hyphenate` (page 748): whether auto-hyphenation is enabled, which page 56
+    /// uses "when wrapping text from one line to the next"; an absent `hyphenation` or attribute
+    /// is page 748's default, disabled. The layout does not hyphenate, and declines by this name a
+    /// text that asks for it and wraps (ADR 8463).
+    pub hyphenate: bool,
 }
 
 impl Para {
     /// Reads the `para` under `at`, or the defaults where it has none.
     pub(crate) fn read(tree: &Tree, at: usize, noted: &mut Vec<Noted>) -> Self {
-        let Some(para) = tree.child(at, "para").and_then(|para| tree.get(para)) else {
+        let Some((at, para)) = tree
+            .child(at, "para")
+            .and_then(|at| tree.get(at).map(|para| (at, para)))
+        else {
             return Self::default();
         };
         let mut length = |name: &str| match para.attribute(name).map(str::trim) {
@@ -703,6 +711,26 @@ impl Para {
             widows,
             tab_default,
             tab_stops,
+            hyphenate: hyphenate(tree, at, noted),
+        }
+    }
+}
+
+/// The `hyphenate` of the `hyphenation` under the `para` at `at` (page 748: `0`, the default,
+/// or `1`).
+fn hyphenate(tree: &Tree, at: usize, noted: &mut Vec<Noted>) -> bool {
+    let stated = tree
+        .child(at, "hyphenation")
+        .and_then(|at| tree.get(at))
+        .and_then(|hyphenation| hyphenation.attribute("hyphenate"))
+        .map(str::trim);
+    match stated {
+        // not a repair: page 748 makes an absent `hyphenate` 0, auto-hyphenation disabled.
+        None | Some("" | "0") => false,
+        Some("1") => true,
+        Some(_) => {
+            note(noted, Noted::AttributeUnusable);
+            false
         }
     }
 }

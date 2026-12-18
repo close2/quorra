@@ -1312,17 +1312,24 @@ fn a_password_is_shown_as_its_echo_character() {
     assert_eq!(shown("Q"), "###");
 }
 
-/// Pages 226–229: a draw whose prototype is named by a SOM expression the reading does not resolve
-/// keeps only what it states itself, so the layout declines the reference by its text, once for
-/// the two draws that name it, rather than laying them out in the defaults silently (ADR 8447).
+/// Pages 226–229: a draw whose prototype is named by a SOM expression the reading does not follow
+/// — here one reaching its prototype only through a `proto` (Q2533) — keeps only what it states
+/// itself, so the layout declines the reference by its text, once for the two draws that name it,
+/// rather than laying them out in the defaults silently (ADR 8447). A reference naming no element
+/// of the template is said by the reading and declines nothing: page 229's defaults are what the
+/// form specifies (ADR 8462).
 #[test]
 fn an_unfollowed_prototype_reference_is_declined_by_its_text() {
     let reference = ".#som($template.#subform.stylesheet.a_Para)";
     let (template, layout) = laid(&format!(
-        "<draw name=\"D\" usehref=\"{reference}\"><value><text>a</text></value></draw>\
-         <draw name=\"E\" usehref=\"{reference}\"><value><text>b</text></value></draw>"
+        "<proto><subform name=\"stylesheet\"><draw name=\"a_Para\"><font size=\"9pt\"/></draw>\
+         </subform></proto>\
+         <draw name=\"D\" usehref=\"{reference}\"><value><text>a</text></value></draw>\
+         <draw name=\"E\" usehref=\"{reference}\"><value><text>b</text></value></draw>\
+         <draw name=\"F\" usehref=\".#som($template.#subform.missing)\"><value><text>c</text>\
+         </value></draw>"
     ));
-    assert_eq!(template.prototypes_unfollowed().len(), 2);
+    assert_eq!(template.prototypes_unfollowed().len(), 3);
     assert_eq!(
         layout
             .declined
@@ -1331,4 +1338,36 @@ fn an_unfollowed_prototype_reference_is_declined_by_its_text() {
             .collect::<Vec<_>>(),
         [reference]
     );
+}
+
+/// Pages 56 and 748: auto-hyphenation is used "when wrapping text from one line to the next";
+/// this layout does not hyphenate, so a text whose paragraph enables it is declined by name where
+/// it wraps, plain or rich, and laid out as it is where it does not (ADR 8463). The fixed-pitch
+/// host sets every character 5 points wide.
+#[test]
+fn auto_hyphenation_is_declined_where_a_line_wraps() {
+    let draw = |name: &str, width: &str, value: &str| {
+        format!(
+            "<draw name=\"{name}\" w=\"{width}\"><para><hyphenation hyphenate=\"1\"/></para>\
+             <value>{value}</value></draw>"
+        )
+    };
+    let rich = "<exData contentType=\"text/html\"><body \
+                xmlns=\"http://www.w3.org/1999/xhtml\"><p>aaaa bbbb</p></body></exData>";
+    let (template, layout) = laid(&format!(
+        "{}{}{}{}",
+        draw("Wraps", "30pt", "<text>aaaa bbbb</text>"),
+        draw("Fits", "4in", "<text>aaaa bbbb</text>"),
+        draw("RichWraps", "30pt", rich),
+        "<draw name=\"Off\" w=\"30pt\"><value><text>aaaa bbbb</text></value></draw>",
+    ));
+    let mut declined: Vec<_> = layout
+        .declined
+        .iter()
+        .filter(|remark| remark.what.contains("auto-hyphenation"))
+        .map(|remark| remark.object.as_str())
+        .collect();
+    declined.sort_unstable();
+    assert_eq!(declined, ["RichWraps", "Wraps"]);
+    assert_eq!(template.prototypes_unfollowed(), []);
 }

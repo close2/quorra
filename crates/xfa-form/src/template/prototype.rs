@@ -10,9 +10,11 @@
 //! What is followed, each rule with its page:
 //!
 //! - **the reference** — `usehref` where it is non-empty, else `use` (page 226: one prototype an
-//!   element, `usehref` preferred); a `use` of `#` and an XML ID, a `usehref` of `#` and an ID with
-//!   no URI before it (page 227: no URI is the referencing document), resolved among the template
-//!   packet's elements to exactly one element of the referencing element's own type (page 226);
+//!   element, `usehref` preferred); a `use` of `#` and an XML ID or of a SOM expression, a
+//!   `usehref` of `#` and an ID or `#som(expression)` with no URI before it or `.` (page 227: no URI
+//!   is the referencing document, and `.` is how versions before 2.6 wrote it), resolved among the
+//!   template packet's elements to exactly one element of the referencing element's own type (page
+//!   226), an expression by chapter 3's grammar ([`by_som`], ADR 8461);
 //! - **what is inherited** (page 229) — every attribute of the prototype but `id`, `name`, `use`
 //!   and `usehref` that the referencing element does not state itself, the prototype's data
 //!   content where the referencing element holds none (page 230: empty content does not override),
@@ -24,12 +26,13 @@
 //! - **chains** — a prototype may itself use one, and its descendants may (page 228), so a
 //!   prototype is resolved before anything inherits from it.
 //!
-//! **What is not followed is said, never guessed.** A SOM expression (in `use`, or `#som(...)`
-//! in `usehref`) is not resolved here, a URI names an external document this reader does not
-//! fetch, and an ID that names no element, more than one, or one of another type is no successful
-//! reference (page 226); a loop (page 229, Example 6.8, which leaves it to the form's creator)
-//! and a chain past [`MAX_CHAIN`] stop where they are found. Each is an [`Unfollowed`] for the
-//! template's reader to answer, and the element keeps what it states itself.
+//! **What is not followed is said, never guessed.** A URI names an external document this reader
+//! does not fetch; an ID or expression that names no element, more than one, or one of another
+//! type is no successful reference (page 226), and so is an expression whose construction
+//! [`by_som`] declines or that reaches its element only through a `proto` (Q2533); a loop (page
+//! 229, Example 6.8, which leaves it to the form's creator) and a chain past [`MAX_CHAIN`] stop
+//! where they are found. Each is an [`Unfollowed`] for the template's reader to answer, and the
+//! element keeps what it states itself.
 //!
 //! **Two choices where the chapter states nothing.** An element whose own reference is not
 //! followed still inherits from the prototype its parent's prototype supplies by the matching of
@@ -43,10 +46,13 @@
 //! container's element ([`super::Container::element`]) still finds it — and a copy carries the
 //! byte ranges of the element it was copied from.
 
+mod by_som;
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::xml::{Element, Tree};
+use by_som::{Context, Packet};
 
 /// The longest chain of prototypes resolved one inside another.
 ///
@@ -72,7 +78,16 @@ pub struct Unfollowed {
     pub reference: String,
     /// Why it was not followed, with its page.
     pub reason: &'static str,
+    /// Whether the reference names this document and no element of its template packet, read
+    /// as written and with every `proto` passed through: the template states nothing the
+    /// element could inherit, so page 229's application defaults are what the form specifies
+    /// (ADR 8462).
+    pub names_nothing: bool,
 }
+
+/// The reason a reference into this document that names no element is not followed.
+const NAMES_NOTHING: &str = "the reference names no element of the template packet (pages 114 and \
+                             226)";
 
 /// The template packet with its prototypes resolved, and what was not followed.
 pub(crate) struct Resolved<'t> {
@@ -130,6 +145,7 @@ pub(crate) fn resolve(tree: &Tree, root: usize) -> Resolved<'_> {
     let original = tree.elements.len();
     let mut run = Run {
         ids,
+        packet: Packet::new(tree, root),
         out: tree.clone(),
         state: vec![State::Fresh; original],
         subtree_done: vec![false; original],
@@ -149,6 +165,7 @@ pub(crate) fn resolve(tree: &Tree, root: usize) -> Resolved<'_> {
             element: "template".to_owned(),
             reference: String::new(),
             reason: stop.reason(),
+            names_nothing: false,
         });
     }
     Resolved {
@@ -221,6 +238,8 @@ impl Stop {
 struct Run<'t> {
     /// Each XML ID of the template packet, `None` where more than one element states it.
     ids: HashMap<&'t str, Option<usize>>,
+    /// The packet as written, which a SOM expression is resolved over (ADR 8461).
+    packet: Packet<'t>,
     /// The tree being resolved: the packet's elements at their own indices, copies after them.
     out: Tree,
     /// Each of the packet's own elements' state.
@@ -301,13 +320,15 @@ impl Run<'_> {
         let (attribute, written) = reference(element)?;
         let local = element.local.clone();
         let written = written.to_owned();
-        let found = self.find(attribute, &written).and_then(|prototype| {
+        let found = self.find(at, attribute, &written).and_then(|prototype| {
             let same_type = self
                 .out
                 .get(prototype)
                 .is_some_and(|candidate| candidate.local == local);
             if !same_type {
-                return Err("the ID names an element of another type, which page 226 refuses");
+                return Err(
+                    "the reference names an element of another type, which page 226 refuses",
+                );
             }
             self.ready(prototype)
                 .map(|()| prototype)
@@ -323,6 +344,7 @@ impl Run<'_> {
                 self.unfollowed.push(Unfollowed {
                     element: local.to_string(),
                     reference: written,
+                    names_nothing: reason == NAMES_NOTHING,
                     reason,
                 });
                 None
@@ -330,29 +352,47 @@ impl Run<'_> {
         }
     }
 
-    /// The element a reference names by its XML ID (pages 226–227).
-    fn find(&self, attribute: &str, written: &str) -> Result<usize, &'static str> {
+    /// The element the reference `written` in `attribute` of the element `at` names: by its XML ID
+    /// or by a SOM expression, in this document (pages 226–227).
+    fn find(&self, at: usize, attribute: &str, written: &str) -> Result<usize, &'static str> {
         let id = if attribute == "usehref" {
-            let Some(fragment) = written.strip_prefix('#') else {
-                return Err(
-                    "the usehref names an external document (page 227), which this reader does \
-                     not fetch",
-                );
+            let external = "the usehref names an external document (page 227), which this reader \
+                            does not fetch";
+            let Some((uri, fragment)) = written.split_once('#') else {
+                return Err(external);
             };
-            if fragment.starts_with("som(") {
-                return Err("the usehref is a SOM expression, which this reader does not resolve");
+            // Page 227: "When a URI is not supplied the prototype is in the referencing
+            // document", and versions before 2.6 wrote that document as `.`.
+            if !matches!(uri.trim(), "" | ".") {
+                return Err(external);
+            }
+            if let Some(expression) = fragment.strip_prefix("som(") {
+                let expression = expression
+                    .strip_suffix(')')
+                    .ok_or("the usehref's som( is not closed, which page 227 does not write")?;
+                return self
+                    .packet
+                    .resolve(Context::Xfa, expression)
+                    // not a repair: `None` is the resolver's answer that the expression names
+                    //   no element, which this reason states (pages 114 and 226).
+                    .map_err(|why| why.unwrap_or(NAMES_NOTHING));
             }
             fragment
         } else {
             let Some(id) = written.strip_prefix('#') else {
-                return Err("the use is a SOM expression, which this reader does not resolve");
+                return self
+                    .packet
+                    .resolve(Context::Using(at), written)
+                    // not a repair: `None` is the resolver's answer that the expression names
+                    //   no element, which this reason states (pages 114 and 226).
+                    .map_err(|why| why.unwrap_or(NAMES_NOTHING));
             };
             id
         };
         match self.ids.get(id) {
             Some(Some(at)) => Ok(*at),
             Some(None) => Err("the ID names more than one element, where page 226 asks for one"),
-            None => Err("the ID names no element of the template packet (page 226)"),
+            None => Err(NAMES_NOTHING),
         }
     }
 
@@ -419,6 +459,7 @@ impl Run<'_> {
                             element: local,
                             reference: String::new(),
                             reason: stop.reason(),
+                            names_nothing: false,
                         });
                         break;
                     }

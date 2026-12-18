@@ -463,7 +463,7 @@ pub(super) fn measure(
     unread_breaks: &mut bool,
 ) -> Block {
     let rich = &read.rich;
-    let mut measuring = Measuring::new(metrics, limit, localised);
+    let mut measuring = Measuring::new(metrics, limit, localised, para.hyphenate);
     for (index, paragraph) in rich.paragraphs.iter().enumerate() {
         let strut = font_of(&paragraph.strut, font);
         let mut resolved = resolve(
@@ -508,7 +508,7 @@ pub(super) fn measure_plain(
 ) -> Block {
     let resolved = Resolved::plain(para, localised.right_to_left);
     let stops = para_stops(para, font);
-    let mut measuring = Measuring::new(metrics, limit, localised);
+    let mut measuring = Measuring::new(metrics, limit, localised, para.hyphenate);
     for (index, paragraph) in text.split('\u{2029}').enumerate() {
         let cut: Vec<Record> = paragraph
             .split('\n')
@@ -527,12 +527,20 @@ struct Measuring<'m> {
     lines: Vec<Line>,
     declined: Vec<&'static str>,
     unread_breaks: bool,
+    /// Whether the `para` enables auto-hyphenation, which this measure does not do: a record that
+    /// wraps is then declined by name (page 56, ADR 8463).
+    hyphenate: bool,
     /// The space below the paragraph before, which page 61 sets against the next one's above.
     previous_below: Option<f64>,
 }
 
 impl<'m> Measuring<'m> {
-    fn new(metrics: &'m dyn TextMetrics, limit: Option<f64>, localised: Localised) -> Self {
+    fn new(
+        metrics: &'m dyn TextMetrics,
+        limit: Option<f64>,
+        localised: Localised,
+        hyphenate: bool,
+    ) -> Self {
         Self {
             metrics,
             limit,
@@ -540,6 +548,7 @@ impl<'m> Measuring<'m> {
             lines: Vec::new(),
             declined: Vec::new(),
             unread_breaks: false,
+            hyphenate,
             previous_below: None,
         }
     }
@@ -594,6 +603,9 @@ impl<'m> Measuring<'m> {
                     laid.len() > 1 && text::unread_break_class(&record.text).is_some();
                 laid
             };
+            if self.hyphenate && built.len() > 1 {
+                self.declined.push(super::AUTO_HYPHENATION);
+            }
             first = false;
             for line in built {
                 // The tag sits on its item's first line, which is as tall as it needs.
