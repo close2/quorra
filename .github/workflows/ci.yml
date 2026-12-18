@@ -3,6 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    # An owner's answer is prose no job reads, and pushing one alone would cancel the run in
+    # progress on the merge before it. GitHub skips the run only when every file in the push
+    # matches, so an answer pushed with code is still checked.
+    paths-ignore:
+      - 'doc/questions/A*'
   pull_request:
   # So that a branch can be put through these jobs *before* it is merged, without opening a pull
   # request for it. A round works in a worktree off `main` and every gate it runs is a statement
