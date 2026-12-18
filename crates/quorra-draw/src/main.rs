@@ -25,9 +25,17 @@
 //!   device refuses is refused out loud, with exit 4, and never drawn on the processor instead:
 //!   the command exists to show what the device draws.
 //!
+//! - **What could not be drawn is said**, as `quorra-transform render` says it: each entry of the
+//!   interpretation's `unsupported` list is a `warning:` line on standard error, and the page is
+//!   written with exit 3, `quorra-transform`'s status for output written with warnings. A page
+//!   drawn incompletely is not a complete drawing, and an adapter that judges the device must be
+//!   able to tell the two apart (§6.3.2.2: a rendering processor renders the page contents as
+//!   defined; ADR 8569).
+//!
 //! Exit statuses: 0 written; 1 the file could not be read or written, or no device came up; 2 the
-//! arguments do not form a request; 4 the page was declined (no such page, a target past the
-//! budget, a refusal by the device), the reason on standard error.
+//! arguments do not form a request; 3 written, with what could not be drawn on standard error; 4
+//! the page was declined (no such page, a target past the budget, a refusal by the device), the
+//! reason on standard error.
 //!
 //! **The shared adapter's lock is this program's to hold** for the device's whole life (ADRs 2664,
 //! 2675, 3093): the device-section hook is installed before the device exists. Where the machine
@@ -61,6 +69,10 @@ const DEFAULT_DPI: f32 = 150.0;
 /// gibibyte of RGBA. A page's size comes from the document, so the product of size and scale is
 /// bounded before anything is allocated (CLAUDE.md principle 3).
 const MAX_PIXELS: u64 = 1 << 28;
+
+/// The exit status of a page written with what could not be drawn said: `quorra-transform`'s
+/// "written with warnings".
+const WRITTEN_WITH_WARNINGS: u8 = 3;
 
 /// The command's usage line, printed with a usage failure.
 const USAGE: &str = "quorra-draw <file.pdf> [--page <n>] [--dpi <dots per inch>] -o <out.png>";
@@ -118,8 +130,14 @@ impl Failure {
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match parse(&arguments).and_then(|request| draw(&request)) {
-        Ok(()) => ExitCode::SUCCESS,
+    match parse(&arguments).and_then(|request| draw(&request).map(|drawn| (request, drawn))) {
+        Ok((_, warnings)) if warnings.is_empty() => ExitCode::SUCCESS,
+        Ok((request, warnings)) => {
+            for warning in &warnings {
+                eprintln!("quorra-draw: warning: page {}: {warning}", request.page);
+            }
+            ExitCode::from(WRITTEN_WITH_WARNINGS)
+        }
         Err(failure) => {
             eprintln!("quorra-draw: {failure}");
             ExitCode::from(failure.status())
@@ -180,8 +198,9 @@ fn parse(arguments: &[String]) -> Result<Request, Failure> {
     })
 }
 
-/// Interprets the page, draws it on the device and writes the PNG.
-fn draw(request: &Request) -> Result<(), Failure> {
+/// Interprets the page, draws it on the device and writes the PNG, answering with what the
+/// interpretation could not draw.
+fn draw(request: &Request) -> Result<Vec<String>, Failure> {
     let bytes = std::fs::read(&request.pdf)
         .map_err(|error| Failure::Open(format!("{}: {error}", request.pdf.display())))?;
     let document = Document::open(bytes)
@@ -196,8 +215,16 @@ fn draw(request: &Request) -> Result<(), Failure> {
         ))
     })?;
     let view = ViewState::of(&document);
-    let list = pdf_model::content::interpret_with_fonts(&document, &page, &view, &FontCache::new())
-        .display_list;
+    let interpretation =
+        pdf_model::content::interpret_with_fonts(&document, &page, &view, &FontCache::new());
+    // In `quorra-transform render`'s words (`pdf_transform`'s `describe`), so that the two halves
+    // of the pair say the same thing of the same page.
+    let warnings: Vec<String> = interpretation
+        .unsupported
+        .iter()
+        .map(|unsupported| format!("{unsupported:?}"))
+        .collect();
+    let list = interpretation.display_list;
     let target = TargetSpec::for_page(&list, request.dpi / 72.0, MAX_PIXELS)
         .map_err(|refusal| Failure::Declined(refusal.to_string()))?;
 
@@ -214,7 +241,8 @@ fn draw(request: &Request) -> Result<(), Failure> {
 
     let png = encode(&raster).map_err(|error| Failure::Write(error.to_string()))?;
     std::fs::write(&request.out, png)
-        .map_err(|error| Failure::Write(format!("{}: {error}", request.out.display())))
+        .map_err(|error| Failure::Write(format!("{}: {error}", request.out.display())))?;
+    Ok(warnings)
 }
 
 /// The raster as an 8-bit RGBA PNG, as `quorra-transform render` writes one: the backend has

@@ -45,6 +45,7 @@ fn element(parent: Option<usize>, role: &str, name: &str) -> AccessibilityNode {
         value: None,
         value_lines: Vec::new(),
         annotation: None,
+        annotation_place: None,
         headers: Vec::new(),
         continues_a_list: false,
         continued_from: None,
@@ -1139,6 +1140,7 @@ fn an_element_that_has_a_place_invites_being_scrolled_to() {
 fn an_element_that_is_an_annotation_invites_a_click() {
     let widget = AccessibilityNode {
         annotation: Some(pdf_syntax::ObjectId::new(12, 0)),
+        annotation_place: None,
         bounds: Some([10.0, 20.0, 30.0, 40.0]),
         ..form(Some(Control::CheckBox { on: false }))
     };
@@ -1332,6 +1334,7 @@ fn widget(name: &str, control: Control, object: u32) -> AccessibilityNode {
     AccessibilityNode {
         control: Some(control),
         annotation: Some(pdf_syntax::ObjectId::new(object, 0)),
+        annotation_place: None,
         bounds: Some([100.0, 200.0, 180.0, 230.0]),
         ..element(None, "Form", name)
     }
@@ -2078,15 +2081,18 @@ fn a_substitution_keeps_what_a_person_can_act_on_below_it() {
     let check_box = AccessibilityNode {
         control: Some(Control::CheckBox { on: false }),
         annotation: Some(pdf_syntax::ObjectId::new(7, 0)),
+        annotation_place: None,
         ..element(Some(1), "Form", "")
     };
     let link = AccessibilityNode {
         annotation: Some(pdf_syntax::ObjectId::new(8, 0)),
+        annotation_place: None,
         ..element(Some(0), "Link", "the terms")
     };
     let silenced = AccessibilityNode {
         control: Some(Control::PushButton),
         annotation: Some(pdf_syntax::ObjectId::new(9, 0)),
+        annotation_place: None,
         ..element(Some(4), "Form", "")
     };
     let nodes = [
@@ -2134,4 +2140,42 @@ fn a_fields_read_only_and_required_flags_are_published() {
     assert_eq!(flagged(true, false), (true, false));
     assert_eq!(flagged(false, true), (false, true));
     assert_eq!(flagged(false, false), (false, false));
+}
+
+/// Each element that names a placed annotation has a click place, keyed by the node the update
+/// gives it, and that node is the one that declares the click (ADR 8567).
+///
+/// A `Link` whose marks are two lines is placed by their union; the annotation's place is the
+/// first line's quadrilateral, which is where §12.5.1's click on the annotation lands. A
+/// paragraph names no annotation and has none.
+#[test]
+fn an_annotation_elements_click_place_is_the_annotations_own() {
+    let mut link = element(None, "Link", "a link across two lines");
+    link.quads = vec![
+        [10.0, 20.0, 110.0, 20.0, 110.0, 40.0, 10.0, 40.0],
+        [10.0, 60.0, 130.0, 60.0, 130.0, 80.0, 10.0, 80.0],
+    ];
+    link.annotation = Some(pdf_syntax::ObjectId::new(12, 0));
+    link.annotation_place = Some([10.0, 20.0, 110.0, 40.0]);
+    let paragraph = element(None, "P", "a paragraph");
+    let nodes = [link, paragraph];
+    let pages = [view(&nodes, &[])];
+    let document = DocumentView {
+        window: "a window",
+        document: "a document",
+        pages: 3,
+        viewport: (800.0, 1000.0),
+        origin: (0.0, 0.0),
+        shown: &pages,
+    };
+    let update = tree::build(&document);
+    let clicks = tree::click_places(&document);
+    let [(id, place)] = clicks.as_slice() else {
+        panic!("one element names an annotation: {clicks:?}");
+    };
+    assert_eq!(*place, [10.0, 20.0, 110.0, 40.0]);
+    assert!(
+        node(&update, *id).supports_action(Action::Click),
+        "the node the place is keyed by is the link's"
+    );
 }

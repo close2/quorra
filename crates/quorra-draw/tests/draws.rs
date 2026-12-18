@@ -25,12 +25,18 @@ const DRAW: &str = env!("CARGO_BIN_EXE_quorra-draw");
 
 /// A one-page PDF 72 × 36 units whose left half is filled with `DeviceRGB` red.
 fn half_red_page() -> Vec<u8> {
-    let content = b"1 0 0 rg 0 0 36 36 re f\n";
+    page_of(b"1 0 0 rg 0 0 36 36 re f\n", "<< >>")
+}
+
+/// A one-page PDF 72 × 36 units with `content` drawn under `resources`.
+fn page_of(content: &[u8], resources: &str) -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Contents 4 0 R /Resources << >> >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Contents 4 0 R /Resources \
+             {resources} >>"
+        ),
         format!(
             "<< /Length {} >>\nstream\n{}endstream",
             content.len(),
@@ -85,10 +91,8 @@ fn a_page_is_drawn_at_its_size_in_dots_and_its_colour() {
     let out = path(&dir, "page.png");
     let done = run(&[&path(&dir, "page.pdf"), "--dpi", "144", "-o", &out]);
     let stderr = String::from_utf8_lossy(&done.stderr);
-    if done.status.code() == Some(1) && stderr.contains("no graphics device") {
-        println!("skipped: no adapter on this machine ({stderr})");
-        return;
-    }
+    // No device is a failure, not a skip: ADR 0004's "a skipped GPU suite is worse than a failing
+    // one", and this machine and CI's runner each have one (ADR 8570).
     assert_eq!(done.status.code(), Some(0), "{stderr}");
     assert!(
         stderr.contains("adapter "),
@@ -151,4 +155,29 @@ fn a_file_that_does_not_exist_is_status_one_and_bad_arguments_status_two() {
         Some(1)
     );
     assert_eq!(run(&[&path(&dir, "page.pdf")]).status.code(), Some(2));
+}
+
+#[test]
+fn an_incomplete_page_is_said_on_standard_error_with_status_three() {
+    // A shading of a type §8.7.4.5's Table 78 does not define, painted by `sh`: the interpreter
+    // cannot draw it and lists it among what it could not draw, which `quorra-transform render`
+    // says as a warning and this command must say too.
+    let dir = ScratchDir::new("quorra-draw-incomplete");
+    std::fs::write(
+        dir.join("page.pdf"),
+        page_of(
+            b"1 0 0 rg 0 0 36 36 re f\n/S0 sh\n",
+            "<< /Shading << /S0 << /ShadingType 99 /ColorSpace /DeviceRGB >> >> >>",
+        ),
+    )
+    .expect("the fixture is written");
+    let out = path(&dir, "page.png");
+    let done = run(&[&path(&dir, "page.pdf"), "-o", &out]);
+    let stderr = String::from_utf8_lossy(&done.stderr);
+    assert_eq!(done.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr.contains("warning: page 1: Shading"),
+        "what could not be drawn is named: {stderr}"
+    );
+    assert!(dir.join("page.png").exists(), "the page is still written");
 }

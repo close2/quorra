@@ -243,6 +243,8 @@ impl Viewer {
                     value: field.value.clone(),
                     value_lines,
                     annotation: Some(*annotation),
+                    // A widget states no `/QuadPoints`: its rectangle is where a click lands.
+                    annotation_place: self.device_rect(open, on_screen.page, widget.rect),
                     ..crate::AccessibilityNode::blank()
                 })
             })
@@ -312,6 +314,7 @@ impl Viewer {
             hidden_identifiers: &readback.hidden_identifiers,
             described: &readback.described,
             places: &referenced.places,
+            narrowed: &referenced.narrowed,
             languages: &referenced.languages,
             controls: &referenced.controls,
             field_flags: &referenced.field_flags,
@@ -368,6 +371,7 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
     // The page as shown (ADR 8165): a moved annotation's element is placed where it now is.
     let places =
         pdf_model::structure::shown_annotation_rectangles(&open.document, &open.view, shown);
+    let narrowed = narrowed_links(open, shown, &places);
     let languages = pdf_model::structure::annotation_languages(&open.document, &shown.dict);
     let mut controls = BTreeMap::new();
     let mut flags = BTreeMap::new();
@@ -394,6 +398,7 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
     }
     Referenced {
         places,
+        narrowed,
         languages,
         controls,
         field_flags: flags,
@@ -401,6 +406,48 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
         values,
         glyphs,
     }
+}
+
+/// Where a click on each link annotation of the page lands for certain, where its §12.5.6.5
+/// `/QuadPoints` narrow it: the rectangle bounding its first quadrilateral (ADR 8567).
+///
+/// `pdf_model::link::links` reads the clause — "the region specified by the Rect entry should be
+/// used" where the entry is absent, and a quadrilateral outside the rectangle is ignored — so a
+/// link whose region is its rectangle is left out and its rectangle in `places` stands. A link a
+/// person moved is left out too: its quadrilaterals are where the file put it, and only its
+/// rectangle is where the page shows it (ADR 8165).
+#[expect(
+    clippy::float_cmp,
+    reason = "identity, not arithmetic: each side is the same entry read from the same file, so \
+              equal means unmoved and unnarrowed, and a tolerance would call a moved link unmoved"
+)]
+fn narrowed_links(
+    open: &Open,
+    shown: &pdf_model::Page,
+    places: &BTreeMap<ObjectId, [f32; 4]>,
+) -> BTreeMap<ObjectId, [f32; 4]> {
+    let mut narrowed = BTreeMap::new();
+    for link in pdf_model::link::links(&open.document, shown) {
+        let Some(id) = link.id else { continue };
+        if places.get(&id) != Some(&link.rect) {
+            continue;
+        }
+        let Some(first) = link.region.first() else {
+            continue;
+        };
+        let xs = [first[0], first[2], first[4], first[6]];
+        let ys = [first[1], first[3], first[5], first[7]];
+        let bounding = [
+            xs.into_iter().fold(f32::INFINITY, f32::min),
+            ys.into_iter().fold(f32::INFINITY, f32::min),
+            xs.into_iter().fold(f32::NEG_INFINITY, f32::max),
+            ys.into_iter().fold(f32::NEG_INFINITY, f32::max),
+        ];
+        if bounding != link.rect {
+            narrowed.insert(id, bounding);
+        }
+    }
+    narrowed
 }
 
 /// The six readings [`referenced_objects`] answers with, keyed by the annotation each is about.
@@ -412,6 +459,9 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
 struct Referenced {
     /// §12.5.2's `/Rect` for each annotation the page lists, in default user space.
     places: BTreeMap<ObjectId, [f32; 4]>,
+    /// The rectangle bounding the first quadrilateral of each link annotation whose `/QuadPoints`
+    /// narrow its region, in default user space ([`narrowed_links`]).
+    narrowed: BTreeMap<ObjectId, [f32; 4]>,
     /// Table 166's `/Lang` for each annotation that states one.
     languages: BTreeMap<ObjectId, String>,
     /// §12.7's control for each widget annotation of a field with a widget on this page.

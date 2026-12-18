@@ -547,6 +547,19 @@ pub struct AccessibilityNode {
     /// all but a few hundred of the corpus's — and for an `XObject` object reference, which is the
     /// clause's other case and is not an annotation at all.
     pub annotation: Option<ObjectId>,
+    /// Where [`Self::annotation`] itself is, in the device pixels [`Self::bounds`] is in: §12.5.2's
+    /// `/Rect` as the page shows it, narrowed to the first of a link's §12.5.6.5 `/QuadPoints`
+    /// where the file states them and they stand inside the rectangle.
+    ///
+    /// **What an assistive technology's click aims at**, apart from the element's place. The place
+    /// is the union a magnifier wants and is taken from the element's own marks first, so the
+    /// middle of a wrapped link's place lies between its lines, and a `Form` whose caption is
+    /// marked content is placed on the caption rather than on the widget beside it. §12.5.1's
+    /// click is on the annotation (ADR 8567).
+    ///
+    /// `None` wherever [`Self::annotation`] is, and where the page as shown places that annotation
+    /// nowhere.
+    pub annotation_place: Option<[f32; 4]>,
     /// The header cells that describe this one, as indices into the answer.
     ///
     /// §14.8.4.8.3 gives a table cell its headers twice over — Table 384's `/Headers`, an array of
@@ -785,6 +798,7 @@ impl AccessibilityNode {
             value: None,
             value_lines: Vec::new(),
             annotation: None,
+            annotation_place: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -1995,6 +2009,10 @@ pub(crate) struct Readback<'a> {
     /// viewport is [`finish`]'s `place` — the same one Table 379's rectangle takes, because both
     /// clauses state their rectangle in the same space.
     pub(crate) places: &'a BTreeMap<ObjectId, [f32; 4]>,
+    /// The first of §12.5.6.5's `/QuadPoints` of each link annotation whose shown rectangle is
+    /// the one it states, as the rectangle that bounds it, in default user space: the part of
+    /// [`Self::places`] a click on the link is sure to land in (ADR 8567).
+    pub(crate) narrowed: &'a BTreeMap<ObjectId, [f32; 4]>,
     /// Table 166's `/Lang` for each annotation of this page that states one.
     ///
     /// [`pdf_model::structure::annotation_languages`] is what reads it, and
@@ -2071,6 +2089,13 @@ pub(crate) fn finish(
         .objects
         .iter()
         .find_map(|object| Some((object, page.values.get(object)?)));
+    // The first of this element's own references that names an annotation this page lists:
+    // see `AccessibilityNode::annotation` for why one rather than the union `bounds` takes.
+    let annotation = gathered
+        .objects
+        .iter()
+        .find(|object| page.places.contains_key(*object))
+        .copied();
     AccessibilityNode {
         parent,
         role: gathered.role,
@@ -2111,13 +2136,15 @@ pub(crate) fn finish(
                 Some(value_lines(&value.text, glyphs, &place))
             })
             .unwrap_or_default(),
-        // The first of this element's own references that names an annotation this page lists:
-        // see `AccessibilityNode::annotation` for why one rather than the union `bounds` takes.
-        annotation: gathered
-            .objects
-            .iter()
-            .find(|object| page.places.contains_key(*object))
-            .copied(),
+        annotation,
+        annotation_place: annotation
+            .and_then(|object| {
+                page.narrowed
+                    .get(&object)
+                    .or_else(|| page.places.get(&object))
+            })
+            .copied()
+            .and_then(&place),
         headers: gathered.headers,
         continues_a_list: gathered.continues_a_list,
         continued_from: gathered.continued_from,
@@ -2514,6 +2541,7 @@ mod tests {
             value: None,
             value_lines: Vec::new(),
             annotation: None,
+            annotation_place: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,

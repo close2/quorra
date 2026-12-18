@@ -28,7 +28,9 @@
 //!
 //! **A request arrives on the adapter's thread**, so [`Bridge::new`] takes something to wake the
 //! host's loop with. A window resting in `ControlFlow::Wait` would otherwise carry the request out
-//! at the next unrelated event, which for a person using only a screen reader is never.
+//! at the next unrelated event, which for a person using only a screen reader is never. The same
+//! wake is called once when the first client arrives, because no tree is built before one does
+//! and the host's next publish is what that client is given (ADR 8568).
 //!
 //! # What the other two platforms say
 //!
@@ -111,7 +113,13 @@ pub struct Requested {
 #[derive(Debug)]
 pub struct Bridge {
     /// The whole tree as it stands, which is what an attaching client is given.
+    ///
+    /// `None` until an assistive technology has attached and a page has been published since:
+    /// nothing is built for nobody (ADR 8568).
     current: Arc<Mutex<Option<TreeUpdate>>>,
+    /// Where a click on each annotation element of [`Self::current`] lands
+    /// ([`crate::tree::click_places`]), on the host's thread because only it asks.
+    clicks: Vec<(NodeId, [f32; 4])>,
     /// What clients have asked for and the host has not yet drained.
     asked: mpsc::Receiver<Asked>,
     /// Whether an assistive technology has ever asked this program for its tree.
@@ -154,7 +162,14 @@ struct Activation {
     current: Arc<Mutex<Option<TreeUpdate>>>,
     /// The same flag [`Bridge::attended`] holds.
     attended: Arc<AtomicBool>,
+    /// The host's wake, shared with [`Actions`]: a client's arrival is what makes the host
+    /// publish its first tree, since nothing is built before it (ADR 8568).
+    wake: Wake,
 }
+
+/// What wakes the host's event loop, called from the adapter's thread by both handlers.
+#[cfg(target_os = "linux")]
+type Wake = Arc<Mutex<Box<dyn Fn() + Send>>>;
 
 #[cfg(target_os = "linux")]
 impl accesskit::ActivationHandler for Activation {
@@ -163,7 +178,12 @@ impl accesskit::ActivationHandler for Activation {
         // this crate gets. It is recorded whether or not there is a tree to answer with, because
         // the question it lets a host ask is "is anybody listening" rather than "was anybody
         // answered".
-        self.attended.store(true, Ordering::Relaxed);
+        let arrived = !self.attended.swap(true, Ordering::Relaxed);
+        // The first arrival finds no tree, because none is built for nobody; the host, woken,
+        // publishes the full tree `update_if_active` then hands the waiting adapter.
+        if arrived && let Ok(wake) = self.wake.lock() {
+            (wake)();
+        }
         // A poisoned lock means a panic while a tree was being stored, which under this
         // workspace's `panic = "abort"` cannot happen — and if it somehow did, answering `None`
         // is what the trait documents for "not ready yet": the adapter waits and asks again.
@@ -182,7 +202,7 @@ struct Actions {
     /// resting in `ControlFlow::Wait` is never: a screen reader asking to scroll to a paragraph
     /// would appear to do nothing until the person moved the mouse. That is not a latency
     /// question, it is the difference between the action working and not.
-    wake: Box<dyn Fn() + Send>,
+    wake: Wake,
 }
 
 #[cfg(target_os = "linux")]
@@ -194,8 +214,10 @@ impl accesskit::ActionHandler for Actions {
             action: request.action,
             data: request.data,
         });
-        if sent.is_ok() {
-            (self.wake)();
+        if sent.is_ok()
+            && let Ok(wake) = self.wake.lock()
+        {
+            (wake)();
         }
     }
 }
@@ -232,20 +254,23 @@ impl Bridge {
         let (asking, asked) = mpsc::channel();
         #[cfg(target_os = "linux")]
         {
+            let wake: Wake = Arc::new(Mutex::new(Box::new(wake)));
             let adapter = accesskit_unix::Adapter::new(
                 Activation {
                     current: Arc::clone(&current),
                     attended: Arc::clone(&attended),
+                    wake: Arc::clone(&wake),
                 },
                 Actions {
                     asking: asking.clone(),
-                    wake: Box::new(wake),
+                    wake,
                 },
                 Deactivation,
             );
             drop(asking);
             Self {
                 current,
+                clicks: Vec::new(),
                 asked,
                 attended,
                 adapter,
@@ -254,9 +279,9 @@ impl Bridge {
         #[cfg(not(target_os = "linux"))]
         {
             // No adapter, and therefore no handlers to give one: what this platform does instead
-            // is `shortfall`, which says so in a sentence the host prints. The tree is still
-            // built and still stored, so the half of this crate that maps §14.8.4 onto AccessKit
-            // compiles and is tested here exactly as it is on Linux.
+            // is `shortfall`, which says so in a sentence the host prints. Nobody can attend, so
+            // no tree is built here (ADR 8568); the half of this crate that maps §14.8.4 onto
+            // AccessKit compiles and is tested here exactly as it is on Linux.
             //
             // `wake` is *dropped* rather than renamed to `_wake`, and the difference is the
             // whole reason this line exists. The parameter stays in the signature on every
@@ -267,6 +292,7 @@ impl Bridge {
             drop(wake);
             Self {
                 current,
+                clicks: Vec::new(),
                 asked,
                 attended,
                 _asking: asking,
@@ -375,9 +401,14 @@ impl Bridge {
 
     /// Publishes a page.
     ///
-    /// Stores the tree for a client that attaches later, and gives it to the platform now if one
-    /// is already attached. `update_if_active` does nothing at all while no assistive technology
-    /// is present, which is what makes calling this on every page turn free.
+    /// **Builds nothing while no assistive technology has attached** ([`Self::attended`]), and
+    /// holds no tree then either: the tree is several queries' answer and a walk of every element,
+    /// and a page turn nobody listens to is not the place to pay for it (`CLAUDE.md` principle 2;
+    /// ADR 8568). A client that arrives finds no tree, which is
+    /// [`accesskit::ActivationHandler::request_initial_tree`]'s "not ready yet": the adapter waits,
+    /// and the host's next publish — which it makes on noticing [`Self::attended`] — is the full
+    /// tree it is given. A host does better still by not gathering the [`crate::Reading`] at all
+    /// until then, which all three windows do.
     pub fn publish(&mut self, view: &crate::DocumentView) {
         self.publish_drawn(view, &[]);
     }
@@ -389,7 +420,15 @@ impl Bridge {
         view: &crate::DocumentView,
         drawn: &[Option<&viewer_core::DrawnText>],
     ) {
+        if !self.attended() {
+            self.clicks.clear();
+            if let Ok(mut held) = self.current.lock() {
+                *held = None;
+            }
+            return;
+        }
         let update = crate::tree::build_drawn(view, drawn);
+        self.clicks = crate::tree::click_places(view);
         if let Ok(mut held) = self.current.lock() {
             *held = Some(update.clone());
         }
@@ -474,9 +513,9 @@ impl Bridge {
             .map(|one| Requested {
                 node: one.node,
                 action: one.action,
-                means: held
-                    .as_ref()
-                    .and_then(|tree| means(tree, one.node, one.action, one.data.as_ref())),
+                means: held.as_ref().and_then(|tree| {
+                    means(tree, &self.clicks, one.node, one.action, one.data.as_ref())
+                }),
             })
             .collect()
     }
@@ -487,7 +526,13 @@ impl Bridge {
 /// `None` is a real answer and is printed by the host: a node the update does not hold — the tree
 /// moved under the request — an element with no place, or an action this program declares nowhere
 /// and cannot invent a meaning for.
-fn means(tree: &TreeUpdate, id: NodeId, action: Action, data: Option<&ActionData>) -> Option<Act> {
+fn means(
+    tree: &TreeUpdate,
+    clicks: &[(NodeId, [f32; 4])],
+    id: NodeId,
+    action: Action,
+    data: Option<&ActionData>,
+) -> Option<Act> {
     match action {
         // `Action::ScrollToPoint` is deliberately not here: AT-SPI's `Component.ScrollToPoint`
         // asks for the node to be moved *to a stated point*, which is a different request from
@@ -499,9 +544,16 @@ fn means(tree: &TreeUpdate, id: NodeId, action: Action, data: Option<&ActionData
                 at: corners(bounds),
             })
         }
+        // The annotation the element names, where it is placed: §12.5.1's click is on the
+        // annotation, and the element's place can be wider than it (ADR 8567). An element with
+        // no annotation place is clicked in the middle of its own.
         Action::Click => {
-            let bounds = held(tree, id)?.bounds()?;
-            Some(Act::Click { at: centre(bounds) })
+            let node = held(tree, id)?;
+            let at = match clicks.iter().find(|(node, _)| *node == id) {
+                Some((_, place)) => centre(rectangle(*place)),
+                None => centre(node.bounds()?),
+            };
+            Some(Act::Click { at })
         }
         Action::SetTextSelection => match data? {
             ActionData::SetTextSelection(selection) => Some(Act::Caret {
@@ -587,6 +639,16 @@ fn corners(bounds: Rect) -> [f32; 4] {
 }
 
 /// The middle of a published rectangle, which is where a click on the node lands.
+/// One of `viewer_core`'s `[x0, y0, x1, y1]` rectangles as AccessKit's.
+fn rectangle(place: [f32; 4]) -> Rect {
+    Rect {
+        x0: f64::from(place[0]),
+        y0: f64::from(place[1]),
+        x1: f64::from(place[2]),
+        y1: f64::from(place[3]),
+    }
+}
+
 fn centre(bounds: Rect) -> (f32, f32) {
     (middle(bounds.x0, bounds.x1), middle(bounds.y0, bounds.y1))
 }
@@ -633,7 +695,7 @@ mod tests {
         });
         let tree = published(NodeId(16), figure);
         assert_eq!(
-            means(&tree, NodeId(16), Action::ScrollIntoView, None),
+            means(&tree, &[], NodeId(16), Action::ScrollIntoView, None),
             Some(Act::Show {
                 at: [10.0, 20.0, 30.0, 60.0]
             })
@@ -652,8 +714,73 @@ mod tests {
         });
         let tree = published(NodeId(16), widget);
         assert_eq!(
-            means(&tree, NodeId(16), Action::Click, None),
+            means(&tree, &[], NodeId(16), Action::Click, None),
             Some(Act::Click { at: (20.0, 40.0) })
+        );
+    }
+
+    /// A click on an element that names an annotation lands inside the annotation, not in the
+    /// middle of the element's place (ADR 8567).
+    ///
+    /// The element is a `Link` whose marks are two lines, at y 20 to 40 and 60 to 80, so its
+    /// place's middle is at y 50, between them; the annotation's first quadrilateral is round
+    /// the first line. §12.5.1's click is on the annotation.
+    #[test]
+    fn a_click_lands_inside_the_annotation_the_element_names() {
+        let mut link = Node::new(Role::Link);
+        link.set_bounds(accesskit::Rect {
+            x0: 10.0,
+            y0: 20.0,
+            x1: 130.0,
+            y1: 80.0,
+        });
+        link.add_action(Action::Click);
+        let tree = published(NodeId(16), link);
+        let first_line = [10.0, 20.0, 110.0, 40.0];
+        let Some(Act::Click { at: (x, y) }) = means(
+            &tree,
+            &[(NodeId(16), first_line)],
+            NodeId(16),
+            Action::Click,
+            None,
+        ) else {
+            panic!("a click on a link is carried out");
+        };
+        assert!(
+            (first_line[0]..=first_line[2]).contains(&x)
+                && (first_line[1]..=first_line[3]).contains(&y),
+            "({x}, {y}) is inside the first line's quadrilateral"
+        );
+    }
+
+    /// A bridge no assistive technology has attended builds no tree and holds none (ADR 8568).
+    ///
+    /// The tree is a walk of every element on the screen; building it on each page turn for
+    /// nobody is the cost `CLAUDE.md` principle 2 forbids. Once a client has attached, the same
+    /// call builds and holds the page.
+    #[test]
+    fn a_bridge_nobody_attended_builds_no_tree() {
+        let view = crate::DocumentView {
+            window: "a window",
+            document: "a document",
+            pages: 1,
+            viewport: (800.0, 600.0),
+            origin: (0.0, 0.0),
+            shown: &[],
+        };
+        let mut bridge = Bridge::new(|| {});
+        bridge.publish(&view);
+        assert!(
+            bridge.current.lock().is_ok_and(|held| held.is_none()),
+            "nothing is built while nobody listens"
+        );
+        bridge
+            .attended
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        bridge.publish(&view);
+        assert!(
+            bridge.current.lock().is_ok_and(|held| held.is_some()),
+            "an attended bridge holds the page for the client"
         );
     }
 
@@ -683,6 +810,7 @@ mod tests {
         let asked = |anchor, focus| {
             means(
                 &tree,
+                &[],
                 NodeId(2),
                 Action::SetTextSelection,
                 Some(&ActionData::SetTextSelection(TextSelection {
@@ -724,15 +852,15 @@ mod tests {
     #[test]
     fn what_cannot_be_placed_says_so_rather_than_doing_something_else() {
         let tree = published(NodeId(16), Node::new(Role::Paragraph));
-        assert_eq!(means(&tree, NodeId(99), Action::Click, None), None);
-        assert_eq!(means(&tree, NodeId(16), Action::Click, None), None);
+        assert_eq!(means(&tree, &[], NodeId(99), Action::Click, None), None);
+        assert_eq!(means(&tree, &[], NodeId(16), Action::Click, None), None);
         assert_eq!(
-            means(&tree, NodeId(16), Action::ShowContextMenu, None),
+            means(&tree, &[], NodeId(16), Action::ShowContextMenu, None),
             None
         );
         // And a selection with no data, which is a client sending the action without its argument.
         assert_eq!(
-            means(&tree, NodeId(16), Action::SetTextSelection, None),
+            means(&tree, &[], NodeId(16), Action::SetTextSelection, None),
             None
         );
     }

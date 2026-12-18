@@ -51,8 +51,8 @@ impl App {
             let said = match viewer_accessibility::Bridge::shortfall() {
                 None => "accessibility bridge up",
                 Some(_) => {
-                    "accessibility: no bridge on this platform — §14.7's tree is still built \
-                     and published to nothing, and the note above says so"
+                    "accessibility: no bridge on this platform — nobody can attend, so \
+                     §14.7's tree is not built, and the note above says so"
                 }
             };
             self.trace.say(Topic::Access, format_args!("{said}"));
@@ -73,7 +73,15 @@ impl App {
         let Some(showing) = viewer_accessibility::Showing::of(&self.viewer, width, height) else {
             return;
         };
-        if self.spoken == Some(showing) {
+        let attended = self
+            .accessibility
+            .as_ref()
+            .is_some_and(viewer_accessibility::Bridge::attended);
+        // Nothing is gathered for nobody: the reading is several queries and a walk of every
+        // element, and a page turn no assistive technology hears is not the place to pay for it
+        // (ADR 8568). `spoken` stays as it was, so the first frame or drain after a client
+        // arrives finds the page unspoken and speaks it.
+        if self.spoken == Some(showing) || !attended {
             return;
         }
         self.spoken = Some(showing);
@@ -92,6 +100,12 @@ impl App {
     /// A request this program cannot place is printed by name rather than dropped, which is what
     /// the whole of this function used to be (trap 5).
     pub(crate) fn act(&mut self) {
+        if self.accessibility.is_none() {
+            return;
+        }
+        // A client that has just arrived is given the page it is looking at: its arrival is one
+        // of the wakes that bring the loop here (ADR 8568).
+        self.attend();
         let Some(bridge) = self.accessibility.as_mut() else {
             return;
         };

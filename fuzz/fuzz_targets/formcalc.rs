@@ -43,6 +43,7 @@ const BUDGET: Budget = Budget {
     steps: 20_000,
     calls: 8,
     string_bytes: 1 << 16,
+    held_bytes: 1 << 20,
 };
 
 /// A form of named values; the key of an occurrence is `name[n]`.

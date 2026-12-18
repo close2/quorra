@@ -62,8 +62,8 @@ impl Host {
             let said = match Bridge::shortfall() {
                 None => "accessibility bridge up",
                 Some(_) => {
-                    "accessibility: no bridge on this platform — §14.7's tree is still built \
-                     and published to nothing"
+                    "accessibility: no bridge on this platform — nobody can attend, so \
+                     §14.7's tree is not built"
                 }
             };
             self.state.trace.say(Topic::Access, format_args!("{said}"));
@@ -89,7 +89,12 @@ impl Host {
             return;
         };
         let origin = self.viewport_origin();
-        if self.spoken == Some((showing, origin)) {
+        let attended = self.accessibility.as_ref().is_some_and(Bridge::attended);
+        // Nothing is gathered for nobody: the reading is several queries and a walk of every
+        // element, and a page turn no assistive technology hears is not the place to pay for it
+        // (ADR 8568). `spoken` stays as it was, so the first frame or drain after a client
+        // arrives finds the page unspoken and speaks it.
+        if self.spoken == Some((showing, origin)) || !attended {
             self.pump_accessibility();
             return;
         }
@@ -174,7 +179,8 @@ impl Host {
         self.access_draining = Some(glib::timeout_add_local(every, move || {
             with(&me, |host| {
                 host.act();
-                host.pump_accessibility();
+                // A client that has just arrived is given the page it is looking at.
+                host.attend();
             });
             glib::ControlFlow::Continue
         }));

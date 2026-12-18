@@ -57,6 +57,7 @@ fn the_reading_through_the_worker_is_the_in_process_reading() {
         window.borrow().speaking.is_up(),
         "the bridge comes up once page one is shown"
     );
+    window.borrow_mut().speaking.listening = true;
     let (published, expected) = published_beside(&window, &viewer);
     assert_eq!(published, expected);
     {
@@ -107,5 +108,31 @@ fn the_reading_through_the_worker_is_the_in_process_reading() {
         "the client's click ticked the box as the in-process click did"
     );
     assert_eq!(published, expected);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **Nothing is gathered for nobody** (ADR 8568): with the bridge up and no assistive technology
+/// attached, the six questions are never wanted and no reading is published, however many
+/// exchanges pass; once one attaches, the page on the screen is read and published.
+#[gtk4::test]
+fn no_reading_is_gathered_until_an_assistive_technology_attends() {
+    let path = written("unattended", &a_form());
+    let (window, _viewer) = both_sides(&path);
+    let began = std::time::Instant::now();
+    let context = gtk4::glib::MainContext::default();
+    while began.elapsed() < std::time::Duration::from_secs(3) {
+        if !context.iteration(false) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let window = window.borrow();
+        assert!(
+            !window.speaking.wanted && window.speaking.published.is_none(),
+            "a reading was gathered with nobody listening"
+        );
+    }
+    window.borrow_mut().speaking.listening = true;
+    turn_until(&window, "published a reading once attended", |window| {
+        window.speaking.published.is_some()
+    });
     let _ = std::fs::remove_file(&path);
 }

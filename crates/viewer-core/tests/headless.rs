@@ -11673,3 +11673,65 @@ fn fit_centers_the_page_in_the_unused_vertical_dimension() {
     assert!(fitted.origin.0.abs() < 1.0);
     assert!((fitted.origin.1 - 100.0).abs() < 1.0, "{fitted:?}");
 }
+
+/// A tagged page whose `Link` element marks two lines of text, `First` and `Second`, and names
+/// one link annotation whose §12.5.6.5 `/QuadPoints` are one quadrilateral round each line.
+fn a_link_across_two_lines() -> Vec<u8> {
+    let content = "/Link <</MCID 0>> BDC BT /F1 24 Tf 20 150 Td (First) Tj ET \
+                   BT /F1 24 Tf 20 100 Td (Second) Tj ET EMC";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R \
+         /MarkInfo << /Marked true >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> /Annots [8 0 R] /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n\
+         6 0 obj\n<< /Type /StructTreeRoot /K [7 0 R] >>\nendobj\n\
+         7 0 obj\n<< /Type /StructElem /S /Link /P 6 0 R /Pg 3 0 R \
+         /K [0 << /Type /OBJR /Obj 8 0 R >>] >>\nendobj\n\
+         8 0 obj\n<< /Type /Annot /Subtype /Link /Rect [20 90 200 180] /Border [0 0 0] \
+         /QuadPoints [20 145 120 145 120 175 20 175 20 95 140 95 140 125 20 125] \
+         /StructParent 1 /P 3 0 R /Dest [3 0 R /Fit] >>\nendobj\n",
+        content.len()
+    );
+    assemble(&body)
+}
+
+/// An assistive technology's click on a `Link` element aims at the annotation it names, narrowed
+/// to its first quadrilateral, rather than at the element's place (ADR 8567).
+///
+/// §12.5.1 makes a click the annotation's, and §12.5.6.5's `/QuadPoints` "specify the coordinates
+/// of n quadrilaterals in default user space that comprise the region in which the link should be
+/// activated". The element's place is the union of its two lines, whose middle lies between them
+/// and inside neither quadrilateral; the first quadrilateral, `[20 145 120 175]`, is `[20 25 120
+/// 55]` in the pixels of a 600 by 200 viewport showing the 600 by 200 page at scale 1.
+#[test]
+fn a_links_click_place_is_its_first_quadrilateral_not_the_elements_place() {
+    let viewer = open_600_by_200(a_link_across_two_lines());
+    let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+        panic!("a tagged page answers with its structure");
+    };
+    let nodes = on_one_page(pages);
+    let places = viewer_core::places(&nodes);
+    let (index, link) = nodes
+        .iter()
+        .enumerate()
+        .find(|(_, node)| node.annotation.is_some())
+        .expect("the Link element names its annotation");
+    let at = link.annotation_place.expect("the annotation is placed");
+    for (got, want) in at.iter().zip([20.0, 25.0, 120.0, 55.0]) {
+        assert!((got - want).abs() < 0.01, "{at:?}");
+    }
+    let place = places
+        .get(index)
+        .copied()
+        .flatten()
+        .expect("the element is placed by its marks");
+    let middle = f32::midpoint(place[1], place[3]);
+    assert!(
+        !(25.0..=55.0).contains(&middle) && !(75.0..=105.0).contains(&middle),
+        "the element's middle, {middle}, is between the lines: that is why it is not the target"
+    );
+}

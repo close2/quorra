@@ -2021,6 +2021,7 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
             value,
             value_lines,
             annotation,
+            annotation_place,
             headers,
             continues_a_list,
             continued_from,
@@ -2091,6 +2092,9 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
         // element *is* one — the fact an action request needs and neither the rectangle nor the
         // control carries.
         writer.option_object(*annotation);
+        // Where that annotation itself is on the screen, which only this side can say: it is the
+        // page's `/Rect` and `/QuadPoints`, read here (ADR 8567).
+        encode_rectangle(writer, annotation_place.as_ref());
         writer.usize(headers.len());
         for header in headers {
             writer.usize(*header);
@@ -2222,6 +2226,7 @@ pub(super) fn decode_accessibility(
             },
             value: decode_shown(reader)?,
             annotation: reader.option_object("a node's annotation")?,
+            annotation_place: reader.option_rect("a node's annotation's place")?,
             // §14.8.4.8.3's header cells, checked the same way the parent link is: a header is a
             // cell the search walked *out to*, so it is always a node already read, and one that
             // is not would be a confined side pointing a host at something it has not been given.

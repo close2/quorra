@@ -328,6 +328,29 @@ pub fn build(view: &DocumentView) -> TreeUpdate {
     build_drawn(view, &[])
 }
 
+/// Where an assistive technology's click on each element that is an annotation lands: the
+/// element's node in [`build`]'s update, and [`AccessibilityNode::annotation_place`], the
+/// annotation's own place rather than the element's (ADR 8567).
+///
+/// §12.5.1: "\[w]hen the user activates the annotation by clicking it, it exhibits its associated
+/// object". The node's bounds are the element's place, the union of its marks a magnifier wants,
+/// and its middle can lie between a wrapped link's two lines or on a `Form`'s caption rather than
+/// its widget. Kept beside the update rather than in it, because AccessKit's node has a place and
+/// no second one.
+#[must_use]
+pub fn click_places(view: &DocumentView) -> Vec<(NodeId, [f32; 4])> {
+    let mut places = Vec::new();
+    for (slot, shown) in view.shown.iter().enumerate() {
+        let band = Band::of(slot);
+        for (index, node) in shown.nodes.iter().enumerate() {
+            if let (Some(_), Some(place)) = (node.annotation, node.annotation_place) {
+                places.push((band.element(index), place));
+            }
+        }
+    }
+    places
+}
+
 /// [`build`], with each untagged page's text in the order the page draws it
 /// (`doc/questions/A1193`, ADR 3993).
 ///

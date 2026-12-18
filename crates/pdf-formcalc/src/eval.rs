@@ -106,16 +106,25 @@ pub struct Budget {
     pub calls: u32,
     /// The longest string, in bytes, any expression may produce.
     pub string_bytes: usize,
+    /// The most bytes of string the script's variables, parameters and loop variables may hold
+    /// at once.
+    ///
+    /// [`Self::string_bytes`] bounds one value, and a variable holds a copy of what it was given,
+    /// so without this ceiling a script inside its step budget could keep thousands of strings of
+    /// the longest length alive at once (ADR 8565). A value leaves the count when its variable is
+    /// given another or its block ends.
+    pub held_bytes: usize,
 }
 
 impl Budget {
     /// The budget of one `calculate` script: a hundred thousand steps is a thousand times the
-    /// largest calculation of the census (ADR 2482), and a mebibyte of text is far past any value
-    /// a field shows.
+    /// largest calculation of the census (ADR 2482), a mebibyte of text is far past any value
+    /// a field shows, and sixteen mebibytes held at once is sixteen such values (ADR 8565).
     pub const CALCULATION: Self = Self {
         steps: 100_000,
         calls: 16,
         string_bytes: 1 << 20,
+        held_bytes: 1 << 24,
     };
 }
 
@@ -260,6 +269,7 @@ pub fn run_counted<H: Host>(
         steps: 0,
         calls: 0,
         scopes: vec![Scope::default()],
+        held: 0,
     };
     let result = match evaluator.list(&script) {
         Ok(value) => Ok(value),
@@ -315,6 +325,9 @@ struct Function {
 #[derive(Default)]
 struct Scope {
     variables: HashMap<String, Value>,
+    /// The bytes of string [`Self::variables`] hold, which leave [`Evaluator::held`] when the
+    /// scope is closed.
+    held: usize,
     /// By name in lower case: function names are case insensitive (page 1076).
     functions: HashMap<String, Rc<Function>>,
 }
@@ -331,6 +344,16 @@ struct Evaluator<'h, H: Host> {
     steps: u64,
     calls: u32,
     scopes: Vec<Scope>,
+    /// The bytes of string every open scope holds together, held to [`Budget::held_bytes`].
+    held: usize,
+}
+
+/// The bytes of string a value holds: a number and null hold none.
+fn held_by(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len(),
+        Value::Number(_) | Value::Null => 0,
+    }
 }
 
 impl<H: Host> Evaluator<'_, H> {
@@ -363,8 +386,17 @@ impl<H: Host> Evaluator<'_, H> {
     fn block(&mut self, list: &[Expr]) -> Flow<Value> {
         self.scopes.push(Scope::default());
         let value = self.list(list);
-        self.scopes.pop();
+        self.close_scopes_to(self.scopes.len().saturating_sub(1));
         value
+    }
+
+    /// Closes every scope above the first `open`, releasing what their variables held.
+    fn close_scopes_to(&mut self, open: usize) {
+        while self.scopes.len() > open {
+            if let Some(scope) = self.scopes.pop() {
+                self.held = self.held.saturating_sub(scope.held);
+            }
+        }
     }
 
     fn variable(&self, name: &str) -> Option<&Value> {
@@ -374,17 +406,38 @@ impl<H: Host> Evaluator<'_, H> {
             .find_map(|scope| scope.variables.get(name))
     }
 
-    fn variable_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.scopes
-            .iter_mut()
-            .rev()
-            .find_map(|scope| scope.variables.get_mut(name))
+    /// Stores `value` in the scope at `index` under `name`, counting what it holds against
+    /// [`Budget::held_bytes`] and releasing what the value it replaces held.
+    fn store(&mut self, index: usize, name: &str, value: Value) -> Flow<()> {
+        let Some(scope) = self.scopes.get_mut(index) else {
+            return Ok(());
+        };
+        let adding = held_by(&value);
+        let releasing = scope.variables.get(name).map_or(0, held_by);
+        let held = self.held.saturating_sub(releasing).saturating_add(adding);
+        if adding > releasing && held > self.budget.held_bytes {
+            return Err(Signal::Stop(Stop::Exceeded("held string bytes")));
+        }
+        scope.held = scope.held.saturating_sub(releasing).saturating_add(adding);
+        self.held = held;
+        scope.variables.insert(name.to_owned(), value);
+        Ok(())
     }
 
-    fn declare(&mut self, name: &str, value: Value) {
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.variables.insert(name.to_owned(), value);
+    /// Gives the innermost variable called `name` a new value; `false` where none is in scope.
+    fn set_variable(&mut self, name: &str, value: Value) -> Flow<bool> {
+        let found = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.variables.contains_key(name));
+        match found {
+            Some(index) => self.store(index, name, value).map(|()| true),
+            None => Ok(false),
         }
+    }
+
+    fn declare(&mut self, name: &str, value: Value) -> Flow<()> {
+        self.store(self.scopes.len().saturating_sub(1), name, value)
     }
 
     fn expression(&mut self, expression: &Expr) -> Flow<Value> {
@@ -398,12 +451,12 @@ impl<H: Host> Evaluator<'_, H> {
             // Page 1065: the variable exists, holding the empty string, before its value is
             // evaluated, and the declaration's value is the value assigned.
             Expr::Var(name, init) => {
-                self.declare(name, Value::String(String::new()));
+                self.declare(name, Value::String(String::new()))?;
                 let value = match init {
                     Some(init) => self.value(init)?,
                     None => Value::String(String::new()),
                 };
-                self.declare(name, value.clone());
+                self.declare(name, value.clone())?;
                 Ok(value)
             }
             Expr::Func(name, parameters, body) => {
@@ -482,16 +535,14 @@ impl<H: Host> Evaluator<'_, H> {
     fn for_expression(&mut self, each: &For) -> Flow<Value> {
         self.scopes.push(Scope::default());
         let result = self.for_body(each);
-        self.scopes.pop();
+        self.close_scopes_to(self.scopes.len().saturating_sub(1));
         result
     }
 
     fn for_body(&mut self, each: &For) -> Flow<Value> {
         let start = self.value(&each.start)?.number();
-        if each.declares || self.variable(&each.variable).is_none() {
-            self.declare(&each.variable, Value::Number(start));
-        } else if let Some(slot) = self.variable_mut(&each.variable) {
-            *slot = Value::Number(start);
+        if each.declares || !self.set_variable(&each.variable, Value::Number(start))? {
+            self.declare(&each.variable, Value::Number(start))?;
         }
         let mut last = Value::Number(0.0);
         loop {
@@ -516,14 +567,14 @@ impl<H: Host> Evaluator<'_, H> {
             };
             // The body may have assigned the variable; the step is taken from what it holds after the body ran.
             let current = self.variable(&each.variable).map_or(0.0, Value::number);
-            let next = if each.down {
+            // Page 1057: an intermediate result that is an infinity raises an error exception,
+            // and the step's sum is one.
+            let next = finite(if each.down {
                 current - step
             } else {
                 current + step
-            };
-            if let Some(slot) = self.variable_mut(&each.variable) {
-                *slot = Value::Number(next);
-            }
+            })?;
+            self.set_variable(&each.variable, next)?;
         }
         Ok(last)
     }
@@ -543,14 +594,18 @@ impl<H: Host> Evaluator<'_, H> {
                 Operand::Set(set) => values.extend(set),
             }
         }
+        let open = self.scopes.len();
         self.scopes.push(Scope::default());
+        let result = self.foreach_body(variable, values, body);
+        self.close_scopes_to(open);
+        result
+    }
+
+    fn foreach_body(&mut self, variable: &str, values: Vec<Value>, body: &[Expr]) -> Flow<Value> {
         let mut last = Value::Number(0.0);
         for value in values {
-            if let Err(signal) = self.step() {
-                self.scopes.pop();
-                return Err(signal);
-            }
-            self.declare(variable, value);
+            self.step()?;
+            self.declare(variable, value)?;
             match self.block(body) {
                 Ok(value) => last = value,
                 Err(Signal::Break) => {
@@ -558,13 +613,9 @@ impl<H: Host> Evaluator<'_, H> {
                     break;
                 }
                 Err(Signal::Continue) => last = Value::Number(0.0),
-                Err(stop) => {
-                    self.scopes.pop();
-                    return Err(stop);
-                }
+                Err(stop) => return Err(stop),
             }
         }
-        self.scopes.pop();
         Ok(last)
     }
 
@@ -580,7 +631,10 @@ impl<H: Host> Evaluator<'_, H> {
     fn operand(&mut self, expression: &Expr) -> Flow<Operand> {
         self.step()?;
         let value = match expression {
-            Expr::Number(n) => Value::Number(*n),
+            // Page 1057: a literal past the largest number is read as an infinity, and "any
+            // intermediate expression that evaluates to NaN, +Inf, or -Inf results in an error
+            // exception".
+            Expr::Number(n) => finite(*n)?,
             Expr::String(text) => Value::String(text.clone()),
             Expr::Null => Value::Null,
             Expr::NotANumber(at) => {
@@ -686,10 +740,9 @@ impl<H: Host> Evaluator<'_, H> {
     /// object the accessor names.
     fn assign(&mut self, target: &Accessor, value: Value) -> Flow<()> {
         if let Some(name) = Self::plain_name(target)
-            && let Some(slot) = self.variable_mut(name)
+            && self.variable(name).is_some()
         {
-            *slot = value;
-            return Ok(());
+            return self.set_variable(name, value).map(drop);
         }
         let nodes = self.nodes(target)?;
         let Some(node) = nodes.first() else {
@@ -751,14 +804,20 @@ impl<H: Host> Evaluator<'_, H> {
             return Err(Signal::Stop(Stop::Exceeded("function call depth")));
         }
         self.calls = self.calls.saturating_add(1);
-        let hidden = self.scopes.split_off(function.depth.min(self.scopes.len()));
-        let mut frame = Scope::default();
+        let open = function.depth.min(self.scopes.len());
+        let hidden = self.scopes.split_off(open);
+        self.scopes.push(Scope::default());
+        let mut result = Ok(Value::Null);
         for (parameter, value) in function.parameters.iter().zip(values) {
-            frame.variables.insert(parameter.clone(), value);
+            if let Err(stop) = self.declare(parameter, value) {
+                result = Err(stop);
+                break;
+            }
         }
-        self.scopes.push(frame);
-        let result = self.list(&function.body);
-        self.scopes.truncate(function.depth.min(self.scopes.len()));
+        if result.is_ok() {
+            result = self.list(&function.body);
+        }
+        self.close_scopes_to(open);
         self.scopes.extend(hidden);
         self.calls = self.calls.saturating_sub(1);
         match result {
@@ -890,12 +949,13 @@ fn integral(n: f64) -> i64 {
     n.trunc() as i64
 }
 
-/// Page 1062: an intermediate NaN or infinity raises an error exception.
+/// Pages 1057 and 1062: an intermediate NaN or infinity raises an error exception, which
+/// terminates the script.
 fn finite(n: f64) -> Flow<Value> {
     if n.is_finite() {
         Ok(Value::Number(n))
     } else {
-        exception("an intermediate result is not a finite number (page 1062)")
+        exception("an intermediate result is not a finite number (pages 1057 and 1062)")
     }
 }
 

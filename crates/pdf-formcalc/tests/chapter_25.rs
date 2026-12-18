@@ -308,6 +308,68 @@ fn a_string_grown_past_the_budget_stops() {
 }
 
 #[test]
+fn an_overflowing_literal_raises_an_error_exception() {
+    // Page 1057: "any intermediate expression that evaluates to NaN, +Inf, or -Inf results in an
+    // error exception", and a literal past the largest double is read as an infinity.
+    assert!(matches!(eval("1e999"), Err(Stop::Exception(_))));
+    assert!(matches!(eval("-1e999"), Err(Stop::Exception(_))));
+    let mut form = Form::with(&[("x", Value::Number(1.0))]);
+    let outcome = run("x = 1e999", &mut form, Budget::CALCULATION);
+    assert!(matches!(outcome, Err(Stop::Exception(_))), "{outcome:?}");
+    assert_eq!(form.fields.get("x"), Some(&Value::Number(1.0)));
+}
+
+#[test]
+fn a_for_step_that_overflows_raises_an_error_exception() {
+    // Page 1057 again: the step's sum is an intermediate result, and page 1062 makes the
+    // exception end the script rather than leave the variable holding +Inf.
+    let outcome = eval(
+        "var i = 0 for i = 1e308 downto 0 step -1e308 do if (i > 1e308) then break endif endfor i",
+    );
+    assert!(matches!(outcome, Err(Stop::Exception(_))), "{outcome:?}");
+}
+
+/// A script that grows `a` to 1 KiB and then declares `count` variables holding it.
+fn held_script(count: usize) -> String {
+    let mut script = String::from("var a = \"x\"\n");
+    for _ in 0..10 {
+        script.push_str("a = Concat(a, a)\n");
+    }
+    script.extend((0..count).map(|n| format!("var b{n} = a\n")));
+    script
+}
+
+/// A budget whose live-bytes ceiling is 64 KiB and whose single value may be 1 KiB.
+const HELD: Budget = Budget {
+    string_bytes: 1 << 10,
+    held_bytes: 1 << 16,
+    ..Budget::CALCULATION
+};
+
+#[test]
+fn the_bytes_a_run_holds_are_bounded() {
+    // Principle 3's memory budget: every variable holds its own copy, so ten thousand variables
+    // of 1 KiB are ten mebibytes, which no single value's ceiling sees.
+    let outcome = run(&held_script(10_000), &mut Form::default(), HELD);
+    assert_eq!(outcome, Err(Stop::Exceeded("held string bytes")));
+}
+
+#[test]
+fn a_value_leaves_the_count_when_its_block_ends_or_it_is_replaced() {
+    // Five mebibytes copied, but each copy's block ends before the next is made, and one
+    // variable given a thousand values holds only the last.
+    let script = format!(
+        "{}for i = 1 upto 5000 do var b = a endfor\nvar c = \"\"\nfor i = 1 upto 1000 do c = a endfor\nc",
+        held_script(0)
+    );
+    let outcome = run(&script, &mut Form::default(), HELD);
+    assert!(
+        matches!(&outcome, Ok(Value::String(text)) if text.len() == 1 << 10),
+        "{outcome:?}"
+    );
+}
+
+#[test]
 fn recursion_meets_the_call_budget() {
     let outcome = eval("func f(n) do f(n) endfunc f(1)");
     assert_eq!(outcome, Err(Stop::Exceeded("function call depth")));

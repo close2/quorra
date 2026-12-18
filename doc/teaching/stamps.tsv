@@ -315,7 +315,7 @@ how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/c
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389
 how-a-page-lands-on-the-screen.md	Stage 7	crates/render-raster/src/present.rs	66f47473905065a6
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	801834f66a04b4a7
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	db1a84f3a758013f
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	1578a7bfb584cc5d
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	b382a36c78e11e1d
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	550299f42bcf2fa0
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/event.rs	11277e0615a2e3c1
@@ -431,7 +431,7 @@ how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run.rs	5
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/text/readback.rs	931860ac8986108f
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/structure.rs	e350b8d0307fbc04
 how-text-is-selected-and-copied.md	Stage 2	crates/viewer-core/src/open.rs	187d6b9c318d399c
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	16c8f01a81d9de8e
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	454bb749a597619c
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open.rs	187d6b9c318d399c
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open/interpretation.rs	ca4227c6b3987e34
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	889b6b574c34c428

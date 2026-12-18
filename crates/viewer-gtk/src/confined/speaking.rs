@@ -49,6 +49,10 @@ pub(super) struct Speaking {
     /// [`super::heard::Heard`], so a test that asks what was published asks this (ADR 5293).
     #[cfg(test)]
     pub(super) published: Option<Reading>,
+    /// A test's stand-in for an assistive technology's arrival, which a test has no bus to make:
+    /// [`ConfinedWindow::listened_to`] reads it beside the bridge's own flag.
+    #[cfg(test)]
+    pub(super) listening: bool,
 }
 
 impl std::fmt::Debug for Speaking {
@@ -98,7 +102,12 @@ impl ConfinedWindow {
                 height,
             };
             let origin = self.origin();
-            if self.speaking.spoken != Some((showing, origin)) {
+            let attended = self.listened_to();
+            // Nothing is gathered for nobody: the reading is several queries and a walk of every
+            // element, and a page turn no assistive technology hears is not the place to pay for it
+            // (ADR 8568). `spoken` stays as it was, so the first frame or drain after a client
+            // arrives finds the page unspoken and speaks it.
+            if attended && self.speaking.spoken != Some((showing, origin)) {
                 self.speaking.spoken = Some((showing, origin));
                 self.speaking.wanted = true;
                 self.reask = true;
@@ -116,8 +125,8 @@ impl ConfinedWindow {
         let said = match Bridge::shortfall() {
             None => "accessibility bridge up",
             Some(_) => {
-                "accessibility: no bridge on this platform — §14.7's tree is still built and \
-                 published to nothing"
+                "accessibility: no bridge on this platform — nobody can attend, so \
+                 §14.7's tree is not built"
             }
         };
         self.trace.say(Topic::Access, format_args!("{said}"));
@@ -203,6 +212,15 @@ impl ConfinedWindow {
         }
     }
 
+    /// Whether an assistive technology has attached, which is when a reading is first gathered
+    /// (ADR 8568).
+    pub(super) fn listened_to(&self) -> bool {
+        let attended = self.speaking.bridge.as_ref().is_some_and(Bridge::attended);
+        #[cfg(test)]
+        let attended = attended || self.speaking.listening;
+        attended
+    }
+
     /// Keeps the drain armed at the interval the bridge asks for, as the in-process window does.
     fn pump_accessibility(&mut self) {
         let Some(wait) = self.speaking.bridge.as_ref().map(Bridge::wait_millis) else {
@@ -229,6 +247,10 @@ impl ConfinedWindow {
             };
             if let Ok(mut this) = this.try_borrow_mut() {
                 this.act();
+                // A client that has just arrived is given the page it is looking at.
+                if this.speaking.spoken.is_none() && this.listened_to() {
+                    this.attend(true);
+                }
                 this.send_held();
             }
             glib::ControlFlow::Continue
