@@ -431,6 +431,19 @@ impl Pairs {
         published::glyph(name)
     }
 
+    /// Whether one of these pairs names the glyph `name`, on either side, where they are the
+    /// published pairs of one of §9.6.2.2's fourteen; `false` for a program's, which name glyphs
+    /// by index.
+    #[must_use]
+    pub(crate) fn names_published_glyph(&self, name: &str) -> bool {
+        match &self.source {
+            Source::Published(published) => {
+                published::glyph(name).is_some_and(|glyph| published.names(glyph))
+            }
+            Source::Program(_) => false,
+        }
+    }
+
     /// What this program states about kerning and this reader does not apply, as a phrase.
     #[must_use]
     pub fn unread(&self) -> Option<&'static str> {

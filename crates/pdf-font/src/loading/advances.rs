@@ -204,8 +204,9 @@ impl LoadedFont {
     pub fn pairs(&self) -> Result<crate::pairs::Pairs, crate::pairs::NoPairs> {
         if self.substituted {
             return self
-                .published_pairs
-                .clone()
+                .resemblance
+                .as_ref()
+                .and_then(|resemblance| resemblance.published_pairs.clone())
                 .ok_or(crate::pairs::NoPairs::NotTheDocuments);
         }
         if self.program != Program::Sfnt {
@@ -214,24 +215,72 @@ impl LoadedFont {
         crate::pairs::Pairs::read(Arc::clone(&self.data), self.units_per_em)
     }
 
-    /// The pairs Adobe published for the standard face whose published widths this substituted
-    /// font is set with ([`crate::SuppliedWidths::standard`]): a substitute stating no `/Widths`
-    /// and not one of §9.6.2.2's fourteen by name, whose every advance is that face's AFM file's
-    /// or the drawn glyph's (ADR 2898), so that the file's `KPX` pairs complete the metrics the
-    /// run already has rather than put another typeface's numbers beside the document's.
+    /// The pairs Adobe published for the standard face a substituted font's request resembles
+    /// ([`crate::SuppliedWidths::standard`]), where every advance a pair of them would stand
+    /// beside is that face's AFM file's own, so that the file's `KPX` pairs complete the metrics
+    /// the run already has rather than put another typeface's numbers beside the document's.
     ///
-    /// `None` for every other font: one the document embeds, or whose `/Widths` it states, or
-    /// one of the fourteen, which [`Self::pairs`] answers. Whether a caller may kern a stand-in
-    /// at all is its own question: XFA 3.3's page 58 makes the substitute the font a template's
-    /// text is set in (ADR 8550), and an annotation's rich text keeps ADR 1916's narrower
-    /// reading.
+    /// - **A substitute stating no `/Widths`** and not one of §9.6.2.2's fourteen by name is set
+    ///   with that file's widths or the drawn glyph's (ADR 2898), and answers (ADR 8550).
+    /// - **A simple substitute whose `/Widths` the document states** answers where each code
+    ///   selecting a glyph a pair of the face names is set at the face's published width for it,
+    ///   to the thousandth of an em the file states it in (`set_at_published_widths`, ADR
+    ///   8597). §9.2.4 makes those widths the document typeface's ("These widths shall be
+    ///   consistent with the actual widths given in the font program"), and a pair is stated
+    ///   against its own file's advances: where they are the same numbers the run is the one
+    ///   ADR 8550 kerns, and where one differs the pair would stand beside an advance it was not
+    ///   stated for.
+    ///
+    /// `None` for every other font: one the document embeds, a composite one, one of the fourteen
+    /// by name, which [`Self::pairs`] answers, a face whose file states no pairs, and a stated
+    /// substitute whose widths depart from the face's. Whether a caller may kern a stand-in at
+    /// all is its own question: XFA 3.3's page 58 makes the substitute the font a template's text
+    /// is set in (ADR 8550), and an annotation's rich text keeps ADR 1916's narrower reading.
     #[must_use]
     pub fn stand_in_pairs(&self) -> Option<crate::pairs::Pairs> {
-        if !self.substituted {
+        let resemblance = self.resemblance.as_ref()?;
+        if !self.substituted || resemblance.published_pairs.is_some() {
             return None;
         }
-        let standard = self.supplied_widths.as_ref()?.standard;
-        crate::pairs::Pairs::published(standard.name())
+        let standard = resemblance.face;
+        let pairs = crate::pairs::Pairs::published(standard.name())?;
+        if self.supplied_widths.is_some() || self.set_at_published_widths(standard, &pairs) {
+            Some(pairs)
+        } else {
+            None
+        }
+    }
+
+    /// Whether every code this simple font selects a glyph by, where a pair of `pairs` names that
+    /// glyph and `standard` publishes its width, advances by that width (ADR 8597).
+    ///
+    /// The comparison is to the thousandth of an em, a choice: it is the unit every AFM metric is
+    /// stated in, and §9.2.4's note 3 says a `/Widths` array converted from a TrueType program's
+    /// units may differ from the program by its rounding, so a stated width that rounds to the
+    /// published one states the same advance at the precision the published file has. A code
+    /// selecting a glyph no pair names is not asked: no pair stands beside its advance.
+    fn set_at_published_widths(
+        &self,
+        standard: crate::standard_metrics::StandardFont,
+        pairs: &crate::pairs::Pairs,
+    ) -> bool {
+        // A composite font selects by CID (§9.7.4.2), and a published pair reaches none of its
+        // glyphs: it is not set at published widths, and is not kerned by them.
+        let Some(selected) = self.glyph_names.as_ref() else {
+            return false;
+        };
+        selected
+            .names
+            .iter()
+            .zip(0_u8..=u8::MAX)
+            .all(|(name, code)| {
+                if !pairs.names_published_glyph(name) {
+                    return true;
+                }
+                standard.width(name).is_none_or(|published| {
+                    (self.advance(Code::single_byte(code)) * 1000.0 - published).abs() < 0.5
+                })
+            })
     }
 
     /// The adjustments [`Self::pairs`] gives a run of this font's codes, in logical order;

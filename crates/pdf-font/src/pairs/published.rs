@@ -85,6 +85,13 @@ impl Published {
         Some(f32::from(*amount) / 1000.0)
     }
 
+    /// Whether a pair the face's file states names `glyph`, on either side.
+    pub(crate) fn names(self, glyph: u16) -> bool {
+        self.pairs
+            .iter()
+            .any(|&(left, right, _)| left == glyph || right == glyph)
+    }
+
     /// How many pairs the face's file states.
     #[cfg(test)]
     fn len(self) -> usize {
@@ -174,7 +181,8 @@ mod tests {
     /// request resembles — `Arial` with Helvetica's, `Arial,Bold` with Helvetica-Bold's — and the
     /// same AFM file's pairs are its stand-in pairs: `A V` −70 thousandths in Helvetica, −80 in
     /// Helvetica-Bold (`KPX A V`). A font of the fourteen by name answers through `pairs`, and
-    /// a font whose `/Widths` the document states has none (ADR 8550).
+    /// a font whose stated `/Widths` give `A` 700 where the file publishes 667 has none (ADRs 8550
+    /// and 8597).
     #[test]
     fn a_stand_in_set_by_published_widths_is_kerned_by_their_pairs() {
         use crate::pairs::{Language, scripts};
@@ -224,6 +232,79 @@ mod tests {
         let stated = LoadedFont::load(&pdf_syntax::Document::empty(), &dict, "Arial")
             .expect("a stand-in is found");
         assert!(stated.stand_in_pairs().is_none());
+    }
+
+    /// A substitute whose `/Widths` the document states is kerned by the published pairs of the
+    /// face its request resembles where every code selecting a glyph a pair names advances by
+    /// that face's published width (ADR 8597): §9.2.4 makes stated widths "consistent with the
+    /// actual widths given in the font program", and a `KPX` pair is stated against its own
+    /// file's advances. `Arial` stating Helvetica's widths for every code is kerned as the
+    /// unstated stand-in is, `A V` −70 thousandths; a width departing where no pair stands
+    /// (`numbersign`, which no pair of `Helvetica.afm` names) changes nothing; `A` stated at 700
+    /// where the file publishes 667 leaves the face's pairs beside a width they were not stated
+    /// for, and gives none.
+    #[test]
+    fn a_stand_in_stating_the_published_widths_is_kerned_by_their_pairs() {
+        use crate::pairs::{Language, scripts};
+        use crate::{Code, LoadedFont};
+
+        let published = LoadedFont::standard("Arial").expect("a stand-in is found");
+        let widths: Vec<f32> = (0..=u8::MAX)
+            .map(|code| published.advance(Code::single_byte(code)) * 1000.0)
+            .collect();
+        let stating = |changed: &[(usize, f32)]| -> LoadedFont {
+            let mut widths = widths.clone();
+            for &(code, width) in changed {
+                *widths.get_mut(code).expect("a single-byte code") = width;
+            }
+            let mut dict = pdf_syntax::Dictionary::new();
+            for (key, value) in [
+                ("Type", "Font"),
+                ("Subtype", "Type1"),
+                ("BaseFont", "Arial"),
+            ] {
+                dict.insert(
+                    pdf_syntax::Name::new(key.as_bytes().to_vec()),
+                    pdf_syntax::Object::Name(pdf_syntax::Name::new(value.as_bytes().to_vec())),
+                );
+            }
+            dict.insert(
+                pdf_syntax::Name::new(b"FirstChar".to_vec()),
+                pdf_syntax::Object::Integer(0),
+            );
+            dict.insert(
+                pdf_syntax::Name::new(b"Widths".to_vec()),
+                pdf_syntax::Object::Array(
+                    widths
+                        .into_iter()
+                        .map(|width| pdf_syntax::Object::Real(f64::from(width)))
+                        .collect::<Vec<_>>()
+                        .into(),
+                ),
+            );
+            LoadedFont::load(&pdf_syntax::Document::empty(), &dict, "Arial")
+                .expect("a stand-in is found")
+        };
+        let kern = |font: &LoadedFont| -> Option<Vec<f32>> {
+            let pairs = font.stand_in_pairs()?;
+            let codes = b"AV".map(Code::single_byte);
+            Some(
+                font.pair_adjustments(
+                    &pairs,
+                    &codes,
+                    &scripts(&['A', 'V']),
+                    Language::default(),
+                    &[false; 2],
+                )
+                .glyphs
+                .iter()
+                .map(|glyph| glyph.advance)
+                .collect(),
+            )
+        };
+        assert_eq!(kern(&stating(&[])), Some(vec![-0.07, 0.0]));
+        assert_eq!(kern(&stating(&[(35, 900.0)])), Some(vec![-0.07, 0.0]));
+        assert_eq!(kern(&stating(&[(65, 700.0)])), None);
     }
 
     /// Whether a font of the fourteen by name has no stand-in pairs, its own being `pairs`'.

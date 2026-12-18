@@ -253,8 +253,8 @@ type Kerning = (Arc<LoadedFont>, Rc<Result<Pairs, NoPairs>>);
 /// ([`TextMetrics::unkerned`], ADR 8445), one for each reason `pdf_font` gives.
 const UNKERNED_STAND_IN: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
                                  kerning-mode, page 1203) in a face this program chose for a \
-                                 font whose widths the document states, beside which the face's \
-                                 pairs would be another typeface's";
+                                 font whose stated widths are not the published widths the \
+                                 face's pairs were stated against";
 const UNKERNED_UNREADABLE: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
                                    kerning-mode, page 1203) in a face whose kerning tables could \
                                    not be read";
@@ -752,8 +752,9 @@ impl<'d> FormFonts<'d> {
 
     /// The pairs `face`'s program states, read the first time a run set in it asks; for a
     /// stand-in, which page 58 makes the font the text is set in, the pairs published with the
-    /// standard face whose widths it is set with, where no width of it is the document's
-    /// (`LoadedFont::stand_in_pairs`, ADR 8550).
+    /// standard face its request resembles, where every advance a pair stands beside is that
+    /// face's published one, whether the document states it or not (`LoadedFont::stand_in_pairs`,
+    /// ADRs 8550 and 8597).
     fn pairs(&self, face: &Arc<LoadedFont>) -> Rc<Result<Pairs, NoPairs>> {
         if let Some((_, pairs)) = self
             .kerning
@@ -1104,8 +1105,10 @@ impl TextMetrics for FormFonts<'_> {
     /// that its program states none: a face whose program states no pairs is kerned by none, its
     /// own metrics carried out (ADR 1916), and a face that does not load at all is said where its
     /// runs are not drawn. A face this program chose for a typeface the document does not supply
-    /// (page 58) is not kerned by its own pairs, which are another typeface's numbers, unless it
-    /// is one of §9.6.2.2's fourteen (ADRs 1682 and 1916); a vertical adjustment, which a line's
+    /// (page 58) is not kerned by its own pairs, which are another typeface's numbers (ADRs 1682
+    /// and 1916), but by the pairs published with the standard face it resembles, where every
+    /// advance they stand beside is that face's published one (ADRs 8550 and 8597), and is said
+    /// where a width the document states departs from it; a vertical adjustment, which a line's
     /// horizontal pen cannot carry, is said rather than dropped (ADR 8445).
     fn unkerned(&self, font: &Font, text: &str) -> Option<&'static str> {
         if !font.pair_kerning {

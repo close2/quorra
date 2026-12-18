@@ -4,9 +4,9 @@
 //! `LoadedFont::load` in the parent module picks the route; the two readers are here.
 
 use super::{
-    Borrowing, CodeMapping, CodeSet, DEFAULT_CID_WIDTH, FontError, LoadedFont, SelectedNames,
-    both_symbol_flags, class_faces, composite_substitute, encoding_name, parsed_program,
-    published_pairs, to_unicode, type1_code_to_glyph, with_readable_font_dicts,
+    Borrowing, CodeMapping, CodeSet, DEFAULT_CID_WIDTH, FontError, LoadedFont, Resemblance,
+    SelectedNames, both_symbol_flags, class_faces, composite_substitute, encoding_name,
+    parsed_program, published_pairs, to_unicode, type1_code_to_glyph, with_readable_font_dicts,
 };
 use crate::cff::CodeToGlyph;
 use crate::composite::{cid_to_glyph, collection_gap, collection_table, composite_cmap};
@@ -179,7 +179,10 @@ impl LoadedFont {
             units_per_em,
             stretch,
             substituted: requested.is_some(),
-            published_pairs: requested.and_then(|_| published_pairs(document, dict)),
+            resemblance: requested.map(|request| Resemblance {
+                face: crate::standard_metrics::StandardFont::for_request(request),
+                published_pairs: published_pairs(document, dict),
+            }),
             to_unicode: stated,
             collection: None,
             symbolic_set: requested.and_then(|request| symbolic_set(request.family)),
@@ -404,8 +407,8 @@ impl LoadedFont {
             type1,
             mapping,
             substituted,
-            // §9.6.2.2's fourteen are simple Type 1 fonts.
-            published_pairs: None,
+            // §9.6.2.2's fourteen are simple Type 1 fonts, and their pairs name glyphs, not CIDs.
+            resemblance: None,
             to_unicode,
             collection,
             // §9.6.5.1 gives the two symbolic standard-14 fonts *simple* built-in encodings, and

@@ -368,7 +368,9 @@ its value selects (pages 483 and 653), the merge filling a multiple selection's 
 states. `kerningMode="pair"` and `kerning-mode:pair` kern by the face's own pairs, in each run's
 direction, the same in measure and draw (ADR 8445); a face this program chose for a typeface the
 document does not supply kerns by the pairs published with the standard face whose widths set it,
-and one set beside widths the document states is declined by that reason (ADR 8550). A character neither a typeface's face nor its
+and so does one beside widths the document states where those are the published ones for every
+glyph a pair names; one whose stated widths depart from them is declined by that reason (ADRs
+8550, 8597). A character neither a typeface's face nor its
 stand-in draws is lent by the faces carried for the fourteen, in a stated order, and said (ADR
 8446), and where none of those draws it by the best installed face this program may write, asked on
 first need and at most 32 characters a form (ADR 8477). A caption's image or figure is drawn in its

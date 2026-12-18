@@ -395,8 +395,10 @@ fn a_stand_in_the_template_asks_to_kern_is_kerned() {
 }
 
 /// A `/DR` font with no program whose `/Widths` the document states is set with those widths in
-/// a face this program chose, whose own pairs would be another typeface's numbers beside the
-/// document's: it is not kerned, and the host says why (ADRs 1916, 8445 and 8550).
+/// a face this program chose; where they depart from the published widths of the face whose pairs
+/// it would be kerned by — `A` 600 here, where `Helvetica.afm` states 667 and `KPX A V` stands
+/// beside it — those pairs were not stated against the advances the run has: it is not kerned,
+/// and the host says why (ADRs 1916, 8445, 8550 and 8597).
 #[test]
 fn a_stand_in_beside_the_documents_widths_is_not_kerned_and_is_said() {
     let document = with_fonts(
@@ -423,6 +425,46 @@ fn a_stand_in_beside_the_documents_widths_is_not_kerned_and_is_said() {
         Some(super::UNKERNED_STAND_IN)
     );
     assert_eq!(fonts.unkerned(&plain, "AV"), None);
+}
+
+/// A `/DR` font with no program whose stated `/Widths` are, code for code, the published widths of
+/// the standard face its name resembles — `ArialMT` stating Helvetica's, as `xfa_dhl_shipment`'s
+/// does for every glyph a pair names — is set with the very advances `Helvetica.afm` states its
+/// `KPX` pairs against (§9.2.4: the widths "shall be consistent with the actual widths given in
+/// the font program"), and is kerned by them: `A V` is 667 + 667 less 70 thousandths, 12.64 points
+/// at 10 (ADR 8597).
+#[test]
+fn a_stand_in_stating_the_published_widths_is_kerned_by_their_pairs() {
+    let helvetica = pdf_font::LoadedFont::standard("Helvetica").expect("one of the fourteen loads");
+    let widths: Vec<String> = (0..=u8::MAX)
+        .map(|code| {
+            let width = helvetica.advance(pdf_font::Code::single_byte(code)) * 1000.0;
+            format!("{width}")
+        })
+        .collect();
+    let arial = format!(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /ArialMT /FirstChar 0 /LastChar 255 \
+         /Widths [{}] /FontDescriptor 4 0 R >>",
+        widths.join(" ")
+    );
+    let document = with_fonts(
+        "/Arial 3 0 R",
+        &[
+            arial.as_str(),
+            "<< /Type /FontDescriptor /FontName /ArialMT /FontFamily (Arial) /FontWeight 400 \
+             /Flags 32 /ItalicAngle 0 /Ascent 905 /Descent -212 /FontBBox [-665 -325 2000 1040] \
+             /CapHeight 716 /StemV 88 >>",
+        ],
+    );
+    let fonts = FormFonts::new(&document);
+    let kerned = Font {
+        pair_kerning: true,
+        ..font("Arial", false, false)
+    };
+    let plain = font("Arial", false, false);
+    assert!((fonts.advance(&plain, "AV") - 13.34).abs() < 1e-4);
+    assert!((fonts.advance(&kerned, "AV") - 12.64).abs() < 1e-4);
+    assert_eq!(fonts.unkerned(&kerned, "AV"), None);
 }
 
 /// A letter spacing of `50%` is half "the width of a space (U+0020) in the current font" (page

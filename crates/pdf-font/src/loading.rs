@@ -834,6 +834,19 @@ fn composite_substitute(
     (request, style, found)
 }
 
+/// The standard face a substitute's request resembles, and the pairs it is kerned by where the
+/// document names that face itself.
+#[derive(Debug, Clone)]
+struct Resemblance {
+    /// The face [`crate::standard_metrics::StandardFont::for_request`] answers for the request,
+    /// whose published pairs a stand-in may be kerned by ([`LoadedFont::stand_in_pairs`], ADRs
+    /// 8550 and 8597).
+    face: crate::standard_metrics::StandardFont,
+    /// The pairs Adobe published for the face, where the document names one of §9.6.2.2's
+    /// fourteen by the clause's own spelling and embeds no program for it (ADR 1916).
+    published_pairs: Option<crate::pairs::Pairs>,
+}
+
 /// The pairs Adobe published for the face a simple font's `/BaseFont` names, where it is one of
 /// §9.6.2.2's fourteen spelled as the clause spells it (ADR 1916).
 ///
@@ -1000,9 +1013,9 @@ pub struct LoadedFont {
     stretch: f32,
     /// Whether the glyphs are a stand-in rather than the font the document named.
     substituted: bool,
-    /// The pairs Adobe published for the face, where the document names one of §9.6.2.2's
-    /// fourteen by the clause's own spelling and embeds no program for it (ADR 1916).
-    published_pairs: Option<crate::pairs::Pairs>,
+    /// What a simple substitute's request resembles among §9.6.2.2's fourteen; `None` for a font
+    /// the document embeds and for a composite one, whose CIDs no published pair names (§9.7.4.2).
+    resemblance: Option<Resemblance>,
     /// What the producer said each code means, when the font says so.
     to_unicode: tounicode::ToUnicode,
     /// §9.10.2's third method, for a composite font whose descendant names a registered
@@ -1349,7 +1362,7 @@ impl LoadedFont {
             // §9.7.4.2's substitution is a *face* standing in for the glyphs, which is exactly
             // what did not happen: this font draws nothing rather than the wrong thing.
             substituted: false,
-            published_pairs: None,
+            resemblance: None,
             to_unicode: tounicode::ToUnicode::default(),
             collection: None,
             symbolic_set: None,
