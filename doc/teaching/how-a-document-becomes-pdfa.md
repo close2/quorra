@@ -329,6 +329,8 @@ recovered (ADR 2502).
    `Copy`, which the concatenation needs (ADR 6653). A
    sequence of passes then rewrites the decided rows whose requirement another row's remedy
    already meets, or that the file meets at no cost: `met_by_the_replacement`,
+   `met_by_an_earlier_edit` (a describing row whose every property an earlier cut of the same
+   packet took out, such as a discarded container's, takes that cut's decision, ADR 8653),
    `met_by_the_restatement`, `met_by_the_retyping` and `met_by_the_normal_again` in `lib.rs`,
    three in `crates/pdf-archive-convert/src/actions.rs` (`met_by_the_removal`,
    `met_by_resetting_nothing`, `met_by_triggers_that_never_fire`),
@@ -395,7 +397,7 @@ flowchart TD
     FILE["decided_by_the_file, then appended_pages"]
     CONFIGURED["configured: the operator's answer"]
     DECIDE["decision.rs::decide(input, judgement, authorised and configured, prepared)<br/>photograph and repair answers, WRITER_EMITS, REMEDIES (refused_by_name_rows on a miss), decide_as_underlying"]
-    MET["met_by_the_replacement, restatement, retyping, normal_again; actions.rs removal, resetting_nothing, triggers;<br/>relocation; removing_nothing_shown, removing_nothing: rewrite rows another remedy meets, or the file at no cost"]
+    MET["met_by_the_replacement, an_earlier_edit, restatement, retyping, normal_again; actions.rs removal, resetting_nothing, triggers;<br/>relocation; removing_nothing_shown, removing_nothing: rewrite rows another remedy meets, or the file at no cost"]
     DECISION["Decision: Mechanical, Stated, Authorised, Unauthorised, Configured, Refused(Because)"]
     REFUSED["report.refused, nothing written"]
     NOPAGE["refuse_a_document_holding_none_of_its_pages<br/>Err(Refusal::Reconstructed), ADR 2670"]
@@ -432,7 +434,7 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333, ADR 8437, ADR 8453, ADR 8485 and ADR 8621.
+8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621 and ADR 8653.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

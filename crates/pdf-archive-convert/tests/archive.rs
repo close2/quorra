@@ -3452,6 +3452,81 @@ fn a_container_missing_a_field_outright_is_discarded_with_what_it_described() {
     );
 }
 
+/// Where the field the container leaves out is the property's name, the property is described
+/// nowhere and section 6.6.2.3.2's row fails beside section 6.6.2.3.3's; the discard takes the
+/// property with the container, so nothing is left to describe and the discard's decision is
+/// both rows' (ADR 8653).
+#[test]
+fn a_property_its_container_does_not_name_goes_with_the_discarded_container() {
+    // ISO 19005-2 section 6.6.2.3.3's Table 4 requires `pdfaProperty:name`, and section
+    // 6.6.2.3.2 requires every property a packet uses to be described: a description naming no
+    // property describes none, so `mc:Serial` fails the second as well as the container the first.
+    let whole = container_packet("pdfaSchema", "pdfaProperty", "pdfaType", "pdfaField");
+    let packet = whole
+        .replace("<pdfaProperty:name>Serial</pdfaProperty:name>\n", "")
+        .replace(
+            "</rdf:RDF>",
+            "<rdf:Description rdf:about=\"\" xmlns:mc=\"http://example.invalid/ns/machines/\" \
+             xmlns:pt=\"http://example.invalid/ns/part/\">\n\
+             <mc:Serial rdf:parseType=\"Resource\"><pt:Digits>42</pt:Digits></mc:Serial>\n\
+             </rdf:Description>\n</rdf:RDF>",
+        );
+    assert_ne!(packet, whole, "the name was there to take out");
+    let source = Conforming {
+        metadata: Packet::Stated(packet),
+        ..Conforming::part_two()
+    }
+    .build();
+    let target = Target::Two(Level::B);
+    let both = |report: &Converted| {
+        (
+            decision(report, "metadata/extension-schema-container-fields"),
+            decision(report, "metadata/extension-schemas-embedded"),
+        )
+    };
+
+    // Nothing authorised: both rows are the one question the discard puts to the caller.
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert!(output.is_none(), "nothing is written");
+    let (container, schemas) = both(&report);
+    assert!(
+        matches!(
+            container,
+            Decision::Unauthorised { losses, .. } if losses == Losses::one(Loss::MetadataProperty)
+        ),
+        "the discard is asked of the caller: {container:?}"
+    );
+    assert_eq!(
+        schemas, container,
+        "the description row is met by the discard or not at all"
+    );
+
+    // Authorised: the container and the property go, and the output conforms.
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::MetadataProperty);
+    let (report, output) = convert(&source, target, authorised);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(
+        holds(&output, target).verdict(),
+        Verdict::Conforms,
+        "{}",
+        holds(&output, target).render()
+    );
+    let (container, schemas) = both(&report);
+    assert!(container.proceeds(), "{container:?}");
+    assert_eq!(schemas, container);
+    let removed: Vec<&str> = conversion(&report)
+        .removed
+        .iter()
+        .map(|property| property.spelled.as_str())
+        .collect();
+    assert_eq!(removed, vec!["pdfaExtension:schemas", "mc:Serial"]);
+    assert!(
+        conversion(&report).described_schemas.is_empty(),
+        "nothing is left for a container of this conversion's to describe"
+    );
+}
+
 /// Where a container holds a complete description beside an incomplete one, only the incomplete
 /// one goes, and with it only the properties nothing left describes (ADR 2131).
 #[test]

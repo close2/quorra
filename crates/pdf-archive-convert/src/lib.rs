@@ -1078,6 +1078,7 @@ fn decide_every_failure(
         });
     }
     met_by_the_replacement(&mut conversion.decided, &prepared);
+    met_by_an_earlier_edit(&mut conversion.decided, &prepared);
     met_by_the_restatement(&mut conversion.decided, &prepared);
     met_by_the_retyping(&mut conversion.decided, &prepared);
     met_by_the_normal_again(&mut conversion.decided, &prepared);
@@ -1327,6 +1328,68 @@ fn met_by_the_replacement(decided: &mut [Decided], prepared: &Prepared) {
         .filter(|row| met.contains(&row.requirement))
     {
         row.decision = replacement.clone();
+    }
+}
+
+/// Why a describing row is refused where the edit that ended it was decided nowhere.
+const EARLIER_EDIT_NOT_DECIDED: &str = "every property or field this requirement failed at is \
+     taken out or described by another requirement's edit of the same packet, and that edit was \
+     not decided for this conversion, so nothing here meets the requirement";
+
+/// **ISO 19005-2 sections 6.6.2.3.1 and 6.6.2.3.2 met by an edit made before the describing one**
+/// (ADR 8653).
+///
+/// Where every stream the describing row failed at was left needing nothing by an earlier editor —
+/// the container's discard taking a property its incomplete description failed to describe, say —
+/// the describing editor writes nothing, and the row is met by that edit or not at all. So the
+/// row's decision is the edit's own row's: the same rewrite under the same authorisation, or the
+/// refusal that stops the conversion, as [`met_by_the_replacement`] gives a replaced packet's.
+fn met_by_an_earlier_edit(decided: &mut [Decided], prepared: &Prepared) {
+    let ended = [
+        (
+            prepare::SCHEMAS_REQUIREMENT,
+            prepared
+                .described
+                .as_ref()
+                .ok()
+                .and_then(prepare::SchemasDescribed::only_ended),
+        ),
+        (
+            prepare::FIELDS_SITE,
+            prepared
+                .fields_described
+                .as_ref()
+                .ok()
+                .and_then(prepare::FieldsDescribed::only_ended),
+        ),
+    ];
+    for (requirement, by) in ended {
+        let Some(by) = by else {
+            continue;
+        };
+        let enders: BTreeSet<&str> = by
+            .iter()
+            .flat_map(|edit| edit.requirements().iter().copied())
+            .collect();
+        let decisions: Vec<Decision> = decided
+            .iter()
+            .filter(|row| enders.contains(row.requirement))
+            .map(|row| row.decision.clone())
+            .collect();
+        let decision = decisions
+            .iter()
+            .find(|decision| !decision.proceeds())
+            .or_else(|| decisions.first())
+            .cloned()
+            .unwrap_or(Decision::Refused(Because::NotBuiltYet(
+                EARLIER_EDIT_NOT_DECIDED,
+            )));
+        for row in decided
+            .iter_mut()
+            .filter(|row| row.requirement == requirement)
+        {
+            row.decision = decision.clone();
+        }
     }
 }
 

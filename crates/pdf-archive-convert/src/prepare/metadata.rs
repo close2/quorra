@@ -800,6 +800,9 @@ pub(crate) struct SchemasDescribed {
     /// composes afresh, stating no schema at all: there the replacement is what meets the
     /// requirement, and nothing is described (`doc/adr/2442`).
     pub(crate) replaced: Vec<ObjectId>,
+    /// Every metadata stream the requirement failed at whose properties needing a description an
+    /// earlier editor's cut has already taken out, with that cut (ADR 8653).
+    pub(crate) ended: Vec<(ObjectId, EndedBy)>,
     /// The `xmpMM:History` parameters naming every value type this conversion named, where it
     /// named one (ADR 7030).
     pub(crate) history: Option<String>,
@@ -811,7 +814,98 @@ impl SchemasDescribed {
     pub(crate) fn only_replaced(&self) -> bool {
         self.packets.is_empty() && !self.replaced.is_empty()
     }
+
+    /// The cuts that took out every property the requirement failed at, where nothing was
+    /// described or replaced: their decision is the row's (ADR 8653).
+    pub(crate) fn only_ended(&self) -> Option<BTreeSet<EndedBy>> {
+        only_ended(&self.packets, &self.replaced, &self.ended)
+    }
 }
+
+/// The edit before a describing editor whose cut took out everything a stream needed described.
+///
+/// ISO 19005-2 section 6.6.2.3.2 and section 6.6.2.3.1's structure half are met at a stream that
+/// states nothing needing a description, and an earlier editor's cut can make a stream such a
+/// stream: section 6.6.2.3.3's discard takes the container *and* every property in a namespace it
+/// described, so a property the incomplete container failed to describe leaves with it. There the
+/// describing editor has nothing to write, and the row is met by the cut or not at all, so the cut's
+/// decision is the row's — proceeding where the cut does, and refused by the cut's sentence where
+/// it is refused (ADR 8653, as `doc/adr/2442` for the replacement).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum EndedBy {
+    /// The removal of properties their schema does not admit, section 6.6.2.3.1's.
+    Removal,
+    /// The container's discard, section 6.6.2.3.3's.
+    Discard,
+    /// The extension schema description, which names a structure's value type and its fields
+    /// (ADR 7030), so that no field is left for the structure half to describe.
+    Description,
+}
+
+impl EndedBy {
+    /// The requirements whose decided rows are the cut's decision.
+    pub(crate) fn requirements(self) -> &'static [&'static str] {
+        match self {
+            Self::Removal => &[SCHEMA_REQUIREMENT],
+            Self::Discard => &CONTAINER_REQUIREMENTS,
+            Self::Description => &[super::SCHEMAS_REQUIREMENT],
+        }
+    }
+}
+
+/// The cuts of [`SchemasDescribed::only_ended`] and [`FieldsDescribed::only_ended`].
+fn only_ended(
+    packets: &BTreeMap<ObjectId, Vec<u8>>,
+    replaced: &[ObjectId],
+    ended: &[(ObjectId, EndedBy)],
+) -> Option<BTreeSet<EndedBy>> {
+    (packets.is_empty() && replaced.is_empty() && !ended.is_empty())
+        .then(|| ended.iter().map(|(_, by)| *by).collect())
+}
+
+/// Which earlier editor took out what one stream needed described, or `None` where it needed
+/// nothing before any editor either.
+///
+/// Asked of the packet as each editor before the describing ones left it, latest first: the
+/// first state in which `needs` holds is the one the next editor's cut ended. A stream that needed
+/// nothing in the producer's own packet is one the capped population reached without the row
+/// having failed there (ADR 2295), and has nothing to do.
+fn ended_by(edited: Edited<'_>, needs: impl Fn(Edited<'_>) -> bool) -> Option<EndedBy> {
+    let before_the_description = Edited {
+        described: None,
+        fields: None,
+        history: None,
+        ..edited
+    };
+    let before_the_discard = Edited {
+        respelled: None,
+        ..before_the_description
+    };
+    let before_the_removal = Edited {
+        cleaned: None,
+        ..before_the_discard
+    };
+    if needs(before_the_description) {
+        Some(EndedBy::Description)
+    } else if needs(before_the_discard) {
+        Some(EndedBy::Discard)
+    } else if needs(before_the_removal) {
+        Some(EndedBy::Removal)
+    } else {
+        None
+    }
+}
+
+/// Why a requirement is refused where it failed and neither describing editor found anything to
+/// describe, nor any cut that took it out.
+///
+/// Its own sentence rather than [`NOT_ASKED_FOR`]'s: the requirement did fail, and the validator's
+/// row and the editor's reading of the same packet then disagree, which is a defect of this tree
+/// to be named rather than a construction nobody asked for.
+const NOTHING_FOUND_TO_DESCRIBE: &str = "the requirement failed, but no metadata stream's packet, \
+     read as this conversion reads it before and after each of its edits, states anything \
+     needing a description, so the validator's reading and the editor's disagree and nothing is \
+     written";
 
 /// One extension schema this conversion described, as the report names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1042,6 +1136,13 @@ pub(super) fn prepare_schema_descriptions(
         };
         let undescribed = pdf_archive::undescribed_schemas(&bytes, catalog_packet.as_deref());
         if undescribed.is_empty() {
+            if failing.contains(&at)
+                && let Some(by) = ended_by(edited, |before| {
+                    needs_a_schema_described(document, catalog, (at, &stream), before)
+                })
+            {
+                out.ended.push((at, by));
+            }
             continue;
         }
         // A structure-valued property is given a value type named after it where the document's
@@ -1061,58 +1162,7 @@ pub(super) fn prepare_schema_descriptions(
             continue;
         }
         let rows = described_rows(&undescribed, &named)?;
-        let properties: Vec<Vec<xmp::PropertyDescription<'_>>> = rows
-            .iter()
-            .map(|schema| {
-                schema
-                    .properties
-                    .iter()
-                    .map(|(name, kind)| xmp::PropertyDescription {
-                        name,
-                        value_type: kind,
-                        category: CATEGORY,
-                        description: PROPERTY_DESCRIPTION,
-                    })
-                    .collect()
-            })
-            .collect();
-        let fields: Vec<Vec<Vec<xmp::FieldDescription<'_>>>> = rows
-            .iter()
-            .map(|schema| schema.types.iter().map(named_fields).collect())
-            .collect();
-        let value_types: Vec<Vec<xmp::ValueTypeDescription<'_>>> = rows
-            .iter()
-            .zip(fields.iter())
-            .map(|(schema, fields)| {
-                schema
-                    .types
-                    .iter()
-                    .zip(fields.iter())
-                    .map(|(named, fields)| xmp::ValueTypeDescription {
-                        name: &named.name,
-                        namespace: &named.namespace,
-                        prefix: &named.prefix,
-                        description: TYPE_DESCRIPTION,
-                        fields,
-                    })
-                    .collect()
-            })
-            .collect();
-        let schemas: Vec<xmp::SchemaDescription<'_>> = rows
-            .iter()
-            .zip(properties.iter())
-            .zip(value_types.iter())
-            .map(
-                |((schema, properties), value_types)| xmp::SchemaDescription {
-                    name: SCHEMA_NAME,
-                    namespace: &schema.namespace,
-                    prefix: &schema.prefix,
-                    properties,
-                    value_types,
-                },
-            )
-            .collect();
-        let written = described(&bytes, &schemas)?;
+        let written = described_from_rows(&bytes, &rows)?;
         // Read back rather than trusted, which is `prepare_properties`'s rule: the writer says
         // what it described and the packet says what it holds, and only the second is what a
         // validator will see.
@@ -1122,11 +1172,83 @@ pub(super) fn prepare_schema_descriptions(
         out.packets.insert(at, written);
         out.described.extend(rows);
     }
-    if out.packets.is_empty() && out.replaced.is_empty() {
-        return Err(Because::NotBuiltYet(NOT_ASKED_FOR));
+    if out.packets.is_empty() && out.replaced.is_empty() && out.ended.is_empty() {
+        return Err(Because::NotBuiltYet(NOTHING_FOUND_TO_DESCRIBE));
     }
     out.history = named_types_history(&out.described);
     Ok(out)
+}
+
+/// Whether one stream's packet, as `edited` leaves it, uses an extension schema nothing describes.
+fn needs_a_schema_described(
+    document: &Document,
+    catalog: Option<&Dictionary>,
+    (at, stream): (ObjectId, &Stream),
+    edited: Edited<'_>,
+) -> bool {
+    let packet = edited
+        .packet(at)
+        .or_else(|| producers_packet(document, stream));
+    let inherited = document_packet(document, catalog, edited);
+    packet.is_some_and(|bytes| {
+        !pdf_archive::undescribed_schemas(&bytes, inherited.as_deref()).is_empty()
+    })
+}
+
+/// `bytes` with a container describing each of `rows`, written by [`described`].
+fn described_from_rows(bytes: &[u8], rows: &[DescribedSchema]) -> Result<Vec<u8>, Because> {
+    let properties: Vec<Vec<xmp::PropertyDescription<'_>>> = rows
+        .iter()
+        .map(|schema| {
+            schema
+                .properties
+                .iter()
+                .map(|(name, kind)| xmp::PropertyDescription {
+                    name,
+                    value_type: kind,
+                    category: CATEGORY,
+                    description: PROPERTY_DESCRIPTION,
+                })
+                .collect()
+        })
+        .collect();
+    let fields: Vec<Vec<Vec<xmp::FieldDescription<'_>>>> = rows
+        .iter()
+        .map(|schema| schema.types.iter().map(named_fields).collect())
+        .collect();
+    let value_types: Vec<Vec<xmp::ValueTypeDescription<'_>>> = rows
+        .iter()
+        .zip(fields.iter())
+        .map(|(schema, fields)| {
+            schema
+                .types
+                .iter()
+                .zip(fields.iter())
+                .map(|(named, fields)| xmp::ValueTypeDescription {
+                    name: &named.name,
+                    namespace: &named.namespace,
+                    prefix: &named.prefix,
+                    description: TYPE_DESCRIPTION,
+                    fields,
+                })
+                .collect()
+        })
+        .collect();
+    let schemas: Vec<xmp::SchemaDescription<'_>> = rows
+        .iter()
+        .zip(properties.iter())
+        .zip(value_types.iter())
+        .map(
+            |((schema, properties), value_types)| xmp::SchemaDescription {
+                name: SCHEMA_NAME,
+                namespace: &schema.namespace,
+                prefix: &schema.prefix,
+                properties,
+                value_types,
+            },
+        )
+        .collect();
+    described(bytes, &schemas)
 }
 
 /// The report's row for each schema described: each property with its value type, the serialised
@@ -1292,6 +1414,9 @@ pub(crate) struct FieldsDescribed {
     /// composes afresh, stating no value type at all: there the replacement is what meets the
     /// requirement, and nothing is described (`doc/adr/2455`).
     pub(crate) replaced: Vec<ObjectId>,
+    /// Every metadata stream the requirement failed at whose undescribed fields an earlier
+    /// editor has already taken out or described, with that editor (ADR 8653).
+    pub(crate) ended: Vec<(ObjectId, EndedBy)>,
 }
 
 impl FieldsDescribed {
@@ -1299,6 +1424,12 @@ impl FieldsDescribed {
     /// the replacement's decision is the row's (`doc/adr/2455`).
     pub(crate) fn only_replaced(&self) -> bool {
         self.packets.is_empty() && !self.replaced.is_empty()
+    }
+
+    /// The editors that ended every field the requirement failed at, where nothing was described
+    /// or replaced: their decision is the row's (ADR 8653).
+    pub(crate) fn only_ended(&self) -> Option<BTreeSet<EndedBy>> {
+        only_ended(&self.packets, &self.replaced, &self.ended)
     }
 }
 
@@ -1434,7 +1565,20 @@ pub(super) fn prepare_field_descriptions(
                 .filter(|at| fresh.packet(*at).is_some()),
         );
     }
-    for (at, bytes, inherited, undescribed) in fields_by_packet(document, catalog, edited)? {
+    let undescribed_now = fields_by_packet(document, catalog, edited)?;
+    let still_failing = |at: ObjectId, before: Edited<'_>| {
+        fields_by_packet(document, catalog, before)
+            .is_ok_and(|packets| packets.iter().any(|(stated, ..)| *stated == at))
+    };
+    for &at in failing {
+        if out.replaced.contains(&at) || undescribed_now.iter().any(|(stated, ..)| *stated == at) {
+            continue;
+        }
+        if let Some(by) = ended_by(edited, |before| still_failing(at, before)) {
+            out.ended.push((at, by));
+        }
+    }
+    for (at, bytes, inherited, undescribed) in undescribed_now {
         let inherited = inherited.as_deref();
         let mut rows = Vec::with_capacity(undescribed.len());
         for field in &undescribed {
@@ -1475,8 +1619,8 @@ pub(super) fn prepare_field_descriptions(
         out.packets.insert(at, written);
         out.described.extend(rows);
     }
-    if out.packets.is_empty() && out.replaced.is_empty() {
-        return Err(Because::NotBuiltYet(NOT_ASKED_FOR));
+    if out.packets.is_empty() && out.replaced.is_empty() && out.ended.is_empty() {
+        return Err(Because::NotBuiltYet(NOTHING_FOUND_TO_DESCRIBE));
     }
     Ok(out)
 }
