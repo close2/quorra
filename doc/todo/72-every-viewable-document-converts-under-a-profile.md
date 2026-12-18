@@ -269,6 +269,8 @@ groups, in the order a slot should take them:
    annotation with no appearance whose subtype clause states no artwork. Section 6.1.13's limits
    at part 2 (`not-this-target`; part 4 lifts them). Data outside the file nobody handed over.
    A PDF 2.0 header at part 2. A part 4f file with no attachment, a 3D stream neither U3D nor PRC.
+   A Level U font showing a code the file states no character for, which reports `not-this-target`
+   (ADR 8485: veraPDF's eight 6.2.11.7.2 witnesses).
 5. **Losses both profiles leave at `stop` by their yardstick.** Transfer functions, halftones under
    `as-if-printed`, image interpolation: section 3's argument stands, and an operator's
    `--authorise` answers each.
@@ -278,10 +280,12 @@ groups, in the order a slot should take them:
    composite font rows (`cid-to-gid-map-present` for a stated name other than `Identity`, which
    this reader draws as nothing and `doc/questions/Q2370` asks about — an absent entry is written
    for a 1.x label by ADR 2246 and for a 2.0 label at the loss `cid-to-gid-map-as-read` by ADR 7157,
-   `embedded-cmap-states-its-own-write-mode`,
+   `embedded-cmap-states-its-own-write-mode` (the operator's: Table 118 and §9.7.4.3 each name
+   one statement the authority, ADR 8487), `cid-system-info-agrees-with-the-cmap` at part 4 (its
+   program names a third collection; at 2b the program's `ROS` settles it, ADR 8486),
    `font-programs-embedded`'s shapes, the TrueType route), `spot-colourants-appear-in-the-colorants-dictionary`
    with no Separation of its own, `graphics-state-blend-modes-are-defined`, `no-reference-xobjects`,
-   `normal-appearance-shape`, the `to-unicode` rows at 2u, `role-map-terminates-at-a-standard-type`
+   `normal-appearance-shape`, `role-map-terminates-at-a-standard-type`
    at 2a. The catalogue entry of each says what its remedy would be.
 
 The other corpora — pdf.js's test documents and `doc/corpora`'s four collections, files real

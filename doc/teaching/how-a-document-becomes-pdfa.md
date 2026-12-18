@@ -356,7 +356,8 @@ ADR 8437; the fence's own exceptions are a closed list of edits under which no m
 latest an inline image's LZW data written as Flate inside its `BI` … `EI`, ADR 8453),
 `NotBuiltYet` (the converter owes it; `NotBuiltYetFrom` is the same *no* carrying the `Cause` —
 the font, syntax, XMP or PNG reader's own error the step stopped on — which the report names on a
-line under the sentence, ADR 6653), `NotThisTarget` (no conforming file exists for this target),
+line under the sentence, ADR 6653), `NotThisTarget` (no conforming file exists for this target: a Level U font showing a code the
+file states no character for is one, since Level B asks nothing of extraction, ADR 8485),
 `Declined` (the caller asked for the refusal, as `--no-substitute` does, or left untaken the profile
 key that lifts it: the census row of a page tree node stating no `/Kids`, declined until the profile
 takes `recovered-structure`, ADR 7294) and `AwaitingTool` (this
@@ -430,7 +431,7 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333, ADR 8437 and ADR 8453.
+8333, ADR 8437, ADR 8453 and ADR 8485.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

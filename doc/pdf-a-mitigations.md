@@ -1965,6 +1965,11 @@ ISO 19005-2 6.2.11.3.1, ISO 19005-4 6.2.10.3.1 · all six · **built where this 
   supplement, so no glyph and no extracted character moves; what the paragraphs below call a
   relabelling is a relabelling of a statement nothing consults there. Where the collection *is*
   read, they stand.
+- **Built, from the program** — where the collection is read, the `CIDFont` is still restated as
+  the `CMap`'s when it embeds a CID-keyed CFF program whose `ROS` names the `CMap`'s registry and
+  ordering: §9.7.4.2 has the program identify the collection and the dictionary's entry copied from
+  it, so the entry restated is the program's own (ADR 8486). veraPDF's `6-2-11-3-1-t01-fail-a` and
+  `-b` convert at 2b; the part 4 pair keep the refusal, their program naming a third collection.
 - **Built, the supplement alone** — where the two name one registry and ordering and only the
   `CIDFont`'s supplement is above the `CMap`'s, a predefined `CMap`'s collection read from its
   published program, the descendant is given the `CMap`'s supplement, embedded program or not, and
@@ -2317,7 +2322,9 @@ ISO 19005-2 6.2.11.3.3, ISO 19005-4 6.2.10.3.3 · all six · **built** as `suppl
 
 - **Mitigation** — `supply` (section 0.2). The stream's `/WMode` and the CMap program's own write
   mode disagree, and between them they decide whether the text runs down the page or across it. The
-  converter cannot choose; a person looking at one rendered page can, in a second.
+  converter cannot choose; a person looking at one rendered page can, in a second. The file does not
+  choose either: Table 118 makes the entry a copy of the program's value and §9.7.4.3 has the entry
+  select vertical writing, and no third statement of the mode is in the witnesses (ADR 8487).
 - **By target** — none.
 - **From a configuration** — `remedy = "supply"` with `write-mode = "stream" | "program"`. An
   archive of vertical Japanese text can answer this once for a whole producer's output, which is
@@ -2337,6 +2344,11 @@ rewrite
   proved code by code (ADR 2294). The code is left unmapped, which part 4 admits outright, its
   mapping being a recommendation there; part 2 at Level U and A admits it only where no content
   stream showed the code.
+- **Where the file states no character** for a shown code — a name no list maps, a code reaching
+  its glyph by no name, a composite font's CID — and the embedded program carries no Unicode `cmap`
+  subtable, the refusal is `not-this-target`: §9.10.2 ends "there is no way to determine what the
+  character code represents", so nothing built reaches Level U and 2b remains (ADR 8485; veraPDF's
+  eight 6.2.11.7.2 witnesses). With such a subtable it is `not-built-yet`, the reverse reading owed.
 - **By target** — 2b states no Unicode rule.
 - **From a configuration** — nothing: the removal states nothing about any character.
 - **Witnesses** — 26 of the 32 pdf.js documents part 4 refused on it convert, page 1 within one

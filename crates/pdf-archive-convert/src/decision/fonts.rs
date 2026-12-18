@@ -84,10 +84,15 @@ const DESCENDANT_WRITTEN: &str = "a Type 0 font in this file named no CIDFont, a
 const COLLECTION_RESTATED: &str = "an embedded CIDFont in this file named a character collection \
      its CMap did not, and now names the CMap's. ISO 32000-2 \u{a7}9.7.4.2 selects an embedded \
      program's glyphs through its CIDToGIDMap or its own charset, not through the collection, and \
-     the font is restated only where this reader consults the collection for nothing - no CID to \
+     the font is restated where this reader consults the collection for nothing - no CID to \
      Unicode table, vertical forms or glyph classes of either collection - so no glyph and no \
      character extracted changes. What changes is the CIDFont's statement of which collection \
-     its CIDs are numbered in. A CIDFont naming its CMap's registry and ordering under a later \
+     its CIDs are numbered in. Where this reader does read the collection, the font is restated \
+     only when its embedded CID-keyed program states the CMap's registry and ordering itself, \
+     the statement \u{a7}9.7.4.2 says the CIDFont's entry should be copied from: no glyph \
+     changes, and a reader that read the CIDFont's label now reads the collection the glyphs \
+     are defined in, so the characters it extracts through that collection, and its vertical \
+     forms, are now the program's collection's. A CIDFont naming its CMap's registry and ordering under a later \
      supplement, embedded or not, is given the CMap's supplement, which ISO 32000-2 Table 114 \
      says shall not be used in determining compatibility and which no reading takes";
 
@@ -203,8 +208,9 @@ pub(super) const REMEDIES: &[Remedy] = &[
     },
     // ISO 19005-2 section 6.2.11.3.1, ISO 19005-4 section 6.2.10.3.1, as the agreed erratum
     // corrects them: the CIDFont's collection restated as its CMap's where this reader reads it
-    // for nothing, its supplement alone wherever only the supplement disagrees, and refused by
-    // `super::super::collections`'s sentence elsewhere (ADRs 2717, 3582).
+    // for nothing or where the embedded program's own `ROS` states the CMap's, its supplement
+    // alone wherever only the supplement disagrees, and refused by
+    // `super::super::collections`'s sentence elsewhere (ADRs 2717, 3582, 8486).
     // ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2 through §9.7.6.1's Table 119:
     // a Type 0 font naming no `CIDFont` that this reader draws nothing for is given one that draws
     // nothing, and every other is refused by `super::super::fonts::no_descendant`'s sentences
@@ -543,9 +549,11 @@ const A_CMAP_IS_THE_ENCODING: &str = "a CMap is what maps a composite font's cha
 /// statements to be one value without saying which stands when they are not (`doc/adr/6301`).
 const WRITE_MODE_DISAGREEMENT: &str = "this CMap stream's WMode entry and the write mode the \
      CMap program itself states disagree, and between them they decide whether the text runs \
-     down the page or across it. ISO 32000-2's Table 118 asks the entry to be the program's own \
-     value and says nothing of which one stands when they differ, so nothing in the file says \
-     which statement is the mistake, and this reader refuses such a font rather than choose. A \
+     down the page or across it. ISO 32000-2 names each as the authority once: Table 118 asks \
+     the entry to be the program's own value, and \u{a7}9.7.4.3 says vertical writing is \
+     selected by the WMode entry in the CMap dictionary. Nothing else in the file states the \
+     mode, so nothing says which statement is the mistake, and this reader refuses such a font \
+     rather than choose (doc/adr/8487). A \
      configuration that answers this site with remedy = \"supply\" and write-mode = \"program\" \
      or \"stream\" names the statement its producer meant, and the other is restated to agree \
      with it (doc/adr/1286)";

@@ -54,11 +54,17 @@ fn int5(value: usize) -> Vec<u8> {
 /// A CID-keyed program of two glyphs: glyph 0, CID 0, a 700 by 700 box under FD 1, whose Private
 /// DICT states `nominalWidthX` 500; glyph 1, CID 1, a 500 by 600 box under FD 0. `FDSelect` in
 /// format 3, the charset in format 0.
+fn program() -> Vec<u8> {
+    program_stating(b"Adobe", b"Identity")
+}
+
+/// [`program`] with its `ROS` naming `registry` and `ordering` (Adobe Technical Note #5176,
+/// Table 10).
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "a fixture builder: every offset is a few hundred bytes"
 )]
-fn program() -> Vec<u8> {
+pub(super) fn program_stating(registry: &[u8], ordering: &[u8]) -> Vec<u8> {
     // `100 100 100 rmoveto 700 hlineto 700 vlineto -700 hlineto endchar`: width 600.
     let notdef: &[u8] = &[239, 239, 239, 21, 249, 80, 6, 249, 80, 7, 253, 80, 6, 14];
     // `500 50 0 rmoveto 500 hlineto 600 vlineto -500 hlineto endchar`: width 500.
@@ -67,7 +73,7 @@ fn program() -> Vec<u8> {
     ];
     let header = [1u8, 0, 4, 4];
     let names = index(&[b"F"]);
-    let strings = index(&[b"Adobe", b"Identity"]);
+    let strings = index(&[registry, ordering]);
     let gsubrs = vec![0u8, 0];
     let charset = [0u8, 0, 1];
     let fd_select = [3u8, 0, 2, 0, 0, 1, 0, 1, 0, 0, 2];

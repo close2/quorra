@@ -621,8 +621,9 @@ pub enum Supplied {
     ///
     /// ISO 19005-2 section 6.2.11.3.3 and ISO 19005-4 section 6.2.10.3.3 require a `CMap` stream's
     /// `/WMode` to be the value its program states, and ISO 32000-2 Table 118 already asks the
-    /// dictionary's entry to be the program's own value. Between them the two decide whether the text runs across the page or down it, and nothing
-    /// in the file says which statement is the mistake. A person looking at one rendered page can
+    /// dictionary's entry to be the program's own value, while §9.7.4.3 has the dictionary's entry
+    /// select vertical writing. Between them the two decide whether the text runs across the page
+    /// or down it, and nothing in the file says which statement is the mistake (`doc/adr/8487`). A person looking at one rendered page can
     /// tell; the operator states it once for a producer's output, and every value written is one
     /// the file already held (`doc/adr/1286`).
     WriteMode(WriteModeSource),

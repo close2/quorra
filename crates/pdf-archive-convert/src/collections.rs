@@ -21,8 +21,19 @@
 //! descriptor states no `/FD`, and neither the old nor the new registry and ordering is one this
 //! reader holds a table or vertical forms for — or the two name the same collection — the
 //! `CIDFont`'s entry is read by nothing this reader draws or extracts, and it is restated as the
-//! `CMap`'s. Every other font keeps the refusal, by the sentence that says which condition it
-//! failed.
+//! `CMap`'s.
+//!
+//! **Where this reader does read it, the embedded program can still settle it** (ADR 8486).
+//! §9.7.4.2:
+//!
+//! > The CIDFont program identifies the character collection by a CIDSystemInfo dictionary, which
+//! > should be copied into the PDF CIDFont dictionary.
+//!
+//! A CID-keyed CFF program states its collection in its Top DICT's `ROS` (Adobe Technical Note
+//! #5176, Table 10). Where that names the `CMap`'s registry and ordering, the `CIDFont`'s entry is
+//! a copy that does not match its source, and the `CMap`'s collection is the program's own: it is
+//! restated, and a reading of the collection afterwards reads the one the glyphs are defined in.
+//! Every other font keeps the refusal, by the sentence that says which condition it failed.
 //!
 //! **Where the two already name one registry and ordering, only the supplement moves, and it moves
 //! for every font.** The supplement is the one entry no reading takes, embedded program or not,
@@ -131,6 +142,7 @@ pub(super) fn restated(
                     matches!(document.get_key(&cmap.dict, "WMode").as_integer(), Some(1));
                 if (old.is_none() || old != new)
                     && !unread(document, descendant, &old, &new, vertical)
+                    && !program_states(document, descendant, &new)
                 {
                     return Err(Because::NotBuiltYet(READ_BY_THIS_READER));
                 }
@@ -207,6 +219,48 @@ fn unread(
         })
     };
     !read(old) && !read(new)
+}
+
+/// Whether `descendant` embeds a CID-keyed CFF program — under `/FontFile3`, bare or as an
+/// `OpenType` font's `CFF ` table — whose `ROS` names `new`'s registry and ordering: the statement
+/// §9.7.4.2 says the `CIDFont`'s entry should be copied from.
+fn program_states(document: &Document, descendant: &Dictionary, new: &Collection) -> bool {
+    let Some((registry, ordering)) = new else {
+        return false;
+    };
+    let descriptor = document.get_key(descendant, "FontDescriptor");
+    let Some(descriptor) = descriptor.as_dict() else {
+        return false;
+    };
+    let Object::Stream(program) = document.get_key(descriptor, "FontFile3") else {
+        return false;
+    };
+    document
+        .decoded_stream_data(&program)
+        .and_then(|bytes| program_collection(&bytes))
+        .is_some_and(|(stated_registry, stated_ordering)| {
+            stated_registry == registry.as_bytes() && stated_ordering == ordering.as_bytes()
+        })
+}
+
+/// The registry and ordering a CFF program's `ROS` states, as the bytes of its two strings.
+fn program_collection(bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    use skrifa::raw::ps::cff::dict::{Entry, entries};
+    use skrifa::raw::{FontRead as _, TableProvider as _};
+    let cff = match skrifa::FontRef::new(bytes) {
+        Ok(face) => face.cff().ok()?,
+        Err(_) => skrifa::raw::tables::cff::Cff::read(skrifa::raw::FontData::new(bytes)).ok()?,
+    };
+    let top = cff.top_dicts().get(0)?;
+    entries(top, None).find_map(|entry| match entry {
+        Ok(Entry::Ros {
+            registry, ordering, ..
+        }) => Some((
+            cff.string(registry)?.to_vec(),
+            cff.string(ordering)?.to_vec(),
+        )),
+        _ => None,
+    })
 }
 
 /// The `CMap`'s `/CIDSystemInfo`, written as a dictionary of its three entries' values.

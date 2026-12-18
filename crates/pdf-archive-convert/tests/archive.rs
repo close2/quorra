@@ -5838,10 +5838,12 @@ fn a_shown_code_nothing_in_the_file_maps_refuses_the_row_by_name() {
     // `doc/pdf-a-conversion-limits.md` section 4.3: a code whose meaning is not derivable is a
     // refusal rather than an invention. `g471` is a subsetter's label the Adobe Glyph List's
     // algorithm reads nothing from, and the producer's map is silent on it (ADR 5944).
+    // Nothing else in the file states a character for it, so Level U is out of reach and the
+    // refusal is not this target's (`doc/adr/8485`).
     let source = a_type1_font_mapping_one_of_two_codes_with("g471");
     let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
     let decided = decision(&report, "fonts/to-unicode-maps-every-shown-code");
-    let Decision::Refused(Because::NotBuiltYet(why)) = &decided else {
+    let Decision::Refused(Because::NotThisTarget(why)) = &decided else {
         panic!("a private glyph name derives nothing: {decided:?}");
     };
     assert!(why.contains("neither the Adobe Glyph List"), "{why}");
@@ -6000,7 +6002,7 @@ fn a_type_three_fonts_shown_code_nothing_maps_refuses_the_row_by_name() {
     let source = a_type_three_font_mapping_one_of_two_codes_with("C66");
     let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
     let decided = decision(&report, "fonts/to-unicode-maps-every-shown-code");
-    let Decision::Refused(Because::NotBuiltYet(why)) = &decided else {
+    let Decision::Refused(Because::NotThisTarget(why)) = &decided else {
         panic!("a private glyph name derives nothing: {decided:?}");
     };
     assert!(why.contains("neither the Adobe Glyph List"), "{why}");
@@ -6050,7 +6052,7 @@ fn a_type_three_font_is_refused_for_its_unlisted_name_rather_than_for_being_unlo
     let source = a_type_three_font_naming("g4711");
     let row = "fonts/to-unicode-values-are-usable";
     let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
-    let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, row) else {
+    let Decision::Refused(Because::NotThisTarget(because)) = decision(&report, row) else {
         panic!(
             "a private glyph name derives nothing: {:?}",
             decision(&report, row)
@@ -6100,14 +6102,16 @@ fn a_type_three_fonts_digit_names_state_no_character_and_the_row_is_refused_by_n
     // the producer gave its `/CharProcs` entries (§9.6.4), which say which procedure draws and
     // not which character it stands for. The clause's last sentence lets a processor choose a
     // character to extract, which is not a statement a file may carry as its producer's
-    // (`doc/adr/5974`), so the row is refused with the sentence naming that absence.
+    // (`doc/adr/5974`), so the row is refused with the sentence naming that absence — as not this
+    // target, since nothing built could reach Level U from it and Level B asks nothing of
+    // extraction (`doc/adr/8485`).
     let (report, output) = convert(
         &a_type_three_font_with_digit_names(),
         Target::Two(Level::U),
         Authorisations::default(),
     );
     let row = "fonts/to-unicode-present";
-    let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, row) else {
+    let Decision::Refused(Because::NotThisTarget(because)) = decision(&report, row) else {
         panic!(
             "a procedure's name derives nothing: {:?}",
             decision(&report, row)
@@ -6136,8 +6140,9 @@ fn a_type_three_fonts_digit_names_state_no_character_and_the_row_is_refused_by_n
 fn a_composite_font_is_refused_for_its_kind_rather_than_for_a_missing_glyph_name() {
     // The `Identity` ordering is none of the four character collections ISO 19005-2 section
     // 6.2.11.7.2's third exemption names, so this font needs a `/ToUnicode` CMap and has none.
-    // It cannot have one derived: §9.7.4.2 makes its codes select a CID, which is an index into
-    // the glyphs of the font that defined it and says nothing about any character.
+    // §9.7.4.2 makes its codes select a CID, which is an index into the glyphs of the font that
+    // defined it and says nothing about any character; what can is the program's own Unicode
+    // subtable, read back from the glyph, and that reading is not built.
     //
     // **The sentence is what this test is for.** The font shows CID 1, whose code fits in a
     // byte, so a rule written about the *width* of a code lets a composite font through to a
@@ -6179,9 +6184,11 @@ fn a_composite_font_is_refused_for_its_kind_rather_than_for_a_missing_glyph_name
             decision(&report, row)
         );
     };
+    // Liberation Sans carries a (3, 1) subtable, which states a character for the glyph each CID
+    // reaches, so the refusal names that reading as the route not built (`doc/adr/8485`).
     assert!(
-        because.contains("this font is a composite one"),
-        "and the refusal is about the font's kind: {because}"
+        because.contains("cmap subtable keyed by Unicode"),
+        "and the refusal is about what the composite font's program states: {because}"
     );
     assert!(
         !because.contains("selects its glyph without a name"),
@@ -20337,6 +20344,8 @@ mod cid_cff_notdef_glyph;
 mod cid_keyed_by_map;
 #[path = "archive/cid_notdef_glyph.rs"]
 mod cid_notdef_glyph;
+#[path = "archive/collection_from_program.rs"]
+mod collection_from_program;
 #[path = "archive/derived_converted.rs"]
 mod derived_converted;
 #[path = "archive/notdef_glyph.rs"]

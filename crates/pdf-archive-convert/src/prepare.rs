@@ -2110,6 +2110,7 @@ impl Prepared {
         // fonts that need a CMap is the set it named, every one of them.
         let to_unicode = asked(wanted(Rewrite::ToUnicode), || {
             unicode_fonts(input)
+                .map_err(Because::NotBuiltYet)
                 .and_then(|fonts| {
                     to_unicode::derive(
                         document,
@@ -2120,7 +2121,6 @@ impl Prepared {
                         &mut spare,
                     )
                 })
-                .map_err(Because::NotBuiltYet)
         });
         // **Prepared after the removal and from it**, for the reason the composed pages are:
         // section 6.3.3's population is the annotations the *output* holds, and section 6.3.1's

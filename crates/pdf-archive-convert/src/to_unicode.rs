@@ -70,6 +70,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::{Document, serialize::flate_encode};
 
 use super::COMPRESSION_LEVEL;
+use super::decision::Because;
 use super::prepare::Spare;
 
 mod placeholders;
@@ -104,8 +105,10 @@ pub(super) struct DerivedMaps {
 ///
 /// # Errors
 ///
-/// The reason no `CMap` could be derived, which becomes the reason the requirements it would have
-/// answered are refused with. **All or nothing across the document**: a file whose second font is
+/// The refusal the requirements a `CMap` would have answered take: `NotThisTarget` where the file
+/// states no character for a code it shows and Level U is out of reach whatever is built,
+/// `NotBuiltYet` where a route this converter lacks, or a resource it ran out of, stopped it
+/// (ADR 8485). **All or nothing across the document**: a file whose second font is
 /// underivable is refused rather than half-converted, because the requirement is stated of every
 /// font and a file meeting it for one of two has not met it.
 pub(super) fn derive(
@@ -115,9 +118,9 @@ pub(super) fn derive(
     target: Target,
     as_read: bool,
     spare: &mut Spare,
-) -> Result<DerivedMaps, &'static str> {
+) -> Result<DerivedMaps, Because> {
     if fonts.is_empty() {
-        return Err(NO_FONT_NAMED);
+        return Err(Because::NotBuiltYet(NO_FONT_NAMED));
     }
     // The appearances the conversion constructs are walked with the pages, because the codes a
     // field's value shows in a `/DR` font are codes the written file shows in it (ADR 6629).
@@ -148,7 +151,7 @@ pub(super) fn derive(
         // strings were read, in which case the set is a prefix and a CMap built on it would be
         // silently short.
         let derived = used
-            .ok_or(CODES_NOT_KNOWN)
+            .ok_or(Because::NotBuiltYet(CODES_NOT_KNOWN))
             .and_then(|used| derive_one(document, used))
             .map(|mapping| cmap_stream(&mapping));
         let stream = match derived {
@@ -157,7 +160,9 @@ pub(super) fn derive(
                 restated(document, *id, used, selected.contains(id), target, as_read).ok_or(why)?
             }
         };
-        let at = spare.take(document).ok_or(NO_SPARE_OBJECT)?;
+        let at = spare
+            .take(document)
+            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
         maps.written.insert(at, stream);
         maps.at.insert(*id, at);
     }
@@ -241,12 +246,12 @@ fn without_placeholders_as_read(
 fn derive_one(
     document: &Document,
     used: &pdf_archive::survey::SelectedFont,
-) -> Result<BTreeMap<u8, String>, &'static str> {
+) -> Result<BTreeMap<u8, String>, Because> {
     if subtype_is(document, &used.dict, b"Type0") {
         // Asked of the font rather than of its codes: see the module comment's second section.
-        return Err(NOT_A_SIMPLE_FONT);
+        return Err(nothing_stated(document, &used.dict, NOT_A_SIMPLE_FONT));
     }
-    let naming = Naming::of(document, used)?;
+    let naming = Naming::of(document, used).map_err(Because::NotBuiltYet)?;
     let stated = producer_map(document, &used.dict);
     let mut out = BTreeMap::new();
     for text in used.shown.keys() {
@@ -254,7 +259,7 @@ fn derive_one(
             let Ok(byte) = u8::try_from(code.value()) else {
                 // §9.10.3 writes a simple font's codes as one byte. The kind was asked above, so
                 // reaching this is a font that says it is simple and decodes like a composite one.
-                return Err(NOT_A_SIMPLE_FONT);
+                return Err(nothing_stated(document, &used.dict, NOT_A_SIMPLE_FONT));
             };
             if let Some(kept) = stated
                 .as_ref()
@@ -263,14 +268,74 @@ fn derive_one(
                 out.insert(byte, kept);
                 continue;
             }
-            let name = naming.name(code).ok_or(NO_GLYPH_NAME)?;
-            out.insert(byte, characters_for(name).ok_or(NAME_NOT_LISTED)?);
+            let name = naming
+                .name(code)
+                .ok_or_else(|| nothing_stated(document, &used.dict, NO_GLYPH_NAME))?;
+            let characters = characters_for(name)
+                .ok_or_else(|| nothing_stated(document, &used.dict, NAME_NOT_LISTED))?;
+            out.insert(byte, characters);
         }
     }
     if out.is_empty() {
-        return Err(CODES_NOT_KNOWN);
+        return Err(Because::NotBuiltYet(CODES_NOT_KNOWN));
     }
     Ok(out)
+}
+
+/// The refusal a shown code that derives no character takes, `why` being the reason it derived
+/// none.
+///
+/// §9.10.2 closes its methods with "there is no way to determine what the character code
+/// represents", so where the file states nothing else about the code no implementation reaches
+/// Level U, and Level B, which asks nothing of text extraction, is the target that remains
+/// (ADR 8485). The one other statement a file can hold is a `cmap` subtable of the embedded
+/// program keyed by Unicode, which names a character for every glyph it reaches: where the program
+/// carries one, reading the code's glyph back through it is the route not built.
+fn nothing_stated(document: &Document, font: &Dictionary, why: &'static str) -> Because {
+    if program_maps_unicode(document, font) {
+        Because::NotBuiltYet(PROGRAM_CMAP_NOT_READ)
+    } else {
+        Because::NotThisTarget(why)
+    }
+}
+
+/// Whether the program `font` embeds — its descendant's, for a `Type0` font — carries a `cmap`
+/// subtable keyed by Unicode: platform 0, or platform 3 with encoding 1 or 10.
+fn program_maps_unicode(document: &Document, font: &Dictionary) -> bool {
+    use skrifa::raw::TableProvider as _;
+    use skrifa::raw::tables::cmap::PlatformId;
+    let descendant = document
+        .get_key(font, "DescendantFonts")
+        .as_array()
+        .and_then(<[Object]>::first)
+        .map(|first| document.resolve(first));
+    let holder = descendant
+        .as_ref()
+        .and_then(|held| held.as_dict())
+        .unwrap_or(font);
+    let descriptor = document.get_key(holder, "FontDescriptor");
+    let Some(descriptor) = descriptor.as_dict() else {
+        return false;
+    };
+    ["FontFile2", "FontFile3"].iter().any(|key| {
+        let Object::Stream(program) = document.get_key(descriptor, key) else {
+            return false;
+        };
+        let Some(bytes) = document.decoded_stream_data(&program) else {
+            return false;
+        };
+        let Ok(face) = skrifa::FontRef::new(&bytes) else {
+            return false;
+        };
+        face.cmap().is_ok_and(|cmap| {
+            cmap.encoding_records().iter().any(|record| {
+                matches!(
+                    (record.platform_id(), record.encoding_id()),
+                    (PlatformId::Unicode, _) | (PlatformId::Windows, 1 | 10)
+                )
+            })
+        })
+    })
 }
 
 /// Where a font's referenced codes get the glyph names §9.10.2's second method looks up.
@@ -602,7 +667,8 @@ const NOT_A_SIMPLE_FONT: &str = "this font is a composite one, so its codes sele
      than a glyph name — and ISO 32000-2 \u{a7}9.7.4.2 makes a CID an index into the glyphs of \
      the font that defined it, which says nothing about any character. ISO 19005-2 section \
      6.2.11.7.2 exempts the four registered collections outright; outside them there is no \
-     evidence in the file to derive from";
+     evidence in the file to derive from. PDF/A-2b asks nothing of text extraction and PDF/A-4 \
+     states the same rule as a recommendation";
 
 /// Why a code with no glyph name derives nothing.
 const NO_GLYPH_NAME: &str = "ISO 32000-2 \u{a7}9.10.2's second method maps a code to a glyph name \
@@ -610,7 +676,15 @@ const NO_GLYPH_NAME: &str = "ISO 32000-2 \u{a7}9.10.2's second method maps a cod
      without a name — a symbolic TrueType font reaching its cmap by code is the usual shape, and \
      a Type 3 font whose Differences array does not describe the code is the other. What that \
      code means is not stated anywhere in this file, and manufacturing it would manufacture the \
-     evidence Level U exists to require";
+     evidence Level U exists to require. PDF/A-2b asks nothing of text extraction and PDF/A-4 \
+     states the same rule as a recommendation";
+
+/// Why a code whose glyph the program's own Unicode `cmap` names a character for derives nothing
+/// yet (ADR 8485).
+const PROGRAM_CMAP_NOT_READ: &str = "one of this font's referenced codes reaches its glyph by no \
+     name the Adobe Glyph List maps, and the font's embedded program carries a cmap subtable keyed \
+     by Unicode, which states a character for each glyph it reaches. Reading a code's glyph back \
+     through that subtable is a derivation this conversion has not built (doc/adr/8485)";
 
 /// Why a code whose glyph name is nobody's derives nothing.
 ///
