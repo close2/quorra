@@ -85,6 +85,11 @@ const ARITHMETIC: [&str; 9] = [
 /// with the same size are two entries.
 const READ: &[(&str, &str, &str)] = &[
     (
+        "pdf-model/src/xfa/bmp.rs",
+        "reserved",
+        "bounded: four bytes a pixel, the pixels refused past the caller's max_pixels in info() and the rows checked inside the data just above (bmp.rs:186)",
+    ),
+    (
         "pdf-model/src/xfa/generated/drawing/picture.rs",
         "size",
         "bounded: the PNG decoder's output buffer, refused past budget = MAX_SAMPLES * 4 bytes just above (picture.rs:195)",

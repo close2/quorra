@@ -594,3 +594,10 @@ path = "fuzz_targets/assembly.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "xfa_bmp"
+path = "fuzz_targets/xfa_bmp.rs"
+test = false
+doc = false
+bench = false

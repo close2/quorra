@@ -72,6 +72,7 @@ use pdf_render::{
     LineJoin, Paint, Path, PathCommand, Point, Ramp, Shading, ShadingKind, Stroke as Pen,
     Transform,
 };
+use pdf_syntax::RepairClass;
 use xfa_form::layout::{CaptionGraphic, Cut, Node, PlacedImage, Rect};
 use xfa_form::template::{
     Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, Outline, Rgb, Shade, Slope, Stroke,
@@ -106,7 +107,7 @@ const SELECTED: Rgb = [204, 204, 204];
 /// Draws `node`'s border, its widget's border and check box, an open list's selected rows, its image, its barcode and its
 /// figure into `list`, on a page `height` points tall, under `place`, the node's turn in user
 /// space (pages 55 and 732), and returns why its image or its barcode was not drawn where it was
-/// not.
+/// not, and the repairs decoding its images made.
 ///
 /// # Errors
 ///
@@ -116,11 +117,12 @@ pub(super) fn node(
     node: &Node,
     height: f64,
     place: Transform,
-) -> Result<Option<String>, DisplayListError> {
+) -> Result<Painted, DisplayListError> {
     let mut painter = Painter {
         list,
         flip: Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, narrow(height)).then(place),
         place,
+        repaired: Vec::new(),
     };
     if let Some(border) = &node.border {
         painter.border(border, node.extent, node.cut)?;
@@ -162,15 +164,29 @@ pub(super) fn node(
     if let Some(figure) = &node.figure {
         painter.figure(figure, node.content)?;
     }
-    Ok(refused)
+    Ok(Painted {
+        refused,
+        repaired: painter.repaired,
+    })
+}
+
+/// What [`node`] did not draw, and what it repaired to draw the rest.
+#[derive(Debug)]
+pub(super) struct Painted {
+    /// Why its image or its barcode was not drawn, where one was not.
+    pub(super) refused: Option<String>,
+    /// The repairs decoding its images made, each as its class.
+    pub(super) repaired: Vec<&'static RepairClass>,
 }
 
 /// Where the commands go, the map from the layout's coordinates into user space they are drawn
-/// under, and the node's turn in user space, which that map ends with.
+/// under, the node's turn in user space, which that map ends with, and the repairs its images'
+/// decoding made.
 struct Painter<'a> {
     list: &'a mut DisplayList,
     flip: Transform,
     place: Transform,
+    repaired: Vec<&'static RepairClass>,
 }
 
 /// One stroke of a pen: how far left of the path it lies, how wide it is, and its colour.
@@ -209,6 +225,7 @@ impl Painter<'_> {
     /// Decodes `image` and draws it where its `aspect` places it in its region (pages 750–751).
     fn image(&mut self, image: &PlacedImage, height: f64) -> Result<(), String> {
         let decoded = picture::decoded(&image.content)?;
+        self.repaired.extend(decoded.repaired);
         let at = picture::placed(image.content.aspect, decoded.actual, image.region);
         // The unit square, its top row at y = 1, onto the placed rectangle in user space.
         self.list.push(Command::Image {

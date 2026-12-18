@@ -1658,7 +1658,11 @@ impl Run<'_> {
             parent: Some(parent),
             extent: Rect::default(),
             content: Rect::default(),
-            visible: object.presence == Presence::Visible,
+            // Page 68: inner containers "inherit the outer container's restricted behavior
+            // regardless of their presence values", so what an invisible container holds takes
+            // its space and is not drawn either.
+            visible: object.presence == Presence::Visible
+                && self.nodes.get(parent).is_some_and(|outer| outer.visible),
             text: Vec::new(),
             border: object.box_model.border.clone(),
             figure: object.figure.cloned(),

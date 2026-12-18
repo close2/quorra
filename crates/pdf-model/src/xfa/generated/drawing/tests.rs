@@ -598,7 +598,9 @@ fn field(widget: Option<WidgetFrame>, image: Option<PlacedImage>) -> (DisplayLis
         barcode: None,
         turn: None,
     };
-    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
+    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY)
+        .expect("drawn")
+        .refused;
     (list, refused)
 }
 
@@ -818,7 +820,9 @@ fn barcode(symbol: Result<Vec<Rect>, BarcodeRefusal>) -> (DisplayList, Option<St
         }),
         turn: None,
     };
-    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
+    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY)
+        .expect("drawn")
+        .refused;
     (list, refused)
 }
 
@@ -880,4 +884,38 @@ fn a_refused_barcode_draws_nothing_and_says_why() {
     let (list, refused) = barcode(Err(refusal.clone()));
     assert_eq!(list.commands().len(), 0);
     assert_eq!(refused, Some(refusal.to_string()));
+}
+
+/// A 2 by 1 BMP (`BITMAPINFOHEADER`, 24 bits a pixel), red then green, stating no resolution,
+/// whose file header states `bfOffBits` as `offset`.
+fn bmp(offset: u32) -> String {
+    let mut bytes = b"BM".to_vec();
+    for word in [62_u32, 0, offset, 40, 2, 1] {
+        bytes.extend(word.to_le_bytes());
+    }
+    // biPlanes 1, biBitCount 24, then BI_RGB, biSizeImage, both resolutions and both counts 0.
+    bytes.extend([1, 0, 24, 0]);
+    bytes.extend([0; 24]);
+    // Blue, green and red of each pixel, and two bytes of padding to the row's four-byte end.
+    bytes.extend([0, 0, 255, 0, 255, 0, 0, 0]);
+    encoded(&bytes)
+}
+
+/// A BMP is decoded as its structures say, its size at `actual` the module's 72 samples an inch
+/// where it states no resolution, and a stated `bfOffBits` of 0 is read as a packed bitmap and
+/// named as the repair it is (ADRs 8637, 8638).
+#[test]
+fn a_bmp_is_drawn_and_an_offset_of_zero_is_a_repair_said() {
+    for (offset, repaired) in [(54, None), (0, Some("model/xfa-bmp-offset-zero"))] {
+        let mut content = image(Aspect::Actual, bmp(offset)).content;
+        content.content_type = Some("image/bmp".to_owned());
+        let decoded = super::picture::decoded(&content).expect("decoded");
+        assert_eq!(decoded.actual, (2.0, 1.0));
+        assert_eq!(
+            *decoded.image.data,
+            [255, 0, 0, 255, 0, 255, 0, 255],
+            "red then green, opaque"
+        );
+        assert_eq!(decoded.repaired.map(|class| class.name), repaired);
+    }
 }

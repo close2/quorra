@@ -6,8 +6,9 @@
 //! signature before the `contentType`, which page 751 allows: "the application is free to
 //! override the supplied value if upon examining the image data it determines that the image data
 //! is of a different type". A JPEG is decoded by the confined worker every `DCTDecode` image goes
-//! through ([`pdf_sandbox::decode`]); a PNG by the `png` crate under a byte budget. Every other
-//! kind is refused by its name, and so are:
+//! through ([`pdf_sandbox::decode`]); a PNG by the `png` crate under a byte budget; a BMP by
+//! [`crate::xfa::bmp`] under the same bound of samples (ADR 8637). Every other kind is refused by
+//! its name, and so are:
 //!
 //! - an `href`: page 751 leaves the schemes to the implementation, and this one supports none —
 //!   the renderer names no path and opens no connection (CLAUDE.md's sandbox), so an external
@@ -22,13 +23,14 @@
 //! the page says a `width` or `height` image "may overflow".
 //!
 //! **A choice**: the dimensions `actual` reads are the samples at the resolution the image states
-//! — a JFIF density or a PNG `pHYs` — and at 72 samples an inch, one a point, where it states
+//! — a JFIF density, a PNG `pHYs` or a BMP's `biXPelsPerMeter` — and at 72 samples an inch, one a point, where it states
 //! none; the page names the dimensions without saying where an image that stores no resolution
 //! keeps them.
 
 use std::sync::Arc;
 
 use pdf_render::{Image, SampleAlpha, SampleLayout};
+use pdf_syntax::RepairClass;
 use xfa_form::layout::Rect;
 use xfa_form::template::{Aspect, ImageContent, Transfer};
 
@@ -42,6 +44,8 @@ pub(super) struct Decoded {
     pub(super) image: Image,
     /// Its width and height in points at the resolution it states.
     pub(super) actual: (f64, f64),
+    /// The repair its decoding made, for the page's caller to record.
+    pub(super) repaired: Option<&'static RepairClass>,
 }
 
 /// Decodes `content`'s image data, or says why not.
@@ -74,6 +78,8 @@ pub(super) fn decoded(content: &ImageContent) -> Result<Decoded, String> {
         jpeg(&bytes)
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(&bytes)
+    } else if bytes.starts_with(b"BM") {
+        bmp(&bytes)
     } else {
         Err(format!(
             "holds an image of type {}, which this program does not decode",
@@ -166,6 +172,7 @@ fn jpeg(bytes: &[u8]) -> Result<Decoded, String> {
     Ok(Decoded {
         actual: points((width, height), resolution),
         image: raster(width, height, jpeg.samples, SampleAlpha::Shape),
+        repaired: None,
     })
 }
 
@@ -229,6 +236,22 @@ fn png(bytes: &[u8]) -> Result<Decoded, String> {
     Ok(Decoded {
         actual: points((frame.width, frame.height), resolution),
         image: raster(frame.width, frame.height, rgba, alpha),
+        repaired: None,
+    })
+}
+
+/// A BMP decoded into RGBA, no more than [`MAX_SAMPLES`] pixels.
+fn bmp(bytes: &[u8]) -> Result<Decoded, String> {
+    let bitmap =
+        crate::xfa::bmp::decode(bytes, MAX_SAMPLES).map_err(|error| format!("holds {error}"))?;
+    // not a repair: the module's choice, one sample a point where the image states no resolution.
+    let resolution = bitmap.resolution.unwrap_or((72.0, 72.0));
+    Ok(Decoded {
+        actual: points((bitmap.width, bitmap.height), resolution),
+        repaired: bitmap
+            .offset_unstated
+            .then_some(&crate::repair::XFA_BMP_OFFSET_ZERO),
+        image: raster(bitmap.width, bitmap.height, bitmap.rgba, SampleAlpha::Shape),
     })
 }
 

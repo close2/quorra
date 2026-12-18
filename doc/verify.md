@@ -918,6 +918,8 @@ cd fuzz && cargo +nightly fuzz run key_unwrap   -- -runs=1000000  # RFC 3394's A
   # keys of all three widths cut from the input (ADR 2821)
 cd fuzz && cargo +nightly fuzz run xfa_barcode  -- -runs=1000000  # every symbology `xfa-barcode`
   # builds, Code 39, Data Matrix and PDF417, under data and options cut from the input (ADR 2900)
+cd fuzz && cargo +nightly fuzz run xfa_bmp      -- -runs=1000000  # the BMP decoder an XFA image of
+  # type image/bmp reaches, every header, depth and offset under a bound of pixels (ADR 8637)
 cd fuzz && cargo +nightly fuzz run xps_read     -- -runs=1000000  # RFC 0017's XPS read-back under
   # small limits: a package's ZIP, XML and PNG parts, and every list it returns consistent (ADR 4447)
 cd fuzz && cargo +nightly fuzz run xfa_merge    -- -runs=1000000  # XFA 3.3's merge of a whole XDP's

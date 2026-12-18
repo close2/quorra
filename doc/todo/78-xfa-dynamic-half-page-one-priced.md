@@ -298,8 +298,11 @@ a text widget in a border, its own `border` drawn about that region under the va
 (pages 650–651, 759); a choice list displayed open drawn closed and said to be (page 653); an `inline`
 caption of one line before the content's first line, on its baseline (pages 643–644); a `draw`'s
 `image` and an `imageEdit` field's value decoded — JPEG in the confined worker, PNG under a budget —
-and placed by `aspect` (pages 750–751), an unsized image 0 as page 54 allows. An external `href` is
-never fetched, and it, a `package` encoding, a CMYK JPEG and every other kind are refused by name.
+and placed by `aspect` (pages 750–751), an unsized image 0 as page 54 allows; a BMP by this tree's
+own decoder (`BITMAPINFOHEADER`, uncompressed, 1 to 24 bits a pixel, page 1234's [BMP]; ADR 8637),
+a stated pixel offset of 0 read as a packed bitmap and recorded as a repair (ADR 8638). An external
+`href` is never fetched, and it, a `package` encoding, a CMYK JPEG and every other kind are refused
+by name.
 Where a check box lies, its outline and marks, and an image's corner and `actual` resolution are
 documented choices (ADRs 7717, 7718).
 
@@ -391,8 +394,8 @@ Still declined by name: a stretch, an open list whose value is rich text, auto-h
 back first:
 1. **Q2533's answer** (a `proto` passed through by a prototype reference's expression, one arm of
    `by_som::Run::name`), which frees the Designer forms whose styles sit in a `proto`; then
-   SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
-   GIF) and a signature's signed state are not the layout's.
+   SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (TIFF, GIF)
+   and a signature's signed state are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).
 3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where

@@ -324,6 +324,11 @@ classes! {
         "a config packet of an XFA resource that did not decode or read as XML was set aside, and \
          the form read under XFA 3.3's configuration defaults: its locale and its validation \
          activities, and no mapping rule it may state";
+    /// A BMP in an XFA `image` whose file header places its bits at offset 0, read where a packed
+    /// bitmap's begin (ADR 8638).
+    XFA_BMP_OFFSET_ZERO = "model/xfa-bmp-offset-zero", "ISO 32000-2 §12.7.3",
+        "a BMP in an XFA image whose file header states its bits begin at byte 0, on the header \
+         itself, had its bits read after its colour table, where a packed bitmap's begin";
     /// An XFA packet's entity or character reference that XML does not define.
     XFA_REFERENCE_UNDEFINED = "model/xfa-reference-undefined", "ISO 32000-2 §12.7.3",
         "an entity reference in an XFA packet that XML 1.0 does not define, or a character \

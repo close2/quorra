@@ -377,6 +377,23 @@ seeds = {
 for name, data in seeds.items():
     open(sys.argv[1] + "/" + name, "wb").write(data)' "$root/$t"
         ;;
+    # BMPs in the shapes XFA templates embed (ADR 8637): XFA 3.3's Example 4.27 (page 147), a
+    # 1-bit bitmap with a two-entry table, and a 24-bit one stating `bfOffBits` 0 (ADR 8638).
+    xfa_bmp)
+        python3 -I -c 'import sys, base64, struct
+example = base64.b64decode(
+    "Qk1uAQAAAAAAAD4AAAAoAAAAJgAAACYAAAABAAEAAAAAADABAADYDgAA2A4AAAIAAAAAAAAAAAAA"
+    "AP///wD//////AAAAP/////8AAAA//////wAAAD//////AAAAP/////8AAAA//////wAAAD8AAAA"
+    "/AAAAP38AH78AAAA/fAAHvwAAAD9wAAG/AAAAP2AAAb8AAAA/QAAAvwAAAD9AAAC/AAAAPwAAAD8"
+    "AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwA"
+    "AAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD9AAAC/AAAAP0AAAL8AAAA/YAABvwAAAD9wAAG/AAA"
+    "AP3gAA78AAAA/fAAHvwAAAD9/AB+/AAAAPwAAAD8AAAA//////wAAAD//////AAAAP/////8AAAA"
+    "//////wAAAD//////AAAAP/////8AAAA")
+rows = bytes([0, 0, 255, 0, 255, 0, 0, 0]) * 2
+packed = b"BM" + struct.pack("<IIIIiiHHIIiiII", 54 + len(rows), 0, 0, 40, 2, 2, 1, 24, 0, 0, 0, 0, 0, 0) + rows
+for name, data in {"example-4-27": example, "offset-zero": packed}.items():
+    open(sys.argv[1] + "/" + name, "wb").write(data)' "$root/$t"
+        ;;
     # XPS packages in the vocabulary `print_job::xps::write` writes (ADR 4447), so the fuzzer starts
     # inside the page markup: a fill, a clip chain around a stroke, a group under an alpha mask
     # drawing a shared geometry, and a glyph run over a rebuilt font.

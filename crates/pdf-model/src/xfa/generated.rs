@@ -41,7 +41,7 @@ use pdf_render::{
     BlendMode, Color, Command, DisplayList, FillRule, Paint, Path, PathCommand, Point, Rect, Size,
     Transform,
 };
-use pdf_syntax::Document;
+use pdf_syntax::{Document, RepairClass};
 use xfa_form::layout::{self, Layout, LayoutError, Remark};
 use xfa_form::template::Font;
 
@@ -98,6 +98,8 @@ pub struct Converted {
     pub unsupplied: Vec<Unsupplied>,
     /// The images and barcodes not drawn, each with why.
     pub unpainted: Vec<Unpainted>,
+    /// The repairs decoding the page's images made, each as its class, once.
+    pub repaired: Vec<&'static RepairClass>,
 }
 
 /// Converts `page`, laid out with `fonts` as its measure, into a display list.
@@ -119,6 +121,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
     let mut undrawn: Vec<Undrawn> = Vec::new();
     let mut unsupplied: Vec<Unsupplied> = Vec::new();
     let mut unpainted: Vec<Unpainted> = Vec::new();
+    let mut repaired: Vec<&'static RepairClass> = Vec::new();
     for (at, node) in page
         .nodes
         .iter()
@@ -128,11 +131,17 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
         let place = page
             .matrix(at)
             .map_or(Transform::IDENTITY, |matrix| turned(matrix, height));
-        if let Some(refusal) = drawing::node(&mut list, node, height, place)? {
+        let painted = drawing::node(&mut list, node, height, place)?;
+        if let Some(refusal) = painted.refused {
             unpainted.push(Unpainted {
                 source: node.source,
                 refusal,
             });
+        }
+        for class in painted.repaired {
+            if !repaired.iter().any(|kept| kept.name == class.name) {
+                repaired.push(class);
+            }
         }
         for run in &node.text {
             if let Some(rule) = run.rule {
@@ -182,6 +191,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
         undrawn,
         unsupplied,
         unpainted,
+        repaired,
     })
 }
 
@@ -509,6 +519,9 @@ pub struct Generated {
     pub undrawn: Vec<Undrawn>,
     /// The images not drawn, each with why.
     pub unpainted: Vec<Unpainted>,
+    /// The repairs decoding the page's images made, each as its class, once; [`page_one`] has
+    /// recorded each on the document.
+    pub repaired: Vec<&'static RepairClass>,
 }
 
 /// Why page one was not generated.
@@ -544,6 +557,11 @@ pub fn page_one(document: &Document) -> Option<Result<Generated, GenerateError>>
                 let fonts = FormFonts::new(document);
                 let layout = layout::lay_out(&template, &form, &locales, &fonts)?;
                 let mut page = generated(&layout, &fonts)?;
+                // The image's data may be the template's or the data's, and the conversion keeps
+                // neither stream, so the repair is recorded at the file as a whole.
+                for class in &page.repaired {
+                    document.record_repair(class, pdf_syntax::Site::WholeFile);
+                }
                 if !layout.signatures.is_empty() && signed(document) {
                     page.declined
                         .extend(layout.signatures.iter().map(|name| Remark {
@@ -626,6 +644,7 @@ pub fn generated(layout: &Layout, fonts: &FormFonts<'_>) -> Result<Generated, Ge
         unset: fonts.unset(),
         undrawn: converted.undrawn,
         unpainted: converted.unpainted,
+        repaired: converted.repaired,
     })
 }
 

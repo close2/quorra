@@ -252,6 +252,10 @@ pub static MAPPING: &[Mapped] = &[
     // An XFA `config` packet that did not read: the packet crosses as written, and the output's
     // own check refuses by the class's name, as for the reference above (ADR 4384).
     base("model/xfa-config-unreadable"),
+    // A template's or data's BMP whose bits were read as a packed bitmap's: the packet crosses as
+    // written, as the two above do, and the output's own check refuses by the class's name
+    // (ADR 8638).
+    base("model/xfa-bmp-offset-zero"),
     base("model/measurement-entry-unusable"),
     // A localeSet's unnamed locale, a collection's split or folder entry, a structure element's
     // span or writing mode, a page's `/BoxColorInfo`: each outside content, so the whole-file

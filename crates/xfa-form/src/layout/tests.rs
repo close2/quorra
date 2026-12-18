@@ -291,6 +291,23 @@ fn presence_decides_what_is_laid_out_and_what_is_drawn() {
     assert!(!named(&template, &layout, "Invisible").visible);
 }
 
+/// Page 68: "the inner containers inherit the outer container's restricted behavior regardless of
+/// their presence values", so a visible draw inside an invisible subform takes its space and is not
+/// drawn, as the subform is not.
+#[test]
+fn what_an_invisible_container_holds_is_not_drawn() {
+    let (template, layout) = laid(
+        "<subform name=\"Outer\" presence=\"invisible\" w=\"2in\" h=\"2in\"><draw \
+         name=\"Inner\" presence=\"visible\" w=\"1in\" h=\"1in\"/></subform><draw \
+         name=\"Beside\" y=\"3in\" w=\"1in\" h=\"1in\"/>",
+    );
+    assert!(!named(&template, &layout, "Outer").visible);
+    let inner = named(&template, &layout, "Inner");
+    assert!(!inner.visible);
+    sized(inner, IN, IN);
+    assert!(named(&template, &layout, "Beside").visible);
+}
+
 /// Page 276: a figure does not grow, so its minimum stands for an absent size.
 #[test]
 fn a_figure_takes_its_minimum_for_an_absent_size() {

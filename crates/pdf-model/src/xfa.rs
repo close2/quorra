@@ -88,6 +88,7 @@ pub fn stated(document: &Document) -> Option<Stated> {
     })
 }
 
+pub mod bmp;
 mod calculate;
 pub mod form_fonts;
 pub mod generated;

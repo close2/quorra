@@ -36,8 +36,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::BufRead as _;
 
-use pdf_model::xfa::generated::page_one;
 use pdf_model::xfa::generated::switch::{Shown, shown};
+use pdf_model::xfa::generated::{Generated, page_one};
 use pdf_model::xfa::stated;
 use pdf_syntax::{Document, FileBytes};
 
@@ -154,15 +154,7 @@ fn main() {
                 }
             }
         }
-        for unsupplied in &generated.unsupplied {
-            println!(
-                "\tunsupplied\t{}\t{:?}",
-                unsupplied.font.typeface, unsupplied.source
-            );
-        }
-        for remark in &generated.warned {
-            println!("\twarned\t{}\t{}", remark.object, remark.what);
-        }
+        said_beside(&generated);
     }
     let mut ranked: Vec<(usize, usize, &String)> = holding
         .0
@@ -175,4 +167,21 @@ fn main() {
         println!("{documents}\t{said}\t{construction}");
     }
     eprintln!("{flagged} document(s) state /NeedsRendering, {whole} generated whole");
+}
+
+/// What a document's page one says whether or not it is generated: the faces that stood in, what
+/// the layout warned of and the repairs its images' decoding made.
+fn said_beside(generated: &Generated) {
+    for unsupplied in &generated.unsupplied {
+        println!(
+            "\tunsupplied\t{}\t{:?}",
+            unsupplied.font.typeface, unsupplied.source
+        );
+    }
+    for remark in &generated.warned {
+        println!("\twarned\t{}\t{}", remark.object, remark.what);
+    }
+    for class in &generated.repaired {
+        println!("\trepaired\t{}", class.name);
+    }
 }
