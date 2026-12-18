@@ -104,6 +104,12 @@ impl ShownAnnotation {
         })
     }
 
+    /// Whether the one bit its stated `/F` failed by is an `Invisible` that means nothing on its
+    /// subtype ([`already_permitted`]), so that nothing drawn or printed changed.
+    pub(super) fn only_a_meaningless_bit(&self) -> bool {
+        pdf_archive::flags_permitted(flags_read(&self.subtype, self.stated))
+    }
+
     /// One shown annotation as JSON.
     pub(super) fn to_json(&self) -> Value {
         Value::Object(vec![
@@ -207,15 +213,16 @@ pub(super) const BY_SHAPE: &str = "each annotation is answered by its flag shape
 /// **A closed popup leaves with the hidden annotation it belongs to** ([`linked_popups::prove`]):
 /// its own flags may conform, so no row names it, and it is still nothing a reader can show.
 ///
-/// **A shape section 6.3.2 already permits is kept, whatever the shapes answer** (ADR 8605). An
-/// annotation is in `rows` because its stated `/F` fails; where the flags [`shape_flags`] reads
-/// pass, the one bit that failed is an `Invisible` Table 167 gives no meaning on this subtype, so
-/// the annotation is drawn and printed as it was and is written with that bit clear. Neither
-/// configured shape is about it: it is neither hidden at rest nor kept off paper.
+/// **A shape section 6.3.2 already permits is kept, whatever the shapes answer** (ADRs 8605,
+/// 8621): `permitted` arrives split off by [`already_permitted`], and no configured shape is asked
+/// about it. `failing` is the whole population, `permitted` included, because a popup in it is a
+/// row of its own and not one [`linked_popups::prove`] may take as conforming.
 pub(super) fn partition_flags(
     document: &Document,
     answers: super::config::AnnotationFlagAnswers,
     rows: Vec<RemovedAnnotation>,
+    permitted: Vec<RemovedAnnotation>,
+    failing: &BTreeSet<ObjectId>,
 ) -> Result<super::prepare::HiddenAnnotations, Because> {
     use super::config::Kind;
     const STOP: &str = "the annotation flag shape is stopped or outside the configured Hidden/NoView \
@@ -223,16 +230,8 @@ pub(super) fn partition_flags(
     let mut at = BTreeSet::new();
     let mut removed = Vec::new();
     let mut kept = Vec::new();
-    let failing: BTreeSet<ObjectId> = rows.iter().map(|row| row.at).collect();
     for row in rows {
-        let answer = shape_flags(&row).and_then(|flags| {
-            if pdf_archive::flags_permitted(flags) {
-                Some(Kind::Preserve)
-            } else {
-                answers.for_flags(flags)
-            }
-        });
-        match answer {
+        match shape_flags(&row).and_then(|flags| answers.for_flags(flags)) {
             Some(Kind::Preserve) => kept.push(row),
             Some(Kind::Discard) => {
                 at.insert(row.at);
@@ -241,12 +240,16 @@ pub(super) fn partition_flags(
             _ => return Err(Because::NotBuiltYet(STOP)),
         }
     }
-    for companion in linked_popups::prove(document, &removed, &failing)? {
+    for companion in linked_popups::prove(document, &removed, failing)? {
         at.insert(companion.at);
         removed.push(companion);
     }
     removed.sort_by_key(|row| row.page);
-    if kept.iter().any(|row| at.contains(&row.at)) {
+    if kept
+        .iter()
+        .chain(&permitted)
+        .any(|row| at.contains(&row.at))
+    {
         return Err(Because::NotBuiltYet(
             "a removed popup is also an annotation the flag plan keeps",
         ));
@@ -255,7 +258,19 @@ pub(super) fn partition_flags(
         at,
         removed,
         kept: Some(kept),
+        permitted,
     })
+}
+
+/// Whether the flags [`shape_flags`] reads already meet section 6.3.2 (ADRs 8605, 8621).
+///
+/// An annotation is in the population because its stated `/F` fails. Where the flags read pass,
+/// the one bit that failed is an `Invisible` ISO 32000-2 Table 167 gives no meaning on this
+/// subtype, so the annotation is drawn and printed as it was. It is kept under every answer to
+/// the row and written with that bit clear: it is neither hidden at rest nor kept off paper,
+/// which are the two things a removal for its flags is about.
+pub(super) fn already_permitted(row: &RemovedAnnotation) -> bool {
+    shape_flags(row).is_some_and(pdf_archive::flags_permitted)
 }
 
 /// The flags a shape is read from: the stated ones, less an `Invisible` bit that states nothing.
@@ -268,18 +283,19 @@ pub(super) fn partition_flags(
 /// less `Sound`, `Screen` and `Movie`; those three keep the bit, and section 6.3.1's removal is
 /// theirs anyway.
 pub(super) fn shape_flags(row: &RemovedAnnotation) -> Option<i64> {
+    row.flags.map(|flags| flags_read(&row.subtype, flags))
+}
+
+/// [`shape_flags`]' reading of `flags` stated on an annotation of `subtype`.
+fn flags_read(subtype: &str, flags: i64) -> i64 {
     const INVISIBLE: i64 = 1;
-    let standard = pdf_archive::annotation_subtype_permitted(
-        Some(row.subtype.as_str()),
-        pdf_archive::Part::Four,
-    );
-    row.flags.map(|flags| {
-        if standard && flags >= 0 {
-            flags & !INVISIBLE
-        } else {
-            flags
-        }
-    })
+    let standard =
+        pdf_archive::annotation_subtype_permitted(Some(subtype), pdf_archive::Part::Four);
+    if standard && flags >= 0 {
+        flags & !INVISIBLE
+    } else {
+        flags
+    }
 }
 
 /// Missing flags have Table 166's default zero; an unreadable value has no proven screen state.

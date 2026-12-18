@@ -241,15 +241,18 @@ impl Rewriter<'_> {
         }
         // `doc/adr/1285`: the annotation the removal would have taken stays, with the flags ISO
         // 19005-2 section 6.3.2 asks for and every other bit its producer's. The population is the
-        // removal's, so an annotation the requirement passed is never touched.
-        if (self.wants(Rewrite::HiddenAnnotationShown)
-            || self.wants(Rewrite::AnnotationFlagsByShape))
+        // removal's, so an annotation the requirement passed is never touched. One whose failing
+        // bit means nothing on its subtype stays under the removal too (ADR 8621).
+        if let Some(rewrite) = [
+            Rewrite::AnnotationFlagsByShape,
+            Rewrite::HiddenAnnotationShown,
+            Rewrite::HiddenAnnotationRemoved,
+        ]
+        .into_iter()
+        .find(|rewrite| self.wants(*rewrite))
             && let Some(hidden) = self.hidden_annotations
             && let Some(stated) = hidden
-                .kept
-                .as_ref()
-                .unwrap_or(&hidden.removed)
-                .iter()
+                .written(self.wants(Rewrite::HiddenAnnotationShown))
                 .find(|row| row.at == id)
                 .and_then(|row| row.flags)
         {
@@ -257,14 +260,7 @@ impl Rewriter<'_> {
                 Name::new(&b"F"[..]),
                 Object::Integer(pdf_archive::flags_permitting(stated)),
             );
-            count(
-                applied,
-                if self.wants(Rewrite::AnnotationFlagsByShape) {
-                    Rewrite::AnnotationFlagsByShape
-                } else {
-                    Rewrite::HiddenAnnotationShown
-                },
-            );
+            count(applied, rewrite);
             changed = true;
         }
         // `doc/adr/1286`: the operator said the program's writing mode stands, so the dictionary

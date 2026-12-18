@@ -642,6 +642,10 @@ pub(super) fn prepare_forbidden_annotations(
 pub(crate) struct HiddenAnnotations {
     /// The kept part of an explicitly shaped plan; absent for an unchanged site-wide policy.
     pub(crate) kept: Option<Vec<RemovedAnnotation>>,
+    /// The annotations whose flags, read as ISO 32000-2 Table 167 gives them meaning, already meet
+    /// section 6.3.2 ([`super::super::in_place::already_permitted`]): kept under every policy and
+    /// written with the meaningless bit clear, so no removal and no shape answer is about them.
+    pub(crate) permitted: Vec<RemovedAnnotation>,
     /// The objects to take out of their pages' `/Annots` arrays.
     ///
     /// The popup of a removed annotation is in here beside it, on
@@ -649,6 +653,21 @@ pub(crate) struct HiddenAnnotations {
     pub(crate) at: BTreeSet<ObjectId>,
     /// Every annotation removed, in page order, for the report.
     pub(crate) removed: Vec<RemovedAnnotation>,
+}
+
+impl HiddenAnnotations {
+    /// Every annotation that stays on its page and is written with section 6.3.2's flags.
+    ///
+    /// `shown` is whether the site-wide policy shows the population rather than removing it; an
+    /// explicitly shaped plan names its own kept part. [`Self::permitted`] stays under all three.
+    pub(crate) fn written(&self, shown: bool) -> impl Iterator<Item = &RemovedAnnotation> {
+        let answered: &[RemovedAnnotation] = match &self.kept {
+            Some(kept) => kept,
+            None if shown => &self.removed,
+            None => &[],
+        };
+        answered.iter().chain(&self.permitted)
+    }
 }
 
 /// Why an annotation nothing can name is not removed for its flags.
@@ -669,19 +688,12 @@ pub(super) fn prepare_hidden_annotations(
     if answers.is_some() {
         super::super::in_place::validate_flag_types(document)?;
     }
-    let mut at = BTreeSet::new();
-    let mut removed = Vec::new();
+    let mut rows = Vec::new();
     for hidden in pdf_archive::annotations_the_flags_forbid(document, target) {
         let annotation = hidden
             .at
             .ok_or(Because::NotBuiltYet(REMOVAL_OF_A_DIRECT_HIDDEN_ANNOTATION))?;
-        at.insert(annotation);
-        if let Some(dict) = document.get(annotation).as_dict()
-            && let Some(popup) = dict.get("Popup").and_then(Object::as_reference)
-        {
-            at.insert(popup);
-        }
-        removed.push(RemovedAnnotation {
+        rows.push(RemovedAnnotation {
             at: annotation,
             page: hidden.page,
             subtype: hidden
@@ -691,13 +703,36 @@ pub(super) fn prepare_hidden_annotations(
             flags: Some(hidden.flags),
         });
     }
+    let failing: BTreeSet<ObjectId> = rows.iter().map(|row| row.at).collect();
+    let (permitted, rows): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(super::super::in_place::already_permitted);
     if let Some(answers) = answers {
-        return super::super::in_place::partition_flags(document, answers, removed);
+        return super::super::in_place::partition_flags(
+            document, answers, rows, permitted, &failing,
+        );
     }
+    let mut at = BTreeSet::new();
+    for row in &rows {
+        at.insert(row.at);
+        if let Some(dict) = document.get(row.at).as_dict()
+            && let Some(popup) = dict.get("Popup").and_then(Object::as_reference)
+        {
+            at.insert(popup);
+        }
+    }
+    // A popup whose parent leaves goes with it, whatever its own flags read as: it is the window
+    // of an annotation the output no longer holds.
+    let (leaving, permitted): (Vec<_>, Vec<_>) =
+        permitted.into_iter().partition(|row| at.contains(&row.at));
+    let mut removed = rows;
+    removed.extend(leaving);
+    removed.sort_by_key(|row| row.page);
     Ok(HiddenAnnotations {
         at,
         removed,
         kept: None,
+        permitted,
     })
 }
 

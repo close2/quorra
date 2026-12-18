@@ -552,3 +552,110 @@ fn invisible_on_a_standard_subtype_is_read_as_the_flags_beside_it() {
         }
     }
 }
+
+/// The plan the shipped `as-if-printed` profile makes for `target`, with the authorisations its
+/// `discard` steps stand for.
+fn as_if_printed(target: Target) -> pdf_archive_convert::ArchivePlan {
+    let text = pdf_archive_convert::profiles::named("as-if-printed")
+        .expect("a shipped profile")
+        .text;
+    let config = Configuration::read(text, target).expect("it reads");
+    pdf_archive_convert::ArchivePlan {
+        authorised: config.authorisations(target),
+        ..plan_from(text, target)
+    }
+}
+
+#[test]
+fn a_printed_line_stays_under_the_site_wide_removal() {
+    // `as-if-printed` removes what paper lost, and a Line stating /F 5 or /F 21 prints: Print is
+    // set, and the Invisible beside it is a bit ISO 32000-2 Table 167 says "[a]pplies only to
+    // annotations which do not belong to one of the standard annotation types" (Line is one,
+    // Table 171). So it stays, written with that bit clear (4, or 20 with NoRotate), and since
+    // the removal then takes nothing the row loses nothing (veraPDF's part 4 `6-3-2-t02-fail-a`).
+    // Beside it, /F 2 is Hidden: off the screen and off paper, so it leaves, and the report
+    // files it under its flags, not under a subtype.
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        for (flags, hidden_beside) in [(5, false), (21, false), (5, true)] {
+            let base = if matches!(target, Target::Two(_)) {
+                Conforming::part_two()
+            } else {
+                Conforming::default()
+            };
+            let line = format!(
+                "<< /Type /Annot /Subtype /Line /Rect [20 30 60 70] /L [20 30 60 70] \
+                 /F {flags} /AP << /N 8 0 R >> >>"
+            );
+            let square = "<< /Type /Annot /Subtype /Square /Rect [70 30 90 50] /F 2 \
+                 /AP << /N 8 0 R >> >>"
+                .to_owned();
+            let source = Conforming {
+                page: if hidden_beside {
+                    "/Annots [6 0 R 7 0 R]"
+                } else {
+                    "/Annots [6 0 R]"
+                }
+                .to_owned(),
+                objects: vec![line, square],
+                binary_objects: vec![stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
+                    b"0 0 m 40 40 l S",
+                )],
+                ..base
+            }
+            .build();
+            let (report, output) = convert_with_plan(&source, &as_if_printed(target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{flags}: {text}"));
+            assert_eq!(
+                holds(&output, target).verdict(),
+                Verdict::Conforms,
+                "{flags}"
+            );
+            let document = Document::open_with_limits(output, Limits::DEFAULT).expect("output");
+            let page = pdf_model::Pages::new(&document).get(0).expect("page");
+            let annotations = document.get_key(&page.dict, "Annots");
+            let annotations = annotations.as_array().unwrap_or_default();
+            assert_eq!(annotations.len(), 1, "{flags}: {text}");
+            let annotation = document.resolve(&annotations[0]);
+            let annotation = annotation.as_dict().expect("annotation");
+            assert_eq!(
+                document
+                    .get_key(annotation, "Subtype")
+                    .as_name()
+                    .map(|name| name.as_bytes().to_vec()),
+                Some(b"Line".to_vec())
+            );
+            // Print (4) set, Invisible (1) clear, NoRotate (16) the producer's.
+            assert_eq!(
+                document.get_key(annotation, "F"),
+                Object::Integer((flags & 16) | 4),
+                "{flags}"
+            );
+            assert!(
+                text.contains(
+                    "1 annotation(s) kept whose only forbidden bit was an Invisible ISO 32000-2 \
+                     Table 167 gives no meaning on its subtype"
+                ),
+                "{text}"
+            );
+            assert!(!text.contains("removed for a subtype"), "{text}");
+            if hidden_beside {
+                assert!(
+                    text.contains("1 annotation(s) removed for an F entry ISO 19005 forbids"),
+                    "{text}"
+                );
+                assert!(text.contains("whose F was 2"), "{text}");
+            } else {
+                assert!(!text.contains("removed for an F entry"), "{text}");
+                assert!(
+                    matches!(
+                        decision(&report, SITE),
+                        Decision::Mechanical(Rewrite::HiddenAnnotationRemoved)
+                    ),
+                    "{flags}: {text}"
+                );
+            }
+        }
+    }
+}

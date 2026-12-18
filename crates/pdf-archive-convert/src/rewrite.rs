@@ -471,6 +471,11 @@ pub enum Rewrite {
     /// out. The decision is a `Decision::Authorised` carrying [`super::Loss::HiddenAnnotation`];
     /// `doc/adr/1234` is the argument.
     ///
+    /// **An `Invisible` bit that means nothing is not a reason to remove** (ADR 8621): Table 167
+    /// gives it no meaning on a standard subtype, so an annotation whose other bits meet the
+    /// requirement is neither hidden nor kept off paper. It stays with the bit clear, and where
+    /// every annotation of the population is such a one the row loses nothing.
+    ///
     /// **An annotation stating no `/F` at all is not this rewrite's**: §12.5.2's Table 166 gives
     /// the entry a default of 0, so its producer decided nothing, and [`Self::AnnotationFlags`]
     /// writes the one bit the requirement is about.
@@ -1787,7 +1792,9 @@ impl Rewrite {
             Self::HiddenAnnotationRemoved => {
                 "an annotation whose F entry ISO 19005 forbids — Print clear, or Hidden, \
                  Invisible, NoView or ToggleNoView set — is taken out of its page's Annots \
-                 array, rather than being shown on a page its producer kept it off"
+                 array, rather than being shown on a page its producer kept it off; one whose \
+                 only forbidden bit is an Invisible ISO 32000-2 Table 167 gives no meaning on its \
+                 subtype stays, drawn and printed as before, with that bit clear"
             }
             Self::ExtraAppearanceStatesRemoved => {
                 "an appearance dictionary loses every key but N, so the rollover and down \

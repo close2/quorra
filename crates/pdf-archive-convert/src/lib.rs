@@ -1093,6 +1093,7 @@ fn decide_every_failure(
         document,
         &prepared,
     );
+    hidden_for_good::met_by_removing_nothing(&mut conversion.decided, &prepared);
     // What the appended pages carry is the report's to say and the packet's to record, and both
     // are read off the one composition rather than recomputed: `doc/adr/1014` section 5's *a page
     // was appended, carrying this, from there, placed so*.
@@ -2370,16 +2371,15 @@ fn apply_the_decisions(
     }
     // The other future of the same population: an annotation shown rather than removed is named
     // with the flags it had and the flags it has, because the page now carries a mark its
-    // producer kept off it (`doc/adr/1285`).
+    // producer kept off it (`doc/adr/1285`). One kept under the removal, because its failing bit
+    // means nothing on its subtype, is named the same way (ADR 8621).
     if (wanted.contains(&Rewrite::HiddenAnnotationShown)
+        || wanted.contains(&Rewrite::HiddenAnnotationRemoved)
         || wanted.contains(&Rewrite::AnnotationFlagsByShape))
         && let Ok(hidden) = &prepared.hidden_annotations
     {
         conversion.shown_annotations = hidden
-            .kept
-            .as_ref()
-            .unwrap_or(&hidden.removed)
-            .iter()
+            .written(wanted.contains(&Rewrite::HiddenAnnotationShown))
             .filter_map(ShownAnnotation::of)
             .collect();
     }

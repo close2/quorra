@@ -332,8 +332,9 @@ recovered (ADR 2502).
    `met_by_the_restatement`, `met_by_the_retyping` and `met_by_the_normal_again` in `lib.rs`,
    three in `crates/pdf-archive-convert/src/actions.rs` (`met_by_the_removal`,
    `met_by_resetting_nothing`, `met_by_triggers_that_never_fire`),
-   `crates/pdf-archive-convert/src/relocated_by_default.rs::met_by_the_relocation` and
-   `crates/pdf-archive-convert/src/hidden_for_good.rs::met_by_removing_nothing_shown`.
+   `crates/pdf-archive-convert/src/relocated_by_default.rs::met_by_the_relocation`, and two in
+   `crates/pdf-archive-convert/src/hidden_for_good.rs` (`met_by_removing_nothing_shown`, and
+   `met_by_removing_nothing` where every annotation the flag row names keeps its marks, ADR 8621).
 
 The answer is a `crates/pdf-archive-convert/src/decision.rs::Decision`, and its six variants are
 six different things rather than six degrees of one:
@@ -394,7 +395,7 @@ flowchart TD
     FILE["decided_by_the_file, then appended_pages"]
     CONFIGURED["configured: the operator's answer"]
     DECIDE["decision.rs::decide(input, judgement, authorised and configured, prepared)<br/>photograph and repair answers, WRITER_EMITS, REMEDIES (refused_by_name_rows on a miss), decide_as_underlying"]
-    MET["met_by_the_replacement, restatement, retyping, normal_again; actions.rs removal, resetting_nothing, triggers;<br/>relocation; removing_nothing_shown: rewrite rows another remedy meets, or the file at no cost"]
+    MET["met_by_the_replacement, restatement, retyping, normal_again; actions.rs removal, resetting_nothing, triggers;<br/>relocation; removing_nothing_shown, removing_nothing: rewrite rows another remedy meets, or the file at no cost"]
     DECISION["Decision: Mechanical, Stated, Authorised, Unauthorised, Configured, Refused(Because)"]
     REFUSED["report.refused, nothing written"]
     NOPAGE["refuse_a_document_holding_none_of_its_pages<br/>Err(Refusal::Reconstructed), ADR 2670"]
@@ -431,7 +432,7 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333, ADR 8437, ADR 8453 and ADR 8485.
+8333, ADR 8437, ADR 8453, ADR 8485 and ADR 8621.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -477,6 +478,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    boundaries, actions and annotations a target forbids leave by the same route, each in its own
    module (`crates/pdf-archive-convert/src/transfer.rs`,
    `crates/pdf-archive-convert/src/boundaries.rs`, `crates/pdf-archive-convert/src/actions.rs`).
+   A removal takes only what its reason is about: an annotation whose flags fail only by an
+   `Invisible` ISO 32000-2 Table 167 gives no meaning on its subtype is neither hidden nor kept off
+   paper, so it stays with that bit clear (`crates/pdf-archive-convert/src/in_place.rs::already_permitted`,
+   ADR 8621).
    A recorded action of the catalog's `xmpMM:History` stating no action or no time leaves the
    packet too, under the loss `metadata-property`, before the conversion appends its own entries,
    and the entry it appends names what went (`crates/pdf-archive-convert/src/prepare/history_entries.rs`,
@@ -577,7 +582,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453 and ADR 8501. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501 and ADR 8621. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

@@ -110,6 +110,34 @@ fn may_clear(object: &Object, depth: usize) -> bool {
         .any(|(_, value)| may_clear(value, depth.saturating_add(1)))
 }
 
+/// The section 6.3.2 row met at no cost where the removal takes nothing (ADR 8621).
+///
+/// Every annotation of the population states an `Invisible` bit ISO 32000-2 Table 167 gives no
+/// meaning on its subtype, beside flags section 6.3.2 permits. Each stays on its page, drawn and
+/// printed as its producer had it, with that bit clear, so nothing an operator could authorise or
+/// refuse is lost, whatever the row was answered with.
+pub(super) fn met_by_removing_nothing(decided: &mut [Decided], prepared: &Prepared) {
+    let Ok(hidden) = &prepared.hidden_annotations else {
+        return;
+    };
+    if hidden.kept.is_some() || !hidden.at.is_empty() || hidden.permitted.is_empty() {
+        return;
+    }
+    for row in decided.iter_mut().filter(|row| row.requirement == SITE) {
+        if let Decision::Authorised {
+            rewrite: Rewrite::HiddenAnnotationRemoved,
+            ..
+        }
+        | Decision::Unauthorised {
+            rewrite: Rewrite::HiddenAnnotationRemoved,
+            ..
+        } = row.decision
+        {
+            row.decision = Decision::Mechanical(Rewrite::HiddenAnnotationRemoved);
+        }
+    }
+}
+
 /// The section 6.3.2 row met at no cost where every annotation the removal takes is hidden for good
 /// and shows nothing.
 ///

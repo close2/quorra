@@ -250,10 +250,15 @@ groups, in the order a slot should take them:
    `annotations/printable-and-visible` under `as-shown` at part 4: an annotation whose flags, read
    without an `Invisible` bit Table 167 gives no meaning on a standard subtype, already pass is kept
    with that bit cleared, whatever the configured shapes answer (ADR 8605; veraPDF's
-   `6-3-2-t02-fail-a` converts). `as-if-printed`'s site-wide removal still takes such an annotation,
-   a mark that prints, and is the next to build. `-e`'s ToggleNoView beside a clear NoView keeps the
+   `6-3-2-t02-fail-a` converts). `as-if-printed`'s site-wide removal keeps it the same way, and
+   where it then removes nothing the row is mechanical (ADR 8621). `-e`'s ToggleNoView beside a clear NoView keeps the
    refusal: clearing it loses what hovering hides, which no shipped profile names (Q2551).
-2. **Converter defects, owed a fix and a test.** None is open. (`6-6-2-3-1-t07-pass-j` and `-fail-j`
+2. **Converter defects, owed a fix and a test.** One is open: `6-6-2-3-3-t02-fail-c` at 2b, under
+   both profiles, refuses `metadata/extension-schemas-embedded` with `prepare.rs`'s `NOT_ASKED_FOR`
+   sentence, which that constant's own comment says is never reported. The row fails in the source
+   (its container describes `fs:property1` with no `pdfaProperty:name`), so the generic description
+   is asked for: the unprepared construction is another route's, the configured `DESCRIBABLE` one
+   in `config.rs` the first to read. (Before it, `6-6-2-3-1-t07-pass-j` and `-fail-j`
    were the last, the validator's: a value stated with qualifiers through ISO 16684-1 section 7.8's
    `rdf:value` was read as a structure field in the RDF namespace, so a conforming packet was replaced
    and its page had no face; it is now the value it qualifies, `-pass-j` conforms and `-fail-j`

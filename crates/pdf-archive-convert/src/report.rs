@@ -2392,43 +2392,45 @@ impl Conversion {
     fn render_what_was_written(&self) -> String {
         use std::fmt::Write as _;
         let mut out = String::new();
-        if !self.removed_annotations.is_empty() {
-            let drew = self
-                .removed_annotations
-                .iter()
-                .filter(|removed| removed.appearance.is_some())
-                .count();
-            let _ = writeln!(
-                out,
-                "  {} annotation(s) removed for a subtype ISO 19005 does not admit, {drew} of \
-                 which drew marks the page no longer carries:",
-                self.removed_annotations.len()
-            );
-            for removed in &self.removed_annotations {
-                let _ = writeln!(
-                    out,
-                    "      a {} annotation on page {}, which {}",
-                    removed.subtype,
-                    removed.page.saturating_add(1),
-                    if removed.appearance.is_some() {
-                        "had a normal appearance"
-                    } else {
-                        "drew nothing of its own"
-                    }
-                );
-            }
+        // Each annotation is filed under the cause it was removed or kept for (ADR 8621): a
+        // removal for its subtype carries no flags, a removal for its flags carries the `/F` its
+        // producer wrote.
+        let (for_flags, for_subtype): (Vec<_>, Vec<_>) = self
+            .removed_annotations
+            .iter()
+            .partition(|removed| removed.flags.is_some());
+        for (removed, cause) in [
+            (for_subtype, "for a subtype ISO 19005 does not admit"),
+            (
+                for_flags,
+                "for an F entry ISO 19005 forbids, Print clear or Hidden, Invisible, NoView or \
+                 ToggleNoView set",
+            ),
+        ] {
+            write_removed(&mut out, &removed, cause);
         }
-        if !self.shown_annotations.is_empty() {
-            let _ = writeln!(
-                out,
-                "  {} annotation(s) whose F ISO 19005 forbids are kept instead of removed, \
-                 each with the Print flag set and the four ISO 19005 forbids clear; one its \
-                 producer hid or kept off paper is now shown, and an Invisible bit ISO 32000-2 \
-                 Table 167 gives no meaning on a standard subtype goes with nothing else \
-                 changed:",
-                self.shown_annotations.len()
-            );
-            for shown in &self.shown_annotations {
+        let (bit_only, shown): (Vec<_>, Vec<_>) = self
+            .shown_annotations
+            .iter()
+            .partition(|shown| shown.only_a_meaningless_bit());
+        for (kept, cause) in [
+            (
+                shown,
+                "whose F ISO 19005 forbids are kept instead of removed, each with the Print flag \
+                 set and the four ISO 19005 forbids clear, so a mark its producer hid or kept off \
+                 paper is now shown",
+            ),
+            (
+                bit_only,
+                "kept whose only forbidden bit was an Invisible ISO 32000-2 Table 167 gives no \
+                 meaning on its subtype, written clear with nothing drawn or printed changed",
+            ),
+        ] {
+            if kept.is_empty() {
+                continue;
+            }
+            let _ = writeln!(out, "  {} annotation(s) {cause}:", kept.len());
+            for shown in kept {
                 let _ = writeln!(
                     out,
                     "      a {} annotation on page {}, whose F was {} and is {}",
@@ -3348,6 +3350,41 @@ pub(super) fn describe_signatures(signed: &SignatureDecision) -> String {
         out.push_str(&describe_signature(signature));
     }
     out
+}
+
+/// One list of removed annotations under the cause they were removed for, where it has any.
+fn write_removed(out: &mut String, removed: &[&RemovedAnnotation], cause: &str) {
+    use std::fmt::Write as _;
+    if removed.is_empty() {
+        return;
+    }
+    let drew = removed
+        .iter()
+        .filter(|removed| removed.appearance.is_some())
+        .count();
+    let _ = writeln!(
+        out,
+        "  {} annotation(s) removed {cause}, {drew} of which drew marks the page no longer \
+         carries:",
+        removed.len()
+    );
+    for removed in removed {
+        let _ = write!(
+            out,
+            "      a {} annotation on page {}, which {}",
+            removed.subtype,
+            removed.page.saturating_add(1),
+            if removed.appearance.is_some() {
+                "had a normal appearance"
+            } else {
+                "drew nothing of its own"
+            }
+        );
+        let _ = match removed.flags {
+            Some(flags) => writeln!(out, ", whose F was {flags}"),
+            None => writeln!(out),
+        };
+    }
 }
 
 /// One decision, worded for a person.
