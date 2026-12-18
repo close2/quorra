@@ -3405,40 +3405,102 @@ fn overflows(operator: Operator, stack: &[Value]) -> bool {
 /// they had, because over `{0, 1}` the bitwise operation is the logical one — the typing changes
 /// the *type* of their answer rather than its value — and every arm that Annex B types `num`
 /// answers exactly what it answered before.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per PostScript operator reads better as a single table"
-)]
+///
+/// # How the body is laid out
+///
+/// Table 42 sorts the operators into four rows, and the body is that table: each operator goes to
+/// the function for its row — [`arithmetic_operator`], [`relational_boolean_or_bitwise_operator`]
+/// and [`stack_operator`] — and the operators of a row are summarised in Annex B under the
+/// subclause of the same name. The fourth row, `if` and `ifelse`, never reaches here:
+/// [`compile_block`] turns each into a jump, which [`evaluate_postscript`] takes.
+///
+/// This runs once per operator of every evaluation, and a type 1 shading evaluates once per device
+/// pixel (ADR 0339), so the routing is written to cost nothing: each arm names its operator again
+/// rather than passing `operator` on, and the row functions are inlined into every arm, so each
+/// arm compiles to its operator's own code with no second `match`. Routing the rows as three
+/// or-patterns instead matched the operator twice and cost 2.70% more instructions over every type
+/// 4 function of `doc/corpora-own` and `doc/pdf.js/test/pdfs` evaluated on a grid of its domain
+/// under callgrind; this form costs 0.25% fewer than the single match it replaced (ADR 8613).
 fn apply_operator(operator: Operator, stack: &mut Vec<Value>) {
-    /// Pops one value, or [`EMPTY_STACK`] when the stack has underflowed.
-    fn pop(stack: &mut Vec<Value>) -> Value {
-        stack.pop().unwrap_or(EMPTY_STACK)
+    match operator {
+        Operator::Abs => arithmetic_operator(Operator::Abs, stack),
+        Operator::Add => arithmetic_operator(Operator::Add, stack),
+        Operator::Atan => arithmetic_operator(Operator::Atan, stack),
+        Operator::Ceiling => arithmetic_operator(Operator::Ceiling, stack),
+        Operator::Cos => arithmetic_operator(Operator::Cos, stack),
+        Operator::Cvi => arithmetic_operator(Operator::Cvi, stack),
+        Operator::Cvr => arithmetic_operator(Operator::Cvr, stack),
+        Operator::Div => arithmetic_operator(Operator::Div, stack),
+        Operator::Exp => arithmetic_operator(Operator::Exp, stack),
+        Operator::Floor => arithmetic_operator(Operator::Floor, stack),
+        Operator::Idiv => arithmetic_operator(Operator::Idiv, stack),
+        Operator::Ln => arithmetic_operator(Operator::Ln, stack),
+        Operator::Log => arithmetic_operator(Operator::Log, stack),
+        Operator::Mod => arithmetic_operator(Operator::Mod, stack),
+        Operator::Mul => arithmetic_operator(Operator::Mul, stack),
+        Operator::Neg => arithmetic_operator(Operator::Neg, stack),
+        Operator::Round => arithmetic_operator(Operator::Round, stack),
+        Operator::Sin => arithmetic_operator(Operator::Sin, stack),
+        Operator::Sqrt => arithmetic_operator(Operator::Sqrt, stack),
+        Operator::Sub => arithmetic_operator(Operator::Sub, stack),
+        Operator::Truncate => arithmetic_operator(Operator::Truncate, stack),
+        Operator::And => relational_boolean_or_bitwise_operator(Operator::And, stack),
+        Operator::Bitshift => relational_boolean_or_bitwise_operator(Operator::Bitshift, stack),
+        Operator::Eq => relational_boolean_or_bitwise_operator(Operator::Eq, stack),
+        Operator::False => relational_boolean_or_bitwise_operator(Operator::False, stack),
+        Operator::Ge => relational_boolean_or_bitwise_operator(Operator::Ge, stack),
+        Operator::Gt => relational_boolean_or_bitwise_operator(Operator::Gt, stack),
+        Operator::Le => relational_boolean_or_bitwise_operator(Operator::Le, stack),
+        Operator::Lt => relational_boolean_or_bitwise_operator(Operator::Lt, stack),
+        Operator::Ne => relational_boolean_or_bitwise_operator(Operator::Ne, stack),
+        Operator::Not => relational_boolean_or_bitwise_operator(Operator::Not, stack),
+        Operator::Or => relational_boolean_or_bitwise_operator(Operator::Or, stack),
+        Operator::True => relational_boolean_or_bitwise_operator(Operator::True, stack),
+        Operator::Xor => relational_boolean_or_bitwise_operator(Operator::Xor, stack),
+        Operator::Copy => stack_operator(Operator::Copy, stack),
+        Operator::Dup => stack_operator(Operator::Dup, stack),
+        Operator::Exch => stack_operator(Operator::Exch, stack),
+        Operator::Index => stack_operator(Operator::Index, stack),
+        Operator::Pop => stack_operator(Operator::Pop, stack),
+        Operator::Roll => stack_operator(Operator::Roll, stack),
     }
-    /// A one-operand operator, applied where its operand already is.
-    ///
-    /// A pop and a push move the stack's length twice and write it back twice for an answer that
-    /// lands in the slot the operand came out of; this writes it there. It is the same operator —
-    /// an underflow still answers from [`EMPTY_STACK`] and still leaves one value behind — and on
-    /// the type 4 shadings of `function_based_shading.pdf`, whose nine programs are a handful of
-    /// operators each, this and [`binary`] together are what keep a typed stack from costing
-    /// instructions against ADR 0364's measurement. ADR 0371 has the table.
-    fn unary(stack: &mut Vec<Value>, apply: impl Fn(Value) -> Value) {
-        match stack.last_mut() {
-            Some(slot) => *slot = apply(*slot),
-            None => stack.push(apply(EMPTY_STACK)),
-        }
+}
+
+/// Pops one value, or [`EMPTY_STACK`] when the stack has underflowed.
+fn pop(stack: &mut Vec<Value>) -> Value {
+    stack.pop().unwrap_or(EMPTY_STACK)
+}
+/// A one-operand operator, applied where its operand already is.
+///
+/// A pop and a push move the stack's length twice and write it back twice for an answer that
+/// lands in the slot the operand came out of; this writes it there. It is the same operator —
+/// an underflow still answers from [`EMPTY_STACK`] and still leaves one value behind — and on
+/// the type 4 shadings of `function_based_shading.pdf`, whose nine programs are a handful of
+/// operators each, this and [`binary`] together are what keep a typed stack from costing
+/// instructions against ADR 0364's measurement. ADR 0371 has the table.
+fn unary(stack: &mut Vec<Value>, apply: impl Fn(Value) -> Value) {
+    match stack.last_mut() {
+        Some(slot) => *slot = apply(*slot),
+        None => stack.push(apply(EMPTY_STACK)),
     }
-    /// A two-operand operator, applied where its *first* operand already is.
-    ///
-    /// §B.2's and §B.3's two-operand lines all leave one value behind, so the second operand's
-    /// slot is the one that goes; see [`unary`] for why that is worth writing out.
-    fn binary(stack: &mut Vec<Value>, apply: impl Fn(Value, Value) -> Value) {
-        let b = pop(stack);
-        match stack.last_mut() {
-            Some(slot) => *slot = apply(*slot, b),
-            None => stack.push(apply(EMPTY_STACK, b)),
-        }
+}
+/// A two-operand operator, applied where its *first* operand already is.
+///
+/// §B.2's and §B.3's two-operand lines all leave one value behind, so the second operand's
+/// slot is the one that goes; see [`unary`] for why that is worth writing out.
+fn binary(stack: &mut Vec<Value>, apply: impl Fn(Value, Value) -> Value) {
+    let b = pop(stack);
+    match stack.last_mut() {
+        Some(slot) => *slot = apply(*slot, b),
+        None => stack.push(apply(EMPTY_STACK, b)),
     }
+}
+
+/// Table 42's arithmetic operators, ISO 32000-2 §7.10.5.2, which §B.2 summarises one line each.
+// Each arm of `apply_operator` folds this to its one operator only when it is inlined there; the
+// instruction counts are in `apply_operator`'s documentation.
+#[inline(always)]
+fn arithmetic_operator(operator: Operator, stack: &mut Vec<Value>) {
     /// A two-operand arithmetic operator, in the type §B.2's line leaves to the operands.
     ///
     /// `add`, `sub` and `mul` are typed `num 1 num 2 … sum`, and a sum of what type is not
@@ -3486,22 +3548,6 @@ fn apply_operator(operator: Operator, stack: &mut Vec<Value>) {
             || Value::Real(reals(a.number())),
             |x| integers(x).map_or_else(|| Value::Real(reals(a.number())), Value::Integer),
         )
-    }
-    /// `and`, `or` and `xor`, whose §B.3 line — `bool 1 | int 1 bool 2 | int 2 … bool 3 | int 3`
-    /// — makes the result's type the operands'. Two booleans are the logical operator and
-    /// anything else is the bitwise one, which is the least-loss direction of [`Value`]'s
-    /// conversion policy: a boolean is exactly 1 or 0 as an integer, where an integer read as a
-    /// boolean would lose every bit above the first.
-    fn logic(
-        a: Value,
-        b: Value,
-        integers: impl Fn(i32, i32) -> i32,
-        booleans: impl Fn(bool, bool) -> bool,
-    ) -> Value {
-        match (a, b) {
-            (Value::Boolean(x), Value::Boolean(y)) => Value::Boolean(booleans(x, y)),
-            _ => Value::Integer(integers(a.integer(), b.integer())),
-        }
     }
 
     match operator {
@@ -3598,6 +3644,35 @@ fn apply_operator(operator: Operator, stack: &mut Vec<Value>) {
         Operator::Sub => binary(stack, |a, b| {
             arithmetic2(a, b, i32::checked_sub, |x, y| x - y)
         }),
+        // The other rows' operators, which [`apply_operator`] routes to their own functions.
+        _ => {}
+    }
+}
+
+/// Table 42's relational, boolean and bitwise operators, ISO 32000-2 §7.10.5.2, which §B.3
+/// summarises one line each.
+// Each arm of `apply_operator` folds this to its one operator only when it is inlined there; the
+// instruction counts are in `apply_operator`'s documentation.
+#[inline(always)]
+fn relational_boolean_or_bitwise_operator(operator: Operator, stack: &mut Vec<Value>) {
+    /// `and`, `or` and `xor`, whose §B.3 line — `bool 1 | int 1 bool 2 | int 2 … bool 3 | int 3`
+    /// — makes the result's type the operands'. Two booleans are the logical operator and
+    /// anything else is the bitwise one, which is the least-loss direction of [`Value`]'s
+    /// conversion policy: a boolean is exactly 1 or 0 as an integer, where an integer read as a
+    /// boolean would lose every bit above the first.
+    fn logic(
+        a: Value,
+        b: Value,
+        integers: impl Fn(i32, i32) -> i32,
+        booleans: impl Fn(bool, bool) -> bool,
+    ) -> Value {
+        match (a, b) {
+            (Value::Boolean(x), Value::Boolean(y)) => Value::Boolean(booleans(x, y)),
+            _ => Value::Integer(integers(a.integer(), b.integer())),
+        }
+    }
+
+    match operator {
         // §B.3 types `and`, `or` and `xor` as taking `bool | int` and returning `bool | int` —
         // "Perform logical | bitwise and" — so each is two operators sharing a name, and
         // `logic` above is which one runs. **Their arithmetic did not change and could not**:
@@ -3686,6 +3761,20 @@ fn apply_operator(operator: Operator, stack: &mut Vec<Value>) {
         Operator::Lt => binary(stack, |a, b| Value::Boolean(a.as_f64() < b.as_f64())),
         Operator::True => stack.push(Value::Boolean(true)),
         Operator::False => stack.push(Value::Boolean(false)),
+        // The other rows' operators, which [`apply_operator`] routes to their own functions.
+        _ => {}
+    }
+}
+
+/// Table 42's stack operators, ISO 32000-2 §7.10.5.2, which §B.5 summarises one line each.
+#[expect(
+    clippy::inline_always,
+    reason = "each arm of `apply_operator` folds this to its one operator only when it is inlined \
+              there; the instruction counts are in `apply_operator`'s documentation"
+)]
+#[inline(always)]
+fn stack_operator(operator: Operator, stack: &mut Vec<Value>) {
+    match operator {
         Operator::Pop => {
             stack.pop();
         }
@@ -3759,6 +3848,8 @@ fn apply_operator(operator: Operator, stack: &mut Vec<Value>) {
             let amount = usize::try_from(amount).unwrap_or(0);
             window.rotate_right(amount);
         }
+        // The other rows' operators, which [`apply_operator`] routes to their own functions.
+        _ => {}
     }
 }
 

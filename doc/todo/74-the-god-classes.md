@@ -204,7 +204,7 @@ implementation and original tests remain in `signature.rs`.
 ## 16. Functions
 
 `archive/prepare.rs::of`, `archive/rewrite.rs::describe`,
-`notes.rs::about_one` and `function.rs::apply_operator`; in `content/run.rs`, `run_text_op` and
+`notes.rs::about_one`; in `content/run.rs`, `run_text_op` and
 `run_marked_content_op`'s `BDC` arm, which reads six property-list entries in turn. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
 `answer.rs`'s `encode_answer`, `event.rs`'s `encode_event`) are exhaustive matches over a
@@ -221,6 +221,11 @@ share.
 fixed in as a sequence of calls — `cut_parts` (with `parts_four_and_six` and `part_nine_runs`),
 `number_items`, `render`, `Entries`, `page_entry` and `extended_identifiers` — with the `Cut` and
 `Numbering` they answer.
+
+`function.rs::apply_operator` is split by Table 42's rows (ADR 8613): it routes each operator to
+`arithmetic_operator`, `relational_boolean_or_bitwise_operator` or `stack_operator`, one arm an
+operator, with the row functions inlined into every arm so that the evaluator matches once, as it
+did; the ADR has the instruction counts of the forms that matched twice.
 
 ## 17. Next, in the census's order
 
