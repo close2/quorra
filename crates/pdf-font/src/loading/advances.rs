@@ -214,6 +214,26 @@ impl LoadedFont {
         crate::pairs::Pairs::read(Arc::clone(&self.data), self.units_per_em)
     }
 
+    /// The pairs Adobe published for the standard face whose published widths this substituted
+    /// font is set with ([`crate::SuppliedWidths::standard`]): a substitute stating no `/Widths`
+    /// and not one of §9.6.2.2's fourteen by name, whose every advance is that face's AFM file's
+    /// or the drawn glyph's (ADR 2898), so that the file's `KPX` pairs complete the metrics the
+    /// run already has rather than put another typeface's numbers beside the document's.
+    ///
+    /// `None` for every other font: one the document embeds, or whose `/Widths` it states, or
+    /// one of the fourteen, which [`Self::pairs`] answers. Whether a caller may kern a stand-in
+    /// at all is its own question: XFA 3.3's page 58 makes the substitute the font a template's
+    /// text is set in (ADR 8550), and an annotation's rich text keeps ADR 1916's narrower
+    /// reading.
+    #[must_use]
+    pub fn stand_in_pairs(&self) -> Option<crate::pairs::Pairs> {
+        if !self.substituted {
+            return None;
+        }
+        let standard = self.supplied_widths.as_ref()?.standard;
+        crate::pairs::Pairs::published(standard.name())
+    }
+
     /// The adjustments [`Self::pairs`] gives a run of this font's codes, in logical order;
     /// `scripts` gives, per code, the script its character resolves to
     /// ([`crate::pairs::scripts`]), which selects the program's script table, `language` the

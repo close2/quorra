@@ -376,11 +376,12 @@ fn a_pair_kerned_font_is_measured_by_its_faces_pairs_in_the_runs_direction() {
     assert_eq!(fonts.unkerned(&kerned, "AV"), None);
 }
 
-/// A typeface the document does not supply, and not one of the fourteen, is set in a face this
-/// program chose (page 58), whose pairs are another typeface's numbers: it is not kerned, and the
-/// host says why (ADRs 1916 and 8445).
+/// A typeface the document does not supply, and not one of the fourteen, is set in the face page
+/// 58 lets this program choose, measured by the published widths of the standard face its name
+/// resembles — Helvetica's for `Myriad Pro` — and kerned by the pairs the same AFM file states:
+/// `A V` is 667 + 667 less `KPX A V`'s 70 thousandths, 12.64 points at 10 (ADR 8550).
 #[test]
-fn a_stand_in_s_own_pairs_are_not_applied_and_are_said() {
+fn a_stand_in_the_template_asks_to_kern_is_kerned() {
     let document = with_fonts("", &[]);
     let fonts = FormFonts::new(&document);
     let kerned = Font {
@@ -388,7 +389,35 @@ fn a_stand_in_s_own_pairs_are_not_applied_and_are_said() {
         ..font("Myriad Pro", false, false)
     };
     let plain = font("Myriad Pro", false, false);
-    assert!((fonts.advance(&kerned, "AV") - fonts.advance(&plain, "AV")).abs() < 1e-9);
+    assert!((fonts.advance(&plain, "AV") - 13.34).abs() < 1e-4);
+    assert!((fonts.advance(&kerned, "AV") - 12.64).abs() < 1e-4);
+    assert_eq!(fonts.unkerned(&kerned, "AV"), None);
+}
+
+/// A `/DR` font with no program whose `/Widths` the document states is set with those widths in
+/// a face this program chose, whose own pairs would be another typeface's numbers beside the
+/// document's: it is not kerned, and the host says why (ADRs 1916, 8445 and 8550).
+#[test]
+fn a_stand_in_beside_the_documents_widths_is_not_kerned_and_is_said() {
+    let document = with_fonts(
+        "/Myriad 3 0 R",
+        &[
+            "<< /Type /Font /Subtype /Type1 /BaseFont /MyriadPro-Regular /FirstChar 65 \
+             /LastChar 86 /Widths [600 500 500 500 500 500 500 500 500 500 500 500 500 500 500 \
+             500 500 500 500 500 500 600] /Encoding /WinAnsiEncoding /FontDescriptor 4 0 R >>",
+            "<< /Type /FontDescriptor /FontName /MyriadPro-Regular /FontFamily (Myriad Pro) \
+             /FontWeight 400 /Flags 32 /ItalicAngle 0 /Ascent 952 /Descent -250 \
+             /FontBBox [0 -250 1000 952] /CapHeight 674 /StemV 88 >>",
+        ],
+    );
+    let fonts = FormFonts::new(&document);
+    let kerned = Font {
+        pair_kerning: true,
+        ..font("Myriad Pro", false, false)
+    };
+    let plain = font("Myriad Pro", false, false);
+    assert!((fonts.advance(&plain, "AV") - 12.0).abs() < 1e-4);
+    assert!((fonts.advance(&kerned, "AV") - 12.0).abs() < 1e-4);
     assert_eq!(
         fonts.unkerned(&kerned, "AV"),
         Some(super::UNKERNED_STAND_IN)

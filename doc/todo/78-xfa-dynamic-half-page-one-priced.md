@@ -362,12 +362,13 @@ stretch, spacing as a percentage of a space; unread: the template `font`'s own `
 property page 741 lists is read; `letterSpacing` (a relative measurement, `%` of a space resolved by
 the host), `fontHorizontalScale`, `fontVerticalScale` and `baselineShift` are measured and drawn by
 the host, plain or rich, the markup's root inheriting them, which lifts chapter 27's declines of a
-vertical scale and a `%` spacing; `kerningMode="pair"` is declined by name, plain or rich. A choice
+vertical scale and a `%` spacing. A choice
 list `open="always"` or `multiSelect` shows its display items one row each and highlights the rows
 its value selects (pages 483 and 653), the merge filling a multiple selection's value as page 198
 states. `kerningMode="pair"` and `kerning-mode:pair` kern by the face's own pairs, in each run's
 direction, the same in measure and draw (ADR 8445); a face this program chose for a typeface the
-document does not supply is declined by that reason. A character neither a typeface's face nor its
+document does not supply kerns by the pairs published with the standard face whose widths set it,
+and one set beside widths the document states is declined by that reason (ADR 8550). A character neither a typeface's face nor its
 stand-in draws is lent by the faces carried for the fourteen, in a stated order, and said (ADR
 8446), and where none of those draws it by the best installed face this program may write, asked on
 first need and at most 32 characters a form (ADR 8477). A caption's image or figure is drawn in its

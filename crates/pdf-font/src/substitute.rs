@@ -947,13 +947,20 @@ fn family_of(
     // `Century` names a serifed family (Schoolbook, Expanded, Old Style) except in `Century
     // Gothic`, a geometric sans-serif face named by the sans style's own word, which therefore
     // keeps the name out of the serif words (ADR 3146).
+    //
+    // Only family words decide. A style word — a weight, slope or width, `names_a_style`'s list —
+    // names a member of a family and says nothing of serifs: `book` is the regular weight of
+    // Franklin Gothic and Futura as of Caslon, so the families it once stood for are named whole
+    // (ADR 8549).
     if folded.contains("times")
         || folded.contains("georgia")
         || folded.contains("garamond")
         || folded.contains("palatino")
         || folded.contains("century") && !folded.contains("gothic")
         || folded.contains("cambria")
-        || folded.contains("book")
+        || folded.contains("bookman")
+        || folded.contains("bookantiqua")
+        || folded.contains("schoolbook")
         || folded.contains("serif") && !folded.contains("sansserif")
         || names_a_cjk_serif(folded)
     {
@@ -2949,6 +2956,40 @@ mod tests {
             Request::derive(&document, &schoolbook, Some(&flags)).family,
             Family::Serif
         );
+    }
+
+    /// `book` is a weight word (`names_a_style`), the regular weight of sans and serif families
+    /// alike, so it decides no family; the serif families it was read for are named whole, and
+    /// a name with no family word and no descriptor is a sans-serif request (ADR 8549). The
+    /// first name is `xfa_issue13597`'s title's stand-in.
+    #[test]
+    fn a_weight_word_decides_no_family() {
+        let document = Document::empty();
+        let family = |name: &[u8]| {
+            let mut dict = Dictionary::new();
+            dict.insert(
+                Name::new(b"BaseFont".to_vec()),
+                Object::Name(Name::new(name.to_vec())),
+            );
+            Request::derive(&document, &dict, None).family
+        };
+        assert_eq!(family(b"ITCFranklinGothicStdBook,Bold"), Family::SansSerif);
+        assert_eq!(family(b"FuturaBook"), Family::SansSerif);
+        for serif in [
+            &b"BookmanOldStyle"[..],
+            b"URWBookmanL-Ligh",
+            b"BookAntiqua,Bold",
+            b"NewCenturySchlbk-Roman",
+            b"Schoolbook",
+            b"ITCGaramondStd-Book",
+        ] {
+            assert_eq!(
+                family(serif),
+                Family::Serif,
+                "{}",
+                String::from_utf8_lossy(serif)
+            );
+        }
     }
 
     /// The table directory of a face carrying `glyf` outlines and an `OS/2` whose `fsType` is

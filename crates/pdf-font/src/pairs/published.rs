@@ -170,6 +170,70 @@ mod tests {
         assert_eq!(stand_in.pairs().err(), Some(NoPairs::NotTheDocuments));
     }
 
+    /// A stand-in stating no `/Widths` is set with the published widths of the standard face its
+    /// request resembles — `Arial` with Helvetica's, `Arial,Bold` with Helvetica-Bold's — and the
+    /// same AFM file's pairs are its stand-in pairs: `A V` −70 thousandths in Helvetica, −80 in
+    /// Helvetica-Bold (`KPX A V`). A font of the fourteen by name answers through `pairs`, and
+    /// a font whose `/Widths` the document states has none (ADR 8550).
+    #[test]
+    fn a_stand_in_set_by_published_widths_is_kerned_by_their_pairs() {
+        use crate::pairs::{Language, scripts};
+        use crate::{Code, LoadedFont};
+
+        let kern = |name: &str| -> Vec<f32> {
+            let font = LoadedFont::standard(name).expect("a stand-in is found");
+            let pairs = font
+                .stand_in_pairs()
+                .expect("the published pairs it is set with");
+            let codes = b"AV".map(Code::single_byte);
+            font.pair_adjustments(
+                &pairs,
+                &codes,
+                &scripts(&['A', 'V']),
+                Language::default(),
+                &[false; 2],
+            )
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.advance)
+            .collect()
+        };
+        assert_eq!(kern("Arial"), [-0.07, 0.0]);
+        assert_eq!(kern("Arial,Bold"), [-0.08, 0.0]);
+        assert!(kern_none("Helvetica"));
+
+        let mut dict = pdf_syntax::Dictionary::new();
+        for (key, value) in [
+            ("Type", "Font"),
+            ("Subtype", "Type1"),
+            ("BaseFont", "Arial"),
+        ] {
+            dict.insert(
+                pdf_syntax::Name::new(key.as_bytes().to_vec()),
+                pdf_syntax::Object::Name(pdf_syntax::Name::new(value.as_bytes().to_vec())),
+            );
+        }
+        dict.insert(
+            pdf_syntax::Name::new(b"FirstChar".to_vec()),
+            pdf_syntax::Object::Integer(65),
+        );
+        dict.insert(
+            pdf_syntax::Name::new(b"Widths".to_vec()),
+            pdf_syntax::Object::Array(vec![pdf_syntax::Object::Integer(700)].into()),
+        );
+        let stated = LoadedFont::load(&pdf_syntax::Document::empty(), &dict, "Arial")
+            .expect("a stand-in is found");
+        assert!(stated.stand_in_pairs().is_none());
+    }
+
+    /// Whether a font of the fourteen by name has no stand-in pairs, its own being `pairs`'.
+    fn kern_none(name: &str) -> bool {
+        crate::LoadedFont::standard(name)
+            .expect("one of the fourteen loads")
+            .stand_in_pairs()
+            .is_none()
+    }
+
     /// Only the clause's own names reach a file: a clone the substitution accepts for the same
     /// metrics names another typeface, and a resource name is not a typeface's.
     #[test]

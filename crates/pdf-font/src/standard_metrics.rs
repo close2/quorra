@@ -83,6 +83,26 @@ impl StandardFont {
         }
     }
 
+    /// The name §9.6.2.2 gives the face, and its AFM file's: Courier's four faces, which this
+    /// enumeration collapses because their widths are one, answer as `Courier`, whose published
+    /// pairs are, like the other three's, none.
+    #[must_use]
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Courier => "Courier",
+            Self::Helvetica => "Helvetica",
+            Self::HelveticaBold => "Helvetica-Bold",
+            Self::HelveticaOblique => "Helvetica-Oblique",
+            Self::HelveticaBoldOblique => "Helvetica-BoldOblique",
+            Self::TimesRoman => "Times-Roman",
+            Self::TimesBold => "Times-Bold",
+            Self::TimesItalic => "Times-Italic",
+            Self::TimesBoldItalic => "Times-BoldItalic",
+            Self::Symbol => "Symbol",
+            Self::ZapfDingbats => "ZapfDingbats",
+        }
+    }
+
     /// Returns a glyph's advance in thousandths of an em, by its name.
     ///
     /// `None` means this face has no such glyph, which is not the same as zero: the caller

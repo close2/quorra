@@ -252,8 +252,9 @@ type Kerning = (Arc<LoadedFont>, Rc<Result<Pairs, NoPairs>>);
 /// The declines of a font's pair kerning where the face it is set in gives none to apply
 /// ([`TextMetrics::unkerned`], ADR 8445), one for each reason `pdf_font` gives.
 const UNKERNED_STAND_IN: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
-                                 kerning-mode, page 1203) in a face this program chose, whose \
-                                 pairs are not the document's";
+                                 kerning-mode, page 1203) in a face this program chose for a \
+                                 font whose widths the document states, beside which the face's \
+                                 pairs would be another typeface's";
 const UNKERNED_UNREADABLE: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
                                    kerning-mode, page 1203) in a face whose kerning tables could \
                                    not be read";
@@ -749,7 +750,10 @@ impl<'d> FormFonts<'d> {
             .collect()
     }
 
-    /// The pairs `face`'s program states, read the first time a run set in it asks.
+    /// The pairs `face`'s program states, read the first time a run set in it asks; for a
+    /// stand-in, which page 58 makes the font the text is set in, the pairs published with the
+    /// standard face whose widths it is set with, where no width of it is the document's
+    /// (`LoadedFont::stand_in_pairs`, ADR 8550).
     fn pairs(&self, face: &Arc<LoadedFont>) -> Rc<Result<Pairs, NoPairs>> {
         if let Some((_, pairs)) = self
             .kerning
@@ -759,7 +763,10 @@ impl<'d> FormFonts<'d> {
         {
             return Rc::clone(pairs);
         }
-        let pairs = Rc::new(face.pairs());
+        let pairs = Rc::new(face.pairs().or_else(|refusal| match refusal {
+            NoPairs::NotTheDocuments => face.stand_in_pairs().ok_or(refusal),
+            other => Err(other),
+        }));
         self.kerning
             .borrow_mut()
             .push((Arc::clone(face), Rc::clone(&pairs)));
