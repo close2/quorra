@@ -6066,6 +6066,72 @@ fn a_type_three_font_is_refused_for_its_unlisted_name_rather_than_for_being_unlo
     );
 }
 
+/// A Type 3 font in Pol.pdf's shape: two glyph procedures named `/0` and `/1`, shown by the codes
+/// 48 and 49, and no `/ToUnicode` at all.
+fn a_type_three_font_with_digit_names() -> Vec<u8> {
+    let glyph = b"1000 0 0 0 1000 1000 d1\n0 0 1000 1000 re f\n".to_vec();
+    Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (01) Tj ET".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+             /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs 7 0 R /Encoding 8 0 R /FirstChar 48 \
+             /LastChar 49 /Widths [1000 1000] /Resources << >> >>"
+                .to_owned(),
+            "<< /0 9 0 R /1 9 0 R >>".to_owned(),
+            "<< /Type /Encoding /Differences [48 /0 /1] >>".to_owned(),
+        ],
+        binary_objects: vec![stream(&format!("/Length {}", glyph.len()), &glyph)],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+#[test]
+fn a_type_three_fonts_digit_names_state_no_character_and_the_row_is_refused_by_name() {
+    // ISO 19005-2 section 6.2.11.7.2 asks a level U file for a `/ToUnicode` on this font, and
+    // §9.10.2's second method derives a value only from a glyph name the Adobe Glyph List or
+    // Annex D lists. Annex D lists the digit glyphs as `zero` and `one`; `/0` and `/1` are names
+    // the producer gave its `/CharProcs` entries (§9.6.4), which say which procedure draws and
+    // not which character it stands for. The clause's last sentence lets a processor choose a
+    // character to extract, which is not a statement a file may carry as its producer's
+    // (`doc/adr/5974`), so the row is refused with the sentence naming that absence.
+    let (report, output) = convert(
+        &a_type_three_font_with_digit_names(),
+        Target::Two(Level::U),
+        Authorisations::default(),
+    );
+    let row = "fonts/to-unicode-present";
+    let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, row) else {
+        panic!(
+            "a procedure's name derives nothing: {:?}",
+            decision(&report, row)
+        );
+    };
+    assert!(
+        because.contains("in neither the Adobe Glyph List"),
+        "{because}"
+    );
+    assert!(output.is_none(), "and no file is written");
+    // The control: at level B the clause asks no map, so the same font converts.
+    let (report, output) = convert(
+        &a_type_three_font_with_digit_names(),
+        Target::Two(Level::B),
+        Authorisations::default(),
+    );
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    // For veraPDF, the second reader of every archive fixture's output.
+    if let Some(directory) = std::env::var_os("PDF_ARCHIVE_ARTIFACTS") {
+        let path = std::path::Path::new(&directory).join("type3-digit-names-2b.pdf");
+        std::fs::write(path, &output).expect("the artifact is written");
+    }
+}
+
 #[test]
 fn a_composite_font_is_refused_for_its_kind_rather_than_for_a_missing_glyph_name() {
     // The `Identity` ordering is none of the four character collections ISO 19005-2 section

@@ -143,6 +143,43 @@ fn part_two_offers_the_assumed_press_to_a_group_blending_in_device_cmyk() {
 }
 
 #[test]
+fn at_part_two_the_assumed_press_says_why_part_two_takes_it() {
+    // A part 2 page drawing in `DeviceRGB` and `DeviceCMYK` takes the sRGB intent (ADR 1153), and
+    // its `DeviceCMYK` marks then take the press part 4 takes (ADR 4065): ISO 19005-2 section
+    // 6.2.4.3 also admits a `DeviceN` default, but §8.6.5.6 has a default "shall be used", so that
+    // one draws every mark through §10.4.2.5's formula, the loss `cmyk-by-formula`. The loss's
+    // sentence is read at part 2 too, so it may not say that part 4's single licence is the reason.
+    let source = Conforming {
+        contents: Some(paints_in_both_device_spaces()),
+        ..Conforming::part_two()
+    }
+    .build();
+    let row = "graphics/device-cmyk-needs-a-default-or-a-cmyk-output-intent";
+    let (report, output) = convert(&source, Target::Two(Level::B), authorised());
+    let Decision::Authorised { losses, .. } = decision(&report, row) else {
+        panic!("a loss, authorised: {:?}", decision(&report, row));
+    };
+    assert!(losses.iter().eq([Loss::PressAssumed]), "{losses:?}");
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    // For veraPDF, the second reader of every archive fixture's output.
+    if let Some(directory) = std::env::var_os("PDF_ARCHIVE_ARTIFACTS") {
+        let path = std::path::Path::new(&directory).join("press-assumed-part-two-2b.pdf");
+        std::fs::write(path, &output).expect("the artifact is written");
+    }
+    let said = Loss::PressAssumed.describe();
+    assert!(
+        said.contains("ISO 19005-2")
+            && said.contains("10.4.2.5")
+            && said.contains("cmyk-by-formula"),
+        "the sentence names part 2's reason: {said}"
+    );
+    assert!(
+        !said.contains("ISO 19005-4 licenses DeviceCMYK there only"),
+        "and does not give part 4's as the only one: {said}"
+    );
+}
+
+#[test]
 fn the_shipped_profiles_say_which_of_them_assumes_the_press() {
     // ISO 19005-4 section 6.2.4.3's row binds part 4 alone, but the loss is asked at every target,
     // because at part 2 it chooses the CMYK output intent's press (A780, `doc/adr/2701`); `as-shown`

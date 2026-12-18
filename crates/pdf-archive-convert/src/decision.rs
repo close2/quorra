@@ -438,6 +438,10 @@ pub enum Loss {
     /// lower bound on what may be lost, never an instruction to imitate a press
     /// (`doc/questions/A694`, `doc/adr/2518`). An operator's own press profile, supplied with
     /// `--output-intent-profile`, outranks it and costs nothing (`doc/adr/2130`).
+    ///
+    /// ISO 19005-2 section 6.2.4.3 takes it too: that part also admits a `DeviceN` default, but
+    /// §8.6.5.6 has a default used, so that one draws every mark through §10.4.2.5's formula and
+    /// is the loss [`Loss::CmykByFormula`] (`doc/adr/4065`).
     PressAssumed,
     /// ISO 32000-2 §7.5.5 Table 15, §7.7.2 Table 29, §7.7.3.2 Table 30: a document whose trailer,
     /// catalog or page tree node does not state the page tree is written out as the structure this
@@ -1060,9 +1064,11 @@ impl Loss {
             Self::PressAssumed => {
                 "a file that draws in DeviceCMYK beside an RGB destination profile is given a \
                  DefaultCMYK over the CMYK profile this program ships (named in the report and \
-                 in the file's own xmpMM:History), because ISO 19005-4 licenses DeviceCMYK there \
-                 only through a device independent DefaultCMYK and nothing in the file names the \
-                 press its four numbers were made for. Every DeviceCMYK colour is now read as \
+                 in the file's own xmpMM:History), because nothing in the file names the press its \
+                 four numbers were made for and section 6.2.4.3 leaves a DefaultCMYK as the \
+                 licence for DeviceCMYK there: ISO 19005-4 admits only a device independent one, \
+                 and the DeviceN one ISO 19005-2 also admits would draw every such colour through \
+                 ISO 32000-2 10.4.2.5's formula, the loss cmyk-by-formula. Every DeviceCMYK colour is now read as \
                  that press prints it, which may not be the press the producer used. This is the \
                  lower bound of a print scanned back in, not an attempt to imitate printing; \
                  supply the producer's own press profile with --output-intent-profile to state \

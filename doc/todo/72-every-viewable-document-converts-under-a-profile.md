@@ -192,13 +192,15 @@ profiles answer it with `preserve` (ADR 1942).
   both profiles refuse. A font that already states a descriptor and whose dictionary needs no
   restating — on this machine, every TrueType font whose name `substitute::find` matches to an
   installed face — is the same loss and is named by it (ADR 2279, which has the census).
-- **The `DefaultCMYK` row's sentence is false for this renderer.** Pol.pdf's DeviceCMYK text moves
-  by up to 34 of 255 under §10.4.2.5's conversion the converter writes; the sentence says this
-  renderer already drew those colours so. Either draw DeviceCMYK the §10.4.2.5 way without an
-  output intent (§10.4.2.1's order is the question) or say what changes.
-- **Pol.pdf at 2u**: its Type 3 font names glyphs `/0`…`/7`, outside the Adobe Glyph List, and
-  carries no `/ToUnicode` (section 6.2.11.7.2). **At 4**: DeviceRGB and DeviceCMYK on one page,
-  and part 4 states no `DeviceN` half for CMYK, so a CMYK output intent is needed beside RGB.
+- **Pol.pdf's `DeviceCMYK`** is answered. Part 2 takes the inks' `ICCBased` `/DefaultCMYK` (a
+  statement within a level) or, under `as-if-printed`, the shipped press as `press-assumed`; the
+  §10.4.2.5 `DeviceN` default is written only where neither can be, as the loss `cmyk-by-formula`
+  (ADR 4065). The renderer's route stays: §10.3.2 and §10.4.2.1 rank an ICC route above the formula
+  (ADR 8421). At part 4 the same page takes the same default beside its RGB intent (ADR 2747).
+- **Pol.pdf at 2u is refused by its clause, not owed.** Its Type 3 names `/0`…`/7` are in neither
+  the Adobe Glyph List nor Annex D, and §9.10.2 derives no character from them (ADR 5974). The one
+  route left would be a fifth amendment, the photograph for such a font, which is the owner's to
+  propose and not this file's to owe.
 
 ## 4. What the two lower-bound profiles still refuse over the veraPDF corpus, by group
 
