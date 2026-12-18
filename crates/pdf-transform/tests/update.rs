@@ -1208,3 +1208,20 @@ fn a_replaced_page_s_referrers_are_counted_too() {
     assert!(line.contains("the catalog's /OpenAction"), "{line}");
     warned(&warnings, "\"Only\"");
 }
+
+/// ADR 8672: the tree an update rebuilds restates each page's range as the producer stated it.
+/// `/S /r /St 4000` is past ADR 3967's bound on Roman numerals, which this reader spells in
+/// decimal, and a page deleted from it must leave the others numbered `/S /r` from their own
+/// values rather than frozen as `/P` text of this reader's spelling. A prefix is carried as `/P`.
+#[test]
+fn a_label_past_this_reader_s_bound_is_rebuilt_as_its_producer_stated_it() {
+    let source = support::labelled_pages(3, "<< /S /r /St 4000 /P (p-) >>");
+    let (updated, _) = amend(&source, Edit::DeletePage { page: 2 }, None).expect("deleted");
+    assert_eq!(
+        support::stated_label_ranges(&read(&updated)),
+        vec![
+            (Some(b"r".to_vec()), Some(4000), Some(b"p-".to_vec())),
+            (Some(b"r".to_vec()), Some(4002), Some(b"p-".to_vec())),
+        ],
+    );
+}

@@ -176,12 +176,11 @@
 //! A number tree keyed by page index cannot be concatenated: the merged indices are new and a
 //! source's selection may reorder or subset its pages, so no range of the source's survives.
 //! Where any source states `/PageLabels`, the merged tree therefore holds **one entry per output
-//! page**, each reproducing the label that page had. §12.4.2 is what makes that exact:
-//!
-//! > There is no default numbering style; if no S entry is present, page labels shall consist
-//! > solely of a label prefix with no numeric portion.
-//!
-//! so `<< /P (the label) >>` is the label and nothing else, and
+//! page**, each a range of one page restating what its source's range stated of it: the same
+//! `/S` and `/P`, and `/St` the value that page had (ADR 8672). Pages within a range "shall be
+//! numbered sequentially in ascending order", so a range of one page beginning at the page's own
+//! value numbers it exactly as the source did, in the producer's style rather than in this
+//! reader's spelling of it, which ADR 3967 bounds. And
 //!
 //! > The tree shall include a value for page index 0.
 //!
@@ -3301,12 +3300,10 @@ pub(crate) fn page_labels(labels: &[PageLabels], order: &[(usize, usize)]) -> Op
     }
     let mut nums = Vec::new();
     for (position, (at, index)) in order.iter().enumerate() {
-        let mut entry = Dictionary::new();
-        // "There is no default numbering style; if no S entry is present, page labels shall
-        // consist solely of a label prefix with no numeric portion."
-        if let Some(label) = labels.get(*at).and_then(|labels| labels.label(*index)) {
-            entry.insert(Name::new(&b"P"[..]), text_string(&label));
+        let entry = if let Some(stated) = labels.get(*at).and_then(|labels| labels.entry(*index)) {
+            label_entry(&stated)
         } else {
+            let mut entry = Dictionary::new();
             // A page out of a document that labelled nothing. The standard says what such a
             // page's index is and nothing about what it is called, so this writes the decimal
             // number it had where it came from — a documented choice, and the one answer that
@@ -3316,13 +3313,38 @@ pub(crate) fn page_labels(labels: &[PageLabels], order: &[(usize, usize)]) -> Op
                 Name::new(&b"St"[..]),
                 Object::Integer(i64::try_from(index.saturating_add(1)).unwrap_or(1)),
             );
-        }
+            entry
+        };
         nums.push(Object::Integer(i64::try_from(position).unwrap_or(i64::MAX)));
         nums.push(Object::Dictionary(entry));
     }
     let mut root = Dictionary::new();
     root.insert(Name::new(&b"Nums"[..]), Object::Array(nums.into()));
     Some(Object::Dictionary(root))
+}
+
+/// One page's labelling range, restated from what its source's range states of it (ADR 8672).
+///
+/// The style and the value are the producer's, carried as `/S` and `/St`, and not the spelling
+/// [`PageLabels::label`] gives them: that spelling is this reader's, bounded by ADR 3967, and a
+/// writer that froze it as `/P` would put a bound of this reader's into every later reader's file.
+/// A range that states no style states no `/St` either, since "if no S entry is present, page
+/// labels shall consist solely of a label prefix with no numeric portion".
+pub(crate) fn label_entry(stated: &pdf_model::page_label::PageLabelEntry) -> Dictionary {
+    let mut entry = Dictionary::new();
+    if let Some(style) = stated.style {
+        entry.insert(Name::new(&b"S"[..]), Object::Name(Name::new(style)));
+        entry.insert(
+            Name::new(&b"St"[..]),
+            // not a repair: Table 161's value plus a page offset of this reader's, both within
+            // the integers a page tree of at most 2^20 pages over a 32-bit `/St` reaches.
+            Object::Integer(i64::try_from(stated.start).unwrap_or(i64::MAX)),
+        );
+    }
+    if !stated.prefix.is_empty() || stated.style.is_none() {
+        entry.insert(Name::new(&b"P"[..]), text_string(&stated.prefix));
+    }
+    entry
 }
 
 /// [`FIRST_WINS`]'s entries, each from the first contributing source that states it, and a

@@ -38,9 +38,15 @@ pub const STACK: usize = 2 << 20;
 ///
 /// A caller that is one of `rayon`'s threads does not block while the items run: it runs the
 /// pool's queued work, as a nested region would, because the items' own nested work is queued on
-/// that pool. What it can find there is never an item — they are all on the threads started here —
-/// so what stacks on its frame is the pool's small work, or another caller's wait like this one.
-/// An outer loop over documents is still better made with this function than with a `par_iter`.
+/// that pool. What it finds there is never one of *this call's* items — they are all on the threads
+/// started here — but it may be a sibling of the caller's own: where the caller is an item of an
+/// outer `par_iter`, `rayon::yield_now` takes the next half of that loop off this thread's deque
+/// and runs it on the waiting frame, and that outer item may wait in this function in turn. So as
+/// many outer items can stack on one pool thread as that loop queued there, each holding its own
+/// frames up to its call of this function (ADR 8671). The depth argument for an interpretation
+/// still holds, because no interpretation run through here is on that thread; what an outer item
+/// does on its own frames before it gets here is not bounded by this function, which is why an
+/// outer loop over documents is made with this function and not with a `par_iter`.
 ///
 /// # Errors
 ///
@@ -115,8 +121,10 @@ where
         // A caller on a pool thread runs the pool's work until its threads are done, rather than
         // blocking: their nested work is queued on this pool, and a pool every thread of which
         // blocked here would have nobody to run it. What this thread may run meanwhile is nested
-        // work or another caller's wait like this one, never an item: the items are all on the
-        // threads started above.
+        // work, or a sibling of an outer `par_iter` this caller is an item of, never one of this
+        // call's items: those are all on the threads started above. `rayon` offers no wait that
+        // runs injected work and leaves the local deque alone, so the sibling is the price of not
+        // deadlocking (ADR 8671).
         if rayon::current_thread_index().is_some() {
             while ended.load(Ordering::Acquire) < started {
                 if rayon::yield_now() != Some(rayon::Yield::Executed) {
@@ -208,6 +216,50 @@ mod tests {
             .expect("threads start")
         });
         assert_eq!(sums, [45, 190, 435, 780]);
+    }
+
+    /// What a pool caller's wait does stack (ADR 8671): where `map`'s caller is itself an item of
+    /// an outer `par_iter` on a one-thread pool, the wait runs that loop's other items on its own
+    /// frame, so more than one outer item is in progress on the one thread at once. None of the
+    /// inner items runs on the pool, which is what the depth argument for an interpretation needs.
+    #[test]
+    fn a_pool_caller_s_wait_stacks_its_own_siblings_and_never_an_item() {
+        use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a pool");
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let on_the_pool = AtomicBool::new(false);
+        pool.install(|| {
+            (0..64_u32).into_par_iter().for_each(|_| {
+                let now = active.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+                peak.fetch_max(now, Ordering::SeqCst);
+                map(
+                    &[0_u8; 2],
+                    2,
+                    || (),
+                    |(), _, _| {
+                        if rayon::current_thread_index().is_some() {
+                            on_the_pool.store(true, Ordering::SeqCst);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    },
+                )
+                .expect("threads start");
+                active.fetch_sub(1, Ordering::SeqCst);
+            });
+        });
+        assert!(
+            !on_the_pool.load(Ordering::SeqCst),
+            "an item ran on the pool"
+        );
+        assert!(
+            peak.load(Ordering::SeqCst) > 1,
+            "the one pool thread's wait ran a sibling outer item on its frame"
+        );
     }
 
     /// No items, no threads, no answers.

@@ -1506,3 +1506,59 @@ fn a_bilevel_image_past_the_budget_under_a_mask_is_refused_by_name() {
         );
     }
 }
+
+/// Whether `document`'s log holds `model/image-depth-contradicts-codec`.
+fn depth_contradiction_logged(document: &pdf_syntax::Document) -> bool {
+    document
+        .repairs()
+        .iter()
+        .any(|repair| repair.class.name == crate::repair::IMAGE_DEPTH_CONTRADICTS_CODEC.name)
+}
+
+/// ADR 8670: §8.9.5.1's Table 87 asks `/BitsPerComponent` to "be consistent with the size of the
+/// data samples that the filter delivers", and fixes that size for three codecs — one bit for
+/// `CCITTFaxDecode` and `JBIG2Decode`, eight for `DCTDecode`. The codec's depth is what the
+/// samples are, so a stated depth that contradicts it is logged, and the twin stating the codec's
+/// own depth logs nothing (trap 8).
+#[test]
+fn a_depth_the_codec_contradicts_is_recorded() {
+    let lines = white_group_4_lines(16);
+    let ccitt = "/Width 16 /Height 16 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode \
+                 /DecodeParms << /K -1 /Columns 16 >>";
+    for (stated, logged) in [
+        ("/BitsPerComponent 8", true),
+        ("/BitsPerComponent 1", false),
+    ] {
+        let document = image_file(&format!("{ccitt} {stated}"), &lines, &[]);
+        parts_of(&document).expect("the bilevel image decodes");
+        assert_eq!(
+            depth_contradiction_logged(&document),
+            logged,
+            "a CCITTFaxDecode image stating {stated}"
+        );
+    }
+
+    // A `DCTDecode` frame's samples are eight bits whatever the entry says, so a colour key over
+    // them is bounded by 255 rather than by the stated four bits' 15.
+    let grey: &[u8] = include_bytes!("../../tests/cut/grey.jpg");
+    let frame = "/Width 48 /Height 200 /ColorSpace /DeviceGray /Filter /DCTDecode /Mask [0 255]";
+    for (stated, logged) in [
+        ("/BitsPerComponent 4", true),
+        ("/BitsPerComponent 8", false),
+    ] {
+        let document = image_file(&format!("{frame} {stated}"), grey, &[]);
+        let object = document.get(pdf_syntax::ObjectId::new(3, 0));
+        let stream = object.as_stream().expect("object 3 is the image");
+        assert_eq!(
+            super::unapplied_mask(&document, stream, &pdf_syntax::Dictionary::new()),
+            None,
+            "a DCTDecode image stating {stated} keys its 8-bit samples"
+        );
+        parts_of(&document).expect("the frame decodes");
+        assert_eq!(
+            depth_contradiction_logged(&document),
+            logged,
+            "a DCTDecode image stating {stated}"
+        );
+    }
+}

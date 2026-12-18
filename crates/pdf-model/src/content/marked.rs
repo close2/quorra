@@ -676,9 +676,15 @@ impl Interpreter<'_> {
     /// So a form's `/MCID 3` indexes the *form's* array, and reading the page's array with it
     /// answers with whatever element happens to sit at index 3 of somebody else's content.
     ///
-    /// A stream stating no `/StructParents` keeps the enclosing tree, which is what §14.7.5.2's
-    /// *first* method means: a `Do` inside the page's own sequence makes the whole form part of
-    /// that sequence, so the page's array is still the right one.
+    /// A stream stating no `/StructParents` has no array of its own, and its identifiers index
+    /// nothing (ADR 8669). §14.7.5.2's *first* method is the only one under which such a form
+    /// belongs to the structure at all, and it forbids the form, in turn, any marked-content
+    /// sequence associated with this or any other structure element.
+    ///
+    /// The enclosing sequence's element still covers the form, because that sequence stays open
+    /// on the marked-content stack while the form runs; what the form may not do is name an
+    /// element of its own through the enclosing stream's array, which is indexed by the
+    /// enclosing stream's identifiers and not by the form's. So the empty tree is in force.
     ///
     /// Answers what to hand [`Self::leave_stream_structure`], and `None` where nothing was
     /// swapped — which is every stream of every untagged document and costs one dictionary lookup.
@@ -687,11 +693,21 @@ impl Interpreter<'_> {
         named: Option<ObjectId>,
         dict: &Dictionary,
     ) -> Option<Arc<crate::structure::ParentTree>> {
-        if self.document.get_key(dict, "StructParents").as_integer()? < 0 {
-            // Table 359 makes it "[t]he integer key of this object's entry", and a number tree's
-            // keys are what §7.9.7 admits; a negative one names nothing, and taking it as "no
-            // entry" is the same reading `ParentTree::for_page` gives a missing one.
-            return None;
+        // Table 359 makes it "[t]he integer key of this object's entry", and a number tree's
+        // keys are what §7.9.7 admits; a negative one names nothing, and taking it as "no entry"
+        // is the same reading `ParentTree::for_page` gives a missing one.
+        let stated = self
+            .document
+            .get_key(dict, "StructParents")
+            .as_integer()
+            .filter(|key| *key >= 0);
+        if stated.is_none() {
+            // Where the enclosing tree is already empty there is nothing to hide, which keeps an
+            // untagged document at the one lookup above.
+            if self.structure.is_empty() {
+                return None;
+            }
+            return Some(std::mem::take(&mut self.structure));
         }
         // A form drawn a hundred times states the same `/StructParents` a hundred times, and the
         // tree behind it is a number-tree walk plus an array copy. Memoised by the object the

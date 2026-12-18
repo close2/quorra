@@ -64,6 +64,17 @@ impl Style {
         })
     }
 
+    /// Table 161's name for this style, as `/S` states it.
+    fn name(self) -> &'static [u8] {
+        match self {
+            Self::Decimal => b"D",
+            Self::Roman { upper: true } => b"R",
+            Self::Roman { upper: false } => b"r",
+            Self::Letters { upper: true } => b"A",
+            Self::Letters { upper: false } => b"a",
+        }
+    }
+
     /// The largest value this style writes; a larger one is written in decimal (ADR 3967).
     ///
     /// Decimal writes every value `/St` can hold, in at most ten characters. The subtractive
@@ -217,6 +228,24 @@ fn roman(value: u32, upper: bool) -> String {
     if upper { out.to_uppercase() } else { out }
 }
 
+/// What ISO 32000-2 §12.4.2's Table 161 states for one page: the entries of a labelling range
+/// that begins at that page and says what the page's own range says of it.
+///
+/// A writer that restates a page's label as these entries keeps the producer's statement — its
+/// style and its value — rather than [`PageLabels::label`]'s spelling of it, which is this
+/// reader's and is bounded by it (ADR 3967, ADR 8672).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageLabelEntry {
+    /// `/S`, the numbering style's name, or `None` where the range states none: "if no S entry
+    /// is present, page labels shall consist solely of a label prefix with no numeric portion".
+    pub style: Option<&'static [u8]>,
+    /// `/P`, the label prefix, decoded; empty where the range states none.
+    pub prefix: String,
+    /// `/St` for this page: the range's own start plus the page's offset within the range, since
+    /// "\[p]ages within a range shall be numbered sequentially in ascending order".
+    pub start: u64,
+}
+
 /// One labelling range: where it starts and what it says.
 #[derive(Debug, Clone)]
 struct Range {
@@ -355,6 +384,27 @@ impl PageLabels {
             label.push_str(&style.numeral(range.start.saturating_add(offset)));
         }
         Some(label)
+    }
+
+    /// The Table 161 entries that restate the label of a page index, or `None` where the document
+    /// states none for it.
+    ///
+    /// The same range [`Self::label`] reads, answered as the file stated it: the style by its
+    /// name and the value in full, so that no bound of this reader's enters what a writer emits.
+    #[must_use]
+    pub fn entry(&self, index: usize) -> Option<PageLabelEntry> {
+        // not a repair: a page index of this reader's, not a value the file states.
+        let index = i64::try_from(index).ok()?;
+        let at = self.ranges.partition_point(|range| range.first <= index);
+        let range = self.ranges.get(at.checked_sub(1)?)?;
+        // not a repair: an offset this program computes from page indices, not a value the file
+        // states; the range's first page is at or before `index`, so it is not negative.
+        let offset = u64::try_from(index.saturating_sub(range.first)).unwrap_or(0);
+        Some(PageLabelEntry {
+            style: range.style.map(Style::name),
+            prefix: range.prefix.clone(),
+            start: u64::from(range.start).saturating_add(offset),
+        })
     }
 
     /// The first page index of `pages` whose label is `label`, or `None` where none has it.

@@ -746,14 +746,11 @@ enum Placed {
 ///
 /// and the indices that tree is keyed by "shall be fixed, running consecutively through the
 /// document starting from 0 for the first page", so a page taken out or put in moves every later
-/// index and no range of the document's own tree survives the edit. One entry per page, each stating
-/// the label the page already had as Table 161's `/P` prefix with no numeric portion —
-///
-/// > There is no default numbering style; if no S entry is present, page labels shall consist
-/// > solely of a label prefix with no numeric portion.
-///
-/// — which is `merge`'s construction for the same clause, and the only one that keeps every
-/// surviving page called what it was called.
+/// index and no range of the document's own tree survives the edit. One entry per page, each a
+/// range of that page alone restating what its range stated of it — the same `/S` and `/P`, and
+/// `/St` the value the page had — which is `merge`'s construction for the same clause
+/// (`merge::label_entry`, ADR 8672), and keeps every surviving page called what it was called in
+/// the producer's style rather than in this reader's bounded spelling of it.
 ///
 /// A document that states no `/PageLabels` gets none: it labelled nothing before the edit and
 /// labels nothing after it.
@@ -773,14 +770,14 @@ fn rebuild_labels(
     let theirs = incoming.map(PageLabels::read);
     let mut nums = Vec::with_capacity(order.len().saturating_mul(2));
     for (position, place) in order.iter().enumerate() {
-        let label = match place {
-            Placed::Own(index) => own.label(*index),
-            Placed::Carried(index) => theirs.as_ref().and_then(|labels| labels.label(*index)),
+        let stated = match place {
+            Placed::Own(index) => own.entry(*index),
+            Placed::Carried(index) => theirs.as_ref().and_then(|labels| labels.entry(*index)),
         };
-        let mut entry = Dictionary::new();
-        if let Some(label) = label {
-            entry.insert(Name::new(&b"P"[..]), text(&label));
+        let entry = if let Some(stated) = stated {
+            crate::merge::label_entry(&stated)
         } else {
+            let mut entry = Dictionary::new();
             // A page out of a document that labelled it nothing. The clause says what such a
             // page's *index* is and nothing about what it is called, so this writes the decimal
             // number of the position it now holds — a documented choice, and the one that keeps
@@ -790,7 +787,8 @@ fn rebuild_labels(
                 Name::new(&b"St"[..]),
                 Object::Integer(i64::try_from(position.saturating_add(1)).unwrap_or(1)),
             );
-        }
+            entry
+        };
         nums.push(Object::Integer(i64::try_from(position).unwrap_or(i64::MAX)));
         nums.push(Object::Dictionary(entry));
     }
@@ -811,7 +809,7 @@ fn rebuild_labels(
     }
 }
 
-/// §7.9.2.2's text string, in the encoding that carries the bytes this label holds.
+/// §7.9.2.2's text string, in the encoding that carries the characters `value` holds.
 fn text(value: &str) -> Object {
     Object::String(text_string::encode_text_string(value).into())
 }

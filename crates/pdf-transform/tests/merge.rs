@@ -1626,3 +1626,25 @@ fn documents_outside_the_pdf_2_0_namespace_are_not_wrapped() {
     let merged = Document::open(bytes).expect("the merge opens");
     assert_eq!(root_children(&merged).len(), 2);
 }
+
+/// ADR 8672: §12.4.2's ranges are carried as the producer stated them — Table 161's `/S` and `/St`
+/// — and not as this reader's spelling of them. `/S /R /St 4000` passes ADR 3967's bound on Roman
+/// numerals, which this reader spells in decimal; written as `/P (4000)`, that bound would be
+/// frozen into the merged file for every later reader. The twin `/St 4` is within the bound and is
+/// written the same way (trap 8).
+#[test]
+fn a_label_past_this_reader_s_bound_is_merged_as_its_producer_stated_it() {
+    for start in [4000_i64, 4] {
+        let source = support::labelled_pages(2, &format!("<< /S /R /St {start} >>"));
+        let (_, merged) = merge(&[(&source, "1-2")], false).expect("it merges");
+        let read = Document::open_with_limits(merged, Limits::DEFAULT).expect("it opens");
+        assert_eq!(
+            support::stated_label_ranges(&read),
+            vec![
+                (Some(b"R".to_vec()), Some(start), None),
+                (Some(b"R".to_vec()), Some(start + 1), None),
+            ],
+            "/S /R /St {start}: each page restates its range's style and its own value"
+        );
+    }
+}

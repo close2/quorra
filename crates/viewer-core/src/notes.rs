@@ -2571,6 +2571,17 @@ fn modifications(compared: &Compared, notes: &mut Vec<String>) {
     let clause = compared.clause();
     let comparison = match comparison {
         Ok(comparison) => comparison,
+        Err(refusal @ pdf_signature::revision::NotComparable::RecoveredByScan { .. })
+            if compared.covers_everything =>
+        {
+            notes.push(format!(
+                "nothing was appended to this document after that signature: its signed range \
+                 covers the whole file (§12.8.1), so there is no later change for the second of \
+                 the two steps {clause} states to rank. The revision it signed was not compared \
+                 object by object, because {refusal}"
+            ));
+            return;
+        }
         Err(refusal) => {
             notes.push(format!(
                 "what happened to this document after that signature was not compared with the \
@@ -2740,6 +2751,9 @@ struct Compared {
     /// revision's, and a later revision's only where the signed one states none, as for `level`
     /// (review 2387 Y30, ADR 5669).
     lock: Option<pdf_signature::signature::Modification>,
+    /// Whether §12.8.1's signed range covers the whole file, so that no update was appended after
+    /// it and no later change exists to rank, whether or not the two states could be compared.
+    covers_everything: bool,
     /// `None` where there is nothing to compare: the range covers the whole file and no transform
     /// asks.
     comparison:
@@ -2837,6 +2851,7 @@ impl Compared {
             rights_restated,
             field_mdps,
             lock,
+            covers_everything,
             comparison,
         }
     }
@@ -2859,17 +2874,28 @@ impl Compared {
         use pdf_signature::revision::{FieldJudgement, Judgement, RightsJudgement};
         use pdf_signature::verdict::binding::{Later, Transform};
 
-        let Ok(comparison) = self.comparison.as_ref()? else {
-            return [
-                self.level.map(|_| Transform::DocMdp),
-                self.lock.map(|_| Transform::FieldLock),
-                self.rights.as_ref().map(|_| Transform::UsageRights),
-                (!self.field_mdps.is_empty()).then_some(Transform::FieldMdp),
-            ]
-            .into_iter()
-            .flatten()
-            .next()
-            .map(|transform| Later::NotCompared { transform });
+        let comparison = match self.comparison.as_ref()? {
+            Ok(comparison) => comparison,
+            // §12.8.1: a range covering the whole file has no update appended after it, so there
+            // is no change to rank, and a comparison refused only because this reader rebuilt the
+            // file's cross-reference table withholds nothing (ADR 8673).
+            Err(pdf_signature::revision::NotComparable::RecoveredByScan { .. })
+                if self.covers_everything =>
+            {
+                return None;
+            }
+            Err(_) => {
+                return [
+                    self.level.map(|_| Transform::DocMdp),
+                    self.lock.map(|_| Transform::FieldLock),
+                    self.rights.as_ref().map(|_| Transform::UsageRights),
+                    (!self.field_mdps.is_empty()).then_some(Transform::FieldMdp),
+                ]
+                .into_iter()
+                .flatten()
+                .next()
+                .map(|transform| Later::NotCompared { transform });
+            }
         };
         if let Some(level) = self.level {
             match comparison.rank(level).judgement() {
@@ -4805,6 +4831,54 @@ fn verifies(
 
 #[cfg(test)]
 mod tests {
+
+    /// A `/P 2` certification whose comparison was refused because the current file's table was
+    /// rebuilt by scanning, with the signed range covering the whole file or stopping short.
+    fn recovered_certification(covers_everything: bool) -> super::Compared {
+        super::Compared {
+            level: Some(pdf_signature::signature::Modification::FormFilling),
+            restated: None,
+            rights: None,
+            rights_restated: None,
+            field_mdps: Vec::new(),
+            lock: None,
+            covers_everything,
+            comparison: Some(Err(
+                pdf_signature::revision::NotComparable::RecoveredByScan { which: "current" },
+            )),
+        }
+    }
+
+    /// ADR 8673: §12.8.1 ends a signed range at the `%%EOF` "terminating the incremental update
+    /// that adds the digital signature dictionary", so a range covering the whole file has no
+    /// update after it and nothing for §12.8.2.2.2's second step to rank. A comparison refused
+    /// because this reader rebuilt the table therefore withholds nothing there, and the report
+    /// says why; the twin whose range stops short of the end still withholds the word, since an
+    /// update after it went unranked (trap 8).
+    #[test]
+    fn a_whole_file_certification_on_a_recovered_file_withholds_nothing() {
+        use pdf_signature::verdict::binding::{Later, Transform};
+
+        let whole = recovered_certification(true);
+        assert_eq!(whole.later(), None);
+        let mut notes = Vec::new();
+        super::modifications(&whole, &mut notes);
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("nothing was appended")
+                    && note.contains("covers the whole file")),
+            "{notes:?}"
+        );
+
+        let short = recovered_certification(false);
+        assert_eq!(
+            short.later(),
+            Some(Later::NotCompared {
+                transform: Transform::DocMdp
+            })
+        );
+    }
 
     /// [`super::about`] with no fetched policy copy, which is what every test but the ones about
     /// fetched copies asks.

@@ -123,6 +123,10 @@ classes! {
     IMAGE_DEPTH_ABSENT = "model/image-depth-absent", "ISO 32000-2 §8.9.5.1",
         "an image or soft mask with no /BitsPerComponent that is a non-negative integer, which \
          Table 87 requires where no codec states the depth, was read at 8 bits";
+    /// An image whose `/BitsPerComponent` contradicts the depth its codec delivers.
+    IMAGE_DEPTH_CONTRADICTS_CODEC = "model/image-depth-contradicts-codec", "ISO 32000-2 §8.9.5.1",
+        "an image whose /BitsPerComponent contradicts the depth Table 87 fixes for its \
+         DCTDecode, CCITTFaxDecode or JBIG2Decode filter was read at the codec's depth";
     /// A soft mask whose data does not decode.
     SOFT_MASK_UNDECODABLE = "model/soft-mask-undecodable", "ISO 32000-2 §11.6.5.2",
         "a soft mask whose data did not decode was not applied, and its image was drawn without \

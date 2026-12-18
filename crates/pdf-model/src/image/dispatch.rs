@@ -603,6 +603,12 @@ fn samples_of(
         dict,
         resources,
     } = at;
+    // An image mask's depth is refused by `inconsistent_entries` before it reaches here.
+    if !painting.is_mask
+        && let Some(delivered) = source.codec.as_deref().and_then(super::mask::codec_depth)
+    {
+        super::mask::note_contradicted_depth(document, dict, delivered);
+    }
     match source.codec.as_deref() {
         Some(b"DCTDecode" | b"DCT") => decode_dct(at, source, (width, height), painting, in_flight),
         Some(b"JBIG2Decode") => {

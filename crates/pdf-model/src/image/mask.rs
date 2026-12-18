@@ -268,8 +268,13 @@ fn colour_key_entry(
 
     // Table 87: for a JPEG 2000 image this entry "shall be ignored if present", so the domain
     // the ranges are bounded by is the one the codestream states and the decoder delivers,
-    // which [`jpx_sample_domain`] has just read out of its headers (ADR 1242).
-    let bits = jpx_bits.unwrap_or_else(|| {
+    // which [`jpx_sample_domain`] has just read out of its headers (ADR 1242). The other three
+    // codecs deliver the depth Table 87 fixes for them, and the samples the key is tested on are
+    // those, whatever the entry says (ADR 8670); the contradiction is logged where they decode.
+    let codec_bits = image_codec(document, dict)
+        .as_deref()
+        .and_then(|codec| codec_depth(codec.as_bytes()));
+    let bits = jpx_bits.or(codec_bits).unwrap_or_else(|| {
         let stated = document
             .get_key(dict, "BitsPerComponent")
             .as_integer()
@@ -411,6 +416,36 @@ pub(super) fn image_codec(document: &Document, dict: &Dictionary) -> Option<Stri
         b"DCTDecode" | b"DCT" | b"JPXDecode" | b"JBIG2Decode" | b"CCITTFaxDecode" | b"CCF"
     )
     .then(|| String::from_utf8_lossy(&last).into_owned())
+}
+
+/// The depth ISO 32000-2 §8.9.5.1's Table 87 fixes for the samples an image codec delivers, or
+/// `None` for a codec whose codestream states its own (`JPXDecode`) and for any other name.
+///
+/// > A CCITTFaxDecode or JBIG2Decode filter shall always deliver 1-bit samples, a RunLengthDecode
+/// > or DCTDecode filter shall always deliver 8-bit samples
+pub(super) fn codec_depth(codec: &[u8]) -> Option<u32> {
+    match codec {
+        b"DCTDecode" | b"DCT" => Some(8),
+        b"CCITTFaxDecode" | b"CCF" | b"JBIG2Decode" => Some(1),
+        _ => None,
+    }
+}
+
+/// Logs an image whose stated `/BitsPerComponent` contradicts `delivered`, the depth its codec
+/// delivers (ADR 8670).
+///
+/// Table 87 asks the entry to "be consistent with the size of the data samples that the filter
+/// delivers", and every route reads the codec's depth, which is what the samples are. A stated
+/// value that disagrees is the file's departure, recorded rather than absorbed; an absent one is
+/// not, since the codec states the depth.
+pub(super) fn note_contradicted_depth(document: &Document, dict: &Dictionary, delivered: u32) {
+    let stated = document.get_key(dict, "BitsPerComponent").as_integer();
+    if stated.is_some_and(|stated| stated != i64::from(delivered)) {
+        document.record_repair(
+            &crate::repair::IMAGE_DEPTH_CONTRADICTS_CODEC,
+            pdf_syntax::Site::WholeFile,
+        );
+    }
 }
 
 /// Names a `/Mask` this crate cannot apply, for the caller to report.

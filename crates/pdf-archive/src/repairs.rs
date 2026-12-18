@@ -176,6 +176,7 @@ pub static MAPPING: &[Mapped] = &[
     // An image's depth read at 8 and a soft mask not applied: recorded where an image is decoded,
     // so a conversion meets them only where it draws a page (ADR 3691).
     base("model/image-depth-absent"),
+    base("model/image-depth-contradicts-codec"),
     base("model/soft-mask-undecodable"),
     // An `/SMaskInData` that is no integer, read as 0 where the image is decoded: the whole-file
     // rewrite carries the entry as stated, and the output's own check refuses by the class's name

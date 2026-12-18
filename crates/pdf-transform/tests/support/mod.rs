@@ -1157,3 +1157,70 @@ fn qpdf_check(bytes: &[u8]) -> Option<bool> {
         .ok()?;
     Some(output.status.success())
 }
+
+/// A file of `pages` blank pages whose catalog states `/PageLabels << /Nums [0 range] >>`, with
+/// `range` the one labelling range's dictionary as written.
+pub(crate) fn labelled_pages(pages: usize, range: &str) -> Vec<u8> {
+    let mut kids = String::new();
+    for at in 0..pages {
+        let _ = write!(kids, "{} 0 R ", at.saturating_add(3));
+    }
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 {range}] >> >>"),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>"),
+    ];
+    for _ in 0..pages {
+        objects.push(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> >>".to_owned(),
+        );
+    }
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(
+            format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+        );
+    }
+    let xref = bytes.len();
+    let size = objects.len().saturating_add(1);
+    bytes.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    bytes
+}
+
+/// One labelling range as a file states it: `(/S, /St, /P)`, each `None` where absent.
+pub(crate) type StatedRange = (Option<Vec<u8>>, Option<i64>, Option<Vec<u8>>);
+
+/// The catalog's `/PageLabels /Nums` ranges, in order.
+pub(crate) fn stated_label_ranges(document: &Document) -> Vec<StatedRange> {
+    let catalog = document.catalog().expect("a catalog");
+    let tree = document.get_key(&catalog, "PageLabels");
+    let tree = tree.as_dict().expect("the output states /PageLabels");
+    let nums = document.get_key(tree, "Nums");
+    let nums = nums.as_array().expect("a flat /Nums");
+    nums.iter()
+        .skip(1)
+        .step_by(2)
+        .map(|range| {
+            let range = document.resolve(range);
+            let range = range.as_dict().expect("a range dictionary");
+            (
+                document
+                    .get_key(range, "S")
+                    .as_name()
+                    .map(|name| name.as_bytes().to_vec()),
+                document.get_key(range, "St").as_integer(),
+                match document.get_key(range, "P") {
+                    Object::String(bytes) => Some(bytes.to_vec()),
+                    _ => None,
+                },
+            )
+        })
+        .collect()
+}

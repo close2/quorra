@@ -628,7 +628,9 @@ or when a broken constraint stops withholding the verdict of stage 5.
    viewer-core's `crates/viewer-core/src/notes.rs::Compared` takes the comparison of the current file
    with the signed revision once per signature, gives its `later` to the verdict's `Binding`, and
    words the same comparison in `modifications` (including `ranked_by_field_mdp`), so the sentence
-   and the reservation come from one comparison.
+   and the reservation come from one comparison. One refusal withholds nothing: a range covering the
+   whole file has no update after it, so where the comparison was refused only because this reader
+   rebuilt the file's table by scanning, `later` is `None` and `modifications` says why (ADR 8673).
 3. **Every answer becomes a sentence, and no sentence says more than its answer.**
    `crates/viewer-core/src/notes.rs::about_one` words one signature: who signed, why and when; what
    the range leaves out; the direct-object rule for a signature dictionary; then `verdicts`, which
@@ -704,7 +706,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`), ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054 and ADR 8366. Redraw it when a second function can make a `Valid`, when the
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366 and ADR 8673. Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.
 

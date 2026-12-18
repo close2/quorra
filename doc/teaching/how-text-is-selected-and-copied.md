@@ -262,7 +262,9 @@ that method takes whether an `/OC` tag names a layer that is off (the one place 
 that remembers where in the readback the section began. Everything else happens at the `EMC`.
 
 §14.9's four entries have a second home. The clause puts them on a structure element as well as on
-a property list, and a sequence with an `/MCID` names its element through §14.7.5.4's parent tree,
+a property list, and a sequence with an `/MCID` names its element through §14.7.5.4's parent tree —
+the array of the stream the sequence is in, a form's own where it states `/StructParents`, and none
+at all inside a form that states none, whose own sequences §14.7.5.2 forbids an element (ADR 8669) —
 so `crates/pdf-model/src/content/marked.rs::accessibility` asks the property list first, entry by
 entry, and takes whatever it did not state from the element and its ancestors:
 `crates/pdf-model/src/structure.rs::enclosing` walks up `/P` once per element, keeping the nearest
@@ -355,7 +357,7 @@ flowchart TD
 `crates/pdf-model/src/content/marked.rs`, `crates/pdf-model/src/content/text/readback.rs`,
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-model/src/accessibility.rs`,
 `crates/pdf-model/src/structure.rs`, `crates/viewer-core/src/open.rs`, ADR 0060, ADR 1100,
-ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213 and ADR 7286. Redraw it when a replacement stops being applied to the readback during
+ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213, ADR 7286 and ADR 8669. Redraw it when a replacement stops being applied to the readback during
 interpretation, when the line-end rule changes, when the soft hyphen starts being removed before a
 copy asks, when §14.9's entries stop being read from the element an `/MCID` names, or when a span
 is recorded before the replacements rather than after them.

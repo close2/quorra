@@ -266,12 +266,12 @@ how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	0fda1
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	2fe33d737fe7426e
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	bd80e4d5aafe7362
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	cb7481eb51e2a225
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	baa345eab5811469
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour.rs	335e544a19f69dd8
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour_marks.rs	18ea85f76f08e942
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/font.rs	62ae8f55c4505d1d
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/marked.rs	a0e255e5c206ff8a
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/path.rs	60ab8094df01ef2a
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/pattern.rs	33d77618b93436c7
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/reader.rs	3c7a98255ba3105f
@@ -349,7 +349,7 @@ how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/eddsa.rs	54a5a13
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/signature.rs	9ce989329258f037
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/verdict/binding.rs	4b98c2845a40e740
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/tests/signatures.rs	f9723da313ac5a2a
-how-a-signature-is-verified.md	Stage 1	crates/viewer-core/src/notes.rs	e677f686a1b6f1e0
+how-a-signature-is-verified.md	Stage 1	crates/viewer-core/src/notes.rs	f7e4e57c73d84937
 how-a-signature-is-verified.md	Stage 2	crates/pdf-pki/src/bigint.rs	6ffabb5e76654e6c
 how-a-signature-is-verified.md	Stage 2	crates/pdf-pki/src/der.rs	98b0ac7940695915
 how-a-signature-is-verified.md	Stage 2	crates/pdf-pki/src/ec/brainpool_p512.rs	4f63cbec697e21ab
@@ -363,7 +363,7 @@ how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/ess.rs	7e603d7a3
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/pkcs1.rs	c701c95797fe3f5b
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/pss.rs	65fc75527ea96d71
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/signature.rs	9ce989329258f037
-how-a-signature-is-verified.md	Stage 2	crates/viewer-core/src/notes.rs	e677f686a1b6f1e0
+how-a-signature-is-verified.md	Stage 2	crates/viewer-core/src/notes.rs	f7e4e57c73d84937
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/certificate_signature.rs	3fb9637506539b35
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/revocation.rs	73ba9b26a713984c
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/signature.rs	9ce989329258f037
@@ -375,7 +375,7 @@ how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trust/policies.r
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trusted_list.rs	06657d5a80a768e2
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/verdict.rs	86ac6019f4ecc89e
 how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/command.rs	550299f42bcf2fa0
-how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/notes.rs	e677f686a1b6f1e0
+how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/notes.rs	f7e4e57c73d84937
 how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/viewer/navigation.rs	1c3d95d8363bac4d
 how-a-signature-is-verified.md	Stage 3	crates/viewer-host/src/policy.rs	fa760622cced1222
 how-a-signature-is-verified.md	Stage 3	crates/viewer-host/src/revocation_fetch.rs	6674f43dc0290572
@@ -391,14 +391,14 @@ how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/policy_rules/ts_
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/signature.rs	9ce989329258f037
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/trust.rs	52aaee55d55b2274
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/command.rs	550299f42bcf2fa0
-how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/notes.rs	e677f686a1b6f1e0
+how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/notes.rs	f7e4e57c73d84937
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	1c3d95d8363bac4d
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision.rs	fec045f4558ff4e9
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/signature.rs	9ce989329258f037
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/verdict.rs	86ac6019f4ecc89e
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/verdict/binding.rs	4b98c2845a40e740
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/command.rs	550299f42bcf2fa0
-how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/notes.rs	e677f686a1b6f1e0
+how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/notes.rs	f7e4e57c73d84937
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/open/deferred.rs	13237d421b4394bb
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer.rs	97f6c79fcefa6b55
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer/navigation.rs	1c3d95d8363bac4d
@@ -408,7 +408,7 @@ how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/dispatch.
 how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/surface.rs	380ca091504c799a
 how-a-signature-is-verified.md	The whole walk	crates/pdf-signature/src/signature.rs	9ce989329258f037
 how-a-signature-is-verified.md	The whole walk	crates/pdf-signature/src/verdict.rs	86ac6019f4ecc89e
-how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/notes.rs	e677f686a1b6f1e0
+how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/notes.rs	f7e4e57c73d84937
 how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/open/deferred.rs	13237d421b4394bb
 how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/viewer/navigation.rs	1c3d95d8363bac4d
 how-a-signature-is-verified.md	The whole walk	crates/viewer-host/src/report.rs	8c82c1ced662070b
@@ -424,7 +424,7 @@ how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/tests/text_layer.rs	
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	f940695a3d7b6236
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	d704f482819c8385
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/accessibility.rs	383b38ba2042cab6
-how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
+how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/marked.rs	a0e255e5c206ff8a
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/report.rs	959a5b10f18c1d1b
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run	bbb618ca6c0c8b1b
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run.rs	558f928b30804996
@@ -474,7 +474,7 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confi
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra/typing/clipboard.rs	d7ca23dc79b075dd
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/clipboard.rs	dfed6eb6be4fa586
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-font/src/loading/codes.rs	34b3c6f59250324b
-how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/marked.rs	e671b608a12936a2
+how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/marked.rs	a0e255e5c206ff8a
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/report.rs	959a5b10f18c1d1b
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/run.rs	558f928b30804996
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/text	2e56eb4760617edc

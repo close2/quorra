@@ -347,10 +347,8 @@ impl Interpreter<'_> {
         );
         // §14.7.5.4's own route back, per stream: this form's `/StructParents` names an array of
         // its own, and reading the page's with a form's identifier is how §14.9's `/Alt` arrives
-        // from somebody else's element. A form stating no `/StructParents` keeps the page's tree,
-        // which is what a file using §14.7.5.2's *first* method — a `Do` inside the page's own
-        // sequence — has said: the form is part of that sequence rather than a container of its
-        // own.
+        // from somebody else's element. A form stating no `/StructParents` has no array at all,
+        // and its identifiers name no element (§14.7.5.2's first method; ADR 8669).
         let outer_structure = self.enter_stream_structure(named, &stream.dict);
         self.enter_ledger_frame(super::ledger::Route::Form, named);
         match group {

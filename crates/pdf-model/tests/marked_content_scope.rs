@@ -457,3 +457,58 @@ fn a_marked_content_reference_carries_the_streams_owner() {
         "the reference names the stream, and /StmOwn the annotation that owns it"
     );
 }
+
+/// A form stating no `/StructParents`, drawn outside any sequence, whose own stream nevertheless
+/// marks a sequence `/MCID 0` — the identifier the page's array gives its element.
+///
+/// §14.7.5.2's first method is the only one under which a form without its own parent tree entry
+/// belongs to the structure, and it forbids the form's own sequences any element. So the form's
+/// identifier indexes no array, and the page's element at index 0 is somebody else's (ADR 8669).
+fn form_without_a_tree() -> Vec<u8> {
+    let page_content = "/P << /MCID 0 >> BDC\n\
+         BT /F1 12 Tf 10 50 Td (PAGE) Tj ET\n\
+         EMC\n\
+         q 1 0 0 1 0 0 cm /Fm Do Q\n";
+    let form_content = "/P << /MCID 0 >> BDC\n\
+         BT /F1 12 Tf 120 60 Td (FORM) Tj ET\n\
+         EMC\n";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] \
+         /Resources << /XObject << /Fm 5 0 R >> /Font << /F1 10 0 R >> >> \
+         /Contents 4 0 R /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{page_content}endstream\nendobj\n\
+         5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 100] \
+         /Resources << /Font << /F1 10 0 R >> >> /Length {} >>\n\
+         stream\n{form_content}endstream\nendobj\n\
+         6 0 obj\n<< /Type /StructTreeRoot /K [7 0 R] /ParentTree 9 0 R >>\nendobj\n\
+         7 0 obj\n<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /Alt (the page's own) /K 0 >>\n\
+         endobj\n\
+         9 0 obj\n<< /Nums [0 [7 0 R]] >>\nendobj\n\
+         10 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        page_content.len(),
+        form_content.len(),
+    );
+    assemble(&body)
+}
+
+/// The form's sequence is not given the page's element, and the page's sequence still is.
+#[test]
+fn a_form_without_a_tree_of_its_own_names_no_element_through_the_page_s() {
+    let (_, interpreted) = read(form_without_a_tree());
+    let spoken: Vec<Option<&str>> = interpreted
+        .described
+        .iter()
+        .map(|described| described.alt.as_deref())
+        .collect();
+    assert_eq!(
+        spoken.first().copied().flatten(),
+        Some("the page's own"),
+        "the page's sequence keeps its element's description: {spoken:?}"
+    );
+    assert!(
+        spoken.iter().filter(|alt| alt.is_some()).count() == 1,
+        "the form's /MCID 0 indexes no array, so nothing describes it: {spoken:?}"
+    );
+}
