@@ -191,7 +191,9 @@ impl PressConversion {
 /// `crate::blending::resolve`: a premultiplied channel resolves a component to `1 ÷ (255 α)`.
 ///
 /// Divided into blocks over the pool where the raster is a page's, for `crate::resolve_cube`'s
-/// reason: each pixel's answer is a function of its own four bytes.
+/// reason: each pixel's answer is a function of its own four bytes. **Unmeasured**: the floor and
+/// the block size are `resolve_cube`'s (ADR 1531 measured that function on one page), and this
+/// function's own serial and divided times have not been taken.
 #[must_use]
 pub fn split(data: &mut [u8], inks: &InkCube) -> Vec<u8> {
     let mut black = vec![0u8; data.len()];

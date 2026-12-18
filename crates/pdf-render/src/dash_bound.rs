@@ -16,9 +16,14 @@
 //! solid at [`pattern_coverage`]: the share of the line the pattern's dashes and their caps
 //! cover. That is §10.7.4's reading of a mark under the device's resolution — what reaches a pixel
 //! is the area of the shape inside it — taken over a whole period of the pattern rather than per
-//! dash, and it is exact wherever a period is finer than a pixel, which is where such counts are
-//! met. The interpreter reports the bound by name where a stroke reaches it
-//! (`Unsupported::LimitReached`), because a pattern drawn as its coverage is not the pattern.
+//! dash. The sum is an upper bound on that share, and exact only where no dash's caps reach the
+//! next dash's (every pattern with butt caps, and any with round or square caps whose gaps are at
+//! least the width): where they do overlap, the sum counts the overlap twice and the stroke is
+//! drawn darker than the pattern's union. Worked by hand and not run, `[0 0.9]` with round caps and
+//! width 1 sums to 0.873 where the union of the discs is 0.840 (the lens of two discs of radius
+//! 0.5 at distance 0.9 is 0.0294). The interpreter reports the bound by name where a stroke
+//! reaches it (`Unsupported::LimitReached`), because a pattern drawn as its coverage is not the
+//! pattern.
 //!
 //! **The count is of what a region can show** ([`dashing`], ADR 3495). Length a path states off
 //! the page marks no pixel, and a dasher handed only the part near the page, each piece entered

@@ -76,12 +76,13 @@ impl Compose {
 /// Whether painting a shape at alpha `c` says the same thing as painting it at coverage `c`.
 ///
 /// **The first condition is that this rasteriser is anti-aliasing at all.** The substitution's
-/// whole warrant is the departure §10.7.4's row records — the clause's "paint the pixel" replaced
-/// by coverage proportional to area — so where [`CpuRasterizer::with_anti_alias`] has turned that
-/// departure off, the clause's own answer for a sub-pixel shape is a *whole* covered pixel and a
-/// fractional alpha is neither that nor what the rasteriser was asked for. The aliased mode is
-/// therefore left exactly as it was. It is one test's knob today and this costs it nothing; what
-/// it buys is that the rule below is true as stated rather than true of one configuration.
+/// whole warrant is the departure §10.7.4's row records — the clause's "painting any pixel whose
+/// half-open square region intersects the shape" replaced by coverage proportional to area — so
+/// where [`CpuRasterizer::with_anti_alias`] has turned that departure off, the clause's own answer
+/// for a sub-pixel shape is a *whole* covered pixel and a fractional alpha is neither that nor
+/// what the rasteriser was asked for. The aliased mode is therefore left exactly as it was. It is
+/// one test's knob today and this costs it nothing; what it buys is that the rule below is true as stated rather than
+/// true of one configuration.
 ///
 /// [`pdf_render::sub_pixel_bands`] hands back a coverage this rasteriser cannot express as a
 /// shape, and the only place left to put it is the paint's alpha. The standard says when the two

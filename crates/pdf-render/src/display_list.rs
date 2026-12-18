@@ -929,7 +929,8 @@ impl Drop for DisplayList {
     ///
     /// A list of 4 333 950 commands, most of the owner's witness, took 31 to 34 ms to let go of on
     /// one thread and takes 18 to 21 on the pool (ADR 1941). A list of fewer commands is dropped
-    /// where it is, because handing it to the pool costs more than it does.
+    /// where it is, because handing it to the pool costs more than it does. The threshold itself,
+    /// `LET_GO_ON_THE_POOL`, is **unmeasured**: ADR 1941 timed only the one long list.
     fn drop(&mut self) {
         if self.commands.len() >= LET_GO_ON_THE_POOL {
             std::mem::take(&mut self.commands)

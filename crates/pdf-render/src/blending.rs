@@ -202,8 +202,11 @@ impl BlendingSpace {
 /// converted before it takes that one's answer**, on [`resolve_cube`]'s argument: a pixel's
 /// answer is a function of its own bytes and its black plane's, so neither changes a byte. The
 /// window draws a page whose group composites in four components through here on every frame
-/// that builds its scene (ADR 3701), where the four-dimensional interpolation of a window's
-/// worth of pixels on one thread was the larger part of `personwithdog.pdf`'s turn.
+/// that builds its scene (ADR 3701). ADR 3702 measured `personwithdog.pdf`'s turn at 105.56 ms
+/// before this division and the page's own rectangle were cut, and 75 to 90 ms after, the two
+/// together and under different loads; this division's share alone, and the equal-pixel copy's
+/// here, are **unmeasured** (ADR 1531 measured the copy for `resolve_cube`: 72.3 to 55.2 million
+/// instructions of a first frame).
 pub fn resolve(chromatic: &mut [u8], black: &[u8], space: &BlendingSpace) {
     if chromatic.len() >= CUBE_PARALLEL_FLOOR {
         chromatic

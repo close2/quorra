@@ -45,8 +45,9 @@
 //!
 //! # What it costs where no file states a transfer
 //!
-//! Nothing. [`TransferBuilder`] stays inert until a mark arrives carrying a function, so the 973
-//! corpus documents that state none pay one `Option::is_none` per mark and hold no shape at all;
+//! Nothing. [`TransferBuilder`] stays inert until a mark arrives carrying a function, so the
+//! documents that state none (`transfer_function_census`'s first figure counts them) pay one
+//! `Option::is_none` per mark and hold no shape at all;
 //! [`DisplayList::transfers`] is `None`, and no second rasterisation happens.
 //!
 //! [`DisplayList::transfers`]: crate::DisplayList::transfers

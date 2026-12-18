@@ -294,9 +294,10 @@ pub fn split_dash_marks(
             subpath.end.y - subpath.start.y,
         );
         // Twice `ZERO_DASH`, so that the arc-length inversion each dasher uses to place a
-        // dash cannot move one across the boundary. The shortest positive dash entry in the
-        // whole 974-document corpus is 0.02, ten times this; a dash truncated by the end of
-        // the path could be shorter, and drawing its cap is what §8.5.3.2 asks for there too.
+        // dash cannot move one across the boundary. A dash truncated by the end of the path
+        // could be shorter, and drawing its cap is what §8.5.3.2 asks for there too. No census
+        // counts the shortest positive dash entry a corpus states, so this margin rests on that
+        // arc-length inversion alone and not on what any corpus holds.
         if crate::geom::length(span.x, span.y) <= ZERO_DASH * 2.0 {
             dash_mark(&mut dots, subpath.start, mark.width, cap, span);
         } else {

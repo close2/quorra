@@ -4,12 +4,12 @@
 //! # What this is for
 //!
 //! `doc/todo/_scan-conversion.md`'s departure (1) is that both backends anti-alias, which
-//! replaces the clause's "paint the pixel" with coverage proportional to area. The departure's
-//! own second half is *how finely* that area is measured, and for everything that is not
-//! axis-aligned rectangles this backend measured it to a sixteenth of a pixel: `tiny-skia`'s
-//! anti-aliased path converter supersamples four times per pixel row and quantises a run along
-//! `x` to quarter-pixel steps, so the only coverages it can state for a pixel one edge crosses
-//! are the sixteen multiples of a sixteenth. §10.7.4's first paragraph is what a lattice is on
+//! replaces the clause's "painting any pixel whose half-open square region intersects the shape"
+//! with coverage proportional to area. The departure's own second half is *how finely* that area
+//! is measured, and for everything that is not axis-aligned rectangles this backend measured it to
+//! a sixteenth of a pixel: `tiny-skia`'s anti-aliased path converter supersamples four times per
+//! pixel row and quantises a run along `x` to quarter-pixel steps, so the only coverages it can
+//! state for a pixel one edge crosses are the sixteen multiples of a sixteenth. §10.7.4's first paragraph is what a lattice is on
 //! the wrong side of:
 //!
 //! > Its coordinates are mapped into device space but not rounded to device pixel boundaries.
@@ -1203,8 +1203,9 @@ impl Edges for Accumulator<'_> {
 
 /// Walks `path` under `at`, handing every edge of every subpath to `into`.
 ///
-/// A fill closes each subpath — §8.5.3.3 says an open subpath "shall be closed implicitly" — so
-/// the segment back to the subpath's first point is emitted whether or not `h` was written.
+/// A fill closes each subpath — §8.5.3.3.1 says "\[a]ny subpaths that are open shall be implicitly
+/// closed before being filled" — so the segment back to the subpath's first point is emitted
+/// whether or not `h` was written.
 fn trace(into: &mut impl Edges, path: &Path, at: Transform) {
     let mut start = Point::zero();
     let mut current = Point::zero();

@@ -606,6 +606,9 @@ fn clamp_row(y: f32, rows: usize) -> usize {
 
 /// The fewest commands a piece of [`strip_inputs`] is given: below this a piece costs the pool
 /// more to hand out than it saves, and a page of a few thousand commands is read as one piece.
+/// ADR 1882 timed the planner as a whole (231 to 351 ms serial, 43 to 48 ms on twenty-four
+/// threads, on the owner's witness at 5.86 times the fit); this value, [`SHARES_PER_THREAD`] and
+/// [`PIECE_ROWS_BUDGET`] were not varied against it and are **unmeasured** as constants.
 const LEAST_PIECE: usize = 4_096;
 
 /// How many pieces [`strip_inputs`] cuts a list into per thread of the pool, and how many bands
@@ -1087,6 +1090,9 @@ impl<'a> StripInputs<'a> {
     }
 
     /// [`replay_ratio`] of the list's extents under `boundaries`, counted on the pool.
+    ///
+    /// Serially it was about 470 M of the 5 964 M instructions of one plan of the owner's witness
+    /// (ADR 1882 §1); the time this pool count saves on its own is **unmeasured**.
     #[must_use]
     pub fn replay_ratio(&self, boundaries: &[u32]) -> f64 {
         let (touches, commands) = self

@@ -408,17 +408,18 @@ pub struct Path {
     hull: std::sync::OnceLock<Option<Rect>>,
     /// Whether any subpath encloses no area, built on first use.
     ///
-    /// Memoised for the same reason [`Self::hull`] is and against the same measurement: the
-    /// question is asked once per fill command per strip the rasteriser cuts the page into,
-    /// and a dense text page is five thousand fills of forty control points each. The answer
+    /// Memoised for the reason [`Self::hull`] is. Its own walk was **not measured**: the 17.6%
+    /// above is `hull`'s. The question is asked once per fill command per strip the rasteriser
+    /// cuts the page into, and a dense text page is five thousand fills of forty control points
+    /// each. The answer
     /// is a property of the commands and not of the transform — an affine map takes a shape
     /// with no extent along an axis to a shape with no extent along its image — so one walk
     /// answers it at every scale the page is ever drawn at.
     collapses: std::sync::OnceLock<bool>,
     /// The narrowest side of any axis-aligned rectangle among the subpaths, built on first use.
     ///
-    /// Memoised for the reason [`Self::collapses`] is, and the answer is a property of the
-    /// commands for the same reason: an affine map *scales* an extent, so which rectangle is the
+    /// Memoised for the reason [`Self::collapses`] is, and **unmeasured** likewise; the answer is a
+    /// property of the commands for the same reason: an affine map *scales* an extent, so which rectangle is the
     /// narrowest never changes and the only thing a transform decides is whether that narrowest
     /// side is under a device pixel — one multiplication and one comparison, in front of a walk.
     narrowest_rectangle: std::sync::OnceLock<Option<f32>>,
