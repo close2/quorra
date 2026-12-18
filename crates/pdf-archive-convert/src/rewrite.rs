@@ -397,6 +397,11 @@ pub enum Rewrite {
     /// and every property in a namespace it described goes with it — section 3.9's loss, named
     /// per property (`super::extension_container`).
     ExtensionContainerDiscarded,
+    /// A recorded action of the catalog's `xmpMM:History` stating no `action` or no `when`, which
+    /// ISO 19005-4 section 6.7.5 requires of each, is removed from the history: completing it
+    /// would write down a provenance nobody has, and removing it invents nothing (ADRs 7471 and
+    /// 8501; `super::prepare::history_entries`).
+    HistoryEntryRemoved,
     /// Every extension schema a packet uses and describes nowhere gains a container describing it.
     ///
     /// ISO 19005-2 section 6.6.2.3.2 requires every extension schema a metadata stream uses to be
@@ -1752,6 +1757,11 @@ impl Rewrite {
                  discarded, and every property in a namespace it described goes with it, each \
                  named in the report and in the file's xmpMM:History"
             }
+            Self::HistoryEntryRemoved => {
+                "a recorded action of the document's xmpMM:History stating no action or no \
+                 time is removed from the history, each one named in the report and in the \
+                 file's xmpMM:History"
+            }
             Self::ExtensionSchemaDescribed => {
                 "an extension schema the packet uses and describes nowhere gains a container \
                  describing it: the namespace, the prefix, each property's name and the value \
@@ -2391,6 +2401,7 @@ impl Rewrite {
             Self::MetadataStreamType => "metadata-stream-type",
             Self::ExtensionSchemaSpellings => "extension-schema-spellings",
             Self::ExtensionContainerDiscarded => "extension-container-discarded",
+            Self::HistoryEntryRemoved => "history-entry-removed",
             Self::ExtensionSchemaDescribed => "extension-schema-described",
             Self::ExtensionFieldDescribed => "extension-field-described",
             Self::AnnotationFlags => "annotation-flags",
@@ -2943,6 +2954,13 @@ fn count_what_has_no_place(
                 respelled.removed.len(),
             );
         }
+    }
+    // Each history entry cut is a place, and every one of them is in the removed list.
+    if wanted.contains(&Rewrite::HistoryEntryRemoved)
+        && let Ok(history) = &prepared.history_cut
+        && !history.removed.is_empty()
+    {
+        applied.insert(Rewrite::HistoryEntryRemoved, history.removed.len());
     }
     // The three writers `doc/adr/1245` and `doc/adr/1246` added, counted from the preparation
     // rather than from the walk. **A packet the identification schema is also restated into is
@@ -4774,6 +4792,7 @@ impl Rewriter<'_> {
             || self.wants(Rewrite::ValueInItsTypesSpelling)
             || self.wants(Rewrite::OneItemArrayAsItsItem)
             || self.wants(Rewrite::ExtensionContainerDiscarded)
+            || self.wants(Rewrite::HistoryEntryRemoved)
             || self.wants(Rewrite::FreshMetadataPacket)
             || self.wants(Rewrite::ExtensionSchemaDescribed)
             || self.wants(Rewrite::ExtensionFieldDescribed)

@@ -19837,6 +19837,8 @@ mod annotation_flags;
 mod as_drawn;
 #[path = "archive/claimed_edition.rs"]
 mod claimed_edition;
+#[path = "archive/history_entries_cut.rs"]
+mod history_entries_cut;
 #[path = "archive/integer_reals.rs"]
 mod integer_reals;
 #[path = "archive/stand_in_face.rs"]

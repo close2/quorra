@@ -151,6 +151,14 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: "metadata/extension-schema-container-fields",
         answer: Answer::Mechanical(Rewrite::ExtensionSchemaSpellings),
     },
+    // ISO 19005-4 section 6.7.5: every action the history records states what was done and when.
+    // Completing an entry would write down a provenance nobody has (`doc/questions/A48`), so the
+    // incomplete entry is removed, the producer's record of that step lost and named (ADRs 7471
+    // and 8501; `super::super::prepare` cuts it).
+    Remedy {
+        requirement: "metadata/provenance-recorded-action-fields-four",
+        answer: Answer::Loses(Loss::MetadataProperty, Rewrite::HistoryEntryRemoved),
+    },
     // ISO 19005-2 section 6.6.2.3.3's sentence below Table 4, and Table 6's `pdfaField:valueType`:
     // a value type neither the XMP Specification nor the same schema defines is a description
     // stating a type the file does not carry, so it is the container's cut, under the loss the
@@ -219,15 +227,7 @@ pub(super) const WRITER_EMITS: &[&str] = &[
 ];
 
 /// This family's rows of [`super::refused_by_name_rows`].
-pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
-    // ISO 19005-4 section 6.7.5's history entries. Completing an entry would be
-    // writing a provenance nobody has, but removing it invents nothing, and that removal under
-    // `metadata-property` is the remedy owed (ADR 7471).
-    (
-        "metadata/provenance-recorded-action-fields-four",
-        Because::NotBuiltYet(HISTORY_ENTRY_NOT_CUT_YET),
-    ),
-];
+pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[];
 
 /// What an operator is told when this conversion describes a field its producer's value type left
 /// out.
@@ -248,15 +248,6 @@ const CONTAINER_DESCRIBES_SHAPE: &str = "an extension schema this file uses and 
      this conversion put in them is one fixed sentence saying so. The archive therefore carries \
      a description of the shape of the producer's metadata and no statement of what it means; \
      the report names every schema described";
-
-/// Why a producer's incomplete XMP history entry is refused today, and what is owed instead.
-const HISTORY_ENTRY_NOT_CUT_YET: &str = "ISO 19005-4 section 6.7.5 requires every action \
-     recorded in the XMP history to state what was done and when. An entry missing either is \
-     never completed here: that would be writing down a provenance nobody has \
-     (doc/questions/A48). Removing the incomplete entry, named in the report and in this \
-     conversion's own history entry under the loss metadata-property, invents nothing and is \
-     the remedy owed (doc/adr/7471); this converter's packet editors do not cut a history entry \
-     yet";
 
 /// What cutting character data outside every simple value asserts (`doc/adr/3913`).
 const STRAY_CHARACTER_DATA_REINTERPRETS: &str = "an XMP packet in this file held character \

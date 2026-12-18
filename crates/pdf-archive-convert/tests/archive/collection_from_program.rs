@@ -130,7 +130,25 @@ fn a_program_stating_the_cidfonts_collection_keeps_the_refusal() {
     assert!(
         matches!(
             decision(&report, ROW),
-            Decision::Refused(Because::NotBuiltYet(_))
+            Decision::Refused(Because::NotBuiltYet(why)) if !why.contains("names three collections")
+        ),
+        "{:?}",
+        decision(&report, ROW)
+    );
+    assert!(output.is_none());
+}
+
+#[test]
+fn a_program_stating_a_third_collection_keeps_the_refusal_and_says_so() {
+    // The CMap states Adobe-Japan1, the CIDFont Adobe-Identity and the program Adobe-Korea1, as
+    // veraPDF's part 4 pair does with other names: nothing in the standard ranks the three, and
+    // the sentence names the third (ADR 8502).
+    let source = a_page_whose_program_states(b"Adobe", b"Korea1");
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    assert!(
+        matches!(
+            decision(&report, ROW),
+            Decision::Refused(Because::NotBuiltYet(why)) if why.contains("names three collections")
         ),
         "{:?}",
         decision(&report, ROW)

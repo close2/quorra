@@ -2522,6 +2522,12 @@ fn apply_the_decisions(
     {
         conversion.removed.extend(respelled.removed.iter().cloned());
     }
+    // The same condition on the same loss, where an incomplete history entry was cut (ADR 8501).
+    if wanted.contains(&Rewrite::HistoryEntryRemoved)
+        && let Ok(history) = &prepared.history_cut
+    {
+        conversion.removed.extend(history.removed.iter().cloned());
+    }
     // The same condition on the same kind of loss: a replaced packet leaves nothing in the
     // output to notice, so the report is the only place the stream and its fault are named
     // (`doc/adr/1245`).

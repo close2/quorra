@@ -76,9 +76,9 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   (ADRs 1025, 1163). `original = "attach"` is **built**
   (ADR 1270): the producer's packet stays as an embedded file at 4f and 4e, filed in §7.7.4's name
   tree with §14.13.3's catalog `/AF` beside it and §14.13.2's own `application/octet-stream` as its
-  media type — the clause names that value for a type the writer does not know. What is left in
-  this family is `metadata/provenance-recorded-action-fields-four`, whose catalogue entry
-  recommends a departure over every remedy.
+  media type — the clause names that value for a type the writer does not know. The last of this
+  family, `metadata/provenance-recorded-action-fields-four`, has its `discard` built (ADR 8501);
+  its catalogue entry still recommends a departure over it.
 - **The document information dictionary** (`file-structure/document-information-dictionary-*`,
   two sites at part 4 only): **built** (ADR 1269). §14.3.3 deprecates the dictionary and Table
   349's NOTEs name the XMP counterpart of every key, so the values move and the dictionary goes;

@@ -2232,6 +2232,8 @@ pub(super) struct Recording<'a> {
     pub(super) removals: &'a str,
     /// The discarded containers' recorded action, empty where none was discarded.
     pub(super) discards: &'a str,
+    /// The cut history entries' recorded action, empty where none was cut (ADR 8501).
+    pub(super) history_cut: &'a str,
     /// The substitution's own recorded action, empty where no face was embedded.
     pub(super) substituted: &'a str,
     /// The properties §14.3.3's information dictionary adds to the packet, where it moves.
@@ -2274,13 +2276,20 @@ pub(super) struct Edited<'a> {
     pub(super) described: Option<&'a SchemasDescribed>,
     /// The packets whose value types have already gained a description of their fields.
     pub(super) fields: Option<&'a FieldsDescribed>,
+    /// The catalog's packet with its incomplete history entries cut, the last edit before the
+    /// identification schema and this conversion's own history entries (ADR 8501).
+    pub(super) history: Option<&'a super::HistoryCut>,
 }
 
 impl Edited<'_> {
     /// What one stream's packet holds after every edit made before the caller's.
     fn packet(self, at: ObjectId) -> Option<Vec<u8>> {
-        self.fields
-            .and_then(|fields| fields.packets.get(&at).cloned())
+        self.history
+            .and_then(|history| history.packets.get(&at).cloned())
+            .or_else(|| {
+                self.fields
+                    .and_then(|fields| fields.packets.get(&at).cloned())
+            })
             .or_else(|| {
                 self.described
                     .and_then(|described| described.packets.get(&at).cloned())
@@ -2331,10 +2340,11 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 31] = [
+    let actions: [(&'a str, Option<&'a str>); 32] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
+        (REMOVED_PROPERTIES_ACTION, non_empty(recording.history_cut)),
         (SUBSTITUTED_FONTS_ACTION, non_empty(recording.substituted)),
         (DEPARTED_ACTION, recording.departure),
         (DERIVED_ACTION, recording.derived),

@@ -38,8 +38,7 @@ carry one profile (ADR 5573; what stays refused is the catalogue entry's). What 
 `the-fence` — `file-structure/bound-names-are-valid-utf8`, `…/page-tree-holds-a-page-it-counts`,
 `…/page-tree-node-kids-is-an-array`, `…/inline-image-filters`'s `Crypt` half, `fonts/cmap-uses-only-predefined-cmaps`,
 `graphics/rendering-intent-operator-names-one-of-four`, at 2a `logical-structure/structure-tree-root`
-and `fonts/actual-text-covers-private-use-characters`, at 4 `metadata/provenance-recorded-action-fields-four` —
-and `not-this-target`: part 2's section 6.1.13 limits, 4f's attachment, 4e's 3D stream format. A slot
+and `fonts/actual-text-covers-private-use-characters` — and `not-this-target`: part 2's section 6.1.13 limits, 4f's attachment, 4e's 3D stream format. A slot
 here takes a fence site by argument (ADR 0816), the largest first, or the veraPDF corpus's ranking.
 
 The census counts the documents whose *source* fails a site, so a site a remedy answers in part
@@ -236,7 +235,13 @@ groups, in the order a slot should take them:
    `annotations/subtype-defined-in-iso-32000-1`
    under `as-shown`, whose `preserve` "by keeping" is section 3's owed item: an annotation with no
    `/AP` the window draws nothing for is removed with no page (ADR 8470: veraPDF's `6-3-3-t01-fail-r`,
-   `-t` and `-x` convert); a `Sound` (`-q`), whose icon is this program's picture, keeps the refusal. The named part 4
+   `-t` and `-x` convert); a `Sound` (`-q`), whose icon is this program's picture, keeps the refusal.
+   `metadata/provenance-recorded-action-fields-four` at part 4 under both profiles: an `xmpMM:History`
+   entry stating no `action` or no `when` is removed at the loss `metadata-property`, both shipped
+   profiles' metadata yardstick (ADR 8501; veraPDF's `6-7-5-t01-pass-b` and `-c` convert). The
+   groups above it in the ranking are argued: the write modes (ADR 8487), part 4's collection pair
+   (ADR 8502), the Type 1 `BlueScale` group (ADRs 7325, 8023), a CFF Private DICT past the program's
+   end (ADR 8502: damaged Flate data, bytes the file no longer holds). The named part 4
    `6-2-4-3-t04-fail-n` case is **built** (ADR 2230): it has no catalog intent, a CMYK
    page intent and a neutral Gray page group. A closed all-context proof permits the
    existing `/DefaultRGB` writer beside the actually prepared shipped sRGB profile.

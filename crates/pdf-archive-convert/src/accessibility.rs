@@ -282,7 +282,8 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         Rewrite::HiddenAnnotationShown | Rewrite::AnnotationFlagsByShape => Some(ANNOTATIONS_SHOWN),
         Rewrite::PropertyOutsideItsSchema
         | Rewrite::FreshMetadataPacket
-        | Rewrite::ExtensionContainerDiscarded => Some(PACKET),
+        | Rewrite::ExtensionContainerDiscarded
+        | Rewrite::HistoryEntryRemoved => Some(PACKET),
         Rewrite::EmbeddedFileRemoved | Rewrite::DerivedEmbeddedFile => Some(FILES),
         Rewrite::RoleMapSupplied => Some(ROLES),
     };

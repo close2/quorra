@@ -380,6 +380,14 @@ undeterminable = "discard"
 [site."metadata/extension-schema-container-fields"]
 remedy = "discard"
 
+# ISO 19005-4 section 6.7.5: a recorded action of the history stating no action or no time is
+# removed, the loss `metadata-property`, each entry named in the report and in this conversion's own
+# history entry. A page drawn in the window shows no XMP history, and completing the entry would
+# write down a provenance nobody has (doc/questions/A48), so this profile takes the removal (ADRs
+# 7471 and 8501).
+[site."metadata/provenance-recorded-action-fields-four"]
+remedy = "discard"
+
 [site."metadata/xmp-packet-header-attributes"]
 remedy = "discard"
 

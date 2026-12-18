@@ -4245,20 +4245,28 @@ const RESOURCE_EVENT_PREFIX: &str = "stEvt";
 /// A `History` that is not an array is passed over here: what shape the property takes is
 /// [`properties_use_known_schemas`]'s row, which holds it to the XMP Specification's `seq`, and
 /// reporting the same fault under two requirements would make a report state it twice.
-fn for_each_recorded_action(document: &Document, mut visit: impl FnMut(usize, &Detail)) {
+fn for_each_recorded_action(document: &Document, visit: impl FnMut(usize, &Detail)) {
     let Some(properties) = catalog_detail(document) else {
         return;
     };
+    recorded_actions_in(&properties, visit);
+}
+
+/// [`for_each_recorded_action`]'s walk over one packet's properties, ordinals counted from one
+/// across every `xmpMM:History` the packet states.
+fn recorded_actions_in(properties: &[XmpProperty], mut visit: impl FnMut(usize, &Detail)) {
     let mut ordinal = 0usize;
-    for property in &properties {
-        if property.name.namespace != MEDIA_MANAGEMENT_URI || property.name.local != "History" {
-            continue;
-        }
+    for property in properties.iter().filter(|property| is_history(property)) {
         for action in property.value.array().unwrap_or_default() {
             ordinal = ordinal.saturating_add(1);
             visit(ordinal, action);
         }
     }
+}
+
+/// Whether a property is `xmpMM:History`, by namespace and local name and never by prefix.
+fn is_history(property: &XmpProperty) -> bool {
+    property.name.namespace == MEDIA_MANAGEMENT_URI && property.name.local == "History"
 }
 
 /// ISO 19005-2 section 6.6.5, ISO 19005-4 section 6.7.4: a revision that adds an `xmpMM:History`
@@ -4432,32 +4440,123 @@ fn adds_an_entry(before: &[Detail], after: &[Detail]) -> bool {
 /// fields it is about, and because a part that added a third would add it there.
 fn recorded_action_fields(document: &Document, findings: &mut Findings, required: &[&str]) {
     for_each_recorded_action(document, |ordinal, action| {
-        let Some(fields) = action.fields() else {
-            findings.record(
-                Where::file().named("xmpMM:History"),
-                format!(
-                    "history entry {ordinal} is {} where a recorded action is a structure of \
-                     fields",
-                    shaped(action)
-                ),
-            );
-            return;
-        };
-        for wanted in required {
-            let stated = fields.iter().any(|field| {
-                field.name.namespace == RESOURCE_EVENT_URI && field.name.local == *wanted
-            });
-            if !stated {
-                findings.record(
-                    Where::file().named(format!("{RESOURCE_EVENT_PREFIX}:{wanted}")),
-                    format!(
-                        "history entry {ordinal} specifies no {wanted} field, which the \
-                         subclause requires of each recorded action"
-                    ),
-                );
-            }
+        for (named, said) in action_faults(ordinal, action, required) {
+            findings.record(Where::file().named(named), said);
         }
     });
+}
+
+/// What one recorded action leaves out of the fields `required` names: for each fault, the name a
+/// finding is placed at and its sentence. Empty where the action states every one.
+///
+/// **One reading for the row and for a converter** ([`incomplete_history_entries`]), so that an
+/// entry a converter cuts is exactly an entry the row faults, and no other.
+fn action_faults(ordinal: usize, action: &Detail, required: &[&str]) -> Vec<(String, String)> {
+    let Some(fields) = action.fields() else {
+        return vec![(
+            "xmpMM:History".to_owned(),
+            format!(
+                "history entry {ordinal} is {} where a recorded action is a structure of fields",
+                shaped(action)
+            ),
+        )];
+    };
+    required
+        .iter()
+        .filter(|wanted| {
+            !fields.iter().any(|field| {
+                field.name.namespace == RESOURCE_EVENT_URI && field.name.local == **wanted
+            })
+        })
+        .map(|wanted| {
+            (
+                format!("{RESOURCE_EVENT_PREFIX}:{wanted}"),
+                format!(
+                    "history entry {ordinal} specifies no {wanted} field, which the subclause \
+                     requires of each recorded action"
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The two fields ISO 19005-4 section 6.7.5 requires of each recorded action.
+const PART_FOUR_ACTION_FIELDS: [&str; 2] = ["action", "when"];
+
+/// One recorded action of a packet's `xmpMM:History` that ISO 19005-4 section 6.7.5 faults.
+///
+/// **The reading as a list rather than as a verdict**, for [`MisusedProperty`]'s reason: a
+/// converter has to act on it, and the route `doc/adr/7471` leaves open is removing the entry,
+/// since completing it would write down a provenance nobody has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncompleteAction {
+    /// The entry's place in the history's array, counted from zero in the order the packet writes
+    /// the items — the position `pdf_model::xmp::remove_items` takes.
+    pub position: usize,
+    /// What the entry states, each field as `prefix:name` and its text, for a report to print.
+    pub stated: String,
+    /// The row's own finding sentences for the entry, joined.
+    pub because: String,
+}
+
+/// Every recorded action of one packet's `xmpMM:History` that ISO 19005-4 section 6.7.5's row
+/// faults, read as `metadata/provenance-recorded-action-fields-four` reads the catalog's packet.
+///
+/// **Nothing where the packet does not parse, and nothing where it states the property more than
+/// once**: a position names an item of one array, and a packet writing two histories has no one
+/// array the positions count in, so a caller is told there is nothing it can cut rather than given
+/// positions into the wrong one. An empty list is a packet whose history the row passes.
+#[must_use]
+pub fn incomplete_history_entries(packet: &[u8]) -> Option<Vec<IncompleteAction>> {
+    let properties = Xmp::parse_detail(packet).ok()?;
+    if properties
+        .iter()
+        .filter(|property| is_history(property))
+        .count()
+        > 1
+    {
+        return None;
+    }
+    let mut incomplete = Vec::new();
+    recorded_actions_in(&properties, |ordinal, action| {
+        let faults = action_faults(ordinal, action, &PART_FOUR_ACTION_FIELDS);
+        if faults.is_empty() {
+            return;
+        }
+        incomplete.push(IncompleteAction {
+            position: ordinal.saturating_sub(1),
+            stated: stated_fields(action),
+            because: faults
+                .into_iter()
+                .map(|(_, said)| said)
+                .collect::<Vec<_>>()
+                .join("; "),
+        });
+    });
+    Some(incomplete)
+}
+
+/// A recorded action's fields as a report prints them: `prefix:name text`, separated by commas,
+/// and the action's shape where it is not a structure.
+fn stated_fields(action: &Detail) -> String {
+    let Some(fields) = action.fields() else {
+        return shaped(action).to_owned();
+    };
+    fields
+        .iter()
+        .map(|field| {
+            let name = if field.prefix.is_empty() {
+                field.name.local.clone()
+            } else {
+                format!("{}:{}", field.prefix, field.name.local)
+            };
+            match field.value.text() {
+                Some(text) => format!("{name} {text}"),
+                None => format!("{name} ({})", shaped(&field.value)),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// ISO 19005-4 section 6.7.5.
@@ -4474,7 +4573,7 @@ fn recorded_action_fields(document: &Document, findings: &mut Findings, required
 /// intention and a published standard disagree, the standard is the one this project reads
 /// (`CLAUDE.md` principle 5), so the later text governs and the clause binds.
 fn provenance_recorded_action_fields_four(exam: &Examination<'_>, findings: &mut Findings) {
-    recorded_action_fields(exam.document, findings, &["action", "when"]);
+    recorded_action_fields(exam.document, findings, &PART_FOUR_ACTION_FIELDS);
 }
 
 #[cfg(test)]

@@ -45,6 +45,7 @@ pub(super) use appended_pages::filters_stated;
 mod colour_and_graphics;
 mod files_and_structure;
 mod font_rewrites;
+mod history_entries;
 mod metadata;
 mod same_value;
 
@@ -77,6 +78,7 @@ pub use colour_and_graphics::{DestinationProfile, ProfileSource};
 use files_and_structure::structure_tree;
 pub(super) use font_rewrites::substituted_fonts_recorded;
 use font_rewrites::{PreparedFonts, metric_directions, prepare_fonts, unicode_fonts, wanted_by};
+pub(super) use history_entries::HistoryCut;
 pub use metadata::{CARRIED_INFORMATION_NAMESPACE, CARRIED_INFORMATION_PREFIX, carried_local_name};
 pub(super) use metadata::{
     CONTROL_NOT_SET, DEFAULT_CMYK_ACTION, DescribedField, DescribedSchema, FieldsDescribed,
@@ -385,6 +387,10 @@ pub(super) struct Prepared {
     /// Prepared **after** the property removal and **before** the metadata, because all three
     /// write the same packets and each has to start from what the one before it left.
     pub(super) respelled: Result<Respelled, Because>,
+    /// The catalog's packet with every history entry ISO 19005-4 section 6.7.5 faults removed, or
+    /// why it cannot be (ADR 8501). Prepared after the five packet editors and before the
+    /// metadata, which appends this conversion's own entries to what it left.
+    pub(super) history_cut: Result<HistoryCut, Because>,
     /// The packets replaced outright because this tree cannot read them, or why none are.
     ///
     /// Prepared **before every other writer over a packet**, and the streams it names are
@@ -1220,6 +1226,7 @@ impl Prepared {
                     respelled: respelled.as_ref().ok(),
                     described: None,
                     fields: None,
+                    history: None,
                 },
             )
         });
@@ -1238,6 +1245,7 @@ impl Prepared {
                     respelled: respelled.as_ref().ok(),
                     described: described.as_ref().ok(),
                     fields: None,
+                    history: None,
                 },
                 &remedies.field_descriptions,
             )
@@ -1407,6 +1415,25 @@ impl Prepared {
         } else {
             supplied_cmyk
         };
+        // ISO 19005-4 section 6.7.5's incomplete history entries come out of the catalog's packet
+        // last of the editors, from what the five before it left, and before this conversion's own
+        // entries are appended, so the positions cut are the producer's (ADR 8501).
+        let history_cut = asked(wanted(Rewrite::HistoryEntryRemoved), || {
+            history_entries::prepare(
+                document,
+                catalog.as_ref(),
+                Edited {
+                    fresh: fresh.as_ref().ok(),
+                    headers: headers.as_ref().ok(),
+                    cleaned: properties.as_ref().ok(),
+                    respelled: respelled.as_ref().ok(),
+                    described: described.as_ref().ok(),
+                    fields: fields_described.as_ref().ok(),
+                    history: None,
+                },
+            )
+        });
+        let history_cut_recorded = history_cut.as_ref().map_or_default(HistoryCut::history);
         let edited = Edited {
             fresh: fresh.as_ref().ok(),
             headers: headers.as_ref().ok(),
@@ -1414,6 +1441,7 @@ impl Prepared {
             respelled: respelled.as_ref().ok(),
             described: described.as_ref().ok(),
             fields: fields_described.as_ref().ok(),
+            history: history_cut.as_ref().ok(),
         };
         // ISO 19005-4 section 6.1.3's two rows, read against the packet as the writers above
         // left it: §14.3.4 permits an addition only into a silence, so what the packet
@@ -1943,6 +1971,7 @@ impl Prepared {
                 },
                 removals: &removals,
                 discards: &discards,
+                history_cut: &history_cut_recorded,
                 substituted: &font_history,
                 supplements: &supplements,
                 modification: modification_history.as_deref(),
@@ -2017,6 +2046,11 @@ impl Prepared {
         let respelled = unless_recorded(
             respelled,
             recorded_it || nothing_discarded,
+            NO_PLACE_TO_RECORD_A_REMOVAL,
+        );
+        let history_cut = unless_recorded(
+            history_cut,
+            recorded_it || history_cut_recorded.is_empty(),
             NO_PLACE_TO_RECORD_A_REMOVAL,
         );
         // The same construction, for the same reason: `doc/adr/1014` section 5 makes the history
@@ -2247,6 +2281,7 @@ impl Prepared {
             fresh,
             described,
             fields_described,
+            history_cut,
             properties,
             respelled,
             substitutes,
@@ -2373,6 +2408,7 @@ impl Prepared {
             Rewrite::ExtensionSchemaSpellings | Rewrite::ExtensionContainerDiscarded => {
                 self.respelled.as_ref().err().cloned()
             }
+            Rewrite::HistoryEntryRemoved => self.history_cut.as_ref().err().cloned(),
             Rewrite::AppearanceDictionary => self.appearances.as_ref().err().cloned(),
             Rewrite::SubstituteFontProgram | Rewrite::FontProgramAsRead => {
                 self.substitutes.as_ref().err().cloned()

@@ -76,6 +76,16 @@ const READ_BY_THIS_READER: &str = "a composite font's CIDFont and CMap name diff
      32000-2 section 9.8.3.3 names by collection. Restating it would change what a CID means \
      where it is read, which relabels the font's glyphs rather than restating what the file holds";
 
+/// Why a font whose embedded program names a third collection keeps its refusal (ADR 8502).
+const THREE_COLLECTIONS: &str = "a composite font's CIDFont and its embedded CMap name different \
+     character collections, and the CIDFont's embedded CID-keyed CFF program states a third in its \
+     ROS, so the file names three collections for one font. ISO 32000-2 section 9.7.4.2 has the \
+     program's collection copied into the CIDFont, and the CMap's own CIDSystemInfo is the one \
+     section 9.10.2's third method reads to turn a CID into text, so restating either dictionary \
+     as the program's would change what that method reads; writing the CMap as Identity-H, which \
+     every collection admits, keeps every CID the page shows but drops that reading too. Nothing \
+     in the standard ranks the three, and this conversion does not choose between them";
+
 /// The `/CIDSystemInfo` each `CIDFont` states once its collection is restated.
 #[derive(Debug, Default)]
 pub(super) struct Restated {
@@ -144,7 +154,18 @@ pub(super) fn restated(
                     && !unread(document, descendant, &old, &new, vertical)
                     && !program_states(document, descendant, &new)
                 {
-                    return Err(Because::NotBuiltYet(READ_BY_THIS_READER));
+                    let third = embedded_collection(document, descendant).is_some_and(|stated| {
+                        ![&old, &new].iter().any(|named| {
+                            named.as_ref().is_some_and(|(registry, ordering)| {
+                                stated.0 == registry.as_bytes() && stated.1 == ordering.as_bytes()
+                            })
+                        })
+                    });
+                    return Err(Because::NotBuiltYet(if third {
+                        THREE_COLLECTIONS
+                    } else {
+                        READ_BY_THIS_READER
+                    }));
                 }
                 restatement(document, &stated)
             }
@@ -228,19 +249,21 @@ fn program_states(document: &Document, descendant: &Dictionary, new: &Collection
     let Some((registry, ordering)) = new else {
         return false;
     };
+    embedded_collection(document, descendant).is_some_and(|(stated_registry, stated_ordering)| {
+        stated_registry == registry.as_bytes() && stated_ordering == ordering.as_bytes()
+    })
+}
+
+/// The registry and ordering `descendant`'s embedded CID-keyed CFF program states in its `ROS`,
+/// where it embeds one under `/FontFile3`, bare or as an `OpenType` font's `CFF ` table.
+fn embedded_collection(document: &Document, descendant: &Dictionary) -> Option<(Vec<u8>, Vec<u8>)> {
     let descriptor = document.get_key(descendant, "FontDescriptor");
-    let Some(descriptor) = descriptor.as_dict() else {
-        return false;
-    };
-    let Object::Stream(program) = document.get_key(descriptor, "FontFile3") else {
-        return false;
+    let Object::Stream(program) = document.get_key(descriptor.as_dict()?, "FontFile3") else {
+        return None;
     };
     document
         .decoded_stream_data(&program)
         .and_then(|bytes| program_collection(&bytes))
-        .is_some_and(|(stated_registry, stated_ordering)| {
-            stated_registry == registry.as_bytes() && stated_ordering == ordering.as_bytes()
-        })
 }
 
 /// The registry and ordering a CFF program's `ROS` states, as the bytes of its two strings.

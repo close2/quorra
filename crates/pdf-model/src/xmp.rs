@@ -3261,13 +3261,15 @@ impl Editor {
             Landmark::Rdf
         } else if describes {
             Landmark::Description
+        } else if holds_the_items {
+            // Before the history's own landmark: a cut naming `xmpMM:History` is about its items,
+            // and the landmark `record` appends by would leave them out of every count.
+            Landmark::ItemsProperty
         } else if namespace == XMP_MM && local == "History" {
             self.history_elements = self.history_elements.saturating_add(1);
             Landmark::History
         } else if in_history && namespace == RDF && local == "Seq" {
             Landmark::HistorySeq
-        } else if holds_the_items {
-            Landmark::ItemsProperty
         } else if under == Some(Landmark::ItemsProperty)
             && namespace == RDF
             && matches!(local.as_str(), "Bag" | "Seq" | "Alt")
@@ -4753,6 +4755,31 @@ mod tests {
             THREE_ITEMS,
             "a position past the last item cuts nothing"
         );
+    }
+
+    /// ADR 8501: `xmpMM:History`'s items are cut by position like any other property's, although
+    /// the history is the one property `record` keeps a landmark of its own for.
+    #[test]
+    fn a_history_entry_goes_by_its_position_and_the_others_stay() {
+        let packet = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">
+<xmpMM:History><rdf:Seq>
+<rdf:li rdf:parseType="Resource"><stEvt:action>created</stEvt:action></rdf:li>
+<rdf:li rdf:parseType="Resource"><stEvt:action>saved</stEvt:action></rdf:li>
+</rdf:Seq></xmpMM:History>
+</rdf:Description>
+</rdf:RDF>"#;
+        let history = Name {
+            namespace: XMP_MM.to_owned(),
+            local: "History".to_owned(),
+        };
+        let after = remove_items(packet, &history, &[0]).expect("a packet this writer edits");
+        let text = String::from_utf8_lossy(&after);
+        assert!(
+            !text.contains("created"),
+            "the entry at position 0 is cut: {text}"
+        );
+        assert!(text.contains("saved"), "the one after it stays: {text}");
     }
 
     /// ADR 4610: an unordered array of one item is renamed an ordered one in both its tags, under

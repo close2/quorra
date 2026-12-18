@@ -3125,8 +3125,9 @@ ISO 19005-2 6.6.4 · PDF/A-2b, 2u, 2a · today **unchecked** (ADR 6534)
   `pdfaid:rev`, the dated revision's year, instead.
 
 #### `metadata/provenance-recorded-action-fields-four`
-ISO 19005-4 6.7.5 · PDF/A-4, 4f, 4e · today `not-built-yet`: the `discard` below is the remedy owed
-(ADR 7471)
+ISO 19005-4 6.7.5 · PDF/A-4, 4f, 4e · `discard` **built** (ADRs 7471, 8501): the incomplete entry is
+removed, its fields named in the report and in this conversion's own history entry; both shipped
+lower-bound profiles take it, `only-metadata-loss` and `keep-everything` stop
 
 - **Mitigation** — **none that adds anything.** An entry in the producer's history that is missing
   its action or its time records something this converter did not witness, and filling it in is
