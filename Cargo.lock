@@ -6623,6 +6623,7 @@ dependencies = [
  "arboard",
  "gate-ratchet",
  "log",
+ "md-5",
  "pdf-font",
  "pdf-media-worker",
  "pdf-model",

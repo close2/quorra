@@ -13,12 +13,16 @@
 #
 #   tools/bands.sh fingerprint      print this machine's fingerprint, one line
 #   tools/bands.sh which            print this machine's band directory, or say there is none (exit 1)
-#   tools/bands.sh retake [--runs N] [--gates "launch turn toolkit window"] [--again] [--round R]
+#   tools/bands.sh retake [--runs N] [--gates "launch turn toolkit window"] [--again] [--round R] [--widen]
 #                                   take this machine's bands, unless it has them (`--again` takes
 #                                   them over); every run of every gate is its own `--clock` hold,
 #                                   and the GPU lock is the harness's own, taken around each device
 #                                   section and never by this script (ADR 2664)
-#   tools/bands.sh write <logdir>   write the bands from a retake's logs (what `retake` ends with)
+#   tools/bands.sh write <logdir> [--widen]
+#                                   write the bands from a retake's logs (what `retake` ends with);
+#                                   over the machine's own directory a band whose upper bound rises
+#                                   is named and not written unless `--widen` says it is meant
+#                                   (`tools/bands.py`, ADR 8513)
 #   tools/bands.sh template <print> print the machine directory whose rows a retake under that
 #                                   fingerprint writes: its own, or for a machine with none the one
 #                                   stating the fewest `none` (ADR 4255)
@@ -146,13 +150,14 @@ unpinned_takes_it() {
 }
 
 retake() {
-    local runs=3 gates="launch turn toolkit window" again=0 round=bands
+    local runs=3 gates="launch turn toolkit window" again=0 round=bands widen=()
     while [ $# -gt 0 ]; do
         case $1 in
             --runs) runs=$2; shift 2 ;;
             --gates) gates=$2; shift 2 ;;
             --again) again=1; shift ;;
             --round) round=$2; shift 2 ;;
+            --widen) widen=(--widen); shift ;;
             *) echo "bands: unknown argument $1" >&2; return 2 ;;
         esac
     done
@@ -191,11 +196,14 @@ retake() {
                 > "$logs/$gate-$run.log" 2>&1 || true
         done
     done
-    write "$logs"
+    write "$logs" "${widen[@]}"
 }
 
 write() {
-    local logs=$1 print name dir
+    local logs=$1 print name dir widen=()
+    if [ "${2:-}" = --widen ]; then
+        widen=(--widen)
+    fi
     # Every run said the fingerprint it judged under; they must be one machine.
     print=$(sed -n 's/^.*bands: fingerprint //p' "$logs"/*-[0-9]*.log | sort -u)
     if [ -z "$print" ] || [ "$(printf '%s\n' "$print" | wc -l)" != 1 ]; then
@@ -214,7 +222,7 @@ write() {
         dir="$machines/${name%-}-$(printf '%s' "$print" | sha256sum | cut -c1-8)"
     fi
     PYTHONDONTWRITEBYTECODE=1 python3 "$here/tools/bands.py" --logs "$logs" --template "$(template_dir "$print")" \
-        --out "$dir"
+        --out "$dir" "${widen[@]}"
     printf '%s\n' "$print" > "$dir/fingerprint"
     echo "bands: wrote $dir"
 }

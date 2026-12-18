@@ -1107,18 +1107,19 @@ answers in two places"
                     queue.push_back(Command::Written { document });
                 }
             }
-            // ADR 4219's offer, said: this window has no dialogue to put the save chooser in, so
-            // the document stays unsaved and the person is told where the copy can be made.
-            Event::FreshCopyOffered { refusal, .. } => println!(
-                "note: {refusal}; this window offers no copy, and the GTK, Qt and Windows windows \
-                 write one encrypted afresh"
-            ),
-            // Asked for by nothing this window sends, so nothing is written.
-            Event::FreshCopy { bytes, .. } => println!(
-                "note: a copy of {} bytes arrived that this window never asked for, and nothing \
-                 was written",
-                bytes.len()
-            ),
+            // ADR 4219's offer, put on the question card: its default answer, the copy under the
+            // document's own handler, is the card's "go ahead". The copy under new passwords needs
+            // four typed entries a yes/no card has no room for, and the card says where it is.
+            Event::FreshCopyOffered {
+                document,
+                refusal,
+                carried,
+            } => self.offer_fresh_copy(document, &refusal, carried),
+            Event::FreshCopy { document, bytes } => {
+                if self.write_fresh_copy(document, &bytes) {
+                    queue.push_back(Command::Written { document });
+                }
+            }
             // What a host does with this is mark its window and ask before closing. This one
             // has no dialogue to ask with, so it marks the title and says so on the way past.
             Event::Dirty { dirty, .. } => {
@@ -1513,6 +1514,20 @@ impl App {
                 self.trusted_lists_answered(references, proceed);
             }
             // A yes fetches every location the question named, and a `no` none (ADR 4216).
+            crate::app::Pending::FreshCopy { document } => {
+                if proceed {
+                    self.dispatch(Command::SaveFreshCopy {
+                        document,
+                        protection: viewer_core::CopyProtection::Carried,
+                    });
+                } else {
+                    println!(
+                        "note: no copy was written, and the document's changes are not saved — \
+                         you answered \"{}\"",
+                        viewer_host::restriction::DO_NOT
+                    );
+                }
+            }
             crate::app::Pending::Revocation {
                 document,
                 locations,
@@ -2118,6 +2133,68 @@ impl App {
         self.redraw();
         println!("note: {}", script_asks::answered(&answer, password));
         self.dispatch(Command::AnswerScript { document, answer });
+    }
+
+    /// ADR 4219's offer of a whole copy for `document`, on the question card (review 2473's
+    /// W03): [`viewer_host::saving::fresh_copy_question`]'s words, and its default answer as the
+    /// card's "go ahead". Said instead where another question is waiting, which this one may not
+    /// displace.
+    fn offer_fresh_copy(
+        &mut self,
+        document: viewer_core::DocumentId,
+        refusal: &str,
+        carried: Option<viewer_core::HandlerCipher>,
+    ) {
+        let offer = viewer_host::saving::fresh_copy_question(refusal, carried);
+        if self.asked.is_some() {
+            println!(
+                "note: {refusal}; no copy was offered — another question was already waiting for \
+                 your answer, and the next save offers it again"
+            );
+            return;
+        }
+        let words = viewer_host::Question {
+            reasons: offer.words,
+            choice: format!(
+                "\"{}\": {}. \"{}\" leaves the document unsaved. A copy under new passwords is \
+                 offered by the GTK, Qt and Windows windows.",
+                viewer_host::restriction::GO_AHEAD,
+                offer.carried,
+                viewer_host::restriction::DO_NOT
+            ),
+        };
+        self.put_a_question(crate::app::Pending::FreshCopy { document }, &words);
+    }
+
+    /// Writes the whole copy [`Command::SaveFreshCopy`] answered beside the file of `document` —
+    /// the document the offer named, not whichever is in front — and answers whether it is on
+    /// disk.
+    fn write_fresh_copy(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) -> bool {
+        let path = if self.documents.focused() == document {
+            Some(self.path.clone())
+        } else {
+            self.documents
+                .parked_mut(document)
+                .map(|showing| showing.path.clone())
+        };
+        let Some(path) = path else {
+            println!(
+                "note: a copy of {} bytes arrived for a document that is no longer open, and \
+                 nothing was written",
+                bytes.len()
+            );
+            return false;
+        };
+        match viewer_host::saving::fresh_copy(&path, bytes) {
+            Ok(said) => {
+                println!("{said}");
+                true
+            }
+            Err(refusal) => {
+                println!("note: {refusal}");
+                false
+            }
+        }
     }
 
     /// Puts one question on the card, whatever it is about.

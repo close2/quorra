@@ -490,7 +490,7 @@ impl CpuRasterizer {
         if let Paint::Shading(shading) = paint
             && shading.is_rastered()
         {
-            let raster = ink().and_then(|extent| {
+            let raster = ink().map(|extent| {
                 crate::shading::raster_shader(
                     shading,
                     extent,
@@ -502,8 +502,10 @@ impl CpuRasterizer {
                     levels,
                 )
             });
-            let shader =
-                raster.unwrap_or(tiny_skia::Shader::SolidColor(tiny_skia::Color::TRANSPARENT));
+            let shader = raster
+                .transpose()?
+                .flatten()
+                .unwrap_or(tiny_skia::Shader::SolidColor(tiny_skia::Color::TRANSPARENT));
             return Ok(self.brush(shader, blend));
         }
         let ramp = match paint {
@@ -513,7 +515,7 @@ impl CpuRasterizer {
             Paint::Shading(shading)
                 if matches!(shading.kind.as_ref(), pdf_render::ShadingKind::Mesh { .. }) =>
             {
-                let mesh = ink().and_then(|extent| {
+                let mesh = ink().map(|extent| {
                     crate::shading::mesh_shader(
                         shading,
                         extent,
@@ -525,7 +527,11 @@ impl CpuRasterizer {
                         levels,
                     )
                 });
-                Some(mesh.unwrap_or(tiny_skia::Shader::SolidColor(tiny_skia::Color::TRANSPARENT)))
+                Some(
+                    mesh.transpose()?
+                        .flatten()
+                        .unwrap_or(tiny_skia::Shader::SolidColor(tiny_skia::Color::TRANSPARENT)),
+                )
             }
             Paint::Shading(shading) => ink().and_then(|extent| {
                 crate::shading::ramp_shader(

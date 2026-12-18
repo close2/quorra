@@ -457,7 +457,8 @@ impl Encoder<'_> {
             self.target.transform,
             within,
             (self.target.width, self.target.height),
-        ) else {
+        )?
+        else {
             return Ok(None);
         };
         let mesh = raster_scene::MeshSpec {
@@ -492,7 +493,8 @@ impl Encoder<'_> {
             to_device,
             self.target.width,
             self.target.height,
-        ) else {
+        )?
+        else {
             return Ok(None);
         };
         let mesh = raster_scene::MeshSpec {

@@ -81,6 +81,9 @@ pdf-script-worker.workspace = true
 # `tools/conformance/test-support/signed_under_a_policy.rs`, which the window's Shift + T test
 # includes, states the policy's digest with the crate the core verifies it with (ADR 3062).
 pdf-signature.workspace = true
+# `tools/conformance/test-support/keyed_on_no_id.rs`, which the window's fresh copy test opens, keys
+# its revision 2 fixture with §7.6.4.3.2's Algorithm 2, an MD5 (review 2473's W03).
+md-5.workspace = true
 # The window's headless video test plays `pdf-media-worker`'s hand-built `I_PCM` clip, whose
 # builder is that crate's test support, through that crate's worker program (ADR 3545).
 pdf-media-worker.workspace = true

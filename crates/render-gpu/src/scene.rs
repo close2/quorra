@@ -590,7 +590,7 @@ fn encode_stroke(
             (rest, dots, (rest_coverage, coverage)),
             (spaces, target),
             layer,
-        );
+        )?;
         return Ok(());
     }
     if let Some(mode) = layer {
@@ -731,7 +731,7 @@ fn stroke_filtered(
     (mut rest, dots, (rest_coverage, coverage)): (kurbo::BezPath, kurbo::BezPath, (f32, f32)),
     (spaces, target): (Spaces, TargetSpec),
     layer: Option<peniko::BlendMode>,
-) {
+) -> Result<(), BackendError> {
     let mode = layer.unwrap_or(peniko::BlendMode::new(
         peniko::Mix::Normal,
         peniko::Compose::SrcOver,
@@ -747,7 +747,7 @@ fn stroke_filtered(
             continue;
         }
         scene.push_layer(peniko::Fill::NonZero, mode, alpha, spaces.at, &region);
-        if let pdf_render::ShadingKind::Mesh {
+        let drawn = if let pdf_render::ShadingKind::Mesh {
             triangles,
             patches,
             ramp,
@@ -761,7 +761,7 @@ fn stroke_filtered(
                 ramp.as_ref(),
                 shading.transform.then(spaces.to_device),
                 target,
-            );
+            )
         } else {
             crate::shading::fill_with_background(
                 scene,
@@ -769,10 +769,13 @@ fn stroke_filtered(
                 spaces.to_device,
                 device_bounds(&region, spaces.at, target),
                 target,
-            );
-        }
+            )
+        };
+        // The layer is closed whatever the raster answered, so a refusal leaves the scene whole.
         scene.pop_layer();
+        drawn?;
     }
+    Ok(())
 }
 
 /// Whether drawing a stroke's portions one after another composites them exactly as drawing their
@@ -910,7 +913,7 @@ fn encode_fill(
             peniko::Compose::SrcOver,
         ));
         scene.push_layer(rule, mode, 1.0, at, shape);
-        crate::shading::fill_with_background(
+        let drawn = crate::shading::fill_with_background(
             scene,
             shading,
             spaces.to_device,
@@ -918,7 +921,7 @@ fn encode_fill(
             target,
         );
         scene.pop_layer();
-        return Ok(());
+        return Ok(drawn?);
     }
 
     // A mesh carries a colour — or §8.7.4.5.5's parametric value — per triangle corner,
@@ -938,7 +941,7 @@ fn encode_fill(
             peniko::Compose::SrcOver,
         ));
         scene.push_layer(rule, mode, 1.0, at, shape);
-        crate::shading::fill_mesh(
+        let drawn = crate::shading::fill_mesh(
             scene,
             triangles,
             patches.as_ref(),
@@ -947,7 +950,7 @@ fn encode_fill(
             target,
         );
         scene.pop_layer();
-        return Ok(());
+        return Ok(drawn?);
     }
 
     // §8.7.4.5.4's cone: a point can lie on two blend circles and the clause's "greatest

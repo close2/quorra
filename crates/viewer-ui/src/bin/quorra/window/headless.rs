@@ -26,6 +26,9 @@ mod showing;
 )]
 mod typed_note;
 
+#[path = "../../../../../../tools/conformance/test-support/keyed_on_no_id.rs"]
+mod keyed_on_no_id;
+
 #[path = "../../../../../pdf-media-worker/tests/support/pcm_stream.rs"]
 #[expect(
     dead_code,
@@ -1210,5 +1213,39 @@ fn a_window_that_cannot_ask_the_language_states_none_and_saves() {
         "no language is stated"
     );
     let _ = std::fs::remove_file(path.with_extension("edited.pdf"));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Review 2473's W03: a save of a file keyed on no identifier (ADR 4172) is refused, and the whole
+/// copy encrypted afresh it offers (ADR 4219) is put on this window's question card — naming the
+/// document's own cipher — rather than said on the terminal as a copy this window cannot make.
+/// The card's "go ahead" writes `<stem>.fresh-copy.pdf` beside the document, and the mark comes
+/// off once it is on disk.
+#[test]
+fn a_refused_update_offers_the_fresh_copy_on_the_card_and_its_yes_writes_it() {
+    let path = temporary("keyed-on-no-id.pdf");
+    std::fs::write(&path, keyed_on_no_id::document()).expect("the fixture is written");
+    let copy = path.with_extension("fresh-copy.pdf");
+    let _ = std::fs::remove_file(&copy);
+    let mut app = window_on(&path, viewer_host::ReaderWords::default());
+    app.dispatch(Command::Edit(viewer_core::Edit::FreeText {
+        from: at(&app, 40.0, 160.0),
+        to: at(&app, 120.0, 120.0),
+        colour: [0.0; 3],
+    }));
+    app.dispatch(Command::Save);
+    assert!(
+        matches!(app.asked, Some(Pending::FreshCopy { document }) if document == app.documents.focused()),
+        "the offer is a question on the card"
+    );
+    assert!(!copy.exists(), "nothing is written before the answer");
+    app.question_answered(true);
+    let written = std::fs::read(&copy).expect("the go-ahead writes the copy beside the document");
+    assert!(written.starts_with(b"%PDF-"), "a PDF file");
+    assert!(
+        matches!(app.viewer.query(Query::Dirty), Answer::Dirty(false)),
+        "the copy on disk takes the mark off"
+    );
+    let _ = std::fs::remove_file(&copy);
     let _ = std::fs::remove_file(&path);
 }

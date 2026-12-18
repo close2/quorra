@@ -994,6 +994,19 @@ impl Survey {
         ledger: Option<Ledger>,
         constructed: &BTreeMap<ObjectId, Object>,
     ) -> (Self, Option<Ledger>) {
+        let walk = Walk::over(document, ledger, constructed);
+        (walk.survey, walk.ledger)
+    }
+}
+
+impl<'a> Walk<'a> {
+    /// The whole walk of `document`'s pages, with the walk's own state kept beside the survey it
+    /// made.
+    fn over(
+        document: &'a Document,
+        ledger: Option<Ledger>,
+        constructed: &BTreeMap<ObjectId, Object>,
+    ) -> Self {
         let mut walk = Walk {
             document,
             visited: BTreeMap::new(),
@@ -1009,7 +1022,7 @@ impl Survey {
             displacing: None,
             type3_codes: BTreeMap::new(),
             ledger,
-            survey: Self::default(),
+            survey: Survey::default(),
         };
         let pages = Pages::new(document);
         walk.survey.pages = pages.len();
@@ -1021,9 +1034,11 @@ impl Survey {
             walk.page(&page, index, constructed);
         }
         walk.settle_shown();
-        (walk.survey, walk.ledger)
+        walk
     }
+}
 
+impl Survey {
     /// The fonts the content streams selected.
     pub fn fonts(&self) -> impl Iterator<Item = &SelectedFont> {
         self.fonts.values()
@@ -1343,7 +1358,7 @@ struct State {
 type Visit = (usize, ObjectId, Within, (Option<usize>, Option<usize>));
 
 /// A nested stream one stream's walk reached ([`Walk::reached`]).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Reached {
     /// The reached stream's record in [`Survey::streams`].
     record: usize,
@@ -1907,7 +1922,11 @@ struct Walk<'a> {
     /// ([`Self::visited`]), so what the second invocation changes about the leading it starts
     /// in is also a change for every stream it reached in that leading, and this is how the
     /// revisit finds them (2391-Y19).
-    reached: BTreeMap<usize, Vec<Reached>>,
+    ///
+    /// Each parent holds a stream once for each way it began it, however often it was invoked:
+    /// a form whose content is `/In Do` repeated is one entry, so what a revisit walks is
+    /// bounded by the records and not by the invocations (2474-G03).
+    reached: BTreeMap<usize, BTreeSet<Reached>>,
     /// The nested streams being walked where the walk stands, innermost last: each one's record,
     /// and the leading it began in.
     walking: Vec<(Option<usize>, Leading)>,
@@ -2626,8 +2645,9 @@ fn reaches_process_cmyk(document: &Document, space: &Object, depth: usize) -> bo
 mod tests {
     use pdf_syntax::{Dictionary, Document, Name, Object};
 
-    use super::{DeviceFamily, Replacement, Route, SpaceKind, Survey, classify, device_uses};
+    use super::{DeviceFamily, Replacement, Route, SpaceKind, Survey, Walk, classify, device_uses};
     use pdf_model::content::grammar::Spaces;
+    use std::collections::{BTreeMap, BTreeSet};
 
     /// A file assembled from object bodies, with a cross-reference table over them.
     ///
@@ -3093,6 +3113,45 @@ mod tests {
             [(outer, Some(14.0)), (inner, Some(14.0))],
             "one leading twice is one leading"
         );
+    }
+
+    /// 2474-G03: a page that invokes one form under two leadings again and again, over a form
+    /// that invokes another many times, holds the form's every invocation of the other as one
+    /// entry — where each invocation added one to a list every revisit walked whole.
+    /// [`Walk::clear_leading`] walks from a record only as it clears it, so with one entry
+    /// the clearing is one step a record.
+    #[test]
+    fn revisits_under_other_leadings_clear_each_record_once() {
+        const INNER_CALLS: usize = 2_000;
+        const PAGE_PAIRS: usize = 2_000;
+        let inner = stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << >>",
+            "T* 0 0 1 1 re f",
+        );
+        let outer = stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /In 5 0 R \
+             >> >>",
+            &"/In Do ".repeat(INNER_CALLS),
+        );
+        let document = page_with(
+            &"14 TL /Out Do 20 TL /Out Do ".repeat(PAGE_PAIRS),
+            "/Resources << /XObject << /Out 6 0 R >> >>",
+            &[&inner, &outer],
+        );
+        let walk = Walk::over(&document, None, &BTreeMap::new());
+        let entries: usize = walk.reached.values().map(BTreeSet::len).sum();
+        assert_eq!(
+            entries, 1,
+            "the outer form reached the inner one, in its start, once"
+        );
+        let forms: Vec<_> = walk
+            .survey
+            .opened_streams()
+            .iter()
+            .filter(|opened| opened.what == "a form XObject")
+            .map(|opened| opened.leading)
+            .collect();
+        assert_eq!(forms, [None, None], "both forms begin in neither leading");
     }
 
     /// What each form of [`nested_leadings`]'s shape began in, its inner form stroking

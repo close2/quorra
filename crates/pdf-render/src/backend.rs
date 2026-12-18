@@ -226,7 +226,9 @@ pub struct Raster {
 ///
 /// A backend that honours this reads it **between commands**, so what it cannot interrupt is
 /// one command's own scan conversion and any whole-target pass after the drawing. Both of those
-/// are `O(target area)`, which `viewer-core`'s `MAX_PIXELS` and [`MAX_EXTENT`] bound. What it does
+/// are `O(target area)`, which `viewer-core`'s `MAX_PIXELS` and [`MAX_EXTENT`] bound — save a mesh
+/// shading's, which is the sum of its triangles' boxes and is bounded by
+/// [`crate::MAX_MESH_POINT_TESTS`] before it starts ([`BackendError::MeshTooCostly`]). What it does
 /// interrupt is the *number* of commands, which nothing in this tree bounds at all — a display
 /// list of 990 kB is ten thousand page-covering fills and **27.6 s** of drawing at a 900x1165
 /// window, out of a document of 1567 bytes (ADR 0650).
@@ -358,6 +360,27 @@ pub enum BackendError {
         /// Pixels the list's groups would blit.
         demanded: u64,
         /// Configured maximum, [`crate::group_cost::MAX_GROUP_BLIT_PIXELS`].
+        limit: u64,
+    },
+    /// Rasterising one mesh shading would test more than [`crate::MAX_MESH_POINT_TESTS`] pixel
+    /// centres.
+    ///
+    /// [`GroupsTooCostly`]'s sibling for one command: a mesh's paint tests every pixel centre in
+    /// each triangle's box (ISO 32000-2 §8.7.4.5.5 to §8.7.4.5.8), so its cost is the sum of
+    /// those boxes, which no count of triangles bounds — a few kilobytes repeating one large
+    /// triangle ask for hundreds of billions. [`crate::MeshRaster`] has the measure.
+    ///
+    /// A refusal about the *resource* and not about the document, like its sibling: the page is
+    /// not drawn, and a host reports this by name.
+    ///
+    /// [`GroupsTooCostly`]: BackendError::GroupsTooCostly
+    #[error(
+        "rasterising a mesh shading on this page would test {demanded} pixel centres, over the limit of {limit}"
+    )]
+    MeshTooCostly {
+        /// Pixel centres and triangle visits the mesh would cost.
+        demanded: u64,
+        /// Configured maximum, [`crate::MAX_MESH_POINT_TESTS`].
         limit: u64,
     },
 }

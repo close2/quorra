@@ -105,3 +105,101 @@ fn a_machine_without_a_directory_takes_the_one_stating_the_fewest_nones() {
         template.display()
     );
 }
+
+/// Runs `script` under `python3 -I` with `tools/bands.py` importable as `bands`, the planted
+/// template at `template`, and answers its standard output.
+fn bands_py(script: &str, template: &str) -> String {
+    let directory = std::env::temp_dir().join(format!("bands-render-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let path = directory.join(format!("template-{}.toml", template.len()));
+    std::fs::write(&path, template).expect("the planted template writes");
+    let prelude = format!(
+        "import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {tools:?}); import bands; \
+         template = {path:?}\n",
+        tools = repository_root().join("tools").display().to_string(),
+        path = path.display().to_string(),
+    );
+    let output = Command::new("python3")
+        .args(["-I", "-c", &format!("{prelude}{script}")])
+        .output()
+        .expect("python3 runs");
+    std::fs::remove_file(&path).expect("the planted template is removed");
+    assert!(
+        output.status.success(),
+        "bands.py failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// 2474-G01: a split by the device's clock level is taken by hand (ADR 2402) and no retake run
+/// prints it, so a retake keeps it as the file states it — the RX 580 under OpenGL states two —
+/// rather than writing the file without it and judging every step against one band.
+#[test]
+fn a_retake_keeps_the_clock_level_split_its_file_states() {
+    let held = std::fs::read_to_string(machines().join("epyc-7301-32-rx580-opengl/turn-path.toml"))
+        .expect("the RX 580's turn file reads");
+    let splits: Vec<&str> = held
+        .lines()
+        .filter(|line| {
+            let key = line.split('=').next().unwrap_or_default().trim();
+            key.ends_with("_lowest_ms") || key.ends_with("_raised_mhz")
+        })
+        .collect();
+    assert!(
+        !splits.is_empty(),
+        "the RX 580 states no split: nothing was tested"
+    );
+    // Every band key of the file read back as two runs inside its own band, so that `render`
+    // takes every figure and only the splits are the template's to keep.
+    let script = r##"
+import re
+values, identity, header = {}, "", ""
+for line in open(template):
+    s = line.strip()
+    if not s or s.startswith("#"):
+        continue
+    if s.startswith("[["):
+        header, identity = s, ""
+        continue
+    key, _, value = (p.strip() for p in s.partition("="))
+    if key in ("path", "name"):
+        identity = value.strip('"'); continue
+    if key == "page":
+        identity = f"{identity} {value}"; continue
+    m = re.fullmatch(r"([\d.]+) \.\. ([\d.]+)", value)
+    if m and not key.endswith("_lowest_ms"):
+        row = identity if header != "[[page]]" else identity.split("/")[-1]
+        mid = (float(m.group(1)) + float(m.group(2))) / 2
+        values[(row, key)] = [mid, mid]
+text, missing, kept, risen = bands.render(template, values, {}, "machine")
+print(text)
+print("MISSING", missing)
+"##;
+    let written = bands_py(script, &held);
+    assert!(written.contains("MISSING []"), "{written}");
+    for split in splits {
+        assert!(
+            written.lines().any(|line| line.trim() == split.trim()),
+            "a retake drops `{split}`:\n{written}"
+        );
+    }
+}
+
+/// 2474-G02: a retake over the machine's own file names a band whose upper bound rises, so that
+/// a regression a round made cannot be absorbed by re-banding in silence (ADR 8513).
+#[test]
+fn a_retake_names_a_band_whose_upper_bound_rises() {
+    let template = "machine = \"m\"\n\n[[page]]\npath = \"doc/a.pdf\"\npage = 3\nturn_ms = 10.0 .. \
+                    14.0\nstep_ms = 4.0 .. 9.0\n";
+    let script = r#"
+values = {("a.pdf 3", "turn_ms"): [18.0, 20.0], ("a.pdf 3", "step_ms"): [5.0, 6.0]}
+text, missing, kept, risen = bands.render(template, values, {}, "m")
+print("RISEN", risen)
+"#;
+    let written = bands_py(script, template);
+    assert!(
+        written.contains("RISEN ['a.pdf 3 turn_ms upper bound rises 14.0 -> 24.0']"),
+        "{written}"
+    );
+}

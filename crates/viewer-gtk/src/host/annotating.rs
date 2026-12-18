@@ -127,11 +127,33 @@ impl Host {
             ),
         );
         let me = self.me.clone();
+        let document = self.state.documents.focused();
         free_text_editor(self.ui.window.upcast_ref(), text, move |typed| {
             with(&me, |host| {
-                host.dispatch(annotating::set_free_text(annotation, &typed));
+                host.free_text_typed(document, annotation, &typed);
             });
         });
+    }
+
+    /// The editor's text, accepted, for `annotation` of `document` — the document in front when
+    /// the editor was put up. An arrival can open and take the front while the editor is up, and
+    /// `Edit::SetFreeText` edits whichever document is in front, so the text goes in only while
+    /// `document` still is; otherwise it is refused by name, and the other document's log is not
+    /// touched (review 2473's W02).
+    pub(super) fn free_text_typed(
+        &mut self,
+        document: viewer_core::DocumentId,
+        annotation: ObjectId,
+        typed: &str,
+    ) {
+        if self.state.documents.focused() == document {
+            self.dispatch(annotating::set_free_text(annotation, typed));
+        } else {
+            let label = self.state.documents.label_of(document);
+            self.say(&format!(
+                "the text was not set: it was typed for {label}, which is no longer in front"
+            ));
+        }
     }
 
     /// A drop of `uri` on the window: a file on this machine opens beside the document in front,

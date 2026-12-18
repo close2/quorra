@@ -273,18 +273,22 @@ pub(crate) fn ramp_shader<'a>(
 /// leave them, and positioned the same way.
 ///
 /// `None` where the extent covers no pixel of this surface, where the raster is empty, or where the
-/// placement has no inverse: the marks then reach nothing the shading would paint.
+/// placement has no inverse: the marks then reach nothing the shading would paint. The raster's
+/// own refusal ([`pdf_render::BackendError::MeshTooCostly`]) is the draw's.
 pub(crate) fn raster_shader<'a>(
     shading: &Shading,
     extent: Extent<'_>,
     (shape, onto_page): (Placed, Placed),
     target: (u32, u32),
     scratch: &'a mut Option<tiny_skia::Pixmap>,
-) -> Option<tiny_skia::Shader<'a>> {
+) -> Result<Option<tiny_skia::Shader<'a>>, pdf_render::BackendError> {
     let page = OnSurface::page(onto_page);
-    let (left, top, right, bottom) = match extent {
-        Extent::Filled(path) => page.bounds(path, shape, target)?,
-        Extent::Stroked { ink, reach } => page.bounds_of_ink(ink, reach, target)?,
+    let bounds = match extent {
+        Extent::Filled(path) => page.bounds(path, shape, target),
+        Extent::Stroked { ink, reach } => page.bounds_of_ink(ink, reach, target),
+    };
+    let Some((left, top, right, bottom)) = bounds else {
+        return Ok(None);
     };
     // A sampled shading's cells are cropped to the target they are handed, so it keeps the
     // surface's grid, as [`fill_with_background`] keeps it; the extent is moved onto that grid.
@@ -302,13 +306,16 @@ pub(crate) fn raster_shader<'a>(
     } else {
         (page, (left, top, right, bottom))
     };
-    let raster = pdf_render::ShadingRaster::build(shading, grid.matrix, within, target)?;
-    device_raster_pattern(
+    let Some(raster) = pdf_render::ShadingRaster::build(shading, grid.matrix, within, target)?
+    else {
+        return Ok(None);
+    };
+    Ok(device_raster_pattern(
         &raster.image,
         grid.onto_surface(raster.left, raster.top),
         shape,
         scratch,
-    )
+    ))
 }
 
 /// The brush a stroke's marks are painted with where the shading is a mesh (ISO 32000-2
@@ -323,39 +330,46 @@ pub(crate) fn raster_shader<'a>(
 /// `onto_mesh` places the mesh's coordinates (the shading's transform) on the page's grid, and
 /// `shape` the stroke's path space. `None` where the shading is no mesh, where the extent covers no
 /// pixel of this surface, where the mesh paints none of it, or where the placement has no inverse.
+/// The raster's own refusal ([`pdf_render::BackendError::MeshTooCostly`]) is the draw's.
 pub(crate) fn mesh_shader<'a>(
     shading: &Shading,
     extent: Extent<'_>,
     (shape, onto_mesh): (Placed, Placed),
     target: (u32, u32),
     scratch: &'a mut Option<tiny_skia::Pixmap>,
-) -> Option<tiny_skia::Shader<'a>> {
+) -> Result<Option<tiny_skia::Shader<'a>>, pdf_render::BackendError> {
     let ShadingKind::Mesh {
         triangles,
         patches,
         ramp,
     } = shading.kind.as_ref()
     else {
-        return None;
+        return Ok(None);
     };
     let grid = OnSurface::page(onto_mesh);
     let within = match extent {
-        Extent::Filled(path) => grid.bounds(path, shape, target)?,
-        Extent::Stroked { ink, reach } => grid.bounds_of_ink(ink, reach, target)?,
+        Extent::Filled(path) => grid.bounds(path, shape, target),
+        Extent::Stroked { ink, reach } => grid.bounds_of_ink(ink, reach, target),
     };
-    let raster = pdf_render::MeshRaster::build_within(
+    let Some(within) = within else {
+        return Ok(None);
+    };
+    let Some(raster) = pdf_render::MeshRaster::build_within(
         triangles,
         patches.as_ref(),
         ramp.as_ref(),
         grid.matrix,
         within,
-    )?;
-    device_raster_pattern(
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(device_raster_pattern(
         &raster.image,
         grid.onto_surface(raster.left, raster.top),
         shape,
         scratch,
-    )
+    ))
 }
 
 /// A raster of one sample per device pixel, its first column and row at `(x, y)` on the surface,
@@ -727,7 +741,8 @@ pub(crate) fn fill_mesh(
         ramp,
         grid.matrix,
         (left, top, right, bottom),
-    ) else {
+    )?
+    else {
         return Ok(());
     };
     fill_with_raster(
@@ -784,7 +799,7 @@ pub(crate) fn fill_with_background(
     let Some(within) = grid.bounds(path, shape, target) else {
         return Ok(());
     };
-    let Some(raster) = pdf_render::ShadingRaster::build(shading, grid.matrix, within, target)
+    let Some(raster) = pdf_render::ShadingRaster::build(shading, grid.matrix, within, target)?
     else {
         return Ok(());
     };

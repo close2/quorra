@@ -15,7 +15,6 @@ use super::{
     Context, Leading, MAX_FORM_DEPTH, MAX_OBSERVATIONS, MAX_STREAMS, Reached, Route, State, Walk,
     jpeg2000_device_family,
 };
-use std::collections::BTreeSet;
 
 impl Walk<'_> {
     /// Follows `Do` into a form or image `XObject`.
@@ -168,13 +167,10 @@ impl Walk<'_> {
                     if !through_page_table {
                         record.through_page_table = false;
                     }
-                    if record.leading != leading {
-                        record.leading = None;
-                        other_leading = true;
-                    }
+                    other_leading = record.leading != leading;
                 }
                 if other_leading {
-                    self.unsettle_reached(at);
+                    self.clear_leading(at);
                 }
                 return;
             }
@@ -196,11 +192,12 @@ impl Walk<'_> {
         if let Some(id) = id {
             self.visited.insert(key(id), origin.record);
         }
-        if let Some(at) = origin.record {
-            self.note_reached(at, state);
-        }
         if let Some(record) = origin.record.and_then(|at| self.survey.streams.get_mut(at)) {
             record.leading = leading;
+        }
+        // After the record states its leading, which `note_reached` may clear.
+        if let Some(at) = origin.record {
+            self.note_reached(at, state);
         }
         let inheriting;
         let starts_with = leading.map_or(Leading::Unstated, Leading::Stated);
@@ -251,38 +248,58 @@ impl Walk<'_> {
     }
 
     /// Records that the stream being walked reached the one at `record`, invoked in `state`.
+    ///
+    /// A stream reached in the walking stream's own starting leading while that stream's record
+    /// already holds none — a revisit of the walking stream cleared it while its walk stood —
+    /// begins in no leading the walk states either, and is cleared here, so that a cleared
+    /// record's every such stream is cleared and [`Self::clear_leading`] may stop at one.
     fn note_reached(&mut self, record: usize, state: &State) {
         let Some(&(Some(parent), leading)) = self.walking.last() else {
             return;
         };
-        self.reached.entry(parent).or_default().push(Reached {
+        let in_its_start = state.leading == leading;
+        self.reached.entry(parent).or_default().insert(Reached {
             record,
-            leading: state.leading == leading,
+            leading: in_its_start,
         });
+        let parent_cleared = self
+            .survey
+            .streams
+            .get(parent)
+            .is_some_and(|walking| walking.leading.is_none());
+        if in_its_start && parent_cleared {
+            self.clear_leading(record);
+        }
     }
 
-    /// Clears the leading every stream reached from `record` in its starting leading records,
-    /// once a second invocation of `record` began it in another. ISO 32000-2 §8.10.1 has each
-    /// such stream draw under the leading at the invocation, and the walk did not follow the
-    /// second one. A second invocation in other colour spaces is walked again instead
-    /// ([`Walk::visited`]), and reaches each stream under the spaces it hands on.
-    fn unsettle_reached(&mut self, record: usize) {
+    /// Clears the leading the stream at `record` records, and every stream reached from it in
+    /// its starting leading, once a second invocation of `record` began it in another. ISO
+    /// 32000-2 §8.10.1 has each such stream draw under the leading at the invocation, and the
+    /// walk did not follow the second one. A second invocation in other colour spaces is walked
+    /// again instead ([`Walk::visited`]), and reaches each stream under the spaces it hands on.
+    ///
+    /// A record already clear is not walked from: every stream it reached in its start was
+    /// cleared with it, or by [`Self::note_reached`] since. So each record is cleared once, and
+    /// the work of every revisit together is bounded by the records and what they reached,
+    /// not by how often a page invokes them (2474-G03).
+    fn clear_leading(&mut self, record: usize) {
         let mut pending = vec![record];
-        // A stream reached along two paths is cleared once.
-        let mut done: BTreeSet<usize> = BTreeSet::new();
         while let Some(at) = pending.pop() {
-            if !done.insert(at) {
+            let Some(opened) = self.survey.streams.get_mut(at) else {
+                continue;
+            };
+            if opened.leading.take().is_none() {
                 continue;
             }
             let Some(reached) = self.reached.get(&at) else {
                 continue;
             };
-            for child in reached.iter().filter(|child| child.leading) {
-                if let Some(opened) = self.survey.streams.get_mut(child.record) {
-                    opened.leading = None;
-                }
-                pending.push(child.record);
-            }
+            pending.extend(
+                reached
+                    .iter()
+                    .filter(|child| child.leading)
+                    .map(|child| child.record),
+            );
         }
     }
 

@@ -30,7 +30,7 @@ how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/report.rs	
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/examination.rs	6cd5b95a87042193
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/lib.rs	d8d6fb4f89d5db15
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/report.rs	76f19d7655db7545
-how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/survey.rs	0fc4ff282cd1917d
+how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/survey.rs	d826585921df4508
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive/src/table.rs	2d33ba7a247f65c8
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-transform/src/lib.rs	daa5de0a164cf613
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/actions.rs	e26372ef85428283
@@ -221,8 +221,8 @@ how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-render/src/dash_end.rs	2ca3
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/pdf-render/src/display_list.rs	a42c154ea7330fae
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/fill.rs	99adfcc62d8101c5
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/scan.rs	a38785bfc3926fe3
-how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/stroke.rs	634457e32d078aa5
-how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-gpu/src/scene.rs	ba032baa0415ad26
+how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/stroke.rs	60f673ccc3b7c58b
+how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-gpu/src/scene.rs	05ca6f465ade1da5
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/cache.rs	1a86fc2934c61e53
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/fills.rs	b46ec018dd13046d
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/outlines.rs	fa70c96ea7213b42
@@ -262,7 +262,7 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	a8b114c2
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content/reader.rs	3c7a98255ba3105f
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	aed6885c98297541
-how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	cd08a70983f4bcdf
+how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	0fda11631fb2aa17
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	2fe33d737fe7426e
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	bd80e4d5aafe7362
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
@@ -278,7 +278,7 @@ how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/reader.rs
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/run.rs	558f928b30804996
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/text.rs	3e7b1424fcc6a731
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-render/src/display_list.rs	a42c154ea7330fae
-how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/backend.rs	cd08a70983f4bcdf
+how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/backend.rs	0fda11631fb2aa17
 how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/blending.rs	2381a59f9bb352a2
 how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/display_list.rs	a42c154ea7330fae
 how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/medium.rs	3992669aed2ba34b
@@ -332,12 +332,12 @@ how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/drawing.rs	a4a6
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/oversize.rs	63976c8da27eb7a0
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-qt/src/host/drawing.rs	cef7af6933da50a0
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra.rs	8f64a667ed977a3c
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra/dispatch.rs	3c00b73f546bbf2a
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra/dispatch.rs	9a67ea7d56fb1598
 how-a-page-lands-on-the-screen.md	Stage 7	doc/ui-boundary.md	8c8ba12e4ca013b5
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/content.rs	cd031d6cdb728522
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/page.rs	aed6885c98297541
-how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/backend.rs	cd08a70983f4bcdf
-how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/lib.rs	ef0a181dfef0386a
+how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/backend.rs	0fda11631fb2aa17
+how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/lib.rs	3f9326667af8305b
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-syntax/src/lib.rs	bbed62054940b79e
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-cpu/src/lib.rs	2ecc9456d2e693d0
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-gpu/src/lib.rs	ada01aa00767cde4
@@ -404,7 +404,7 @@ how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer.rs	97f6c79f
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer/navigation.rs	1c3d95d8363bac4d
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window.rs	1683515917c123ff
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/report.rs	8c82c1ced662070b
-how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/dispatch.rs	3c00b73f546bbf2a
+how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/dispatch.rs	9a67ea7d56fb1598
 how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/surface.rs	380ca091504c799a
 how-a-signature-is-verified.md	The whole walk	crates/pdf-signature/src/signature.rs	9ce989329258f037
 how-a-signature-is-verified.md	The whole walk	crates/pdf-signature/src/verdict.rs	86ac6019f4ecc89e

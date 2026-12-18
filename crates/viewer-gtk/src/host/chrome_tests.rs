@@ -287,6 +287,51 @@ fn a_free_text_annotation_is_drawn_and_typed_into() {
     );
 }
 
+/// **The free text editor answers into the document it was put up for** (review 2473's W02): a
+/// file dropped while the editor is up opens and takes the front, and the text accepted after
+/// that is refused by name rather than written, under the first document's object number, into
+/// the second.
+#[gtk4::test]
+fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
+    use viewer_core::{Answer, Query};
+    let host = a_window();
+    let free_text = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.label == "Free text annotation")
+        .expect("a free text entry");
+    host.borrow_mut().choose_command(free_text);
+    for (x, y, action) in [
+        (120.0, 120.0, viewer_core::PointerAction::Pressed),
+        (200.0, 160.0, viewer_core::PointerAction::Dragged),
+        (260.0, 200.0, viewer_core::PointerAction::Released),
+    ] {
+        host.borrow_mut().pointer(x, y, action);
+    }
+    let dialog = dialogue(&host, "Free text annotation");
+    let first = host.borrow().state.documents.focused();
+    let document = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../doc/PDF20_AN001-BPC.pdf")
+        .canonicalize()
+        .expect("the committed document exists");
+    host.borrow_mut()
+        .dropped(&gio::File::for_path(&document).uri());
+    turn_until(&host, "opened the dropped file", |host| {
+        host.state.documents.len() == 2 && host.state.documents.focused() != first
+    });
+    let view = descendant::<gtk4::TextView>(dialog.upcast_ref(), &|_| true).expect("an editor");
+    view.buffer().set_text("what the reader wrote");
+    click(&dialog, "OK");
+    let said = host.borrow().ui.status.text();
+    assert!(said.contains("no longer in front"), "{said}");
+    assert!(
+        matches!(
+            host.borrow().state.viewer.query(Query::Dirty),
+            Answer::Dirty(false)
+        ),
+        "the document in front took no edit"
+    );
+}
+
 /// **A dropped file opens beside the document; a dropped address is refused by name** (review
 /// 2392-Q12, ADR 4149).
 #[gtk4::test]

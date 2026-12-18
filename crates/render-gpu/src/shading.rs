@@ -156,7 +156,7 @@ pub(crate) fn fill_mesh(
     ramp: Option<&Ramp>,
     to_device: Transform,
     target: TargetSpec,
-) {
+) -> Result<(), pdf_render::BackendError> {
     let Some(raster) = pdf_render::MeshRaster::build(
         triangles,
         patches,
@@ -164,8 +164,9 @@ pub(crate) fn fill_mesh(
         to_device,
         target.width,
         target.height,
-    ) else {
-        return;
+    )?
+    else {
+        return Ok(());
     };
     let data = crate::scene::uploaded(&raster.image);
     // `Low` is nearest-neighbour. The raster is at device resolution and placed at whole
@@ -176,6 +177,7 @@ pub(crate) fn fill_mesh(
         &brush,
         vello::kurbo::Affine::translate((f64::from(raster.left), f64::from(raster.top))),
     );
+    Ok(())
 }
 
 /// Draws a shading washed with ISO 32000-2 §8.7.4.3 Table 77's `/Background` into the current
@@ -193,14 +195,15 @@ pub(crate) fn fill_with_background(
     page_to_device: Transform,
     within: (u32, u32, u32, u32),
     target: TargetSpec,
-) {
+) -> Result<(), pdf_render::BackendError> {
     let Some(raster) = pdf_render::ShadingRaster::build(
         shading,
         page_to_device,
         within,
         (target.width, target.height),
-    ) else {
-        return;
+    )?
+    else {
+        return Ok(());
     };
     let data = crate::scene::uploaded(&raster.image);
     // `Low` is nearest-neighbour, for [`fill_mesh`]'s reason: the raster is at device
@@ -210,6 +213,7 @@ pub(crate) fn fill_with_background(
         &brush,
         vello::kurbo::Affine::translate((f64::from(raster.left), f64::from(raster.top))),
     );
+    Ok(())
 }
 
 /// Whether a radial shading is §8.7.4.5.4's cone, where the clause and a gradient differ.

@@ -109,9 +109,9 @@ pub use selection::{Indexed, Selection, Window};
 pub use separation::{SpotColourant, SpotSeparation, resolve as resolve_separation};
 pub use shading::{
     ColourGrid, ColoursAtDeviceScale, Corners, DeferredColours, FILTER_SAMPLES,
-    MAX_PATCH_GRID_CELLS, MAX_PATCH_TRIANGLES, MeshRaster, Patch, PatchCorners, PatchGrid,
-    PatchMesh, Radial, RadialRaster, Ramp, Shading, ShadingKind, ShadingRaster, Stop, SurfacePatch,
-    Triangle, blend_parameter,
+    MAX_MESH_POINT_TESTS, MAX_PATCH_GRID_CELLS, MAX_PATCH_TRIANGLES, MeshRaster, Patch,
+    PatchCorners, PatchGrid, PatchMesh, Radial, RadialRaster, Ramp, Shading, ShadingKind,
+    ShadingRaster, Stop, SurfacePatch, Triangle, blend_parameter,
 };
 pub use soft_mask::{BlackHalf, Luminance, SoftMask, SoftMaskId, SoftMaskKind, Transfer};
 pub use strips::{

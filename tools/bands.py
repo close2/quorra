@@ -13,6 +13,14 @@ the disk probes, which are ADR 2660's shape over every cold sample, and a cold f
 takes its row's warm band (ADR 2158). A kept reading is one the gate would judge: a figure its
 run printed as "not judged", for whatever reason, keeps nothing (ADR 2741). A figure no run kept is
 refused by name rather than written.
+
+A key that splits a band by the device's clock level (`<figure>_lowest_ms`, `<figure>_raised_mhz`)
+is taken by hand (ADR 2402) and no run prints it, so it is kept as the template states it, with the
+comment above it, and said on standard error (2474-G01). Where the template is the directory being
+written — the machine's own — a band whose upper bound would rise is named, one line each, and
+nothing is written unless `--widen` says the rise is meant: a retake is how a machine is
+recalibrated, and without the comparison it is also how a regression would be absorbed (2474-G02,
+ADR 8513).
 """
 import argparse
 import glob
@@ -127,13 +135,25 @@ def io_shape(samples):
     return outward(min(samples) * 5 / 6, statistics.median(samples) * 2.5)
 
 
+def held_upper(value):
+    """The upper bound of a band the template states as `a .. b`, or None for any other value."""
+    m = re.fullmatch(r"([\d.]+)\s*\.\.\s*([\d.]+)", value)
+    return float(m.group(2)) if m else None
+
+
 def render(template, values, special, print_):
-    """One machine file's text from the template's rows and keys, and the figures it could not take."""
-    missing, text = [], []
+    """One machine file's text from the template's rows and keys, the figures it could not take,
+    the split keys it kept by hand, and each band whose upper bound rises over the template's."""
+    missing, text, kept, risen = [], [], [], []
     header, identity = "", ""
+    comments = []
     for line in open(template):
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if stripped.startswith("#"):
+            comments.append(stripped)
+            continue
+        above, comments = comments, []
+        if not stripped:
             continue
         if stripped.startswith("[["):
             header, identity = stripped, ""
@@ -152,7 +172,11 @@ def render(template, values, special, print_):
             text.append(f'machine = "{print_}"')
             continue
         if key.endswith("_lowest_ms") or key.endswith("_raised_mhz"):
-            continue  # a split by the device's clock level is taken by hand (ADR 2402), not here
+            # A split by the device's clock level is taken by hand (ADR 2402) and no run prints
+            # it, so it is the template's to keep, comment and all.
+            text += above + [stripped]
+            kept.append(f"{identity or 'the file'}: {key}")
+            continue
         if value == "none":
             text.append(stripped)
             continue
@@ -166,11 +190,14 @@ def render(template, values, special, print_):
         if band is None:
             missing.append(f"{row or 'the file'}: {key}")
             continue
+        held = held_upper(value)
+        if held is not None and band[1] > held:
+            risen.append(f"{row or 'the file'} {key} upper bound rises {fmt(held)} -> {fmt(band[1])}")
         shown = ", ".join(f"{s:g}" for s in samples)
         text.append(f"# {how} over {len(samples)} kept reading(s): {shown}")
         text.append(f"{key} = {fmt(band[0])} .. {fmt(band[1])}")
     head = "# This machine's clock bands, written by tools/bands.sh retake (ADR 2662).\n"
-    return head + "\n".join(text).lstrip("\n") + "\n", missing
+    return head + "\n".join(text).lstrip("\n") + "\n", missing, kept, risen
 
 
 def main():
@@ -178,9 +205,17 @@ def main():
     parser.add_argument("--logs", required=True)
     parser.add_argument("--template", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument(
+        "--widen",
+        action="store_true",
+        help="write even where a band's upper bound rises over the one the machine's file holds",
+    )
     args = parser.parse_args()
+    # A template that is another machine's directory holds that machine's numbers, which say
+    # nothing about this one's; only the machine's own file is a band to compare with.
+    own = os.path.isdir(args.out) and os.path.samefile(args.template, args.out)
     print_ = open(os.path.join(args.logs, "fingerprint")).read().strip()
-    missing, files = [], {}
+    missing, files, risen = [], {}, []
     taken = launch(args.logs)
     values, rate, latency = taken
     special = {}
@@ -200,12 +235,25 @@ def main():
         if not vals:
             missing.append(f"{gate}: no run")
             continue
-        text, lacking = render(os.path.join(args.template, f"{gate}.toml"), vals, spec, print_)
+        text, lacking, kept, rising = render(
+            os.path.join(args.template, f"{gate}.toml"), vals, spec, print_
+        )
         files[gate] = text
         missing += [f"{gate}: {m}" for m in lacking]
+        for split in kept:
+            print(f"bands: {gate}: {split} kept as the file states it (taken by hand, ADR 2402)", file=sys.stderr)
+        if own:
+            risen += [f"{gate}: {r}" for r in rising]
     if missing:
         # Nothing is written unless everything is: a directory the harness finds is a whole one.
         print("bands: not written, no kept reading of " + "; ".join(missing), file=sys.stderr)
+        sys.exit(1)
+    for line in risen:
+        print(f"bands: {line}", file=sys.stderr)
+    if risen and not args.widen:
+        # A rise is either a recalibration or a regression absorbed, and only a person can say
+        # which: it is written when they say so, by `--widen` (ADR 8513).
+        print("bands: not written, an upper bound rises; `--widen` writes it", file=sys.stderr)
         sys.exit(1)
     os.makedirs(args.out, exist_ok=True)
     for gate, text in files.items():

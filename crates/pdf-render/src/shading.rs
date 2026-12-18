@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use crate::backend::BackendError;
 use crate::geom::{Point, Transform};
 use crate::paint::{Color, Grid};
 
@@ -1235,6 +1236,52 @@ pub struct MeshRaster {
     pub image: crate::Image,
 }
 
+/// Most pixel centres one mesh shading's rasterisation may test, with one more for each visit
+/// of a triangle, before [`MeshRaster`] or [`ShadingRaster`] refuses it as
+/// [`BackendError::MeshTooCostly`].
+///
+/// ISO 32000-2 §8.7.4.5.5 to §8.7.4.5.8 bound neither how many triangles a mesh holds nor how
+/// much of the page each covers, and §C.1 says what a processor does past a limit of its own:
+/// "an error occurs". `pdf_colour::mesh::MAX_TRIANGLES` and [`MAX_PATCH_TRIANGLES`] bound the
+/// count, and this bounds the product, which is the cost: a triangle's paint tests every
+/// centre of its box, so 2^18 triangles each spanning a 1000 by 1000 target ask for 2.6 × 10^11
+/// tests from a stream of a few kilobytes. The figure is this project's, a choice where the
+/// standard states none, and it is a time: a thousand such triangles over that target, 10^9
+/// tests, drew in under four seconds on this machine's 32 threads (the test below, built for
+/// release), so 2^32 is some fifteen seconds of one command — 4 096 repaints of a megapixel
+/// target, where a patch mesh tessellated to the pixel costs two to four. ADR 8512 has the
+/// reading and the measurement.
+pub const MAX_MESH_POINT_TESTS: u64 = 1 << 32;
+
+/// What painting `device` into `placed` in `bands` bands costs: the centres of each triangle's
+/// box that fall in `placed` — exactly the loop [`Triangle::paint`] runs — and one visit of each
+/// triangle in each band, which a band pays whether or not the triangle reaches it.
+///
+/// An upper bound, like [`crate::group_cost`]'s demand: a triangle of no area is counted and
+/// painted not at all.
+fn mesh_demand(device: &[Triangle], placed: Placed, bands: u32) -> u64 {
+    let visits = u64::try_from(device.len())
+        .unwrap_or(u64::MAX)
+        .saturating_mul(u64::from(bands.max(1)));
+    device.iter().fold(visits, |sum, triangle| {
+        let (rows, columns) = (triangle.rows(placed), triangle.columns(placed));
+        let width = u64::from(columns.end.saturating_sub(columns.start));
+        let height = u64::from(rows.end.saturating_sub(rows.start));
+        sum.saturating_add(width.saturating_mul(height))
+    })
+}
+
+/// Refuses a mesh whose [`mesh_demand`] passes [`MAX_MESH_POINT_TESTS`].
+fn admit_mesh(demanded: u64) -> Result<(), BackendError> {
+    if demanded > MAX_MESH_POINT_TESTS {
+        return Err(BackendError::MeshTooCostly {
+            demanded,
+            limit: MAX_MESH_POINT_TESTS,
+        });
+    }
+    Ok(())
+}
+
 /// Device pixels of a mesh raster above which [`MeshRaster::build`] divides its rows across
 /// rayon's pool rather than walking them.
 ///
@@ -1400,7 +1447,10 @@ impl MeshRaster {
     /// Rasterises a mesh into the part of a `width` by `height` target it covers.
     ///
     /// [`Self::build_within`] over the whole target, whose first pixel is the grid's origin.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::build_within`].
     pub fn build(
         triangles: &[Triangle],
         patches: Option<&PatchMesh>,
@@ -1408,7 +1458,7 @@ impl MeshRaster {
         to_device: Transform,
         width: u32,
         height: u32,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, BackendError> {
         Self::build_within(triangles, patches, ramp, to_device, (0, 0, width, height))
     }
 
@@ -1435,20 +1485,49 @@ impl MeshRaster {
     /// mesh does — and when a triangle carries parameters with no ramp to resolve them, which
     /// [`ShadingKind::Mesh`]'s own invariant rules out and which would otherwise be painted as
     /// though a parameter were a colour.
-    #[must_use]
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "every cast below is of a device coordinate to its pixel index, floored or \
-                  ceiled first and clamped to the region, which `MAX_EXTENT` keeps under 2^24"
-    )]
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::MeshTooCostly`] where painting the triangles would test more than
+    /// [`MAX_MESH_POINT_TESTS`] pixel centres, decided from the triangles' boxes before any is
+    /// painted.
     pub fn build_within(
         triangles: &[Triangle],
         patches: Option<&PatchMesh>,
         ramp: Option<&Ramp>,
         to_device: Transform,
         within: (u32, u32, u32, u32),
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, BackendError> {
+        let Some((device, placed)) = Self::place(triangles, patches, ramp, to_device, within)
+        else {
+            return Ok(None);
+        };
+        admit_mesh(mesh_demand(&device, placed, 1))?;
+        // The paint is what a mesh page's frame is made of — 6.50 ms of `personwithdog.pdf`'s
+        // 15.19 ms zoom step, which is 78% of a 120 Hz refresh for its shadings alone — so it
+        // is divided across rayon's pool once the raster is worth the fork ([`rasterise`] for
+        // why the two arms are the same bytes, [`MESH_PARALLEL_FLOOR`] for where the line is).
+        let divided =
+            u64::from(placed.span).saturating_mul(u64::from(placed.rows)) >= MESH_PARALLEL_FLOOR;
+        let data = rasterise(&device, ramp, placed, divided);
+        Ok(Self::of(placed, data))
+    }
+
+    /// The device triangles of [`Self::build_within`]'s mesh and the raster they reach, or
+    /// `None` for the cases it answers with nothing.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "every cast below is of a device coordinate to its pixel index, floored or \
+                  ceiled first and clamped to the region, which `MAX_EXTENT` keeps under 2^24"
+    )]
+    fn place(
+        triangles: &[Triangle],
+        patches: Option<&PatchMesh>,
+        ramp: Option<&Ramp>,
+        to_device: Transform,
+        within: (u32, u32, u32, u32),
+    ) -> Option<(Vec<Triangle>, Placed)> {
         let (region_left, region_top, region_right, region_bottom) = within;
         if region_right <= region_left || region_bottom <= region_top {
             return None;
@@ -1502,14 +1581,17 @@ impl MeshRaster {
             return None;
         }
 
-        let placed = Placed::new(left, top, span, rows);
-        // The paint is what a mesh page's frame is made of — 6.50 ms of `personwithdog.pdf`'s
-        // 15.19 ms zoom step, which is 78% of a 120 Hz refresh for its shadings alone — so it
-        // is divided across rayon's pool once the raster is worth the fork ([`rasterise`] for
-        // why the two arms are the same bytes, [`MESH_PARALLEL_FLOOR`] for where the line is).
-        let divided = u64::from(span).saturating_mul(u64::from(rows)) >= MESH_PARALLEL_FLOOR;
-        let data = rasterise(&device, ramp, placed, divided);
+        Some((device, Placed::new(left, top, span, rows)))
+    }
 
+    /// The raster `data` holds, placed at `placed`.
+    fn of(placed: Placed, data: Vec<u8>) -> Option<Self> {
+        let Placed {
+            left,
+            top,
+            span,
+            rows,
+        } = placed;
         Some(Self {
             left: i32::try_from(left).ok()?,
             top: i32::try_from(top).ok()?,
@@ -1814,17 +1896,24 @@ impl ShadingRaster {
     /// Returns `None` where the shading states neither a background nor a filter — the
     /// backends draw such a shading their own way — where the region is empty, or where the
     /// placement cannot be inverted.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::MeshTooCostly`] for a mesh shading whose triangles would test more than
+    /// [`MAX_MESH_POINT_TESTS`] centres of the region, counted on the finer lattice where it is
+    /// filtered and before any is painted.
     pub fn build(
         shading: &Shading,
         page_to_device: Transform,
         within: (u32, u32, u32, u32),
         target: (u32, u32),
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, BackendError> {
         let (left, top, right, bottom) = within;
-        let (span, rows) = (right.checked_sub(left)?, bottom.checked_sub(top)?);
+        let (Some(span), Some(rows)) = (right.checked_sub(left), bottom.checked_sub(top)) else {
+            return Ok(None);
+        };
         if span == 0 || rows == 0 {
-            return None;
+            return Ok(None);
         }
         // §11.6.7's first act: the group is filled with the background, and the shading is
         // painted into it afterwards. A filtered shading that states none starts transparent,
@@ -1832,7 +1921,7 @@ impl ShadingRaster {
         let wash = match (shading.background, shading.anti_alias) {
             (Some(background), _) => background,
             (None, true) => Color::TRANSPARENT,
-            (None, false) => return None,
+            (None, false) => return Ok(None),
         };
         let to_device = shading.transform.then(page_to_device);
         let region = Placed::new(left, top, span, rows);
@@ -1842,21 +1931,40 @@ impl ShadingRaster {
             && !matches!(shading.kind.as_ref(), ShadingKind::Sampled { .. })
         {
             let scale = f32::from(FILTER_SAMPLES);
-            let painter = Painter::new(
+            let Some(painter) = Painter::new(
                 shading,
                 to_device.then(Transform::scale(scale, scale)),
                 (page_to_device, target),
-            )?;
+            ) else {
+                return Ok(None);
+            };
+            // `filtered` paints the finer lattice one band of `FILTER_ROWS` device rows at a
+            // time, each band visiting every triangle.
+            let n = u32::from(FILTER_SAMPLES);
+            let fine = Placed::new(
+                left.saturating_mul(n),
+                top.saturating_mul(n),
+                span.saturating_mul(n),
+                rows.saturating_mul(n),
+            );
+            admit_mesh(painter.demand(fine, rows.div_ceil(FILTER_ROWS)))?;
             filtered(&painter, wash, region)
         } else {
+            let Some(painter) = Painter::new(shading, to_device, (page_to_device, target)) else {
+                return Ok(None);
+            };
+            admit_mesh(painter.demand(region, 1))?;
             let mut data = washed(wash, span, rows);
-            Painter::new(shading, to_device, (page_to_device, target))?.paint(&mut data, region);
+            painter.paint(&mut data, region);
             data
         };
 
-        Some(Self {
-            left: i32::try_from(left).ok()?,
-            top: i32::try_from(top).ok()?,
+        let (Ok(left), Ok(top)) = (i32::try_from(left), i32::try_from(top)) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            left,
+            top,
             image: crate::Image {
                 width: span,
                 height: rows,
@@ -1870,7 +1978,7 @@ impl ShadingRaster {
                 sample_alpha: crate::SampleAlpha::Shape,
                 layout: crate::SampleLayout::Rgba,
             },
-        })
+        }))
     }
 }
 
@@ -2021,6 +2129,15 @@ impl<'a> Painter<'a> {
             to_shading,
             colour_at,
         })
+    }
+
+    /// What [`Self::paint`] costs over `placed` in `bands` bands: nothing past the region's own
+    /// pixels for a pointwise shading, and [`mesh_demand`] for a mesh.
+    fn demand(&self, placed: Placed, bands: u32) -> u64 {
+        match self {
+            Self::Pointwise { .. } => 0,
+            Self::Mesh { triangles, .. } => mesh_demand(triangles, placed, bands),
+        }
     }
 
     /// Paints the region `placed` names into `data`, whose first pixel is its `(left, top)`.
@@ -2873,6 +2990,22 @@ impl Triangle {
         (p.min(q).min(r), p.max(q).max(r))
     }
 
+    /// The columns of `placed` this triangle can mark, with [`Self::rows`]'s half pixel of
+    /// margin: read by the paint and by [`mesh_demand`], so that what is counted is what is
+    /// painted.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a device column index, bounded by the caller's extent"
+    )]
+    fn columns(&self, placed: Placed) -> Range<u32> {
+        let (x0, x1) = Self::extent(self.points, |point| point.x);
+        let first = ((x0 - 0.5).floor().max(0.0) as u32).saturating_sub(placed.left);
+        let last =
+            (((x1 + 0.5).ceil().max(0.0) as u32).saturating_sub(placed.left)).min(placed.span);
+        first..last
+    }
+
     /// The rows of `placed` this triangle can mark.
     ///
     /// Read twice — once to decide which bands a triangle belongs to and once by the band that
@@ -2925,13 +3058,15 @@ impl Triangle {
             return;
         }
 
-        let (x0, x1) = Self::extent(self.points, |point| point.x);
         let marks = self.rows(placed);
         let Placed {
             left, top, span, ..
         } = placed;
-        let first_x = ((x0 - 0.5).floor().max(0.0) as u32).saturating_sub(left);
-        let last_x = (((x1 + 0.5).ceil().max(0.0) as u32).saturating_sub(left)).min(span);
+        // The box [`mesh_demand`] counts, which is what keeps the two the same loop.
+        let Range {
+            start: first_x,
+            end: last_x,
+        } = self.columns(placed);
         // The rows this triangle marks, cut to the band this call owns: a band holds a
         // contiguous run of the raster's rows and nothing else, so a triangle that reaches
         // past it is painted here for the part that is here and by another band for the rest.
@@ -3287,6 +3422,7 @@ mod tests {
         let ramp = Ramp::sample(|t| Color::rgb(t * t, 0.0, 0.0));
         let mesh = [triangle(Corners::Parameters([0.0, 1.0, 0.0]))];
         let raster = MeshRaster::build(&mesh, None, Some(&ramp), Transform::IDENTITY, 32, 32)
+            .expect("within the mesh budget")
             .expect("the mesh covers pixels");
 
         let (red, _, _, alpha) = pixel(&raster, 10, 0);
@@ -3309,6 +3445,7 @@ mod tests {
             Color::rgb(0.0, 0.0, 0.0),
         ]))];
         let raster = MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 32, 32)
+            .expect("within the mesh budget")
             .expect("it covers pixels");
         let (red, _, _, _) = pixel(&raster, 10, 0);
         let expected = level(PARAMETER);
@@ -3318,12 +3455,74 @@ mod tests {
         );
     }
 
+    /// 2478-E02: a mesh repeating one large triangle costs its count times its box, which no
+    /// bound on the count holds. `pdf_colour::mesh::MAX_TRIANGLES` copies of a triangle whose box
+    /// is a 1000 by 1000 target ask for 2.6 × 10^11 centre tests; the build counts them from the
+    /// boxes and refuses before painting one, by name and by number, through both the mesh's
+    /// own raster and the washed one a `/Background` takes. A thousand of the same, under the
+    /// bound, is drawn as it always was.
+    #[test]
+    fn a_mesh_whose_boxes_pass_the_budget_is_refused_before_it_is_painted() {
+        let big = Triangle {
+            points: [
+                Point { x: 0.0, y: 0.0 },
+                Point { x: 2000.0, y: 0.0 },
+                Point { x: 0.0, y: 2000.0 },
+            ],
+            corners: Corners::Colours([Color::rgb(1.0, 0.0, 0.0); 3]),
+        };
+        let mesh = vec![big; 1 << 18];
+        let started = std::time::Instant::now();
+        let refused = MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 1000, 1000);
+        assert!(
+            matches!(
+                refused,
+                Err(crate::BackendError::MeshTooCostly { demanded, limit })
+                    if demanded > limit && limit == super::MAX_MESH_POINT_TESTS
+            ),
+            "refused by name"
+        );
+        let washed = super::Shading {
+            kind: Arc::new(super::ShadingKind::Mesh {
+                triangles: Arc::from(mesh.clone()),
+                patches: None,
+                ramp: None,
+            }),
+            transform: Transform::IDENTITY,
+            background: Some(Color::rgb(0.0, 0.0, 1.0)),
+            anti_alias: false,
+        };
+        assert!(matches!(
+            super::ShadingRaster::build(
+                &washed,
+                Transform::IDENTITY,
+                (0, 0, 1000, 1000),
+                (1000, 1000)
+            ),
+            Err(crate::BackendError::MeshTooCostly { .. })
+        ));
+        // Both refusals together are a walk over the boxes; painting would have been minutes.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "{:?}",
+            started.elapsed()
+        );
+        let raster = MeshRaster::build(&mesh[..1000], None, None, Transform::IDENTITY, 1000, 1000)
+            .expect("a thousand boxes are within the budget")
+            .expect("the mesh covers the target");
+        assert_eq!(pixel(&raster, 10, 10), (255, 0, 0, 255));
+    }
+
     /// A parametric mesh with no ramp is not a mesh whose colours can be known, and painting
     /// the parameters as though they were colours is the plausible answer trap 5 forbids.
     #[test]
     fn a_parametric_mesh_without_its_ramp_is_refused() {
         let mesh = [triangle(Corners::Parameters([0.0, 1.0, 0.0]))];
-        assert!(MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 32, 32).is_none());
+        assert!(
+            MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 32, 32)
+                .expect("within the mesh budget")
+                .is_none()
+        );
     }
 
     /// A raster built within a region of the grid is the raster of the whole grid there, pixel for
@@ -3356,9 +3555,11 @@ mod tests {
         })
         .collect();
         let whole = MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 32, 32)
+            .expect("within the mesh budget")
             .expect("the mesh covers the target");
         let within = (5, 7, 21, 26);
         let part = MeshRaster::build_within(&mesh, None, None, Transform::IDENTITY, within)
+            .expect("within the mesh budget")
             .expect("the mesh covers the region");
         assert_eq!(
             (part.left, part.top, part.image.width, part.image.height),
@@ -3916,6 +4117,7 @@ mod tests {
             smoothness: 1.0 / 256.0,
         };
         let raster = MeshRaster::build(&[], Some(&mesh), None, Transform::IDENTITY, 128, 128)
+            .expect("within the mesh budget")
             .expect("the patch covers pixels");
         // The net spans 0..90 in both axes, so the patch's centre is device (45, 45).
         let (x, y) = (
@@ -4030,11 +4232,13 @@ mod tests {
         };
         let raster =
             super::ShadingRaster::build(&shading, Transform::IDENTITY, (0, 0, 9, 2), (9, 2))
+                .expect("within the mesh budget")
                 .expect("a filtered shading is drawn through the raster");
         assert_eq!(reds(&raster, 1), [0, 0, 0, 0, 128, 255, 255, 255, 255]);
         shading.anti_alias = false;
         assert!(
             super::ShadingRaster::build(&shading, Transform::IDENTITY, (0, 0, 9, 2), (9, 2))
+                .expect("within the mesh budget")
                 .is_none(),
             "a shading with neither entry keeps the backend's own gradient"
         );
@@ -4068,6 +4272,7 @@ mod tests {
         };
         let raster =
             super::ShadingRaster::build(&filtered, Transform::IDENTITY, (0, 0, 10, 4), (10, 4))
+                .expect("within the mesh budget")
                 .expect("drawn");
         let row = reds(&raster, 2);
         assert_eq!(&row[1..9], [0, 0, 0, 128, 255, 255, 255, 255]);
@@ -4084,6 +4289,7 @@ mod tests {
         };
         let raster =
             super::ShadingRaster::build(&washed, Transform::IDENTITY, (0, 0, 10, 4), (10, 4))
+                .expect("within the mesh budget")
                 .expect("drawn");
         let centre = reds(&raster, 2)[4];
         assert!(

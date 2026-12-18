@@ -383,6 +383,11 @@ is the part most likely to go stale first: `ls crates/pdf-model/src/content/` is
   `render-cpu`'s aliased converter a fixed number of chords a curve, raster's processor lane a
   halving until the piece is flat — so one path can be drawn by one and refused by the other, and
   each refuses by name rather than drawing the page without the mark (ADR 6285, ADR 6317).
+- **A bound on one command's own cost**, `MAX_MESH_POINT_TESTS` (`crates/pdf-render/src/shading.rs`):
+  a mesh shading is the one command whose scan conversion is not bounded by the target's area, because
+  each triangle's paint tests its whole box and the boxes overlap. `MeshRaster` and `ShadingRaster`
+  count the boxes before painting and refuse past the bound as `BackendError::MeshTooCostly`, and every
+  backend reports that refusal by name (ADR 8512).
 
 **Unsupported input is an error, never a skipped command.** A backend that silently omitted a draw
 would hand the comparison a plausible-looking wrong image instead of a failure.
