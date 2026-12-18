@@ -19883,8 +19883,11 @@ mod unreferenced_resources;
 
 #[path = "archive/content_stream_photographs.rs"]
 mod content_stream_photographs;
+// ISO 19005-2 section 6.1.10, ISO 19005-4 section 6.1.9: an inline image's LZW data as Flate.
 #[path = "archive/every_loss_stated.rs"]
 mod every_loss_stated;
+#[path = "archive/inline_lzw_as_flate.rs"]
+mod inline_lzw_as_flate;
 #[path = "archive/jpx_drawn_box.rs"]
 mod jpx_drawn_box;
 #[path = "archive/packet_pages.rs"]

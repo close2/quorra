@@ -78,6 +78,14 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: "file-structure/no-lzw-filter",
         answer: Answer::Mechanical(Rewrite::FlateInsteadOfLzw),
     },
+    // ISO 19005-2 section 6.1.10, ISO 19005-4 section 6.1.9: the same re-encoding inside an
+    // inline image's `BI` … `EI`, ADR 8453's closed exception to ADR 0816's fence. Its `Crypt`
+    // half, and a name no table lists, are refused by the preparation in the fence's words
+    // (`super::super::inline_filters`).
+    Remedy {
+        requirement: "file-structure/inline-image-filters",
+        answer: Answer::Mechanical(Rewrite::InlineFlateInsteadOfLzw),
+    },
     // ISO 19005-2 section 5.1 and ISO 19005-4 section 5.1, through ISO 32000-2 §7.4.2 and
     // §7.4.3's end-of-data marker: the stream written as the bytes this reader decoded from its
     // complete groups, the cut group's characters the loss (`super::super::ascii_data`,
@@ -279,15 +287,15 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
 
 /// This family's rows of [`super::SHAPES`].
 pub(super) const SHAPES: &[(&str, &[Shape])] = &[
-    // ISO 19005-2 section 6.1.10, ISO 19005-4 section 6.1.9. Both halves keep the refusal
-    // `refused_by_name_rows` states for them — the `/F` entry is inside the producer's content stream —
-    // and the split is what a departure narrows on, not what a remedy selects.
+    // ISO 19005-2 section 6.1.10, ISO 19005-4 section 6.1.9. The LZW half is written as Flate
+    // inside the image (ADR 8453); the `Crypt` half keeps ADR 0816's fence, and the split is what
+    // a departure narrows on.
     (
         "file-structure/inline-image-filters",
         &[
             Shape {
                 name: "LZWDecode",
-                answered: false,
+                answered: true,
             },
             Shape {
                 name: "Crypt",

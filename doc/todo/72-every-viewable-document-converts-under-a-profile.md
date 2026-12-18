@@ -36,7 +36,7 @@ Each line: the site, and what its remedy would be. `the-fence` rows are refused 
 `graphics/page-output-intents-have-the-same-shape` at part 4, is **built** where a page's entries
 carry one profile (ADR 5573; what stays refused is the catalogue entry's). What the census ranks is
 `the-fence` — `file-structure/bound-names-are-valid-utf8`, `…/page-tree-holds-a-page-it-counts`,
-`…/page-tree-node-kids-is-an-array`, `…/inline-image-filters`, `fonts/cmap-uses-only-predefined-cmaps`,
+`…/page-tree-node-kids-is-an-array`, `…/inline-image-filters`'s `Crypt` half, `fonts/cmap-uses-only-predefined-cmaps`,
 `graphics/rendering-intent-operator-names-one-of-four`, at 2a `logical-structure/structure-tree-root`
 and `fonts/actual-text-covers-private-use-characters`, at 4 `metadata/provenance-recorded-action-fields-four` —
 and `not-this-target`: part 2's section 6.1.13 limits, 4f's attachment, 4e's 3D stream format. A slot
@@ -51,11 +51,12 @@ and a font only a resource entry no content stream names reaches leaves the outp
 (ADR 8437, `issue3521`). **Fenced by argument**: a colourant or structure type name, a CFF
 program's own Name INDEX (Technical Note 5176 only recommends ASCII there, so renaming it chooses
 a name), and a TrueType program with no `name` table, whose name §9.6.3 derives from the host
-system. **Next by the veraPDF corpus**: `file-structure/inline-image-filters` (7 there, 0 in pdf.js
-and `doc/corpora`), where ISO 32000-2 §8.9.7 admits every standard filter but `JPXDecode`, `Crypt`
-and `JBIG2Decode` for an inline image, so `LZWDecode` data decoded and written as `FlateDecode` in
-its `BI` … `EI` keeps every sample — `FlateInsteadOfLzw`'s construction inside the content stream,
-owed its argument as a closed exception of `doc/pdf-a-conversion-limits.md` section 5.2.
+system. `file-structure/inline-image-filters` (7 in the veraPDF corpus, 0 in pdf.js and
+`doc/corpora`) is **built for `LZWDecode`** (ADR 8453): §8.9.7 has the bytes after `ID` treated as a
+stream's data and lists `FlateDecode` for an inline image, so the data is written as one
+`FlateDecode` inside its `BI` … `EI`, every decoded byte the same — a closed exception of
+`doc/pdf-a-conversion-limits.md` section 5.2. Six of the seven convert under `as-shown` at 2b and
+4; the seventh names `/Lzw`, which no table lists, and keeps the fence with `Crypt`.
 `fonts/actual-text-covers-private-use-characters` (14 and 5, at 2a only) keeps its fence: an
 `/ActualText` is evidence of what a character meant, which Level A exists to require.
 

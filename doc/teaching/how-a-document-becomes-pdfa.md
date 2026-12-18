@@ -352,7 +352,8 @@ six different things rather than six degrees of one:
 crosses it, but where the profile authorised `page-as-image` and every page the row fails on was
 photographed, the photograph answers the row instead of the fence, ADR 2516, and where every place
 it fails at leaves the output with a resource entry no content stream names, the removal does,
-ADR 8437),
+ADR 8437; the fence's own exceptions are a closed list of edits under which no mark moves, the
+latest an inline image's LZW data written as Flate inside its `BI` … `EI`, ADR 8453),
 `NotBuiltYet` (the converter owes it; `NotBuiltYetFrom` is the same *no* carrying the `Cause` —
 the font, syntax, XMP or PNG reader's own error the step stopped on — which the report names on a
 line under the sentence, ADR 6653), `NotThisTarget` (no conforming file exists for this target),
@@ -429,7 +430,7 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333 and ADR 8437.
+8333, ADR 8437 and ADR 8453.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -465,7 +466,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    beside an `/Encoding` naming the glyph the window drew each shown code from (ADR 6773). A
    producer's appearance can move the same way: a check box's single normal appearance stream
    becomes the one entry of the subdictionary ISO 19005 asks of a button, under the state the
-   widget's own `/AS` names, which §12.5.5 draws as it drew the stream (ADR 6797). The
+   widget's own `/AS` names, which §12.5.5 draws as it drew the stream (ADR 6797). Even a
+   producer's content stream moves where no mark can: an inline image's LZW data is written as one
+   `FlateDecode` inside its own `BI` … `EI`, every decoded byte the same and nothing outside the
+   image touched (`crates/pdf-archive-convert/src/inline_filters.rs`, ADR 8453). The
    `Stated` ones carry ADR 0927's condition: what was written is reported.
 2. **A removal**, authorised as a `Loss`. The image's `/Interpolate` is written false
    (`crates/pdf-archive-convert/src/smoothing.rs` records it); transfer functions, page
@@ -565,9 +569,9 @@ flowchart TD
 `crates/pdf-archive-convert/src/report.rs`,
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
 `crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-archive-convert/src/font_maps.rs`,
-`crates/pdf-model/src/appearance.rs`, ADR 0927, ADR 1014, ADR
+`crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229 and ADR 7382. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382 and ADR 8453. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

@@ -151,8 +151,10 @@ fn assert_refused(source: &[u8], target: Target, row: &str, authorised: Authoris
 const PHOTOGRAPHED_AT: [Target; 2] = [Target::Two(Level::B), Target::Four(Flavour::Plain)];
 const REFUSED_AT: [Target; 2] = [Target::Two(Level::U), Target::Two(Level::A)];
 
+/// Where no photograph is taken, the LZW data is written as Flate inside the image instead
+/// (`doc/adr/8453`), so the page keeps its text.
 #[test]
-fn an_lzw_inline_image_is_photographed_at_2b_and_4_and_refused_at_2u_and_2a() {
+fn an_lzw_inline_image_is_photographed_at_2b_and_4_and_written_as_flate_at_2u_and_2a() {
     for target in PHOTOGRAPHED_AT {
         assert_photographed(
             &an_lzw_inline_image(target),
@@ -162,12 +164,26 @@ fn an_lzw_inline_image_is_photographed_at_2b_and_4_and_refused_at_2u_and_2a() {
         );
     }
     for target in REFUSED_AT {
-        assert_refused(
+        let (report, output) = convert(
             &an_lzw_inline_image(target),
             target,
-            INLINE_FILTERS,
             authorised_by("as-if-printed", target),
         );
+        assert_eq!(
+            decision(&report, INLINE_FILTERS),
+            Decision::Mechanical(Rewrite::InlineFlateInsteadOfLzw),
+            "{target}"
+        );
+        assert!(conversion(&report).photographed.is_empty(), "{target}");
+        // PDF/A-2a refuses the untagged fixture for its structure tree, after this row.
+        if target == Target::Two(Level::U) {
+            let output = written(&report, output);
+            assert_eq!(
+                holds(&output, target).verdict(),
+                Verdict::Conforms,
+                "{target}"
+            );
+        }
     }
 }
 

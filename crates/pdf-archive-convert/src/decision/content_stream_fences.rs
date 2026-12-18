@@ -155,11 +155,8 @@ pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
     ),
     // The rules a content stream's own bytes fail, which this verb carries byte for byte. An
     // inline image's `/I` is not among them: `doc/questions/A978` answers it with
-    // `super::super::inline_smoothing`, a row of `colour_and_graphics::REMEDIES`.
-    (
-        "file-structure/inline-image-filters",
-        Because::TheFence(CONTENT_STREAM_IS_THE_PRODUCERS),
-    ),
+    // `super::super::inline_smoothing`, a row of `colour_and_graphics::REMEDIES`; nor is an
+    // inline image's LZW data, which ADR 8453 answers with `super::super::inline_filters`.
     (
         "graphics/rendering-intent-operator-names-one-of-four",
         Because::TheFence(RENDERING_INTENT_OPERAND),
@@ -189,7 +186,8 @@ const CONTENT_STREAM_IS_THE_PRODUCERS: &str = "this requirement is failed by byt
      of the same value (doc/adr/3533); and, under the loss content-as-drawn, the number this \
      reader draws written in place of a run that is no number (doc/adr/2638) and an operator no \
      table defines taken out with its operands inside a BX/EX compatibility section, where \
-     §7.8.2 has every reader ignore both (doc/adr/8302) — and none of them answers these bytes. A profile granting page-as-image photographs the \
+     §7.8.2 has every reader ignore both (doc/adr/8302); and an inline image's LZWDecode data \
+     written as FlateDecode inside its BI … EI, the decoded bytes the same (doc/adr/8453) — and none of them answers these bytes. A profile granting page-as-image photographs the \
      page at PDF/A-2b and PDF/A-4, which leaves the stream out of the output (doc/questions/A1176); \
      PDF/A-2u and PDF/A-2a keep this refusal, because a photograph's page has no text";
 

@@ -239,6 +239,16 @@ impl Rewriter<'_> {
         {
             return Rewritten::Changed(self.with_its_dictionary_rewritten(id, unsmoothed, applied));
         }
+        // And once more for an inline image's LZW data written as Flate, which
+        // `super::super::inline_filters` refuses where any repair above also writes the stream
+        // (`doc/adr/8453`). Counted by image in `count_inline_entries`.
+        if self.wants(Rewrite::InlineFlateInsteadOfLzw)
+            && let Some(reencoded) = self
+                .inline_filters
+                .and_then(|reencoded| reencoded.at.get(&id))
+        {
+            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, reencoded, applied));
+        }
         // And once more for an integer past ISO 19005-2 section 6.1.13's bound written as a real,
         // which `super::super::integer_reals` refuses where any repair above also writes the
         // stream (`doc/adr/3533`). Counted by integer in `count_inline_entries`.

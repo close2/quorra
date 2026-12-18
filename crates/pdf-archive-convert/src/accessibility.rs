@@ -108,6 +108,7 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         | Rewrite::CatalogVersion
         | Rewrite::WholeFileRewritten
         | Rewrite::FlateInsteadOfLzw
+        | Rewrite::InlineFlateInsteadOfLzw
         | Rewrite::AsciiDataAsDecoded
         | Rewrite::FilterNamesSpelledOut
         | Rewrite::ExternalDataEmbedded

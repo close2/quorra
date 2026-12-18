@@ -1210,7 +1210,11 @@ the integer and the real two spellings of one number, so no mark moves. ADR 2638
 argued there. Under the same loss, an operator no table defines inside a `BX`/`EX`
 compatibility section is taken out with its operands: §7.8.2 and Table 33 have every reader ignore
 both there, so no mark moves (ADR 8302). Outside a section the standard states an error, and an
-operator with operands before it stays fenced.
+operator with operands before it stays fenced. An inline image's `LZWDecode` data is written as one
+`FlateDecode` inside its own `BI` … `EI`: §8.9.7 has those bytes treated as a stream's data and
+lists `FlateDecode` for an inline image, so every decoded byte is the same, and only `/F`, `/DP`, a
+stated `/L` and the data change — never another key, the operators, or a byte outside the image;
+an image this reader repaired to read, `Crypt` and an unlisted filter name stay fenced (ADR 8453).
 
 The same holds for a stream this reader had to **repair** to read — a `Q` with nothing saved, an
 operator short of its operands, three `sc` operands under `DeviceGray`, a string with no end. The

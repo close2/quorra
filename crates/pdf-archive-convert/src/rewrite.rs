@@ -113,6 +113,11 @@ pub enum Rewrite {
     /// `BI` dictionary, the content stream's one other byte left as it was (`doc/questions/A978`,
     /// `super::inline_smoothing`).
     InlineInterpolationOff,
+    /// Every inline image whose `/F` names `LZWDecode` has its data decoded through that stage and
+    /// written as one §7.4.4 `FlateDecode` inside its own `BI` … `EI`, the decoded bytes the same
+    /// and nothing outside the image's `/F`, `/DP`, `/L` and data moved (`doc/adr/8453`,
+    /// `super::inline_filters`).
+    InlineFlateInsteadOfLzw,
     /// A content stream's integer past ISO 19005-2 section 6.1.13's bound is written as the real
     /// of the same value, a period after its last digit and every other byte as it was.
     ///
@@ -1602,6 +1607,10 @@ impl Rewrite {
             Self::InlineInterpolationOff => {
                 "an inline image's /I is set false inside its content stream, every other byte kept"
             }
+            Self::InlineFlateInsteadOfLzw => {
+                "an inline image's LZWDecode data is written as FlateDecode inside its content \
+                 stream, the decoded bytes the same and every byte outside the image kept"
+            }
             Self::IntegerWrittenAsReal => {
                 "a content stream's integer past ISO 19005-2 section 6.1.13's bound is written as \
                  the real of the same value, a period after its last digit, every other byte kept"
@@ -2347,6 +2356,7 @@ impl Rewrite {
             Self::DamagedDataAsDecoded => "damaged-data-as-decoded",
             Self::InterpolationOff => "interpolation-off",
             Self::InlineInterpolationOff => "inline-interpolation-off",
+            Self::InlineFlateInsteadOfLzw => "inline-flate-instead-of-lzw",
             Self::IntegerWrittenAsReal => "integer-written-as-real",
             Self::ImageAlternatesAndOpi => "image-alternates-and-opi",
             Self::FormOpi => "form-opi",
@@ -2808,6 +2818,7 @@ impl<'a> Rewriter<'a> {
             unreferenced: prepared.unreferenced.as_ref(),
             type3_widths: prepared.type3_widths.as_ref().ok(),
             inline_smoothing: prepared.inline_smoothing.as_ref().ok(),
+            inline_filters: prepared.inline_filters.as_ref().ok(),
             integer_reals: prepared.integer_reals.as_ref().ok(),
         }
     }
@@ -2869,6 +2880,12 @@ fn count_inline_entries(
         && let Ok(unsmoothed) = &prepared.inline_smoothing
     {
         applied.insert(Rewrite::InlineInterpolationOff, unsmoothed.entries());
+    }
+    // The images rather than the streams, for the same reason (`doc/adr/8453`).
+    if wanted.contains(&Rewrite::InlineFlateInsteadOfLzw)
+        && let Ok(reencoded) = &prepared.inline_filters
+    {
+        applied.insert(Rewrite::InlineFlateInsteadOfLzw, reencoded.images());
     }
     // The integers rather than the streams, for the same reason (`doc/adr/3533`).
     if wanted.contains(&Rewrite::IntegerWrittenAsReal)
@@ -3942,6 +3959,9 @@ struct Rewriter<'a> {
     /// The content streams written with each inline image's `/I` false
     /// (`super::inline_smoothing`).
     inline_smoothing: Option<&'a super::inline_smoothing::Unsmoothed>,
+    /// The content streams with their inline images' LZW data written as Flate
+    /// (`super::inline_filters`).
+    inline_filters: Option<&'a super::inline_filters::Reencoded>,
     /// The content streams written with each integer past section 6.1.13's bound as a real
     /// (`super::integer_reals`).
     integer_reals: Option<&'a super::integer_reals::Restated>,

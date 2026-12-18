@@ -488,6 +488,9 @@ pub(super) struct Prepared {
     /// The content streams written with each inline image's `/I` stated false, or why none are
     /// (`doc/questions/A978`, `doc/adr/3373`).
     pub(super) inline_smoothing: Result<super::inline_smoothing::Unsmoothed, Because>,
+    /// The content streams with their inline images' LZW data written as Flate, or why none are
+    /// (`super::inline_filters`, `doc/adr/8453`).
+    pub(super) inline_filters: Result<super::inline_filters::Reencoded, Because>,
     /// The content streams written with each integer past ISO 19005-2 section 6.1.13's bound as
     /// the real of its value, or why none are (`doc/adr/3533`).
     pub(super) integer_reals: Result<super::integer_reals::Restated, Because>,
@@ -1112,6 +1115,36 @@ impl Prepared {
                 super::inline_smoothing::write(document, survey.as_ref(), &others)
             },
         );
+        // An inline image's LZW data written as Flate, after the `/I` edit for the same reason: a
+        // stream another content repair writes keeps the row's refusal rather than being written
+        // twice. Not asked where a photograph answers the row, as the `/I` edit is not; a place
+        // naming another filter is the fence's either way, so that a page no photograph took keeps
+        // its sentence (`doc/adr/8453`).
+        let inline_filters = match super::inline_filters::another_filter(input) {
+            Some(fenced) if wanted(Rewrite::InlineFlateInsteadOfLzw) => Err(fenced),
+            _ => asked(
+                wanted(Rewrite::InlineFlateInsteadOfLzw) && !photographs_fenced,
+                || {
+                    let mut others = Vec::new();
+                    if let Ok(completed) = &hexadecimal {
+                        others.push(&completed.at);
+                    }
+                    if let Ok(restated) = &languages {
+                        others.push(&restated.streams);
+                    }
+                    if let Ok(drawn) = &as_drawn {
+                        others.push(&drawn.at);
+                    }
+                    if let Ok(restated) = &type3_widths {
+                        others.push(&restated.at);
+                    }
+                    if let Ok(unsmoothed) = &inline_smoothing {
+                        others.push(&unsmoothed.at);
+                    }
+                    super::inline_filters::write(document, input, survey.as_ref(), &others)
+                },
+            ),
+        };
         // The procedures a Type 3 font's undescribed codes are given: no stream is edited, so no
         // stream repair is in its way, and a font another Type 3 rewrite also writes is
         // [`Prepared::obstacle`]'s to refuse (`super::type3_glyphs`).
@@ -1684,6 +1717,9 @@ impl Prepared {
             if let Ok(unsmoothed) = &inline_smoothing {
                 others.push(&unsmoothed.at);
             }
+            if let Ok(reencoded) = &inline_filters {
+                others.push(&reencoded.at);
+            }
             if let Ok(restated) = &ascii_data {
                 others.push(&restated.at);
             }
@@ -2237,6 +2273,7 @@ impl Prepared {
             unreferenced,
             type3_widths,
             inline_smoothing,
+            inline_filters,
             integer_reals,
             type3_glyphs,
             actions,
@@ -2303,6 +2340,7 @@ impl Prepared {
         match rewrite {
             Rewrite::IdentificationSchema => self.metadata.as_ref().err().cloned(),
             Rewrite::InterpolationOff => self.smoothing_recorded.as_ref().err().cloned(),
+            Rewrite::InlineFlateInsteadOfLzw => self.inline_filters.as_ref().err().cloned(),
             Rewrite::InlineInterpolationOff => self
                 .inline_smoothing
                 .as_ref()
@@ -3167,9 +3205,10 @@ struct TrueTypeRoutes {
 ///
 /// Every one of them needs `pdf_archive::survey::Survey`, which walks each page's content
 /// streams — so the walk is made once where any of them is wanted and not at all where none is.
-const SURVEYED: [Rewrite; 16] = [
+const SURVEYED: [Rewrite; 17] = [
     Rewrite::IntegerWrittenAsReal,
     Rewrite::InlineInterpolationOff,
+    Rewrite::InlineFlateInsteadOfLzw,
     Rewrite::Type3WidthRestated,
     Rewrite::Type3GlyphDescribed,
     Rewrite::PageResources,

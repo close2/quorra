@@ -66,7 +66,7 @@ fn no_requirement_is_both_answered_and_refused_by_name() {
 #[test]
 fn each_refusal_names_the_answer_this_converter_builds() {
     let two_b = Target::Two(Level::B);
-    let cases: [(Target, &str, &str, Option<&str>); 5] = [
+    let cases: [(Target, &str, &str, Option<&str>); 4] = [
         (
             two_b,
             "graphics/rendering-intent-operator-names-one-of-four",
@@ -84,12 +84,6 @@ fn each_refusal_names_the_answer_this_converter_builds() {
             "annotations/three-dimensional-stream-format",
             "--authorise forbidden-annotation",
             Some("does not yet offer"),
-        ),
-        (
-            two_b,
-            "file-structure/inline-image-filters",
-            "content-as-drawn",
-            Some("two exceptions"),
         ),
         (
             two_b,

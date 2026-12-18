@@ -524,11 +524,17 @@ conversion embeds the program of**
   actually costs a reader something.
 
 ### `file-structure/inline-image-filters`
-ISO 19005-2 6.1.10, ISO 19005-4 6.1.9 · all six · today `the-fence`; under `as-if-printed` at 2b
-and every part 4 flavour, the page is photographed (the loss `page-as-image`, A1176, ADR 3996)
+ISO 19005-2 6.1.10, ISO 19005-4 6.1.9 · all six · **built for `LZWDecode`** (`Mechanical`, ADR
+8453); `Crypt` and an unlisted name `the-fence`; under `as-if-printed` at 2b and every part 4
+flavour, the page is photographed first (the loss `page-as-image`, A1176, ADR 3996)
 
-- **Mitigation** — **none.** The `/F` entry is inside the content stream, and moving the image out
-  to an XObject rewrites the producer's page.
+- **What was built.** §8.9.7 has the bytes after `ID` treated as a stream's data and lets an
+  inline image name `FlateDecode`, so the LZW data is decoded and written as one `FlateDecode`
+  inside its own `BI` … `EI`: only `/F`, `/DP`, a stated `/L` and the data change, every decoded
+  byte the same, proved by reading the stream back. ADR 8453 closes the exception: an image read
+  with a repair, LZW behind an image codec, `Crypt`, an unlisted name, or data that would hold `EI`
+  between white-space stay refused.
+- **Mitigation** — none for `Crypt`: decoding it needs a key §8.9.7 forbids an inline image.
 - **By target** — none.
 - **From a configuration** — nothing.
 - **Departure** — **splits by filter name, and that split is the interesting part.** An inline image
