@@ -84,7 +84,7 @@ pub enum EventKind {
     /// [`viewer_core::Event::AttachmentsChanged`] — ask `quorra_attachments_read` again.
     AttachmentsChanged = 18,
     /// [`viewer_core::Event::Submit`] — §12.7.6.2's composed request, for a caller with a
-    /// network. `quorra_events_bytes` hands over its body.
+    /// network. `quorra_event_bytes` hands over its body.
     Submit = 19,
     /// [`viewer_core::Event::Copied`] — `quorra_copy` went ahead. `quorra_events_copied` hands over
     /// the text.
@@ -114,7 +114,7 @@ pub enum EventKind {
     /// console, which `quorra_events_describe` words (ADR 1771).
     Console = 27,
     /// [`viewer_core::Event::Media`] — §13.2.2 called a rendition's clip viable and the reader's
-    /// level let it through. `quorra_events_describe` says what it is and `quorra_events_bytes`
+    /// level let it through. `quorra_events_describe` says what it is and `quorra_event_bytes`
     /// gives an embedded clip's data; starting a player is the caller's decision (ADR 1961).
     Media = 28,
     /// [`viewer_core::Event::Archiving`] — `quorra_archive` was granted and the conversion has run
@@ -133,7 +133,7 @@ pub enum EventKind {
     /// do it there, and one that cannot says so (ADR 3433).
     OperateMedia = 32,
     /// [`viewer_core::Event::Poster`] — §13.4's Table 306 `/Poster` true on a movie annotation of
-    /// a page that came onto the screen. `quorra_events_bytes` hands the movie file; a window this
+    /// a page that came onto the screen. `quorra_event_bytes` hands the movie file; a window this
     /// library drives decodes its first picture itself and hands it through the picture calls
     /// (`quorra_window_pictures`), and a caller of the bare viewer may do the same with a decoder
     /// of its own (ADR 3609).
@@ -143,7 +143,7 @@ pub enum EventKind {
     /// `quorra_events_describe` gives the refusal; `quorra_save_fresh_copy` writes the copy
     /// (ADRs 4172 and 4219).
     FreshCopyOffered = 34,
-    /// [`viewer_core::Event::FreshCopy`] — the whole copy, which `quorra_events_bytes` hands
+    /// [`viewer_core::Event::FreshCopy`] — the whole copy, which `quorra_event_bytes` hands
     /// over for the caller to write to the file the person chose (ADR 4219).
     FreshCopy = 35,
 }
@@ -2615,7 +2615,7 @@ impl LevelKind {
 }
 
 /// Which of the reader's words with a value `quorra_settings_reader` states:
-/// `viewer_host::policy::ReaderWord`'s nine (ADR 2156).
+/// `viewer_host::policy::ReaderWord`'s first ten (ADR 2156); its eleventh, `Proxy`, has no kind here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u32)]
 pub enum ReaderKind {

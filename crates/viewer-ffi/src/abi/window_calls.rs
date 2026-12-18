@@ -470,7 +470,8 @@ pub unsafe extern "C" fn quorra_window_tick(window: *mut Window) -> c_int {
 /// The caller's loop has nothing left to do — its platform's idle notice: the page after the
 /// screen's is read on a thread of its own, and [`quorra_window_tick`] takes it in when
 /// [`quorra_window_interval`] says (`doc/questions/A1203`, ADR 4243). Nothing is read before the
-/// pages on the screen are drawn, and the next call of any kind cancels the read.
+/// pages on the screen are drawn, and the next call that hands the core a command cancels the read
+/// ([`quorra_window_tick`] takes it in, [`quorra_window_interval`] only asks).
 ///
 /// # Safety
 ///

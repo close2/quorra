@@ -26,6 +26,10 @@
 //!   page, and removing one. Each begins with a dialogue that is the toolkit's, a chooser or a list
 //!   of names, so the entry asks for the dialogue rather than meaning a key's command, and for
 //!   [`Does::NullFontSubstitute`]'s reason it has no key (review 2392-Q08, ADR 4147).
+//!   Both toolkit windows offer them in their Edit menus; **`quorra` has no menu and no key for
+//!   them, so it reaches none of the three**, and nothing it says tells the reader so. A chord
+//!   needs a [`crate::Key`] and a translation in `viewer-ui`, and the dialogue a chooser that
+//!   window does not have, so the gesture is the owner's to choose (ADR 8662, `doc/questions/Q2558`).
 //! - The condition a chord is read under. Escape means "stop the draw" only while the window has
 //!   warned about one ([`Waiting::Warned`]), so that entry names the condition it is read under,
 //!   rather than meaning whatever Escape means at the moment it is chosen.

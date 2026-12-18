@@ -282,11 +282,13 @@ pub unsafe extern "C" fn quorra_event_document(
     }
 }
 
-/// The bytes of a `QUORRA_EVENT_SAVED` or a `QUORRA_EVENT_EXTRACTED`.
+/// The bytes of a `QUORRA_EVENT_SAVED`, `QUORRA_EVENT_FRESH_COPY` or `QUORRA_EVENT_EXTRACTED`, an
+/// embedded `QUORRA_EVENT_MEDIA` clip, a `QUORRA_EVENT_POSTER`'s movie file, or a
+/// `QUORRA_EVENT_SUBMIT`'s body.
 ///
-/// **A byte buffer and not a string**, in the same two-call idiom: both carry a *file*, and a file
-/// is not text — §7.5.6's update is a PDF and an embedded file may be anything at all, so the
-/// NUL-terminated idiom would truncate either at its first zero byte. `needed` is the exact length
+/// **A byte buffer and not a string**, in the same two-call idiom: each carries a *file* or a
+/// body, and neither is text — §7.5.6's update is a PDF and an embedded file may be anything at
+/// all, so the NUL-terminated idiom would truncate any of them at its first zero byte. `needed` is the exact length
 /// and counts no terminator; nothing is written unless the whole file fits.
 ///
 /// # Safety

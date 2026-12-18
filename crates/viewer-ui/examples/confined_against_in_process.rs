@@ -44,6 +44,13 @@
 //! hook `tools/conformance/test-support/gpu_lock_hook.rs` installs — from bring-up to drop (ADRs
 //! 2664, 2675), and never by the shell.
 //!
+//! **That hold is the child's whole life, and the confined arm spends some of it without drawing**:
+//! two 200 ms waits for the worker's preparation to be taken in, the second worker's spawn and
+//! confinement, and `rest_until_read`'s 2 ms polls for each read ahead. The waits are what the
+//! figures are measured after, and a device dropped across one would come back cold for the next
+//! draw, so the instrument keeps it rather than measure a different thing; the card is held about
+//! half a second longer per confined child than its draws need (ADR 8663, `doc/questions/Q2558`).
+//!
 //! A page that crosses as pixels (ADR 0607's other arm) is not drawn again on the host: the host's
 //! frame is the upload the window makes, which this does not time; such a turn is counted and said.
 

@@ -145,6 +145,58 @@ fn defined_constants(text: &str) -> BTreeMap<String, i64> {
     found
 }
 
+/// Every identifier of the shape `quorra_…` the text names, a family written with a trailing
+/// underscore (`quorra_panel_*`) excluded: it names no one function.
+fn identifiers(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("quorra_") {
+        let after = rest.get(at..).unwrap_or_default();
+        let length = after
+            .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+            .unwrap_or(after.len());
+        let name = after.get(..length).unwrap_or_default();
+        if !name.ends_with('_') {
+            found.insert(name.to_owned());
+        }
+        rest = after.get(length..).unwrap_or_default();
+    }
+    found
+}
+
+/// The header's comments only, joined: [`header_without_comments`]'s complement.
+fn header_comments() -> String {
+    let text =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("include/quorra.h"))
+            .expect("this crate has a header");
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("/*") {
+        let after = rest.get(at.saturating_add(2)..).unwrap_or_default();
+        let Some(end) = after.find("*/") else {
+            break;
+        };
+        out.push_str(after.get(..end).unwrap_or_default());
+        out.push('\n');
+        rest = after.get(end.saturating_add(2)..).unwrap_or_default();
+    }
+    out
+}
+
+/// The first check on the header's *prose*: `every_entry_point_…` reads declarations and says
+/// nothing of a comment, so `quorra_events_bytes` stood in four places for a function that is
+/// `quorra_event_bytes`. A name a comment gives must be one the header declares.
+#[test]
+fn every_function_or_type_a_header_comment_names_is_declared() {
+    let declared = identifiers(&header_without_comments());
+    let named = identifiers(&header_comments());
+    let unknown: Vec<&String> = named.difference(&declared).collect();
+    assert!(
+        unknown.is_empty(),
+        "named in a header comment and declared nowhere in the header: {unknown:?}"
+    );
+}
+
 #[test]
 fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let header = header_without_comments();

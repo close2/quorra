@@ -5754,6 +5754,36 @@ union_declined() {
     fi
 }
 
+# The adapter a window drew on, read from the window's own trace and judged: the pin above is the
+# environment the drive gave it, and only the window's own line says which device it took (ADR 2663,
+# ADR 4049; CLAUDE.md: "the adapter a gate prints is the record of which device it drew on, never the
+# environment it was given"). `quorra` and `quorra-confined` say it under `launch` as "rendering
+# with ADAPTER"; the two toolkit windows say it under `frames` as "graphics device up in TIME:
+# ADAPTER; ...". The adapter's description ends in its kind and backend, `(Cpu, Vulkan)` for
+# lavapipe (`viewer_device::lane::software_adapter`), so a pin that did not take — a driver the
+# loader would not start, a hardware card chosen all the same — is a red `device` verdict here, and
+# the verdicts after it are then drawn somewhere this drive did not mean.
+adapter_of_the_log() {
+    case "$WINDOW" in
+        quorra|quorra-confined) sed -n 's/^.*rendering with //p' "$LOG" | head -1 ;;
+        *) sed -n 's/^.*graphics device up in [^ ]*: \(.*\)$/\1/p' "$LOG" | sed 's/; .*$//' | head -1 ;;
+    esac
+}
+adapter_said() { [ -n "$(adapter_of_the_log)" ]; }
+device_drawn_on() {
+    local adapter step=00-device
+    local LAUNCH_TRACE=launch,frames
+    launch "$FIXTURES/drive.pdf"
+    wait_for 20 adapter_said
+    adapter=$(adapter_of_the_log)
+    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+    case "$adapter" in
+        "") verdict "$step" wrong "the window named no adapter, so the pin is unverified: $LOG" ;;
+        *"(Cpu,"*) verdict "$step" works "$adapter" ;;
+        *) verdict "$step" wrong "drew on $adapter, not on software Vulkan: $LOG" ;;
+    esac
+}
+
 # A list can name a function that is not there; the drive stops before its first window rather
 # than say `command not found` as a verdict (trap 25).
 for step in "${CONFINED_STEPS[@]}" "${WINDOW_STEPS[@]}" "${OUTSIDE_STEPS[@]}"; do
@@ -5762,6 +5792,7 @@ done
 CLOCK=${EPOCHREALTIME/[.,]/}   # the drive's clock starts with the first window, after the fixtures
 for WINDOW in "${WINDOWS[@]}"; do
     if [ "$WINDOW" = quorra-confined ]; then list=("${CONFINED_STEPS[@]}"); else list=("${WINDOW_STEPS[@]}"); fi
+    device_drawn_on
     # `--step FUNCTION` runs the named step functions alone, in each window asked for, and says one
     # that is in neither this window's list nor the steps outside every list is not offered here.
     if [ ${#STEPS[@]} -gt 0 ]; then

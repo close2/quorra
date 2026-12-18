@@ -93,7 +93,7 @@ extern "C" {
 
 /* ISO 32000-2 §12.7.6.2's submit-form action, composed and handed over: a caller with a network
  * sends it and one without says so. `quorra_events_describe` gives the URL and the field count,
- * and `quorra_events_bytes` gives the body. */
+ * and `quorra_event_bytes` gives the body. */
 #define QUORRA_EVENT_SUBMIT            19u
 
 /* quorra_copy went ahead: §7.6.4.2 bit 5's operation, granted. quorra_event_copied gives the text
@@ -135,7 +135,7 @@ extern "C" {
 #define QUORRA_EVENT_CONSOLE 27u
 
 /* ISO 32000-2 §13.2.2 judged a rendition's clip viable and the reader's level let it through:
- * quorra_events_describe says what it is, and quorra_events_bytes gives an embedded clip's data.
+ * quorra_events_describe says what it is, and quorra_event_bytes gives an embedded clip's data.
  * Starting a player is the caller's decision; this library plays nothing (ADR 1961). */
 #define QUORRA_EVENT_MEDIA 28u
 
@@ -161,7 +161,7 @@ extern "C" {
 #define QUORRA_EVENT_OPERATE_MEDIA 32u
 
 /* §13.4: Table 306's /Poster true on a movie annotation of a page that came onto the screen.
- * quorra_events_bytes is the movie file. A window this library drives decodes its first picture
+ * quorra_event_bytes is the movie file. A window this library drives decodes its first picture
  * itself and hands it through quorra_window_picture where no clip plays (ADR 3609). */
 #define QUORRA_EVENT_POSTER 33u
 
@@ -170,7 +170,7 @@ extern "C" {
 #define QUORRA_EVENT_FRESH_COPY_OFFERED 34u
 
 /* The whole copy encrypted afresh under the document's own handler (ADR 4219).
- * quorra_events_bytes is the file, for the caller to write where the person chose. */
+ * quorra_event_bytes is the file, for the caller to write where the person chose. */
 #define QUORRA_EVENT_FRESH_COPY 35u
 
 /* §12.5.5's three situations, of which a press is two. What `quorra_pointer` takes. */
@@ -1517,9 +1517,9 @@ int32_t quorra_event_render_request(const quorra_events *events, size_t index,
 /* Which document the event is about. QUORRA_WRONG_KIND for DAMAGE, which is about the viewport. */
 int32_t quorra_event_document(const quorra_events *events, size_t index, uint64_t *document);
 /*
- * The bytes of a SAVED or an EXTRACTED, an embedded MEDIA clip, or a SUBMIT's body. A BYTE buffer,
- * not a string: each is a file or a body, and neither is text — the NUL-terminated idiom would cut
- * either at its first zero byte. `needed` counts no terminator, and nothing is written unless the
+ * The bytes of a SAVED, a FRESH_COPY or an EXTRACTED, an embedded MEDIA clip, a POSTER's movie
+ * file, or a SUBMIT's body. A BYTE buffer, not a string: each is a file or a body, and none is
+ * text — the NUL-terminated idiom would cut any of them at its first zero byte. `needed` counts no terminator, and nothing is written unless the
  * whole of it fits.
  */
 int32_t quorra_event_bytes(const quorra_events *events, size_t index, uint8_t *out, size_t cap,
@@ -2446,7 +2446,9 @@ int32_t quorra_window_tick(quorra_window *window);
 int32_t quorra_window_interval(const quorra_window *window);
 /* The caller's loop has nothing left to do: the page after the screen's is read on a thread of its
  * own, and quorra_window_tick takes it in when quorra_window_interval says. Nothing is read before
- * the pages on the screen are drawn, and the next call of any kind cancels the read. */
+ * the pages on the screen are drawn, and the next call that hands the core a command (a key, a
+ * pointer event, a search's next page) cancels the read: quorra_window_tick takes it in and
+ * quorra_window_interval only asks. */
 int32_t quorra_window_idle(quorra_window *window);
 /* The window was hidden (`shown` false) or shown again: a presentation parks while it is hidden,
  * and the time it was hidden is not time its page was displayed (ISO 32000-2 12.4.4.1). */
@@ -2625,7 +2627,7 @@ int32_t quorra_window_picture_copy(const quorra_window *window, uint8_t *into, s
  * media snapshot that stands in the picture's place (ADR 4080): *playing 1 while the clip runs and
  * 0 while it is paused or held at its start, *position_ms its place in its pass, and *length_ms
  * the pass's length, -1 where it is not known. QUORRA_NO_ANSWER where no clip is in hand on a
- * page now placed or the clip asks for no bar. quorra_window_key's Space pauses and resumes it. */
+ * page now placed or the clip asks for no bar. quorra_window_press's Space pauses and resumes it. */
 int32_t quorra_window_controller(const quorra_window *window, int32_t *playing,
                                  uint64_t *position_ms, int64_t *length_ms);
 /* Everything owed since the last call, as a batch freed with quorra_owed_free. */
@@ -2773,7 +2775,7 @@ int32_t quorra_tab_label(uint32_t tab, char *out, size_t cap, size_t *needed);
  * quorra-print executable is a shell over. ADR 0247's shape: one function per setting, an owned
  * job handle, the losses as an owned batch, no callback, and progress read by polling.
  *
- * Each step's int32_t is a quorra_status for the pointers; what the step did is written through
+ * Each step's int32_t is a QUORRA_* status for the pointers; what the step did is written through
  * exit_status, the number quorra-print would exit with (QUORRA_PRINT_*), and the job's report
  * says why. A stopped job answers every later step with the same exit status. On every system
  * but Windows, a job prepares and hands over its package (quorra_print_job_set_package_only); its
