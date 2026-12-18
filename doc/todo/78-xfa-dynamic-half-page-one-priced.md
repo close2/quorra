@@ -365,14 +365,19 @@ the host, plain or rich, the markup's root inheriting them, which lifts chapter 
 vertical scale and a `%` spacing; `kerningMode="pair"` is declined by name, plain or rich. A choice
 list `open="always"` or `multiSelect` shows its display items one row each and highlights the rows
 its value selects (pages 483 and 653), the merge filling a multiple selection's value as page 198
-states. Still declined by name: pair kerning, a stretch, an open list whose value is rich text.
+states. `kerningMode="pair"` and `kerning-mode:pair` kern by the face's own pairs, in each run's
+direction, the same in measure and draw (ADR 8445); a face this program chose for a typeface the
+document does not supply is declined by that reason. A character neither a typeface's face nor its
+stand-in draws is lent by the faces carried for the fourteen, in a stated order, and said (ADR
+8446). A prototype reference the reading does not follow declines the page by its text (ADR 8447).
+Still declined by name: a stretch, an open list whose value is rich text.
 
 **The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
 back first:
-1. **Pair kerning** (pages 742 and 1203: eleven linked documents state it), which needs a run's
-   direction where the plain text is measured; **characters no stand-in has a glyph for** (`ć` in
-   the bundled Courier, U+2012, a pi font's arrows), **a caption whose content is not text**, then
-   SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
+1. **A `usehref` of `.#som(...)`** (page 573: the current document's template, by SOM), which the
+   reading takes for an external document; **characters no carried face draws** (U+2012, U+25B6: this
+   machine's faces, `pdf_font`'s `Borrowing`, ADR 8446); **a caption whose content is not text**,
+   then SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
    GIF) and a signature's signed state are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).

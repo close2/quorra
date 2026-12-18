@@ -19,8 +19,6 @@
 //! text: stretched glyphs, pair kerning, a property chapter 27 names that the reader does not
 //! carry out (ADR 7798), and a tab on a line that is reordered.
 
-use std::borrow::Cow;
-
 use super::direction::{self, Resolved as Bidi};
 use super::tabs::{self, Stops};
 use super::text;
@@ -42,10 +40,13 @@ pub(super) struct Read {
 /// `written` read as rich text over the object's `font` (pages 43 and 45: the font the markup
 /// does not override is the containing element's), each embedded object replaced by the text
 /// `embedded` resolves it to, in the span's style (page 1222), or by nothing where `embedded`
-/// names why it is not resolved. `Err` names why nothing of it is laid out.
+/// names why it is not resolved; a run that asks for pair kerning is declined where `metrics`
+/// does not kern it ([`TextMetrics::unkerned`], ADR 8445). `Err` names why nothing of it is laid
+/// out.
 pub(super) fn read(
     written: &str,
     font: &Font,
+    metrics: &dyn TextMetrics,
     embedded: &mut dyn FnMut(&Embed) -> Result<String, &'static str>,
 ) -> Result<Read, &'static str> {
     let root = Character {
@@ -107,8 +108,8 @@ pub(super) fn read(
             }
         }
     }
-    // Pair kerning is declined by its own name where a run states it, below, and each embedded
-    // object by its own resolution, above; a leader aligned to the page is placed (ADR 8013).
+    // Pair kerning is the host's to set, and declined below where the host does not, and each
+    // embedded object by its own resolution, above; a leader aligned to the page is placed (ADR 8013).
     if rich.unapplied.0.iter().any(|noted| {
         *noted != PAIR_KERNING && !noted.contains("xfa:embed") && !noted.ends_with(LEADER_TO_PAGE)
     }) {
@@ -119,8 +120,13 @@ pub(super) fn read(
     }
     for paragraph in &rich.paragraphs {
         for piece in &paragraph.pieces {
-            if let Piece::Text(_, character) = piece {
+            if let Piece::Text(text, character) = piece {
                 declined.extend(unset(character));
+                if character.kerning == Kerning::Pair
+                    && let Some(why) = metrics.unkerned(&font_of(character, font), text)
+                {
+                    declined.push(why);
+                }
             }
         }
     }
@@ -135,20 +141,11 @@ pub(super) fn read(
     Ok(Read { rich, declined })
 }
 
-/// The decline of a font's pair kerning, plain or rich: the face's pairs are the host's, and the
-/// template's measure does not ask for them yet (ADR 8405).
-pub(super) const PAIR_KERNED: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
-                                       kerning-mode, page 1203), which this layout does not set \
-                                       yet";
-
 /// What `character` states that this module does not set, each by name.
 fn unset(character: &Character) -> Vec<&'static str> {
     let mut unset = Vec::new();
     if character.stretch != NORMAL_STRETCH {
         unset.push("stretches rich text's glyphs (page 1200), which this layout does not set yet");
-    }
-    if character.kerning != Kerning::None {
-        unset.push(PAIR_KERNED);
     }
     unset
 }
@@ -196,8 +193,8 @@ fn font_of(character: &Character, root: &Font) -> Font {
         // A span's own rise is placed by this layout, which moves its baseline (`Span::rise`);
         // the container's shift is the host's to draw, as it is for plain text.
         baseline_shift: root.baseline_shift,
-        // Pair kerning is declined by `unset`, so the host kerns nothing.
-        pair_kerning: false,
+        // The host kerns the run by its face's pairs, or says why not (`read`).
+        pair_kerning: character.kerning == Kerning::Pair,
     }
 }
 
@@ -790,7 +787,16 @@ fn untabbed(
     align: HAlign,
     bidi: Option<(&Bidi, usize)>,
 ) -> Vec<Built> {
-    let advance = |start: usize, end: usize| record.advance(metrics, start, end);
+    // Rule L1 reads the whole line, the white space it ends in included; `bidi`'s text is the
+    // paragraph's, in which the record starts at its offset.
+    let levels_of = |start: usize, end: usize| {
+        bidi.map(|(bidi, offset)| {
+            bidi.line_levels(offset.saturating_add(start)..offset.saturating_add(end))
+        })
+    };
+    let advance = |start: usize, end: usize| {
+        record.advance(metrics, start, end, levels_of(start, end).as_deref())
+    };
     let broken = match room {
         Some(room) => text::break_measured(&record.text, room - indent, room, &advance),
         None => vec![(0, record.text.len())],
@@ -800,11 +806,7 @@ fn untabbed(
         let units_end = record.text.get(start..end).map_or(end, |line| {
             start.saturating_add(line.trim_end_matches(text::breaks_after).len())
         });
-        // Rule L1 reads the whole line, the white space it ends in included; `bidi`'s text is
-        // the paragraph's, in which the record starts at its offset.
-        let levels = bidi.map(|(bidi, offset)| {
-            let mut levels =
-                bidi.line_levels(offset.saturating_add(start)..offset.saturating_add(end));
+        let levels = levels_of(start, end).map(|mut levels| {
             levels.truncate(units_end.saturating_sub(start));
             levels
         });
@@ -944,6 +946,7 @@ fn tabbed(
                 metrics,
                 start.saturating_add(from),
                 start.saturating_add(to),
+                None,
             )
         };
         let units = part.trim_end_matches(text::breaks_after).len();
@@ -1413,14 +1416,30 @@ struct Span {
 
 impl Record {
     /// The advance of the bytes `start..end`, each span measured in its own font as it is shown,
-    /// with the text of `start..end` either side of it (ADR 8351).
-    fn advance(&self, metrics: &dyn TextMetrics, start: usize, end: usize) -> f64 {
-        self.shown(start, end)
-            .map(|(span, part)| {
-                let neighbours = self.neighbours(start, end, span.from, span.to);
-                metrics.advance_between(&span.font, &part, &neighbours)
-            })
-            .sum()
+    /// with the text of `start..end` either side of it (ADR 8351), and where `levels` — the UAX
+    /// #9 level of each byte from `start` — are given, each stretch of a span at one level in its
+    /// own direction, as [`Self::segments`] measures the runs it places (ADR 8445).
+    fn advance(
+        &self,
+        metrics: &dyn TextMetrics,
+        start: usize,
+        end: usize,
+        levels: Option<&[u8]>,
+    ) -> f64 {
+        let broken = self.broken_at(end);
+        let mut advance = 0.0;
+        for span in &self.spans {
+            let (from, to) = (span.from.max(start), span.to.min(end));
+            for (from, to, level) in level_runs(levels, start, from, to) {
+                let Some(part) = self.text.get(from..to) else {
+                    continue;
+                };
+                let part = text::shown(part, broken && to == end);
+                let neighbours = self.neighbours(start, end, from, to);
+                advance += metrics.advance_between(&span.font, &part, &neighbours, level % 2 == 1);
+            }
+        }
+        advance
     }
 
     /// The text of the line `start..end` before and after the bytes `from..to` of it: what a
@@ -1461,7 +1480,12 @@ impl Record {
                 }
                 let neighbours = self.neighbours(start, end, from, to);
                 segments.push(Segment {
-                    advance: metrics.advance_between(&span.font, &part, &neighbours),
+                    advance: metrics.advance_between(
+                        &span.font,
+                        &part,
+                        &neighbours,
+                        level % 2 == 1,
+                    ),
                     text: part.into_owned(),
                     font: span.font.clone(),
                     x: 0.0,
@@ -1481,18 +1505,6 @@ impl Record {
     /// before no white space.
     fn broken_at(&self, end: usize) -> bool {
         !self.tabs.iter().any(|tab| tab.at == end) && text::breaks_at(&self.text, end)
-    }
-
-    /// The part of each span the bytes `start..end` cross, as it is [`text::shown`]: the line
-    /// breaks after `end` where `end` is inside the record, at no tab, and before no white
-    /// space.
-    fn shown(&self, start: usize, end: usize) -> impl Iterator<Item = (&Span, Cow<'_, str>)> {
-        let broken = self.broken_at(end);
-        self.spans.iter().filter_map(move |span| {
-            let to = span.to.min(end);
-            let part = self.text.get(span.from.max(start)..to)?;
-            Some((span, text::shown(part, broken && to == end)))
-        })
     }
 
     /// The font of the text at byte `at` — the text after a tab there, or where nothing follows

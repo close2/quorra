@@ -987,21 +987,3 @@ fn rich_text_inherits_its_container_fonts_scales_spacing_and_shift() {
     assert!(near(span.font.horizontal_scale, 0.5));
     assert!(near(span.font.vertical_scale, 1.1));
 }
-
-/// `kerningMode="pair"` (page 742) is declined by name, plain or rich, and not set silently
-/// unkerned (ADR 8405).
-#[test]
-fn a_fonts_pair_kerning_is_declined_by_name() {
-    let (_, plain) = laid(
-        "<draw name=\"P\" w=\"4in\"><font kerningMode=\"pair\"/><value><text>AV</text>\
-         </value></draw>",
-    );
-    assert_eq!(plain.declined.len(), 1, "{:?}", plain.declined);
-    assert!(plain.declined[0].what.contains("kerningMode"));
-    let (_, rich) = laid(&format!(
-        "<draw name=\"R\" w=\"4in\"><font kerningMode=\"pair\"/><value><exData \
-         contentType=\"text/html\"><body {XHTML}><p>AV</p></body></exData></value></draw>"
-    ));
-    assert_eq!(rich.declined.len(), 1, "{:?}", rich.declined);
-    assert!(rich.declined[0].what.contains("kerningMode"));
-}

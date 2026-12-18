@@ -261,13 +261,13 @@ fn a_letter_joins_across_its_run_s_ends() {
     let medial = fonts.glyphs(&naskh, &face, beh, true, &between);
     assert_eq!(medial.len(), 1);
     assert_eq!(medial[0].character, '\u{628}');
-    assert!((fonts.advance_between(&naskh, beh, &between) - 2.0).abs() < 1e-4);
+    assert!((fonts.advance_between(&naskh, beh, &between, true) - 2.0).abs() < 1e-4);
     let after = Neighbours {
         before: "\u{628}\u{64E}".to_owned(),
         after: String::new(),
     };
     // A fatha after the beh before it is transparent (rule R1), so the beh still joins.
-    assert!((fonts.advance_between(&naskh, beh, &after) - 4.0).abs() < 1e-4);
+    assert!((fonts.advance_between(&naskh, beh, &after, true) - 4.0).abs() < 1e-4);
     assert!((fonts.advance(&naskh, beh) - 6.0).abs() < 1e-4);
     assert_eq!(fonts.unset(), Vec::new());
 }
@@ -291,8 +291,8 @@ fn a_lam_and_an_alef_in_two_runs_are_drawn_as_two_joined_letters() {
         before: "\u{644}".to_owned(),
         after: String::new(),
     };
-    assert!((fonts.advance_between(&naskh, "\u{644}", &lam) - 3.0).abs() < 1e-4);
-    assert!((fonts.advance_between(&naskh, "\u{627}", &alef) - 2.0).abs() < 1e-4);
+    assert!((fonts.advance_between(&naskh, "\u{644}", &lam, true) - 3.0).abs() < 1e-4);
+    assert!((fonts.advance_between(&naskh, "\u{627}", &alef, true) - 2.0).abs() < 1e-4);
     // In one run the pair is the ligature, U+FEFB.
     assert!((fonts.advance(&naskh, "\u{644}\u{627}") - 7.0).abs() < 1e-4);
     assert_eq!(fonts.unset(), Vec::new());
@@ -348,6 +348,52 @@ fn a_horizontal_scale_and_letter_spacing_widen_the_measure() {
     assert!((super::spacing(1.0, 'H') - 1.0).abs() < f64::EPSILON);
 }
 
+/// Page 742's `kerningMode="pair"` in §9.6.2.2's Helvetica, by the pairs Adobe published for it
+/// (ADR 1916): `L` 556, `T` 611, `A` and `V` 667 wide, and the pairs `L T` −110, `A V` −70 and
+/// `V A` −80, with no `T L`. Read left to right `LT` is 11.67 − 1.10 and `AV` 13.34 − 0.70 at ten
+/// points; read right to left the left-hand glyph of the logical pair is its second, so `LT`
+/// pairs as `T L`, which kerns nothing, and `AV` as `V A` (ADR 8445). Without the property
+/// nothing is kerned.
+#[test]
+fn a_pair_kerned_font_is_measured_by_its_faces_pairs_in_the_runs_direction() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let kerned = Font {
+        pair_kerning: true,
+        ..font("Helvetica", false, false)
+    };
+    let plain = font("Helvetica", false, false);
+    let measure = |font: &Font, text: &str, right_to_left: bool| {
+        fonts.advance_between(font, text, &Neighbours::default(), right_to_left)
+    };
+    assert!((measure(&kerned, "LT", false) - 10.57).abs() < 1e-4);
+    assert!((measure(&kerned, "LT", true) - 11.67).abs() < 1e-4);
+    assert!((measure(&kerned, "AV", false) - 12.64).abs() < 1e-4);
+    assert!((measure(&kerned, "AV", true) - 12.54).abs() < 1e-4);
+    assert!((measure(&plain, "AV", false) - 13.34).abs() < 1e-4);
+    assert_eq!(fonts.unkerned(&kerned, "AV"), None);
+}
+
+/// A typeface the document does not supply, and not one of the fourteen, is set in a face this
+/// program chose (page 58), whose pairs are another typeface's numbers: it is not kerned, and the
+/// host says why (ADRs 1916 and 8445).
+#[test]
+fn a_stand_in_s_own_pairs_are_not_applied_and_are_said() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let kerned = Font {
+        pair_kerning: true,
+        ..font("Myriad Pro", false, false)
+    };
+    let plain = font("Myriad Pro", false, false);
+    assert!((fonts.advance(&kerned, "AV") - fonts.advance(&plain, "AV")).abs() < 1e-9);
+    assert_eq!(
+        fonts.unkerned(&kerned, "AV"),
+        Some(super::UNKERNED_STAND_IN)
+    );
+    assert_eq!(fonts.unkerned(&plain, "AV"), None);
+}
+
 /// A letter spacing of `50%` is half "the width of a space (U+0020) in the current font" (page
 /// 37): Helvetica's space is 278 (§9.6.2.2), 1.39 points at 10 and half width, so half of it,
 /// 0.695, follows each of `HH`'s two 3.61-point glyphs, 8.61 in all (ADR 8405).
@@ -380,4 +426,35 @@ fn a_vertical_scale_heightens_the_line_and_a_shift_does_not() {
     assert!((tall_line.ascent - 2.0 * line.ascent).abs() < 1e-9);
     assert!((tall_line.descent - 2.0 * line.descent).abs() < 1e-9);
     assert!((fonts.advance(&tall, "HH") - fonts.advance(&plain, "HH")).abs() < 1e-9);
+}
+
+/// A character neither the typeface's face nor its stand-in draws is lent by the first face this
+/// program carries for the fourteen that does (ADR 8446): `ć` is outside the standard Latin set
+/// the bundled Courier draws, and the bundled Helvetica draws it, so it is set and measured in
+/// Helvetica's metrics and the lender is said; U+2012, which no carried face draws, stays unset.
+#[test]
+fn a_character_no_stand_in_draws_is_lent_by_another_carried_face() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let courier = font("Courier", false, false);
+    let face = fonts.face(&courier).expect("the Courier stand-in");
+    let glyph = fonts
+        .code(&courier, &face, '\u{107}')
+        .expect("a lent glyph");
+    assert!(!std::sync::Arc::ptr_eq(&glyph.face, &face.font));
+    assert!(fonts.unset().is_empty(), "{:?}", fonts.unset());
+    assert_eq!(
+        fonts.supplemented(),
+        [super::Unsupplied {
+            font: courier.clone(),
+            source: FaceSource::Lent {
+                stand_in: "Courier".to_owned(),
+                lender: "Helvetica".to_owned(),
+            },
+        }]
+    );
+    let lent = f64::from(glyph.face.advance(glyph.code)) * 10.0;
+    assert!((fonts.advance(&courier, "\u{107}") - lent).abs() < 1e-9);
+    assert!(fonts.code(&courier, &face, '\u{2012}').is_none());
+    assert_eq!(fonts.unset().len(), 1, "{:?}", fonts.unset());
 }

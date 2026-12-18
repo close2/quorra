@@ -24,9 +24,11 @@
 //! and its substitute where the program will not read (ADR 3097).
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use pdf_font::LoadedFont;
+use pdf_font::pairs::{Adjusted, Adjustment, Language, NoPairs, Pairs};
 use pdf_syntax::{Dictionary, Document, Object};
 use xfa_form::layout::{LineMetrics, Neighbours, TextMetrics};
 use xfa_form::template::{Font, LetterSpacing};
@@ -173,7 +175,24 @@ pub enum FaceSource {
         /// The name the stand-in was asked for.
         stand_in: String,
     },
+    /// Some of the characters set in this typeface have a glyph in neither its own face nor its
+    /// stand-in, and are set in the face this program carries for another of §9.6.2.2's
+    /// fourteen, the first in `LENDERS`' order that draws them, as page 58 permits (ADR 8446).
+    Lent {
+        /// The name the typeface's own stand-in was asked for.
+        stand_in: String,
+        /// The name of the face that lent them.
+        lender: String,
+    },
 }
+
+/// The faces this program carries for §9.6.2.2's fourteen, in the order they lend a character
+/// neither a typeface's own face nor its stand-in draws (ADR 8446), a choice: page 58 leaves the
+/// best match to the processor. Helvetica's comes first because it holds the widest repertoire
+/// (Latin Extended-A, Greek and Cyrillic beside the standard Latin set), the two other Latin
+/// families next, and the two symbolic faces, whose glyph names are their own sets, last. The
+/// three Latin families are asked for in the typeface's weight and posture.
+const LENDERS: [&str; 5] = ["Helvetica", "Times", "Courier", "Symbol", "ZapfDingbats"];
 
 /// A stand-in's name and a character, and the face that name lends the character from: `None`
 /// where it will not load or has no glyph by the character's name.
@@ -191,6 +210,44 @@ pub(crate) struct Glyph {
     /// lent by ([`FormFonts::code`]).
     pub(crate) face: Arc<LoadedFont>,
 }
+
+/// One glyph as it is set, in points: what it advances by, the room pair kerning puts after it,
+/// and how far right of its place it is drawn ([`FormFonts::set`]).
+#[derive(Debug, Clone)]
+pub(crate) struct Set {
+    /// The glyph.
+    pub(crate) glyph: Glyph,
+    /// Its width at the font's size, widened by the font's `horizontal_scale`, and the font's
+    /// letter spacing after it ([`spacing`]).
+    pub(crate) advance: f64,
+    /// The pair adjustment between it and the glyph after it in logical order (OpenType's
+    /// `XAdvance`): after it as it is displayed, or before it where it reads right to left.
+    pub(crate) kern: f64,
+    /// How far right of its pen position it is drawn, the glyphs after it unmoved (OpenType's
+    /// `XPlacement`).
+    pub(crate) shift: f64,
+}
+
+/// A face's pair kerning, read once, and the face it is read from.
+type Kerning = (Arc<LoadedFont>, Rc<Result<Pairs, NoPairs>>);
+
+/// The declines of a font's pair kerning where the face it is set in gives none to apply
+/// ([`TextMetrics::unkerned`], ADR 8445), one for each reason `pdf_font` gives.
+const UNKERNED_STAND_IN: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
+                                 kerning-mode, page 1203) in a face this program chose, whose \
+                                 pairs are not the document's";
+const UNKERNED_UNREADABLE: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
+                                   kerning-mode, page 1203) in a face whose kerning tables could \
+                                   not be read";
+const UNKERNED_OVER_BUDGET: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
+                                    kerning-mode, page 1203) in a face whose kerning reaches more \
+                                    subtables than are read";
+const UNKERNED_UNREAD: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
+                               kerning-mode, page 1203) in a face whose kerning table holds \
+                               minimum or cross-stream values, which this layout does not set";
+const UNKERNED_VERTICAL: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
+                                 kerning-mode, page 1203), a pair of which moves a glyph up or \
+                                 down, which this layout does not set";
 
 /// The face a [`Font`] is measured and drawn with, and where it came from.
 #[derive(Debug, Clone)]
@@ -243,6 +300,8 @@ pub struct FormFonts<'d> {
     lenders: RefCell<Vec<Lender>>,
     /// The `/DR` fonts a stand-in lent characters to, each once.
     supplemented: RefCell<Vec<Unsupplied>>,
+    /// Each face's pair kerning, read the first time a run set in it asks for it (ADR 1682).
+    kerning: RefCell<Vec<Kerning>>,
 }
 
 impl std::fmt::Debug for FormFonts<'_> {
@@ -277,6 +336,7 @@ impl<'d> FormFonts<'d> {
             unset: RefCell::new(Vec::new()),
             lenders: RefCell::new(Vec::new()),
             supplemented: RefCell::new(Vec::new()),
+            kerning: RefCell::new(Vec::new()),
         }
     }
 
@@ -327,7 +387,8 @@ impl<'d> FormFonts<'d> {
     }
 
     /// The `/DR` fonts some of whose characters were set in a stand-in, each once
-    /// ([`FaceSource::Supplemented`]).
+    /// ([`FaceSource::Supplemented`]), and the typefaces some of whose characters another
+    /// typeface's face lent, each lender once ([`FaceSource::Lent`]).
     #[must_use]
     pub fn supplemented(&self) -> Vec<Unsupplied> {
         self.supplemented.borrow().clone()
@@ -353,6 +414,13 @@ impl<'d> FormFonts<'d> {
     /// face that stands in for the typeface where `/DR` holds none, loaded with an encoding that
     /// gives the character a code ([`lending_face`]). Substituting character by character rather
     /// than the whole run is a choice: the characters the document's own face draws stay in it.
+    ///
+    /// **Where the stand-in has no glyph for it either**, the faces this program carries for the
+    /// fourteen are asked in [`LENDERS`]' order, by the same page: a face that draws the
+    /// character is a better match than none, and a glyph drawn as nothing — or as a `.notdef`
+    /// box — is no match at all. The character is measured and drawn in the lender's metrics,
+    /// so the line is as wide as it is drawn, and the lender is said
+    /// ([`FaceSource::Lent`], ADR 8446). A character no face carried draws stays recorded.
     pub(crate) fn code(&self, font: &Font, face: &Face, character: char) -> Option<Glyph> {
         let glyph = self.coded(font, face, character);
         if glyph.is_none() {
@@ -376,19 +444,45 @@ impl<'d> FormFonts<'d> {
             });
         }
         let stand_in = stand_in_name(font);
-        let lender = self.lender(&stand_in, character)?;
-        let code = lender.code_for(character)?;
-        if let FaceSource::Supplied { resource } | FaceSource::Unreadable { resource, .. } =
+        let further = LENDERS.iter().map(|family| match *family {
+            "Symbol" | "ZapfDingbats" => (*family).to_owned(),
+            family => stand_in_name(&Font {
+                typeface: family.to_owned(),
+                ..font.clone()
+            }),
+        });
+        let (name, lender, code) =
+            std::iter::once(stand_in.clone())
+                .chain(further)
+                .find_map(|name| {
+                    let lender = self.lender(&name, character)?;
+                    let code = lender.code_for(character)?;
+                    Some((name, lender, code))
+                })?;
+        let source = if name != stand_in {
+            Some(FaceSource::Lent {
+                stand_in,
+                lender: name,
+            })
+        } else if let FaceSource::Supplied { resource } | FaceSource::Unreadable { resource, .. } =
             &face.source
         {
+            Some(FaceSource::Supplemented {
+                resource: resource.clone(),
+                stand_in,
+            })
+        } else {
+            None
+        };
+        if let Some(source) = source {
             let mut supplemented = self.supplemented.borrow_mut();
-            if !supplemented.iter().any(|kept| same_face(&kept.font, font)) {
+            if !supplemented
+                .iter()
+                .any(|kept| same_face(&kept.font, font) && kept.source == source)
+            {
                 supplemented.push(Unsupplied {
                     font: font.clone(),
-                    source: FaceSource::Supplemented {
-                        resource: resource.clone(),
-                        stand_in,
-                    },
+                    source,
                 });
             }
         }
@@ -532,6 +626,108 @@ impl<'d> FormFonts<'d> {
             }
         }
         glyphs
+    }
+
+    /// `text` set in `font` as it is measured and drawn, glyph by glyph in logical order: its
+    /// glyphs as [`Self::glyphs`] shapes them, each advancing by its width at the font's size,
+    /// widened by its `horizontal_scale`, and followed by its letter spacing (pages 741–742, 1202
+    /// and 1204; ADRs 8375 and 8405), and kerned by the face's pairs where the font's
+    /// `kerningMode` is `pair` ([`Self::kerned`]). The measure sums it and the draw places it, so
+    /// the two are one computation.
+    pub(crate) fn set(
+        &self,
+        font: &Font,
+        face: &Face,
+        text: &str,
+        right_to_left: bool,
+        neighbours: &Neighbours,
+    ) -> Vec<Set> {
+        let room = self.letter_room(font, face);
+        let glyphs = self.glyphs(font, face, text, right_to_left, neighbours);
+        let kerned = self.kerned(font, face, &glyphs, right_to_left);
+        let scale = font.size * font.horizontal_scale;
+        glyphs
+            .into_iter()
+            .zip(kerned.glyphs)
+            .map(|(glyph, adjustment)| Set {
+                advance: f64::from(glyph.face.advance(glyph.code))
+                    .mul_add(scale, spacing(room, glyph.character)),
+                kern: f64::from(adjustment.advance) * scale,
+                shift: f64::from(adjustment.placement) * scale,
+                glyph,
+            })
+            .collect()
+    }
+
+    /// The pairs `face`'s program states, read the first time a run set in it asks.
+    fn pairs(&self, face: &Arc<LoadedFont>) -> Rc<Result<Pairs, NoPairs>> {
+        if let Some((_, pairs)) = self
+            .kerning
+            .borrow()
+            .iter()
+            .find(|(kept, _)| Arc::ptr_eq(kept, face))
+        {
+            return Rc::clone(pairs);
+        }
+        let pairs = Rc::new(face.pairs());
+        self.kerning
+            .borrow_mut()
+            .push((Arc::clone(face), Rc::clone(&pairs)));
+        pairs
+    }
+
+    /// Each of `glyphs`' adjustments, in ems, where `font` asks for pair kerning: page 742's
+    /// `kerningMode` "pair" — "Pair kerning is applied" — and the version 2.8 change list's
+    /// kerning by the two adjacent glyphs alone, by the pairs the face states, which `pdf_font`
+    /// reads (`pdf_font::pairs`; ADRs 1682, 1696 and 1916) and which are the face's own: the
+    /// document's program, or for §9.6.2.2's fourteen the pairs Adobe published for them.
+    ///
+    /// The glyphs are in logical order, as OpenType's pairs are stated, and read right to left
+    /// where `right_to_left` (page 57's direction, UAX #9's odd level): a `kern` table's pair is
+    /// a left-hand and a right-hand glyph, so the run's direction decides which pair two glyphs
+    /// are, and the measure is handed it as the draw is (ADR 8445). A pair is two adjacent glyphs
+    /// of the run's own face, so a glyph a stand-in lends (ADR 8373) pairs with nothing on either
+    /// side. Each glyph's script selects the program's script table; the language system is the
+    /// default one, a choice: the measure is handed a font and its text, not the container's
+    /// locale (ADR 8445). A face that gives no pairs adjusts nothing, and
+    /// [`TextMetrics::unkerned`] says why where the reason is not that its program states none.
+    fn kerned(&self, font: &Font, face: &Face, glyphs: &[Glyph], right_to_left: bool) -> Adjusted {
+        let mut out = Adjusted {
+            glyphs: vec![Adjustment::default(); glyphs.len()],
+            vertical: false,
+        };
+        if !font.pair_kerning {
+            return out;
+        }
+        let pairs = self.pairs(&face.font);
+        let Ok(pairs) = pairs.as_ref() else {
+            return out;
+        };
+        let mut start: usize = 0;
+        for run in glyphs.chunk_by(|one, other| Arc::ptr_eq(&one.face, &other.face)) {
+            let from = start;
+            start = start.saturating_add(run.len());
+            if !run
+                .first()
+                .is_some_and(|first| Arc::ptr_eq(&first.face, &face.font))
+            {
+                continue;
+            }
+            let codes: Vec<pdf_font::Code> = run.iter().map(|glyph| glyph.code).collect();
+            let characters: Vec<char> = run.iter().map(|glyph| glyph.character).collect();
+            let adjusted = face.font.pair_adjustments(
+                pairs,
+                &codes,
+                &pdf_font::pairs::scripts(&characters),
+                Language::default(),
+                &vec![right_to_left; run.len()],
+            );
+            out.vertical |= adjusted.vertical;
+            for (slot, adjustment) in out.glyphs.iter_mut().skip(from).zip(adjusted.glyphs) {
+                *slot = adjustment;
+            }
+        }
+        out
     }
 
     fn load(&self, font: &Font) -> Result<Face, String> {
@@ -781,32 +977,60 @@ impl TextMetrics for FormFonts<'_> {
     /// recorded ([`FormFonts::unset`]); a face that will not load
     /// at all measures nothing, and the conversion says so where it draws.
     ///
-    /// No kerning: page 743's `kerningMode` defaults to `none`, and the template reading does not
-    /// yet read the attribute.
-    ///
-    /// The font's `horizontal_scale` widens every glyph (pages 742 and 1202) and its
-    /// `letter_spacing` is added after each grapheme cluster (pages 742 and 1204), as they are
-    /// drawn (`spacing`).
+    /// The font's `horizontal_scale` widens every glyph (pages 742 and 1202), its
+    /// `letter_spacing` is added after each grapheme cluster (pages 742 and 1204), and its
+    /// `kerningMode` kerns the glyphs by the face's pairs (page 742), as they are drawn
+    /// (`FormFonts::set`).
     fn advance(&self, font: &Font, text: &str) -> f64 {
-        self.advance_between(font, text, &Neighbours::default())
+        self.advance_between(font, text, &Neighbours::default(), false)
     }
 
     /// As [`Self::advance`], the run's letters at its ends joined across to `neighbours` as they
-    /// are drawn (ADR 8351).
-    fn advance_between(&self, font: &Font, text: &str, neighbours: &Neighbours) -> f64 {
+    /// are drawn (ADR 8351), and its glyphs mirrored and paired in the run's direction (ADR 8445).
+    fn advance_between(
+        &self,
+        font: &Font,
+        text: &str,
+        neighbours: &Neighbours,
+        right_to_left: bool,
+    ) -> f64 {
         let Ok(face) = self.face(font) else {
             return 0.0;
         };
-        let room = self.letter_room(font, &face);
-        self.glyphs(font, &face, text, false, neighbours)
-            .into_iter()
-            .map(|glyph| {
-                f64::from(glyph.face.advance(glyph.code)).mul_add(
-                    font.size * font.horizontal_scale,
-                    spacing(room, glyph.character),
-                )
-            })
+        self.set(font, &face, text, right_to_left, neighbours)
+            .iter()
+            .map(|set| set.advance + set.kern)
             .sum()
+    }
+
+    /// Why the face `font` is set in gives `text` no pairs to kern by, where the reason is not
+    /// that its program states none: a face whose program states no pairs is kerned by none, its
+    /// own metrics carried out (ADR 1916), and a face that does not load at all is said where its
+    /// runs are not drawn. A face this program chose for a typeface the document does not supply
+    /// (page 58) is not kerned by its own pairs, which are another typeface's numbers, unless it
+    /// is one of §9.6.2.2's fourteen (ADRs 1682 and 1916); a vertical adjustment, which a line's
+    /// horizontal pen cannot carry, is said rather than dropped (ADR 8445).
+    fn unkerned(&self, font: &Font, text: &str) -> Option<&'static str> {
+        if !font.pair_kerning {
+            return None;
+        }
+        // not a repair: a face that will not load is said where its runs are not drawn
+        //   (`generated::Undrawn`), and nothing of it is kerned.
+        let face = self.face(font).ok()?;
+        let pairs = self.pairs(&face.font);
+        match pairs.as_ref() {
+            Err(NoPairs::NoPairData) => None,
+            Err(NoPairs::NotTheDocuments) => Some(UNKERNED_STAND_IN),
+            Err(NoPairs::OverBudget) => Some(UNKERNED_OVER_BUDGET),
+            Err(NoPairs::Unreadable | NoPairs::Table(_)) => Some(UNKERNED_UNREADABLE),
+            Ok(pairs) if pairs.unread().is_some() => Some(UNKERNED_UNREAD),
+            Ok(_) => {
+                let glyphs = self.glyphs(font, &face, text, false, &Neighbours::default());
+                self.kerned(font, &face, &glyphs, false)
+                    .vertical
+                    .then_some(UNKERNED_VERTICAL)
+            }
+        }
     }
 
     /// Table 120's `/Ascent` and `/Descent` at the font's size, as `pdf_font` reads them for a

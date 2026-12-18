@@ -158,20 +158,41 @@ const UNREAD_BREAKS: &str = "breaks a line by UAX #14 (page 56), and holds a cha
 /// its program comes from, is the host's to decide; the [`TextRun`]s it is handed back name the
 /// same [`Font`], so that the face it measured with is the face it draws with.
 pub trait TextMetrics {
-    /// How far `text`, one line of it, advances when set in `font`, in points.
+    /// How far `text`, one line of it read left to right, advances when set in `font`, in points.
     fn advance(&self, font: &Font, text: &str) -> f64;
     /// How far `text` advances in `font` where it is one run of a line whose text on either side
-    /// of it is `neighbours`: a run of rich text that begins or ends inside a word. A host that
-    /// joins a cursive script's letters across the run's ends measures them joined, as it draws
-    /// them ([`TextRun::neighbours`]); one that does not measures the run alone, which is what
-    /// this default does.
-    fn advance_between(&self, font: &Font, text: &str, neighbours: &Neighbours) -> f64 {
-        let _ = neighbours;
+    /// of it is `neighbours`: a run of rich text that begins or ends inside a word, read right to
+    /// left where `right_to_left` (UAX #9's odd level, page 57; [`TextRun::right_to_left`]). A
+    /// host that joins a cursive script's letters across the run's ends measures them joined, as
+    /// it draws them ([`TextRun::neighbours`]), and one that kerns by the face's pairs (page 742)
+    /// pairs the glyphs in the run's direction, as it draws them; one that does neither measures
+    /// the run alone, which is what this default does.
+    fn advance_between(
+        &self,
+        font: &Font,
+        text: &str,
+        neighbours: &Neighbours,
+        right_to_left: bool,
+    ) -> f64 {
+        let _ = (neighbours, right_to_left);
         self.advance(font, text)
+    }
+    /// Why `text` set in `font`, whose [`Font::pair_kerning`] asks for its face's pairs (page
+    /// 742's `kerningMode`, page 1203's `kerning-mode`), is not measured and drawn kerned by
+    /// them, as the phrase the layout declines its container by; `None` where it is, a face whose
+    /// program states no pairs among them (it is kerned by none). The default is a host that
+    /// kerns nothing, which says so.
+    fn unkerned(&self, font: &Font, text: &str) -> Option<&'static str> {
+        let _ = (font, text);
+        Some(UNKERNED_BY_HOST)
     }
     /// How far a line set in `font` reaches above and below its baseline, in points.
     fn line(&self, font: &Font) -> LineMetrics;
 }
+
+/// The decline of a font's pair kerning by a host that kerns nothing ([`TextMetrics::unkerned`]).
+pub const UNKERNED_BY_HOST: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
+                                    kerning-mode, page 1203), which this host does not set";
 
 /// A font's vertical reach, in points, each measured away from the baseline and not negative.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -517,6 +538,13 @@ pub struct Remark {
     pub what: &'static str,
 }
 
+/// The decline of a prototype reference the template reading did not follow
+/// ([`Template::prototypes_unfollowed`], ADR 8447): the object a remark of it names is the
+/// reference as written.
+const PROTOTYPE_UNFOLLOWED: &str = "is a prototype reference the template reading does not follow \
+                                    (pages 226–229), so what names it is laid out with only what \
+                                    it states itself";
+
 /// An embedded object that names a container whose text is not a plain value (page 1222).
 const EMBED_UNREAD: &str = "names an embedded object that is not a field of plain text (xfa:embed, \
                             page 1222), whose text this layout does not take";
@@ -598,6 +626,21 @@ fn lay_out_counting(
         paragraphs: BTreeMap::new(),
         leading_table: None,
     };
+    // Pages 226–229: an element whose prototype reference was not followed keeps only what it
+    // states itself, so its font, size and box would be the defaults rather than the form's; each
+    // reference is declined by its text, once, rather than laid out silently (ADR 8447).
+    for unfollowed in template.prototypes_unfollowed() {
+        let declined = &mut run.layout.declined;
+        if !declined
+            .iter()
+            .any(|kept| kept.what == PROTOTYPE_UNFOLLOWED && kept.object == unfollowed.reference)
+        {
+            declined.push(Remark {
+                object: unfollowed.reference.clone(),
+                what: PROTOTYPE_UNFOLLOWED,
+            });
+        }
+    }
     if let Some(root) = run.form.iter().position(|node| node.parent.is_none()) {
         run.paginate(root)?;
     }
@@ -1907,16 +1950,19 @@ impl Run<'_> {
     }
 
     /// What of `font` and `para` the plain text measure does not set, declined by `object`'s
-    /// name: the radix alignment, and the font's pair kerning (ADR 8405).
-    fn decline_unset(&mut self, object: &Object<'_>, font: &Font, para: &Para) {
+    /// name: the radix alignment, and the font's pair kerning where the host does not kern `text`
+    /// by the face's pairs ([`TextMetrics::unkerned`], ADR 8445).
+    fn decline_unset(&mut self, object: &Object<'_>, text: &str, font: &Font, para: &Para) {
         if para.h_align == HAlign::Radix {
             self.declined(
                 object,
                 "aligns its text on the radix (page 60), which this layout does not set yet",
             );
         }
-        if font.pair_kerning {
-            self.declined(object, rich::PAIR_KERNED);
+        if font.pair_kerning
+            && let Some(why) = self.metrics.unkerned(font, text)
+        {
+            self.declined(object, why);
         }
     }
 
@@ -1938,7 +1984,7 @@ impl Run<'_> {
         if text.is_empty() {
             return None;
         }
-        self.decline_unset(object, font, para);
+        self.decline_unset(object, text, font, para);
         // Pages 57 and 282: the direction is the locale's; text that is not simply left to right
         // is measured as rich text of one span is, by one UAX #9 resolution (ADR 8317).
         let right_to_left = direction::right_to_left(&self.locales.prevailing(object.locale));
@@ -2209,7 +2255,9 @@ impl Run<'_> {
         if written.trim().is_empty() {
             return Ok(Content::Nothing);
         }
-        let read = rich::read(written, font, &mut |embed| self.embedded(embed))?;
+        let read = rich::read(written, font, self.metrics, &mut |embed| {
+            self.embedded(embed)
+        })?;
         for &what in &read.declined {
             self.layout.declined.push(Remark {
                 object: object.to_owned(),

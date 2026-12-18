@@ -277,9 +277,9 @@ impl BoxModel {
 /// Every property page 741 lists is read. What the host does with each: `typeface`, `size`,
 /// `weight`, `posture` and `fill` choose and colour the face; `fontHorizontalScale`,
 /// `fontVerticalScale`, `letterSpacing` and `baselineShift` are applied to the glyphs as the host
-/// measures and draws them (ADR 8405); `kerningMode` is carried so that the layout declines pair
-/// kerning by name, which the host does not set (ADR 8405). The `underline`, `lineThrough` and
-/// `overline` decorations are the drawing slice's (`doc/todo/78` section 4b).
+/// measures and draws them (ADR 8405), and `kerningMode` kerns them by the face's pairs, the host
+/// saying why where it does not (`layout::TextMetrics::unkerned`, ADR 8445). The `underline`,
+/// `lineThrough` and `overline` decorations are the drawing slice's (`doc/todo/78` section 4b).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
     /// `typeface`: Courier where absent (page 743).
@@ -307,8 +307,9 @@ pub struct Font {
     /// `baselineShift` (page 741), or rich text's `vertical-align`; nought where nothing states
     /// one.
     pub baseline_shift: f64,
-    /// Whether `kerningMode` is `pair` (page 742), which the host does not set and the layout
-    /// declines by name.
+    /// Whether `kerningMode` is `pair` (page 742), or rich text's `kerning-mode` (page 1203): the
+    /// glyphs are kerned by the pairs their face states, or the layout declines the text by the
+    /// reason the host gives for not kerning it.
     pub pair_kerning: bool,
 }
 

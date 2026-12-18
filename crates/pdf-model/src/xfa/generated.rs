@@ -50,9 +50,7 @@ use crate::forms_data::{MAX_FIELD_DEPTH, MAX_FIELDS};
 
 mod drawing;
 pub mod switch;
-use super::form_fonts::{
-    Face, FaceSource, FormFonts, Glyph, Unset, Unsupplied, same_face, spacing,
-};
+use super::form_fonts::{Face, FaceSource, FormFonts, Set, Unset, Unsupplied, same_face};
 
 /// Why a laid-out page was not converted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -167,10 +165,12 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
         }
     }
     for lent in fonts.supplemented() {
-        if !unsupplied
-            .iter()
-            .any(|kept| same_face(&kept.font, &lent.font))
-        {
+        // A character another typeface's face lent is said beside the font's own stand-in, each
+        // lender once (ADR 8446).
+        let other_typeface = matches!(lent.source, FaceSource::Lent { .. });
+        if !unsupplied.iter().any(|kept| {
+            same_face(&kept.font, &lent.font) && (!other_typeface || kept.source == lent.source)
+        }) {
             unsupplied.push(lent);
         }
     }
@@ -183,9 +183,10 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
 }
 
 /// `run`'s glyphs drawn in its colour, each in the face [`FormFonts::glyphs`] reached it in, widened
-/// by the font's `horizontal_scale`, heightened by its `vertical_scale` and followed by its
-/// `letter_spacing` (pages 741–742, 1202 and 1204; ADRs 8375 and 8405), and then its decorations;
-/// glyphs and decorations together raised by the font's `baseline_shift` (page 741).
+/// by the font's `horizontal_scale`, heightened by its `vertical_scale`, followed by its
+/// `letter_spacing` and kerned by its face's pairs as they were measured ([`FormFonts::set`];
+/// pages 741–742, 1202 and 1204; ADRs 8375, 8405 and 8445), and then its decorations; glyphs and
+/// decorations together raised by the font's `baseline_shift` (page 741).
 fn text_run(
     list: &mut DisplayList,
     fonts: &FormFonts<'_>,
@@ -198,12 +199,16 @@ fn text_run(
     // The list is y up, so raising the run is drawing it as though the area were that much
     // taller above it.
     let height = height + run.font.baseline_shift;
-    let room = fonts.letter_room(&run.font, face);
     let mut pen = run.x;
     let mut words = Words::new(run.decoration.underline.by_word());
     for drawn in displayed(fonts, face, run) {
-        words.at(pen, drawn.character.is_whitespace());
-        if let Some(outline) = drawn.face.outline(drawn.code) {
+        // A pair's room lies between a glyph and the one after it in logical order, which in a
+        // run read right to left is displayed before it.
+        if run.right_to_left {
+            pen += drawn.kern;
+        }
+        words.at(pen, drawn.glyph.character.is_whitespace());
+        if let Some(outline) = drawn.glyph.face.outline(drawn.glyph.code) {
             list.push(glyph(
                 outline,
                 Transform::new(
@@ -211,17 +216,17 @@ fn text_run(
                     0.0,
                     0.0,
                     narrow(size * run.font.vertical_scale),
-                    narrow(pen),
+                    narrow(pen + drawn.shift),
                     narrow(height - run.baseline),
                 )
                 .then(place),
                 paint.clone(),
             ));
         }
-        pen += f64::from(drawn.face.advance(drawn.code)).mul_add(
-            size * run.font.horizontal_scale,
-            spacing(room, drawn.character),
-        );
+        pen += drawn.advance;
+        if !run.right_to_left {
+            pen += drawn.kern;
+        }
     }
     decorate(
         list,
@@ -271,11 +276,12 @@ impl Words {
 }
 
 /// `run`'s glyphs in the order they are drawn, left to right, each with the stored character it
-/// came from: its text shaped as [`FormFonts::glyphs`] shapes it (ADR 8318), and a right-to-left
-/// run (XFA 3.3 page 57) drawn from its right end, UAX #9's rule L2 displaying its characters last
-/// first and rule L4 each by its mirrored glyph (ADR 8293).
-fn displayed(fonts: &FormFonts<'_>, face: &Face, run: &layout::TextRun) -> Vec<Glyph> {
-    let mut glyphs = fonts.glyphs(
+/// came from and how it is set: its text shaped as [`FormFonts::glyphs`] shapes it (ADR 8318) and
+/// set as [`FormFonts::set`] sets it, and a right-to-left run (XFA 3.3 page 57) drawn from its
+/// right end, UAX #9's rule L2 displaying its characters last first and rule L4 each by its
+/// mirrored glyph (ADR 8293).
+fn displayed(fonts: &FormFonts<'_>, face: &Face, run: &layout::TextRun) -> Vec<Set> {
+    let mut glyphs = fonts.set(
         &run.font,
         face,
         &run.text,

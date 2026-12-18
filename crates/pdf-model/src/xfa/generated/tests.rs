@@ -91,6 +91,52 @@ fn a_draw_s_text_is_its_glyphs_where_the_layout_placed_them() {
     assert_eq!(generated.declined, []);
 }
 
+/// Page 742's `kerningMode="pair"`, by the pairs Adobe published for §9.6.2.2's Helvetica (ADR
+/// 1916): `A` is 667 wide and `A V` kerns by −70, so `V` is drawn 6.67 − 0.70 points after `A`,
+/// where the layout measured it, and nothing is declined (ADR 8445).
+#[test]
+fn a_pair_kerned_run_is_drawn_as_it_was_measured() {
+    let document = form(
+        LETTER,
+        "<draw name=\"D\" x=\"1in\" y=\"1in\"><font typeface=\"Helvetica\" size=\"10pt\" \
+         kerningMode=\"pair\"/><value><text>AV</text></value></draw>",
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    let glyphs = glyphs(&generated.list);
+    assert_eq!(glyphs.len(), 2, "{glyphs:?}");
+    assert!(near(glyphs[0].0, IN), "{glyphs:?}");
+    assert!(near(glyphs[1].0, IN + 6.67 - 0.70), "{glyphs:?}");
+    assert_eq!(generated.declined, []);
+}
+
+/// A run read right to left (page 57: three U+2019s in a Hebrew draw resolve to its level 1) has
+/// each pair's room displayed before the glyph whose pair it is: Helvetica's `quoteright` is 222
+/// wide and kerns by −57 against the next, so the logically last glyph, drawn leftmost, stands a
+/// full 2.22 points from the middle one only where the room went before it — 2.22 − 0.57 apart
+/// both (ADR 8445).
+#[test]
+fn a_right_to_left_run_is_kerned_before_each_glyph_as_displayed() {
+    let document = form(
+        LETTER,
+        "<draw name=\"D\" x=\"1in\" y=\"1in\" w=\"2in\" locale=\"he_IL\"><font \
+         typeface=\"Helvetica\" size=\"10pt\" kerningMode=\"pair\"/><value><text>\
+         \u{2019}\u{2019}\u{2019}</text></value></draw>",
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    let glyphs = glyphs(&generated.list);
+    assert_eq!(glyphs.len(), 3, "{glyphs:?}");
+    assert!(near(glyphs[1].0 - glyphs[0].0, 2.22 - 0.57), "{glyphs:?}");
+    assert!(near(glyphs[2].0 - glyphs[1].0, 2.22 - 0.57), "{glyphs:?}");
+    // The run ends at the draw's right edge (page 282), the logically first glyph's room after
+    // it being the pair it makes with nothing.
+    assert!(near(glyphs[2].0 + 2.22, 3.0 * IN), "{glyphs:?}");
+    assert_eq!(generated.declined, []);
+}
+
 /// Page 732: an `invisible` object takes its space and is not drawn; page 734: a font's `fill`
 /// colours its text; page 58: a typeface `/DR` does not hold is set in a stand-in, named.
 #[test]

@@ -15,6 +15,7 @@ use crate::xml::parse;
 mod barcodes;
 mod draw_widgets;
 mod flowed;
+mod kerning;
 mod leaders;
 mod page_aligned;
 mod page_sets;
@@ -1309,4 +1310,25 @@ fn a_password_is_shown_as_its_echo_character() {
     };
     assert_eq!(shown("P"), "******");
     assert_eq!(shown("Q"), "###");
+}
+
+/// Pages 226–229: a draw whose prototype is named by a SOM expression the reading does not resolve
+/// keeps only what it states itself, so the layout declines the reference by its text, once for
+/// the two draws that name it, rather than laying them out in the defaults silently (ADR 8447).
+#[test]
+fn an_unfollowed_prototype_reference_is_declined_by_its_text() {
+    let reference = ".#som($template.#subform.stylesheet.a_Para)";
+    let (template, layout) = laid(&format!(
+        "<draw name=\"D\" usehref=\"{reference}\"><value><text>a</text></value></draw>\
+         <draw name=\"E\" usehref=\"{reference}\"><value><text>b</text></value></draw>"
+    ));
+    assert_eq!(template.prototypes_unfollowed().len(), 2);
+    assert_eq!(
+        layout
+            .declined
+            .iter()
+            .map(|remark| remark.object.as_str())
+            .collect::<Vec<_>>(),
+        [reference]
+    );
 }
