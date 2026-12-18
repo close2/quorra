@@ -15,8 +15,17 @@
 //! **Only entries no content stream in the file names at all are removed**
 //! ([`pdf_archive::Exempt::removable_entries`]), which is narrower than the exemption: a resources
 //! dictionary one stream states and a page inherits besides is associated with the stream alone,
-//! and an entry the page uses is not one to take away. Nothing is removed where no finding was
-//! withdrawn, because then nothing in the file fails on the entry's account.
+//! and an entry the page uses is not one to take away.
+//!
+//! **They are removed where something in the file fails on their account**, and that is one of two
+//! things. Either the exemption withdrew a finding at what they reach, or ISO 19005-2 section 6.1.8
+//! (ISO 19005-4 section 6.1.7) failed at an object only they reach: the exemption does not cover
+//! that subclause, because `TechNote` 0010's A010 reads section 6.2.2's sentence as exempting such
+//! a resource "from all requirements of this part of ISO 19005 except for clauses 6.1.2 to 6.1.13",
+//! so a font no content stream names still has its name held to UTF-8 (ADR 8437). The entry draws
+//! nothing either way, so its removal is the same construction, and the objects only it reached
+//! leave the output with it. Where neither holds nothing is removed, and the producer's dictionary
+//! stays as written.
 
 use std::collections::BTreeMap;
 
@@ -29,6 +38,9 @@ pub(super) struct Removal {
     /// Each object's entries: the run of entries within it that leads to the category
     /// dictionary, and the resource name keyed there.
     pub(super) at: BTreeMap<ObjectId, Vec<(Vec<Entry>, Name)>>,
+    /// Whether every place section 6.1.8's bound names row failed at is an object the output no
+    /// longer reaches once the entries are removed: the row is then answered by the removal alone.
+    pub(super) answers_bound_names: bool,
 }
 
 impl Removal {
@@ -63,18 +75,19 @@ impl Removal {
     }
 }
 
-/// The entries to remove, or `None` where the exemption withdrew no finding of `input`'s or there
-/// is no entry it is safe to remove.
+/// The entries to remove, or `None` where nothing in `input` fails on their account (the module
+/// comment's two conditions) or there is no entry it is safe to remove.
 pub(super) fn removal(
     document: &Document,
     input: &pdf_archive::Report,
     target: Target,
 ) -> Option<Removal> {
-    if input
+    let withdrew = input
         .judgements
         .iter()
-        .all(|judgement| judgement.withdrawn == 0)
-    {
+        .any(|judgement| judgement.withdrawn > 0);
+    let names = super::fonts::bound_name_objects(input);
+    if !withdrew && names.is_none() {
         return None;
     }
     let examination = Examination::new(document, target);
@@ -86,7 +99,35 @@ pub(super) fn removal(
             .or_default()
             .push((entry.through, entry.name));
     }
-    (!removal.at.is_empty()).then_some(removal)
+    if removal.at.is_empty() {
+        return None;
+    }
+    if let Some(objects) = &names {
+        let before = super::fonts::reached_by_the_output(document, None);
+        let after = super::fonts::reached_by_the_output(document, Some(&removal));
+        removal.answers_bound_names = objects.iter().all(|id| !after.contains(id));
+        let taken_away = objects
+            .iter()
+            .any(|id| before.contains(id) && !after.contains(id));
+        if !withdrew && !taken_away {
+            return None;
+        }
+    } else if !withdrew {
+        return None;
+    }
+    Some(removal)
+}
+
+/// `dict` as the output writes it at `id`: without every entry `removal` takes out of it.
+pub(super) fn with_removed(removal: &Removal, id: ObjectId, dict: Dictionary) -> Dictionary {
+    removal
+        .at
+        .get(&id)
+        .into_iter()
+        .flatten()
+        .fold(dict, |kept, (through, name)| {
+            without(&kept, through, name).unwrap_or(kept)
+        })
 }
 
 /// `dict` with the entry `name` removed from the dictionary `through` leads to inside it, or

@@ -149,6 +149,7 @@ pub(super) fn pages(
     survey: &Survey,
     drawn: Option<&super::as_drawn::Drawn>,
     type3_restated: bool,
+    unreferenced: Option<&super::unreferenced::Removal>,
 ) -> Fenced {
     let mut found = Fenced::default();
     let mut annotations_reach: Option<BTreeSet<ObjectId>> = None;
@@ -199,7 +200,7 @@ pub(super) fn pages(
             } else if row == BOUND_NAMES {
                 let reached =
                     annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
-                match bound_name_pages(document, survey, judgement, reached) {
+                match bound_name_pages(document, survey, judgement, (reached, unreferenced)) {
                     Some(pages) => pages,
                     None => continue,
                 }
@@ -435,11 +436,15 @@ const BOUND_NAMES: &str = "file-structure/bound-names-are-valid-utf8";
 /// refuses is photographed around where the gate allows, which takes the name with it. Where
 /// every place is such a font, the row holds no page and the substitution's restatement answers
 /// it.
+///
+/// **A font only a named resource entry no content stream states reaches holds no page either**
+/// (`doc/adr/8437`): `super::unreferenced`'s removal takes it out of the output with the entry,
+/// and the page keeps its content.
 fn bound_name_pages(
     document: &Document,
     survey: &Survey,
     judgement: &pdf_archive::Judgement,
-    annotations_reach: &BTreeSet<ObjectId>,
+    (annotations_reach, unreferenced): (&BTreeSet<ObjectId>, Option<&super::unreferenced::Removal>),
 ) -> Option<BTreeSet<usize>> {
     let Outcome::Failed { places, total } = &judgement.outcome else {
         return None;
@@ -463,6 +468,10 @@ fn bound_name_pages(
     let substituted = substituted_parts(document, survey);
     let stated = holders.len();
     holders.retain(|holder| !substituted.contains(holder));
+    if let Some(removal) = unreferenced {
+        let kept = super::fonts::reached_by_the_output(document, Some(removal));
+        holders.retain(|holder| kept.contains(holder));
+    }
     if holders.is_empty() {
         return (stated == 0 || !pages.is_empty()).then_some(pages);
     }

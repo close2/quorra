@@ -51,6 +51,7 @@ use pdf_archive::report::Outcome;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
+use super::super::unreferenced::{Removal, with_removed};
 use super::Substitutes;
 
 /// The requirement this module answers, by the identifier the validator reports it under.
@@ -61,25 +62,17 @@ const FONT_NAME_KEYS: [&str; 2] = ["BaseFont", "FontName"];
 
 /// Restates each failing Type 0 font's `/BaseFont` from its descendant's new name, and records
 /// whether every place [`ROW`] failed at now holds valid names.
+///
+/// `removal` is the named resource entries the output leaves out (`super::super::unreferenced`,
+/// ADR 8437): a font only such an entry reached is in no object of the output.
 pub(crate) fn restate(
     document: &Document,
     input: &pdf_archive::Report,
     substitutes: &mut Substitutes,
+    removal: Option<&Removal>,
 ) {
     substitutes.font_names_restated = false;
-    let Some(judgement) = input.failures().find(|judgement| judgement.id == ROW) else {
-        return;
-    };
-    let Outcome::Failed { places, total } = &judgement.outcome else {
-        return;
-    };
-    // A list cut at the validator's bound names objects this module never sees.
-    if places.len() != *total {
-        return;
-    }
-    let Some(objects): Option<Vec<ObjectId>> =
-        places.iter().map(|finding| finding.place.object).collect()
-    else {
+    let Some(objects) = bound_name_objects(input) else {
         return;
     };
     for &id in &objects {
@@ -91,20 +84,49 @@ pub(crate) fn restate(
                 .insert(Name::new(&b"BaseFont"[..]), Object::Name(name));
         }
     }
-    let reached = reached(document, substitutes);
+    let reached = reached(document, substitutes, removal);
     substitutes.font_names_restated = objects.iter().all(|&id| {
         names_are_valid(&effective(document, id, substitutes)) || !reached.contains(&id)
     });
 }
 
+/// The objects [`ROW`] failed at, or `None` where it did not fail or some place is unknown: one
+/// naming no object, or one past the bound the validator cut its list at.
+pub(crate) fn bound_name_objects(input: &pdf_archive::Report) -> Option<Vec<ObjectId>> {
+    let judgement = input.failures().find(|judgement| judgement.id == ROW)?;
+    let Outcome::Failed { places, total } = &judgement.outcome else {
+        return None;
+    };
+    // A list cut at the validator's bound names objects this module never sees.
+    if places.len() != *total {
+        return None;
+    }
+    places.iter().map(|finding| finding.place.object).collect()
+}
+
+/// Every object the output reaches from the trailer where no font route ran: the source's objects,
+/// less what `removal`'s entries alone reached.
+pub(crate) fn reached_by_the_output(
+    document: &Document,
+    removal: Option<&Removal>,
+) -> BTreeSet<ObjectId> {
+    reached(document, &Substitutes::default(), removal)
+}
+
 /// Every object the output reaches from the trailer's `/Root` and `/Info`, read as the output
 /// writes it: an object this conversion wrote in place of the source's, the source's with the
-/// entries the routes gave it, and a photographed page without what its photograph replaced.
+/// entries the routes gave it, a photographed page without what its photograph replaced, and an
+/// object without the named resource entries `removal` takes out of it.
 ///
 /// The rewriter writes what it reaches from the catalog, so a place the walk does not reach — a
 /// descriptor a route replaced with one of its own, a font only a photographed page's resources
-/// named — is in no object of the output, and holds no name to be valid.
-fn reached(document: &Document, substitutes: &Substitutes) -> BTreeSet<ObjectId> {
+/// named, a font only an entry no content stream names reached — is in no object of the output,
+/// and holds no name to be valid.
+fn reached(
+    document: &Document,
+    substitutes: &Substitutes,
+    removal: Option<&Removal>,
+) -> BTreeSet<ObjectId> {
     let trailer = document.trailer();
     let mut pending: Vec<Object> = ["Root", "Info"]
         .into_iter()
@@ -120,6 +142,9 @@ fn reached(document: &Document, substitutes: &Substitutes) -> BTreeSet<ObjectId>
                 let mut written = effective(document, id, substitutes);
                 for key in substitutes.keys_away(id) {
                     written.remove(key);
+                }
+                if let Some(removal) = removal {
+                    written = with_removed(removal, id, written);
                 }
                 if let Some(photograph) = substitutes.photographs.get(&id) {
                     pending.push(Object::Reference(photograph.contents));

@@ -1332,6 +1332,9 @@ impl Prepared {
             .as_ref()
             .filter(|_| !constructed.is_empty())
             .map(|_| Survey::with_appearances(document, &constructed));
+        // Before the fonts, whose names a font only these entries reached no longer has to hold
+        // (ADR 8437).
+        let unreferenced = super::unreferenced::removal(document, input, plan.target);
         // Before the preserved pages, because the statement page lists the pages the fonts'
         // preparation photographed and the faces it embedded with a loss (`doc/adr/2600`).
         let PreparedFonts {
@@ -1353,6 +1356,7 @@ impl Prepared {
                         .as_ref()
                         .is_ok_and(super::type3_widths::Restated::writes_anything),
                 photographs_blended && supplied_cmyk.is_ok(),
+                unreferenced.as_ref(),
             ),
             &standard_fonts,
         );
@@ -2230,7 +2234,7 @@ impl Prepared {
             actual_texts,
             ascii_data,
             base_standard,
-            unreferenced: super::unreferenced::removal(document, input, plan.target),
+            unreferenced,
             type3_widths,
             inline_smoothing,
             integer_reals,

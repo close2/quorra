@@ -350,7 +350,9 @@ six different things rather than six degrees of one:
 `Because` keeps the kinds of *no* apart, because a person told each has somewhere different to go:
 `TheFence` (the fix would edit a producer's content stream or invent a mark, ADR 0816 — no remedy
 crosses it, but where the profile authorised `page-as-image` and every page the row fails on was
-photographed, the photograph answers the row instead of the fence, ADR 2516),
+photographed, the photograph answers the row instead of the fence, ADR 2516, and where every place
+it fails at leaves the output with a resource entry no content stream names, the removal does,
+ADR 8437),
 `NotBuiltYet` (the converter owes it; `NotBuiltYetFrom` is the same *no* carrying the `Cause` —
 the font, syntax, XMP or PNG reader's own error the step stopped on — which the report names on a
 line under the sentence, ADR 6653), `NotThisTarget` (no conforming file exists for this target),
@@ -426,8 +428,8 @@ flowchart TD
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
-ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853 and ADR
-8333.
+ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
+8333 and ADR 8437.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

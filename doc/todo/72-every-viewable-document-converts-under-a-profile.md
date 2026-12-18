@@ -42,6 +42,23 @@ and `fonts/actual-text-covers-private-use-characters`, at 4 `metadata/provenance
 and `not-this-target`: part 2's section 6.1.13 limits, 4f's attachment, 4e's 3D stream format. A slot
 here takes a fence site by argument (ADR 0816), the largest first, or the veraPDF corpus's ranking.
 
+The census counts the documents whose *source* fails a site, so a site a remedy answers in part
+keeps its count: `bound-names-are-valid-utf8` is reached by 6 pdf.js and `doc/corpora` documents
+and 8 of the veraPDF corpus, of which the converter refuses 1 and 6 under `as-shown` (`issue5010`
+and every colourant, structure type and nameless-program witness). **Built**: a font name the
+file's own program does not carry goes with the program this conversion embeds (ADRs 2846, 3210),
+and a font only a resource entry no content stream names reaches leaves the output with the entry
+(ADR 8437, `issue3521`). **Fenced by argument**: a colourant or structure type name, a CFF
+program's own Name INDEX (Technical Note 5176 only recommends ASCII there, so renaming it chooses
+a name), and a TrueType program with no `name` table, whose name §9.6.3 derives from the host
+system. **Next by the veraPDF corpus**: `file-structure/inline-image-filters` (7 there, 0 in pdf.js
+and `doc/corpora`), where ISO 32000-2 §8.9.7 admits every standard filter but `JPXDecode`, `Crypt`
+and `JBIG2Decode` for an inline image, so `LZWDecode` data decoded and written as `FlateDecode` in
+its `BI` … `EI` keeps every sample — `FlateInsteadOfLzw`'s construction inside the content stream,
+owed its argument as a closed exception of `doc/pdf-a-conversion-limits.md` section 5.2.
+`fonts/actual-text-covers-private-use-characters` (14 and 5, at 2a only) keeps its fence: an
+`/ActualText` is evidence of what a character meant, which Level A exists to require.
+
 1. `optional-content/configuration-names` — **built as a `supply`** (ADR 1952): the three shipped
    lower-bound profiles name a configuration that states none `Configuration {n}`. Left: a name
    two configurations share (no corpus document does).

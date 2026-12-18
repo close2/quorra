@@ -2529,6 +2529,43 @@ fn drew_nothing_answer(
     })
 }
 
+/// ISO 19005-2 section 6.1.8's (ISO 19005-4 section 6.1.7's) answer where every place it failed at
+/// leaves the output or is named anew: `None` where some place keeps `refused_by_name_rows`'s
+/// sentence.
+fn bound_names_answer(
+    judgement: &Judgement,
+    authorised: Authorisations,
+    prepared: &Prepared,
+) -> Option<Decision> {
+    if judgement.id != super::fonts::UTF8_NAMES_ROW {
+        return None;
+    }
+    // **A font name only an entry no content stream names reaches leaves with the entry** (ADR
+    // 8437): where every place is an object only such entries reach, their removal answers the
+    // row, losing nothing a page draws. Where some places are and some are fonts the embedding
+    // names, the substitution's answer below counts both.
+    if prepared
+        .unreferenced
+        .as_ref()
+        .is_some_and(|removal| removal.answers_bound_names)
+    {
+        return Some(Decision::Mechanical(Rewrite::UnreferencedResourceRemoved));
+    }
+    // **A font name goes with the program this conversion embeds** (ADR 2846): where every place
+    // is a font whose embedded program's own name the routes wrote, a Type 0 font named from its
+    // descendant as ISO 32000-2 §9.7.6.1's Table 119 composes it, or an object the output no
+    // longer reaches (a descriptor a route replaced, a font only a photographed page named), the
+    // row is answered by the substitution, at its losses.
+    let substitutes = prepared.substitutes.as_ref().ok()?;
+    substitutes.font_names_restated.then(|| {
+        losing(
+            substitutes.losses(),
+            Rewrite::SubstituteFontProgram,
+            authorised,
+        )
+    })
+}
+
 /// The decision the table takes about one requirement the document failed.
 ///
 /// `configured` is the operator's own answer to a row, where the configuration gave one; the
@@ -2632,21 +2669,8 @@ pub(super) fn decide(
             authorised,
         );
     }
-    // **A font name goes with the program this conversion embeds** (ADR 2846): where every place
-    // ISO 19005-2 section 6.1.8 (ISO 19005-4 section 6.1.7) failed at is a font whose embedded
-    // program's own name the routes wrote, a Type 0 font named from its descendant as ISO 32000-2
-    // §9.7.6.1's Table 119 composes it, or an object the output no longer reaches (a descriptor a
-    // route replaced, a font only a photographed page named), the row is answered by the
-    // substitution, at its losses. Anywhere else it keeps `refused_by_name_rows`'s sentence.
-    if judgement.id == super::fonts::UTF8_NAMES_ROW
-        && let Ok(substitutes) = prepared.substitutes.as_ref()
-        && substitutes.font_names_restated
-    {
-        return losing(
-            substitutes.losses(),
-            Rewrite::SubstituteFontProgram,
-            authorised,
-        );
+    if let Some(answered) = bound_names_answer(judgement, authorised, prepared) {
+        return answered;
     }
     if WRITER_EMITS.contains(&judgement.id) {
         // **Not unconditionally.** Some of these rules reach inside a content stream — ISO

@@ -502,7 +502,9 @@ conversion embeds the program of**
 - **Built** — a font name goes with the program the conversion embeds: a composite font's names
   where a route writes its descendant's program (ADR 2846), and a simple font's `/BaseFont` and
   descriptor `/FontName` as the PostScript name of the face embedded for it where the producer's
-  name is no UTF-8 (ADR 3210). Under `as-if-printed` a page reaching a font whose own embedded
+  name is no UTF-8 (ADR 3210); and a font only a named resource entry no content stream states
+  reaches, whose entry ADR 3410's removal takes out with it, section 6.2.2's exemption leaving
+  section 6.1.8 binding on it (TechNote 0010 A010; ADR 8437). Under `as-if-printed` a page reaching a font whose own embedded
   program carries the name is photographed (ADR 3127); a simple font that embeds no program is left
   to the substitution, which keeps the page's text.
 
