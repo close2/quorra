@@ -97,17 +97,18 @@ fn a_declined_construction_keeps_the_producer_s_page() {
     assert!(held.declined.iter().any(|remark| remark.object == "C"));
 }
 
-/// A character Helvetica's `WinAnsiEncoding` has no code for (Annex D) is set as nothing, which
-/// keeps the producer's page.
+/// A character no face draws is set as nothing, which keeps the producer's page. U+FDD0 is a
+/// noncharacter (the Unicode Standard, section 23.7): Helvetica's `WinAnsiEncoding` has no code
+/// for it (Annex D), and no face carried or installed maps it (ADR 8477).
 #[test]
 fn an_unset_character_keeps_the_producer_s_page() {
-    let document = form(&text("1in", "Helvetica", "H\u{4e2d}"), "", &[]);
+    let document = form(&text("1in", "Helvetica", "H\u{fdd0}"), "", &[]);
     let generated = page_one(&document).expect("XFA").expect("page one");
     let Shown::Producer(held) = shown(&generated) else {
         panic!("shown generated");
     };
     assert_eq!(held.unset.len(), 1, "{held:?}");
-    assert_eq!(held.unset[0].character, '\u{4e2d}');
+    assert_eq!(held.unset[0].character, '\u{fdd0}');
     assert!(held.declined.is_empty() && held.unpainted.is_empty());
 }
 

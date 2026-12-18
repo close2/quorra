@@ -369,7 +369,9 @@ states. `kerningMode="pair"` and `kerning-mode:pair` kern by the face's own pair
 direction, the same in measure and draw (ADR 8445); a face this program chose for a typeface the
 document does not supply is declined by that reason. A character neither a typeface's face nor its
 stand-in draws is lent by the faces carried for the fourteen, in a stated order, and said (ADR
-8446). A prototype reference the reading does not follow declines the page by its text (ADR 8447). A
+8446), and where none of those draws it by the best installed face this program may write, asked on
+first need and at most 32 characters a form (ADR 8477). A caption's image or figure is drawn in its
+region (ADR 8197). A prototype reference the reading does not follow declines the page by its text (ADR 8447). A
 `use` written as a SOM expression and a `usehref` of `#som(...)` or `.#som(...)` are resolved by
 chapter 3's grammar over the template as written (ADR 8461); a `proto` is not transparent (page 96),
 so an expression reaching its prototype only through one is said and held (Q2533), and a reference
@@ -381,9 +383,7 @@ Still declined by name: a stretch, an open list whose value is rich text, auto-h
 back first:
 1. **Q2533's answer** (a `proto` passed through by a prototype reference's expression, one arm of
    `by_som::Run::name`), which frees the Designer forms whose styles sit in a `proto`; then
-   **auto-hyphenation** (pages 65 and 748); **characters no carried face draws** (U+2012, U+25B6: this
-   machine's faces, `pdf_font`'s `Borrowing`, ADR 8446); **a caption whose content is not text**,
-   then SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
+   **auto-hyphenation** (pages 65 and 748); then SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
    GIF) and a signature's signed state are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).

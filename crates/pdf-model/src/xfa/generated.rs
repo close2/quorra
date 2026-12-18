@@ -166,8 +166,11 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
     }
     for lent in fonts.supplemented() {
         // A character another typeface's face lent is said beside the font's own stand-in, each
-        // lender once (ADR 8446).
-        let other_typeface = matches!(lent.source, FaceSource::Lent { .. });
+        // lender once (ADRs 8446, 8477).
+        let other_typeface = matches!(
+            lent.source,
+            FaceSource::Lent { .. } | FaceSource::Installed { .. }
+        );
         if !unsupplied.iter().any(|kept| {
             same_face(&kept.font, &lent.font) && (!other_typeface || kept.source == lent.source)
         }) {

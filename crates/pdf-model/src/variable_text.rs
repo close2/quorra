@@ -1304,7 +1304,7 @@ pub(crate) fn machine_faces_for(
 /// array, and not the program, what the interpreter advances by, so it is read from the face's
 /// own metrics rather than left to `/DW`. `/ToUnicode` maps each code to the characters it was
 /// set for, the stored ones, which is §9.10.2's first method.
-fn machine_font(
+pub(crate) fn machine_font(
     program: &std::sync::Arc<[u8]>,
     glyphs: &BTreeMap<char, String>,
 ) -> Option<(Dictionary, BTreeMap<char, u16>)> {

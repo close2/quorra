@@ -121,7 +121,9 @@ fn a_typeface_dr_does_not_hold_is_said_by_name_with_its_stand_in() {
     );
 }
 
-/// A character the face has no code for measures nothing and is recorded, once.
+/// A character no face draws measures nothing and is recorded, once. U+FDD0 is a noncharacter
+/// (the Unicode Standard, section 23.7), which no face carried or installed maps, so the
+/// expectation does not depend on this machine's fonts (ADR 8477).
 #[test]
 fn a_character_the_face_cannot_set_is_recorded() {
     let document = with_fonts(
@@ -130,11 +132,11 @@ fn a_character_the_face_cannot_set_is_recorded() {
     );
     let fonts = FormFonts::new(&document);
     let helvetica = font("Helvetica", false, false);
-    // §9.6.2.2's Helvetica metrics: `H` is 722 wide; U+4E00 has no WinAnsiEncoding code.
-    assert!((fonts.advance(&helvetica, "H\u{4e00}\u{4e00}") - 7.22).abs() < 1e-4);
+    // §9.6.2.2's Helvetica metrics: `H` is 722 wide; U+FDD0 has no WinAnsiEncoding code.
+    assert!((fonts.advance(&helvetica, "H\u{fdd0}\u{fdd0}") - 7.22).abs() < 1e-4);
     let unset = fonts.unset();
     assert_eq!(unset.len(), 1);
-    assert_eq!(unset[0].character, '\u{4e00}');
+    assert_eq!(unset[0].character, '\u{fdd0}');
 }
 
 /// A no-break space the face has no code for is set with its space (ADR 8350): `WinAnsiEncoding`'s
@@ -431,7 +433,7 @@ fn a_vertical_scale_heightens_the_line_and_a_shift_does_not() {
 /// A character neither the typeface's face nor its stand-in draws is lent by the first face this
 /// program carries for the fourteen that does (ADR 8446): `ć` is outside the standard Latin set
 /// the bundled Courier draws, and the bundled Helvetica draws it, so it is set and measured in
-/// Helvetica's metrics and the lender is said; U+2012, which no carried face draws, stays unset.
+/// Helvetica's metrics and the lender is said.
 #[test]
 fn a_character_no_stand_in_draws_is_lent_by_another_carried_face() {
     let document = with_fonts("", &[]);
@@ -455,6 +457,60 @@ fn a_character_no_stand_in_draws_is_lent_by_another_carried_face() {
     );
     let lent = f64::from(glyph.face.advance(glyph.code)) * 10.0;
     assert!((fonts.advance(&courier, "\u{107}") - lent).abs() < 1e-9);
-    assert!(fonts.code(&courier, &face, '\u{2012}').is_none());
-    assert_eq!(fonts.unset().len(), 1, "{:?}", fonts.unset());
+}
+
+/// The installed face this machine offers for `character` in the style `stand_in` names, of
+/// those this program may write: the question [`FormFonts::code`] asks after the carried faces.
+fn installed_for(stand_in: &str, character: char) -> Option<String> {
+    let stood_in = crate::variable_text::substituted_font(&pdf_syntax::Name::new(
+        stand_in.as_bytes().to_vec(),
+    ));
+    let mut asked =
+        pdf_font::substitute::Request::derive(&pdf_syntax::Document::empty(), &stood_in, None);
+    asked.standard = false;
+    pdf_font::substitute::installed_covering_embeddable(asked, &[character])
+        .map(|program| pdf_font::embed::postscript_name(&program))
+}
+
+/// A character no face this program carries draws is lent by a face installed on this machine
+/// where one draws it and may be written (ADR 8477), measured in that face's metrics and said
+/// with its name; on a machine offering none it stays unset, by name. U+2012 (figure dash) and
+/// U+25B6 (black right-pointing triangle) are in none of the carried faces. Which branch runs is
+/// the machine's, so the expectation is computed from the machine's own answer.
+#[test]
+fn a_character_no_carried_face_draws_is_lent_by_an_installed_face() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let arial = font("Arial", false, false);
+    let face = fonts.face(&arial).expect("the Arial stand-in");
+    for character in ['\u{2012}', '\u{25B6}'] {
+        let glyph = fonts.code(&arial, &face, character);
+        if let Some(name) = installed_for("Arial", character) {
+            let glyph = glyph.expect("a glyph the installed face lends");
+            assert!(!std::sync::Arc::ptr_eq(&glyph.face, &face.font));
+            assert!(glyph.face.outline(glyph.code).is_some());
+            let lent = f64::from(glyph.face.advance(glyph.code)) * 10.0;
+            assert!(lent > 0.0);
+            assert!((fonts.advance(&arial, &character.to_string()) - lent).abs() < 1e-9);
+            assert!(
+                fonts.supplemented().contains(&super::Unsupplied {
+                    font: arial.clone(),
+                    source: FaceSource::Installed {
+                        stand_in: "Arial".to_owned(),
+                        face: name,
+                    },
+                }),
+                "{:?}",
+                fonts.supplemented()
+            );
+        } else {
+            assert!(glyph.is_none());
+            assert!(
+                fonts
+                    .unset()
+                    .iter()
+                    .any(|unset| unset.character == character)
+            );
+        }
+    }
 }

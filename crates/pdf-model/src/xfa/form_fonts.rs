@@ -184,6 +184,15 @@ pub enum FaceSource {
         /// The name of the face that lent them.
         lender: String,
     },
+    /// Some of the characters set in this typeface have a glyph in no face this program carries,
+    /// and are set in a face installed on this machine that draws them and that this program may
+    /// write into a file, as page 58 permits (ADR 8477).
+    Installed {
+        /// The name the typeface's own stand-in was asked for.
+        stand_in: String,
+        /// The PostScript name of the installed face that lent them.
+        face: String,
+    },
 }
 
 /// The faces this program carries for §9.6.2.2's fourteen, in the order they lend a character
@@ -197,6 +206,15 @@ const LENDERS: [&str; 5] = ["Helvetica", "Times", "Courier", "Symbol", "ZapfDing
 /// A stand-in's name and a character, and the face that name lends the character from: `None`
 /// where it will not load or has no glyph by the character's name.
 type Lender = ((String, char), Option<Arc<LoadedFont>>);
+
+/// A stand-in's name and a character, and the installed face that lends it with that face's
+/// PostScript name ([`FormFonts::installed`]): `None` where this machine offers none.
+type Installed = ((String, char), Option<(String, Arc<LoadedFont>)>);
+
+/// How many characters one form asks this machine's faces for (ADR 8477). Each answer is a face
+/// read and loaded for that character alone, so the asking is bounded before it starts, as the
+/// layout's other budgets are (principle 3); a character past it stays unset and is said so.
+const INSTALLED_CHARACTERS: usize = 32;
 
 /// One glyph as it is drawn: its code in the face that draws it, that face, and the stored
 /// character it was reached from.
@@ -298,6 +316,8 @@ pub struct FormFonts<'d> {
     /// character, each loaded once; `None` where that stand-in will not load or name the
     /// character.
     lenders: RefCell<Vec<Lender>>,
+    /// The installed faces asked for a character no carried face draws, each asking once.
+    installed: RefCell<Vec<Installed>>,
     /// The `/DR` fonts a stand-in lent characters to, each once.
     supplemented: RefCell<Vec<Unsupplied>>,
     /// Each face's pair kerning, read the first time a run set in it asks for it (ADR 1682).
@@ -335,6 +355,7 @@ impl<'d> FormFonts<'d> {
             faces: RefCell::new(Vec::new()),
             unset: RefCell::new(Vec::new()),
             lenders: RefCell::new(Vec::new()),
+            installed: RefCell::new(Vec::new()),
             supplemented: RefCell::new(Vec::new()),
             kerning: RefCell::new(Vec::new()),
         }
@@ -420,7 +441,9 @@ impl<'d> FormFonts<'d> {
     /// character is a better match than none, and a glyph drawn as nothing — or as a `.notdef`
     /// box — is no match at all. The character is measured and drawn in the lender's metrics,
     /// so the line is as wide as it is drawn, and the lender is said
-    /// ([`FaceSource::Lent`], ADR 8446). A character no face carried draws stays recorded.
+    /// ([`FaceSource::Lent`], ADR 8446). **Where no face carried draws it**, a face installed on
+    /// this machine that does, and that this program may write, lends it the same way and is said
+    /// ([`FaceSource::Installed`], ADR 8477). A character none of them draws stays recorded.
     pub(crate) fn code(&self, font: &Font, face: &Face, character: char) -> Option<Glyph> {
         let glyph = self.coded(font, face, character);
         if glyph.is_none() {
@@ -451,14 +474,29 @@ impl<'d> FormFonts<'d> {
                 ..font.clone()
             }),
         });
-        let (name, lender, code) =
-            std::iter::once(stand_in.clone())
-                .chain(further)
-                .find_map(|name| {
-                    let lender = self.lender(&name, character)?;
-                    let code = lender.code_for(character)?;
-                    Some((name, lender, code))
-                })?;
+        let carried = std::iter::once(stand_in.clone())
+            .chain(further)
+            .find_map(|name| {
+                let lender = self.lender(&name, character)?;
+                let code = lender.code_for(character)?;
+                Some((name, lender, code))
+            });
+        let Some((name, lender, code)) = carried else {
+            let (face, lender) = self.installed(&stand_in, character)?;
+            let code = lender.code_for(character)?;
+            self.said(
+                font,
+                FaceSource::Installed {
+                    stand_in: stand_in.clone(),
+                    face,
+                },
+            );
+            return Some(Glyph {
+                code,
+                character,
+                face: lender,
+            });
+        };
         let source = if name != stand_in {
             Some(FaceSource::Lent {
                 stand_in,
@@ -475,22 +513,74 @@ impl<'d> FormFonts<'d> {
             None
         };
         if let Some(source) = source {
-            let mut supplemented = self.supplemented.borrow_mut();
-            if !supplemented
-                .iter()
-                .any(|kept| same_face(&kept.font, font) && kept.source == source)
-            {
-                supplemented.push(Unsupplied {
-                    font: font.clone(),
-                    source,
-                });
-            }
+            self.said(font, source);
         }
         Some(Glyph {
             code,
             character,
             face: lender,
         })
+    }
+
+    /// `source` recorded once for `font` among [`FormFonts::supplemented`].
+    fn said(&self, font: &Font, source: FaceSource) {
+        let mut supplemented = self.supplemented.borrow_mut();
+        if !supplemented
+            .iter()
+            .any(|kept| same_face(&kept.font, font) && kept.source == source)
+        {
+            supplemented.push(Unsupplied {
+                font: font.clone(),
+                source,
+            });
+        }
+    }
+
+    /// The face installed on this machine that lends `character` to the typeface whose stand-in
+    /// is named `stand_in`, with its PostScript name, where no face this program carries draws it
+    /// (ADR 8477): asked once, and at most [`INSTALLED_CHARACTERS`] characters a form.
+    ///
+    /// The face is the one a field's value is set in where its own font cannot draw it
+    /// ([`crate::variable_text::machine_faces_for`]'s question): the best installed face covering
+    /// the character in the family, weight and posture the stand-in's name implies, of those this
+    /// program may write into a file (ADR 2548), held in the composite font
+    /// [`crate::variable_text::machine_font`] builds around it. The catalogue is read only here,
+    /// on the first character no carried face draws, which is the deferral the startup rule asks
+    /// for; a confined process is answered through the broker's port, and a process with neither
+    /// gets nothing, the character then staying unset by name.
+    fn installed(&self, stand_in: &str, character: char) -> Option<(String, Arc<LoadedFont>)> {
+        if let Some((_, kept)) = self
+            .installed
+            .borrow()
+            .iter()
+            .find(|((name, kept), _)| *kept == character && name == stand_in)
+        {
+            return kept.clone();
+        }
+        if self.installed.borrow().len() >= INSTALLED_CHARACTERS {
+            return None;
+        }
+        let stood_in = crate::variable_text::substituted_font(&pdf_syntax::Name::new(
+            stand_in.as_bytes().to_vec(),
+        ));
+        let mut asked = pdf_font::substitute::Request::derive(self.document, &stood_in, None);
+        // The machine is asked because the carried faces cannot answer, so the question is no
+        // longer a standard font's.
+        asked.standard = false;
+        let lent = pdf_font::substitute::installed_covering_embeddable(asked, &[character])
+            .and_then(|program| {
+                let glyphs = std::iter::once((character, character.to_string())).collect();
+                let (dict, _) = crate::variable_text::machine_font(&program, &glyphs)?;
+                // not a repair: the dictionary is this program's own, built around an installed
+                //   face; one that will not load lends nothing, and the character is then
+                //   recorded among `unset` by the caller.
+                let font = LoadedFont::load(self.document, &dict, stand_in).ok()?;
+                Some((pdf_font::embed::postscript_name(&program), Arc::new(font)))
+            });
+        self.installed
+            .borrow_mut()
+            .push(((stand_in.to_owned(), character), lent.clone()));
+        lent
     }
 
     /// The face `stand_in` lends `character` from, loaded on first use and kept.
