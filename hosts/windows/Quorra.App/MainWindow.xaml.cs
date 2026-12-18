@@ -269,6 +269,7 @@ public sealed partial class MainWindow : Window
         ChromeLayout shown = chrome.Apply(state, Navigation.IsPaneOpen, panel);
         PermissionsButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
         AttachButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
+        DetachButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
         StatusLine.Visibility = shown.Status ? Visibility.Visible : Visibility.Collapsed;
         Navigation.IsPaneToggleButtonVisible = shown.Navigation;
         panels.SetAvailable(shown.Panels, shown.PaneOpen, panel);
@@ -537,6 +538,41 @@ public sealed partial class MainWindow : Window
             Commit("a file chosen to attach", open => open.AttachChosen(chosen.Path, true));
             Area.Focus(FocusState.Programmatic);
         }
+    }
+
+    // "Remove an attached file…", the in-process windows' Edit menu entry (ADR 4147): the library
+    // offers the names, as every window lists them (ADR 8494), this host's dialogue shows them, and
+    // the one chosen is answered by its position. An empty offer was said by the library.
+    private async void OnRemoveAttached(object sender, RoutedEventArgs e)
+    {
+        IReadOnlyList<string> names = Array.Empty<string>();
+        Commit("a removal offered", open => names = open.OfferDetach());
+        if (names.Count > 0 && Area.XamlRoot is not null)
+        {
+            var list = new Microsoft.UI.Xaml.Controls.ComboBox
+            {
+                Header = "The file to remove",
+                ItemsSource = names,
+                SelectedIndex = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            var card = new Microsoft.UI.Xaml.Controls.ContentDialog
+            {
+                XamlRoot = Area.XamlRoot,
+                Title = "Remove an attached file",
+                Content = list,
+                PrimaryButtonText = "Remove",
+                CloseButtonText = "Cancel",
+                DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
+            };
+            var result = await card.ShowAsync();
+            int index = list.SelectedIndex;
+            if (result == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary && index >= 0)
+            {
+                Commit("a file chosen to remove", open => open.Detach(index));
+            }
+        }
+        Area.Focus(FocusState.Programmatic);
     }
 
     // What a person did to a control, carried to the window, and then what it owes: the controls

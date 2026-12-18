@@ -71,35 +71,12 @@ impl Host {
         }
     }
 
-    /// A list of the attached files' names, whose choice is removed.
+    /// [`choose_a_file_to_remove`] over `names`; the choice is `Edit::Detach`.
     fn choose_a_file_to_remove(&self, names: &[String]) {
-        let dialog = gtk4::Window::new();
-        dialog.set_title(Some(Files::Detach.title()));
-        dialog.set_modal(true);
-        dialog.set_transient_for(Some(&self.ui.window));
-        let column = framed();
-        let offered: Vec<&str> = names.iter().map(String::as_str).collect();
-        let list = gtk4::DropDown::from_strings(&offered);
-        column.append(&gtk4::Label::new(Some("The file to remove:")));
-        column.append(&list);
-        let names = names.to_vec();
         let me = self.me.clone();
-        let remove = gtk4::Button::with_label("Remove");
-        let dialogue = dialog.clone();
-        remove.connect_clicked(move |_| {
-            let chosen = usize::try_from(list.selected())
-                .ok()
-                .and_then(|index| names.get(index));
-            if let Some(name) = chosen {
-                let command = attaching::detach(name);
-                with(&me, |host| host.dispatch(command));
-            }
-            dialogue.close();
+        choose_a_file_to_remove(self.ui.window.upcast_ref(), names, move |name| {
+            with(&me, |host| host.dispatch(attaching::detach(&name)));
         });
-        column.append(&buttons(&dialog, &remove));
-        dialog.set_child(Some(&column));
-        closes_on_escape(&dialog);
-        dialog.present();
     }
 
     /// One pointer event at `at`, in device pixels, offered to the gesture first: answers whether
@@ -239,6 +216,43 @@ pub(crate) fn choose_a_file_to_attach(
             chosen(path);
         }
     });
+}
+
+/// A list of `names`, the attached files `viewer_host::attaching::names_of` listed, whose choice
+/// is handed to `chosen`, which sends `Edit::Detach` (ADRs 4147, 8493).
+///
+/// Both GTK windows put up this one: the in-process window over its viewer's list, the confined
+/// window over its worker's.
+pub(crate) fn choose_a_file_to_remove(
+    parent: &gtk4::Window,
+    names: &[String],
+    chosen: impl Fn(String) + 'static,
+) {
+    let dialog = gtk4::Window::new();
+    dialog.set_title(Some(Files::Detach.title()));
+    dialog.set_modal(true);
+    dialog.set_transient_for(Some(parent));
+    let column = framed();
+    let offered: Vec<&str> = names.iter().map(String::as_str).collect();
+    let list = gtk4::DropDown::from_strings(&offered);
+    column.append(&gtk4::Label::new(Some("The file to remove:")));
+    column.append(&list);
+    let names = names.to_vec();
+    let remove = gtk4::Button::with_label("Remove");
+    let dialogue = dialog.clone();
+    remove.connect_clicked(move |_| {
+        let name = usize::try_from(list.selected())
+            .ok()
+            .and_then(|index| names.get(index));
+        if let Some(name) = name {
+            chosen(name.clone());
+        }
+        dialogue.close();
+    });
+    column.append(&buttons(&dialog, &remove));
+    dialog.set_child(Some(&column));
+    closes_on_escape(&dialog);
+    dialog.present();
 }
 
 /// A `GtkTextView` on `text`, what a free text annotation says now; what is in it when OK is

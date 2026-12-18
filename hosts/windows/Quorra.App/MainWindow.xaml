@@ -15,6 +15,7 @@
         <StackPanel Grid.Row="0" Orientation="Horizontal">
             <Button x:Name="PermissionsButton" Content="Permissions" Margin="8,4" />
             <Button x:Name="AttachButton" Content="Attach a file to a page…" Margin="8,4" Click="OnAttachToPage" />
+            <Button x:Name="DetachButton" Content="Remove an attached file…" Margin="8,4" Click="OnRemoveAttached" />
         </StackPanel>
         <NavigationView x:Name="Navigation" Grid.Row="1" IsPaneOpen="False"
             PaneDisplayMode="Left" IsSettingsVisible="True" ItemInvoked="NavigationInvoked" IsBackButtonVisible="Collapsed"

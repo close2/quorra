@@ -19,7 +19,11 @@
 //!
 //! **Where the attachment is asked for.** The in-process windows offer "Attach a file to a page…"
 //! in their Edit menu and bind no key to it (ADR 4147). This window has no menu bar, so the same
-//! two entries, by the same labels, are offered on the page's secondary press (ADR 8429).
+//! entries, by the same labels, are offered on the page's secondary press (ADR 8429), and with
+//! them the third, "Remove an attached file…", whose list is the worker's `Query::Attachments`
+//! answer named by `viewer_host::attaching::names_of`, as the in-process list is (ADR 8493). The
+//! removal is `Edit::Detach`, which takes a file out of §7.7.4's tree; the file §12.5.6.15's
+//! annotation in the document carries is refused by name by the worker's core, as in process.
 //!
 //! [`Heard`]: super::Heard
 //! [`Batch::free_texts`]: super::courier::Batch::free_texts
@@ -49,6 +53,9 @@ pub(super) struct Typing {
     /// A press at a point not yet asked about, in device and logical pixels, and whether its
     /// release has come too: played once the answer crosses.
     press_waiting: Option<Waiting>,
+    /// A person asked to remove an attached file: `Query::Attachments` goes with every exchange
+    /// until one answers it, and the list is put up from that answer (ADR 8493).
+    pub(super) removal_owed: bool,
 }
 
 /// A press waiting for an answer: its point in device and logical pixels, and whether its release
@@ -65,9 +72,18 @@ impl ConfinedWindow {
         self.mark();
     }
 
-    /// The points `Query::FreeTextAt` is asked about with the next exchange.
+    /// The point of a press waiting for the worker's answer about it, outside `e`'s mode.
+    pub(super) fn typing_press_waiting(&self) -> Option<(f32, f32)> {
+        self.arranging.typing.press_waiting.map(|(at, _, _)| at)
+    }
+
+    /// The points `Query::FreeTextAt` is asked about with the next exchange: the pointer's is the
+    /// waiting press's where one waits, for [`ConfinedWindow::asked_point`]'s reason.
     pub(super) fn free_texts_asked(&self) -> Vec<(f32, f32)> {
-        let pointer = self.pointer.filter(|_| self.arranging.typing.wrote);
+        let pointer = self
+            .typing_press_waiting()
+            .or(self.pointer)
+            .filter(|_| self.arranging.typing.wrote);
         self.arranging
             .typing
             .editor_owed_at
@@ -127,6 +143,12 @@ impl ConfinedWindow {
     /// What an exchange answered that the gesture waited for: the editor owed on a rectangle just
     /// drawn, and a press that waited for its point's answer.
     pub(super) fn after_the_answers(&mut self) {
+        if self.arranging.typing.removal_owed
+            && let Some(names) = self.heard.detachable()
+        {
+            self.arranging.typing.removal_owed = false;
+            self.choose_a_file_to_remove(&names);
+        }
         if let Some(middle) = self.arranging.typing.editor_owed_at
             && self.heard.asked_free_text_at(middle)
         {
@@ -165,6 +187,17 @@ impl ConfinedWindow {
         });
     }
 
+    /// One of the file entries chosen: the shared chooser for the two that attach, the worker's
+    /// list for the one that removes.
+    pub(super) fn ask_for_files(&mut self, files: Files) {
+        match files {
+            Files::AttachToDocument | Files::AttachToPage => {
+                self.choose_a_file_to_attach(files == Files::AttachToPage);
+            }
+            Files::Detach => self.ask_for_removal(),
+        }
+    }
+
     /// One of the two attach entries chosen: the shared chooser, opening beside the document.
     fn choose_a_file_to_attach(&self, to_page: bool) {
         let me = self.me.clone();
@@ -177,6 +210,35 @@ impl ConfinedWindow {
                     && let Ok(mut this) = this.try_borrow_mut()
                 {
                     this.attach_chosen(&path, to_page);
+                }
+            },
+        );
+    }
+
+    /// "Remove an attached file…": the worker's list is asked for with the next exchange, which
+    /// [`Self::after_the_answers`] puts up.
+    pub(super) fn ask_for_removal(&mut self) {
+        self.arranging.typing.removal_owed = true;
+        self.reask = true;
+        self.send_held();
+    }
+
+    /// The list a removal is chosen from, as the worker answered it: the shared dialogue, whose
+    /// choice is `Edit::Detach`, or the in-process window's sentence where there is nothing in it.
+    fn choose_a_file_to_remove(&mut self, names: &[String]) {
+        if names.is_empty() {
+            self.say(attaching::NOTHING_TO_DETACH);
+            return;
+        }
+        let me = self.me.clone();
+        crate::host::annotating::choose_a_file_to_remove(
+            self.window.upcast_ref(),
+            names,
+            move |name| {
+                if let Some(this) = me.upgrade()
+                    && let Ok(mut this) = this.try_borrow_mut()
+                {
+                    this.dispatch(attaching::detach(&name));
                 }
             },
         );
@@ -197,17 +259,14 @@ impl ConfinedWindow {
         }
     }
 
-    /// The page's secondary press offers the two attach entries, by the labels the in-process
-    /// windows' Edit menu gives them (ADR 4147).
+    /// The page's secondary press offers the Edit menu's three file entries, by the labels the
+    /// in-process windows give them (ADRs 4147, 8493).
     pub(super) fn offer_files(this: &Rc<RefCell<Self>>, area: &gtk4::DrawingArea) {
         let popover = gtk4::Popover::new();
         popover.set_parent(area);
         popover.set_has_arrow(false);
         let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        for (files, to_page) in [
-            (Files::AttachToDocument, false),
-            (Files::AttachToPage, true),
-        ] {
+        for files in [Files::AttachToDocument, Files::AttachToPage, Files::Detach] {
             let label = viewer_host::menu::ENTRIES
                 .iter()
                 .find(|entry| entry.does == viewer_host::menu::Does::Files(files))
@@ -218,9 +277,9 @@ impl ConfinedWindow {
             button.connect_clicked(move |_| {
                 shown.popdown();
                 if let Some(this) = me.upgrade()
-                    && let Ok(this) = this.try_borrow()
+                    && let Ok(mut this) = this.try_borrow_mut()
                 {
-                    this.choose_a_file_to_attach(to_page);
+                    this.ask_for_files(files);
                 }
             });
             column.append(&button);

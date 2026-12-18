@@ -2708,6 +2708,14 @@ int32_t quorra_window_set_free_text(quorra_window *window, const char *text);
  * where `to_page` carried to the next press on the page, which puts §12.5.6.15's annotation there.
  * A path that names no file to attach is owed as a sentence (ADRs 4147, 8430). */
 int32_t quorra_window_attach_chosen(quorra_window *window, const char *path, bool to_page);
+/* "Remove an attached file…": the names a removal is chosen from, kept by the window, and their
+ * count; none is said as a sentence and counted zero. Each name by the two-call idiom
+ * (QUORRA_OUT_OF_RANGE past them); quorra_window_detach removes the one at `index` and closes the
+ * offer, QUORRA_NO_ANSWER where nothing is offered (ADR 8494). */
+int32_t quorra_window_offer_detach(quorra_window *window, size_t *count);
+int32_t quorra_window_detachable_name(const quorra_window *window, size_t index, char *out,
+                                      size_t cap, size_t *needed);
+int32_t quorra_window_detach(quorra_window *window, size_t index);
 int32_t quorra_window_held_annotation(const quorra_window *window, uint32_t *number,
                                       uint16_t *generation, float *quad);
 /* §12.9's traced path while measuring, flat x, y pairs in device pixels of the viewport; none

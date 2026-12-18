@@ -885,6 +885,7 @@ impl ConfinedWindow {
             screens: self.screens_asked.clone(),
             holding: self.holding(),
             free_texts: Vec::new(),
+            attachments: false,
             dirty: false,
             panels: false,
             reading: false,
@@ -977,6 +978,7 @@ impl ConfinedWindow {
         let screens = self.screens_held_up();
         let holding = self.holding();
         let free_texts = self.free_texts_asked();
+        let pointer = self.asked_point();
         let Some(worker) = self.worker.as_mut() else {
             return;
         };
@@ -987,7 +989,7 @@ impl ConfinedWindow {
         let batch = Batch {
             commands: std::mem::take(&mut self.held),
             needle: self.needle.clone(),
-            pointer: self.pointer,
+            pointer,
             dirty: self.dirty,
             panels: std::mem::take(&mut self.side.wanted),
             reading: std::mem::take(&mut self.speaking.wanted),
@@ -998,6 +1000,7 @@ impl ConfinedWindow {
             screens: screens.clone(),
             holding,
             free_texts,
+            attachments: self.arranging.typing.removal_owed,
         };
         if worker.asks.send(batch).is_err() {
             // The courier has ended; what it said on the way out is in `told`, and `look` takes it.

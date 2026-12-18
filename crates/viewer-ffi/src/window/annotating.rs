@@ -9,6 +9,12 @@
 //! own: an editor, owed as `QUORRA_OWED_FREE_TEXT` on what the annotation says and answered with
 //! `quorra_window_set_free_text`, and a file chooser, whose path `quorra_window_attach_chosen`
 //! reads — once, here, under `viewer_host::attaching`'s limit, as the toolkit windows read theirs.
+//!
+//! **A removal is offered as a list the window keeps** (ADR 8494): `quorra_window_offer_detach`
+//! builds it with `viewer_host::attaching::detachable`, the construction every window's list is,
+//! and the caller's dialogue reads the names and answers with a position, so the name removed is
+//! the one the person was shown. `Edit::Detach` takes it out of §7.7.4's tree; a file §12.5.6.15's
+//! annotation in the document carries is refused by name by the core, as in every window.
 
 use std::path::Path;
 
@@ -95,5 +101,47 @@ impl Window {
             Ok(chosen) => self.dispatch(chosen.into_command(viewer_core::AttachHome::Document)),
         }
         self.settle();
+    }
+
+    /// "Remove an attached file…": the names the removal is chosen from, kept for
+    /// [`Self::detach_offered`] and their count answered. None is the in-process windows'
+    /// sentence, said, and a count of zero (ADR 8494).
+    pub fn offer_detach(&mut self) -> usize {
+        self.shown.offered_removal = attaching::detachable(&self.state.viewer);
+        if self.shown.offered_removal.is_empty() {
+            self.say(attaching::NOTHING_TO_DETACH);
+            self.settle();
+        }
+        self.shown.offered_removal.len()
+    }
+
+    /// The name at `index` of what [`Self::offer_detach`] offered.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the names offered.
+    pub fn detachable(&self, index: usize) -> Result<&str, Status> {
+        self.shown
+            .offered_removal
+            .get(index)
+            .map(String::as_str)
+            .ok_or(Status::OutOfRange)
+    }
+
+    /// The file at `index` of what [`Self::offer_detach`] offered, taken out of the document as
+    /// `Edit::Detach` — §7.7.4's tree, at the next save §7.5.6's update — and the offer closed.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where nothing is offered, [`Status::OutOfRange`] past the names.
+    pub fn detach_offered(&mut self, index: usize) -> Result<(), Status> {
+        if self.shown.offered_removal.is_empty() {
+            return Err(Status::NoAnswer);
+        }
+        let name = self.detachable(index)?.to_owned();
+        self.shown.offered_removal.clear();
+        self.dispatch(attaching::detach(&name));
+        self.settle();
+        Ok(())
     }
 }

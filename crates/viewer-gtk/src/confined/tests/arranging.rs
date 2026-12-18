@@ -214,11 +214,9 @@ fn a_note_is_held_moved_and_deleted_through_the_worker() {
 
     press_key(&window, gtk4::gdk::Key::Delete);
     assert_eq!(window.borrow().arranging.annotating.held(), None);
-    answered(&window, "deleted the note", |window| {
-        window
-            .heard
-            .asked_what_is_held_at(window.pointer.unwrap_or_default())
-    });
+    // The delete's own exchange, which the test sent, and not an answer about the window's pointer,
+    // which a crossing from the display may have taken away meanwhile (ADR 8495).
+    super::filling::settled(&window);
     let moved_middle = (middle.0 + 30.0, middle.1 + 12.0);
     hovered(
         &window,
@@ -285,4 +283,37 @@ fn a_corner_dragged_resizes_through_the_worker_as_in_process() {
     answered(&window, "answered where the resized note is", |window| {
         quad(&window.heard).is_some_and(|quad| agree(bounds(quad), expected))
     });
+}
+
+/// **A press waiting for its answer has its own point asked, whatever the display does
+/// meanwhile** (ADR 8495): a press on the note while the worker is busy waits, a leave from the
+/// display then forgets the pointer's point — another window opening over this one, as a run of
+/// tests on one display does — and the batch that goes when the worker is free still asks about
+/// the press's point, so the press holds the note rather than waiting for a motion nobody makes.
+#[gtk4::test]
+fn a_waiting_press_is_answered_after_the_display_takes_the_pointer_away() {
+    let (window, _viewer, (left, top, right, bottom)) = arranging("arranging-left");
+    let middle = (f32::midpoint(left, right), f32::midpoint(top, bottom));
+    answered(&window, "answered the opening", |_| true);
+    // A motion elsewhere puts a batch out, so the press that follows cannot go at once.
+    pointer(&window, (left - 30.0, top - 30.0), PointerAction::Moved);
+    assert!(
+        window
+            .borrow()
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.busy)
+    );
+    pointer(&window, middle, PointerAction::Pressed);
+    pointer(&window, middle, PointerAction::Released);
+    assert!(
+        window.borrow().arranging.press_waiting.is_some(),
+        "the press waits"
+    );
+    window.borrow_mut().left();
+    assert_eq!(window.borrow().pointer, None);
+    answered(&window, "held the note after the pointer left", |window| {
+        window.arranging.press_waiting.is_none()
+    });
+    assert_eq!(window.borrow().arranging.annotating.held(), Some(NOTE));
 }

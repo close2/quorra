@@ -162,3 +162,61 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
         "a file for the document is filed in its tree at once"
     );
 }
+
+/// **A removal is offered as the window's list and answered by position** (ADR 8494): the names
+/// offered are the ones an in-process viewer given the same edit lists, a position past them is
+/// out of range, the one chosen is `Edit::Detach` — after which the window's list is the in-process
+/// viewer's again, empty — and an offer with nothing to remove is said and counts zero.
+#[test]
+fn an_attached_file_is_removed_through_the_window_as_in_process() {
+    let mut window = opened("detach");
+    assert_eq!(window.detach_offered(0), Err(Status::NoAnswer));
+    let filed = std::env::temp_dir().join(format!("quorra-removed-{}.txt", std::process::id()));
+    std::fs::write(&filed, b"removed by the window\n").expect("the test's file writes");
+    window.attach_chosen(&filed, false);
+    // The witness: a second window's in-process viewer on the same page, given the same edits.
+    let mut witness = opened("detach-witness");
+    let in_process = &mut witness.state.viewer;
+    let chosen = viewer_host::attaching::read_to_attach(&filed).expect("the test's file reads");
+    let _ = std::fs::remove_file(&filed);
+    let _ = in_process
+        .handle(chosen.into_command(viewer_core::AttachHome::Document))
+        .count();
+    let expected = viewer_host::attaching::detachable(in_process);
+    assert_eq!(expected.len(), 1, "the in-process tree holds the file");
+
+    assert_eq!(window.offer_detach(), expected.len());
+    let offered: Vec<String> = (0..expected.len())
+        .map(|index| window.detachable(index).map(str::to_owned))
+        .collect::<Result<_, _>>()
+        .expect("each offered name reads");
+    assert_eq!(offered, expected, "the window offers the in-process list");
+    assert_eq!(window.detachable(expected.len()), Err(Status::OutOfRange));
+    assert_eq!(
+        window.detach_offered(expected.len()),
+        Err(Status::OutOfRange)
+    );
+    window
+        .detach_offered(0)
+        .expect("the offered file is removed");
+    for name in &expected {
+        let _ = in_process
+            .handle(viewer_core::Command::Edit(viewer_core::Edit::Detach {
+                name: name.clone(),
+            }))
+            .count();
+    }
+    assert_eq!(
+        viewer_host::attaching::detachable(&window.state.viewer),
+        viewer_host::attaching::detachable(in_process),
+    );
+    assert_eq!(
+        window.detach_offered(0),
+        Err(Status::NoAnswer),
+        "the offer closed"
+    );
+
+    let _ = window.take_owed();
+    assert_eq!(window.offer_detach(), 0);
+    assert!(said(&mut window).contains(viewer_host::attaching::NOTHING_TO_DETACH));
+}

@@ -355,6 +355,25 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void AttachChosen(string path, bool toPage) =>
         Library.Check("quorra_window_attach_chosen", Native.quorra_window_attach_chosen(handle, path, toPage));
 
+    /// <summary>"Remove an attached file…": the names the library offers a removal from, kept by it, read in its order; none is said by the library and is an empty list (ADR 8494).</summary>
+    internal IReadOnlyList<string> OfferDetach()
+    {
+        nuint count = 0;
+        Library.Check("quorra_window_offer_detach", Native.quorra_window_offer_detach(handle, &count));
+        var names = new List<string>(checked((int)count));
+        for (nuint at = 0; at < count; at++)
+        {
+            nuint index = at;
+            names.Add(Library.ReadText("quorra_window_detachable_name",
+                (into, cap, needed) => Native.quorra_window_detachable_name(handle, index, into, cap, needed)));
+        }
+        return names;
+    }
+
+    /// <summary>The offered file at <paramref name="index"/> taken out of the document, and the offer closed (ADR 8494).</summary>
+    internal void Detach(int index) =>
+        Library.Check("quorra_window_detach", Native.quorra_window_detach(handle, checked((nuint)index)));
+
     /// <summary>The default answer to a FRESH_COPY record: the copy under the document's own handler is written beside the document (ADR 4219).</summary>
     internal void FreshCopy() =>
         Library.Check("quorra_window_fresh_copy", Native.quorra_window_fresh_copy(handle));

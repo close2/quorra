@@ -78,6 +78,22 @@ impl ConfinedWindow {
         }
     }
 
+    /// The point the next exchange asks the pointer's questions about: a waiting press's, where
+    /// one waits, else the pointer's (ADR 8495).
+    ///
+    /// **A waiting press owns its question.** The press waits until the worker has answered about
+    /// its point, and the display may send the page area a leave meanwhile — another window opening
+    /// over this one, a pointer grab — which forgets the pointer's point. Asking about the pointer
+    /// then asks about nothing, and the press would wait until the next motion over the page; a
+    /// press's point is where the person pressed whatever the display did after.
+    pub(super) fn asked_point(&self) -> Option<(f32, f32)> {
+        self.arranging
+            .press_waiting
+            .map(|(at, _)| at)
+            .or_else(|| self.typing_press_waiting())
+            .or(self.pointer)
+    }
+
     /// One pointer event in `e`'s mode, at `at` in device pixels of the viewport.
     pub(super) fn arrange(&mut self, at: (f32, f32), action: PointerAction) {
         if let Some((_, released)) = &mut self.arranging.press_waiting {

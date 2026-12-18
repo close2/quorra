@@ -14,6 +14,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query};
 use viewer_host::answering::Answering;
+use viewer_host::attaching::{self, Files};
 
 use super::arranging::{a_page_with_a_note, agree, bounds, hovered, pointer, press_key};
 use super::pointer::{both_sides, on_page_one};
@@ -217,4 +218,62 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_worker() {
         "{:?} against {placed:?}",
         bounds(quad)
     );
+}
+
+/// **A file filed in the document is removed from the worker's list as from the in-process
+/// viewer's** (ADR 8493): "Remove an attached file…" asks the worker for §7.7.4's tree with an
+/// exchange, the shared dialogue lists exactly the names the in-process viewer's list gives, and
+/// its Remove sends `Edit::Detach`, after which the worker lists what the in-process viewer given
+/// the same edit lists — nothing — and the window says so as the in-process window does.
+#[gtk4::test]
+fn an_attached_file_is_removed_through_the_worker_as_in_process() {
+    let path = written("annotating-detach", &a_page_with_a_note());
+    let (window, mut viewer) = both_sides(&path);
+    let file = std::env::temp_dir().join(format!(
+        "viewer-gtk-confined-{}-filed.txt",
+        std::process::id()
+    ));
+    std::fs::write(&file, b"filed across the pipe\n").expect("the test's file writes");
+    window.borrow_mut().attach_chosen(&file, false);
+    let chosen = attaching::read_to_attach(&file).expect("the test's file reads");
+    let _ = std::fs::remove_file(&file);
+    let _ = viewer
+        .handle(chosen.into_command(AttachHome::Document))
+        .count();
+    let expected = attaching::detachable(&viewer);
+    assert_eq!(expected.len(), 1, "the in-process tree holds the file");
+
+    window.borrow_mut().ask_for_files(Files::Detach);
+    let shown = dialogue(&window, Files::Detach.title());
+    let list = descendant::<gtk4::DropDown>(shown.upcast_ref(), &|_| true)
+        .expect("the dialogue lists the files");
+    let offered: Vec<String> =
+        list.model()
+            .and_downcast::<gtk4::StringList>()
+            .map_or_else(Vec::new, |names| {
+                (0..names.n_items())
+                    .filter_map(|index| names.string(index).map(String::from))
+                    .collect()
+            });
+    assert_eq!(offered, expected, "the worker's list is the in-process one");
+    descendant::<gtk4::Button>(shown.upcast_ref(), &|button| {
+        button.label().as_deref() == Some("Remove")
+    })
+    .expect("the dialogue's Remove")
+    .emit_clicked();
+    let _ = viewer
+        .handle(Command::Edit(Edit::Detach {
+            name: expected.first().cloned().unwrap_or_default(),
+        }))
+        .count();
+    assert_eq!(attaching::detachable(&viewer), Vec::<String>::new());
+
+    window.borrow_mut().ask_for_files(Files::Detach);
+    super::turn_until(&window, "said there is nothing to remove", |window| {
+        window
+            .said
+            .as_deref()
+            .is_some_and(|said| said.contains(attaching::NOTHING_TO_DETACH))
+    });
+    assert!(!window.borrow().arranging.typing.removal_owed);
 }

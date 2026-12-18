@@ -34,6 +34,9 @@ pub(super) struct Shown {
     /// The free text annotation whose editor the window owes or the caller has up, which
     /// `quorra_window_set_free_text` names back (ADR 8430).
     pub(super) typing_into: Option<ObjectId>,
+    /// The names `quorra_window_offer_detach` offered, which `quorra_window_detach` chooses from by
+    /// position (ADR 8494).
+    pub(super) offered_removal: Vec<String>,
     /// The controls placed over the page, by the two names that identify one between two frames:
     /// the field's qualified name and its widget, as `viewer-qt`'s `Placement::key` names them.
     controls: Vec<(pdf_model::view::QualifiedName, ObjectId)>,

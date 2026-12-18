@@ -19,6 +19,7 @@ use std::path::Path;
 
 use viewer_core::{Answer, AttachHome, Command, Edit, Query, Viewer};
 
+use crate::panel::ListedFile;
 use crate::policy::CHOSEN_FILE_LIMIT;
 
 /// Which of the window's three file commands a person chose from its menu.
@@ -129,13 +130,25 @@ pub fn read_to_attach(path: &Path) -> Result<Chosen, String> {
 /// All of them, including one a page's own annotation carries in the file: the core is what knows
 /// which of them `Edit::Detach` can reach, and it says so by name for the one it cannot
 /// (`viewer_core::Edit::Detach`), which is better than a list that hides a file a person can see in
-/// the panel.
+/// the panel. The list is [`names_of`] over the viewer's answer, as it is over a confined worker's.
 #[must_use]
 pub fn detachable(viewer: &Viewer) -> Vec<String> {
     match viewer.query(Query::Attachments) {
-        Answer::Attachments(files) => files.into_iter().map(|file| file.name).collect(),
+        Answer::Attachments(files) => names_of(&files),
         _ => Vec::new(),
     }
+}
+
+/// The names a removal is chosen from, out of `files` as some viewer listed them: each file's
+/// §7.7.4 tree key, which is what `viewer_core::Edit::Detach` names, in the listed order.
+///
+/// One construction for every window (ADR 8493): the in-process viewer's `Query::Attachments`
+/// answer and a confined worker's carry the same keys in different types, and both are a
+/// [`ListedFile`], so the list a person chooses from is built once, here, whatever side of a pipe
+/// the document is on.
+#[must_use]
+pub fn names_of<A: ListedFile>(files: &[A]) -> Vec<String> {
+    files.iter().map(|file| file.key().to_owned()).collect()
 }
 
 /// What the window says where a person asked to remove a file and the document has none.

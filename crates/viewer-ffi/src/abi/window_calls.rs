@@ -2143,6 +2143,66 @@ pub unsafe extern "C" fn quorra_window_attach_chosen(
     }
 }
 
+/// "Remove an attached file…" (ADRs 4147, 8494): the names a removal is chosen from, as
+/// `viewer_host::attaching::detachable` lists them for every window, kept by the window and their
+/// count written to `count`. None is said, as the toolkit windows say it, and a count of zero.
+///
+/// # Safety
+///
+/// See the module documentation. `count` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_offer_detach(
+    window: *mut Window,
+    count: *mut usize,
+) -> c_int {
+    let (Some(window), Some(count)) = (window.as_mut(), count.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *count = window.offer_detach();
+    Status::Ok.code()
+}
+
+/// The name at `index` of what [`quorra_window_offer_detach`] offered, by the two-call idiom.
+/// `QUORRA_OUT_OF_RANGE` past them.
+///
+/// # Safety
+///
+/// See the module documentation. `out` is writable for `cap` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_detachable_name(
+    window: *const Window,
+    index: usize,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(window) = window.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match window.detachable(index) {
+        Ok(name) => copy_out(name, out, cap, needed),
+        Err(status) => status.code(),
+    }
+}
+
+/// The file at `index` of what [`quorra_window_offer_detach`] offered, taken out of the document
+/// as `viewer_core::Edit::Detach`, and the offer closed (ADR 8494). `QUORRA_NO_ANSWER` where
+/// nothing is offered, `QUORRA_OUT_OF_RANGE` past the names.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_detach(window: *mut Window, index: usize) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    match window.detach_offered(index) {
+        Ok(()) => Status::Ok.code(),
+        Err(status) => status.code(),
+    }
+}
+
 /// §12.9's traced path while measuring, in device pixels of the viewport as flat `x, y` pairs,
 /// drawn over the page on a repaint whose marks changed; none while the mode is off (ADR 2168).
 /// Two-call idiom over `float`s: `needed` is twice the points.

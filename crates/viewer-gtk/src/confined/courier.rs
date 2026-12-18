@@ -84,6 +84,9 @@ pub(crate) struct Batch {
     /// rectangle just drawn, whose annotation the editor is put up on, and the pointer's point once
     /// this window has made a free text annotation a press could type into again (ADR 8429).
     pub free_texts: Vec<(f32, f32)>,
+    /// Whether `Query::Attachments` is asked after the commands, for the list a removal is chosen
+    /// from (ADR 8493).
+    pub attachments: bool,
 }
 
 /// What a batch asks about an annotation a person takes hold of (ADR 8397).

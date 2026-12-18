@@ -44,6 +44,7 @@ use viewer_core::{
     PopupWindow, Query, Selected,
 };
 use viewer_host::answering::Answering;
+use viewer_host::attaching;
 use viewer_host::panel::{ListedFile, PanelRow};
 
 use super::courier::{Batch, Hold};
@@ -93,6 +94,9 @@ pub(crate) struct Heard {
     /// [`Query::FreeTextAt`] at each point the batch asked about, and the annotation this session
     /// added there with what it says, where there is one (ADR 8429).
     free_texts: Vec<FreeTextAt>,
+    /// [`Query::Attachments`], asked alone where the batch wanted the list a removal is chosen
+    /// from (ADR 8493).
+    attached: Option<Vec<Listed>>,
 }
 
 /// One point [`Query::FreeTextAt`] was asked about, and its answer.
@@ -244,6 +248,14 @@ pub(crate) struct Panels {
     collection: Option<Arranged>,
 }
 
+/// §7.11.4's embedded files as the worker lists them, without their streams.
+fn listed(confined: &mut Confined) -> Result<Vec<Listed>, ConfinedError> {
+    Ok(match confined.query(Query::Attachments)? {
+        Reply::Attachments(files) => files.into_iter().map(Listed).collect(),
+        _ => Vec::new(),
+    })
+}
+
 impl Panels {
     /// Asks the four questions, and the files panel's three.
     ///
@@ -271,10 +283,7 @@ impl Panels {
             } => (*information, metadata),
             _ => (pdf_model::metadata::Information::default(), None),
         };
-        let files = match confined.query(Query::Attachments)? {
-            Reply::Attachments(files) => files.into_iter().map(Listed).collect(),
-            _ => Vec::new(),
-        };
+        let files = listed(confined)?;
         let external = match confined.query(Query::ExternalFiles)? {
             Reply::ExternalFiles(external) => external,
             _ => Vec::new(),
@@ -529,7 +538,6 @@ impl Heard {
             })
             .collect::<Result<_, ConfinedError>>()?;
         let screens = Self::screens(confined, &batch.screens)?;
-        let free_texts = Self::free_texts(confined, &batch.free_texts)?;
         Ok(Self {
             selected,
             found,
@@ -546,7 +554,8 @@ impl Heard {
             miniatures,
             previews,
             screens,
-            free_texts,
+            free_texts: Self::free_texts(confined, &batch.free_texts)?,
+            attached: batch.attachments.then(|| listed(confined)).transpose()?,
         })
     }
 
@@ -677,6 +686,11 @@ impl Heard {
     /// was, a press there cannot yet be told from a press on the page (ADR 8429).
     pub(crate) fn asked_free_text_at(&self, at: (f32, f32)) -> bool {
         self.free_texts.iter().any(|(asked, _)| *asked == at)
+    }
+
+    /// The names a removal is chosen from, where this exchange asked for them (ADR 8493).
+    pub(crate) fn detachable(&self) -> Option<Vec<String>> {
+        self.attached.as_deref().map(attaching::names_of)
     }
 
     /// The selected text, where anything is selected.
@@ -888,6 +902,7 @@ mod tests {
             previews: Vec::new(),
             screens: Vec::new(),
             free_texts: Vec::new(),
+            attached: None,
         };
         let Answer::Selected(selected) = heard.query(Query::Selection) else {
             panic!("a held selection is answered");
