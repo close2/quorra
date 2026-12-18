@@ -301,7 +301,7 @@ pub fn spool_granted(
         let viewer_core::Answer::PrintPage(printed) =
             viewer.query(viewer_core::Query::PrintPage(index))
         else {
-            notes.push(format!("page {number} is not this document's to print"));
+            notes.push(crate::printing::not_to_print(index));
             continue;
         };
         notes.extend(printed.reports.iter().cloned());

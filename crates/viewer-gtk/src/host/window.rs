@@ -11,7 +11,7 @@ use viewer_core::{Command, PageTarget, Zoom};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::panel::Tab;
 
-use super::commands::{MENU_ACTIONS as COMMAND_ACTIONS, command_menus};
+use super::commands::command_bar;
 use super::find::find_bar;
 use super::input::listen;
 use super::panels::notebook_page;
@@ -466,9 +466,16 @@ pub(super) fn build_window(
     // The key table's commands, by name, ahead of everything else on the bar: a command reached
     // only by a key a person must already know is one most never find, and a layout that writes
     // another script reached none (review 2392-Q10, ADR 4140).
-    let (commands, command_actions) = command_menus(me);
-    window.insert_action_group(COMMAND_ACTIONS, Some(&command_actions));
+    // Empty until page one is on the screen (`super::commands::furnish`, ADR 8632); a pointer
+    // that reaches the header first furnishes it then.
+    let commands = command_bar();
     bar.pack_start(&commands);
+    let reached = gtk4::EventControllerMotion::new();
+    let listener = me.clone();
+    reached.connect_enter(move |_, _, _| {
+        with(&listener, Host::furnish_the_command_menus);
+    });
+    bar.add_controller(reached);
     let menu = menu_button(me);
     bar.pack_end(&menu);
     window.set_titlebar(Some(&bar));

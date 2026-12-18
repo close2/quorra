@@ -144,29 +144,33 @@ impl App {
     /// under a two-page arrangement is the next spread's second page. The thread wakes the loop when it ends, and
     /// the next rest takes the read in; a read cancelled meanwhile is dropped by the core.
     pub(crate) fn read_ahead_while_idle(&mut self) {
-        if let Some(reading) = self.reading_ahead.take_if(|reading| reading.is_finished()) {
-            match reading.join() {
-                Ok(read) => {
-                    let page = read.page();
-                    let kept = self.viewer.read_ahead_done(read);
-                    // A page kept leaves the frame's one read spent on something, so the next
-                    // spread's second page may follow it at once (ADR 4245).
-                    if kept {
-                        self.read_ahead_at = None;
-                    }
-                    self.trace.say(
-                        Topic::Frames,
-                        format_args!(
-                            "page {} read ahead, {}",
-                            page.saturating_add(1),
-                            if kept { "kept" } else { "dropped" }
-                        ),
-                    );
+        if let Some((page, reading)) = self
+            .reading_ahead
+            .take_if(|(_, reading)| reading.is_finished())
+        {
+            if let Ok(read) = reading.join() {
+                let kept = self.viewer.read_ahead_done(read);
+                // A page kept leaves the frame's one read spent on something, so the next
+                // spread's second page may follow it at once (ADR 4245).
+                if kept {
+                    self.read_ahead_at = None;
                 }
-                Err(_) => self.trace.say(
+                self.trace.say(
+                    Topic::Frames,
+                    format_args!(
+                        "page {} read ahead, {}",
+                        page.saturating_add(1),
+                        if kept { "kept" } else { "dropped" }
+                    ),
+                );
+            } else {
+                // Said in the terminal this program prints to, as the other hosts' windows say it
+                // (review 2470-V13, ADR 8634); only an unwinding build reaches this arm.
+                self.trace.say(
                     Topic::Frames,
                     format_args!("the read ahead's thread panicked; nothing is kept of it"),
-                ),
+                );
+                println!("note: {}", viewer_host::loading::read_ahead_stopped(page));
             }
         }
         if self.reading_ahead.is_some()
@@ -180,6 +184,7 @@ impl App {
         };
         self.read_ahead_at = Some(self.presents);
         let waker = self.waker.clone();
+        let page = read_ahead.page();
         let spawned = std::thread::Builder::new()
             .name("read-ahead".to_owned())
             .spawn(move || {
@@ -191,7 +196,7 @@ impl App {
                 read
             });
         match spawned {
-            Ok(reading) => self.reading_ahead = Some(reading),
+            Ok(reading) => self.reading_ahead = Some((page, reading)),
             Err(error) => self.trace.say(
                 Topic::Frames,
                 format_args!("no thread to read the next page ahead on: {error}"),

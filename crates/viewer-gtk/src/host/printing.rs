@@ -736,13 +736,8 @@ pub(crate) fn default_printer() -> viewer_host::Printer {
 /// What a job says where the document has more pages than GTK's operation can number.
 pub(crate) const TOO_MANY_PAGES: &str = "this document has more pages than a print job can name";
 
-/// What a job says of a page the viewer answered no print page for.
-pub(crate) fn not_to_print(page: usize) -> String {
-    format!(
-        "page {} is not this document's to print",
-        page.saturating_add(1)
-    )
-}
+/// What a job says of a page the viewer answered no print page for: the sentence every host says.
+pub(crate) use viewer_host::printing::not_to_print;
 
 /// What a job says where its losses could not be counted because the host was busy.
 const PRINT_NOT_COUNTED: &str = "nothing was printed: the window was busy, so the marks this job \

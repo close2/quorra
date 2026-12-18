@@ -50,12 +50,11 @@ fn the_tool_buttons_are_named_in_words() {
 /// entry shows the chord the table states for it in GTK's own words (review 2392-Q10, ADR 4140).
 #[gtk4::test]
 fn every_command_entry_is_an_action_with_its_chord() {
-    let (bar, actions) = command_menus(&Weak::new());
+    let (model, actions) = command_menus(&Weak::new());
     assert_eq!(
         actions.list_actions().len(),
         viewer_host::menu::ENTRIES.len()
     );
-    let model = bar.menu_model().expect("the bar has its model");
     assert_eq!(
         usize::try_from(model.n_items()).ok(),
         Some(viewer_host::menu::Heading::ALL.len())
@@ -70,6 +69,26 @@ fn every_command_entry_is_an_action_with_its_chord() {
         .find(|entry| matches!(entry.does, viewer_host::menu::Does::NullFontSubstitute))
         .expect("the null font toggle");
     assert_eq!(accelerator(toggle), None, "no key states the toggle");
+}
+
+/// **The command menus wait for page one** (review 2473-W06, ADR 8632): the window is built with
+/// the bar empty, and the first frame on the screen furnishes it with every heading.
+#[gtk4::test]
+fn the_command_menus_are_furnished_once_page_one_is_up() {
+    let host = a_window();
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let host = host.borrow();
+    let model = host
+        .ui
+        .commands
+        .menu_model()
+        .expect("the first frame furnished the bar");
+    assert_eq!(
+        usize::try_from(model.n_items()).ok(),
+        Some(viewer_host::menu::Heading::ALL.len())
+    );
+    let unfurnished = super::commands::command_bar();
+    assert!(unfurnished.menu_model().is_none(), "built empty");
 }
 
 /// The window's loop, turned until `done` holds or two minutes pass.

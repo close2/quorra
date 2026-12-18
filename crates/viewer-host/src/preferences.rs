@@ -65,10 +65,7 @@ impl Preferences {
     #[must_use]
     pub fn stated(words: &crate::ReaderWords) -> Self {
         Self {
-            author: words
-                .annotation_author
-                .clone()
-                .filter(|name| !name.is_empty()),
+            author: words.annotation_author.as_deref().and_then(label),
             memo: words.document_memo,
             typing: words.typing_language.clone(),
             moved: false,
@@ -128,7 +125,11 @@ impl Preferences {
     ///
     /// An empty name is no name, which is how the reader takes one back. A whitespace-only name is
     /// no name either, because Table 172's `/T` is "the text label that shall be displayed in the
-    /// title bar", and a blank label labels nothing.
+    /// title bar", and a blank label labels nothing. A control character inside the name — a line
+    /// feed, a tab — is a space, for the same clause: a title bar's label is one line, and the
+    /// name is carried to a host as one line of a record whose lines are its fields
+    /// (`QUORRA_OWED_PREFERENCES`), which a line feed inside it would split (review 2470-V10,
+    /// ADR 8633).
     ///
     /// # Errors
     ///
@@ -142,8 +143,7 @@ impl Preferences {
         memo: &str,
     ) -> Result<(Vec<Command>, String), crate::SettingError> {
         let bytes = crate::policy::document_memo(memo)?;
-        let author = Some(author.trim().to_owned()).filter(|name| !name.is_empty());
-        self.author = author;
+        self.author = label(author);
         self.memo = Some(bytes);
         self.moved = true;
         Ok((self.commands(), self.sentence()))
@@ -202,9 +202,55 @@ impl Preferences {
     }
 }
 
+/// `name` as Table 172's `/T` holds it: one line, its ends trimmed, and `None` where nothing is
+/// left. Every control character (Unicode's `Cc`) and the two line and paragraph separators
+/// (U+2028, U+2029) become a space, so a name typed or pasted with a line break keeps its words
+/// and loses the break.
+fn label(name: &str) -> Option<String> {
+    let line: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    Some(line.trim().to_owned()).filter(|name| !name.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A name is one line** (review 2470-V10, ADR 8633): a line feed, a tab or a line separator
+    /// in the name the dialogue or the command line gives becomes a space, so the record the host
+    /// reads back (`author`, a line feed, the budget) still has the budget on its second line, and
+    /// `/T` holds no break. A name of control characters alone is no name.
+    #[test]
+    fn a_name_with_a_line_break_is_one_line() {
+        let mut preferences = Preferences::default();
+        let (commands, _) = preferences.set("Ada\nReader", "8").expect("a budget");
+        assert_eq!(preferences.author_text(), "Ada Reader");
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::Author(Some(name)), _] if name == "Ada Reader"
+        ));
+        let record = format!("{}\n{}", preferences.author_text(), preferences.memo_text());
+        assert_eq!(record.lines().collect::<Vec<_>>(), ["Ada Reader", "8"]);
+        preferences
+            .set("Grace\tHopper\u{2028}\r", "8")
+            .expect("a budget");
+        assert_eq!(preferences.author_text(), "Grace Hopper");
+        preferences.set("\n\u{7}\t", "8").expect("a budget");
+        assert_eq!(preferences.author_text(), "");
+        let stated = Preferences::stated(&crate::ReaderWords {
+            annotation_author: Some("Ada\r\nReader".to_owned()),
+            ..crate::ReaderWords::default()
+        });
+        assert_eq!(stated.author_text(), "Ada  Reader");
+    }
 
     /// The dialogue's two fields reach the core as the command line's two words do (ADRs 4171,
     /// 4175, 4191): a name, and a budget read in mebibytes.

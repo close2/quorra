@@ -400,7 +400,9 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    over its certificates (`crates/pdf-signature/src/revocation.rs::worst`). A list from the
    certificate's own issuer that states an issuing distribution point, critical or not, and whose
    scope takes the certificate under no point says nothing about it
-   (`Undetermined::ScopedByDistributionPoint`, RFC 5280 section 6.3.3 (b)), and a store that repeats the same bytes is read
+   (`Undetermined::ScopedByDistributionPoint`, RFC 5280 section 6.3.3 (b)), and a delta list is set aside because
+   `use-deltas` is false here, said as `Undetermined::DeltaNotApplied` where nothing else answers (ADR 8629). The times the
+   report states for the signer's certificate come from those same lists, by the same section 6.3.3 (b) test (ADR 8630). A store that repeats the same bytes is read
    once (`Material::read`, ADR 3939). A certificate no material covers is `Revocation::Unknown`,
    never `Revocation::Good`; a `Revoked` does not need a fresh list, because a revocation is a
    statement its issuer made and an expiry window does not withdraw it (ADR 1067). Nothing here
@@ -454,7 +456,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
 `crates/pdf-signature/src/verdict.rs` (`Anchored::listed`), ADR 1039, ADR 1067, ADR 1071, ADR 2724,
-ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366 and ADR 8367. Redraw
+ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629 and ADR 8630. Redraw
 it when anything here opens a socket, when a default anchor set appears, when the store or its
 certificates start being read more than once per document, when the candidates stop being chosen
 by name before their bound or a cut search stops saying so, when name chaining stops being byte comparison, when the defaults the signer's path is

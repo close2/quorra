@@ -1068,6 +1068,32 @@ fn a_documents_title_reaches_the_title_bar_escaped() {
     );
 }
 
+/// **A page the core answers no print page for is said with its reason, as GTK's window says it**
+/// (review 2473-W08, ADR 8635): an index past the document's pages, during a granted job, is said
+/// in the status line and named in the job's last word by `viewer_host::printing::not_to_print`'s
+/// sentence, not as a bare "did not print".
+#[test]
+fn a_page_with_no_print_page_is_said_with_its_reason() {
+    let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
+    host.key(0x50, true, false);
+    assert!(
+        host.take_update().print_dialogue,
+        "the grant asks for a dialogue"
+    );
+    host.print_paper(595.0, 842.0, 300.0, 1, 1);
+    let past = 9_999;
+    assert_eq!(printed_page(&mut host, past), vec![0, 0], "no such page");
+    let reason = viewer_host::printing::not_to_print(past);
+    assert!(reason.starts_with("page 10000 did not print: "), "{reason}");
+    assert_eq!(host.status(), reason, "said as the page ended");
+    host.print_finish();
+    let last = host.status();
+    assert!(
+        last.contains(&reason),
+        "the job's last word gives the reason: {last:?}"
+    );
+}
+
 /// 2392-Q03: a page that did not print is named in the job's last word, not only in a status
 /// line the next page's sentence replaces — and that word goes through `Host::say`, so the
 /// terminal carries it too (ADR 4045, trap 5).

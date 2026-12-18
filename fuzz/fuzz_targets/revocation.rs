@@ -82,11 +82,13 @@ fuzz_target!(|data: &[u8]| {
         // name, and two the list cannot hold. The walk is bounded by `MAX_REVOKED_ENTRIES` and a
         // search that hits the bound must refuse rather than answer "not listed".
         // An indirect list attributes each entry to an authority by RFC 5280 section 5.3.3's
-        // `certificateIssuer`, so an entry it carries may be another issuer's and not the list
-        // issuer's; and a scope that will not read refuses the search.
-        let scope = list.scope();
-        let indirect =
-            !matches!(&scope, Ok(read) if read.as_ref().is_none_or(|read| !read.indirect));
+        // `certificateIssuer`, so an entry from the first that states one on may be another
+        // issuer's and not the list issuer's. Before it, the clause names the issuer: "If this
+        // extension is not present on the first entry in an indirect CRL, the certificate issuer
+        // defaults to the CRL issuer" — so those entries are the list issuer's in every list.
+        // A list that is not indirect is the list issuer's throughout. A scope that will not
+        // read refuses the search, which is the `Err` arm below.
+        let indirect = matches!(list.scope(), Ok(Some(read)) if read.indirect);
         for serial in [data, &[][..], &[0x01][..]] {
             if let Ok(Some(entry)) = list.entry_for(list.issuer, serial) {
                 inside(entry.serial_number);
@@ -101,7 +103,7 @@ fuzz_target!(|data: &[u8]| {
         // an entry, so the search's matching branch — the date, the entry extensions, section
         // 5.3's reason code — was unreachable from any seed; asked with the list's own numbers,
         // a listed serial must be found or refused, never reported "not listed".
-        for serial in listed_serials(data) {
+        for (serial, defaulted) in listed_serials(data) {
             // An issuer's alternative names (RFC 5280 section 5.3.3, ADR 4248) widen whose entries
             // an indirect list's search reads as the certificate issuer's, so they may find more
             // and never lose an entry the distinguished name alone found.
@@ -120,7 +122,7 @@ fuzz_target!(|data: &[u8]| {
                         "an entry answered for a serial number it does not carry"
                     );
                 }
-                Ok(None) if indirect => {}
+                Ok(None) if indirect && !defaulted => {}
                 Ok(None) => {
                     #[expect(
                         clippy::panic,
@@ -347,7 +349,14 @@ fn subject_certificate<'a>(issuer: &'a [u8], serial: &'a [u8]) -> Certificate<'a
 const LISTED: usize = 4;
 
 /// The serial numbers of the first [`LISTED`] entries of `data`'s `revokedCertificates`, read by
-/// RFC 5280 section 5.1's field order through `pdf_signature::der`'s public reader.
+/// RFC 5280 section 5.1's field order through `pdf_signature::der`'s public reader, each with
+/// whether it comes before any entry that may state section 5.3.3's `certificateIssuer` — an entry
+/// whose issuer is the list's by the clause's default, in an indirect list as in any other.
+///
+/// "May state" is read wide: an entry whose bytes hold `id-ce-certificateIssuer`'s three octets
+/// (2.5.29.29) anywhere after its serial number ends the defaulted run, whether or not the
+/// library reads an extension there. A run ended too early only asks less; one ended too late
+/// would ask the library to find an entry that is rightly another issuer's.
 ///
 /// `TBSCertList ::= SEQUENCE { version INTEGER OPTIONAL, signature AlgorithmIdentifier, issuer
 /// Name, thisUpdate Time, nextUpdate Time OPTIONAL, revokedCertificates SEQUENCE OF SEQUENCE {
@@ -355,12 +364,15 @@ const LISTED: usize = 4;
 /// entries are the first `SEQUENCE` after the first `Time`, and a walk that finds none returns
 /// nothing. Its own walk rather than the library's, because the property it feeds is the library's
 /// search answering for what the bytes say.
-fn listed_serials(data: &[u8]) -> Vec<&[u8]> {
+fn listed_serials(data: &[u8]) -> Vec<(&[u8], bool)> {
     const SEQUENCE: u8 = 0x30;
     const UTC_TIME: u8 = 0x17;
     const GENERALIZED_TIME: u8 = 0x18;
-    let walk = || -> Result<Vec<&[u8]>, pdf_signature::der::DerError> {
+    /// `id-ce-certificateIssuer`'s arcs after `OBJECT IDENTIFIER`'s header, `{ id-ce 29 }`.
+    const CERTIFICATE_ISSUER: [u8; 3] = [0x55, 0x1D, 0x1D];
+    let walk = || -> Result<Vec<(&[u8], bool)>, pdf_signature::der::DerError> {
         let mut out = Vec::new();
+        let mut defaulted = true;
         let mut outer = Reader::new(data)?;
         let Some(list) = outer.next_value()? else {
             return Ok(out);
@@ -383,10 +395,20 @@ fn listed_serials(data: &[u8]) -> Vec<&[u8]> {
                     if entry.identifier != SEQUENCE {
                         continue;
                     }
-                    if let Some(number) = entry.children()?.next_value()?
+                    let mut members = entry.children()?;
+                    let number = members.next_value()?;
+                    let mut rest_names_an_issuer = false;
+                    while let Some(member) = members.next_value()? {
+                        rest_names_an_issuer |= member
+                            .encoding()
+                            .windows(CERTIFICATE_ISSUER.len())
+                            .any(|window| window == CERTIFICATE_ISSUER);
+                    }
+                    defaulted &= !rest_names_an_issuer;
+                    if let Some(number) = number
                         && number.identifier == pdf_signature::der::INTEGER
                     {
-                        out.push(number.contents);
+                        out.push((number.contents, defaulted));
                     }
                 }
                 break;

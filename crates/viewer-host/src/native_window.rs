@@ -2558,9 +2558,13 @@ pub trait NativeWindow {
                 }
             ),
         );
-        if kept == Some(true) {
-            state.read_ahead_at = None;
-            self.read_ahead_at_rest();
+        match kept {
+            Some(true) => {
+                state.read_ahead_at = None;
+                self.read_ahead_at_rest();
+            }
+            Some(false) => {}
+            None => self.say(&crate::loading::read_ahead_stopped(page)),
         }
     }
 

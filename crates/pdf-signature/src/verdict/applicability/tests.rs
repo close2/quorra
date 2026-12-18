@@ -1325,3 +1325,124 @@ fn a_list_too_long_to_search_is_a_revocation_not_searched() {
         ]
     );
 }
+
+/// What [`revocation_times`] reports about `leaf` under `lists`, as `(kind, instant)` pairs.
+fn times_about(leaf: &[u8], lists: &[&[u8]]) -> Vec<(TimeKind, i64)> {
+    let leaf = x509::parse(leaf).expect("a fixture certificate parses");
+    let material = Material::read(lists, &[]);
+    assert!(material.refused.is_empty(), "{:?}", material.refused);
+    let mut times = Vec::new();
+    revocation_times(&leaf, &material, &mut times);
+    times
+        .into_iter()
+        .map(|time| {
+            assert_eq!(
+                time.assurance,
+                Assurance::StatedBy(Evidence::CertificateRevocationList)
+            );
+            (time.kind, time.at.unix_seconds())
+        })
+        .collect()
+}
+
+/// `tests/fixtures/scoped_revocation/`'s and `alternative_names/`'s lists' `thisUpdate`, and every
+/// entry's revocation date: 2026-09-01T00:00:00Z.
+const SEPTEMBER_2026: i64 = 1_788_220_800;
+
+/// Their `nextUpdate`, 2027-09-01T00:00:00Z.
+const SEPTEMBER_2027: Instant = Instant::from_unix_seconds(1_819_756_800);
+
+/// **d) ii) 4)'s revocation time comes from the list that revokes the certificate, an indirect one
+/// included** (review 2468-S08). `leaf-named.der` names one distribution point whose `cRLIssuer`
+/// is the signer; the signer's `indirect.crl` attributes its second entry to the CA and names the
+/// leaf's serial (RFC 5280 sections 6.3.3 (b)(1) and 5.3.3, the fixture's README). The root's
+/// list is the root's and says nothing about a certificate the CA issued.
+#[test]
+fn an_indirect_lists_revocation_is_reported_with_its_time() {
+    macro_rules! scoped {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../tests/fixtures/scoped_revocation/", $name)).as_slice()
+        };
+    }
+    assert_eq!(
+        times_about(
+            scoped!("leaf-named.der"),
+            &[scoped!("root.crl"), scoped!("indirect.crl")]
+        ),
+        [
+            (
+                TimeKind::ListIssued {
+                    next_update: Some(SEPTEMBER_2027),
+                },
+                SEPTEMBER_2026
+            ),
+            (TimeKind::Revocation { suspended: false }, SEPTEMBER_2026),
+        ]
+    );
+    // The other direction: the CA's list of CA certificates alone (section 5.2.5's
+    // `onlyContainsCACerts`) leaves an end-entity certificate out, so it states nothing about it.
+    assert_eq!(
+        times_about(scoped!("leaf-kept.der"), &[scoped!("authorities-only.crl")]),
+        []
+    );
+}
+
+/// **An indirect entry that names the certificate's issuer by its alternative name is that
+/// issuer's** (section 5.3.3, ADR 4248): `alternative_names/indirect.crl`'s first entry names the
+/// CA by the alias `leaf-indirect.der` states in `issuerAltName`, and revokes it.
+#[test]
+fn an_entry_naming_the_issuer_by_an_alternative_name_is_reported() {
+    macro_rules! alternative {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../tests/fixtures/alternative_names/", $name)).as_slice()
+        };
+    }
+    let times = times_about(
+        alternative!("leaf-indirect.der"),
+        &[alternative!("root.crl"), alternative!("indirect.crl")],
+    );
+    assert_eq!(
+        times.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+        [
+            TimeKind::ListIssued {
+                next_update: Some(SEPTEMBER_2027),
+            },
+            TimeKind::Revocation { suspended: false },
+        ]
+    );
+}
+
+/// **A delta CRL beside the complete list that answered is named as set aside** (review
+/// 2468-S07, ADR 4249). `tests/fixtures/delta_revocation/`: the CA's complete list (issued
+/// 2026-09-01) and its delta (issued 2026-09-15, section 5.2.4's `deltaCRLIndicator`), neither
+/// naming the leaf. The validation path answers from the complete list alone; the report names
+/// the delta with its own time, so a reader can see that a newer list was not applied.
+#[test]
+fn a_delta_list_is_reported_as_set_aside() {
+    macro_rules! delta {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../tests/fixtures/delta_revocation/", $name)).as_slice()
+        };
+    }
+    assert_eq!(
+        times_about(
+            delta!("leaf.der"),
+            &[delta!("complete.crl"), delta!("delta.crl")]
+        ),
+        [
+            (
+                TimeKind::ListIssued {
+                    next_update: Some(SEPTEMBER_2027),
+                },
+                SEPTEMBER_2026
+            ),
+            (
+                TimeKind::DeltaListSetAside {
+                    next_update: Some(SEPTEMBER_2027),
+                },
+                // 2026-09-15T00:00:00Z.
+                1_789_430_400
+            ),
+        ]
+    );
+}

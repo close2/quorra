@@ -65,7 +65,7 @@ use crate::cms::{self, Digest, SignedData};
 use crate::der::DerError;
 use crate::policy_rules::signer_attributes;
 use crate::revocation::{
-    CertStatus, Evidence, Material, MaterialRefusal, Revocation, RevocationReason,
+    self, CertStatus, Evidence, Material, MaterialRefusal, Revocation, RevocationReason,
 };
 use crate::saml::{self, Saml, SignatureCheck};
 use crate::signature::{Authenticity, Family, Signature};
@@ -178,6 +178,16 @@ pub enum TimeKind {
     /// 5): a certificate revocation list's issue time (`thisUpdate`) about the signer's
     /// certificate, with its `nextUpdate`.
     ListIssued {
+        /// The list's `nextUpdate`, where it states one.
+        next_update: Option<Instant>,
+    },
+    /// 5), set aside: a delta CRL (RFC 5280 section 5.2.4) about the signer's certificate, issued
+    /// at the timing's instant, with its `nextUpdate`. This program sets section 6.3.1 (b)'s
+    /// `use-deltas` false (ADR 4249), so the list decided nothing unless an entry in it names the
+    /// certificate, which [`Self::Revocation`] then says; the report names it so that a reader
+    /// whose document holds a newer delta than the complete list that answered is told it was not
+    /// applied.
+    DeltaListSetAside {
         /// The list's `nextUpdate`, where it states one.
         next_update: Option<Instant>,
     },
@@ -937,25 +947,50 @@ fn token(
 }
 
 /// d) ii) 4) and 5): what the document's material states about the signer's certificate.
+///
+/// **A list states something about the certificate where RFC 5280 section 6.3.3 (b) takes it for
+/// the certificate** — the test the validation path makes, [`revocation::interim_reasons`] — and
+/// not where its issuer merely equals the certificate's: an indirect list (section 5.2.5's
+/// `indirectCRL`) whose distribution point the certificate names speaks for it from another
+/// issuer, and a list from the certificate's own issuer whose issuing distribution point leaves
+/// the certificate out speaks for others. Its entries are searched under section 5.3.3's
+/// attribution with every name of the certificate's issuer, the distinguished name and
+/// section 4.2.1.7's `issuerAltName` (ADR 4248), as the validation path searches them.
 fn revocation_times(
     certificate: &x509::Certificate<'_>,
     material: &Material<'_>,
     times: &mut Vec<Timing>,
 ) {
     let serial = certificate.serial_number;
-    for list in material
-        .lists
-        .iter()
-        .filter(|list| list.issuer == certificate.issuer)
-    {
+    let scope = revocation::Scope::of(certificate);
+    let alternative = scope.alternative_names();
+    for list in &material.lists {
+        let about = match list.scope() {
+            Ok(stated) => {
+                revocation::interim_reasons(certificate.issuer, &scope, list, stated.as_ref())
+                    .is_some()
+            }
+            // A scope that will not read cannot be compared; a list from the certificate's own
+            // issuer is still reported, as one whose entries were not searched (below).
+            Err(_) => list.issuer == certificate.issuer,
+        };
+        if !about {
+            continue;
+        }
         times.push(Timing {
-            kind: TimeKind::ListIssued {
-                next_update: list.next_update,
+            kind: if list.is_delta() {
+                TimeKind::DeltaListSetAside {
+                    next_update: list.next_update,
+                }
+            } else {
+                TimeKind::ListIssued {
+                    next_update: list.next_update,
+                }
             },
             at: list.this_update,
             assurance: Assurance::StatedBy(Evidence::CertificateRevocationList),
         });
-        match list.entry_for(certificate.issuer, serial) {
+        match list.entry_named(certificate.issuer, &alternative, serial) {
             Ok(Some(entry)) => times.push(Timing {
                 kind: TimeKind::Revocation {
                     suspended: entry.reason == Some(RevocationReason::CertificateHold),

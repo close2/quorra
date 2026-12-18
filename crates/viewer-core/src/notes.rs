@@ -4330,6 +4330,13 @@ fn times_sentence(times: &[pdf_signature::verdict::applicability::Timing]) -> St
                     "a revocation list about the signer's certificate issued at {at}{}",
                     next(next_update)
                 ),
+                TimeKind::DeltaListSetAside { next_update } => format!(
+                    "a delta revocation list about the signer's certificate issued at {at}{}, set \
+                     aside because this program does not apply delta lists (RFC 5280 section \
+                     6.3.1 (b)'s use-deltas is false here), so it decided nothing unless it names \
+                     the certificate",
+                    next(next_update)
+                ),
                 TimeKind::ResponseProduced { next_update } => format!(
                     "an OCSP response about the signer's certificate produced at {at}{}",
                     next(next_update)
@@ -6860,6 +6867,30 @@ mod tests {
             ),
             certified: (ts_119_312::KeyRole::Signer, rsa),
         }]);
+    }
+
+    /// **A delta revocation list the validation set aside is said as set aside** (review
+    /// 2468-S07, ADR 4249): the report's time for it names it a delta and says it was not applied,
+    /// where a complete list's says only that it was issued.
+    #[test]
+    fn a_delta_list_set_aside_is_said_as_not_applied() {
+        use pdf_signature::revocation::Evidence;
+        use pdf_signature::verdict::applicability::{Assurance, TimeKind, Timing};
+        use pdf_signature::x509::Instant;
+        let said = super::times_sentence(&[Timing {
+            kind: TimeKind::DeltaListSetAside {
+                next_update: Some(Instant::from_unix_seconds(1_819_756_800)),
+            },
+            at: Instant::from_unix_seconds(1_789_430_400),
+            assurance: Assurance::StatedBy(Evidence::CertificateRevocationList),
+        }]);
+        assert!(
+            said.contains(
+                "a delta revocation list about the signer's certificate issued at 1789430400, \
+                 next update 1819756800, set aside because this program does not apply delta lists"
+            ),
+            "{said}"
+        );
     }
 
     /// A report holding one of each item, for the test below.

@@ -781,9 +781,10 @@ pub(crate) struct App {
     /// loop takes it in (ADRs 2344, 2360): [`App::turn`] hands it out and `App::take_the_turn`
     /// takes it in.
     pub(crate) turning: Option<viewer_host::loading::Turning>,
-    /// The page after this one, read on a thread of its own while the window rests, until the
-    /// loop takes it in (`doc/questions/A1203`, ADR 4227): `App::read_ahead_while_idle`.
-    pub(crate) reading_ahead: Option<std::thread::JoinHandle<viewer_core::AheadRead>>,
+    /// The page after this one, counted from zero, and its read on a thread of its own while the
+    /// window rests, until the loop takes it in (`doc/questions/A1203`, ADR 4227):
+    /// `App::read_ahead_while_idle`.
+    pub(crate) reading_ahead: Option<(usize, std::thread::JoinHandle<viewer_core::AheadRead>)>,
     /// How many frames the window had put up when it last handed a read ahead out, so that one is
     /// started once per frame presented and a read a command cancelled is not started again until
     /// the next frame goes up.

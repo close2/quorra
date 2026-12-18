@@ -133,6 +133,21 @@ pub fn scale_at(fidelity: Fidelity, dpi: Option<f32>) -> f32 {
     }
 }
 
+/// What a print job says of a page the viewer answered no print page for
+/// ([`viewer_core::Query::PrintPage`]): an index the document has not got, a page asked outside a
+/// granted job, or one whose marks will not fit a raster at the job's resolution. The core leaves
+/// the refusal to the host ("silent in this crate and loud in the host"), so every host says this
+/// one sentence, the job's last word naming the page as the status line did (review 2473-W08,
+/// ADR 8635).
+#[must_use]
+pub fn not_to_print(page: usize) -> String {
+    format!(
+        "page {} did not print: the document has no such page to print, or its marks will not \
+         fit a raster at this job's resolution",
+        page.saturating_add(1)
+    )
+}
+
 /// Why a destination that writes a document may not be offered, where it may not.
 ///
 /// `None` is a job Table 22 bit 12 left alone, which is every job where the document withholds

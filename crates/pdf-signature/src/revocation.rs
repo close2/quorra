@@ -67,7 +67,10 @@
 //! **Delta CRLs are not applied, and that is a choice** (ADR 4249): `use-deltas` is an input the
 //! relying party sets (section 6.3.1 (b)), nothing this program reads sets it, and this module sets
 //! it false, so (a)(2), (c), (h) and (i) are not taken, and a delta CRL's critical
-//! `deltaCRLIndicator` is an unrecognised critical extension like any other.
+//! `deltaCRLIndicator` is an unrecognised critical extension like any other. It is said as the
+//! delta it marks: [`Undetermined::DeltaNotApplied`] where nothing else answers, and the report on
+//! the signer's certificate names every delta set aside where something else did
+//! ([`crate::verdict::applicability::TimeKind::DeltaListSetAside`]).
 //!
 //! **Every other unrecognised critical CRL extension is refused rather than processed, on section
 //! 5.2.5's own instruction**: "implementations that do not support this extension MUST either
@@ -389,6 +392,13 @@ pub enum Undetermined {
         "the revocation lists covering that certificate are partitioned by reason, and the ones this document holds do not cover every reason"
     )]
     NotAllReasons,
+    /// The list that covers the certificate is a delta CRL — section 5.2.4's `deltaCRLIndicator`
+    /// — and this program sets section 6.3.1 (b)'s `use-deltas` false (ADR 4249), so the delta is
+    /// set aside: its entries still revoke, and its silence says nothing.
+    #[error(
+        "a delta revocation list covers that certificate, and this program does not apply delta lists, so a certificate it does not list has an unknown status"
+    )]
+    DeltaNotApplied,
 }
 
 /// What this program can say about RFC 5280 section 6.1.3 (a)(3) — "the certificate is not
@@ -643,6 +653,20 @@ pub fn certificate_list(bytes: &[u8]) -> Result<CertificateList<'_>, MaterialRef
 }
 
 impl<'a> CertificateList<'a> {
+    /// Whether this is a delta CRL: section 5.2.4's `deltaCRLIndicator`, which "is a critical CRL
+    /// extension that identifies a CRL as being a delta CRL", is the critical extension this
+    /// reader stopped at ([`Self::unrecognised_critical`]).
+    ///
+    /// This program sets section 6.3.1 (b)'s `use-deltas` false (ADR 4249), so a delta list is
+    /// read as any list with an unrecognised critical extension; this says which one it is, so a
+    /// report can name the delta it set aside.
+    #[must_use]
+    pub fn is_delta(&self) -> bool {
+        /// `id-ce-deltaCRLIndicator`, `{ id-ce 27 }` — 2.5.29.27.
+        const DELTA_CRL_INDICATOR: &[u8] = &[0x55, 0x1D, 0x1B];
+        self.unrecognised_critical == Some(DELTA_CRL_INDICATOR)
+    }
+
     /// Section 5.2.5's `issuingDistributionPoint`, where the list states one.
     ///
     /// # Errors
@@ -2111,7 +2135,8 @@ fn from_list(
     let scope = list.scope().map_err(Undetermined::Unreadable)?;
     // Section 6.3.3 (b) and (d), for every distribution point the certificate names and then the
     // assumed one: the reasons this list covers for the certificate, where any point takes it.
-    let Some(reasons) = interim_reasons(subject, list, scope.as_ref()) else {
+    let Some(reasons) = interim_reasons(subject.issuer, &subject.scope, list, scope.as_ref())
+    else {
         // A list from the certificate's own issuer that states a scope and still takes the
         // certificate under no point has left it out, and that is worth saying; any other list
         // is simply somebody else's.
@@ -2193,6 +2218,11 @@ fn from_list(
     // status of any certificate not listed on this CRL" unknown. Checked *here* rather than at the
     // top, because a certificate the list does name is named whatever else it states.
     // Section 5.3's twin of it for an entry's extensions, under the same reading.
+    // A delta list's critical `deltaCRLIndicator` is one such extension, said as the delta it
+    // marks rather than as a bare identifier (ADR 4249).
+    if list.is_delta() {
+        return Err(Undetermined::DeltaNotApplied);
+    }
     if let Some(oid) = list.unrecognised_critical.or(unprocessed_entry_extension) {
         return Err(Undetermined::UnrecognisedCriticalExtension(
             x509::dotted(oid).unwrap_or_else(|| "an unreadable object identifier".to_owned()),
@@ -2252,18 +2282,22 @@ fn from_list(
 /// is every name of the issuer: "the sequence of names in fullName is generated from the
 /// certificate issuer field as well as the certificate issuerAltName extension".
 /// A `cRLDistributionPoints` that will not read leaves the assumed point.
-fn interim_reasons(
-    subject: &Subject<'_>,
+///
+/// `issuer` is the contents of the certificate's `issuer` `Name` and `certificate` what else of it
+/// step (b) reads; a [`Subject`]'s two fields, or [`Scope::of`] a certificate no path was asked
+/// about.
+pub(crate) fn interim_reasons(
+    issuer: &[u8],
+    certificate: &Scope<'_>,
     list: &CertificateList<'_>,
     scope: Option<&x509::IssuingDistributionPoint<'_>>,
 ) -> Option<ReasonFlags> {
-    let named = subject
-        .scope
+    let named = certificate
         .distribution_points
         .and_then(|encoded| x509::distribution_points(encoded).ok())
         .unwrap_or_default();
-    let mut issuer_names = vec![x509::GeneralName::Directory(subject.issuer)];
-    issuer_names.extend(subject.scope.alternative_names());
+    let mut issuer_names = vec![x509::GeneralName::Directory(issuer)];
+    issuer_names.extend(certificate.alternative_names());
     let assumed = x509::DistributionPoint {
         name: Some(x509::PointName::Full(issuer_names)),
         ..x509::DistributionPoint::default()
@@ -2271,7 +2305,7 @@ fn interim_reasons(
     let reasons = named
         .iter()
         .chain(std::iter::once(&assumed))
-        .filter(|point| takes(point, subject, list, scope))
+        .filter(|point| takes(point, issuer, certificate, list, scope))
         .fold(ReasonFlags::NONE, |reasons, point| {
             // Step (d): the intersection of the point's reasons and the list's
             // `onlySomeReasons`, either standing for all-reasons where it is omitted.
@@ -2288,7 +2322,8 @@ fn interim_reasons(
 /// Section 6.3.3 (b): whether distribution point `point` takes `list` for the certificate.
 fn takes(
     point: &x509::DistributionPoint<'_>,
-    subject: &Subject<'_>,
+    certificate_issuer: &[u8],
+    certificate: &Scope<'_>,
     list: &CertificateList<'_>,
     scope: Option<&x509::IssuingDistributionPoint<'_>>,
 ) -> bool {
@@ -2301,7 +2336,7 @@ fn takes(
             names.contains(&x509::GeneralName::Directory(list.issuer))
                 && scope.is_some_and(|scope| scope.indirect)
         }
-        None => list.issuer == subject.issuer,
+        None => list.issuer == certificate_issuer,
     };
     if !issued {
         return false;
@@ -2327,12 +2362,12 @@ fn takes(
     // `onlyContainsAttributeCerts` is about and the other two exclude.
     match scope.only {
         None => true,
-        Some(x509::OnlyContains::AttributeCertificates) => subject.scope.attribute,
+        Some(x509::OnlyContains::AttributeCertificates) => certificate.attribute,
         Some(x509::OnlyContains::UserCertificates) => {
-            !subject.scope.attribute && !subject.scope.authority
+            !certificate.attribute && !certificate.authority
         }
         Some(x509::OnlyContains::AuthorityCertificates) => {
-            !subject.scope.attribute && subject.scope.authority
+            !certificate.attribute && certificate.authority
         }
     }
 }
@@ -2668,3 +2703,6 @@ mod alternative_tests;
 
 #[cfg(test)]
 mod silence_tests;
+
+#[cfg(test)]
+mod delta_tests;

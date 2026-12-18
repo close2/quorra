@@ -729,15 +729,35 @@ impl ReadingAhead {
 
     /// Takes the read into `viewer` ([`Viewer::read_ahead_done`]) and says whether the page is
     /// now kept — `None` where the reading thread panicked, which keeps nothing and which the
-    /// window says, as `quorra` says it: the read was nobody's request, and the turn onto the page
-    /// reads it where the reader can be told what it met. Joins the thread, so it is asked once
-    /// [`Self::ended`] says the join waits for nothing.
+    /// window tells the reader in [`read_ahead_stopped`]'s sentence. Joins the thread, so it is
+    /// asked once [`Self::ended`] says the join waits for nothing.
+    ///
+    /// **`None` exists only where a panic unwinds.** The build a person runs is
+    /// `[profile.release]`, whose `panic = "abort"` ends the process at the panic, read ahead or
+    /// not: a page whose reading panics there ends the window while the reader is still on the
+    /// page before it, where the turn onto it would have ended it one page later. That is the
+    /// release profile's decision about every panic, and not this read's to undo (ADR 8634); a
+    /// panic is a defect in this program, and the confined viewer is where a document's bytes
+    /// cannot end the window.
     pub fn land(self, viewer: &mut Viewer) -> Option<bool> {
         self.thread
             .join()
             .ok()
             .map(|read| viewer.read_ahead_done(read))
     }
+}
+
+/// What a window tells the reader where the read ahead of `page` (counted from zero) panicked —
+/// [`ReadingAhead::land`]'s `None`: a defect in this program met on a page the reader has not
+/// asked for, said rather than traced alone, because principle 1 lets no error pass in silence
+/// (review 2470-V13, ADR 8634).
+#[must_use]
+pub fn read_ahead_stopped(page: usize) -> String {
+    format!(
+        "page {} could not be read ahead: reading it stopped at a fault in this program, and \
+         nothing is kept of it; turning to it reads it again",
+        page.saturating_add(1)
+    )
 }
 
 /// Whether a command may bring a page on whose read [`Viewer::read_out`] hands out: a turn; a
@@ -817,6 +837,17 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A read ahead that panicked is said to the reader, by page** (review 2470-V13, ADR 8634):
+    /// the sentence names the page as the reader counts it, says nothing was kept, and that the
+    /// turn onto it reads it again.
+    #[test]
+    fn a_read_ahead_that_stopped_is_said_by_its_page() {
+        let said = read_ahead_stopped(1);
+        assert!(said.starts_with("page 2 could not be read ahead"), "{said}");
+        assert!(said.contains("nothing is kept of it"), "{said}");
+        assert!(said.ends_with("turning to it reads it again"), "{said}");
+    }
 
     fn at(operators: u64, taken: u64, held: u64) -> Reading {
         Reading {

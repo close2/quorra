@@ -256,3 +256,89 @@ fn indirect_and_partitioned_points_are_named() {
         ]
     );
 }
+
+/// **An indirect list's entries before the first `certificateIssuer` are the list issuer's** —
+/// RFC 5280 section 5.3.3: "If this extension is not present on the first entry in an indirect
+/// CRL, the certificate issuer defaults to the CRL issuer." The list is written here, unsigned
+/// (the search reads no signature): an indirect issuing distribution point (section 5.2.5's
+/// `indirectCRL`), serial 5 with no entry extension, then serial 6 attributed to another
+/// authority. The list issuer's 5 is found, and 6 is the other authority's (review 2474-G09).
+#[test]
+fn an_indirect_lists_entries_before_any_certificate_issuer_are_the_list_issuers() {
+    use crate::x509_built::tlv;
+    let name = |common: &[u8]| {
+        // `Name ::= SEQUENCE OF SET OF AttributeTypeAndValue`, one `commonName` (2.5.4.3).
+        tlv(
+            0x31,
+            &tlv(
+                0x30,
+                &[tlv(0x06, &[0x55, 0x04, 0x03]), tlv(0x0C, common)].concat(),
+            ),
+        )
+    };
+    let (list_issuer, other) = (name(b"list signer"), name(b"other authority"));
+    let extension = |id: &[u8], value: &[u8]| {
+        tlv(
+            0x30,
+            &[tlv(0x06, id), tlv(0x01, &[0xFF]), tlv(0x04, value)].concat(),
+        )
+    };
+    // `certificateIssuer` (2.5.29.29): `GeneralNames` holding one `directoryName`, `[4]` explicit.
+    let attributed = extension(
+        &[0x55, 0x1D, 0x1D],
+        &tlv(0x30, &tlv(0xA4, &tlv(0x30, &other))),
+    );
+    let entries = [
+        tlv(
+            0x30,
+            &[tlv(0x02, &[5]), tlv(0x17, b"260601000000Z")].concat(),
+        ),
+        tlv(
+            0x30,
+            &[
+                tlv(0x02, &[6]),
+                tlv(0x17, b"260601000000Z"),
+                tlv(0x30, &attributed),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    // `issuingDistributionPoint` (2.5.29.28) with `indirectCRL [4] BOOLEAN` asserted.
+    let scope = extension(&[0x55, 0x1D, 0x1C], &tlv(0x30, &tlv(0x84, &[0xFF])));
+    // ecdsa-with-SHA256 (1.2.840.10045.4.3.2).
+    let algorithm = tlv(
+        0x30,
+        &tlv(0x06, &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02]),
+    );
+    let tbs = [
+        tlv(0x02, &[1]),
+        algorithm.clone(),
+        tlv(0x30, &list_issuer),
+        tlv(0x17, b"260601000000Z"),
+        tlv(0x17, b"270601000000Z"),
+        tlv(0x30, &entries),
+        tlv(0xA0, &tlv(0x30, &scope)),
+    ]
+    .concat();
+    let encoded = tlv(
+        0x30,
+        &[tlv(0x30, &tbs), algorithm, tlv(0x03, &[0, 1, 2, 3])].concat(),
+    );
+    let list = super::certificate_list(&encoded).expect("the list reads");
+    assert!(
+        list.scope()
+            .expect("the scope reads")
+            .is_some_and(|scope| scope.indirect)
+    );
+    assert_eq!(list.issuer, list_issuer.as_slice());
+    let found = |issuer: &[u8], serial: u8| {
+        list.entry_for(issuer, &[serial])
+            .expect("the entries read")
+            .map(|entry| entry.serial_number.to_vec())
+    };
+    assert_eq!(found(&list_issuer, 5), Some(vec![5]));
+    assert_eq!(found(&list_issuer, 6), None);
+    assert_eq!(found(&other, 6), Some(vec![6]));
+    assert_eq!(found(&other, 5), None);
+}

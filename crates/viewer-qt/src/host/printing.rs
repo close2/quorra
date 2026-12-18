@@ -424,7 +424,9 @@ impl Host {
             return vec![0, 0];
         };
         let Some(printed) = drawing.map(viewer_host::printing::PrintingPage::finish) else {
-            return self.sheet_reported(page, None, &[]);
+            // The core answered no print page, and leaves saying so to the host: the sentence
+            // every host says, which names the page, so it is kept as it was said.
+            return self.sheet_reported(page, None, &[viewer_host::printing::not_to_print(page)]);
         };
         if printed.stopped {
             // The job's last word names the page it was stopped at (`Self::print_stop`).

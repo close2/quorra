@@ -134,11 +134,30 @@ fn packages(lock: &str) -> Vec<Locked> {
     all
 }
 
-/// The names under a manifest's `[dependencies]` and `[target.….dependencies]` tables, in either of
-/// TOML's two spellings (`name = …` under the table, or a `[dependencies.name]` table of its own).
+/// The packages under a manifest's `[dependencies]` and `[target.….dependencies]` tables, in
+/// either of TOML's two spellings (`name = …` under the table, or a `[dependencies.name]` table of
+/// its own).
+///
+/// **A renamed dependency is its package, not its key**: Cargo's `alias = { package = "real", … }`
+/// (or `alias.package = "real"`, or `package = "real"` inside `[dependencies.alias]`) links `real`,
+/// which is the name the lock lists — so a sweep that kept the key would skip the package and
+/// everything it pulls in. A rename made in the workspace's own `[workspace.dependencies]` is not in
+/// the member's manifest at all; [`closure_without`] says so as an unresolved line, because such a
+/// key then names no package the lock lists for the member.
 fn normal_dependency_names(manifest: &str) -> BTreeSet<String> {
+    /// The value of `package = "…"` in an inline table's text, where it states one.
+    fn renamed(value: &str) -> Option<&str> {
+        let (_, after) = value.split_once("package")?;
+        let after = after.trim_start().strip_prefix('=')?.trim_start();
+        let after = after.strip_prefix('"')?;
+        after.split_once('"').map(|(package, _)| package)
+    }
     let mut names = BTreeSet::new();
     let mut inside = false;
+    // The `[dependencies.alias]` table being read.
+    let mut own_table: Option<String> = None;
+    // The keys a `package` line or field renamed, which are no package's name.
+    let mut aliases = BTreeSet::new();
     for line in manifest.lines() {
         let line = line.trim();
         if let Some(header) = line.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
@@ -148,22 +167,48 @@ fn normal_dependency_names(manifest: &str) -> BTreeSet<String> {
                 .and_then(|rest| rest.rsplit_once('.').map(|(_, table)| table))
                 .unwrap_or(header);
             inside = table == "dependencies";
-            if let Some(name) = header.strip_prefix("dependencies.") {
-                names.insert(name.trim_matches('"').to_owned());
+            own_table = header
+                .strip_prefix("dependencies.")
+                .map(|name| name.trim_matches('"').to_owned());
+            if let Some(name) = &own_table {
+                names.insert(name.clone());
             }
             continue;
         }
-        if !inside || line.starts_with('#') {
+        if line.starts_with('#') {
             continue;
         }
-        if let Some((key, _)) = line.split_once('=') {
-            let key = key.trim().trim_matches('"');
-            let key = key.split('.').next().unwrap_or(key);
-            if !key.is_empty() {
-                names.insert(key.to_owned());
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().trim_matches('"');
+        if let Some(alias) = &own_table {
+            if key == "package" {
+                aliases.insert(alias.clone());
+                names.insert(value.trim().trim_matches('"').to_owned());
             }
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let (name, field) = key.split_once('.').unwrap_or((key, ""));
+        let package = if field == "package" {
+            Some(value.trim().trim_matches('"'))
+        } else if value.trim_start().starts_with('{') {
+            renamed(value)
+        } else {
+            None
+        };
+        if package.is_some() {
+            aliases.insert(name.to_owned());
+        }
+        let name = package.unwrap_or(name);
+        if !name.is_empty() {
+            names.insert(name.to_owned());
         }
     }
+    names.retain(|name| !aliases.contains(name));
     names
 }
 
@@ -220,7 +265,23 @@ fn closure_without(
                 unresolved.push(format!("{}: its Cargo.toml was not found", package.name));
                 continue;
             };
-            Some(normal_dependency_names(&text))
+            let names = normal_dependency_names(&text);
+            // Every package the manifest names is one the lock lists for the member: a name that
+            // is not was misread — a rename this reading did not see — and the packages behind it
+            // would be skipped in silence.
+            for name in &names {
+                if !package
+                    .dependencies
+                    .iter()
+                    .any(|entry| entry.split(' ').next() == Some(name.as_str()))
+                {
+                    unresolved.push(format!(
+                        "{}: `{name}` names no package the lock lists for it",
+                        package.name
+                    ));
+                }
+            }
+            Some(names)
         } else {
             let key = format!("{} {}", package.name, package.version);
             if reached.contains_key(&key) {
@@ -772,6 +833,50 @@ fn the_sweep_names_each_planted_omission() {
             "`miniz_oxide` is linked by pdf-syntax or pdf-model and named in neither list",
             "`rayon`'s row cites no ADR",
         ]
+    );
+}
+
+/// **A renamed dependency is entered by its package** (review 2474-G08): the lock lists `real`,
+/// which the manifest names as `alias` in each of Cargo's three spellings, and `real`'s own
+/// dependency is reached through it. A key the lock lists no package for — the shape a rename in
+/// the workspace's own table leaves in a member — is said as unresolved rather than skipped.
+#[test]
+fn a_renamed_dependency_is_entered_by_its_package() {
+    let lock = "version = 4\n\n\
+        [[package]]\nname = \"pdf-syntax\"\nversion = \"0.1.0\"\ndependencies = [\n \"real\",\n]\n\n\
+        [[package]]\nname = \"pdf-model\"\nversion = \"0.1.0\"\ndependencies = [\n \"pdf-syntax\",\n \"other\",\n \"third\",\n]\n\n\
+        [[package]]\nname = \"real\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\ndependencies = [\n \"beneath\",\n]\n\n\
+        [[package]]\nname = \"beneath\"\nversion = \"0.1.0\"\nsource = \"registry+x\"\n\n\
+        [[package]]\nname = \"other\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n\n\
+        [[package]]\nname = \"third\"\nversion = \"3.0.0\"\nsource = \"registry+x\"\n";
+    for spelling in [
+        "[dependencies]\nalias = { package = \"real\", version = \"1\" }\n",
+        "[dependencies]\nalias.package = \"real\"\nalias.version = \"1\"\n",
+        "[dependencies.alias]\npackage = \"real\"\nversion = \"1\"\n",
+    ] {
+        let manifest = |name: &str| match name {
+            "pdf-syntax" => Some(spelling.to_owned()),
+            "pdf-model" => Some(
+                "[dependencies]\npdf-syntax.workspace = true\nother = \"2\"\n\
+                 [dependencies.third]\nversion = \"3\"\n"
+                    .to_owned(),
+            ),
+            _ => None,
+        };
+        let (reached, unresolved) = closure(lock, &manifest);
+        assert!(unresolved.is_empty(), "{spelling}: {unresolved:?}");
+        let names: Vec<&str> = reached.values().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["beneath", "other", "real", "third"], "{spelling}");
+    }
+    let manifest = |name: &str| match name {
+        "pdf-syntax" => Some("[dependencies]\nalias.workspace = true\n".to_owned()),
+        "pdf-model" => Some("[dependencies]\npdf-syntax.workspace = true\n".to_owned()),
+        _ => None,
+    };
+    let (_, unresolved) = closure(lock, &manifest);
+    assert_eq!(
+        unresolved,
+        ["pdf-syntax: `alias` names no package the lock lists for it"]
     );
 }
 
