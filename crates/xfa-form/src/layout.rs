@@ -380,6 +380,7 @@ impl Node {
             if let Some(check) = &mut widget.check {
                 shift(&mut check.region);
             }
+            widget.selected.iter_mut().for_each(shift);
         }
         if let Some(image) = &mut self.image {
             shift(&mut image.region);
@@ -421,6 +422,9 @@ pub struct WidgetFrame {
     pub border: Option<Border>,
     /// A check box or a radio button, where the widget is a `checkButton` (pages 650–651).
     pub check: Option<CheckBox>,
+    /// The rows of an open choice list that hold its current selection, each highlighted under
+    /// its text (page 483), and cut to the widget's margined region; none for any other widget.
+    pub selected: Vec<Rect>,
 }
 
 /// A check box or a radio button as placed (pages 650–651).
@@ -638,6 +642,8 @@ struct WidgetPlan {
     margin: Margin,
     /// A check box: its size, shape and mark, and whether it is asserted.
     check: Option<(f64, Shape, Mark, bool)>,
+    /// An open choice list's selected rows, counted from its first (page 483).
+    selected: Vec<u32>,
 }
 
 /// What an object's content is, for its natural size (Appendix B, pages 1511–1517).
@@ -976,7 +982,7 @@ impl Run<'_> {
         } else {
             Content::Nothing
         };
-        let (widget, image) = self.field_frame(container, value, &font);
+        let (widget, image) = self.field_frame(container, value, &font, node.items.as_ref());
         let object = Object {
             source: Source::Container {
                 template: node.template,
@@ -992,7 +998,8 @@ impl Run<'_> {
             caption: container.caption.as_ref(),
             grows: true,
             margined: container.class != Class::Area,
-            wraps: container.multi_line,
+            // Page 483: an open list's items are its rows, each one line (`OpenList`).
+            wraps: container.multi_line && open_list(container, node.items.as_ref()).is_none(),
             widget,
             image,
             locale: self.template.locale(node.template),
@@ -1056,16 +1063,7 @@ impl Run<'_> {
         let mut text = Vec::new();
         let mut tags = Vec::new();
         let mut paragraph = 0;
-        // Page 643: an inline caption's lines before its last stand above the content.
-        let lead = caption
-            .as_ref()
-            .filter(|caption| caption.placement == Placement::Inline)
-            .map_or(0.0, |caption| caption.lead);
-        let below = Rect {
-            y: usable.y + lead,
-            h: (usable.h - lead).max(0.0),
-            ..usable
-        };
+        let below = below_caption(caption.as_ref(), usable);
         let content = block.map(|block| match block {
             Measured::Plain(block) => self.set(block, below, object.font, para),
             Measured::Rich(block) => block.set(below, para),
@@ -1150,12 +1148,13 @@ impl Run<'_> {
         container: &Container,
         value: Option<&str>,
         font: &Font,
+        items: Option<&BoundItems>,
     ) -> (Option<WidgetPlan>, Option<ImageContent>) {
         if container.class != Class::Field {
             return (None, None);
         }
         (
-            self.widget_plan(container, value, font),
+            self.widget_plan(container, (value, items), font),
             shown_image(container, value),
         )
     }
@@ -1167,7 +1166,7 @@ impl Run<'_> {
     fn widget_plan(
         &mut self,
         container: &Container,
-        value: Option<&str>,
+        (value, items): (Option<&str>, Option<&BoundItems>),
         font: &Font,
     ) -> Option<WidgetPlan> {
         let ui = container.ui.as_ref().map(|(ui, _)| ui.as_str());
@@ -1194,22 +1193,25 @@ impl Run<'_> {
             }
             _ => None,
         };
-        if ui == Some("choiceList")
-            && matches!(
-                container.ui.as_ref().and_then(|(_, open)| open.as_deref()),
-                Some("always" | "multiSelect")
-            )
-        {
-            self.layout.declined.push(Remark {
-                object: label(container),
-                what: "is a choice list displayed open whenever the field is visible (page 653), \
-                       which is drawn closed, its value alone",
-            });
-        }
+        // Page 483: an open list shows its current selection by highlighting each item it
+        // holds; rich text is not set as a list's rows (`field_content`).
+        let selected = if container.rich {
+            if open_list(container, items).is_some() {
+                self.layout.declined.push(Remark {
+                    object: label(container),
+                    what: "is a choice list displayed open whenever the field is visible (page \
+                           653) whose value is rich text, which is drawn closed, its value alone",
+                });
+            }
+            Vec::new()
+        } else {
+            open_list(container, items).map_or_default(|list| list.selected(value))
+        };
         Some(WidgetPlan {
             border,
             margin,
             check,
+            selected,
         })
     }
 
@@ -1323,6 +1325,7 @@ impl Run<'_> {
                 border,
                 margin,
                 check: None,
+                selected: Vec::new(),
             }
         });
         (content, plan)
@@ -1423,6 +1426,9 @@ impl Run<'_> {
                          markup this layout does not read yet",
                     ),
                 }
+            }
+            Some("choiceList") if let Some(list) = open_list(container, items) => {
+                return list.content();
             }
             None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList") => {
                 return value
@@ -1705,7 +1711,8 @@ impl Run<'_> {
             None => (content, content),
         };
         let inside = inset(usable, inner);
-        let (widget, image) = framed(object, (usable, inside), para);
+        let rows = selected_rows(object, block.as_ref(), caption.as_ref(), (inside, para));
+        let (widget, image) = framed(object, (usable, inside), para, rows);
         let caption_graphic = caption
             .as_ref()
             .and_then(|caption| caption.placed_graphic(caption_region));
@@ -1899,6 +1906,20 @@ impl Run<'_> {
         self.layout.declined.push(Remark { object, what });
     }
 
+    /// What of `font` and `para` the plain text measure does not set, declined by `object`'s
+    /// name: the radix alignment, and the font's pair kerning (ADR 8405).
+    fn decline_unset(&mut self, object: &Object<'_>, font: &Font, para: &Para) {
+        if para.h_align == HAlign::Radix {
+            self.declined(
+                object,
+                "aligns its text on the radix (page 60), which this layout does not set yet",
+            );
+        }
+        if font.pair_kerning {
+            self.declined(object, rich::PAIR_KERNED);
+        }
+    }
+
     /// `text` measured in `font` and set by `para` (pages 52, 56–61, 278 and 800): its records
     /// broken into lines no wider than `limit` less the paragraph's indents where it has one
     /// (page 56), each line as wide as the host measures it, as tall as the font or the
@@ -1917,12 +1938,7 @@ impl Run<'_> {
         if text.is_empty() {
             return None;
         }
-        if para.h_align == HAlign::Radix {
-            self.declined(
-                object,
-                "aligns its text on the radix (page 60), which this layout does not set yet",
-            );
-        }
+        self.decline_unset(object, font, para);
         // Pages 57 and 282: the direction is the locale's; text that is not simply left to right
         // is measured as rich text of one span is, by one UAX #9 resolution (ADR 8317).
         let right_to_left = direction::right_to_left(&self.locales.prevailing(object.locale));
@@ -2824,10 +2840,12 @@ fn framed(
     object: &Object<'_>,
     (usable, inside): (Rect, Rect),
     para: &Para,
+    selected: Vec<Rect>,
 ) -> (Option<WidgetFrame>, Option<PlacedImage>) {
     let widget = object.widget.as_ref().map(|plan| WidgetFrame {
         region: usable,
         border: plan.border.clone(),
+        selected,
         check: plan.check.map(|(size, shape, mark, asserted)| CheckBox {
             region: aligned(inside, size, para),
             shape,
@@ -2841,6 +2859,53 @@ fn framed(
         region: inside,
     });
     (widget, image)
+}
+
+/// Where an object's content is set in `usable`: page 643 stands an inline caption's lines before
+/// its last above the content.
+fn below_caption(caption: Option<&Captioned<'_>>, usable: Rect) -> Rect {
+    let lead = caption
+        .filter(|caption| caption.placement == Placement::Inline)
+        .map_or(0.0, |caption| caption.lead);
+    Rect {
+        y: usable.y + lead,
+        h: (usable.h - lead).max(0.0),
+        ..usable
+    }
+}
+
+/// The rows of an open choice list its widget plan selects, as `set` places its text in `inside`
+/// below an inline caption's leading lines:
+/// each row one line of `block` (`OpenList`), as wide as the region and as tall as the line, cut
+/// to the region (ADR 8406).
+fn selected_rows(
+    object: &Object<'_>,
+    block: Option<&Measured>,
+    caption: Option<&Captioned<'_>>,
+    (inside, para): (Rect, &Para),
+) -> Vec<Rect> {
+    let (Some(plan), Some(Measured::Plain(block))) = (object.widget.as_ref(), block) else {
+        return Vec::new();
+    };
+    let below = below_caption(caption, inside);
+    let top = match para.v_align {
+        VAlign::Top => below.y,
+        VAlign::Middle => below.y + (below.h - block.height) / 2.0,
+        VAlign::Bottom => below.bottom() - block.height,
+    };
+    plan.selected
+        .iter()
+        .filter_map(|&row| {
+            let y = f64::from(row).mul_add(block.line_height, top);
+            let (from, to) = (y.max(below.y), (y + block.line_height).min(below.bottom()));
+            (to > from).then_some(Rect {
+                x: below.x,
+                y: from,
+                w: below.w,
+                h: to - from,
+            })
+        })
+        .collect()
 }
 
 /// A square `size` across, placed in `region` by `para`'s `hAlign` and `vAlign` (pages 59–60): where
@@ -2934,6 +2999,93 @@ fn copied_font<'p>(font: &Font, properties: &'p [Property]) -> (Font, Vec<&'p Pr
 fn bound_item<'i>(items: &'i BoundItems, value: &str) -> Option<&'i str> {
     let at = items.values.iter().position(|item| item == value)?;
     items.labels.get(at).map(String::as_str)
+}
+
+/// A choice list displayed "whenever the field is visible" (page 653: `open` of `always` or
+/// `multiSelect`): the items it displays, and the values each saves.
+///
+/// **Choices**, the pages stating that the list is displayed and the selection highlighted (page
+/// 483) and nothing of how (ADR 8406): the list is the field's text, each displayed item one row
+/// set in the field's font and paragraph, its first row where the field's first line would be;
+/// a row does not wrap, and a line break inside an item is a space, so that each item is one row;
+/// rows past the widget's region are cut as its text is, the list shown scrolled to its top.
+struct OpenList<'i> {
+    shown: Vec<&'i str>,
+    saved: Vec<&'i str>,
+}
+
+impl OpenList<'_> {
+    /// The rows as the field's text, one line each; nothing where the list holds no item.
+    fn content(&self) -> Content {
+        if self.shown.is_empty() {
+            return Content::Nothing;
+        }
+        let rows: Vec<String> = self
+            .shown
+            .iter()
+            .map(|item| item.replace(['\r', '\n', '\u{2028}', '\u{2029}'], " "))
+            .collect();
+        Content::Text(rows.join("\n"))
+    }
+
+    /// The rows the field's `value` selects: page 198 makes a multiple selection's value its
+    /// values with newlines between them, and a value no item saves is not displayed; a single
+    /// selection is the one line. Where two items save one value, each is highlighted.
+    fn selected(&self, value: Option<&str>) -> Vec<u32> {
+        let Some(value) = value.filter(|value| !value.is_empty()) else {
+            return Vec::new();
+        };
+        let chosen: Vec<&str> = value.split('\n').collect();
+        self.saved
+            .iter()
+            .enumerate()
+            .filter(|(_, saved)| chosen.contains(saved))
+            .map(|(row, _)| row)
+            .filter(|&row| row < self.shown.len())
+            // not a repair: a template's item lists are far shorter than `u32::MAX`, so no row
+            //   is lost.
+            .filter_map(|row| u32::try_from(row).ok())
+            .collect()
+    }
+}
+
+/// `container`'s list where its `choiceList` is open (page 653), from the items step 5's
+/// `bindItems` made where it made some (page 212), else its `items`: where it holds two, the one
+/// flagged `save` holds the values and the other the items displayed (page 758), and where it holds
+/// one, each item is displayed and saved alike.
+fn open_list<'i>(container: &'i Container, items: Option<&'i BoundItems>) -> Option<OpenList<'i>> {
+    let (ui, open) = container.ui.as_ref()?;
+    if ui != "choiceList" || !matches!(open.as_deref(), Some("always" | "multiSelect")) {
+        return None;
+    }
+    let strs = |list: &'i [String]| list.iter().map(String::as_str).collect::<Vec<_>>();
+    if let Some(items) = items {
+        return Some(OpenList {
+            shown: strs(&items.labels),
+            saved: strs(&items.values),
+        });
+    }
+    Some(match container.items.as_slice() {
+        [] => OpenList {
+            shown: Vec::new(),
+            saved: Vec::new(),
+        },
+        [first, second] if first.0 != second.0 => {
+            let (saved, shown) = if first.0 {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            OpenList {
+                shown: strs(&shown.1),
+                saved: strs(&saved.1),
+            }
+        }
+        [first, ..] => OpenList {
+            shown: strs(&first.1),
+            saved: strs(&first.1),
+        },
+    })
 }
 
 /// The name a remark gives the object `source` is a copy of: its container's or draw's name, or

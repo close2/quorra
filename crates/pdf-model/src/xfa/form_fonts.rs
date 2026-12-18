@@ -29,7 +29,7 @@ use std::sync::Arc;
 use pdf_font::LoadedFont;
 use pdf_syntax::{Dictionary, Document, Object};
 use xfa_form::layout::{LineMetrics, Neighbours, TextMetrics};
-use xfa_form::template::Font;
+use xfa_form::template::{Font, LetterSpacing};
 
 /// Table 120's weight nearer bold than normal: 600 and above, of the nine values the table allows.
 const BOLD_WEIGHT: f64 = 600.0;
@@ -298,6 +298,26 @@ impl<'d> FormFonts<'d> {
         let face = self.load(font)?;
         self.faces.borrow_mut().push((font.clone(), face.clone()));
         Ok(face)
+    }
+
+    /// The room, in points, `font`'s letter spacing adds after each grapheme cluster set in
+    /// `face` ([`spacing`]): a length as it stands, and a share of a space as page 37's "width
+    /// of a space (U+0020) in the current font" — the space's advance at the font's size and
+    /// widened by its `horizontal_scale`, a choice: page 57 makes the scale a property of the
+    /// font, so the current font's space is the scaled one (ADR 8405). A face with no code for a
+    /// space spaces nothing, and the space is recorded among [`Self::unset`].
+    pub(crate) fn letter_room(&self, font: &Font, face: &Face) -> f64 {
+        match font.letter_spacing {
+            LetterSpacing::Points(points) => points,
+            LetterSpacing::OfSpace(share) => {
+                let space: f64 = self
+                    .glyphs(font, face, " ", false, &Neighbours::default())
+                    .iter()
+                    .map(|glyph| f64::from(glyph.face.advance(glyph.code)))
+                    .sum();
+                share * space * font.size * font.horizontal_scale
+            }
+        }
     }
 
     /// The characters a face had no code for, each once.
@@ -669,17 +689,18 @@ fn lending_face(stand_in: &str, character: char) -> Result<LoadedFont, pdf_font:
     LoadedFont::load(&Document::empty(), &dict, stand_in)
 }
 
-/// The room `font`'s `letter_spacing` adds after the glyph of `character`: page 1204 adjusts "the
-/// normal spacing between successive grapheme clusters", and a character the Unicode Standard
-/// makes transparent to joining (`ArabicShaping.txt`'s type `T`: nonspacing and enclosing marks
-/// and format characters) extends the cluster before it rather than beginning one, so it adds
-/// nothing. The room follows every cluster, the run's last one too, a choice: page 1204 does not
-/// say whether a line's last cluster has a successor across a run or a line end (ADR 8375).
-pub(crate) fn spacing(font: &Font, character: char) -> f64 {
+/// The room `room` — a font's letter spacing, from [`FormFonts::letter_room`] — adds after the
+/// glyph of `character`: page 1204 adjusts "the normal spacing between successive grapheme
+/// clusters", and a character the Unicode Standard makes transparent to joining
+/// (`ArabicShaping.txt`'s type `T`: nonspacing and enclosing marks and format characters) extends
+/// the cluster before it rather than beginning one, so it adds nothing. The room follows every
+/// cluster, the run's last one too, a choice: neither page 742 nor page 1204 says whether a line's
+/// last cluster has a successor across a run or a line end (ADR 8375).
+pub(crate) fn spacing(room: f64, character: char) -> f64 {
     if pdf_font::shaping::joining_type(character) == pdf_font::shaping::JoiningType::Transparent {
         0.0
     } else {
-        font.letter_spacing
+        room
     }
 }
 
@@ -763,8 +784,9 @@ impl TextMetrics for FormFonts<'_> {
     /// No kerning: page 743's `kerningMode` defaults to `none`, and the template reading does not
     /// yet read the attribute.
     ///
-    /// The font's `horizontal_scale` widens every glyph (page 1202) and its `letter_spacing` is
-    /// added after each grapheme cluster (page 1204), as they are drawn (`spacing`).
+    /// The font's `horizontal_scale` widens every glyph (pages 742 and 1202) and its
+    /// `letter_spacing` is added after each grapheme cluster (pages 742 and 1204), as they are
+    /// drawn (`spacing`).
     fn advance(&self, font: &Font, text: &str) -> f64 {
         self.advance_between(font, text, &Neighbours::default())
     }
@@ -775,12 +797,13 @@ impl TextMetrics for FormFonts<'_> {
         let Ok(face) = self.face(font) else {
             return 0.0;
         };
+        let room = self.letter_room(font, &face);
         self.glyphs(font, &face, text, false, neighbours)
             .into_iter()
             .map(|glyph| {
                 f64::from(glyph.face.advance(glyph.code)).mul_add(
                     font.size * font.horizontal_scale,
-                    spacing(font, glyph.character),
+                    spacing(room, glyph.character),
                 )
             })
             .sum()
@@ -789,14 +812,23 @@ impl TextMetrics for FormFonts<'_> {
     /// Table 120's `/Ascent` and `/Descent` at the font's size, as `pdf_font` reads them for a
     /// selection's line ([`LoadedFont::extent`]): the em box above the baseline where the font
     /// states neither, §9.2.2's nominal line.
+    ///
+    /// The font's `vertical_scale` heightens the line with its glyphs, a choice: page 742 scales
+    /// "all glyphs" and page 57 gives the size "before any horizontal or vertical scaling", and
+    /// neither says whether the line the glyphs stand on grows with them; it does here, as it
+    /// does for chapter 27's own vertical scale in an annotation's rich text
+    /// (`pdf_model::rich_text`'s layout), so that a taller glyph does not reach into the line above
+    /// (ADR 8405). The `baseline_shift` moves the glyphs off the baseline and not the line: page
+    /// 741 shifts the font "up from the baseline", the baseline staying where the font puts it.
     fn line(&self, font: &Font) -> LineMetrics {
         let Ok(face) = self.face(font) else {
             return LineMetrics::default();
         };
         let (ascent, descent) = face.font.extent();
+        let size = font.size * font.vertical_scale;
         LineMetrics {
-            ascent: f64::from(ascent) * font.size,
-            descent: -f64::from(descent) * font.size,
+            ascent: f64::from(ascent) * size,
+            descent: -f64::from(descent) * size,
         }
     }
 }

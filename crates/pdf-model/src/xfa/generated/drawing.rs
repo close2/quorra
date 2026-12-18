@@ -98,7 +98,12 @@ const HATCH_WIDTH: f64 = 0.5;
 /// bound.
 const MAX_HATCH_LINES: f64 = 4096.0;
 
-/// Draws `node`'s border, its widget's border and check box, its image, its barcode and its
+/// The fill an open choice list's selected rows are highlighted in, under their text: page 483
+/// says "the current selection is indicated by highlighting that item" and states no colour, so
+/// this is a choice — a light grey, which leaves text of any dark colour legible (ADR 8406).
+const SELECTED: Rgb = [204, 204, 204];
+
+/// Draws `node`'s border, its widget's border and check box, an open list's selected rows, its image, its barcode and its
 /// figure into `list`, on a page `height` points tall, under `place`, the node's turn in user
 /// space (pages 55 and 732), and returns why its image or its barcode was not drawn where it was
 /// not.
@@ -129,6 +134,7 @@ pub(super) fn node(
         if let Some(check) = &widget.check {
             painter.check_box(check)?;
         }
+        painter.bars(&widget.selected, SELECTED);
     }
     let mut refused = node
         .image

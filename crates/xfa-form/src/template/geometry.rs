@@ -271,13 +271,21 @@ impl BoxModel {
     }
 }
 
-/// The font a `draw` or a `field` sets its text in (page 741), as the template names it: which
-/// face that is, and its metrics, are the host's (A1607).
+/// The font a `draw` or a `field` sets its text in (pages 741–743), as the template names it:
+/// which face that is, and its metrics, are the host's (A1607).
+///
+/// Every property page 741 lists is read. What the host does with each: `typeface`, `size`,
+/// `weight`, `posture` and `fill` choose and colour the face; `fontHorizontalScale`,
+/// `fontVerticalScale`, `letterSpacing` and `baselineShift` are applied to the glyphs as the host
+/// measures and draws them (ADR 8405); `kerningMode` is carried so that the layout declines pair
+/// kerning by name, which the host does not set (ADR 8405). The `underline`, `lineThrough` and
+/// `overline` decorations are the drawing slice's (`doc/todo/78` section 4b).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
     /// `typeface`: Courier where absent (page 743).
     pub typeface: String,
-    /// `size` in points: ten where absent (page 743).
+    /// `size` in points: ten where absent (page 743), "before any horizontal or vertical scaling"
+    /// (page 57).
     pub size: f64,
     /// Whether `weight` is `bold`.
     pub bold: bool,
@@ -286,12 +294,33 @@ pub struct Font {
     /// The colour of its `fill`, red, green and blue from 0 to 255: solid black where the font
     /// states no `fill` (page 734).
     pub colour: [u8; 3],
-    /// The room, in points, added after each grapheme cluster: rich text's `letter-spacing` (page
-    /// 1204), the subproperty page 57 names `letterSpacing`; nought where nothing states one.
-    pub letter_spacing: f64,
-    /// The factor glyphs are widened by: rich text's `xfa-font-horizontal-scale` (page 1202), the
-    /// subproperty page 57 names `fontHorizontalScale`; one where nothing states one.
+    /// The room added after each grapheme cluster: `letterSpacing` (page 742), or rich text's
+    /// `letter-spacing` (page 1204); no room where nothing states one.
+    pub letter_spacing: LetterSpacing,
+    /// The factor glyphs are widened by: `fontHorizontalScale` (page 741), or rich text's
+    /// `xfa-font-horizontal-scale` (page 1202); one where nothing states one.
     pub horizontal_scale: f64,
+    /// The factor glyphs are heightened by: `fontVerticalScale` (page 742), or rich text's
+    /// `xfa-font-vertical-scale` (page 1202); one where nothing states one.
+    pub vertical_scale: f64,
+    /// How far, in points, the glyphs are raised above the baseline, negative to lower them:
+    /// `baselineShift` (page 741), or rich text's `vertical-align`; nought where nothing states
+    /// one.
+    pub baseline_shift: f64,
+    /// Whether `kerningMode` is `pair` (page 742), which the host does not set and the layout
+    /// declines by name.
+    pub pair_kerning: bool,
+}
+
+/// `letterSpacing`'s relative measurement (pages 37 and 742), resolved as far as the template can:
+/// a length, an `em` already multiplied by the font's size, or a share of a space's width, which
+/// only the host that holds the face knows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LetterSpacing {
+    /// A length in points.
+    Points(f64),
+    /// A share of "the width of a space (U+0020) in the current font" (page 37): `0.5` for `50%`.
+    OfSpace(f64),
 }
 
 impl Default for Font {
@@ -302,8 +331,11 @@ impl Default for Font {
             bold: false,
             italic: false,
             colour: [0, 0, 0],
-            letter_spacing: 0.0,
+            letter_spacing: LetterSpacing::Points(0.0),
             horizontal_scale: 1.0,
+            vertical_scale: 1.0,
+            baseline_shift: 0.0,
+            pair_kerning: false,
         }
     }
 }
@@ -324,6 +356,34 @@ impl Font {
                     default.size
                 }),
         };
+        let mut stated = |name: &str, read: &dyn Fn(&str) -> Option<f64>, absent: f64| match font
+            .attribute(name)
+            .map(str::trim)
+        {
+            None | Some("") => absent,
+            Some(value) => read(value).unwrap_or_else(|| {
+                note(noted, Noted::AttributeUnusable);
+                absent
+            }),
+        };
+        let horizontal_scale = stated("fontHorizontalScale", &scale, 1.0);
+        let vertical_scale = stated("fontVerticalScale", &scale, 1.0);
+        let baseline_shift = stated("baselineShift", &measurement, 0.0);
+        let letter_spacing = match font.attribute("letterSpacing").map(str::trim) {
+            None | Some("") => default.letter_spacing,
+            Some(value) => relative_measurement(value, size).unwrap_or_else(|| {
+                note(noted, Noted::AttributeUnusable);
+                default.letter_spacing
+            }),
+        };
+        let pair_kerning = match font.attribute("kerningMode").map(str::trim) {
+            None | Some("" | "none") => false,
+            Some("pair") => true,
+            Some(_) => {
+                note(noted, Noted::AttributeUnusable);
+                false
+            }
+        };
         Self {
             typeface: font
                 .attribute("typeface")
@@ -334,7 +394,11 @@ impl Font {
             bold: font.attribute("weight").map(str::trim) == Some("bold"),
             italic: font.attribute("posture").map(str::trim) == Some("italic"),
             colour: Self::colour(tree, tree.child(at, "font"), noted),
-            ..default
+            letter_spacing,
+            horizontal_scale,
+            vertical_scale,
+            baseline_shift,
+            pair_kerning,
         }
     }
 
@@ -931,9 +995,42 @@ pub enum Member {
 /// A measurement (pages 36–37) in points: an optional sign, a number with optional fractional
 /// digits, and an optional unit of `in`, `cm`, `mm` or `pt`, inches where none is written. The
 /// relative units `em` and `%` are refused, since page 37 allows them only where an element says
-/// so and no length this module reads does.
+/// so; the one length this module reads that does is [`Font::letter_spacing`]'s.
 #[must_use]
 pub fn measurement(text: &str) -> Option<f64> {
+    let (value, unit) = number_and_unit(text)?;
+    let per_unit = match unit {
+        "" | "in" => POINTS_PER_INCH,
+        "cm" => POINTS_PER_CM,
+        "mm" => POINTS_PER_CM / 10.0,
+        "pt" => 1.0,
+        _ => return None,
+    };
+    Some(value * per_unit)
+}
+
+/// A relative measurement (page 37): any measurement, or a number of `em`, "em width in the
+/// current font", or of `%`, "percentage of the width of a space (U+0020) in the current font".
+/// `em` is the font's `size`, page 57's size "before any horizontal or vertical scaling".
+fn relative_measurement(text: &str, em: f64) -> Option<LetterSpacing> {
+    match number_and_unit(text)? {
+        (ems, "em") => Some(LetterSpacing::Points(ems * em)),
+        (percent, "%") => Some(LetterSpacing::OfSpace(percent / 100.0)),
+        _ => measurement(text).map(LetterSpacing::Points),
+    }
+}
+
+/// `fontHorizontalScale` or `fontVerticalScale` (pages 741–742) as a factor: "a positive number
+/// representing a percentage", `100` the original size. **A choice**: the number may be written
+/// with its percent sign, `95%`, as chapter 27's own two scales must be (page 1202) — the sign
+/// names the unit the page already gives the number, and changes nothing about its value.
+fn scale(text: &str) -> Option<f64> {
+    let (percent, unit) = number_and_unit(text)?;
+    (matches!(unit, "" | "%") && percent > 0.0).then_some(percent / 100.0)
+}
+
+/// Page 36's number and the unit written after it, trimmed.
+fn number_and_unit(text: &str) -> Option<(f64, &str)> {
     let text = text.trim();
     // not a repair: the three defaults below split the text where page 36's grammar splits it —
     //   a number with no unit runs to the end, and an unsigned one has no sign to strip — and a
@@ -951,19 +1048,12 @@ pub fn measurement(text: &str) -> Option<f64> {
     }
     // not a repair: a number that does not parse is refused (`None`), which the caller notes.
     let value: f64 = number.parse().ok()?;
-    let per_unit = match unit.trim() {
-        "" | "in" => POINTS_PER_INCH,
-        "cm" => POINTS_PER_CM,
-        "mm" => POINTS_PER_CM / 10.0,
-        "pt" => 1.0,
-        _ => return None,
-    };
-    Some(value * per_unit)
+    Some((value, unit.trim()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Anchor, Font, Medium, POINTS_PER_INCH, Strategy, measurement};
+    use super::{Anchor, Font, LetterSpacing, Medium, POINTS_PER_INCH, Strategy, measurement};
     use crate::template::{Member, Noted, Template};
     use crate::xml::parse;
 
@@ -1047,6 +1137,45 @@ mod tests {
         assert_eq!(colour(2), [255, 255, 255]);
         assert_eq!(colour(3), [0, 0, 0]);
         assert_eq!(noted, [Noted::AttributeUnusable]);
+    }
+
+    /// Pages 741–742 and 37: `letterSpacing` is a relative measurement — `em` of the font's size,
+    /// `%` of a space, or a length — the two scales are percentages, written with or without their
+    /// sign, `baselineShift` is a signed measurement, and `kerningMode` is `none` or `pair`; a
+    /// value outside each grammar is noted and read as the default (ADR 8405).
+    #[test]
+    fn a_font_s_spacing_scales_shift_and_kerning_are_read() {
+        let tree = parse(
+            "<template><subform>\
+             <draw name=\"a\"><font size=\"12pt\" letterSpacing=\"-0.25em\" \
+             fontHorizontalScale=\"95%\" fontVerticalScale=\"110\" baselineShift=\"-2pt\" \
+             kerningMode=\"pair\"/></draw>\
+             <draw name=\"b\"><font letterSpacing=\"50%\"/></draw>\
+             <draw name=\"c\"><font letterSpacing=\"1pt\" kerningMode=\"none\"/></draw>\
+             <draw name=\"d\"><font letterSpacing=\"wide\" fontHorizontalScale=\"0\" \
+             fontVerticalScale=\"-5%\" baselineShift=\"2em\" kerningMode=\"all\"/></draw>\
+             </subform></template>"
+                .as_bytes(),
+        )
+        .expect("well formed");
+        let (template, noted) = Template::read_noting(&tree, 0);
+        let font = |at: usize| template.draw(at).expect("a draw").font.clone();
+        let a = font(0);
+        assert_eq!(a.letter_spacing, LetterSpacing::Points(-3.0));
+        assert!((a.horizontal_scale - 0.95).abs() < 1e-9);
+        assert!((a.vertical_scale - 1.1).abs() < 1e-9);
+        assert!((a.baseline_shift + 2.0).abs() < 1e-9);
+        assert!(a.pair_kerning);
+        assert_eq!(font(1).letter_spacing, LetterSpacing::OfSpace(0.5));
+        let c = font(2);
+        assert_eq!(c.letter_spacing, LetterSpacing::Points(1.0));
+        assert!(!c.pair_kerning);
+        let defaulted = Font {
+            typeface: font(3).typeface,
+            ..Font::default()
+        };
+        assert_eq!(font(3), defaulted);
+        assert!(noted.contains(&Noted::AttributeUnusable));
     }
 
     /// Pages 780–781: a `medium`'s `short` and `long` edges, the short edge at the top in

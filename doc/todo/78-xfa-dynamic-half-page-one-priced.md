@@ -358,14 +358,22 @@ the look: a break to an unused content area earlier on the page is taken there (
 stretch, spacing as a percentage of a space; unread: the template `font`'s own `letterSpacing`,
 `fontHorizontalScale` and `fontVerticalScale` (page 741), which census documents state.
 
+**Built (ADRs 8405, 8406)**, the template `font`'s own properties and an open choice list: every
+property page 741 lists is read; `letterSpacing` (a relative measurement, `%` of a space resolved by
+the host), `fontHorizontalScale`, `fontVerticalScale` and `baselineShift` are measured and drawn by
+the host, plain or rich, the markup's root inheriting them, which lifts chapter 27's declines of a
+vertical scale and a `%` spacing; `kerningMode="pair"` is declined by name, plain or rich. A choice
+list `open="always"` or `multiSelect` shows its display items one row each and highlights the rows
+its value selects (pages 483 and 653), the merge filling a multiple selection's value as page 198
+states. Still declined by name: pair kerning, a stretch, an open list whose value is rich text.
+
 **The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
 back first:
-1. **The template `font`'s `letterSpacing`, `fontHorizontalScale` and `fontVerticalScale`** (pages
-   741–742; read today by no one, so not declined either), **a choice list displayed open** (page
-   653), **characters no stand-in has a glyph for** (`ć` in the bundled Courier, U+2012, a pi
-   font's arrows), **a caption whose content is not text**, then SOM-named break targets and leaders
-   (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF, GIF) and a signature's signed state
-   are not the layout's.
+1. **Pair kerning** (pages 742 and 1203: eleven linked documents state it), which needs a run's
+   direction where the plain text is measured; **characters no stand-in has a glyph for** (`ć` in
+   the bundled Courier, U+2012, a pi font's arrows), **a caption whose content is not text**, then
+   SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
+   GIF) and a signature's signed state are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).
 3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where

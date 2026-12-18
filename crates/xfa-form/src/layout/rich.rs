@@ -16,8 +16,8 @@
 //! flows right to left each paragraph is resolved by UAX #9 and its lines start at the right and
 //! are reordered (pages 57–58, [`super::direction`]), lists mirrored (page 1219, ADR 8293). What
 //! the subset admits and this module does not set is declined by name rather than drawn as plain
-//! text: spaced, scaled or stretched glyphs, pair kerning, a property chapter 27 names that the
-//! reader does not carry out (ADR 7798), and a tab on a line that is reordered.
+//! text: stretched glyphs, pair kerning, a property chapter 27 names that the reader does not
+//! carry out (ADR 7798), and a tab on a line that is reordered.
 
 use std::borrow::Cow;
 
@@ -30,7 +30,7 @@ use crate::rich_text::style::{
     Align, Block as Formatting, Character, Kerning, LEADER_TO_PAGE, Leader, LeaderPattern, Linear,
     NORMAL_STRETCH, PAIR_KERNING, Spacing, TabStop, VerticalAlign,
 };
-use crate::template::{Font, HAlign, Para, VAlign};
+use crate::template::{Font, HAlign, LetterSpacing, Para, VAlign};
 
 /// Rich text read for the layout: its paragraphs, and what it states that is not set here.
 pub(super) struct Read {
@@ -59,6 +59,21 @@ pub(super) fn read(
         weight: if font.bold { 700 } else { 400 },
         italic: font.italic,
         colour: Some(font.colour.map(|channel| f32::from(channel) / 255.0)),
+        // Page 57's subproperties are the container's, and the markup overrides what it states
+        // (page 45), chapter 27 naming the same ones (pages 1202–1204, ADR 8405). The
+        // container's `baselineShift` is not a rise: it moves every run off the line's baseline
+        // and not the line (`font_of`).
+        letter_spacing: match font.letter_spacing {
+            LetterSpacing::Points(points) => Spacing::Length(Linear::points(narrow(points))),
+            LetterSpacing::OfSpace(share) => Spacing::OfSpace(narrow(share)),
+        },
+        horizontal_scale: narrow(font.horizontal_scale),
+        vertical_scale: narrow(font.vertical_scale),
+        kerning: if font.pair_kerning {
+            Kerning::Pair
+        } else {
+            Kerning::None
+        },
         ..Character::root()
     };
     let (rich, read_past) = markup::parse_noting(written, None, root);
@@ -120,30 +135,33 @@ pub(super) fn read(
     Ok(Read { rich, declined })
 }
 
+/// The decline of a font's pair kerning, plain or rich: the face's pairs are the host's, and the
+/// template's measure does not ask for them yet (ADR 8405).
+pub(super) const PAIR_KERNED: &str = "kerns its text by its font's pairs (kerningMode, page 742; \
+                                       kerning-mode, page 1203), which this layout does not set \
+                                       yet";
+
 /// What `character` states that this module does not set, each by name.
 fn unset(character: &Character) -> Vec<&'static str> {
     let mut unset = Vec::new();
-    if matches!(character.letter_spacing, Spacing::OfSpace(_)) {
-        unset.push(
-            "spaces rich text's glyphs by a percentage of a space (page 1204), which this layout \
-             does not set yet",
-        );
-    }
-    #[expect(
-        clippy::float_cmp,
-        reason = "a scale the markup does not state is exactly 1, the value `Character::root` holds"
-    )]
-    let tall = character.vertical_scale != 1.0;
-    if tall || character.stretch != NORMAL_STRETCH {
-        unset.push(
-            "scales rich text's glyphs vertically or stretches them (pages 1200 and 1202), which \
-             this layout does not set yet",
-        );
+    if character.stretch != NORMAL_STRETCH {
+        unset.push("stretches rich text's glyphs (page 1200), which this layout does not set yet");
     }
     if character.kerning != Kerning::None {
-        unset.push("kerns rich text by its pairs (page 1203), which this layout does not set yet");
+        unset.push(PAIR_KERNED);
     }
     unset
+}
+
+/// `value` as chapter 27's `f32`.
+fn narrow(value: f64) -> f32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a template font's spacing, scale or shift is a few points or a small factor, far \
+                  inside f32's range"
+    )]
+    let narrowed = value as f32;
+    narrowed
 }
 
 /// The font a run is set in: its character properties as XFA's `font` states the same facts
@@ -159,10 +177,9 @@ fn font_of(character: &Character, root: &Font) -> Font {
         .unwrap_or_else(|| root.typeface.clone());
     let root_points = points(root.size);
     let size = f64::from(character.size.at(root_points));
-    // A percentage of a space is declined by `unset`, so it spaces nothing here.
     let letter_spacing = match character.letter_spacing {
-        Spacing::Length(length) => f64::from(length.at(root_points)),
-        Spacing::OfSpace(_) => 0.0,
+        Spacing::Length(length) => LetterSpacing::Points(f64::from(length.at(root_points))),
+        Spacing::OfSpace(share) => LetterSpacing::OfSpace(f64::from(share)),
     };
     Font {
         typeface,
@@ -175,6 +192,12 @@ fn font_of(character: &Character, root: &Font) -> Font {
             .map_or(root.colour, |colour| colour.map(channel)),
         letter_spacing,
         horizontal_scale: f64::from(character.horizontal_scale),
+        vertical_scale: f64::from(character.vertical_scale),
+        // A span's own rise is placed by this layout, which moves its baseline (`Span::rise`);
+        // the container's shift is the host's to draw, as it is for plain text.
+        baseline_shift: root.baseline_shift,
+        // Pair kerning is declined by `unset`, so the host kerns nothing.
+        pair_kerning: false,
     }
 }
 

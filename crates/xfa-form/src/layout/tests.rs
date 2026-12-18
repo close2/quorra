@@ -1107,6 +1107,45 @@ fn a_choice_list_shows_its_display_item_beside_its_caption() {
     assert!(near(top.text[1].baseline, IN + 10.0 + 8.0));
 }
 
+/// Pages 653 and 483: a list open whenever the field is visible shows every display item, one row
+/// each, and highlights the rows whose saved values its value holds — page 198's newline-separated
+/// values for `multiSelect`, a value no item saves highlighting nothing; the field grows to its
+/// rows (ADR 8406).
+#[test]
+fn an_open_choice_list_shows_its_rows_and_highlights_its_selection() {
+    let (template, layout) = laid_with(
+        "",
+        "<field name=\"L\" w=\"2in\"><ui><choiceList open=\"multiSelect\"/></ui><items>\
+         <text>Austria</text><text>Peru</text><text>Chile</text></items><items save=\"1\">\
+         <text>AT</text><text>PE</text><text>CL</text></items></field>\
+         <field name=\"M\" y=\"2in\" w=\"2in\"><ui><choiceList open=\"always\"/></ui>\
+         <items><text>one</text><text>two</text></items></field>",
+        "<A><L><value>CL</value><value>XX</value><value>AT</value></L><M>three</M></A>",
+    );
+    assert_eq!(layout.declined, []);
+    let list = named(&template, &layout, "L");
+    sized(list, 144.0, 30.0);
+    let rows: Vec<_> = list.text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(rows, ["Austria", "Peru", "Chile"]);
+    let widget = list.widget.as_ref().expect("a widget");
+    let tops: Vec<_> = widget
+        .selected
+        .iter()
+        .map(|row| row.y - widget.region.y)
+        .collect();
+    assert_eq!(tops, [0.0, 20.0]);
+    assert!(
+        widget
+            .selected
+            .iter()
+            .all(|row| near(row.h, 10.0) && near(row.w, widget.region.w))
+    );
+    let other = named(&template, &layout, "M");
+    let rows: Vec<_> = other.text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(rows, ["one", "two"]);
+    assert_eq!(other.widget.as_ref().expect("a widget").selected, []);
+}
+
 /// A layout node names its Form DOM node, and a host reads that node's value through
 /// [`FormDom::node`]: what it needs to draw a check box's state or hit-test a widget (2489-Z13).
 #[test]

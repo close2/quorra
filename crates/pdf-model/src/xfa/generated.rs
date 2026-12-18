@@ -183,8 +183,9 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
 }
 
 /// `run`'s glyphs drawn in its colour, each in the face [`FormFonts::glyphs`] reached it in, widened
-/// by the font's `horizontal_scale` and followed by its `letter_spacing` (pages 1202 and 1204, ADR
-/// 8375), and then its decorations.
+/// by the font's `horizontal_scale`, heightened by its `vertical_scale` and followed by its
+/// `letter_spacing` (pages 741–742, 1202 and 1204; ADRs 8375 and 8405), and then its decorations;
+/// glyphs and decorations together raised by the font's `baseline_shift` (page 741).
 fn text_run(
     list: &mut DisplayList,
     fonts: &FormFonts<'_>,
@@ -194,6 +195,10 @@ fn text_run(
 ) {
     let paint = Paint::Solid(colour(run.font.colour));
     let size = run.font.size;
+    // The list is y up, so raising the run is drawing it as though the area were that much
+    // taller above it.
+    let height = height + run.font.baseline_shift;
+    let room = fonts.letter_room(&run.font, face);
     let mut pen = run.x;
     let mut words = Words::new(run.decoration.underline.by_word());
     for drawn in displayed(fonts, face, run) {
@@ -205,7 +210,7 @@ fn text_run(
                     narrow(size * run.font.horizontal_scale),
                     0.0,
                     0.0,
-                    narrow(size),
+                    narrow(size * run.font.vertical_scale),
                     narrow(pen),
                     narrow(height - run.baseline),
                 )
@@ -215,7 +220,7 @@ fn text_run(
         }
         pen += f64::from(drawn.face.advance(drawn.code)).mul_add(
             size * run.font.horizontal_scale,
-            spacing(&run.font, drawn.character),
+            spacing(room, drawn.character),
         );
     }
     decorate(

@@ -5,7 +5,7 @@
 use super::{FaceSource, FormFonts};
 use crate::xfa::tests_support::document;
 use xfa_form::layout::{Neighbours, TextMetrics};
-use xfa_form::template::Font;
+use xfa_form::template::{Font, LetterSpacing};
 
 /// A catalog whose `/AcroForm /DR /Font` is `fonts`, followed by the objects `rest` numbers from 3.
 fn with_fonts(fonts: &str, rest: &[&str]) -> pdf_syntax::Document {
@@ -339,11 +339,45 @@ fn a_horizontal_scale_and_letter_spacing_widen_the_measure() {
     let document = with_fonts("", &[]);
     let fonts = FormFonts::new(&document);
     let narrow = Font {
-        letter_spacing: 1.0,
+        letter_spacing: LetterSpacing::Points(1.0),
         horizontal_scale: 0.5,
         ..font("Helvetica", false, false)
     };
     assert!((fonts.advance(&narrow, "HH") - 9.22).abs() < 1e-4);
-    assert!(super::spacing(&narrow, '\u{301}').abs() < f64::EPSILON);
-    assert!((super::spacing(&narrow, 'H') - 1.0).abs() < f64::EPSILON);
+    assert!(super::spacing(1.0, '\u{301}').abs() < f64::EPSILON);
+    assert!((super::spacing(1.0, 'H') - 1.0).abs() < f64::EPSILON);
+}
+
+/// A letter spacing of `50%` is half "the width of a space (U+0020) in the current font" (page
+/// 37): Helvetica's space is 278 (§9.6.2.2), 1.39 points at 10 and half width, so half of it,
+/// 0.695, follows each of `HH`'s two 3.61-point glyphs, 8.61 in all (ADR 8405).
+#[test]
+fn a_letter_spacing_by_a_share_of_a_space_is_the_faces_space() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let spaced = Font {
+        letter_spacing: LetterSpacing::OfSpace(0.5),
+        horizontal_scale: 0.5,
+        ..font("Helvetica", false, false)
+    };
+    assert!((fonts.advance(&spaced, "HH") - 8.61).abs() < 1e-4);
+}
+
+/// A vertical scale heightens the line with its glyphs, and a baseline shift moves neither the
+/// line nor the advance (pages 741–742, ADR 8405): the line at twice the height is twice the
+/// unscaled one, both reaches.
+#[test]
+fn a_vertical_scale_heightens_the_line_and_a_shift_does_not() {
+    let document = with_fonts("", &[]);
+    let fonts = FormFonts::new(&document);
+    let plain = font("Helvetica", false, false);
+    let tall = Font {
+        vertical_scale: 2.0,
+        baseline_shift: 3.0,
+        ..plain.clone()
+    };
+    let (line, tall_line) = (fonts.line(&plain), fonts.line(&tall));
+    assert!((tall_line.ascent - 2.0 * line.ascent).abs() < 1e-9);
+    assert!((tall_line.descent - 2.0 * line.descent).abs() < 1e-9);
+    assert!((fonts.advance(&tall, "HH") - fonts.advance(&plain, "HH")).abs() < 1e-9);
 }

@@ -2074,7 +2074,25 @@ impl<'t, 'd> Merge<'t, 'd> {
         let at = self.nodes.len();
         let presence = self.template.get(container).map_or_default(|c| c.presence);
         let content = data.and_then(|node| self.data.as_ref().map(|d| d.content(node)));
+        let multiple = self
+            .template
+            .get(container)
+            .is_some_and(|c| c.class == Class::Field && binds_a_group(c));
         let value = match content {
+            // Page 198: a multiple-selection choice list's value "is the concatenation of the
+            // values of all of that node's children, with newlines between them".
+            Some(Content::Group) if multiple => data.and_then(|node| {
+                let data = self.data.as_ref()?;
+                let values: Vec<String> = data
+                    .children(node)
+                    .into_iter()
+                    .filter_map(|child| match data.content(child) {
+                        Content::Text(text) => Some(text),
+                        Content::Group | Content::Unfilled => None,
+                    })
+                    .collect();
+                Some(values.join("\n"))
+            }),
             // A data group's content is its children, which their own form nodes hold.
             Some(Content::Group) => None,
             Some(Content::Text(text)) => Some(text),

@@ -35,8 +35,8 @@ pub use drawing::{
 };
 pub use event::{Content, Execute, Submit};
 pub use geometry::{
-    Anchor, BoxModel, Caption, CheckButton, ContentArea, Draw, Fixed, Font, HAlign, Margin, Medium,
-    Member, Para, Placement, Strategy, VAlign, measurement,
+    Anchor, BoxModel, Caption, CheckButton, ContentArea, Draw, Fixed, Font, HAlign, LetterSpacing,
+    Margin, Medium, Member, Para, Placement, Strategy, VAlign, measurement,
 };
 pub use pagination::{
     Blank, Break, BreakTo, Keep, Keeping, Leaders, PagePosition, Pagination, Paging, Parity,

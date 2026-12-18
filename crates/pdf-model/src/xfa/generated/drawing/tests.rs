@@ -618,7 +618,28 @@ fn check_box(shape: Shape, mark: Mark, asserted: bool) -> WidgetFrame {
             asserted,
             colour: [0, 0, 255],
         }),
+        selected: Vec::new(),
     }
+}
+
+/// Page 483: an open list's selected row is highlighted, filled in the light grey ADR 8406 chose.
+#[test]
+fn an_open_list_s_selected_row_is_filled() {
+    let (list, _) = field(
+        Some(WidgetFrame {
+            region: region(),
+            border: None,
+            check: None,
+            selected: vec![Rect {
+                x: 10.0,
+                y: 30.0,
+                w: 60.0,
+                h: 12.0,
+            }],
+        }),
+        None,
+    );
+    assert_eq!(fills(&list), [&Paint::Solid(grey(204.0 / 255.0))]);
 }
 
 /// Pages 38 and 54: a widget's own border lies about the region it fills.
@@ -632,6 +653,7 @@ fn a_widget_s_border_frames_its_region() {
                 ..Outline::default()
             })),
             check: None,
+            selected: Vec::new(),
         }),
         None,
     );

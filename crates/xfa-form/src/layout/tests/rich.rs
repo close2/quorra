@@ -5,6 +5,7 @@ use super::{laid, laid_with, laid_with_in, named, near, sized};
 use crate::layout::{Decoration, TextRun};
 use crate::locale::LocaleSet;
 use crate::rich_text::style::Underline;
+use crate::template::LetterSpacing;
 use crate::xml::parse;
 
 const XHTML: &str = "xmlns=\"http://www.w3.org/1999/xhtml\"";
@@ -923,8 +924,8 @@ fn a_run_carries_its_line_s_text_either_side_of_it() {
 
 /// Pages 1202 and 1204: a span's `letter-spacing` and `xfa-font-horizontal-scale` travel with its
 /// run's font for the host to measure and draw with — 0.25em of the span's ten points is 2.5
-/// points, 80% a factor of 0.8 — and the text around it states neither; a vertical scale is still
-/// declined by name (ADR 8375).
+/// points, 80% a factor of 0.8 — and the text around it states neither; a vertical scale and a
+/// spacing by a share of a space travel the same way (ADRs 8375 and 8405).
 #[test]
 fn letter_spacing_and_a_horizontal_scale_travel_with_the_run() {
     let (template, layout) = laid(&format!(
@@ -938,18 +939,69 @@ fn letter_spacing_and_a_horizontal_scale_travel_with_the_run() {
         .iter()
         .find(|run| run.text == "bc")
         .expect("the span's run");
-    assert!(near(spaced.font.letter_spacing, 2.5));
+    assert_eq!(spaced.font.letter_spacing, LetterSpacing::Points(2.5));
     assert!(near(spaced.font.horizontal_scale, 0.8));
     let plain = text
         .iter()
         .find(|run| run.text.starts_with('a'))
         .expect("the text before it");
-    assert!(near(plain.font.letter_spacing, 0.0));
+    assert_eq!(plain.font.letter_spacing, LetterSpacing::Points(0.0));
     assert!(near(plain.font.horizontal_scale, 1.0));
-    let (_, tall) = laid(&format!(
+    let (template, tall) = laid(&format!(
         "<draw name=\"T\" w=\"4in\"><value><exData contentType=\"text/html\"><body {XHTML}>\
-         <p><span style=\"xfa-font-vertical-scale:50%\">bc</span></p></body></exData></value>\
-         </draw>"
+         <p><span style=\"xfa-font-vertical-scale:50%; letter-spacing:25%\">bc</span></p>\
+         </body></exData></value></draw>"
     ));
-    assert_eq!(tall.declined.len(), 1, "{:?}", tall.declined);
+    assert_eq!(tall.declined, []);
+    let run = &named(&template, &tall, "T").text[0];
+    assert!(near(run.font.vertical_scale, 0.5));
+    assert_eq!(run.font.letter_spacing, LetterSpacing::OfSpace(0.25));
+}
+
+/// The container's `font` is the markup's root (pages 45 and 57): rich text that states no scale,
+/// spacing or shift of its own is set in the `font` element's, which the host draws (ADR 8405),
+/// and a span that states one overrides it.
+#[test]
+fn rich_text_inherits_its_container_fonts_scales_spacing_and_shift() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"S\" w=\"4in\"><font typeface=\"Helvetica\" size=\"10pt\" \
+         fontHorizontalScale=\"90%\" fontVerticalScale=\"110\" letterSpacing=\"0.1em\" \
+         baselineShift=\"-2pt\"/><value><exData contentType=\"text/html\"><body {XHTML}>\
+         <p>a <span style=\"xfa-font-horizontal-scale:50%\">bc</span></p></body></exData>\
+         </value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let text = &named(&template, &layout, "S").text;
+    let first = text
+        .iter()
+        .find(|run| run.text.starts_with('a'))
+        .expect("the text before the span");
+    assert!(near(first.font.horizontal_scale, 0.9));
+    assert!(near(first.font.vertical_scale, 1.1));
+    assert_eq!(first.font.letter_spacing, LetterSpacing::Points(1.0));
+    assert!(near(first.font.baseline_shift, -2.0));
+    let span = text
+        .iter()
+        .find(|run| run.text == "bc")
+        .expect("the span's run");
+    assert!(near(span.font.horizontal_scale, 0.5));
+    assert!(near(span.font.vertical_scale, 1.1));
+}
+
+/// `kerningMode="pair"` (page 742) is declined by name, plain or rich, and not set silently
+/// unkerned (ADR 8405).
+#[test]
+fn a_fonts_pair_kerning_is_declined_by_name() {
+    let (_, plain) = laid(
+        "<draw name=\"P\" w=\"4in\"><font kerningMode=\"pair\"/><value><text>AV</text>\
+         </value></draw>",
+    );
+    assert_eq!(plain.declined.len(), 1, "{:?}", plain.declined);
+    assert!(plain.declined[0].what.contains("kerningMode"));
+    let (_, rich) = laid(&format!(
+        "<draw name=\"R\" w=\"4in\"><font kerningMode=\"pair\"/><value><exData \
+         contentType=\"text/html\"><body {XHTML}><p>AV</p></body></exData></value></draw>"
+    ));
+    assert_eq!(rich.declined.len(), 1, "{:?}", rich.declined);
+    assert!(rich.declined[0].what.contains("kerningMode"));
 }
