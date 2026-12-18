@@ -7115,6 +7115,110 @@ mod tests {
         );
     }
 
+    /// The witness `doc/todo/72` section 4 states — `/OP true /op true /OPM 1` and `0 0 0 1 k … f`
+    /// under a `/DefaultCMYK` over a CMYK profile — in each resource scope ISO 32000-2 §7.8.3 and
+    /// §8.7.3.1 give a content stream: the page's, a tiling pattern's own, and an annotation
+    /// appearance's own. §8.6.5.6 reads the default from "the current resource dictionary", so it
+    /// reaches the mark exactly where the stream that paints it reads that dictionary: a pattern
+    /// cell reads only its own (Table 74 gives it no fallback), and a form stating `Resources` of
+    /// its own reads only those. veraPDF's part 4 profile returns the same verdict for each of the
+    /// five, built as PDF/A-4 candidates over an sRGB output intent: section 6.2.4.2 test 2 fails
+    /// for the three a default reaches, and section 6.2.4.3 test 3 (`DeviceCMYK` with nothing to
+    /// license it) instead for the two it does not (`doc/adr/8533`).
+    #[test]
+    fn the_default_reaches_the_mark_in_the_scope_whose_resources_state_it() {
+        const STATE: &str = "/ExtGState << /G0 << /OP true /op true /OPM 1 >> >>";
+        const DEFAULT: &str = "/ColorSpace << /DefaultCMYK [/ICCBased 6 0 R] >>";
+        const MARK: &str = "/G0 gs 0 0 0 1 k 0 0 10 10 re f";
+        /// A page drawing `content` under `page_resources` and annotated by `annots`, and object 5
+        /// a stream of `MARK` whose dictionary holds `inner`; object 6 a four-component profile.
+        fn page(page_resources: &str, content: &str, annots: &str, inner: &str) -> Document {
+            let bodies = [
+                "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R \
+                     /Resources << {page_resources} >> {annots} >>"
+                ),
+                format!(
+                    "<< /Length {} >> stream\n{content}\nendstream",
+                    content.len()
+                ),
+                format!(
+                    "<< {inner} /Length {} >> stream\n{MARK}\nendstream",
+                    MARK.len()
+                ),
+                "<< /N 4 /Length 4 >> stream\nabcd\nendstream".to_owned(),
+                "<< /Type /Annot /Subtype /Square /Rect [0 0 10 10] /F 4 /AP << /N 5 0 R >> >>"
+                    .to_owned(),
+            ];
+            let borrowed: Vec<&str> = bodies.iter().map(String::as_str).collect();
+            document_of(&borrowed)
+        }
+        const PATTERN: &str = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+                               /BBox [0 0 10 10] /XStep 10 /YStep 10";
+        const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 10 10]";
+        let fill = "/Pattern cs /P0 scn 0 0 10 10 re f";
+        let cases = [
+            (
+                "the page",
+                page(&format!("{DEFAULT} {STATE}"), MARK, "", FORM),
+                1,
+            ),
+            (
+                "a tiling pattern's own resources",
+                page(
+                    "/Pattern << /P0 5 0 R >>",
+                    fill,
+                    "",
+                    &format!("{PATTERN} /Resources << {DEFAULT} {STATE} >>"),
+                ),
+                1,
+            ),
+            (
+                "an annotation appearance's own resources",
+                page(
+                    "",
+                    "",
+                    "/Annots [7 0 R]",
+                    &format!("{FORM} /Resources << {DEFAULT} {STATE} >>"),
+                ),
+                1,
+            ),
+            (
+                "the page's, around a tiling pattern",
+                page(
+                    &format!("{DEFAULT} /Pattern << /P0 5 0 R >>"),
+                    fill,
+                    "",
+                    &format!("{PATTERN} /Resources << {STATE} >>"),
+                ),
+                0,
+            ),
+            (
+                "the page's, around a form stating resources of its own",
+                page(
+                    &format!("{DEFAULT} /XObject << /Fm0 5 0 R >>"),
+                    "/Fm0 Do",
+                    "",
+                    &format!("{FORM} /Resources << {STATE} >>"),
+                ),
+                0,
+            ),
+        ];
+        for (scope, document, expected) in &cases {
+            assert_eq!(
+                found_for(
+                    document,
+                    Target::Four(Flavour::Plain),
+                    super::no_overprint_mode_one_under_icc_cmyk
+                ),
+                *expected,
+                "a default stated in {scope}"
+            );
+        }
+    }
+
     /// One page whose `/CS0` is an `ICCBased` space formed from `profile`, beside an output
     /// intent whose destination profile is object 6.
     fn duplicating_page(content: &str, space: &str, profiles: &[&str]) -> Document {

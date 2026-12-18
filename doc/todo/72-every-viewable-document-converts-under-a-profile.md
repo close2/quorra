@@ -441,14 +441,11 @@ and the file's history name (ADR 2518 section 2), not a simulation. `as-shown`'s
 assumed inks written as an ICC table, is built: `pdf_colour`'s `assumed_inks_profile` writes it and every
 profile but `as-if-printed` states it (ADR 2700, which met ADR 2519's deferral).
 
-**The output check cannot see a `DeviceCMYK` mark a `/DefaultCMYK` makes `ICCBased`** (ADR 2518
-section 5). ISO 32000-2 §8.6.5.6 reads such a mark in the default's space, and ISO 19005-4 section
-6.2.4.2 forbids overprint mode 1 for it, but `no_overprint_mode_one_under_icc_cmyk` in
-`pdf-archive`'s `table/graphics.rs` examines only the paints `survey.icc_cmyk_paints()` recorded, so
-the survey needs to resolve the default per resource scope. Witness, to plant on veraPDF at part 4:
-an sRGB output intent, a page resource `/DefaultCMYK` over any CMYK ICC profile, the state
-`/ExtGState << /G0 << /OP true /op true /OPM 1 >> >>` and the content `/G0 gs 0 0 0 1 k 0 0 10 10 re
-f`; veraPDF fails test 2 of the clause while this tree's check says the file conforms. The same file
-without the default, converted by the assumed route, is refused by the guard in `supplied_cmyk.rs`
-(`overprint_mode_one_behind_the_default_keeps_the_refusal` builds it). Taking the gap lets that
-guard go.
+**The output check sees a `DeviceCMYK` mark a `/DefaultCMYK` makes `ICCBased`** (ADR 2541): the
+survey resolves the default per content stream from the resources that stream reads, and
+`no_overprint_mode_one_under_icc_cmyk` reports the mark under ISO 19005-4 section 6.2.4.2. The
+witness this paragraph used to state — an sRGB output intent, `/OP true /op true /OPM 1`, `0 0 0 1 k
+… f` — is planted at every scope §7.8.3 and §8.7.3.1 give a stream, and veraPDF at part 4 returns
+the same verdict at each (ADR 8533). The guard in `supplied_cmyk.rs` stays, by argument: a walk a
+bound stopped under-reports, and where every mark was read it names which of ADR 6741's two
+refusals stands, which the output check's verdict cannot.
