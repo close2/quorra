@@ -271,7 +271,8 @@ pub struct Tree {
     /// which a namespace decides (XFA 3.3 pages 134–135, ADR 7437).
     pub(crate) prefixed: Vec<(usize, usize, Name)>,
     /// The content of every `exData` element as its packet writes it, markup and references
-    /// unread, by the element's index in document order. Rich text is read from the original
+    /// unread — or, where it holds no element, its character data (`markup_of`) — by the
+    /// element's index in document order. Rich text is read from the original
     /// XML and not from the tree, which keeps only an element's direct character data (XFA 3.3
     /// pages 218 and 220), and kept here rather than on each element for [`Self::prefixed`]'s
     /// reason: almost no element is one.
@@ -279,8 +280,9 @@ pub struct Tree {
 }
 
 impl Tree {
-    /// The content of the `exData` element at `at` as its packet writes it, markup included;
-    /// `None` where `at` is no `exData` element of this tree or is empty.
+    /// The content of the `exData` element at `at` as its packet writes it, markup included, or
+    /// its character data where it holds no element (page 708); `None` where `at` is no `exData`
+    /// element of this tree or is empty.
     #[must_use]
     pub fn markup(&self, at: usize) -> Option<&str> {
         // not a repair: an element not in the list is no `exData` or an empty one, which holds
@@ -590,6 +592,12 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
 
 /// What becomes [`Tree::markup`]: the content of each `exData` of `elements`, in document order,
 /// out of the packet `text` they were read from.
+///
+/// Page 708: the element "may enclose foreign data which is PCDATA that represents the actual
+/// data content of the specified content type". Content that holds no element is such character
+/// data, and its characters — a CDATA section taken as written, references expanded — are the
+/// document of that type, markup and all (ADR 8521); content that holds elements is the markup as
+/// the packet writes it.
 fn markup_of(elements: &[Element], text: &str) -> Vec<(usize, String)> {
     elements
         .iter()
@@ -597,7 +605,11 @@ fn markup_of(elements: &[Element], text: &str) -> Vec<(usize, String)> {
         .filter(|(_, element)| element.local == "exData")
         .filter_map(|(at, element)| {
             let written = text.get(element.content.clone()?)?;
-            Some((at, written.to_owned()))
+            if element.children.is_empty() {
+                Some((at, element.text.clone()))
+            } else {
+                Some((at, written.to_owned()))
+            }
         })
         .collect()
 }

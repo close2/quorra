@@ -467,9 +467,9 @@ impl Walk {
             );
         }
         // *Tab Stops* (page 1206): the element advances by its count of stops where it opens, and
-        // nothing inside it inherits the count. The chapter recommends the element be empty and
-        // lets a processor discard what it holds; what it holds is kept, after the advance.
-        if character.tab_count > 0 {
+        // nothing inside it inherits the count.
+        let advanced = character.tab_count > 0;
+        if advanced {
             let count = std::mem::take(&mut character.tab_count);
             if self.current.is_none() {
                 self.start_paragraph(block.clone(), character.clone());
@@ -478,6 +478,13 @@ impl Walk {
         }
         if let Some(reference) = element.attribute("xfa", "embed") {
             self.embed(element, reference, &block, &character);
+        }
+        // The chapter recommends the span be empty and says what it contains "may be discarded"
+        // (page 1206): a producer is told not to count on it, and it is discarded, so that what
+        // it holds never sets text after the stop the span advanced to (ADR 8517).
+        if advanced && element.name == "span" && !empty {
+            self.ignoring = 1;
+            return;
         }
         match kind {
             Kind::Container => {
@@ -1621,6 +1628,18 @@ mod tests {
             "<html><head><title>Not shown</title></head><body><p>Shown<blink>not</blink></p></body></html>",
         );
         assert_eq!(texts(&rich), [["Shown"]]);
+    }
+
+    /// An `xfa-tab-count` span advances where it opens, and what it contains — text and markup,
+    /// which page 1206 says "may be discarded" — is discarded (ADR 8517); the text after it, and an
+    /// empty span's, is read as before.
+    #[test]
+    fn a_tab_spans_content_is_discarded() {
+        let rich = read(
+            "<p>a<span style=\"xfa-tab-count:1\">&#160; <b>x</b></span>b<span \
+             style=\"xfa-tab-count:2\" />c</p>",
+        );
+        assert_eq!(texts(&rich), [["a", "<tab 1>", "b", "<tab 2>", "c"]]);
     }
 
     /// A span styled `xfa-spacerun:yes` keeps its spaces and reads a no-break space as one

@@ -987,3 +987,78 @@ fn rich_text_inherits_its_container_fonts_scales_spacing_and_shift() {
     assert!(near(span.font.horizontal_scale, 0.5));
     assert!(near(span.font.vertical_scale, 1.1));
 }
+
+/// Page 1206 recommends an `xfa-tab-count` span be empty and says what it contains "may be
+/// discarded" (ADR 8517): a span holding no-break spaces after a tab to a stop at the far edge
+/// adds nothing, so the line stays one line on the bottom of a `vAlign="bottom"` draw (40 tall, a
+/// ten-point line's baseline 8 below its top) and its room before the stop is dots.
+#[test]
+fn a_tab_spans_content_is_discarded_and_sets_no_second_line() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"W\" w=\"100pt\" h=\"40pt\"><para vAlign=\"bottom\"/><value>\
+         <exData contentType=\"text/html\"><body {XHTML}>\
+         <p style=\"xfa-tab-stops:left leader(dots()) 100pt\">ab<span \
+         style=\"xfa-tab-count:1\">&#160; &#160; x</span></p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let draw = named(&template, &layout, "W");
+    assert_eq!(draw.text.first().map(|run| run.text.as_str()), Some("ab"));
+    for run in &draw.text {
+        assert!(
+            run.text == "ab" || run.text.chars().all(|c| c == '.'),
+            "{run:?}"
+        );
+        assert!(near(run.baseline, 38.0), "{run:?}");
+    }
+}
+
+/// A tab whose stop lies past the room with no text after it (ADR 8520): there is no unit to
+/// start a new line for, so the text stays one line on the bottom of a `vAlign="bottom"` draw (40
+/// tall, a ten-point line's baseline 8 below its top), its dots reaching to the stop.
+#[test]
+fn a_tab_past_the_room_with_nothing_after_it_starts_no_line() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"W\" w=\"100pt\" h=\"40pt\"><para vAlign=\"bottom\"/><value>\
+         <exData contentType=\"text/html\"><body {XHTML}>\
+         <p style=\"xfa-tab-stops:left leader(dots()) 101pt\">ab<span \
+         style=\"xfa-tab-count:1\"/></p></body></exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let draw = named(&template, &layout, "W");
+    assert_eq!(draw.text.first().map(|run| run.text.as_str()), Some("ab"));
+    assert!(draw.text.len() > 1, "{:?}", draw.text);
+    for run in &draw.text {
+        assert!(
+            run.text == "ab" || run.text.chars().all(|c| c == '.'),
+            "{run:?}"
+        );
+        assert!(near(run.baseline, 38.0), "{run:?}");
+    }
+}
+
+/// Page 708: an `exData` encloses "PCDATA that represents the actual data content of the
+/// specified content type" (ADR 8521). Markup written as a CDATA section, or with its `<` and `>`
+/// escaped, is character data whose characters are the `text/html` document, and is set as the
+/// markup it spells; a span's bold reaches its run.
+#[test]
+fn an_ex_datas_character_data_is_its_documents_markup() {
+    let (template, layout) = laid(
+        "<draw name=\"C\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         <![CDATA[<body xmlns=\"http://www.w3.org/1999/xhtml\"><p>a <span \
+         style=\"font-weight:bold\">b</span></p></body>]]></exData></value></draw>\
+         <draw name=\"E\" y=\"1in\" w=\"6in\" h=\"1in\"><value><exData contentType=\"text/html\">\
+         &lt;body xmlns=\"http://www.w3.org/1999/xhtml\"&gt;&lt;p&gt;c&lt;/p&gt;&lt;/body&gt;\
+         </exData></value></draw>",
+    );
+    assert_eq!(layout.declined, []);
+    let cdata = named(&template, &layout, "C");
+    let runs: Vec<(&str, bool)> = cdata
+        .text
+        .iter()
+        .map(|run| (run.text.as_str(), run.font.bold))
+        .collect();
+    assert_eq!(runs, [("a ", false), ("b", true)]);
+    let escaped = named(&template, &layout, "E");
+    let texts: Vec<&str> = escaped.text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["c"]);
+}

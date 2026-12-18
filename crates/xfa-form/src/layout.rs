@@ -547,8 +547,12 @@ const PROTOTYPE_UNFOLLOWED: &str = "is a prototype reference the template readin
 
 /// Text whose paragraph enables auto-hyphenation (`hyphenation`'s `hyphenate`, page 748) and
 /// that wraps, where page 56 uses it; a text that does not wrap is laid out as it is (ADR 8463).
+/// Page 65 breaks a word "on an accepted hyphenation boundary" of the language the text block's
+/// locale infers, "generally determined using a dictionary", and its controls only narrow
+/// those points; the standard states no boundary of any language, so none is invented (ADR 8518).
 const AUTO_HYPHENATION: &str = "wraps a paragraph that enables auto-hyphenation (hyphenate, pages \
-                                56 and 748), which this layout does not do";
+                                56 and 748), whose points page 65 leaves to a language's accepted \
+                                hyphenation boundaries, which this layout holds for no language";
 
 /// An embedded object that names a container whose text is not a plain value (page 1222).
 const EMBED_UNREAD: &str = "names an embedded object that is not a field of plain text (xfa:embed, \

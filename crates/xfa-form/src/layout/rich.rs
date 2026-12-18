@@ -918,7 +918,8 @@ fn spread_units(
 /// restarts the cursor (page 1207).
 ///
 /// Two choices the chapters leave open (ADR 7869): a tab whose text's first unit would pass the
-/// room starts a new line at the margin rather than splitting the unit at the stop, and a line
+/// room starts a new line at the margin rather than splitting the unit at the stop (a tab with no
+/// text after it starts none, ADR 8520), and a line
 /// that holds a tab is set from its margin whatever the paragraph's alignment, its stops being
 /// distances from that margin.
 fn tabbed(
@@ -970,7 +971,12 @@ fn tabbed(
                 let first_unit = part
                     .find(text::breaks_after)
                     .map_or(reach, |at| advance(0, at));
-                if room.is_some_and(|room| x + first_unit > room) && !line.segments.is_empty() {
+                // A tab with no text after it has no unit to pass the room, and starts no line:
+                // its stop may lie past the room, and only its leader reaches it (ADR 8520).
+                if units > 0
+                    && room.is_some_and(|room| x + first_unit > room)
+                    && !line.segments.is_empty()
+                {
                     built.push(std::mem::replace(&mut line, fresh(0.0)));
                     cursor = 0.0;
                 } else {

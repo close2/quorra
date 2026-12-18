@@ -376,14 +376,19 @@ region (ADR 8197). A prototype reference the reading does not follow declines th
 chapter 3's grammar over the template as written (ADR 8461); a `proto` is not transparent (page 96),
 so an expression reaching its prototype only through one is said and held (Q2533), and a reference
 naming no element of the template holds nothing back (ADR 8462). A paragraph enabling
-auto-hyphenation is declined by name where it wraps (ADR 8463).
+auto-hyphenation is declined by name where it wraps (ADR 8463): page 65 leaves its points to a
+language's accepted boundaries, which the standard states for none (ADR 8518). What an
+`xfa-tab-count` span contains is discarded, as page 1206 permits (ADR 8517), and a tab with nothing
+after it starts no line, whatever its stop (ADR 8520). An `exData` holding no element is read as its
+character data, a CDATA section's markup included (page 708, ADR 8521). `xfa_issue13597`'s heading
+overlaps are its absent faces' widths (ADR 8519).
 Still declined by name: a stretch, an open list whose value is rich text, auto-hyphenation.
 
 **The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
 back first:
 1. **Q2533's answer** (a `proto` passed through by a prototype reference's expression, one arm of
    `by_som::Run::name`), which frees the Designer forms whose styles sit in a `proto`; then
-   **auto-hyphenation** (pages 65 and 748); then SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
+   SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (BMP, TIFF,
    GIF) and a signature's signed state are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).
