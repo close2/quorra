@@ -203,7 +203,7 @@ implementation and original tests remain in `signature.rs`.
 
 ## 16. Functions
 
-`archive/prepare.rs::of`, `linearize.rs::lay_out`, `archive/rewrite.rs::describe`,
+`archive/prepare.rs::of`, `archive/rewrite.rs::describe`,
 `notes.rs::about_one` and `function.rs::apply_operator`; in `content/run.rs`, `run_text_op` and
 `run_marked_content_op`'s `BDC` arm, which reads six property-list entries in turn. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
@@ -216,6 +216,11 @@ bands — which are lists of cases, the remedy section 15 names for test files.
 function a step — `page_tree_nodes`, `part_four`, `walk_pages`, `parts_seven_and_eight`,
 `part_nine` and the six groups of categories `part_nine` calls — with the two structs the steps
 share.
+
+`linearize.rs::lay_out` is split the same way (ADR 8589): `lay_out` keeps the order the layout is
+fixed in as a sequence of calls — `cut_parts` (with `parts_four_and_six` and `part_nine_runs`),
+`number_items`, `render`, `Entries`, `page_entry` and `extended_identifiers` — with the `Cut` and
+`Numbering` they answer.
 
 ## 17. Next, in the census's order
 

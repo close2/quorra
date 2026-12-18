@@ -2534,14 +2534,114 @@ impl Packer<'_> {
     }
 }
 
+/// The parts cut into the file's items, and where each part's runs fall among them.
+#[derive(Debug)]
+struct Cut {
+    /// Every item, in the file's order.
+    sequence: Vec<Item>,
+    /// How many items are in parts 4 and 6, the first group.
+    first_group: usize,
+    /// Part 6.
+    first_page: Span,
+    /// Part 6's leading run of objects no other page uses.
+    first_private: Span,
+    /// Part 6's objects that another page also uses.
+    first_shared: Span,
+    /// Part 7: each other page's section, as (plan index, span).
+    sections: Vec<(usize, Span)>,
+    /// Part 8.
+    shared: Span,
+    /// The categories' groups.
+    groups: Vec<Group>,
+    /// The thumbnail table, where there are thumbnails.
+    thumbnails: Option<Thumbnails>,
+    /// The embedded file stream groups.
+    embedded: Vec<(usize, Span)>,
+}
+
+/// §F.3.1's numbering of the items, and of the compressed objects each carrier holds.
+#[derive(Debug)]
+struct Numbering {
+    /// Each position's final object number.
+    numbers: Vec<u32>,
+    /// Each assembly object's final object number.
+    number_of: Vec<u32>,
+    /// The last number of the second group — `k` in §F.3.1's numbering.
+    second_group: u32,
+    /// How many of the second group's numbers are items, which run from 1.
+    second_uncompressed: u32,
+    /// The first group's compressed objects in number order: each one's carrier and index.
+    first_compressed: Vec<(u32, u16)>,
+    /// The second group's, likewise.
+    second_compressed: Vec<(u32, u16)>,
+    /// The hint stream's number, the file's last.
+    hint_number: u32,
+}
+
+/// §F.4.3's shared object identifiers, found from an assembly object through its item.
+#[derive(Debug)]
+struct Entries {
+    /// Each assembly object's item position, `usize::MAX` where it is written nowhere.
+    position_of: Vec<usize>,
+    /// Each item's shared object identifier, where it has one.
+    entry_at: Vec<Option<u64>>,
+}
+
+impl Entries {
+    /// The shared object hint table's identifiers, one per item: entry 0 is the first page's
+    /// leading run, then one entry per item of part 6's trailing run, then one per item of part 8.
+    /// An object in a carrier takes its carrier's: §F.3.1's "shared object references shall be
+    /// made to the object stream containing a compressed object, not to the compressed object
+    /// itself".
+    fn of(cut: &Cut, count: usize) -> Self {
+        let mut position_of = vec![usize::MAX; count];
+        for (position, item) in cut.sequence.iter().enumerate() {
+            for index in item.members() {
+                if let Some(slot) = position_of.get_mut(*index) {
+                    *slot = position;
+                }
+            }
+        }
+        let mut entry_at: Vec<Option<u64>> = vec![None; cut.sequence.len()];
+        for position in cut.first_private.start..cut.first_private.end() {
+            if let Some(slot) = entry_at.get_mut(position) {
+                *slot = Some(0);
+            }
+        }
+        for (at, position) in (cut.first_shared.start..cut.first_shared.end())
+            .chain(cut.shared.start..cut.shared.end())
+            .enumerate()
+        {
+            if let Some(slot) = entry_at.get_mut(position) {
+                *slot = Some(u64::try_from(at).unwrap_or(u64::MAX).saturating_add(1));
+            }
+        }
+        Self {
+            position_of,
+            entry_at,
+        }
+    }
+
+    /// An assembly object's shared object identifier, where its item has one.
+    fn entry_of(&self, index: usize) -> Option<u64> {
+        self.position_of
+            .get(index)
+            .and_then(|position| self.entry_at.get(*position))
+            .copied()
+            .flatten()
+    }
+}
+
 /// Numbers every object, renders it, and lays out everything whose position does not move.
+///
+/// The body is the order the layout is fixed in, each step a function of its own: the parts cut
+/// into items (§F.3.5 to §F.3.10), §F.3.1's numbering, every item rendered, then the static half
+/// of §F.4's tables — the shared object identifiers (§F.4.3), each page's entry (§F.4.2) and the
+/// extended generic tables' identifiers (§F.4.6).
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
-    reason = "the numbering, the rendering and every hint table's static half come out of one \
-              pass over the placement, and each needs the positions the others fix; the \
-              arguments are that pass's inputs, and bundling them would be a struct whose only \
-              method is this function"
+    reason = "the arguments are the inputs of the one pass that fixes the layout, and bundling \
+              them would be a struct whose only method is this function"
 )]
 fn lay_out(
     assembly: &Assembly<'_>,
@@ -2554,6 +2654,120 @@ fn lay_out(
     mut protected: Option<&mut Protected<'_>>,
     tally: &mut Written,
 ) -> Result<Layout, LinearizeError> {
+    let count = graph.objects.len();
+    let cut = cut_parts(graph, placement, root, options, protected.is_some())?;
+    let numbering = number_items(&cut.sequence, cut.first_group, count, form)?;
+    let encrypt_number = cut
+        .sequence
+        .iter()
+        .position(|item| matches!(item, Item::Encrypt))
+        .and_then(|position| numbering.numbers.get(position).copied());
+    let hint_iv = match protected.as_deref_mut() {
+        Some(handler) => Some(handler.vector()?),
+        None => None,
+    };
+    let (rendered, identifier) = render(
+        assembly,
+        graph,
+        &cut.sequence,
+        &numbering,
+        carrier_level(options.streams),
+        protected,
+        tally,
+    )?;
+    let entries = Entries::of(&cut, count);
+
+    // Table F.4, per page, in the file's order: the first page, then the rest by page number.
+    let mut pages = Vec::new();
+    pages.push(page_entry(
+        placement,
+        &cut.sequence,
+        &entries,
+        placement.first,
+        cut.first_page,
+        true,
+    ));
+    for (at, span) in &cut.sections {
+        pages.push(page_entry(
+            placement,
+            &cut.sequence,
+            &entries,
+            *at,
+            *span,
+            false,
+        ));
+    }
+    let mut groups = cut.groups;
+    extended_identifiers(&mut groups, graph, placement, &cut.sequence, &entries);
+    // Table F.10 item 7 states its width as Table F.3 item 11's, so that one number has to hold
+    // every identifier either table states. ADR 1293.
+    let greatest = pages
+        .iter()
+        .flat_map(|page| page.shared.iter().map(|(id, _)| *id))
+        .chain(groups.iter().flat_map(|group| group.shared.iter().copied()))
+        .max()
+        .unwrap_or(0);
+
+    let carriers = cut
+        .sequence
+        .iter()
+        .filter(|item| matches!(item, Item::Carrier(_)))
+        .count();
+    tally.object_streams = u32::try_from(carriers).unwrap_or(u32::MAX);
+    tally.compressed = u32::try_from(
+        numbering
+            .first_compressed
+            .len()
+            .saturating_add(numbering.second_compressed.len()),
+    )
+    .unwrap_or(u32::MAX);
+
+    let page_count = placement.pages.len();
+    let first_page_object = numbering
+        .numbers
+        .get(cut.first_page.start)
+        .copied()
+        .unwrap_or(0);
+    Ok(Layout {
+        rendered,
+        numbers: numbering.numbers,
+        first_group: cut.first_group,
+        second_group: numbering.second_group,
+        second_uncompressed: numbering.second_uncompressed,
+        form,
+        first_compressed: numbering.first_compressed,
+        second_compressed: numbering.second_compressed,
+        hint_number: numbering.hint_number,
+        encrypt: encrypt_number,
+        hint_iv,
+        first_page: cut.first_page,
+        first_private: cut.first_private,
+        pages,
+        first_shared: cut.first_shared,
+        shared: cut.shared,
+        groups,
+        thumbnails: cut.thumbnails,
+        embedded: cut.embedded,
+        root: numbering.number_of.get(root).copied().unwrap_or(0),
+        info: info.and_then(|info| numbering.number_of.get(info).copied()),
+        first_page_object,
+        page_count,
+        first_page_number: placement.first,
+        identifier,
+        permanent: assembly.permanent.clone(),
+        identifier_bits: bits(greatest),
+    })
+}
+
+/// Cuts the parts into the file's items in §F.3's order: parts 4 and 6 whole, then parts 7, 8
+/// and 9 packed into object streams where the options ask for them.
+fn cut_parts(
+    graph: &Graph,
+    placement: &Placement,
+    root: usize,
+    options: Options,
+    encrypted: bool,
+) -> Result<Cut, NonFinite> {
     let count = graph.objects.len();
     let mut kept_out = vec![false; count];
     for index in std::iter::once(root).chain(placement.pages.iter().copied()) {
@@ -2583,8 +2797,53 @@ fn lay_out(
         sequence: Vec::with_capacity(count),
         filling: None,
     };
+    let (first_page, first_private, first_shared, outline_span) =
+        parts_four_and_six(&mut packer, placement, encrypted)?;
+    let first_group = packer.sequence.len();
+
+    packer.ceilings = ceilings;
+    let mut sections = Vec::new();
+    for (at, objects) in &placement.sections {
+        sections.push((*at, packer.run(objects)?));
+    }
+    let shared = packer.run(&placement.shared)?;
+    let (mut groups, thumbnails, embedded) = part_nine_runs(&mut packer, placement)?;
+    if placement.outline_in_first_page.is_some() {
+        groups.insert(
+            0,
+            Group {
+                category: Category::Outline,
+                span: outline_span,
+                shared: Vec::new(),
+            },
+        );
+    }
+    Ok(Cut {
+        sequence: packer.sequence,
+        first_group,
+        first_page,
+        first_private,
+        first_shared,
+        sections,
+        shared,
+        groups,
+        thumbnails,
+        embedded,
+    })
+}
+
+/// Parts 4 and 6, the first group, cut whole: §F.3.5's catalog and document-level objects with
+/// the encryption dictionary last, then §F.3.7's first-page section.
+///
+/// Answers part 6, its leading run, its trailing run, and the outline's run, which ends the
+/// leading one where §F.3.7 puts the outline there.
+fn parts_four_and_six(
+    packer: &mut Packer<'_>,
+    placement: &Placement,
+    encrypted: bool,
+) -> Result<(Span, Span, Span, Span), NonFinite> {
     packer.run(&placement.part4)?;
-    if protected.is_some() {
+    if encrypted {
         packer.sequence.push(Item::Encrypt);
     }
     let first_page_start = packer.sequence.len();
@@ -2605,15 +2864,21 @@ fn lay_out(
         start: first_page_start,
         count: packer.sequence.len().saturating_sub(first_page_start),
     };
-    let first_group = packer.sequence.len();
+    Ok((first_page, first_private, first_shared, outline_span))
+}
 
-    packer.ceilings = ceilings;
-    let mut sections = Vec::new();
-    for (at, objects) in &placement.sections {
-        sections.push((*at, packer.run(objects)?));
-    }
-    let shared = packer.run(&placement.shared)?;
+/// Part 9's runs: the categories' groups, the thumbnail table and the embedded file stream groups.
+type PartNineRuns = (Vec<Group>, Option<Thumbnails>, Vec<(usize, Span)>);
 
+/// Part 9, §F.3.10, cut in its order, the thumbnails and the embedded file streams where they sit
+/// among its categories.
+///
+/// Answers the categories' groups (§F.4.5, §F.4.6), the thumbnail table's runs (§F.4.4) and the
+/// embedded file stream groups (§F.4.7).
+fn part_nine_runs(
+    packer: &mut Packer<'_>,
+    placement: &Placement,
+) -> Result<PartNineRuns, NonFinite> {
     let mut groups = Vec::new();
     let mut thumbnails = None;
     let mut embedded = Vec::new();
@@ -2646,27 +2911,24 @@ fn lay_out(
             });
         }
     }
-    if placement.outline_in_first_page.is_some() {
-        groups.insert(
-            0,
-            Group {
-                category: Category::Outline,
-                span: outline_span,
-                shared: Vec::new(),
-            },
-        );
-    }
-    let sequence = packer.sequence;
+    Ok((groups, thumbnails, embedded))
+}
 
-    // §F.3.1's numbering. The second group runs from 1 over its items in file order; §F.3.1's
-    // "[o]bjects stored within object streams shall be given the highest range of object numbers
-    // within the main and first-page cross-reference sections" puts its compressed objects after
-    // them, and a main cross-reference stream is the item that closes the uncompressed range. The
-    // first group runs from `k + 1`: the parameter dictionary, a first-page cross-reference
-    // stream, the items (none of them compressed, so the compressed range below is empty), and
-    // last of all the hint stream, which §F.3.6
-    // assigns "the last object numbers in the PDF file — that is, after the object number for the
-    // last object in the first page, including any objects stored within object streams".
+/// §F.3.1's numbering. The second group runs from 1 over its items in file order; §F.3.1's
+/// "\[o]bjects stored within object streams shall be given the highest range of object numbers
+/// within the main and first-page cross-reference sections" puts its compressed objects after
+/// them, and a main cross-reference stream is the item that closes the uncompressed range. The
+/// first group runs from `k + 1`: the parameter dictionary, a first-page cross-reference stream,
+/// the items (none of them compressed, so the compressed range below is empty), and last of all
+/// the hint stream, which §F.3.6 assigns "the last object numbers in the PDF file — that is, after
+/// the object number for the last object in the first page, including any objects stored within
+/// object streams".
+fn number_items(
+    sequence: &[Item],
+    first_group: usize,
+    count: usize,
+    form: Form,
+) -> Result<Numbering, LinearizeError> {
     let too_many = || LinearizeError::TooManyObjects;
     // A count: `try_from` refuses a number past `u32` and nothing else, which the variant names.
     let number = |value: usize| u32::try_from(value).map_err(|_| too_many());
@@ -2743,20 +3005,32 @@ fn lay_out(
             entries.push((carrier, u16::try_from(at).unwrap_or(u16::MAX)));
         }
     }
+    Ok(Numbering {
+        numbers,
+        number_of,
+        second_group,
+        second_uncompressed,
+        first_compressed,
+        second_compressed: second_compressed_entries,
+        hint_number,
+    })
+}
 
-    let encrypt_number = sequence
-        .iter()
-        .position(|item| matches!(item, Item::Encrypt))
-        .and_then(|position| numbers.get(position).copied());
-    let hint_iv = match protected.as_deref_mut() {
-        Some(handler) => Some(handler.vector()?),
-        None => None,
-    };
-    let level = carrier_level(options.streams);
+/// Renders every item under its final number, encrypted where the file is, and answers them with
+/// §14.4's changing identifier: a digest of every object as written.
+fn render(
+    assembly: &Assembly<'_>,
+    graph: &Graph,
+    sequence: &[Item],
+    numbering: &Numbering,
+    level: u32,
+    mut protected: Option<&mut Protected<'_>>,
+    tally: &mut Written,
+) -> Result<(Vec<Rendered>, [u8; 16]), LinearizeError> {
     let mut rendered = Vec::with_capacity(sequence.len());
     let mut digest = <md5::Md5 as md5::Digest>::new();
     for (position, item) in sequence.iter().enumerate() {
-        let number = numbers.get(position).copied().unwrap_or(0);
+        let number = numbering.numbers.get(position).copied().unwrap_or(0);
         let id = ObjectId::new(number, 0);
         let object = match item {
             Item::Object(index) => {
@@ -2768,13 +3042,13 @@ fn lay_out(
                     Some(handler) => handler.value(assembly, id, &object, 0, tally)?,
                     None => object,
                 };
-                remap(&object, &number_of, 0, tally)
+                remap(&object, &numbering.number_of, 0, tally)
             }
             Item::Carrier(members) => carrier(
                 members,
                 id,
                 graph,
-                &number_of,
+                &numbering.number_of,
                 level,
                 protected.as_deref_mut(),
                 tally,
@@ -2792,100 +3066,74 @@ fn lay_out(
         rendered.push(item);
     }
     let identifier: [u8; 16] = <md5::Md5 as md5::Digest>::finalize(digest).into();
+    Ok((rendered, identifier))
+}
 
-    let mut position_of = vec![usize::MAX; count];
-    for (position, item) in sequence.iter().enumerate() {
-        for index in item.members() {
-            if let Some(slot) = position_of.get_mut(*index) {
-                *slot = position;
-            }
-        }
-    }
-
-    // The shared object hint table's identifiers, one per item: entry 0 is the first page's
-    // leading run, then one entry per item of part 6's trailing run, then one per item of part 8.
-    // An object in a carrier takes its carrier's: §F.3.1's "shared object references shall be
-    // made to the object stream containing a compressed object, not to the compressed object
-    // itself".
-    let mut entry_at: Vec<Option<u64>> = vec![None; sequence.len()];
-    for position in first_private.start..first_private.end() {
-        if let Some(slot) = entry_at.get_mut(position) {
-            *slot = Some(0);
-        }
-    }
-    for (at, position) in (first_shared.start..first_shared.end())
-        .chain(shared.start..shared.end())
-        .enumerate()
-    {
-        if let Some(slot) = entry_at.get_mut(position) {
-            *slot = Some(u64::try_from(at).unwrap_or(u64::MAX).saturating_add(1));
-        }
-    }
-    let entry_of = |index: usize| -> Option<u64> {
-        position_of
-            .get(index)
-            .and_then(|position| entry_at.get(*position))
-            .copied()
-            .flatten()
-    };
-
-    // Table F.4, per page, in the file's order: the first page, then the rest by page number.
-    let mut pages = Vec::new();
-    let page_entry = |at: usize, span: Span, own_page: bool| -> PageEntry {
-        // A content stream is a stream, and so never in a carrier; an indirect `/Contents` array
-        // may be, and then it is not where item 6 points.
-        let contents = placement.contents.get(at).and_then(|objects| {
-            let positions: Vec<usize> = objects
-                .iter()
-                .filter_map(|index| {
-                    let position = position_of.get(*index).copied()?;
-                    matches!(sequence.get(position), Some(Item::Object(held)) if held == index)
-                        .then_some(position)
-                })
-                .collect();
-            let inside = !positions.is_empty()
-                && positions
-                    .iter()
-                    .all(|position| *position >= span.start && *position < span.end());
-            inside.then(|| {
-                let low = positions.iter().copied().min().unwrap_or(span.start);
-                let high = positions.iter().copied().max().unwrap_or(span.start);
-                (low, high)
+/// §F.4.2's entry for one page: its section, where its content streams are in it (Table F.4 item
+/// 6), and its shared object references (items 8 to 10).
+fn page_entry(
+    placement: &Placement,
+    sequence: &[Item],
+    entries: &Entries,
+    at: usize,
+    span: Span,
+    own_page: bool,
+) -> PageEntry {
+    // A content stream is a stream, and so never in a carrier; an indirect `/Contents` array
+    // may be, and then it is not where item 6 points.
+    let contents = placement.contents.get(at).and_then(|objects| {
+        let positions: Vec<usize> = objects
+            .iter()
+            .filter_map(|index| {
+                let position = entries.position_of.get(*index).copied()?;
+                matches!(sequence.get(position), Some(Item::Object(held)) if held == index)
+                    .then_some(position)
             })
-        });
-        // One reference per shared object group, at the earliest stage any of its objects was
-        // reached: several compressed objects are one group where one carrier holds them.
-        let mut shared: Vec<(u64, u64)> = Vec::new();
-        let mut slot_of: BTreeMap<u64, usize> = BTreeMap::new();
-        if !own_page && let Some(closure) = placement.closures.get(at) {
-            for (index, stage) in closure {
-                let Some(id) = entry_of(*index) else {
-                    continue;
-                };
-                if let Some((_, numerator)) =
-                    slot_of.get(&id).and_then(|slot| shared.get_mut(*slot))
-                {
-                    *numerator = (*numerator).min(stage.numerator());
-                } else {
-                    slot_of.insert(id, shared.len());
-                    shared.push((id, stage.numerator()));
-                }
+            .collect();
+        let inside = !positions.is_empty()
+            && positions
+                .iter()
+                .all(|position| *position >= span.start && *position < span.end());
+        inside.then(|| {
+            let low = positions.iter().copied().min().unwrap_or(span.start);
+            let high = positions.iter().copied().max().unwrap_or(span.start);
+            (low, high)
+        })
+    });
+    // One reference per shared object group, at the earliest stage any of its objects was
+    // reached: several compressed objects are one group where one carrier holds them.
+    let mut shared: Vec<(u64, u64)> = Vec::new();
+    let mut slot_of: BTreeMap<u64, usize> = BTreeMap::new();
+    if !own_page && let Some(closure) = placement.closures.get(at) {
+        for (index, stage) in closure {
+            let Some(id) = entries.entry_of(*index) else {
+                continue;
+            };
+            if let Some((_, numerator)) = slot_of.get(&id).and_then(|slot| shared.get_mut(*slot)) {
+                *numerator = (*numerator).min(stage.numerator());
+            } else {
+                slot_of.insert(id, shared.len());
+                shared.push((id, stage.numerator()));
             }
         }
-        PageEntry {
-            span,
-            contents,
-            shared,
-        }
-    };
-    pages.push(page_entry(placement.first, first_page, true));
-    for (at, span) in &sections {
-        pages.push(page_entry(*at, *span, false));
     }
+    PageEntry {
+        span,
+        contents,
+        shared,
+    }
+}
 
-    // Extended generic tables' identifiers: every shared object a group's objects or its roots
-    // refer to directly.
-    for group in &mut groups {
+/// §F.4.6's identifiers for each extended generic table: every shared object a group's objects or
+/// its roots refer to directly.
+fn extended_identifiers(
+    groups: &mut [Group],
+    graph: &Graph,
+    placement: &Placement,
+    sequence: &[Item],
+    entries: &Entries,
+) {
+    for group in groups {
         if !group.category.extended() {
             continue;
         }
@@ -2901,65 +3149,17 @@ fn lay_out(
             .iter()
             .flat_map(|item| item.members().iter().copied());
         for object in roots.chain(members) {
-            if let Some(id) = entry_of(object) {
+            if let Some(id) = entries.entry_of(object) {
                 ids.insert(id);
             }
             for edge in graph.edges.get(object).map_or(&[][..], Vec::as_slice) {
-                if let Some(id) = entry_of(edge.to) {
+                if let Some(id) = entries.entry_of(edge.to) {
                     ids.insert(id);
                 }
             }
         }
         group.shared = ids.into_iter().collect();
     }
-    // Table F.10 item 7 states its width as Table F.3 item 11's, so that one number has to hold
-    // every identifier either table states. ADR 1293.
-    let greatest = pages
-        .iter()
-        .flat_map(|page| page.shared.iter().map(|(id, _)| *id))
-        .chain(groups.iter().flat_map(|group| group.shared.iter().copied()))
-        .max()
-        .unwrap_or(0);
-
-    let carriers = sequence
-        .iter()
-        .filter(|item| matches!(item, Item::Carrier(_)))
-        .count();
-    tally.object_streams = u32::try_from(carriers).unwrap_or(u32::MAX);
-    tally.compressed =
-        u32::try_from(first_compressed.len().saturating_add(second_compressed)).unwrap_or(u32::MAX);
-
-    let page_count = placement.pages.len();
-    let first_page_object = numbers.get(first_page.start).copied().unwrap_or(0);
-    Ok(Layout {
-        rendered,
-        numbers,
-        first_group,
-        second_group,
-        second_uncompressed,
-        form,
-        first_compressed,
-        second_compressed: second_compressed_entries,
-        hint_number,
-        encrypt: encrypt_number,
-        hint_iv,
-        first_page,
-        first_private,
-        pages,
-        first_shared,
-        shared,
-        groups,
-        thumbnails,
-        embedded,
-        root: number_of.get(root).copied().unwrap_or(0),
-        info: info.and_then(|info| number_of.get(info).copied()),
-        first_page_object,
-        page_count,
-        first_page_number: placement.first,
-        identifier,
-        permanent: assembly.permanent.clone(),
-        identifier_bits: bits(greatest),
-    })
 }
 
 /// One §7.5.7 object stream holding `members`, in the file's numbering, encrypted where the file
