@@ -1101,7 +1101,12 @@ answers in two places"
                 bytes,
                 fragment,
             } => self.extracted(document, asked, &name, bytes, fragment),
-            Event::Saved { bytes, .. } => self.write_saved(&bytes),
+            // The mark comes off when the bytes are on disk, which only this side knows (ADR 8415).
+            Event::Saved { document, bytes } => {
+                if self.write_saved(&bytes) {
+                    queue.push_back(Command::Written { document });
+                }
+            }
             // ADR 4219's offer, said: this window has no dialogue to put the save chooser in, so
             // the document stays unsaved and the person is told where the copy can be made.
             Event::FreshCopyOffered { refusal, .. } => println!(

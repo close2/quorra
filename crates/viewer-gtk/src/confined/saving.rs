@@ -94,10 +94,33 @@ impl ConfinedWindow {
         }
     }
 
+    /// The events of a save: the update written, ADR 4219's offer of a whole copy, and the copy.
+    pub(super) fn saving(&mut self, event: viewer_core::Event) {
+        match event {
+            viewer_core::Event::Saved { document, bytes } => self.saved(document, &bytes),
+            viewer_core::Event::FreshCopyOffered {
+                document,
+                refusal,
+                carried,
+            } => self.fresh_copy_offered(document, &refusal, carried),
+            viewer_core::Event::FreshCopy { document, bytes } => self.fresh_copy(document, &bytes),
+            _ => {}
+        }
+    }
+
     /// `Event::Saved`: the update the worker's viewer wrote, written beside the document by
     /// [`viewer_host::saving::saved_update`] on this side once it is checked to extend the file.
-    pub(super) fn saved(&mut self, bytes: &[u8]) {
-        let said = viewer_host::saving::saved_update(&self.path, bytes);
+    /// The worker is told once the update is on disk, which takes its unsaved mark off
+    /// (ADR 8415).
+    pub(super) fn saved(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) {
+        let Some(handed) = self.handed.as_ref() else {
+            self.say("the worker sent a saved document before it was handed one, and nothing was written");
+            return;
+        };
+        let said = viewer_host::saving::saved_update(&self.path, handed, bytes);
+        if said.is_ok() {
+            self.dispatch(Command::Written { document });
+        }
         self.say(&said.unwrap_or_else(|refusal| refusal));
     }
 }

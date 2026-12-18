@@ -1,6 +1,7 @@
 //! A rendition's clip, a movie's file and a sound's file, asked of the reader's level and handed to
 //! the host.
 
+use super::editing::ask;
 use super::{DocumentId, Viewer};
 #[cfg(doc)]
 use crate::Command;
@@ -106,16 +107,18 @@ impl Viewer {
                 });
             }
             Verdict::Ask(restrictions) => {
-                open.asking = Some(crate::open::Held::Media {
-                    content_type,
-                    media,
-                    sound,
-                });
-                events.push(Event::Asking {
-                    document: id,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::Media {
+                        content_type,
+                        media,
+                        sound,
+                    },
                     operation,
-                    notes: restricted(operation, &restrictions, Worded::Asked),
-                });
+                    restricted(operation, &restrictions, Worded::Asked),
+                    events,
+                );
             }
         }
     }

@@ -1068,9 +1068,14 @@ int32_t quorra_redo(quorra_viewer *viewer, quorra_events **events);
 
 /* §7.5.6's incremental update, and §7.11.4's embedded file. Both answer with bytes on an event. */
 int32_t quorra_save(quorra_viewer *viewer, quorra_events **events);
+/* The caller's word that the bytes of the last QUORRA_EVENT_SAVED or QUORRA_EVENT_FRESH_COPY for
+ * the document are on disk: quorra_dirty stays true after a save until this is called (ADR 8415). */
+int32_t quorra_written(quorra_viewer *viewer, uint64_t document, quorra_events **events);
 /* The whole copy encrypted afresh a QUORRA_EVENT_FRESH_COPY_OFFERED offers, on a
  * QUORRA_EVENT_FRESH_COPY: under the document's own handler (ADR 4219), or at revision 6, AES-256,
- * under the user and owner passwords typed for it (ADR 4331). */
+ * under the user and owner passwords typed for it (ADR 4331). The copy is of the document the
+ * last offer named, whichever is focused now, and nothing is written with no offer standing
+ * (ADR 8417). */
 int32_t quorra_save_fresh_copy(quorra_viewer *viewer, quorra_events **events);
 int32_t quorra_save_fresh_copy_revision6(quorra_viewer *viewer, const char *user, const char *owner,
                                          quorra_events **events);

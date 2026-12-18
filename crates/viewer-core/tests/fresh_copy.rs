@@ -72,7 +72,10 @@ fn refused_with_an_edit() -> Viewer {
 /// The copy's bytes, from the `Event::FreshCopy` a `Command::SaveFreshCopy` answers with.
 fn copied(viewer: &mut Viewer, protection: CopyProtection) -> Vec<u8> {
     let copied: Vec<Event> = viewer
-        .handle(Command::SaveFreshCopy { protection })
+        .handle(Command::SaveFreshCopy {
+            document: DOCUMENT,
+            protection,
+        })
         .collect();
     copied
         .iter()
@@ -138,4 +141,80 @@ fn a_copy_asked_for_at_revision_6_opens_with_each_typed_password_and_no_other() 
             "{wrong:?} opens nothing"
         );
     }
+}
+
+/// Review 2470's V05 (ADR 8417): the reader turned to another document before answering, and the
+/// copy is still made of the document the offer named — never of the one in front by then.
+#[test]
+fn the_copy_is_of_the_document_the_offer_named() {
+    const OTHER: DocumentId = DocumentId(2);
+    let mut viewer = refused_with_an_edit();
+    viewer
+        .handle(Command::Open {
+            id: OTHER,
+            bytes: keyed_on_no_id::document().into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    viewer.handle(Command::Focus(OTHER)).for_each(drop);
+    let copied: Vec<Event> = viewer
+        .handle(Command::SaveFreshCopy {
+            document: DOCUMENT,
+            protection: CopyProtection::Carried,
+        })
+        .collect();
+    assert!(
+        copied.iter().any(
+            |event| matches!(event, Event::FreshCopy { document, .. } if *document == DOCUMENT)
+        ),
+        "the offered document is copied: {copied:?}"
+    );
+    assert!(
+        !copied.iter().any(|event| matches!(
+            event,
+            Event::FreshCopy { document, .. } | Event::Saved { document, .. } if *document == OTHER
+        )),
+        "the document in front is not: {copied:?}"
+    );
+}
+
+/// Review 2470's V01 (ADR 8415): the bytes handed over leave the unsaved mark on, because the host
+/// may still fail to write them; the mark comes off at `Command::Written`, the host's word that
+/// they are on disk.
+#[test]
+fn the_unsaved_mark_comes_off_when_the_host_says_the_bytes_are_written() {
+    let mut viewer = refused_with_an_edit();
+    let handed: Vec<Event> = viewer
+        .handle(Command::SaveFreshCopy {
+            document: DOCUMENT,
+            protection: CopyProtection::Carried,
+        })
+        .collect();
+    assert!(
+        handed
+            .iter()
+            .any(|event| matches!(event, Event::FreshCopy { .. })),
+        "{handed:?}"
+    );
+    assert!(
+        !handed
+            .iter()
+            .any(|event| matches!(event, Event::Dirty { .. })),
+        "handed over is not written: {handed:?}"
+    );
+    let written: Vec<Event> = viewer
+        .handle(Command::Written { document: DOCUMENT })
+        .collect();
+    assert!(
+        written.iter().any(|event| matches!(
+            event,
+            Event::Dirty { document, dirty: false } if *document == DOCUMENT
+        )),
+        "{written:?}"
+    );
+    let again: Vec<Event> = viewer
+        .handle(Command::Written { document: DOCUMENT })
+        .collect();
+    assert!(again.is_empty(), "a second word changes nothing: {again:?}");
 }

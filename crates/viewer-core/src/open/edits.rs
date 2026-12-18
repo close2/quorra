@@ -318,9 +318,21 @@ impl Open {
         self.cursor != self.saved_at
     }
 
-    /// Records that everything up to the cursor has been written to a file.
-    pub(crate) fn saved(&mut self) {
-        self.saved_at = self.cursor;
+    /// Records that the bytes for everything up to the cursor were handed to the host to write.
+    /// The unsaved mark stays until the host says they are on disk ([`Self::written`]).
+    pub(crate) const fn handed(&mut self) {
+        self.handed_at = Some(self.cursor);
+    }
+
+    /// The host's word that the bytes last handed are on disk, so the log up to where they were
+    /// taken owes the file nothing. Answers whether the unsaved mark changed; with nothing handed,
+    /// nothing changes.
+    pub(crate) fn written(&mut self) -> bool {
+        let was = self.dirty();
+        if let Some(at) = self.handed_at.take() {
+            self.saved_at = at;
+        }
+        was != self.dirty()
     }
 
     /// Adds one resolved edit to the log and applies it.

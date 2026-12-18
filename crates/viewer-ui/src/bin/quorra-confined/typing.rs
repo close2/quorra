@@ -211,7 +211,14 @@ impl Host {
     /// the sentence to say — **on the worker's word for nothing** (review 2385's W01, ADR 4039):
     /// only while a save the reader asked for is owed, and only where the bytes begin with the
     /// document's own, which `viewer_host::saving::saved_update` checks.
-    pub(crate) fn write_saved(&mut self, bytes: &[u8]) -> String {
+    ///
+    /// Where the bytes are on disk the worker is told so, which is what takes its unsaved mark off
+    /// (`Command::Written`, ADR 8415); a write refused leaves the mark on.
+    pub(crate) fn write_saved(
+        &mut self,
+        document: viewer_core::DocumentId,
+        bytes: &[u8],
+    ) -> String {
         let Some(owed) = self.saves_owed.checked_sub(1) else {
             return format!(
                 "note: the confined viewer sent a saved document of {} bytes that this window never \
@@ -220,8 +227,16 @@ impl Host {
             );
         };
         self.saves_owed = owed;
-        match viewer_host::saving::saved_update(&self.path, bytes) {
-            Ok(said) => said,
+        let Some(handed) = self.handed.as_ref() else {
+            return "note: the confined viewer sent a saved document before it was handed one, and \
+                    nothing was written"
+                .to_owned();
+        };
+        match viewer_host::saving::saved_update(&self.path, handed, bytes) {
+            Ok(said) => {
+                self.dispatch(Command::Written { document });
+                said
+            }
             Err(refusal) => format!("note: {refusal}"),
         }
     }

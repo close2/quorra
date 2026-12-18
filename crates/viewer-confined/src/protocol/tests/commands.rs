@@ -295,9 +295,15 @@ fn every_carried_command_round_trips() {
         }),
         // Both of the save-a-copy question's answers (ADR 4331).
         Command::SaveFreshCopy {
+            document: DocumentId(3),
             protection: viewer_core::CopyProtection::Carried,
         },
+        // The host's word that a save's bytes are on disk (ADR 8415).
+        Command::Written {
+            document: DocumentId(3),
+        },
         Command::SaveFreshCopy {
+            document: DocumentId(3),
             protection: viewer_core::CopyProtection::Revision6 {
                 user_password: "reader".to_owned().into(),
                 owner_password: "keeper".to_owned().into(),

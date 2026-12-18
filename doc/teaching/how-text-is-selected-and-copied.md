@@ -611,7 +611,9 @@ become an ask and the page's text on the boundary is a reading, not a copy
    because under the `ask` level the answer may come after the person has dragged elsewhere, and a
    `yes` must release what they were asked about. Then the standing of `Operation::Extract` decides:
    refused (`Event::Refused`), granted (`Event::Copied`), granted with a warning, or held as
-   `Held::Copy` until `Command::Answer`.
+   `Held::Copy` until `Command::Answer` — through `crates/viewer-core/src/viewer/editing.rs::ask`,
+   which asks one question at a time and refuses a copy out loud while another question waits
+   (ADR 8416).
 3. **The soft hyphen's division is undone, and the character kept.** `rejoined` takes out the
    whitespace after each U+00AD and leaves the U+00AD, because the break was the line's and the
    character is what §9.10.2's mapping produced: the Unicode Standard makes it a format character
@@ -675,7 +677,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/answers.rs`, `crates/viewer-core/src/open.rs`,
 `crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/events.rs`,
 `crates/viewer-ffi/include/quorra.h`, `hosts/windows/Quorra.Interop/Native.Commands.cs`, `CLAUDE.md`,
-ADR 0519, ADR 1144, ADR 1971, ADR 2087, ADR 2844 and ADR 5069.
+ADR 0519, ADR 1144, ADR 1971, ADR 2087, ADR 2844, ADR 5069 and ADR 8416.
 Redraw it when the copy stops being a command, when `Query::Text` starts asking a level, when the order is chosen anywhere but
 `copying.rs`, when a host gains or loses a clipboard — `quorra-confined`'s window, or the .NET host
 of RFC 0010 — or when the soft hyphen's division stops being undone at the copy.

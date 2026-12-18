@@ -120,6 +120,8 @@ impl Viewer {
                         return;
                     }
                     Standing::Ask(notes) => {
+                        // A document just opened has no question waiting, so this one is
+                        // held without `editing::ask`'s check.
                         open.asking = Some(crate::open::Held::Process {
                             fragment: fragment.map(str::to_owned),
                         });

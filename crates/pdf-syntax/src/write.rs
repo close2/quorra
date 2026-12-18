@@ -568,6 +568,11 @@ pub enum FreshCopyError {
          or one of its crypt filters holds a key of its own (ISO 32000-2 §7.6.6, Table 27)"
     )]
     Handler,
+    /// The encryption dictionary could not be made direct for the copy within its bounds: the
+    /// copy states it whole, every value direct, and a dictionary that cannot be is not written
+    /// cut short (ADR 8413).
+    #[error("this file's encryption dictionary cannot be carried into a copy: {0}")]
+    EncryptionDictionary(#[from] Unexpanded),
     /// The randomness source refused the copy's first file identifier.
     #[error("the copy's file identifier could not be drawn, because the randomness source refused")]
     Entropy,
@@ -577,6 +582,33 @@ pub enum FreshCopyError {
     /// The whole-file writer refused the copy.
     #[error("the copy could not be written: {0}")]
     Serialize(#[from] crate::SerializeError),
+}
+
+/// Why [`fresh_copy`] could not make the encryption dictionary direct for the copy (ADR 8413).
+///
+/// Each is a file the parser admits and opens: nothing at open reads a key Tables 20, 21 and 27
+/// do not name, so what such a key holds is met only here.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Unexpanded {
+    /// A value names an object whose own value names it again (ISO 32000-2 §7.3.10).
+    #[error("object {} {} names itself through its own value", object.number, object.generation)]
+    Cycle {
+        /// The object named a second time on the way down.
+        object: ObjectId,
+    },
+    /// The dictionary nests deeper than a copy follows it.
+    #[error("it nests deeper than {bound} levels")]
+    Deeper {
+        /// The levels followed.
+        bound: usize,
+    },
+    /// Made direct, the dictionary holds more values than a copy writes.
+    #[error("made direct it holds more than {bound} values")]
+    Larger {
+        /// The values written before the refusal.
+        bound: usize,
+    },
 }
 
 /// How [`fresh_copy`] encrypts the copy: the source's own handler carried, or revision 6 afresh
@@ -745,7 +777,7 @@ pub fn fresh_copy(
         }
         CopyEncryption::Carried if document.is_encrypted() => {
             let (encryption, dictionary) = document
-                .fresh_handler(&first)
+                .fresh_handler(&first)?
                 .ok_or(FreshCopyError::Handler)?;
             let mut handler = Protected::carried(encryption, dictionary, entropy);
             crate::serialize::write_file(

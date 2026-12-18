@@ -168,11 +168,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // read: a job opened in a named worker, and the line saying what confines it. ADR 8389 adds
     // two for the annotation a person takes hold of: under a point, and by object, and ADR 8398
     // one for the window's outline of the annotation it holds, and ADR 8430 two for the free text
-    // editor's answer and the file a caller's chooser named.
-    assert_eq!(no_mangle, 466, "one `#[unsafe(no_mangle)]` per entry point");
+    // editor's answer and the file a caller's chooser named. ADR 8415 adds one for the host's word
+    // that a save's bytes are on disk.
+    assert_eq!(no_mangle, 467, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 448,
-        "444 `unsafe` entry points and four helpers"
+        signatures, 449,
+        "445 `unsafe` entry points and four helpers"
     );
 }
 

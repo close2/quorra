@@ -328,6 +328,9 @@ pub struct ConfinedWindow {
     /// The document's bytes where it came out of another document's `/EmbeddedFiles` and has no
     /// file of its own (§O.2.1, ADR 5318); opened again from here for a restart.
     embedded: Option<Arc<[u8]>>,
+    /// The bytes the worker was last handed, which its saves are checked against rather than the
+    /// path opened again (review 2470's V03, ADR 8415).
+    handed: Option<pdf_syntax::FileBytes>,
     /// The file's name, for the title.
     name: String,
     /// The file a remote go-to supplied, until the worker's viewer says it is open (ADR 5190).
@@ -547,16 +550,16 @@ impl ConfinedWindow {
         let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         column.append(&find.0);
         column.append(&beside);
-        let window = strip.window.clone();
         let this = Rc::new_cyclic(|me| {
             RefCell::new(Self {
                 path: path.to_owned(),
                 embedded,
+                handed: None,
                 name: shown_name(path),
                 replacing: None,
                 confining,
                 trace,
-                window: window.clone(),
+                window: strip.window.clone(),
                 strip: Rc::clone(strip),
                 column: column.clone(),
                 side,
@@ -750,8 +753,9 @@ impl ConfinedWindow {
     /// because a policy applied halfway through is not a policy, then the open itself — with the
     /// password the document was opened with, and with Annex O's fragment only where this is not
     /// a restart, which goes back to the reader's view instead.
-    fn opening(&self, restart: bool) -> Result<Vec<Command>, String> {
+    fn opening(&mut self, restart: bool) -> Result<Vec<Command>, String> {
         let bytes = self.bytes()?;
+        self.handed = Some(bytes.clone());
         let supply = self.confining.reader.commands();
         for refusal in &supply.refused {
             eprintln!("note: {refusal}");
@@ -839,6 +843,7 @@ impl ConfinedWindow {
                         return;
                     }
                 };
+                self.handed = Some(bytes.clone());
                 self.kept.keep(DOCUMENT, &password);
                 self.dispatch(Command::Open {
                     id: DOCUMENT,
@@ -1531,13 +1536,11 @@ impl ConfinedWindow {
             // damaged region is in the next frame the batch already asked for.
             Event::Damage(_) => {}
             Event::Dirty { dirty, .. } => self.dirty = dirty,
-            Event::Saved { bytes, .. } => self.saved(&bytes),
-            // ADR 4219's offer and its copy, and ISO 19005's grant, each the in-process window's
-            // from here on (ADRs 5413, 5414).
-            Event::FreshCopyOffered {
-                refusal, carried, ..
-            } => self.fresh_copy_offered(&refusal, carried),
-            Event::FreshCopy { bytes, .. } => self.fresh_copy(&bytes),
+            // A save, ADR 4219's offer and its copy, each the in-process window's from here on
+            // (ADR 5413), and ISO 19005's grant (ADR 5414).
+            event @ (Event::Saved { .. }
+            | Event::FreshCopyOffered { .. }
+            | Event::FreshCopy { .. }) => self.saving(event),
             Event::Archiving { asked, .. } => self.archiving_granted(asked),
             Event::ListOpens { field, .. } => self.open_list(field),
             Event::Extracted {

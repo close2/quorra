@@ -74,6 +74,7 @@ impl Host {
                 scale: 1.0,
             }];
             opening.extend(supply.commands);
+            let handed = bytes.clone();
             opening.extend([
                 restrict,
                 OVERSIZE,
@@ -91,7 +92,11 @@ impl Host {
             // 4271).
             events.extend(confined.anticipate().map_err(|e| e.to_string())?);
             trace.say(Topic::Launch, format_args!("page one read in the worker"));
-            Ok(Opened { confined, events })
+            Ok(Opened {
+                confined,
+                events,
+                handed,
+            })
         }));
     }
 
@@ -199,6 +204,7 @@ impl Host {
                 return;
             }
         };
+        self.handed = Some(bytes.clone());
         // A canceller of its own, because a cancellation holds the worker it was made for: the
         // old one names a process that has already been reaped, and Escape must reach the new one.
         let canceller = Canceller::new();
@@ -336,6 +342,7 @@ impl Host {
             eprintln!("confinement shortfall: {short}");
         }
         self.confined = Some(opened.confined);
+        self.handed = Some(opened.handed);
         // The size sent below is the window's now, so a size taken while the open was out is owed
         // to nobody; the keys taken then go after what the open itself caused (ADR 1827).
         self.held.retain(|held| {

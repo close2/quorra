@@ -418,6 +418,8 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::Extract { .. }
         | Command::Report
         | Command::SaveRevocation
+        // The host's word that a save is on disk, which moves only the unsaved mark.
+        | Command::Written { .. }
         | Command::PlayingIn { .. }
         | Command::InHand { .. }
         | Command::PolicyCopy { .. }

@@ -265,7 +265,7 @@ impl Host {
                 };
                 say!("note: {why}");
             }
-            Event::Saved { bytes, .. } => say!("{}", self.write_saved(&bytes)),
+            Event::Saved { document, bytes } => say!("{}", self.write_saved(document, &bytes)),
             // ADR 4219's offer answers the save this window asked for, and is said: this window
             // has no dialogue to put the save chooser in.
             Event::FreshCopyOffered { refusal, .. } => {

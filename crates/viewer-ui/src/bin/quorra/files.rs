@@ -114,11 +114,18 @@ impl App {
     }
 
     /// §7.5.6's update, written beside the document rather than over it or an earlier update, by
-    /// the writer every window uses (ADR 4031).
-    pub(crate) fn write_saved(&self, bytes: &[u8]) {
+    /// the writer every window uses (ADR 4031). Answers whether the bytes are on disk, which is
+    /// what takes the unsaved mark off (ADR 8415).
+    pub(crate) fn write_saved(&self, bytes: &[u8]) -> bool {
         match viewer_host::saving::saved(&self.path, bytes) {
-            Ok(said) => println!("{said}"),
-            Err(refusal) => println!("note: {refusal}"),
+            Ok(said) => {
+                println!("{said}");
+                true
+            }
+            Err(refusal) => {
+                println!("note: {refusal}");
+                false
+            }
         }
     }
 

@@ -592,9 +592,10 @@ pub enum Command {
     /// [`RestrictionLevel::Off`] would have; `false` forgets it, and says nothing, because a
     /// question declined is not a document doing something and not this program refusing.
     ///
-    /// One question is outstanding per document at a time: an edit that needs asking while one is
-    /// held replaces it, on the reading that a person who moved on to a second edit has left the
-    /// first unanswered, and a `No` to nothing outstanding does nothing. ADR 0814.
+    /// One question is outstanding per document at a time: an operation that needs asking while
+    /// one is held is refused with [`crate::Event::Reported`] naming the question that waits, and
+    /// the held one stays, so this bit always answers what it was asked about (ADR 8416, after
+    /// ADR 0814). A `No` to nothing outstanding does nothing.
     Answer {
         /// Which document the question was about.
         document: DocumentId,
@@ -804,18 +805,37 @@ pub enum Command {
     /// Answered as [`Self::Save`] is, with [`crate::Event::Saved`] and [`crate::Event::Reported`]
     /// saying what the store gained; with nothing fetched, a sentence saying so and nothing written.
     SaveRevocation,
-    /// Write everything the log holds as a whole copy of the focused document, encrypted afresh
-    /// under its own security handler with a new file identifier (ADR 4219), or at revision 6
-    /// under passwords the person typed (ADR 4331), as `protection` says.
+    /// Write everything the log holds as a whole copy of `document`, encrypted afresh under its
+    /// own security handler with a new file identifier (ADR 4219), or at revision 6 under
+    /// passwords the person typed (ADR 4331), as `protection` says.
     ///
     /// The answer to [`crate::Event::FreshCopyOffered`], asked for by the person saving: the
     /// copy does not keep the producer's bytes under the edits as an update does, so it is never
     /// written in an update's place unasked. Answered with [`crate::Event::FreshCopy`] carrying
     /// the bytes, or with [`crate::Event::Reported`] naming why not; the host writes them to a
     /// file the person chooses.
+    ///
+    /// **Addressed by document, as [`Self::Answer`] is**: the offer names its document, and the
+    /// reader may turn to another tab before answering, so the copy is made of the document the
+    /// offer was for and never of whichever is focused by then (review 2470's V05, ADR 8417).
     SaveFreshCopy {
+        /// The document [`crate::Event::FreshCopyOffered`] named.
+        document: DocumentId,
         /// Which handler the copy is encrypted under.
         protection: CopyProtection,
+    },
+    /// The host's word that the bytes of the last [`crate::Event::Saved`] or
+    /// [`crate::Event::FreshCopy`] for `document` are on disk.
+    ///
+    /// **The unsaved mark comes off here, not when the bytes are handed over**: rule 2 makes the
+    /// host the writer, and a write it could not make — a directory not writable, a disk full at
+    /// the sync — leaves the reader's work unsaved, which a mark already cleared would hide until
+    /// the window closed without asking. Answered with [`crate::Event::Dirty`] where the mark
+    /// changed; a host whose write failed sends nothing and says why itself. A host that never
+    /// sends it keeps the mark on after every save (review 2470's V01, ADR 8415).
+    Written {
+        /// The document whose bytes were written.
+        document: DocumentId,
     },
     /// Ask the focused document what it says about *itself*, and be told in words.
     ///

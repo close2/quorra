@@ -252,6 +252,10 @@ pub struct WindowState {
     /// [`NativeWindow::finish_the_print`]: while it stands no arrival opens, because an open
     /// focuses what it opens and the job is the document in front's (ADR 4363).
     pub printing: Option<DocumentId>,
+    /// The document the last [`viewer_core::Event::FreshCopyOffered`] named, which the reader's
+    /// answer copies whichever document is in front by then: the question may be one the window
+    /// does not hold still (review 2470's V05, ADR 8417).
+    pub fresh_copy_for: Option<DocumentId>,
     /// The page rasteriser, on a thread of its own.
     ///
     /// [`crate::Drawing`] is the whole arrangement; what is a toolkit's is the timer that asks it
@@ -522,6 +526,7 @@ impl WindowState {
             documents: crate::Documents::new(DOCUMENT, crate::documents::label(path)),
             arrivals: crate::Arrivals::new(),
             printing: None,
+            fresh_copy_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
             drawing: crate::Drawing::new(),
@@ -1106,11 +1111,16 @@ pub trait NativeWindow {
                 bytes,
                 fragment,
             } => self.extracted(document, asked, &name, bytes, fragment),
-            Event::Saved { bytes, .. } => self.write_saved(&bytes),
+            Event::Saved { document, bytes } => self.write_saved(document, &bytes),
             Event::FreshCopyOffered {
-                refusal, carried, ..
-            } => self.offer_fresh_copy(&crate::saving::fresh_copy_question(&refusal, carried)),
-            Event::FreshCopy { bytes, .. } => self.write_fresh_copy(&bytes),
+                document,
+                refusal,
+                carried,
+            } => {
+                self.state_mut().fresh_copy_for = Some(document);
+                self.offer_fresh_copy(&crate::saving::fresh_copy_question(&refusal, carried));
+            }
+            Event::FreshCopy { document, bytes } => self.write_fresh_copy(document, &bytes),
             Event::Dirty { dirty, .. } => self.dirtied(dirty),
             Event::Searched {
                 found,
@@ -2162,16 +2172,50 @@ pub trait NativeWindow {
     /// Rule 2 in one method: the core produced the bytes and the host owns the filesystem.
     /// Overwriting somebody's document is a decision this program has not been given, and
     /// [`crate::saving::saved`] is the one writer every window uses (ADR 4031).
-    fn write_saved(&mut self, bytes: &[u8]) {
-        let said = crate::saving::saved(&self.state().showing.path, bytes);
+    ///
+    /// Beside `document`'s own file, which need not be the one in front, and the core is told once
+    /// the bytes are on disk — the one thing that takes the unsaved mark off (ADR 8415).
+    fn write_saved(&mut self, document: DocumentId, bytes: &[u8]) {
+        let said = self
+            .path_of(document)
+            .ok_or_else(|| {
+                "the document saved is no longer open, so nothing was written".to_owned()
+            })
+            .and_then(|path| crate::saving::saved(&path, bytes));
+        self.written(document, said);
+    }
+
+    /// The whole copy encrypted afresh, written beside `document` by
+    /// [`crate::saving::fresh_copy`] (ADR 4219), and the core told once it is on disk (ADR 8415).
+    fn write_fresh_copy(&mut self, document: DocumentId, bytes: &[u8]) {
+        let said = self
+            .path_of(document)
+            .ok_or_else(|| {
+                "the document copied is no longer open, so nothing was written".to_owned()
+            })
+            .and_then(|path| crate::saving::fresh_copy(&path, bytes));
+        self.written(document, said);
+    }
+
+    /// What a write said, and [`Command::Written`] where it is on disk; a refusal leaves the
+    /// document's unsaved mark on (review 2470's V01, ADR 8415).
+    fn written(&mut self, document: DocumentId, said: Result<String, String>) {
+        if said.is_ok() {
+            self.dispatch(Command::Written { document });
+        }
         self.say(&said.unwrap_or_else(|refusal| refusal));
     }
 
-    /// The whole copy encrypted afresh, written beside the document by
-    /// [`crate::saving::fresh_copy`] (ADR 4219).
-    fn write_fresh_copy(&mut self, bytes: &[u8]) {
-        let said = crate::saving::fresh_copy(&self.state().showing.path, bytes);
-        self.say(&said.unwrap_or_else(|refusal| refusal));
+    /// The file `document` was opened from, in front or parked.
+    fn path_of(&mut self, document: DocumentId) -> Option<PathBuf> {
+        let state = self.state_mut();
+        if state.documents.focused() == document {
+            return Some(state.showing.path.clone());
+        }
+        state
+            .documents
+            .parked_mut(document)
+            .map(|showing| showing.path.clone())
     }
 
     /// §7.11.4's file, written beside the document by [`crate::saving::extracted`], the one writer
@@ -2831,10 +2875,11 @@ pub trait NativeWindow {
     /// The person asked for the whole copy a refused save offered, under the document's own
     /// handler: the core writes it, and [`Event::FreshCopy`] brings it back to be written beside
     /// the document (ADR 4219).
+    ///
+    /// The copy is of the document the offer named, not of the one in front when the answer comes
+    /// (review 2470's V05, ADR 8417).
     fn fresh_copy_chosen(&mut self) {
-        self.dispatch(Command::SaveFreshCopy {
-            protection: viewer_core::CopyProtection::Carried,
-        });
+        self.copy_of_the_offered(viewer_core::CopyProtection::Carried);
     }
 
     /// The person asked for the whole copy at revision 6 under `user` and `owner`, the passwords
@@ -2844,12 +2889,22 @@ pub trait NativeWindow {
         user: viewer_core::Secret,
         owner: viewer_core::Secret,
     ) {
-        self.dispatch(Command::SaveFreshCopy {
-            protection: viewer_core::CopyProtection::Revision6 {
-                user_password: user,
-                owner_password: owner,
-            },
+        self.copy_of_the_offered(viewer_core::CopyProtection::Revision6 {
+            user_password: user,
+            owner_password: owner,
         });
+    }
+
+    /// [`Command::SaveFreshCopy`] for the document the last offer named, or a sentence where no
+    /// offer stands (ADR 8417).
+    fn copy_of_the_offered(&mut self, protection: viewer_core::CopyProtection) {
+        match self.state_mut().fresh_copy_for.take() {
+            Some(document) => self.dispatch(Command::SaveFreshCopy {
+                document,
+                protection,
+            }),
+            None => self.say("no whole copy was offered, so none was written"),
+        }
     }
 
     /// Puts [`crate::typing::QUESTION`] in front of the person in this toolkit's own dialogue,

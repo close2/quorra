@@ -804,11 +804,17 @@ impl Viewer {
             Command::Edit(edit) => self.edit(edit, events),
             Command::Undo => self.move_cursor(-1, events),
             Command::Redo => self.move_cursor(1, events),
-            Command::Save => self.save(events, None),
-            Command::SaveRevocation => self.save_revocation(events),
-            Command::SaveFreshCopy { protection } => {
-                self.save(events, Some(crate::open::HeldCopy::new(protection)));
+            Command::Save => {
+                if let Some(id) = self.focused {
+                    self.save(id, events, None);
+                }
             }
+            Command::SaveRevocation => self.save_revocation(events),
+            Command::SaveFreshCopy {
+                document,
+                protection,
+            } => self.save_fresh_copy(document, protection, events),
+            Command::Written { document } => self.written(document, events),
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
             }

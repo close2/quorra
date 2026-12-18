@@ -391,3 +391,69 @@ fn a_damaged_attachment_is_said_to_be_damaged_when_it_is_saved() {
         "the damage is said: {events:?}"
     );
 }
+
+/// Review 2470's V04: one question at a time, and never one in another's place. A second asked
+/// extraction while the first waits is refused out loud, naming the question that waits; the
+/// `yes` then hands over the file the question named, never the second one (ADR 8416).
+#[test]
+fn a_second_question_while_one_waits_is_refused_and_the_yes_answers_the_first() {
+    let mut viewer = Viewer::new(400, 300, 1.0);
+    viewer
+        .handle(Command::Restrict(RestrictionScope::Window(
+            RestrictionPolicy::default().with(Operation::Extract, RestrictionLevel::Ask),
+        )))
+        .for_each(drop);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: withholding_extraction().into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let first: Vec<Event> = viewer
+        .handle(Command::Extract {
+            name: "a.txt".to_owned(),
+        })
+        .collect();
+    assert!(
+        first
+            .iter()
+            .any(|event| matches!(event, Event::Asking { .. })),
+        "{first:?}"
+    );
+    let second: Vec<Event> = viewer
+        .handle(Command::Extract {
+            name: "b.txt".to_owned(),
+        })
+        .collect();
+    assert!(
+        !second
+            .iter()
+            .any(|event| matches!(event, Event::Asking { .. })),
+        "the second question is not put: {second:?}"
+    );
+    assert!(
+        second.iter().any(|event| matches!(
+            event,
+            Event::Reported { notes, .. }
+                if notes.iter().any(|note| note.contains("a question about saving an embedded file is waiting"))
+        )),
+        "the refusal names the question that waits: {second:?}"
+    );
+    let answered: Vec<Event> = viewer
+        .handle(Command::Answer {
+            document: DOCUMENT,
+            proceed: true,
+        })
+        .collect();
+    assert_eq!(
+        extracted(&answered),
+        [(
+            "a.txt".to_owned(),
+            Extraction::Asked,
+            b"first payload".to_vec()
+        )],
+        "the yes answers the question it was asked"
+    );
+}

@@ -159,15 +159,17 @@ impl Viewer {
                 });
             }
             Standing::Ask(notes) => {
-                if let Some(open) = self.documents.get_mut(&document) {
-                    open.asking = Some(crate::open::Held::Import(Box::new(held)));
-                }
                 self.deliver(document, outcome, events);
-                events.push(Event::Asking {
-                    document,
-                    operation,
-                    notes,
-                });
+                if let Some(open) = self.documents.get_mut(&document) {
+                    super::editing::ask(
+                        document,
+                        open,
+                        crate::open::Held::Import(Box::new(held)),
+                        operation,
+                        notes,
+                        events,
+                    );
+                }
             }
         }
     }

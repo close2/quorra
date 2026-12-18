@@ -322,6 +322,9 @@ struct Host {
     /// `Saved` is written only while one is owed, so a worker cannot write beside the document
     /// unasked (review 2385's W01, ADR 4039).
     saves_owed: usize,
+    /// The file whose descriptor the worker was handed: a worker's save is checked against these
+    /// bytes, not against whatever the path names by then (review 2470's V03, ADR 8415).
+    handed: Option<pdf_syntax::FileBytes>,
     /// §12.7.4.2's qualified name of the text field the keyboard is in, or nothing (ADR 1592).
     typing: Option<pdf_model::view::QualifiedName>,
     /// The modifiers held: Shift turns §12.5.1's Tab round, and Control makes S the save.
@@ -340,6 +343,8 @@ struct Opened {
     confined: Confined,
     /// What the open said, to be answered on the window's thread.
     events: Vec<Event>,
+    /// The file whose descriptor the worker was handed, which its saves are checked against.
+    handed: pdf_syntax::FileBytes,
 }
 
 /// Starts a confined worker, and offers it the machine's faces where this host was asked to.
@@ -431,6 +436,7 @@ impl Host {
             departures: viewer_core::RestrictionOverride::NONE,
             carried_departures: None,
             saves_owed: 0,
+            handed: None,
             typing: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
             measuring: viewer_host::Measuring::default(),

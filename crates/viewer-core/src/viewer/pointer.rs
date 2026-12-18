@@ -91,18 +91,21 @@ impl Viewer {
         // `on` never reaches this: the interaction gate already withholds the annotation.
         match withheld {
             Some((Standing::Ask(notes), annotation)) => {
+                let operation = pdf_model::restriction::Operation::ChangeReadOnly;
                 if let Some((page, at)) = point {
-                    open.asking = Some(crate::open::Held::Press {
+                    let held = crate::open::Held::Press {
                         annotation,
                         page,
                         at,
+                    };
+                    super::editing::ask(id, open, held, operation, notes, events);
+                } else {
+                    events.push(Event::Asking {
+                        document: id,
+                        operation,
+                        notes,
                     });
                 }
-                events.push(Event::Asking {
-                    document: id,
-                    operation: pdf_model::restriction::Operation::ChangeReadOnly,
-                    notes,
-                });
                 return;
             }
             Some((Standing::Warn(notes), _)) => events.push(Event::Warned {

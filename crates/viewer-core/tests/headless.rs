@@ -2504,17 +2504,30 @@ fn a_save_takes_the_unsaved_mark_off_and_an_edit_puts_it_back() {
             .any(|event| matches!(event, Event::Saved { .. })),
         "{events:?}"
     );
+    // Handed over is not on disk: the mark stays until the host says the bytes are written
+    // (ADR 8415).
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Dirty { .. })),
+        "{events:?}"
+    );
+    assert!(matches!(viewer.query(Query::Dirty), Answer::Dirty(true)));
+    let events: Vec<_> = viewer
+        .handle(Command::Written { document: DOCUMENT })
+        .collect();
     assert!(
         events
             .iter()
             .any(|event| matches!(event, Event::Dirty { dirty: false, .. })),
-        "a save says so, or a host has nothing to take its mark off with: {events:?}"
+        "the host's word says so, or a host has nothing to take its mark off with: {events:?}"
     );
     assert!(matches!(viewer.query(Query::Dirty), Answer::Dirty(false)));
 
     // A second save has nothing to announce, and an undo across the saved point is a change to
     // the file again — the cursor's *distance* from the save is what unsaved means.
-    let quiet: Vec<_> = viewer.handle(Command::Save).collect();
+    let mut quiet: Vec<_> = viewer.handle(Command::Save).collect();
+    quiet.extend(viewer.handle(Command::Written { document: DOCUMENT }));
     assert!(
         !quiet
             .iter()
@@ -11114,6 +11127,10 @@ fn an_attached_file_is_listed_at_once_undone_redone_detached_and_saved() {
         Some(ATTACHED)
     );
     assert_eq!(files[0].checksum_matches(ATTACHED), Some(true));
+    // The host's word that the update is on disk takes the mark off (ADR 8415).
+    viewer
+        .handle(Command::Written { document: DOCUMENT })
+        .for_each(drop);
     assert!(matches!(viewer.query(Query::Dirty), Answer::Dirty(false)));
 
     // Detached: gone from the list now, dirty again, and a name nothing files is said.

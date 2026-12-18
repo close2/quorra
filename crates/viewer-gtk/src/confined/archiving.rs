@@ -20,7 +20,7 @@
 //! the document, and this window's process parses none (`quorra-confined`'s answer, ADR 4444).
 
 use gtk4::prelude::*;
-use viewer_core::{Archiving, Command, CopyProtection, HandlerCipher, Secret};
+use viewer_core::{Archiving, Command, CopyProtection, DocumentId, HandlerCipher, Secret};
 use viewer_host::archiving::{
     Arrived, CHOOSING, CHOOSING_TITLE, Choosing, NOT_CHOSEN, NotStarted, Pressed,
 };
@@ -134,7 +134,12 @@ impl ConfinedWindow {
 
     /// `Event::FreshCopyOffered`: the worker's viewer refused §7.5.6's update, and the in-process
     /// window's chooser offers the two copies, each answered to the worker.
-    pub(super) fn fresh_copy_offered(&mut self, refusal: &str, carried: Option<HandlerCipher>) {
+    pub(super) fn fresh_copy_offered(
+        &mut self,
+        document: DocumentId,
+        refusal: &str,
+        carried: Option<HandlerCipher>,
+    ) {
         let question = viewer_host::saving::fresh_copy_question(refusal, carried);
         self.say(&question.words);
         let (me, me_too) = (self.me.clone(), self.me.clone());
@@ -142,30 +147,41 @@ impl ConfinedWindow {
             self.window.upcast_ref(),
             &question,
             move || {
-                later(&me, |window| {
-                    window.fresh_copy_chosen(CopyProtection::Carried);
+                later(&me, move |window| {
+                    window.fresh_copy_chosen(document, CopyProtection::Carried);
                 });
             },
             move |user: Secret, owner: Secret| {
                 later(&me_too, move |window| {
-                    window.fresh_copy_chosen(CopyProtection::Revision6 {
-                        user_password: user,
-                        owner_password: owner,
-                    });
+                    window.fresh_copy_chosen(
+                        document,
+                        CopyProtection::Revision6 {
+                            user_password: user,
+                            owner_password: owner,
+                        },
+                    );
                 });
             },
         );
     }
 
-    /// The person chose a copy: the worker's viewer writes it, under `protection`.
-    fn fresh_copy_chosen(&mut self, protection: CopyProtection) {
-        self.dispatch(Command::SaveFreshCopy { protection });
+    /// The person chose a copy: the worker's viewer writes it of the document the offer named,
+    /// under `protection` (ADR 8417).
+    fn fresh_copy_chosen(&mut self, document: DocumentId, protection: CopyProtection) {
+        self.dispatch(Command::SaveFreshCopy {
+            document,
+            protection,
+        });
     }
 
     /// `Event::FreshCopy`: the whole copy the worker's viewer wrote, written beside the document by
     /// [`viewer_host::saving::fresh_copy`] on this side.
-    pub(super) fn fresh_copy(&mut self, bytes: &[u8]) {
+    /// The worker is told once the copy is on disk, which takes its unsaved mark off (ADR 8415).
+    pub(super) fn fresh_copy(&mut self, document: DocumentId, bytes: &[u8]) {
         let said = viewer_host::saving::fresh_copy(&self.path, bytes);
+        if said.is_ok() {
+            self.dispatch(Command::Written { document });
+        }
         self.say(&said.unwrap_or_else(|refusal| refusal));
     }
 }

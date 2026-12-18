@@ -167,7 +167,7 @@ impl Guard {
 
     /// Whether a file may be put at `name`, asked when the output is opened and again just
     /// before it is put in place.
-    fn admits(&self, name: &Path) -> std::io::Result<()> {
+    pub(super) fn admits(&self, name: &Path) -> std::io::Result<()> {
         // First, because it is the stronger rule and covers the input too: a name the document
         // chose replaces nothing, so an attachment named like the input is that one file
         // declined rather than the operator's mistake. `symlink_metadata`, because a link that

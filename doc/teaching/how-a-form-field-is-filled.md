@@ -284,7 +284,10 @@ and where is it kept?
    `editing.rs::read_only_standing` asks `Operation::ChangeReadOnly` at its own level wherever
    `restriction::read_only` finds the field or the annotation marked read-only. The stricter of the
    two verdicts is the one carried out (`editing.rs::stricter`, ADR 4007): proceed, refuse with a
-   sentence, warn, or ask (ADR 0212). Neither is a refusal hard-coded at the field. An import's values
+   sentence, warn, or ask (ADR 0212). An ask holds the edit for `Command::Answer` through
+   `editing.rs::ask`, one question a document at a time: a second while one waits is refused out
+   loud, so the reader's answer always releases what it was asked about (ADR 8416). Neither is a
+   refusal hard-coded at the field. An import's values
    are asked `Operation::FillInForm` the same way, once for the whole file and before any of it is
    applied, the file held for a `Command::Answer` under *ask*
    (`crates/viewer-core/src/viewer/outcomes.rs`'s `import`, ADR 8357).
@@ -637,7 +640,10 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    them beside the original, never over it, through one writer,
    `crates/viewer-host/src/saving.rs::saved` — `quorra` from
    `crates/viewer-ui/src/bin/quorra/files.rs::write_saved`, the toolkits from
-   `crates/viewer-host/src/native_window.rs` (ADR 4031).
+   `crates/viewer-host/src/native_window.rs` (ADR 4031) — which syncs the file and its directory
+   before it answers. Only then does the window send `Command::Written`, and only that takes the
+   unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
+   reader's work marked unsaved (ADR 8415).
 
 **And the loop closes when the file is opened again.** §7.5.6 binds the reader too: "it shall build
 its cross-reference information in such a way that the most recent copy of each object shall be the
@@ -656,7 +662,7 @@ flowchart TD
     AP["the appearance as a new object, /AP /N on the widget<br/>Update::write_appearance, appearance.rs::for_saving<br/>ADRs 3953, 3954"]
     OWED["what could not be written, named<br/>/NeedAppearances, ADR 1159; Table 231 bit 14"]
     INC["original bytes, new objects, xref, trailer /Prev<br/>pdf-syntax/src/write.rs<br/>clause 7.5.6"]
-    HOST["Event::Saved: one writer, beside the original<br/>viewer-host/src/saving.rs, ADR 4031"]
+    HOST["Event::Saved: one writer, beside the original, synced<br/>then Command::Written takes the mark off<br/>viewer-host/src/saving.rs, ADRs 4031, 8415"]
     REOPEN["the next open: newest section first<br/>pdf-syntax/src/xref.rs<br/>clause 7.5.6, ADR 0100"]
 
     CMD --> LEVEL
@@ -678,7 +684,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245 and ADR 8325. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325 and ADR 8415. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Saved` changes.
 

@@ -1594,3 +1594,142 @@ fn a_fresh_copy_keeps_each_streams_own_crypt_filter() {
         "the Identity stream stays in the clear"
     );
 }
+
+// ---- a whole copy's encryption dictionary made direct within bounds (review 2471 M01, ADR 8413) ----
+
+/// A revision 3 file keyed on no `/ID` whose encryption dictionary also states `/X` as `x`, with
+/// `extra` appended as §7.5.6's update numbering objects from 8. Nothing in `extra` is a string or
+/// a stream, so nothing in it is encrypted, and nothing at open reads `/X`.
+fn unidentified_with_x(x: &str, extra: &[String]) -> Vec<u8> {
+    let mut bytes = unidentified_document(
+        REVISION_3,
+        2,
+        &format!("/X {x}"),
+        (Method::Rc4, Method::Rc4),
+    );
+    if extra.is_empty() {
+        return bytes;
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let previous: usize = text
+        .rsplit("startxref")
+        .next()
+        .and_then(|tail| tail.split_whitespace().next())
+        .and_then(|offset| offset.parse().ok())
+        .expect("the fixture ends with startxref");
+    let mut offsets = Vec::with_capacity(extra.len());
+    for (index, body) in extra.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 8).as_bytes());
+    }
+    let table_at = bytes.len();
+    bytes.extend_from_slice(format!("xref\n8 {}\n", extra.len()).as_bytes());
+    for offset in &offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /Prev {previous} >>\n\
+             startxref\n{table_at}\n%%EOF\n",
+            extra.len() + 8
+        )
+        .as_bytes(),
+    );
+    bytes
+}
+
+/// [`pdf_syntax::write::fresh_copy`] of `bytes` with no edits, timed: the bomb this guards against
+/// never returned, so a bound that held is one that answered at once.
+fn copied(bytes: &[u8]) -> Result<Vec<u8>, pdf_syntax::write::FreshCopyError> {
+    let document = open(bytes, USER).expect("the producer's key opens the file");
+    let started = std::time::Instant::now();
+    let copy = pdf_syntax::write::fresh_copy(
+        &document,
+        &std::collections::BTreeMap::new(),
+        &[],
+        &pdf_syntax::Dictionary::new(),
+        pdf_syntax::write::CopyEncryption::Carried,
+        &mut Counting(0),
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    copy.map(|copy| copy.bytes)
+}
+
+/// The copy's `/Encrypt /X`, read back with the user password.
+fn copied_x(copy: &[u8]) -> Object {
+    let reopened = open(copy, USER).expect("the copy opens");
+    let encrypt = reopened.get_key(reopened.trailer(), "Encrypt");
+    let dictionary = encrypt.as_dict().expect("the copy states /Encrypt").clone();
+    reopened.get_key(&dictionary, "X")
+}
+
+/// §7.3.10's cycle under a key of `/Encrypt` nothing at open reads: `9 0 obj [9 0 R 9 0 R]`
+/// unrolled doubles at every level, so it is refused by name rather than expanded.
+#[test]
+fn a_cycle_under_the_encryption_dictionary_is_refused_by_name_for_a_copy() {
+    let bytes = unidentified_with_x("9 0 R", &["null".to_owned(), "[9 0 R 9 0 R]".to_owned()]);
+    let refused = copied(&bytes).expect_err("a cycle is not carried");
+    assert!(
+        matches!(
+            refused,
+            pdf_syntax::write::FreshCopyError::EncryptionDictionary(
+                pdf_syntax::write::Unexpanded::Cycle { object }
+            ) if object.number == 9
+        ),
+        "{refused}"
+    );
+}
+
+/// A diamond — one object two values share — is made direct once and written in both places,
+/// so the copy states what the source states.
+#[test]
+fn a_shared_object_under_the_encryption_dictionary_is_carried_in_both_places() {
+    let bytes = unidentified_with_x("[8 0 R 8 0 R]", &["<< /A 1 >>".to_owned()]);
+    let copy = copied(&bytes).expect("a diamond is carried");
+    let x = copied_x(&copy);
+    let items = x.as_array().expect("/X is an array");
+    assert_eq!(items.len(), 2);
+    for item in items {
+        let item = item
+            .as_dict()
+            .expect("each arm is the shared dictionary, direct");
+        assert_eq!(item.get("A").and_then(Object::as_integer), Some(1));
+    }
+}
+
+/// Forty diamonds stacked, each object naming the next twice, are 2^40 values direct: refused by
+/// the budget at once rather than written.
+#[test]
+fn a_stack_of_shared_objects_is_refused_by_the_copys_budget() {
+    let extra: Vec<String> = (8..48)
+        .map(|number| format!("[{0} 0 R {0} 0 R]", number + 1))
+        .chain(std::iter::once("0".to_owned()))
+        .collect();
+    let bytes = unidentified_with_x("8 0 R", &extra);
+    let refused = copied(&bytes).expect_err("2^40 values are not written");
+    assert!(
+        matches!(
+            refused,
+            pdf_syntax::write::FreshCopyError::EncryptionDictionary(
+                pdf_syntax::write::Unexpanded::Larger { .. }
+            )
+        ),
+        "{refused}"
+    );
+}
+
+/// A direct nest seventy deep, which the parser admits, is carried whole: never cut to `null`.
+#[test]
+fn a_deep_direct_nest_under_the_encryption_dictionary_is_carried_whole() {
+    let x = format!("{}7{}", "[".repeat(70), "]".repeat(70));
+    let copy = copied(&unidentified_with_x(&x, &[])).expect("the nest is carried");
+    let mut value = copied_x(&copy);
+    for level in 0..70 {
+        value = value
+            .as_array()
+            .and_then(<[Object]>::first)
+            .cloned()
+            .unwrap_or_else(|| panic!("level {level} is an array"));
+    }
+    assert_eq!(value.as_integer(), Some(7));
+}

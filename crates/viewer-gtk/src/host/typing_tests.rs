@@ -132,3 +132,39 @@ fn the_word_skips_the_question_and_a_closed_one_is_asked_again() {
     host.borrow_mut().dispatch(viewer_core::Command::Save);
     assert!(asking_now(), "the next save asks again");
 }
+
+/// Review 2470's V01 (ADR 8415): a save the window could not write — its directory not writable —
+/// leaves the unsaved mark on, because the mark comes off only at `Command::Written`; the same
+/// save into a writable directory takes it off.
+#[cfg(unix)]
+#[gtk4::test]
+fn a_save_the_window_could_not_write_leaves_the_unsaved_mark_on() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (host, document) = typed_into("gtk-unwritable");
+    host.borrow_mut().state.preferences =
+        viewer_host::Preferences::stated(&viewer_host::ReaderWords {
+            typing_language: Typing::word("en-GB").expect("a tag"),
+            ..viewer_host::ReaderWords::default()
+        });
+    let directory = document
+        .parent()
+        .expect("a document in a directory")
+        .to_path_buf();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555))
+        .expect("the directory made read-only");
+    host.borrow_mut().dispatch(viewer_core::Command::Save);
+    let unwritten = typing_question::dirty(&*host.borrow());
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755))
+        .expect("the directory made writable again");
+    assert!(
+        typing_question::updates(&document).is_empty(),
+        "nothing was written"
+    );
+    assert!(unwritten, "a save not written leaves the mark on");
+    host.borrow_mut().dispatch(viewer_core::Command::Save);
+    assert_eq!(typing_question::updates(&document).len(), 1);
+    assert!(
+        !typing_question::dirty(&*host.borrow()),
+        "a save written takes the mark off"
+    );
+}

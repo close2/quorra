@@ -359,6 +359,27 @@ pub unsafe extern "C" fn quorra_save(viewer: *mut Session, events: *mut *mut Eve
     Status::Ok.code()
 }
 
+/// The caller's word that the bytes of the last `QUORRA_EVENT_SAVED` or `QUORRA_EVENT_FRESH_COPY`
+/// for `document` are on disk, which is what takes the document's unsaved mark off: `quorra_dirty`
+/// stays true after a save until this is called, because only the caller knows whether its write
+/// reached the disk (review 2470's V01, ADR 8415). A caller whose write failed does not call it.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_written(
+    viewer: *mut Session,
+    document: u64,
+    events: *mut *mut Events,
+) -> c_int {
+    let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *events = Box::into_raw(Box::new(viewer.written(document)));
+    Status::Ok.code()
+}
+
 /// Writes everything the log holds as a whole copy of the document encrypted afresh under its own
 /// security handler, with a new file identifier — the save a `QUORRA_EVENT_FRESH_COPY_OFFERED`
 /// offers where §7.5.6's update was refused (ADRs 4172 and 4219).

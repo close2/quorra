@@ -1659,6 +1659,35 @@ fn an_output_that_is_an_input_is_refused_unless_replace_input_is_given() {
     );
 }
 
+/// Review 2472's T04 and A1413: a file read through a flag is an input too. `attachments in.pdf
+/// --attach notes.txt -o notes.txt` read the notes, embedded them, and renamed the output over
+/// them; it is a usage error, and the notes are still the notes.
+#[test]
+fn an_output_named_as_an_attached_file_is_refused() {
+    let dir = scratch();
+    let original = std::fs::read(committed("PDF20_AN001-BPC.pdf")).expect("a committed document");
+    std::fs::write(dir.join("in.pdf"), &original).expect("writable");
+    std::fs::write(dir.join("notes.txt"), b"mine").expect("writable");
+    let arguments = [
+        "attachments",
+        "in.pdf",
+        "--attach",
+        "notes.txt",
+        "-o",
+        "notes.txt",
+    ];
+    let (status, _, stderr) = run(&dir, &arguments);
+    assert_eq!(status, 1, "{stderr}");
+    assert!(
+        stderr.contains("is an input") && stderr.contains("--replace-input"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("notes.txt")).expect("still there"),
+        b"mine"
+    );
+}
+
 /// Two empty pages, 100 and 300 points square: at 72 dots per inch, 10 000 and 90 000 pixels.
 fn two_page_sizes() -> Vec<u8> {
     written(&[

@@ -58,6 +58,10 @@ pub struct Session {
     /// opened. A caller that could not see that would be composing its next override on top of the
     /// last document's (ADR 1145).
     departures: viewer_core::RestrictionOverride,
+    /// The document the last [`viewer_core::Event::FreshCopyOffered`] named, which
+    /// `quorra_save_fresh_copy` copies whichever document is focused by then (review 2470's V05,
+    /// ADR 8417).
+    fresh_copy_for: Option<viewer_core::DocumentId>,
     /// The last page a print operation asked for, rasterised — see [`Session::print_page`].
     ///
     /// Held for the reason a frame is: C's two-call idiom asks for the size and then for the
@@ -121,6 +125,7 @@ impl Session {
             restrictions: viewer_core::RestrictionPolicy::default(),
             trust: viewer_core::TrustPolicy::default(),
             departures: viewer_core::RestrictionOverride::NONE,
+            fresh_copy_for: None,
             printed: None,
             print_held: None,
             archived: None,
@@ -170,6 +175,7 @@ impl Session {
                     page_order,
                     ..
                 } => self.copied = viewer_host::copied(logical.clone(), page_order),
+                Event::FreshCopyOffered { document, .. } => self.fresh_copy_for = Some(*document),
                 _ => {}
             }
         }

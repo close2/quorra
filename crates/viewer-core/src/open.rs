@@ -308,9 +308,12 @@ pub(crate) struct Open {
     /// An edit the document restricts, held until the person answers `Event::Asking`.
     ///
     /// The *ask* level's whole state: resolved already, for [`Done`]'s reason — what goes ahead
-    /// on a `yes` is what was asked for at the moment it was asked — and one at a time, because
-    /// a second question while the first stands is a person who moved on. `Command::Answer` takes
-    /// it, and a `no` drops it without a word.
+    /// on a `yes` is what was asked for at the moment it was asked — and one at a time:
+    /// `Command::Answer` carries one bit, so a second question put in the first one's place would
+    /// make the reader's `yes` release what they were not asked about, and a held save's
+    /// `postSave` would never fire. A second ask is refused out loud while one waits
+    /// (`viewer::editing::ask`, ADR 8416). `Command::Answer` takes it, and a `no` drops it without
+    /// a word.
     pub(crate) asking: Option<Held>,
     /// Which signature's signed revision this document is, where it was opened as one, in the
     /// sentence [`crate::Query::Signatures`] names it with (`doc/questions/A1198`, ADR 3992).
@@ -362,6 +365,10 @@ pub(crate) struct Open {
     /// makes an undo back to the saved state clean and a redo past it dirty again, which is the
     /// same reason the log has a cursor at all.
     pub(crate) saved_at: usize,
+    /// Where the cursor stood when the last save's bytes were handed to the host, until the host
+    /// says they are on disk (`Command::Written`): the mark comes off only then, because a write
+    /// the host could not make leaves the reader's work unsaved (review 2470's V01, ADR 8415).
+    pub(crate) handed_at: Option<usize>,
     /// What is selected: two [`Spot`]s, each a page and an offset into that page's readback.
     ///
     /// **The page is here because Table 29's continuous layouts show several pages**, and it is on
@@ -1127,6 +1134,33 @@ pub(crate) enum Held {
     Import(Box<crate::interact::HeldImport>),
 }
 
+impl Held {
+    /// What is being asked about, in the words of [`crate::viewer`]'s refusal of a second
+    /// question while this one waits (ADR 8416).
+    pub(crate) const fn about(&self) -> &'static str {
+        match self {
+            Self::Edit(_) => "an edit",
+            Self::Layer { .. } => "switching a locked layer",
+            Self::Process { .. } => "the document's own opening",
+            Self::Print(_)
+            | Self::PrintFaithfully(_)
+            | Self::PrintCancelled { .. }
+            | Self::PrintScaling { .. } => "printing",
+            Self::Archive(_) => "an archival copy",
+            Self::Media { .. } => "handing media over",
+            Self::Save { fresh_copy: None } => "saving",
+            Self::Save {
+                fresh_copy: Some(_),
+            } => "saving a whole copy",
+            Self::OpeningCancelled { .. } => "a field's opening",
+            Self::Extract { .. } => "saving an embedded file",
+            Self::Press { .. } => "a press on a read-only annotation",
+            Self::Copy { .. } => "copying text",
+            Self::Import(_) => "importing form data",
+        }
+    }
+}
+
 /// A page, interpreted.
 #[derive(Debug)]
 /// Which page it is of is [`OnScreen::page`], which is what holds it.
@@ -1447,6 +1481,7 @@ impl Open {
             log: Vec::new(),
             cursor: 0,
             saved_at: 0,
+            handed_at: None,
             selection: None,
             pending_selection: None,
             searching: None,

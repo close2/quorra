@@ -207,6 +207,9 @@ pub(super) mod command_kind {
     // crosses because the confined worker holds the view state that keeps the clock, and the host
     // is the only party that knows what its machine is for (ADR 7389).
     pub(in crate::protocol) const SEQUENCE_BUDGET: u8 = 69;
+    // The host's word that a save's bytes are on disk, which is when the worker's viewer takes
+    // the unsaved mark off (ADR 8415).
+    pub(in crate::protocol) const WRITTEN: u8 = 70;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -639,8 +642,14 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         Command::SaveRevocation => {
             writer.u8(k::SAVE_REVOCATION);
         }
-        Command::SaveFreshCopy { protection } => {
-            writer.u8(k::SAVE_FRESH_COPY);
+        Command::Written { document } => {
+            writer.u8(k::WRITTEN).document(*document);
+        }
+        Command::SaveFreshCopy {
+            document,
+            protection,
+        } => {
+            writer.u8(k::SAVE_FRESH_COPY).document(*document);
             // ADR 4331: the copy's handler, and at revision 6 the two passwords typed for it,
             // which cross as `Command::Open`'s does and for its reason.
             match protection {
@@ -1309,7 +1318,11 @@ pub(crate) fn decode_command_holding(
             target: super::archiving_target(&reader.string("an archive's target")?)?,
             profile: reader.string("an archive's profile")?,
         }),
+        k::WRITTEN => Command::Written {
+            document: reader.document("the document whose save was written")?,
+        },
         k::SAVE_FRESH_COPY => Command::SaveFreshCopy {
+            document: reader.document("the document a copy was offered for")?,
             protection: match reader.u8("a copy's protection")? {
                 0 => viewer_core::CopyProtection::Carried,
                 1 => viewer_core::CopyProtection::Revision6 {

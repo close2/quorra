@@ -236,9 +236,29 @@ impl Session {
     ///
     /// The bytes come back on [`viewer_core::Event::FreshCopy`], for the caller to write to the
     /// file the person chose.
+    ///
+    /// The copy is of the document the last offer named, whichever is focused when the caller
+    /// asks (review 2470's V05, ADR 8417); with no offer standing, nothing is written and the
+    /// answer is no events.
     #[must_use]
     pub fn save_fresh_copy(&mut self, protection: viewer_core::CopyProtection) -> Events {
-        self.handle(Command::SaveFreshCopy { protection })
+        match self.fresh_copy_for.take() {
+            Some(document) => self.handle(Command::SaveFreshCopy {
+                document,
+                protection,
+            }),
+            None => Events::new(Vec::new()),
+        }
+    }
+
+    /// The caller's word that the bytes of the last [`viewer_core::Event::Saved`] or
+    /// [`viewer_core::Event::FreshCopy`] for `document` are on disk, which is what takes its
+    /// unsaved mark off (review 2470's V01, ADR 8415).
+    #[must_use]
+    pub fn written(&mut self, document: u64) -> Events {
+        self.handle(Command::Written {
+            document: viewer_core::DocumentId(document),
+        })
     }
 
     /// §7.11.4: take an embedded file's bytes out of the document.

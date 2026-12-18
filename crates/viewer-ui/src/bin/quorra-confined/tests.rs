@@ -590,6 +590,7 @@ fn a_save_nobody_asked_for_writes_nothing() {
 
     let mut host = a_host();
     host.path = source.clone();
+    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
     host.event(Event::Saved {
         document: DocumentId(0),
         bytes: b"%PDF-1.7 original\nthe worker's own append".to_vec(),
@@ -599,7 +600,7 @@ fn a_save_nobody_asked_for_writes_nothing() {
         !directory.join("form.edited.pdf").exists(),
         "an unasked save is not written"
     );
-    let said = host.write_saved(b"%PDF-1.7 original\nagain");
+    let said = host.write_saved(DocumentId(0), b"%PDF-1.7 original\nagain");
     assert!(said.contains("never asked for"), "{said}");
     assert!(!directory.join("form.edited.pdf").exists());
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
@@ -616,8 +617,12 @@ fn a_saved_document_that_does_not_append_to_the_file_is_refused() {
 
     let mut host = a_host();
     host.path = source.clone();
+    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
     host.ask_to_save();
-    let said = host.write_saved(b"%PDF-1.7 a file of the worker's composition");
+    let said = host.write_saved(
+        DocumentId(0),
+        b"%PDF-1.7 a file of the worker's composition",
+    );
 
     assert!(
         said.contains("prefix") && said.contains("nothing was written"),
@@ -641,6 +646,7 @@ fn saved_bytes_go_to_edited_path_and_leave_ordinary_source_unchanged() {
 
     let mut host = a_host();
     host.path = source.clone();
+    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
     host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
@@ -664,6 +670,7 @@ fn already_edited_input_gets_a_second_suffix_and_is_preserved() {
 
     let mut host = a_host();
     host.path = source.clone();
+    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
     host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
@@ -691,6 +698,7 @@ fn saved_event_with_directory_at_destination_does_not_damage_source() {
 
     let mut host = a_host();
     host.path = source.clone();
+    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
     host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),

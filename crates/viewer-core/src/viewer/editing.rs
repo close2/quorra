@@ -48,7 +48,7 @@ impl Viewer {
             return;
         }
         open.revocation_stored = true;
-        self.save(events, None);
+        self.save(id, events, None);
     }
 
     /// Writes §7.5.6's incremental update, or says why it could not be written.
@@ -64,24 +64,29 @@ impl Viewer {
     /// `fresh_copy` writes the log as a whole copy encrypted afresh rather than as §7.5.6's update
     /// ([`Command::SaveFreshCopy`], ADRs 4219 and 4331); the level asked is the same, since both
     /// are a save.
-    pub(super) fn save(&mut self, events: &mut Vec<Event>, fresh_copy: Option<HeldCopy>) {
+    pub(super) fn save(
+        &mut self,
+        id: DocumentId,
+        events: &mut Vec<Event>,
+        fresh_copy: Option<HeldCopy>,
+    ) {
         use crate::notes::{Standing as Worded, restricted};
         use pdf_model::restriction::{Operation, Restriction, Verdict};
-        let Some(id) = self.focused else { return };
         if let Some(refused) = self.read_only(id, Operation::Save) {
             events.push(refused);
             return;
         }
-        if let Some(open) = self.focused_mut() {
+        if let Some(open) = self.documents.get_mut(&id) {
             commit_every_typing(id, open, events);
         }
         let Some(policy) = self
-            .focused()
+            .documents
+            .get(&id)
             .map(|open| self.restrictions.under(open.restrictions))
         else {
             return;
         };
-        let Some(open) = self.focused_mut() else {
+        let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
         let operation = Operation::Save;
@@ -109,13 +114,55 @@ impl Viewer {
                 not_written(open);
             }
             Verdict::Ask(restrictions) => {
-                open.asking = Some(crate::open::Held::Save { fresh_copy });
-                events.push(Event::Asking {
-                    document: id,
+                if !ask(
+                    id,
+                    open,
+                    crate::open::Held::Save { fresh_copy },
                     operation,
-                    notes: restricted(operation, &restrictions, Worded::Asked),
-                });
+                    restricted(operation, &restrictions, Worded::Asked),
+                    events,
+                ) {
+                    not_written(open);
+                }
             }
+        }
+    }
+
+    /// [`crate::Command::SaveFreshCopy`]: the whole copy for the document the offer named, which
+    /// need not be the one focused when the reader answers (review 2470's V05, ADR 8417).
+    pub(super) fn save_fresh_copy(
+        &mut self,
+        document: DocumentId,
+        protection: crate::CopyProtection,
+        events: &mut Vec<Event>,
+    ) {
+        if !self.documents.contains_key(&document) {
+            events.push(Event::Reported {
+                document,
+                page: None,
+                notes: vec![
+                    "the document the whole copy was offered for is no longer open, so no copy \
+                     was written"
+                        .to_owned(),
+                ],
+            });
+            return;
+        }
+        self.save(document, events, Some(HeldCopy::new(protection)));
+    }
+
+    /// [`crate::Command::Written`]: the host's word that the bytes it was last handed for
+    /// `document` are on disk, so the unsaved mark comes off now and not at the handing
+    /// (review 2470's V01, ADR 8415). A document not open, or with nothing handed, does nothing.
+    pub(super) fn written(&mut self, document: DocumentId, events: &mut Vec<Event>) {
+        let Some(open) = self.documents.get_mut(&document) else {
+            return;
+        };
+        if open.written() {
+            events.push(Event::Dirty {
+                document,
+                dirty: open.dirty(),
+            });
         }
     }
 
@@ -227,18 +274,10 @@ impl Viewer {
                     });
                 }
                 handed_to_the_host(id, written.bytes, written.unsigned_copy, whole, events);
-                // What the update wrote is now in a file, so the log up to the cursor owes it
-                // nothing. Said out loud for the same reason an edit says it: `Event::Dirty` is
-                // the only thing a host has to go on, and a mark that never comes off tells a
-                // person their work is unsaved after they saved it.
-                let was = open.dirty();
-                open.saved();
-                if was {
-                    events.push(Event::Dirty {
-                        document: id,
-                        dirty: false,
-                    });
-                }
+                // Handed over, not yet written: the host owns the filesystem and its write can
+                // still fail, so the mark comes off at `Command::Written`, the host's word that
+                // the bytes are on disk, and not here (review 2470's V01, ADR 8415).
+                open.handed();
             }
             // ADR 4172's refusal has a save that can be made, and the host is the one that can
             // ask the person for it and for a file to hold it (ADR 4219).
@@ -307,14 +346,16 @@ impl Viewer {
                     let Some(open) = self.documents.get_mut(&id) else {
                         return;
                     };
-                    open.asking = Some(crate::open::Held::Extract {
-                        name: name.to_owned(),
-                    });
-                    events.push(Event::Asking {
-                        document: id,
-                        operation: Operation::Extract,
+                    ask(
+                        id,
+                        open,
+                        crate::open::Held::Extract {
+                            name: name.to_owned(),
+                        },
+                        Operation::Extract,
                         notes,
-                    });
+                        events,
+                    );
                     return;
                 }
             }
@@ -409,12 +450,14 @@ impl Viewer {
                 });
             }
             Standing::Ask(notes) => {
-                open.asking = Some(crate::open::Held::Edit(done));
-                events.push(Event::Asking {
-                    document: id,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::Edit(done),
                     operation,
                     notes,
-                });
+                    events,
+                );
             }
         }
     }
@@ -643,12 +686,14 @@ impl Viewer {
                 });
             }
             Standing::Ask(notes) => {
-                open.asking = Some(crate::open::Held::Layer { group, on });
-                events.push(Event::Asking {
-                    document: id,
-                    operation: Operation::SwitchLockedLayer,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::Layer { group, on },
+                    Operation::SwitchLockedLayer,
                     notes,
-                });
+                    events,
+                );
             }
         }
     }
@@ -690,15 +735,17 @@ impl Viewer {
                 let Some(open) = self.documents.get_mut(&id) else {
                     return;
                 };
-                open.asking = Some(crate::open::Held::Copy {
-                    logical,
-                    page_order,
-                });
-                events.push(Event::Asking {
-                    document: id,
-                    operation: Operation::Extract,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::Copy {
+                        logical,
+                        page_order,
+                    },
+                    Operation::Extract,
                     notes,
-                });
+                    events,
+                );
             }
         }
     }
@@ -1074,12 +1121,14 @@ impl Viewer {
                 }
             }
             Verdict::Ask(restrictions) => {
-                open.asking = Some(crate::open::Held::OpeningCancelled { field });
-                events.push(Event::Asking {
-                    document: id,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::OpeningCancelled { field },
                     operation,
-                    notes: restricted(operation, &restrictions, Worded::Asked),
-                });
+                    restricted(operation, &restrictions, Worded::Asked),
+                    events,
+                );
             }
         }
     }
@@ -1841,6 +1890,53 @@ fn unsigned_notes(unsigning: &pdf_syntax::serialize::Unsigning) -> Vec<String> {
         );
     }
     notes
+}
+
+/// `held` put to the reader as [`Event::Asking`] for `operation`, or — where a question is
+/// already waiting on this document — refused out loud, answering `false` so the site that asked
+/// can undo what it began (review 2470's V04, ADR 8416).
+///
+/// **One question at a time, and never one in another's place.** [`crate::Command::Answer`]
+/// carries one bit for the document, so a second question that replaced the first would turn the
+/// reader's `yes` to it into a `yes` to the first — releasing an extraction they were asked about
+/// as a save, or dropping a held save whose `postSave` (XFA 3.3 page 400) then never fires. The
+/// host-side asks keep the same rule (`viewer_host`'s `requests`).
+pub(super) fn ask(
+    id: DocumentId,
+    open: &mut Open,
+    held: crate::open::Held,
+    operation: pdf_model::restriction::Operation,
+    notes: Vec<String>,
+    events: &mut Vec<Event>,
+) -> bool {
+    if let Some(waiting) = &open.asking {
+        events.push(Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![format!(
+                "{} was not done: a question about {} is waiting for an answer, and one \
+                 question is asked at a time",
+                capitalised(held.about()),
+                waiting.about()
+            )],
+        });
+        return false;
+    }
+    open.asking = Some(held);
+    events.push(Event::Asking {
+        document: id,
+        operation,
+        notes,
+    });
+    true
+}
+
+/// `words` with its first letter a capital, for a sentence that begins with them.
+fn capitalised(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// A save the reader's level did not write: XFA 3.3 page 400's cleanup fires the `postSave` its

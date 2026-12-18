@@ -32,7 +32,6 @@
 //! shows is said to be a program.
 
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use viewer_core::Extraction;
@@ -210,7 +209,7 @@ pub fn write_new(
         if avoid.as_deref() == Some(path.as_path()) {
             continue;
         }
-        let mut file = match std::fs::OpenOptions::new()
+        let file = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
@@ -219,25 +218,77 @@ pub fn write_new(
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(format!("cannot write {}: {error}", path.display())),
         };
-        if let Err(error) = file.write_all(bytes).and_then(|()| file.flush()) {
-            // The file is this call's own, created a moment ago, so removing it removes nothing
-            // anybody else wrote; a half-written file left behind would be a file that lies.
-            drop(file);
-            let removed = std::fs::remove_file(&path);
-            return Err(match removed {
-                Ok(()) => format!("cannot write {}: {error}", path.display()),
-                Err(also) => format!(
-                    "cannot write {}: {error}; the partial file is left there ({also})",
-                    path.display()
-                ),
-            });
-        }
+        written(&path, file, bytes)?;
+        synced_directory(&directory, &path)?;
         return Ok(path);
     }
     Err(format!(
         "{} already holds {name:?} and {CANDIDATES} numbered names after it, so nothing was written",
         directory.display()
     ))
+}
+
+/// What [`write_new`] asks of the file it created: the bytes, and then the disk's word that it
+/// holds them.
+///
+/// A trait so that a test can stand in a file whose disk refuses at the sync, which no file
+/// system in a unit test can be made to do (review 2470's V02, ADR 8415).
+trait Durable: std::io::Write {
+    /// `std::fs::File::sync_all`: the data and what names it, on the disk.
+    fn sync(&mut self) -> std::io::Result<()>;
+}
+
+impl Durable for std::fs::File {
+    fn sync(&mut self) -> std::io::Result<()> {
+        self.sync_all()
+    }
+}
+
+/// `bytes` written into `file`, created a moment ago at `path`, and synced; on any error the file
+/// is removed and the sentence to say answered.
+///
+/// **A save is counted only once the disk has said so.** `write_all` hands the bytes to the page
+/// cache, `std::fs::File::flush` does nothing for a file, and closing it by `Drop` discards the
+/// error close reports, so `ENOSPC` or `EDQUOT` met at writeback — delayed allocation, NFS, a quota
+/// checked late — is reported by `sync_all` or by nothing. ADR 4377 syncs the command line's
+/// outputs for the same reason (ADR 8415).
+fn written(path: &Path, mut file: impl Durable, bytes: &[u8]) -> Result<(), String> {
+    let Err(error) = file.write_all(bytes).and_then(|()| file.sync()) else {
+        return Ok(());
+    };
+    // The file is this call's own, created a moment ago, so removing it removes nothing
+    // anybody else wrote; a half-written file left behind would be a file that lies.
+    drop(file);
+    Err(match std::fs::remove_file(path) {
+        Ok(()) => format!("cannot write {}: {error}", path.display()),
+        Err(also) => format!(
+            "cannot write {}: {error}; the partial file is left there ({also})",
+            path.display()
+        ),
+    })
+}
+
+/// The directory that now names `path` synced, so that the name survives what the file's own
+/// sync survives (ADR 4377's second half); the file is taken back where it fails. A platform whose
+/// standard library opens no directory has nothing to sync.
+fn synced_directory(directory: &Path, path: &Path) -> Result<(), String> {
+    if !cfg!(unix) {
+        return Ok(());
+    }
+    let Err(error) = std::fs::File::open(directory).and_then(|opened| opened.sync_all()) else {
+        return Ok(());
+    };
+    Err(match std::fs::remove_file(path) {
+        Ok(()) => format!(
+            "cannot write {}: its directory could not be synced: {error}",
+            path.display()
+        ),
+        Err(also) => format!(
+            "cannot write {}: its directory could not be synced: {error}; the file is left \
+             there ({also})",
+            path.display()
+        ),
+    })
 }
 
 /// A name's stem and its ending with the dot, `("report", ".pdf")`; a name whose only dot is its
@@ -421,20 +472,26 @@ pub fn fresh_copy(document: &Path, bytes: &[u8]) -> Result<String, String> {
 }
 
 /// [`saved`], for an update a **confined worker** computed: written only where its bytes begin
-/// with the document's own as it is on disk now, which §7.5.6 makes every update do, and which
-/// the host checks without reading either as a PDF (review 2385's W01, ADR 4039). A worker that
-/// answered with anything else has been compromised or has a defect, and its bytes are not written.
+/// with `original`'s, which §7.5.6 makes every update do, and which the host checks without
+/// reading either as a PDF (review 2385's W01, ADR 4039). A worker that answered with anything
+/// else has been compromised or has a defect, and its bytes are not written.
+///
+/// **`original` is the file the worker was handed, never the path reopened.** An editor or a
+/// sync client that replaces a file by writing another and renaming it over the name leaves the
+/// worker's descriptor on the old file and the path on the new one; checked against the path,
+/// every save of the reader's work would be refused with nothing else offered, while the question
+/// the check asks — did the worker invent bytes that are not the document's — is answered by the
+/// bytes it read (review 2470's V03, ADR 8415). The broker keeps the `FileBytes` whose descriptor
+/// it passed across.
 ///
 /// # Errors
 ///
 /// The sentence to say, where nothing was written.
-pub fn saved_update(document: &Path, update: &[u8]) -> Result<String, String> {
-    let original = pdf_syntax::file::FileBytes::on_disk(document).map_err(|error| {
-        format!(
-            "cannot read {} to check the update: {error}",
-            document.display()
-        )
-    })?;
+pub fn saved_update(
+    document: &Path,
+    original: &pdf_syntax::file::FileBytes,
+    update: &[u8],
+) -> Result<String, String> {
     confined_transport::untrusted::appended(original.len(), |range| original.read(range), update)
         .map_err(|refusal| format!("{refusal}; nothing was written"))?;
     saved(document, update)
@@ -495,21 +552,82 @@ mod tests {
         let directory = scratch("worker-update");
         let document = directory.join("form.pdf");
         std::fs::write(&document, b"%PDF-1.7 original").expect("the document");
-        let refused = saved_update(&document, b"%PDF-1.7 the worker's own file")
+        let original = pdf_syntax::file::FileBytes::on_disk(&document).expect("the worker's file");
+        let refused = saved_update(&document, &original, b"%PDF-1.7 the worker's own file")
             .expect_err("a file of the worker's composition is refused");
         assert!(
             refused.contains("prefix") && refused.contains("nothing was written"),
             "{refused}"
         );
         assert!(!directory.join("form.edited.pdf").exists());
-        let said =
-            saved_update(&document, b"%PDF-1.7 original\nappended").expect("an append is written");
+        let said = saved_update(&document, &original, b"%PDF-1.7 original\nappended")
+            .expect("an append is written");
         assert!(said.contains("form.edited.pdf"), "{said}");
         assert_eq!(
             read(&directory.join("form.edited.pdf")),
             b"%PDF-1.7 original\nappended"
         );
         assert_eq!(read(&document), b"%PDF-1.7 original");
+    }
+
+    /// Review 2470's V03: the file replaced under its name after the worker was handed it — a
+    /// new file renamed over the path — does not refuse the worker's update, which is checked
+    /// against the bytes the worker read; an update that does not begin with them is still refused.
+    #[test]
+    fn a_worker_s_update_is_checked_against_the_file_it_was_handed_not_the_path() {
+        let directory = scratch("replaced-under");
+        let document = directory.join("form.pdf");
+        std::fs::write(&document, b"%PDF-1.7 original").expect("the document");
+        let original = pdf_syntax::file::FileBytes::on_disk(&document).expect("the worker's file");
+        let replacement = directory.join("form.pdf.partial");
+        std::fs::write(&replacement, b"%PDF-1.7 another producer's file").expect("written");
+        std::fs::rename(&replacement, &document).expect("renamed over the name");
+        let said = saved_update(
+            &document,
+            &original,
+            b"%PDF-1.7 original\n1 0 obj null endobj",
+        )
+        .expect("the update extends the file the worker read");
+        assert!(said.contains("form.edited.pdf"), "{said}");
+        let refused = saved_update(&document, &original, b"%PDF-1.7 another producer's file\nx")
+            .expect_err("bytes that are not the worker's file are refused");
+        assert!(refused.contains("nothing was written"), "{refused}");
+    }
+
+    /// A disk that refuses at the sync, as `ENOSPC` at writeback does.
+    struct RefusedAtSync(Vec<u8>);
+
+    impl std::io::Write for RefusedAtSync {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl super::Durable for RefusedAtSync {
+        fn sync(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
+        }
+    }
+
+    /// Review 2470's V02: a save the disk refuses at the sync is not counted as written, and the
+    /// file it created is taken back.
+    #[test]
+    fn a_save_the_disk_refuses_at_the_sync_is_not_written() {
+        let directory = scratch("refused-at-sync");
+        let path = directory.join("form.edited.pdf");
+        std::fs::write(&path, b"").expect("the file write_new created");
+        let refused = super::written(&path, RefusedAtSync(Vec::new()), b"%PDF-1.7 update")
+            .expect_err("a refused sync is a refused save");
+        assert!(refused.contains("cannot write"), "{refused}");
+        assert!(!path.exists(), "the file is taken back");
+        let kept = std::fs::File::create(&path).expect("created");
+        super::written(&path, kept, b"%PDF-1.7 update").expect("a file the disk keeps is written");
+        assert_eq!(read(&path), b"%PDF-1.7 update");
     }
 
     /// Two `ZUGFeRD` invoices in one folder both carry `factur-x.xml`: the second save takes the

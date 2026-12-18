@@ -14,6 +14,7 @@ use crate::crypt::{
 use crate::error::{SyntaxError, SyntaxResult};
 use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 use crate::shared_bytes::SharedBytes;
+use crate::write::Unexpanded;
 use crate::xref::Location;
 
 /// Which document-level metadata stream §7.6.4.2's Table 21 `/EncryptMetadata` exempts (ADR 3718).
@@ -406,43 +407,35 @@ impl Document {
     /// The dictionary is the document's own, every value direct, with `/U` restated where
     /// Algorithm 2 step (e) made the key depend on the identifier
     /// ([`Encryption::for_identifier`]). Table 20's values "shall not be encrypted", so it is
-    /// carried as the reader holds it. `None` for a document with no encryption dictionary, and
-    /// for one whose handler cannot be carried: opened without a key, or a public-key crypt filter
-    /// with a key of its own.
-    pub(crate) fn fresh_handler(&self, id_first: &[u8]) -> Option<(Encryption, Dictionary)> {
-        let encryption = self.encryption.as_ref()?;
-        let (rekeyed, user_entry) = encryption.for_identifier(id_first)?;
-        let stated = self.resolve(self.trailer().get("Encrypt")?);
-        let Object::Dictionary(mut dictionary) = self.direct(&stated, 0) else {
-            return None;
+    /// carried as the reader holds it. `Ok(None)` for a document with no encryption dictionary,
+    /// and for one whose handler cannot be carried: opened without a key, or a public-key crypt
+    /// filter with a key of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`Unexpanded`] where the dictionary cannot be made direct within [`Expansion`]'s bounds: a
+    /// reference cycle, a nest deeper than [`MAX_EXPANSION_DEPTH`], or more than
+    /// [`MAX_EXPANSION_NODES`] values (ADR 8413).
+    pub(crate) fn fresh_handler(
+        &self,
+        id_first: &[u8],
+    ) -> Result<Option<(Encryption, Dictionary)>, Unexpanded> {
+        let Some(encryption) = self.encryption.as_ref() else {
+            return Ok(None);
+        };
+        let Some((rekeyed, user_entry)) = encryption.for_identifier(id_first) else {
+            return Ok(None);
+        };
+        let Some(stated) = self.trailer().get("Encrypt") else {
+            return Ok(None);
+        };
+        let Object::Dictionary(mut dictionary) = Expansion::new(self).direct(stated, 0)? else {
+            return Ok(None);
         };
         if let Some(user_entry) = user_entry {
             dictionary.insert(Name::new(&b"U"[..]), Object::String(user_entry.into()));
         }
-        Some((rekeyed, dictionary))
-    }
-
-    /// `value` with every reference inside it replaced by what it names, as deep as the parser
-    /// admits an object to be.
-    fn direct(&self, value: &Object, depth: usize) -> Object {
-        if depth >= crate::document::MAX_REFERENCE_DEPTH {
-            return Object::Null;
-        }
-        let deeper = depth.saturating_add(1);
-        match value {
-            Object::Reference(_) => self.direct(&self.resolve(value), deeper),
-            Object::Array(items) => {
-                Object::Array(items.iter().map(|item| self.direct(item, deeper)).collect())
-            }
-            Object::Dictionary(dict) => {
-                let mut out = Dictionary::new();
-                for (key, item) in dict.iter() {
-                    out.insert(key.clone(), self.direct(item, deeper));
-                }
-                Object::Dictionary(out)
-            }
-            other => other.clone(),
-        }
+        Ok(Some((rekeyed, dictionary)))
     }
 
     /// Applies §7.6.2 to one indirect object on the way *out*, for §7.5.6's writer.
@@ -884,4 +877,103 @@ fn is_defined_cross_reference_key(key: &[u8]) -> bool {
         // Table 17 (its `/Size` and `/Prev` are Table 15's as well).
         | b"Type" | b"Index" | b"W"
     )
+}
+
+/// How deep [`Expansion::direct`] follows a value, references and direct nesting together: the
+/// parser's own bound on a direct nest (`serialize::unsigning::MAX_FIELD_DEPTH` has the same
+/// figure), so that every dictionary the parser admits is carried whole rather than cut.
+pub(crate) const MAX_EXPANSION_DEPTH: usize = 256;
+
+/// How many values [`Expansion::direct`] writes before it refuses: Tables 20, 21 and 27 name a few
+/// dozen at most, so this bounds only a file that shares one object under itself again and again,
+/// whose direct form doubles at every level (ADR 8413).
+pub(crate) const MAX_EXPANSION_NODES: usize = 1 << 16;
+
+/// An encryption dictionary made direct for a whole copy, held to a memory and a time budget
+/// (`CLAUDE.md` principle 3; review 2471's M01, ADR 8413).
+///
+/// **A seen-set in two halves.** `on_path` holds the objects whose expansion is under way, so a
+/// reference back to one of them is ISO 32000-2 §7.3.10's cycle, refused by name rather than
+/// unrolled; `expanded` holds each object already made direct, so an object two keys share is
+/// read and expanded once. What a shared object costs the *copy* is counted against
+/// [`MAX_EXPANSION_NODES`] each time it is written, because the copy holds it twice.
+struct Expansion<'a> {
+    document: &'a Document,
+    on_path: HashSet<ObjectId>,
+    expanded: std::collections::HashMap<ObjectId, (Object, usize)>,
+    nodes: usize,
+}
+
+impl<'a> Expansion<'a> {
+    fn new(document: &'a Document) -> Self {
+        Self {
+            document,
+            on_path: HashSet::new(),
+            expanded: std::collections::HashMap::new(),
+            nodes: 0,
+        }
+    }
+
+    /// `value` with every reference inside it replaced by what it names.
+    fn direct(&mut self, value: &Object, depth: usize) -> Result<Object, Unexpanded> {
+        if depth >= MAX_EXPANSION_DEPTH {
+            return Err(Unexpanded::Deeper {
+                bound: MAX_EXPANSION_DEPTH,
+            });
+        }
+        let deeper = depth.saturating_add(1);
+        match value {
+            Object::Reference(id) => self.object(*id, deeper),
+            Object::Array(items) => {
+                self.count(1)?;
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(self.direct(item, deeper)?);
+                }
+                Ok(Object::Array(out.into()))
+            }
+            Object::Dictionary(dict) => {
+                self.count(1)?;
+                let mut out = Dictionary::new();
+                for (key, item) in dict.iter() {
+                    out.insert(key.clone(), self.direct(item, deeper)?);
+                }
+                Ok(Object::Dictionary(out))
+            }
+            other => {
+                self.count(1)?;
+                Ok(other.clone())
+            }
+        }
+    }
+
+    /// The object `id` names, made direct once and reused wherever it is named again.
+    fn object(&mut self, id: ObjectId, depth: usize) -> Result<Object, Unexpanded> {
+        if let Some((done, size)) = self.expanded.get(&id) {
+            let (done, size) = (done.clone(), *size);
+            self.count(size)?;
+            return Ok(done);
+        }
+        if !self.on_path.insert(id) {
+            return Err(Unexpanded::Cycle { object: id });
+        }
+        let before = self.nodes;
+        let resolved = self.document.resolve(&Object::Reference(id));
+        let done = self.direct(&resolved, depth);
+        self.on_path.remove(&id);
+        let done = done?;
+        let size = self.nodes.saturating_sub(before);
+        self.expanded.insert(id, (done.clone(), size));
+        Ok(done)
+    }
+
+    fn count(&mut self, nodes: usize) -> Result<(), Unexpanded> {
+        self.nodes = self.nodes.saturating_add(nodes);
+        if self.nodes > MAX_EXPANSION_NODES {
+            return Err(Unexpanded::Larger {
+                bound: MAX_EXPANSION_NODES,
+            });
+        }
+        Ok(())
+    }
 }

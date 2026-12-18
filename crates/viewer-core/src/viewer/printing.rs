@@ -1,6 +1,7 @@
 //! Printing and archiving: the pages a host is handed to print and the conversion a person asked
 //! for.
 
+use super::editing::ask;
 use super::layout::damage;
 use super::{DocumentId, Standing, Viewer};
 use crate::Command;
@@ -89,12 +90,14 @@ impl Viewer {
                 let Some(open) = self.documents.get_mut(&id) else {
                     return;
                 };
-                open.asking = Some(crate::open::Held::Print(sheet));
-                events.push(Event::Asking {
-                    document: id,
-                    operation: Operation::Print,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::Print(sheet),
+                    Operation::Print,
                     notes,
-                });
+                    events,
+                );
             }
         }
         events.push(damage(self.viewport));
@@ -127,12 +130,14 @@ impl Viewer {
                 });
             }
             Standing::Ask(notes) => {
-                open.asking = Some(crate::open::Held::Archive(asked));
-                events.push(Event::Asking {
-                    document: id,
-                    operation: Operation::Assemble,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::Archive(asked),
+                    Operation::Assemble,
                     notes,
-                });
+                    events,
+                );
             }
         }
     }
@@ -195,12 +200,14 @@ impl Viewer {
                 Some(crate::Fidelity::Faithful)
             }
             Standing::Ask(notes) => {
-                open.asking = Some(crate::open::Held::PrintFaithfully(sheet));
-                events.push(Event::Asking {
-                    document: id,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::PrintFaithfully(sheet),
                     operation,
                     notes,
-                });
+                    events,
+                );
                 None
             }
         }
@@ -275,12 +282,16 @@ impl Viewer {
                 Self::not_printed(open);
             }
             Verdict::Ask(restrictions) => {
-                open.asking = Some(crate::open::Held::PrintCancelled { sheet, fidelity });
-                events.push(Event::Asking {
-                    document: id,
+                if !ask(
+                    id,
+                    open,
+                    crate::open::Held::PrintCancelled { sheet, fidelity },
                     operation,
-                    notes: restricted(operation, &restrictions, Worded::Asked),
-                });
+                    restricted(operation, &restrictions, Worded::Asked),
+                    events,
+                ) {
+                    Self::not_printed(open);
+                }
             }
         }
     }
@@ -345,12 +356,14 @@ impl Viewer {
                 Self::grant_print(id, open, (sheet, fidelity), true, events);
             }
             Standing::Ask(notes) => {
-                open.asking = Some(crate::open::Held::PrintScaling { sheet, fidelity });
-                events.push(Event::Asking {
-                    document: id,
+                ask(
+                    id,
+                    open,
+                    crate::open::Held::PrintScaling { sheet, fidelity },
                     operation,
                     notes,
-                });
+                    events,
+                );
             }
         }
     }

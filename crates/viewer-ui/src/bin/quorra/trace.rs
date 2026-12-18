@@ -453,7 +453,11 @@ pub(crate) fn describe_command(command: &Command) -> String {
         Command::Redo => "redo".to_owned(),
         Command::Save => "save".to_owned(),
         Command::SaveRevocation => "save with the fetched revocation material".to_owned(),
-        Command::SaveFreshCopy { protection } => format!("save a fresh copy ({protection:?})"),
+        Command::SaveFreshCopy {
+            document,
+            protection,
+        } => format!("save a fresh copy of {document:?} ({protection:?})"),
+        Command::Written { document } => format!("the save of {document:?} is on disk"),
         Command::OpenSignedRevision { id, of, signature } => {
             format!("open {id:?} as signature {signature} of {of:?} signed it")
         }
