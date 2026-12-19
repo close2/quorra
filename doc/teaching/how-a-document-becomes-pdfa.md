@@ -546,7 +546,11 @@ that their entries are in it: an absent `/CIDToGIDMap` written `Identity`, whose
 the value is ISO 32000-1's default or this reader's reading of Table 115's silence (ADRs 2246, 7157
 and 7197) and names the value of each one stating a name the window refused (ADR 7382), and a font's maps written as this reader read them (ADRs 3570 and 7197). Stage 3's
 `Rewriter` writes the packet `Prepared` holds wherever a rewrite that records an entry is wanted
-(`wants_metadata`). The report names each action by its own fields and losses; the `Conversion`'s
+(`wants_metadata`). An entry whose action is no rewrite of its own, such as the structure this program
+rebuilt, what a removed encryption asserted, the data a tool fetched, a file kept as an attachment, or
+each run written as the number this reader draws, makes `IdentificationSchema` wanted in
+`rewrites_wanted`, so that a source already claiming its target, which asks for no identification,
+still carries the entry its report names (ADR 8701). The report names each action by its own fields and losses; the `Conversion`'s
 `recorded` field repeats three of the entries word for word: the header, the default CMYK and the
 substituted faces.
 
@@ -587,7 +591,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621 and ADR 8677. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677 and ADR 8701. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

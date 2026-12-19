@@ -6,7 +6,7 @@ how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/base.rs	da
 how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/config.rs	ed3611ae329edbdd
 how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/config/steps.rs	5a7b2ff34460bd19
 how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/decision/fonts.rs	afbd36ab47110e55
-how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/lib.rs	3f4aca4e0c245cfb
+how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/lib.rs	a55592cb6e249ded
 how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/profiles.rs	821b75b948656165
 how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/toml.rs	083d64a3673302e0
 how-a-document-becomes-pdfa.md	Stage 1	crates/quorra-transform/src/bin/quorra-transform.rs	f660cdcb04ea4a80
@@ -18,7 +18,7 @@ how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/actions.rs
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision	ff8311940ebf9390
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision.rs	f2816e25880f3c25
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/hidden_for_good.rs	e651d71d184835e1
-how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/lib.rs	3f4aca4e0c245cfb
+how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/lib.rs	a55592cb6e249ded
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/prepare.rs	8808280d750bd71a
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs	65c4cbc3f246401a
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs	1cb5486fc543aad4
@@ -40,7 +40,7 @@ how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/fonts.rs	0
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/fonts/photographed.rs	0dbe87a6180e6f4f
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/in_place.rs	334dcff93a462072
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/inline_filters.rs	2b513dcb7770279e
-how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/lib.rs	3f4aca4e0c245cfb
+how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/lib.rs	a55592cb6e249ded
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/prepare.rs	8808280d750bd71a
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs	65c4cbc3f246401a
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs	1cb5486fc543aad4
@@ -49,18 +49,18 @@ how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/prepare/me
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/preserve.rs	2027b5caf2432985
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/report.rs	c4d198e8945696d4
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/rewrite	378006514370f22e
-how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/rewrite.rs	b912426e3d47d20e
+how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/rewrite.rs	2b5f7a2afdadcf3a
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/sites.rs	6c7d60baf98d47cd
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/smoothing.rs	93e779177f2be726
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/statement.rs	e45914bc54d196a0
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/supplied_cmyk.rs	20fc2f6aa451264c
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/transfer.rs	1caa82d1b39bae1f
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-model/src/appearance.rs	8b9f052a9eaaf1f3
-how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/lib.rs	3f4aca4e0c245cfb
+how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/lib.rs	a55592cb6e249ded
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/report.rs	c4d198e8945696d4
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/settle.rs	574e18d99c0aabde
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive/src/lib.rs	d8d6fb4f89d5db15
-how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/lib.rs	3f4aca4e0c245cfb
+how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/lib.rs	a55592cb6e249ded
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/prepare.rs	8808280d750bd71a
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/prepare/metadata.rs	0516338691d2f58c
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/profiles.rs	821b75b948656165
@@ -73,11 +73,11 @@ how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-tr
 how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform.rs	f660cdcb04ea4a80
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/config.rs	ed3611ae329edbdd
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/decision.rs	f2816e25880f3c25
-how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/lib.rs	3f4aca4e0c245cfb
+how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/lib.rs	a55592cb6e249ded
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/prepare.rs	8808280d750bd71a
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/profiles.rs	821b75b948656165
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/report.rs	c4d198e8945696d4
-how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/rewrite.rs	b912426e3d47d20e
+how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/rewrite.rs	2b5f7a2afdadcf3a
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/settle.rs	574e18d99c0aabde
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/toml.rs	083d64a3673302e0
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive/src/lib.rs	d8d6fb4f89d5db15

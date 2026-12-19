@@ -7215,6 +7215,30 @@ fn a_file_no_part_admits_under_a_specification_written_in_place_is_taken_out_whe
 }
 
 #[test]
+fn a_file_taken_out_of_a_source_already_claiming_its_target_is_named_in_its_history() {
+    // The fixture claims part 2 and fails only section 6.8's embedded-file row, so no rewrite that
+    // writes the packet is asked for by a requirement; the file that went is named in the file's own
+    // history as in the report (ADR 8701).
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::EmbeddedFile);
+    let (report, output) = convert(
+        &a_file_specification_written_in_place_over(Conforming::part_two()),
+        Target::Two(Level::B),
+        authorised,
+    );
+    assert!(
+        !conversion(&report).attachments.is_empty(),
+        "the outcome is reported"
+    );
+    let output = output.expect("the document converts");
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains("notes.txt"),
+        "the history names the file that went\n{packet}"
+    );
+}
+
+#[test]
 fn a_file_no_part_admits_in_place_under_an_action_loses_its_embedded_file_where_it_stands() {
     // An embedded go-to action's `/F` (§12.6.4.4) is the action's own: the specification stays
     // there naming its file, its `/EF` goes, and the link and its action are kept (ADR 3851).
@@ -14242,6 +14266,37 @@ fn what_the_fetch_returned_is_written_into_the_stream_and_recorded_as_fetched() 
     assert!(
         written.contains(pdf_archive_convert::FETCHED_BY_THE_OPERATORS_TOOL),
         "and the output's own xmpMM:History says the data came from outside the document"
+    );
+}
+
+#[test]
+fn data_fetched_for_a_source_already_claiming_its_target_is_recorded_in_its_history() {
+    // The same fetch, the catalog now naming the identification packet part 4 asks: no rewrite a
+    // requirement asked for writes the packet, and the entry saying the data came from outside the
+    // document is written all the same (`doc/adr/1209`, ADR 8701).
+    let source = a_document_whose_stream_names_a_url(
+        "http://example.invalid/logo.dat",
+        Packet::Identification,
+    );
+    let mut plan = plan_from(
+        &a_resolve_configuration("/bin/cat", ""),
+        Target::Four(Flavour::Plain),
+    );
+    plan.tool_outputs.insert(pdf_transform::tool::ToolResult {
+        id: "file-structure/no-external-stream-data/6/0".to_owned(),
+        outcome: pdf_transform::tool::ToolOutcome::Produced,
+        output: std::sync::Arc::from(b"% what the locator pointed at\n".to_vec()),
+        stderr: String::new(),
+        program: std::path::PathBuf::from("/bin/cat"),
+        digest: "0".repeat(64),
+    });
+    let (report, output) = convert_with_plan(&source, &plan);
+    let output = output.expect("the document converts once the bytes are in hand");
+    assert_eq!(conversion(&report).resolved.len(), 1);
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains(pdf_archive_convert::FETCHED_BY_THE_OPERATORS_TOOL),
+        "the history says the data came from outside the document\n{packet}"
     );
 }
 

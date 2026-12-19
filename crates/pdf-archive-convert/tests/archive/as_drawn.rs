@@ -591,3 +591,36 @@ fn an_undefined_operator_is_not_written_in_a_file_with_a_stream_that_did_not_dec
     );
     assert!(output.is_none());
 }
+
+#[test]
+fn a_run_in_a_file_already_claiming_its_target_is_named_in_its_history() {
+    // The file claims the target it is converted to, and the run is the one thing it fails, so no
+    // other rewrite writes the packet: the entry naming the run and its number is the condition of
+    // writing the run at all (`doc/adr/2638`), and the file has to carry it (ADR 8701).
+    for (base, target) in [
+        (Conforming::part_two(), Target::Two(Level::B)),
+        (Conforming::default(), Target::Four(Flavour::Plain)),
+    ] {
+        let source = Conforming {
+            contents: Some((String::new(), b"q 33600.272.58 0 m 10 10 l S Q".to_vec())),
+            ..base
+        }
+        .build();
+        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
+            panic!("{target}: {:?}", decision(&report, OPERATORS));
+        };
+        assert!(losses.iter().eq([Loss::ContentAsDrawn]), "{target}");
+        let output = output.expect("a file is written");
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+        let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+        assert!(
+            packet.contains("33600.272.58") && packet.contains("content-as-drawn"),
+            "{target}: the history names the run and its loss\n{packet}"
+        );
+    }
+}

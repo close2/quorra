@@ -316,6 +316,71 @@ fn an_encrypted_pdf_two_source_reaches_part_two_behind_the_encryption_loss() {
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
 }
 
+#[test]
+fn an_encrypted_source_already_claiming_its_target_records_what_its_encryption_asserted() {
+    // The source claims part 4 and fails only section 6.1.3's encryption row, so no rewrite that
+    // writes the packet is asked for by a requirement; what the encryption asserted is recorded in
+    // the file all the same, since the output asserts none of it (`doc/adr/1187`, ADR 8701). Part 4,
+    // because the handler this tree writes is §7.6.4.4's under a 2.0 header, which a part 2 target
+    // restates, and that restatement writes the packet of its own accord.
+    let source = encrypted(&Conforming::default().build());
+    let target = Target::Four(Flavour::Plain);
+    let (report, output) =
+        attempt(&source, target, authorised_with(&[Loss::Encryption])).expect("applies");
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains(pdf_archive_convert::PERMISSIONS_NO_LONGER_ASSERTED),
+        "the history records the encryption's claim\n{packet}"
+    );
+}
+
+#[test]
+fn a_rebuilt_source_already_claiming_its_target_records_the_rebuilding() {
+    // A file claiming part 2 whose catalog names a page tree that is not there: the structure is
+    // rebuilt behind `recovered-structure`, and nothing else fails. The rebuilt structure is this
+    // program's, and the file's history says so (`doc/adr/2502`, ADR 8701).
+    let packet = identification(Target::Two(Level::B));
+    let objects = [
+        "<< /Type /Catalog /Pages 9 0 R /Metadata 4 0 R >>".to_owned(),
+        "<< /Type /Pages /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> >>".to_owned(),
+        format!(
+            "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n{packet}\nendstream",
+            packet.len()
+        ),
+    ];
+    let mut bytes = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(
+            format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+        );
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size 5 /Root 1 0 R /ID [<00112233445566778899aabbccddeeff> \
+             <00112233445566778899aabbccddeeff>] >>\nstartxref\n{xref}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    let target = Target::Two(Level::B);
+    let (report, _, output) = recovered(&bytes, target);
+    assert!(conversion(&report).recovered_structure.is_some());
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains("found by their own /Type /Page declaration"),
+        "the history records the rebuilt structure\n{packet}"
+    );
+}
+
 /// The loss of the structure and `more`, authorised.
 fn authorised_with(more: &[Loss]) -> Authorisations {
     let mut authorised = authorised();

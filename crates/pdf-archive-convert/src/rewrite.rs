@@ -4778,7 +4778,7 @@ impl Rewriter<'_> {
 
     /// Whether the document's XMP packet is being written.
     ///
-    /// Eight rewrites reach it and each for its own reason: the identification schema is the
+    /// The rewrites below reach it, each for its own reason. Among them: the identification schema is the
     /// file's claim about itself, the `/DefaultCMYK` is an action `doc/questions/A48` requires
     /// recorded in `xmpMM:History`, a removed property — misused, or described by a discarded
     /// container — is both an edit to the packet and
@@ -4787,6 +4787,12 @@ impl Rewriter<'_> {
     /// the information dictionary's entries are supplemented into it (`doc/adr/1269`). Any one
     /// alone is enough to make the packet the prepared one — which is what carries every edit the
     /// others made, since `super::prepare::metadata::Edited` folds them in that order.
+    ///
+    /// **Every `xmpMM:History` entry the preparation writes reaches the file by this question.**
+    /// The rewrites below write an entry of their own, and the rest of them make
+    /// [`Rewrite::IdentificationSchema`] wanted where their decision is taken (the crate root's
+    /// `rewrites_wanted`), so a source already claiming its target, which asks for no
+    /// identification, still carries them. ADR 8701 is the audit of every entry against the two.
     fn wants_metadata(&self) -> bool {
         self.wants(Rewrite::IdentificationSchema)
             || self.wants(Rewrite::DefaultCmyk)
@@ -4811,6 +4817,13 @@ impl Rewriter<'_> {
             || self.wants(Rewrite::NotdefGlyphGiven)
             || self.wants(Rewrite::CidToGidIdentity)
             || self.wants(Rewrite::FontMapsAsRead)
+            // A twin code named for its character in a program the file embeds is a restated
+            // encoding the history names as it names a substituted face (`doc/adr/3153`), and no
+            // face need be substituted beside it (ADR 8701).
+            || (self.wants(Rewrite::RestateFontMetrics)
+                && self.metrics.is_some_and(|metrics| {
+                    metrics.done.iter().any(|font| !font.twin_codes.is_empty())
+                }))
             // A face embedded for a font the file never carried, and a photographed page
             // (`doc/adr/2394` item 5), are stated in the file's own history (ISO 19005-2 section
             // 6.6.6, NOTE 1), and a packet that needs no other edit would otherwise cross

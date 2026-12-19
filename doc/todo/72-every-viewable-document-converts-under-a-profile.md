@@ -255,7 +255,9 @@ groups, in the order a slot should take them:
    NoView is the flag shape `hidden-on-hover`, which both shipped profiles answer `preserve`
    (`doc/questions/A2551`, ADR 8677): the bit is cleared, the line stays drawn and printed, and the
    hiding under the pointer is the loss named per annotation in the report and in `xmpMM:History`.
-2. **Converter defects, owed a fix and a test.** None is open. `6-6-2-3-3-t02-fail-c` at 2b was the
+2. **Converter defects, owed a fix and a test.** None is open. Every `xmpMM:History` entry was
+   audited against the question that writes the packet (ADR 8701). Seven were lost from a source that
+   already claimed its target, and they are now written. `6-6-2-3-3-t02-fail-c` at 2b was the
    last: its container describes `fs:property1` with no `pdfaProperty:name`, so both section
    6.6.2.3.3's row and section 6.6.2.3.2's fail, and the container's `discard` takes `fs:property1`
    with it. The describing editor then found nothing to describe and refused with the

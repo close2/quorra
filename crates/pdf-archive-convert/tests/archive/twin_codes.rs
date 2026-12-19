@@ -291,6 +291,13 @@ fn an_embedded_soft_hyphen_narrower_than_the_hyphen_reaches_a_copy_of_its_glyph(
             conversion(&report).render().contains("173 as /softhyphen"),
             "the report names the restated encoding"
         );
+        // And so does the file's own history, though the fixture already claims part 2 and
+        // substitutes no face: the restated encoding is the entry's whole reason (ADR 8701).
+        let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+        assert!(
+            packet.contains("whose embedded program is kept") && packet.contains("softhyphen"),
+            "{target}: the history names the restated encoding\n{packet}"
+        );
         let mut text = String::new();
         loaded.text(soft, &mut text);
         assert_eq!(

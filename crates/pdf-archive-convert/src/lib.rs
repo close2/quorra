@@ -2219,7 +2219,13 @@ fn apply_the_decisions(
         .preserved
         .as_ref()
         .is_ok_and(|composed| !composed.relocations.is_empty());
-    let mut wanted = rewrites_wanted(conversion, omit_identification, has_relocations);
+    let attachments_recorded = !prepared.attachments.is_empty();
+    let mut wanted = rewrites_wanted(
+        conversion,
+        omit_identification,
+        has_relocations,
+        attachments_recorded,
+    );
     // The target's header over one that named no version ISO 32000-2 defines is written only with
     // its record, so the packet is written whenever the record is, and a packet that will not take
     // it writes no file (`doc/adr/2558`, `doc/adr/2692`). Asked here and not only of the `FileHeader` decision, because a structure
@@ -2763,10 +2769,14 @@ fn apply_the_decisions(
 
 /// Every rewrite the decisions call for: one per proceeding requirement, and the signature
 /// rewrite where the conversion itself asked for it.
+///
+/// `attachments_recorded` is whether the embedded-file site's outcomes are named in the prepared
+/// packet's history, which only the preparation knows.
 fn rewrites_wanted(
     conversion: &Conversion,
     omit_identification: bool,
     has_relocations: bool,
+    attachments_recorded: bool,
 ) -> BTreeSet<Rewrite> {
     let mut wanted: BTreeSet<Rewrite> = conversion
         .decided
@@ -2825,6 +2835,20 @@ fn rewrites_wanted(
         || !conversion.supplied.is_empty()
         || !conversion.preserved.is_empty()
         || conversion.statement.is_some();
+    // And what the source itself was is recorded the same way, each entry the prepared packet's
+    // own: the structure this program rebuilt (`doc/adr/2502`), what the removed encryption asserted
+    // (`doc/adr/1187`), the data an operator's tool fetched (`doc/adr/1209`), the file kept as an
+    // attachment (`doc/adr/1270`) and the embedded files the site's own row answered. None of them
+    // is a rewrite that writes the packet, so a source already claiming its target would otherwise
+    // cross with its packet unchanged and the report's entry nowhere in the file (ADR 8701).
+    let told = conversion.recovered_structure.is_some()
+        || conversion.protection.is_some()
+        || conversion
+            .resolved
+            .iter()
+            .any(|row| row.outcome == DerivedOutcome::Attached)
+        || !conversion.attached.is_empty()
+        || attachments_recorded;
     // A transfer function other than the identity is written into `xmpMM:History` before it
     // goes, and that record is a condition of the removal, so the packet is written whenever the
     // removal is (`doc/adr/1964`). A rebuilt parent tree says in the same history how many
@@ -2833,7 +2857,8 @@ fn rewrites_wanted(
     // (`doc/adr/2693`), and so is a stream whose ASCII data stops before its marker before it is
     // written as the bytes decoded (`doc/adr/3494`), and a stream whose data decodes only in part
     // (ADR 3522). An annotation whose appearance dictionary selected nothing is named there before
-    // its unselected appearances go, wherever a decision carries that loss (ADR 7093).
+    // its unselected appearances go, wherever a decision carries that loss (ADR 7093), and so is
+    // each run written as the number this reader draws (`doc/adr/2638`, ADR 8701).
     let unselected = conversion.decided.iter().any(|decided| {
         matches!(decided.decision, Decision::Authorised { losses, .. }
             if losses.contains(Loss::UnselectedAppearance))
@@ -2845,8 +2870,9 @@ fn rewrites_wanted(
         || wanted.contains(&Rewrite::OverprintModeZeroed)
         || wanted.contains(&Rewrite::Type3WidthRestated)
         || wanted.contains(&Rewrite::AsciiDataAsDecoded)
-        || wanted.contains(&Rewrite::DamagedDataAsDecoded);
-    if omit_identification || departed || configured || recorded_removal {
+        || wanted.contains(&Rewrite::DamagedDataAsDecoded)
+        || wanted.contains(&Rewrite::RunWrittenAsDrawn);
+    if omit_identification || departed || configured || told || recorded_removal {
         wanted.insert(Rewrite::IdentificationSchema);
     }
     // The pages themselves are a rewrite of the page tree rather than of the requirement the
