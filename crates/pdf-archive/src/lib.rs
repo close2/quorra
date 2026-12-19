@@ -101,7 +101,7 @@ pub use crate::table::metadata::{
     extension_container_fields, incomplete_history_entries, incomplete_schema_descriptions,
     metadata_streams, packet_faults, predefined_structure_type,
     properties_outside_their_description, properties_outside_their_schema, undescribed_fields,
-    undescribed_schemas,
+    undescribed_schemas, unqualified,
 };
 pub use crate::target::{Flavour, Level, Part, Target};
 pub use crate::tolerance::{Evidence, Tolerance};

@@ -1029,8 +1029,11 @@ fn report_mixed_array(id: ObjectId, name: &str, items: &[&Detail], findings: &mu
 /// qualifiers (paraphrased: the text is Adobe's XMP Specification Part 1, cited by section, ADR
 /// 7110). `pdf_model::xmp` reads that spelling as a structure with an `rdf:value` field, so this is
 /// where the value's own form is recovered — a qualified simple value is a simple value, and an
-/// array of qualified texts is an array of texts.
-fn unqualified(value: &Detail) -> &Detail {
+/// array of qualified texts is an array of texts (ADR 8581). A converter describing a property
+/// reads its value through this too, so that the type it writes is the one the rows judge by (ADR
+/// 8806).
+#[must_use]
+pub fn unqualified(value: &Detail) -> &Detail {
     value.field(RDF, "value").map_or(value, |held| &held.value)
 }
 

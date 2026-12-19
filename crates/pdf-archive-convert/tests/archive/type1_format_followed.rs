@@ -8,7 +8,8 @@
 //! requires `MinFeature` and `password` and gives each its one value; section 2.3 gives the
 //! fixed-content portion as 512 zeros and `cleartomark`. Section 6.4 restricts `vstem3`'s zones,
 //! and one that breaks them is written as the three `vstem`s it declares at the loss
-//! `counter-control-hint` (`doc/adr/7445`).
+//! `counter-control-hint` (`doc/adr/7445`). Section 5.6 restricts `BlueScale`, and one past the
+//! restriction is written within it at the loss `content-as-drawn` (`doc/adr/8805`).
 
 use pdf_font::{Code, LoadedFont};
 use pdf_syntax::object::ObjectId;
@@ -290,26 +291,103 @@ fn a_program_the_widths_route_restates_is_restated_from_what_that_route_writes()
     }
 }
 
+/// Converts `source` unauthorised, where `lost` stops it, then with `authorised` to both parts,
+/// asserting the row is answered at `lost`, the output conforms, the program written follows the
+/// format and every glyph draws as it did.
+fn converted_at(source: &[u8], lost: Losses, authorised: Authorisations) {
+    let failed: Vec<&str> = holds(source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&ROW), "{failed:?}");
+    let (report, output) = convert(source, Target::Two(Level::B), Authorisations::default());
+    assert!(
+        output.is_none(),
+        "an unauthorised loss stops the conversion"
+    );
+    assert_eq!(
+        decision(&report, ROW),
+        Decision::Unauthorised {
+            losses: lost,
+            rewrite: Rewrite::Type1FontFormatFollowed
+        }
+    );
+    let (_, _, before) = program_and_font(source);
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        let (report, output) = convert(source, target, authorised);
+        assert_eq!(
+            decision(&report, ROW),
+            Decision::Authorised {
+                losses: lost,
+                rewrite: Rewrite::Type1FontFormatFollowed
+            }
+        );
+        let output = output.expect("written");
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        assert!(follows(&output), "the program written follows the format");
+        let (_, _, after) = program_and_font(&output);
+        assert!(drawn(&before).iter().all(|(outline, _)| outline.is_some()));
+        assert_eq!(drawn(&after), drawn(&before));
+    }
+}
+
+/// Section 5.6: `BlueScale` times the tallest zone, here 0.5 × 100, is to stay below 1. The value
+/// decides only how a hinting rasterizer suppresses overshoot, and this reader draws the program
+/// without its hints, so one within the restriction draws what it drew: the loss
+/// `content-as-drawn` (`doc/adr/8805`).
 #[test]
-fn a_blue_scale_past_its_restriction_is_refused_by_its_section() {
-    // Section 5.6: `BlueScale` times the tallest zone, here 0.5 × 100, is to stay below 1, and
-    // which value the producer meant instead is not in the file.
+fn a_blue_scale_past_its_restriction_is_written_within_it_at_the_loss_content_as_drawn() {
     let private = "/BlueValues [-10 0 500 600] def\n/BlueScale 0.5 def\n\
         /MinFeature {16 16} def\n/password 5839 def\n";
     let source = a_page(private, &[], "722 500");
-    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
-    assert!(output.is_none(), "refused");
-    let Decision::Refused(because) = decision(&report, ROW) else {
-        panic!("{:?}", decision(&report, ROW));
+    let authorised = Authorisations {
+        content_as_drawn: true,
+        ..Authorisations::default()
     };
-    assert!(
-        because.sentence().contains("Adobe Type 1 Font Format"),
-        "{because:?}"
+    converted_at(&source, Losses::one(Loss::ContentAsDrawn), authorised);
+}
+
+/// A program whose `vstem3` and `BlueScale` both depart is written at both losses, and a profile
+/// granting one of them alone keeps the refusal (`doc/adr/8805`).
+#[test]
+fn a_blue_scale_beside_an_uneven_vstem3_is_written_at_both_losses() {
+    let private = "/BlueValues [-10 0 500 600] def\n/BlueScale 0.5 def\n\
+        /MinFeature {16 16} def\n/password 5839 def\n";
+    let hints = [
+        number(0),
+        number(69),
+        number(202),
+        number(69),
+        number(403),
+        number(69),
+        vec![12, 1],
+    ]
+    .concat();
+    let source = a_hinted_page(private, &[], "722 500", &hints);
+    let lost = Losses::one(Loss::CounterControlHint).with(Loss::ContentAsDrawn);
+    let one_of_them = Authorisations {
+        content_as_drawn: true,
+        ..Authorisations::default()
+    };
+    let (report, output) = convert(&source, Target::Two(Level::B), one_of_them);
+    assert!(output.is_none(), "one loss of two is not enough");
+    assert_eq!(
+        decision(&report, ROW),
+        Decision::Unauthorised {
+            losses: lost,
+            rewrite: Rewrite::Type1FontFormatFollowed
+        }
     );
-    let cause = because
-        .cause()
-        .map_or_else(String::new, ToString::to_string);
-    assert!(cause.contains("section 5.6"), "{cause}");
+    let authorised = Authorisations {
+        counter_control_hint: true,
+        content_as_drawn: true,
+        ..Authorisations::default()
+    };
+    converted_at(&source, lost, authorised);
 }
 
 /// Section 6.4, page 54: `vstem3`'s centres are to be evenly spaced, and `0 69 202 69 403 69`

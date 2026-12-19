@@ -289,7 +289,10 @@ recovered (ADR 2502).
    decision authorised whole or not at all (`DefaultCmyk::modes_lost`, ADR 6798). So does a Type 1
    program restated to follow its format: where it wrote a three-stem hint as the three zones it
    declares, its row, mechanical otherwise, takes `counter-control-hint`
-   (`type1_format::Followed::drops_counter_control`, ADR 7445), and so does an sfnt program's:
+   (`type1_format::Followed::drops_counter_control`, ADR 7445), and where it wrote a `BlueScale`
+   past the format's limit within the limit, its row takes `content-as-drawn`, since only a
+   rasterizer that hints reads the value and this reader draws the program without its hints
+   (`type1_format::Followed::restates_blue_scale`, ADR 8805); and so does an sfnt program's:
    where it wrote a Macintosh Roman format 6 `cmap` subtable with the entries its bytes hold, in a
    program only fonts reaching their glyphs through a `/CIDToGIDMap` stream embed, its row takes
    `unheld-cmap-entries` (`sfnt_format::Followed::leaves_cmap_entries_unheld`, ADR 8333). So does
@@ -446,7 +449,8 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773 and ADR 8789.
+8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789 and ADR
+8805.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

@@ -467,10 +467,12 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         Conditional::PerDocument(Losses::one(Loss::UnshownCodesReSplit)),
     ),
     // A Type 1 program's three-stem hints that break section 6.4's restrictions are written as the
-    // zones they declare, which drops the counter control they asked for (ADR 7445).
+    // zones they declare, which drops the counter control they asked for (ADR 7445); a `BlueScale`
+    // past section 5.6's restriction is written within it, which this reader draws as it drew
+    // (ADR 8805).
     (
         super::super::type1_format::ROW,
-        Conditional::PerDocument(Losses::one(Loss::CounterControlHint)),
+        Conditional::PerDocument(Losses::one(Loss::CounterControlHint).with(Loss::ContentAsDrawn)),
     ),
     // A TrueType program's format 6 `cmap` subtable stating entries it does not hold is written
     // with the entries held where only fonts mapping glyphs through a `/CIDToGIDMap` stream embed

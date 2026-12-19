@@ -215,19 +215,130 @@ fn a_fixed_content_portion_of_other_bytes_is_written_as_the_format_gives_it() {
     );
 }
 
-/// Section 5.6's restriction: a `BlueScale` past it is a value the producer chose, and no
-/// restatement here chooses another.
+/// Section 5.8's note: zones closer than `BlueFuzz` allows are edges the producer chose, and no
+/// restatement here chooses others.
 #[test]
 fn a_departure_stating_a_value_of_the_producers_is_refused_by_name() {
-    let private = "/BlueValues [-10 0 500 600] def\n/BlueScale 0.5 def\n\
+    let private = "/BlueValues [-10 0 500 510] def\n/OtherBlues [-200 -190 -14 -12] def\n\
         /MinFeature {16 16} def\n/password 5839 def\n";
     let (data, portions) = program(private, &zeros());
     match with_format_followed(&data, portions) {
-        Err(NotFollowed::Departs(departure)) => {
-            assert_eq!(departure.fault, Fault::BlueScaleTooLarge { height: 100 });
-        }
+        Err(NotFollowed::Departs(departure)) => assert!(
+            matches!(departure.fault, Fault::ZonesTooClose { .. }),
+            "{departure}"
+        ),
         other => panic!("expected a refusal, found {other:?}"),
     }
+}
+
+/// The restated program of `private`, judged to follow the format and drawing every glyph as the
+/// source did, with its decrypted text.
+fn blue_scale_restated(private: &str, a: &[u8]) -> (super::FormatFollowed, Vec<u8>) {
+    let (data, portions) = program_drawing(private, &zeros(), a);
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("it departed");
+    let [clear, encrypted, _] = restated.lengths;
+    let written = Portions {
+        clear,
+        encrypted,
+        fixed_included: true,
+    };
+    assert!(judge(&restated.program, written).conforms());
+    let (before, after) = (
+        Program::parse(&data).expect("reads"),
+        Program::parse(&restated.program).expect("reads"),
+    );
+    assert_eq!(before.glyph_names(), after.glyph_names());
+    assert_eq!(after.advance(1), Ok(Some(500.0)));
+    let text = decrypted(&restated.program, restated.lengths);
+    (restated, text)
+}
+
+/// Section 5.6: `BlueScale` times the tallest zone below 1. A stated value past it is written as
+/// the largest six-place decimal within it, and the result says so (ADR 8805): 9 999 millionths
+/// times a zone of 100 is 0.9999, and 10 000 would be 1.
+#[test]
+fn a_blue_scale_past_its_restriction_is_written_within_it() {
+    let private = "/BlueValues [-10 0 500 600] def\n/BlueScale 0.5 def\n\
+        /MinFeature {16 16} def\n/password 5839 def\n";
+    let (data, portions) = program(private, &zeros());
+    assert!(matches!(
+        judge(&data, portions).departures.first().map(|d| &d.fault),
+        Some(Fault::BlueScaleTooLarge { height: 100 })
+    ));
+    let (restated, text) = blue_scale_restated(private, &rectangle());
+    assert!(restated.blue_scale_restated);
+    assert!(
+        holds(&text, "/BlueScale 0.009999 def"),
+        "{}",
+        String::from_utf8_lossy(&text)
+    );
+    assert!(!holds(&text, "/BlueScale 0.5"));
+    // The dictionary's size is not raised where no entry is added.
+    assert!(holds(&text, "/Private 8 dict dup begin"));
+}
+
+/// Section 5.6's default, 0.039625, stands where the dictionary states no `BlueScale`; past the
+/// restriction, the entry is added with a value within it (ADR 8805): 33 333 millionths times a
+/// zone of 30 is 0.99999.
+#[test]
+fn a_default_blue_scale_past_its_restriction_is_stated_within_it() {
+    let private = "/BlueValues [-30 0 500 510] def\n/MinFeature {16 16} def\n\
+        /password 5839 def\n";
+    let (restated, text) = blue_scale_restated(private, &rectangle());
+    assert!(restated.blue_scale_restated);
+    assert!(holds(
+        &text,
+        "/Private 9 dict dup begin\n/BlueScale 0.033333 def"
+    ));
+}
+
+/// Section 5.6's restriction is judged over zones of integers, so a `BlueScale` past it behind
+/// blues written as reals comes into view only once they are written as integers; the second pass
+/// restates it.
+#[test]
+fn a_blue_scale_behind_blues_written_as_reals_is_written_within_it() {
+    let private = "/BlueValues [-10.000 0.000 500.000 600.000] def\n/BlueScale 0.5 def\n\
+        /MinFeature {16 16} def\n/password 5839 def\n";
+    let (data, portions) = program(private, &zeros());
+    assert!(
+        !judge(&data, portions)
+            .departures
+            .iter()
+            .any(|departure| matches!(departure.fault, Fault::BlueScaleTooLarge { .. }))
+    );
+    let (restated, text) = blue_scale_restated(private, &rectangle());
+    assert!(restated.blue_scale_restated);
+    assert!(holds(&text, "/BlueValues [ -10 0 500 600 ] def"));
+    assert!(holds(&text, "/BlueScale 0.009999 def"));
+}
+
+/// A restatement of the charstrings after the `BlueScale` keeps saying the `BlueScale` was
+/// restated, so that the caller names the loss whatever else was written.
+#[test]
+fn a_blue_scale_restated_beside_a_charstring_restatement_is_still_said() {
+    let private = "/BlueValues [-10 0 500 600] def\n/BlueScale 0.5 def\n\
+        /MinFeature {16 16} def\n/password 5839 def\n";
+    let (restated, text) = blue_scale_restated(private, &hinted(&[], &[139, 139]));
+    assert_eq!(restated.hints.trailing, 1);
+    assert!(restated.blue_scale_restated);
+    assert!(holds(&text, "/BlueScale 0.009999 def"));
+    assert!(runs_whole(&restated).conforms());
+}
+
+/// A program restated for another reason, with a `BlueScale` within section 5.6's restriction,
+/// does not say the `BlueScale` was restated.
+#[test]
+fn a_blue_scale_within_its_restriction_is_not_said_restated() {
+    let (data, portions) = program(
+        "/BlueScale 0.009 def\n/BlueValues [-10 0 500 600] def\n",
+        &zeros(),
+    );
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("it departed");
+    assert!(!restated.blue_scale_restated);
 }
 
 /// A restatable departure beside one that is not: the program is refused, by the one that is not.

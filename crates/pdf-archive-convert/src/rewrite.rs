@@ -1964,7 +1964,10 @@ impl Rewrite {
                  to replace hints, which no charstring reads; a blues array's integers written \
                  as reals are written as integers, and a vmoveto or hmoveto inside a Flex \
                  sequence as the rmoveto it moves as, so every zone, every point and every \
-                 glyph it draws is unchanged"
+                 glyph it draws is unchanged; a BlueScale past the format's section 5.6 \
+                 restriction is written as the largest six-place decimal within it, a value \
+                 only a rasterizer that hints reads, and this reader draws the program without \
+                 its hints"
             }
             Self::SfntFontFormatFollowed => {
                 "an embedded TrueType or OpenType program whose font directory departed from the \

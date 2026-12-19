@@ -242,7 +242,7 @@ groups, in the order a slot should take them:
    entry stating no `action` or no `when` is removed at the loss `metadata-property`, both shipped
    profiles' metadata yardstick (ADR 8501; veraPDF's `6-7-5-t01-pass-b` and `-c` convert). The
    groups above it in the ranking are argued: the write modes (ADR 8487), part 4's collection pair
-   (ADR 8502), the Type 1 `BlueScale` group (ADRs 7325, 8023), a CFF Private DICT past the program's
+   (ADR 8502), a CFF Private DICT past the program's
    end (ADR 8502: damaged Flate data, bytes the file no longer holds). The named part 4
    `6-2-4-3-t04-fail-n` case is **built** (ADR 2230): it has no catalog intent, a CMYK
    page intent and a neutral Gray page group. A closed all-context proof permits the
@@ -258,24 +258,27 @@ groups, in the order a slot should take them:
    (`doc/questions/A2551`, ADR 8677): the bit is cleared, the line stays drawn and printed, and the
    hiding under the pointer is the loss named per annotation in the report and in `xmpMM:History`.
 
-   **Proposed, priced: the Type 1 `BlueScale` group at `content-as-drawn`.** Across the three
-   corpora the largest `not-built-yet` group no owner answer holds is
-   `fonts/type1-programs-follow-their-format`, 17 files: ADR 8023's singletons, each refused by name,
-   and the `BlueScale` group of 8 (`issue845r` and `issue17540` in pdf.js; `mattgib_1`,
-   `joie12092-sup-0001-si`, `arsimon_1`, `meeram_1`, `Montenegro2021` and `3253-Article
-   Text-6302-1-10-20190531` in `doc/corpora`). ADR 7325 refused a `BlueScale` past Adobe Type 1 Font
-   Format section 5.6 because any other value is this converter's. The new argument is ADR 8733's:
-   `BlueScale` only controls how hints are applied (overshoot suppression), and this reader draws a Type 1
-   program with no hints (`pdf_font`'s hinting cell is only for TrueType's interpreter-bound family,
-   ADR 0727; the CFF a Type 1 program is refiled as carries none, ADR 3173). So a value that meets
-   section 5.6 draws what this reader drew. That is the loss `content-as-drawn`, and a profile that
-   withholds it keeps the refusal. The build: `pdf_font::type1::with_format_followed` writes the
-   largest six-place decimal whose product with the tallest zone is below 1, and a flag tells the
-   row's `CONDITIONAL` entry to name the loss. Tests: the restatement, the unauthorised refusal, and a
-   plant for each branch. Then veraPDF on the eight outputs, and the corpus. **Price**: one lane-4 round
-   of about 3 h, most of it the gates, because a `pdf-font` change runs `pdf-model`'s corpus,
-   `raster_golden` and `drawn_while_read` and every reverse dependency. Expected: 8 files convert under
-   `as-shown`, `as-if-printed` and `state-every-loss` at both parts; `no-data-loss` keeps them refused.
+   **Built: the Type 1 `BlueScale` group at `content-as-drawn`** (ADR 8805). A `BlueScale` past Adobe
+   Type 1 Font Format section 5.6's restriction decides only how a hinting rasterizer suppresses
+   overshoot, and this reader draws Type 1 unhinted, so `pdf_font::type1::with_format_followed` writes
+   the largest six-place decimal within it, or adds the entry where section 5.6's default is past it,
+   and the row loses `content-as-drawn`. Proved on the eight sources: a copy changed in `BlueScale`
+   alone draws all 553 pages byte-equal. Six convert under `as-if-printed`. `issue845r` (a `seac`
+   departure) and `3253-Article…` (a real `BlueShift`) join ADR 8023's singletons, refused by name.
+   **Built: `metadata/extension-schemas-embedded`'s qualified values** (ADR 8806). The 13 files'
+   `desc:version` is a qualified text (ISO 16684-1 section 7.8), which the type namer read as a structure
+   in two namespaces. It now reads it as ADR 8581's rows do. Nine convert under `as-shown`. Four stop on
+   `forms/no-xfa-key`, and two keep a real two-namespace structure under `no-data-loss`.
+   **Proposed, priced: `embedded-files/embedded-file-is-itself-pdfa`'s 12 per row.** One sentence,
+   `ATTACHMENT_NOT_LAID_OUT`, covers five causes (not text, PDF, PNG or JPEG; does not decode; text
+   past 256 KiB; past the sixteenth; and the `on-failure = "stop"` the profile chose), and the 12
+   files mix them: PDFs (`attachment.pdf`, `PDF1.pdf`, `48.rcpt.pdf`, four 3D portfolio members),
+   MathML, `.joboptions`, a docx, two spreadsheets, a nine-byte `foo.txt`. The build starts by giving
+   each cause its own sentence and probing each file's cause. Then a PDF this reader opens and refuses
+   to lay out gets that PDF's own refusal as its cause, and UTF-8 XML is laid out as text, which
+   `MOST_BYTES_AS_TEXT` already bounds. Office and spreadsheet formats are `derive`'s (RFC 0014), and
+   stay the profile's `stop`. **Price**: one lane-4 round of about 3 h. No `pdf-font` change, so
+   `pdf-archive-convert`'s gates alone.
 2. **Converter defects, owed a fix and a test.** None is open. Every `xmpMM:History` entry was
    audited against the question that writes the packet (ADR 8701). Seven were lost from a source that
    already claimed its target, and they are now written. `6-6-2-3-3-t02-fail-c` at 2b was the

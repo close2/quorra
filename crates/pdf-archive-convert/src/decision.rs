@@ -3137,18 +3137,31 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         }
         // An embedded Type 1 program whose three-stem hints break section 6.4's restrictions is
         // written with the zones they declare, which drops the counter control they asked for, at
-        // the loss `counter-control-hint` (ADR 7445); every other restatement loses nothing.
+        // the loss `counter-control-hint` (ADR 7445); one whose `BlueScale` is past section 5.6's
+        // restriction is written with one within it, which this reader draws as it drew, at the
+        // loss `content-as-drawn` (ADR 8805); every other restatement loses nothing.
         Answer::Mechanical(Rewrite::Type1FontFormatFollowed) => match (
             prepared.obstacle(Rewrite::Type1FontFormatFollowed),
             &prepared.owed.type1_format,
         ) {
             (Some(because), _) => Decision::Refused(because),
-            (None, Ok(followed)) if followed.drops_counter_control() => losing(
-                Losses::one(Loss::CounterControlHint),
-                Rewrite::Type1FontFormatFollowed,
-                authorised,
-            ),
-            (None, _) => Decision::Mechanical(Rewrite::Type1FontFormatFollowed),
+            (None, Ok(followed)) => {
+                let counter = followed
+                    .drops_counter_control()
+                    .then_some(Losses::one(Loss::CounterControlHint));
+                let losses = if followed.restates_blue_scale() {
+                    Some(counter.map_or(Losses::one(Loss::ContentAsDrawn), |losses| {
+                        losses.with(Loss::ContentAsDrawn)
+                    }))
+                } else {
+                    counter
+                };
+                losses.map_or(
+                    Decision::Mechanical(Rewrite::Type1FontFormatFollowed),
+                    |losses| losing(losses, Rewrite::Type1FontFormatFollowed, authorised),
+                )
+            }
+            (None, Err(_)) => Decision::Mechanical(Rewrite::Type1FontFormatFollowed),
         },
         // An embedded TrueType program's format 6 subtable stating entries it does not hold is
         // written with the entries held where no reader consults it, at the loss

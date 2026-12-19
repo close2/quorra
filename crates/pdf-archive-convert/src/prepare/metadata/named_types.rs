@@ -19,6 +19,9 @@
 //!   `Lang Alt`);
 //! - a field whose own value is a structure, or an array of them, is described the same way one
 //!   level down, named after the field;
+//! - a value stated with qualifiers (ISO 16684-1 section 7.8's `rdf:value` beside them) is the value
+//!   `rdf:value` holds, read through `pdf_archive::unqualified` as the rows read it (ADR 8806): a
+//!   qualified text is `Text`, and its qualifiers are no fields of a type;
 //! - a structure whose fields are all fields of a value type the XMP Specification's 2005 edition
 //!   defines, in that type's namespace, is of that type and is not described again
 //!   (`pdf_archive::predefined_structure_type`): `xmpG:swatchName` and `xmpG:mode` make a
@@ -115,6 +118,13 @@ fn form(
     if level >= MOST_LEVELS {
         return Err(TOO_DEEP);
     }
+    // ISO 16684-1 section 6.4: a qualifier leaves the form of the value it qualifies as it was, so
+    // a value is typed by what its `rdf:value` holds, as the rows judge it (ADR 8806).
+    let values: Vec<&Detail> = values
+        .iter()
+        .map(|value| pdf_archive::unqualified(value))
+        .collect();
+    let values = values.as_slice();
     let Some(first) = values.first() else {
         return Err(FORMS_DIFFER);
     };
@@ -141,8 +151,12 @@ fn form(
     let mut items: Vec<&Detail> = Vec::new();
     for value in values {
         match (container, value) {
-            ("Seq", Detail::Seq(list)) | ("Bag", Detail::Bag(list)) => items.extend(list),
-            ("Alt", Detail::Alt(list)) => items.extend(list.iter().map(|(_, item)| item)),
+            ("Seq", Detail::Seq(list)) | ("Bag", Detail::Bag(list)) => {
+                items.extend(list.iter().map(pdf_archive::unqualified));
+            }
+            ("Alt", Detail::Alt(list)) => {
+                items.extend(list.iter().map(|(_, item)| pdf_archive::unqualified(item)));
+            }
             _ => return Err(FORMS_DIFFER),
         }
     }
@@ -327,6 +341,44 @@ mod tests {
         .expect("every field is a ResourceRef's");
         assert_eq!(typed.value_type, "Bag ResourceRef");
         assert_eq!(typed.types, Vec::<NamedType>::new());
+    }
+
+    /// `desc:version` as Adobe `LiveCycle` Designer writes it: a text qualified by `desc:ref`, which
+    /// ISO 16684-1 section 7.8 serialises as `rdf:value` beside the qualifier. It is `Text`, not a
+    /// structure of fields in two namespaces; an array of such texts is an array of text (ADR 8806).
+    #[test]
+    fn a_qualified_text_is_text() {
+        let packet = |value: &str| {
+            format!(
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+                 <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+                 <rdf:Description rdf:about=\"\" \
+                 xmlns:desc=\"http://ns.adobe.com/xfa/promoted-desc/\">\
+                 <desc:version{value}</desc:version>\
+                 </rdf:Description></rdf:RDF></x:xmpmeta>"
+            )
+        };
+        let qualified = "<rdf:value>9.0</rdf:value><desc:ref>/template/subform[1]</desc:ref>";
+        let namespace = "http://ns.adobe.com/xfa/promoted-desc/";
+        let single = packet(&format!(" rdf:parseType=\"Resource\">{qualified}"));
+        let properties = Xmp::parse_detail(single.as_bytes()).expect("the packet parses");
+        let typed = of(&properties, namespace, "version").expect("a qualified text");
+        assert_eq!(typed.value_type, "Text");
+        assert_eq!(typed.types, Vec::<NamedType>::new());
+        let listed = packet(&format!(
+            "><rdf:Seq><rdf:li rdf:parseType=\"Resource\">{qualified}</rdf:li>\
+             <rdf:li>9.1</rdf:li></rdf:Seq>"
+        ));
+        let properties = Xmp::parse_detail(listed.as_bytes()).expect("the packet parses");
+        let typed = of(&properties, namespace, "version").expect("an array of texts");
+        assert_eq!(typed.value_type, "Seq Text");
+        let alternatives = packet(&format!(
+            "><rdf:Alt><rdf:li rdf:parseType=\"Resource\">{qualified}</rdf:li>\
+             <rdf:li xml:lang=\"x-default\">9.1</rdf:li></rdf:Alt>"
+        ));
+        let properties = Xmp::parse_detail(alternatives.as_bytes()).expect("the packet parses");
+        let typed = of(&properties, namespace, "version").expect("alternatives of text");
+        assert_eq!(typed.value_type, "Lang Alt");
     }
 
     #[test]

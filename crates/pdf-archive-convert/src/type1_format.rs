@@ -44,13 +44,18 @@
 //!   `-10.000` written `-10`, the number the producer wrote, where sections 5.3 to 5.5 have the
 //!   arrays hold integers; and `dy vmoveto` written `0 dy rmoveto`, the same point, where section
 //!   8.3 gives every point of the sequence as an `rmoveto`. No zone and no point changes.
+//! - **A `BlueScale` past section 5.6's restriction**, which `pdf_font::type1::with_format_followed`
+//!   writes as the largest six-place decimal within it (ADR 8805). The value decides only how a
+//!   hinting rasterizer suppresses overshoot, and this reader draws a Type 1 program without its
+//!   hints, so a value within the restriction draws what it drew: the loss `content-as-drawn`, which
+//!   [`Followed::restates_blue_scale`] tells the decision about and a profile withholding it answers
+//!   with the refusal.
 //! - **Every other departure is refused by name**, with the section it breaks: what such a program
-//!   states — a `BlueScale` past section 5.6's restriction, zones closer than section 5.8 allows,
-//!   a real with a fraction where Figure 2b gives an integer, a `lenIV` no edition defines, a charstring read and
-//!   never defined — is the producer's value, and choosing another would be this converter's
-//!   decision rather than its producer's.
+//!   states — zones closer than section 5.8 allows, a real with a fraction where Figure 2b gives an
+//!   integer, a `lenIV` no edition defines, a charstring read and never defined — is the producer's
+//!   value, and choosing another would be this converter's decision rather than its producer's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
@@ -76,7 +81,9 @@ const NOT_FOLLOWED: &str = "an embedded Type 1 program departs from the structur
      entry 3 that declines to replace hints written where the charstrings call hint replacement \
      and no Flex and the program defines none, a blues array's integers written as reals written \
      as those integers, and a vmoveto or hmoveto inside a Flex sequence written as the rmoveto \
-     its section 6.4 makes it. This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so \
+     its section 6.4 makes it, and, where the profile grants content-as-drawn, a BlueScale past its \
+     section 5.6's restriction written within it, since this reader draws Type 1 outlines without \
+     their hints. This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so \
      choosing another would be this converter's decision rather than its producer's";
 
 /// Why a program that would be restated is not: a stream not of its own, or not decoded here.
@@ -93,6 +100,8 @@ pub(super) struct Followed {
     /// The programs whose `hstem3` or `vstem3` commands were written as three one-stem commands,
     /// with how many each.
     pub(super) counters_dropped: BTreeMap<ObjectId, usize>,
+    /// The programs whose `BlueScale` was written within section 5.6's restriction (ADR 8805).
+    pub(super) blue_scale_restated: BTreeSet<ObjectId>,
 }
 
 impl Followed {
@@ -102,10 +111,19 @@ impl Followed {
         !self.counters_dropped.is_empty()
     }
 
-    fn insert(&mut self, id: ObjectId, (restated, stem_threes): (Object, usize)) {
-        self.programs.insert(id, restated);
-        if stem_threes > 0 {
-            self.counters_dropped.insert(id, stem_threes);
+    /// Whether a program was written with a `BlueScale` of this converter's in place of the
+    /// producer's, which draws what this reader drew: the loss `content-as-drawn` (ADR 8805).
+    pub(super) fn restates_blue_scale(&self) -> bool {
+        !self.blue_scale_restated.is_empty()
+    }
+
+    fn insert(&mut self, id: ObjectId, restated: Restated) {
+        self.programs.insert(id, restated.stream);
+        if restated.stem_threes > 0 {
+            self.counters_dropped.insert(id, restated.stem_threes);
+        }
+        if restated.blue_scale {
+            self.blue_scale_restated.insert(id);
         }
     }
 }
@@ -192,9 +210,19 @@ fn copies<'a>(
         .collect()
 }
 
-/// The program `stream` holds restated, as a whole stream, with how many three-stem hints it
-/// wrote as one-stem ones; `None` where it follows the specification already.
-fn restated(document: &Document, stream: &Stream) -> Result<Option<(Object, usize)>, Because> {
+/// One program restated, and what the restatement cost.
+struct Restated {
+    /// The program stream, whole.
+    stream: Object,
+    /// How many three-stem hints were written as one-stem ones.
+    stem_threes: usize,
+    /// Whether `BlueScale` was written within section 5.6's restriction.
+    blue_scale: bool,
+}
+
+/// The program `stream` holds restated, as a whole stream, with what it cost; `None` where it
+/// follows the specification already.
+fn restated(document: &Document, stream: &Stream) -> Result<Option<Restated>, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let decoded = document.decoded_stream_data(stream).ok_or(unread.clone())?;
     let stated = |name: &str| {
@@ -231,6 +259,12 @@ fn restated(document: &Document, stream: &Stream) -> Result<Option<(Object, usiz
         dict.insert(Name::new(key.as_bytes()), Object::Integer(length));
     }
     super::remedies::restated_stream(&dict, &restated.program)
-        .map(|object| Some((object, restated.hints.stem_threes)))
+        .map(|stream| {
+            Some(Restated {
+                stream,
+                stem_threes: restated.hints.stem_threes,
+                blue_scale: restated.blue_scale_restated,
+            })
+        })
         .ok_or(unread)
 }

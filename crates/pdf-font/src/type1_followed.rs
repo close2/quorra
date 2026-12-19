@@ -32,11 +32,23 @@
 //!   so the zones and everything a rasterizer computes from them are the producer's. An element
 //!   with a fraction other than zeros is another zone, and keeps its departure.
 //!
-//! Every other departure states something the specification does not let this module know — a
-//! `BlueScale` past its restriction, zones closer than `BlueFuzz` allows, a real where an integer
-//! stands with a fraction, a `lenIV` no edition defines, a charstring never defined — and is answered
-//! [`NotFollowed::Departs`], naming it. Choosing what such a program meant would be a decision
-//! this crate has no ground for.
+//!
+//! One departure is restated at a cost, which the result names so that a caller can decline it:
+//!
+//! - **A `BlueScale` past section 5.6's restriction** (ADR 8805). Section 5.6 has `BlueScale` times
+//!   the tallest alignment zone stay below 1, and the value is the producer's: it decides the point
+//!   size below which a hinting rasterizer suppresses overshoot. This crate draws a Type 1 program
+//!   without its hints (only TrueType's interpreter-bound family is hinted, ADR 0727), so no
+//!   outline it draws reads `BlueScale`. The entry is written as the largest six-place decimal whose
+//!   product with the tallest zone is below 1, or added with that value where the dictionary states
+//!   none and section 5.6's default is past the restriction; [`FormatFollowed::blue_scale_restated`]
+//!   says so. A rasterizer that hints would suppress overshoot up to another size, which is the
+//!   loss the caller names.
+//!
+//! Every other departure states something the specification does not let this module know —
+//! zones closer than `BlueFuzz` allows, a real where an integer stands with a fraction, a `lenIV`
+//! no edition defines, a charstring never defined — and is answered [`NotFollowed::Departs`],
+//! naming it. Choosing what such a program meant would be a decision this crate has no ground for.
 //!
 //! # How, and what is proved
 //!
@@ -118,6 +130,9 @@ pub struct FormatFollowed {
     pub lengths: [usize; 3],
     /// What the charstrings' restatement changed, which a caller states where it drops a hint.
     pub hints: HintsRestated,
+    /// Whether `BlueScale` was written within section 5.6's restriction, a value of this crate's
+    /// in place of the producer's that changes only what a hinting rasterizer draws (ADR 8805).
+    pub blue_scale_restated: bool,
 }
 
 /// The Private dictionary entry `fault` names as missing, where this module gives it.
@@ -138,6 +153,25 @@ fn blues_key(fault: &Fault) -> Option<&'static str> {
         Fault::BluesNotIntegers(key) => Some(key),
         _ => None,
     }
+}
+
+/// The tallest alignment zone's height where `fault` is a `BlueScale` past section 5.6's
+/// restriction and the zone is a height this module restates against: one unit or more.
+fn blue_scale_height(fault: &Fault) -> Option<i64> {
+    match fault {
+        Fault::BlueScaleTooLarge { height } if *height > 0 => Some(*height),
+        _ => None,
+    }
+}
+
+/// The largest decimal of six places whose product with `height` is below 1, as `BlueScale` is
+/// written (section 5.6): `k` millionths, with `k` the largest whole number for which `k` ×
+/// `height` is below a million. Six places is the precision of section 5.6's own default, 0.039625.
+fn blue_scale_within(height: i64) -> String {
+    // not a repair: `blue_scale_height` gives a height of one unit or more, so the division is
+    // defined; a height past a million leaves no millionth below the restriction, and 0 is written.
+    let millionths = 999_999_i64.checked_div(height).unwrap_or_default();
+    format!("0.{millionths:06}")
 }
 
 /// Whether `fault` is of the fixed-content portion (section 2.3).
@@ -162,6 +196,9 @@ pub fn with_format_followed(
 ) -> Result<Option<FormatFollowed>, NotFollowed> {
     let structure = with_structure_followed(program, portions)?;
     let structure = with_other_subrs_given(program, portions, structure)?;
+    let blue_scale_restated = structure
+        .as_ref()
+        .is_some_and(|followed| followed.blue_scale_restated);
     let (written, written_portions) = match &structure {
         Some(followed) => (followed.program.as_slice(), followed.portions()),
         None => (program, portions),
@@ -171,8 +208,9 @@ pub fn with_format_followed(
         return Ok(structure);
     };
     let wanted = wanted(&runs.departures)?;
-    let restated = with_hints_restated(written, written_portions, wanted)
+    let mut restated = with_hints_restated(written, written_portions, wanted)
         .ok_or_else(|| NotFollowed::Runs(first.clone()))?;
+    restated.blue_scale_restated = blue_scale_restated;
     if let Some(departure) = judge(&restated.program, restated.portions())
         .departures
         .into_iter()
@@ -254,6 +292,7 @@ fn with_hints_restated(
         lengths: [clear.len(), encrypted.len(), fixed.len()],
         program: written,
         hints,
+        blue_scale_restated: false,
     })
 }
 
@@ -295,13 +334,20 @@ fn with_other_subrs_given(
     if runs.flex || !matches!(runs.reach, Reach::Whole { .. }) {
         return Ok(followed);
     }
-    let given = restated(
+    let mut given = restated(
         written,
         written_portions,
-        (&[OTHER_SUBRS_DECLINING], &[]),
+        Restatement {
+            entries: &[OTHER_SUBRS_DECLINING],
+            blues: &[],
+            blue_scale: None,
+        },
         false,
     )
     .ok_or_else(|| NotFollowed::Runs(absent.clone()))?;
+    given.blue_scale_restated = followed
+        .as_ref()
+        .is_some_and(|followed| followed.blue_scale_restated);
     if let Some(departure) = judge(&given.program, given.portions())
         .departures
         .into_iter()
@@ -316,8 +362,41 @@ fn with_other_subrs_given(
 }
 
 /// The structure half of [`with_format_followed`]: the program with what the module comment's
-/// first two items restate, `Ok(None)` where its structure departs nowhere.
+/// first two items and its `BlueScale` restate, `Ok(None)` where its structure departs nowhere.
+///
+/// Section 5.6's restriction is judged only over zones of integers, so a blues array written as
+/// integers can bring a `BlueScale` past it into view: a second pass over the restated program
+/// restates it, and the result is judged and drawn against the source.
 fn with_structure_followed(
+    program: &[u8],
+    portions: Portions,
+) -> Result<Option<FormatFollowed>, NotFollowed> {
+    let Some(mut followed) = structure_pass(program, portions)? else {
+        return Ok(None);
+    };
+    if let Some(again) = structure_pass(&followed.program, followed.portions())? {
+        let blue_scale_restated = followed.blue_scale_restated || again.blue_scale_restated;
+        followed = FormatFollowed {
+            blue_scale_restated,
+            ..again
+        };
+    }
+    if let Some(departure) = judge(&followed.program, followed.portions())
+        .departures
+        .into_iter()
+        .next()
+    {
+        return Err(NotFollowed::Departs(departure));
+    }
+    if !draws_as_it_did(program, &followed.program) {
+        return Err(NotFollowed::DrawsOtherwise);
+    }
+    Ok(Some(followed))
+}
+
+/// One pass of [`with_structure_followed`]: the program restated for every departure its judgement
+/// names, unjudged; `Ok(None)` where it departs nowhere.
+fn structure_pass(
     program: &[u8],
     portions: Portions,
 ) -> Result<Option<FormatFollowed>, NotFollowed> {
@@ -328,6 +407,7 @@ fn with_structure_followed(
     if let Some(other) = judged.departures.iter().find(|departure| {
         given_entry(&departure.fault).is_none()
             && blues_key(&departure.fault).is_none()
+            && blue_scale_height(&departure.fault).is_none()
             && !of_fixed_content(&departure.fault)
     }) {
         return Err(NotFollowed::Departs(other.clone()));
@@ -351,38 +431,55 @@ fn with_structure_followed(
         .departures
         .iter()
         .any(|departure| of_fixed_content(&departure.fault));
-    let restated = restated(program, portions, (&entries, &blues), fixed_too)
-        .ok_or_else(|| NotFollowed::Departs(first.clone()))?;
-    if let Some(departure) = judge(&restated.program, restated.portions())
+    let blue_scale = judged
         .departures
-        .into_iter()
-        .next()
-    {
-        return Err(NotFollowed::Departs(departure));
-    }
-    if !draws_as_it_did(program, &restated.program) {
-        return Err(NotFollowed::DrawsOtherwise);
-    }
-    Ok(Some(restated))
+        .iter()
+        .find_map(|departure| blue_scale_height(&departure.fault))
+        .map(blue_scale_within);
+    let restatement = Restatement {
+        entries: &entries,
+        blues: &blues,
+        blue_scale: blue_scale.as_deref(),
+    };
+    restated(program, portions, restatement, fixed_too)
+        .map(Some)
+        .ok_or(NotFollowed::Departs(first))
 }
 
-/// The program written again: the clear text as it was, the encrypted portion with `entries`
-/// added to its Private dictionary and the `blues` arrays' elements written as integers, and the
-/// fixed content as section 2.3 gives it where `fixed_too`, or as it was. `None` where the
-/// encrypted portion is not binary, its Private dictionary does not open as
-/// `/Private <size> dict dup begin`, or a blues array holds an element that is no integer.
+/// What [`restated`] writes into the encrypted portion.
+#[derive(Clone, Copy)]
+struct Restatement<'r> {
+    /// Entries added to the Private dictionary, each with its value.
+    entries: &'r [(&'r str, &'r str)],
+    /// The blues arrays whose elements are written as integers.
+    blues: &'r [&'r str],
+    /// The value `BlueScale` is written with, stated or added (ADR 8805).
+    blue_scale: Option<&'r str>,
+}
+
+/// The program written again: the clear text as it was, the encrypted portion with the
+/// restatement's entries added to its Private dictionary, its blues arrays' elements written as
+/// integers and its `BlueScale` written with the value given, and the fixed content as section 2.3
+/// gives it where `fixed_too`, or as it was. `None` where the encrypted portion is not binary, its
+/// Private dictionary does not open as `/Private <size> dict dup begin`, a blues array holds an
+/// element that is no integer, or a stated `BlueScale` is not one number.
 fn restated(
     program: &[u8],
     portions: Portions,
-    (entries, blues): (&[(&str, &str)], &[&str]),
+    restatement: Restatement<'_>,
     fixed_too: bool,
 ) -> Option<FormatFollowed> {
+    let Restatement {
+        entries,
+        blues,
+        blue_scale,
+    } = restatement;
     let clear_end = portions.clear;
     let encrypted_end = clear_end.checked_add(portions.encrypted)?;
     let clear = program.get(..clear_end)?;
     let cipher = program.get(clear_end..encrypted_end)?;
     let fixed = program.get(encrypted_end..)?;
-    let encrypted = if entries.is_empty() && blues.is_empty() {
+    let encrypted = if entries.is_empty() && blues.is_empty() && blue_scale.is_none() {
         cipher.to_vec()
     } else {
         // Section 7.2 tells the forms apart by the first four bytes: a hexadecimal portion is
@@ -394,8 +491,20 @@ fn restated(
         for key in blues {
             plain = with_integer_blues(&plain, key)?;
         }
+        let mut entries = entries.to_vec();
+        if let Some(value) = blue_scale {
+            match with_number_replaced(&plain, "BlueScale", value) {
+                Some(replaced) => plain = replaced,
+                None if private_entry(&plain, "BlueScale").is_none() => {
+                    // Section 5.6's default stands where the dictionary states none, and it is the
+                    // value past the restriction: the entry is added.
+                    entries.push(("BlueScale", value));
+                }
+                None => return None,
+            }
+        }
         if !entries.is_empty() {
-            plain = with_entries(&plain, entries)?;
+            plain = with_entries(&plain, &entries)?;
         }
         encrypt(&plain, EEXEC_KEY)
     };
@@ -417,6 +526,7 @@ fn restated(
         lengths: [clear.len(), encrypted.len(), fixed.len()],
         program: written,
         hints: HintsRestated::default(),
+        blue_scale_restated: blue_scale.is_some(),
     })
 }
 
@@ -470,26 +580,7 @@ fn with_entries(plain: &[u8], entries: &[(&str, &str)]) -> Option<Vec<u8>> {
 /// bracketed, or holds an element that is neither an integer nor one written with a fraction of
 /// zeros.
 fn with_integer_blues(plain: &[u8], key: &str) -> Option<Vec<u8>> {
-    let begun = private_opened(plain)?.begun;
-    // Section 2.4 defines the charstrings after the Private dictionary's other entries; the text
-    // before the first of them holds no binary bytes a key could be mistaken in.
-    let tail = plain.get(begun..)?;
-    let entries_end = [&b"/Subrs"[..], b"/CharStrings"]
-        .iter()
-        .filter_map(|name| tail.windows(name.len()).position(|window| window == *name))
-        .min()
-        .map_or(plain.len(), |at| begun.saturating_add(at));
-    let entries = plain.get(begun..entries_end)?;
-    let name = format!("/{key}");
-    let named = entries
-        .windows(name.len())
-        .enumerate()
-        .find_map(|(at, window)| {
-            let follows = entries.get(at.checked_add(name.len())?).copied()?;
-            (window == name.as_bytes() && (is_white(follows) || is_delimiter(follows)))
-                .then_some(at)
-        })?;
-    let after_name = begun.checked_add(named)?.checked_add(name.len())?;
+    let after_name = private_entry(plain, key)?;
     let opening = after_name.checked_add(
         plain
             .get(after_name..)?
@@ -519,6 +610,54 @@ fn with_integer_blues(plain: &[u8], key: &str) -> Option<Vec<u8>> {
     }
     written.push(b' ');
     written.extend_from_slice(plain.get(closing..)?);
+    Some(written)
+}
+
+/// The byte after the name `/key` where the Private dictionary defines it before its first
+/// charstring; `None` where it does not.
+fn private_entry(plain: &[u8], key: &str) -> Option<usize> {
+    let begun = private_opened(plain)?.begun;
+    // Section 2.4 defines the charstrings after the Private dictionary's other entries; the text
+    // before the first of them holds no binary bytes a key could be mistaken in.
+    let tail = plain.get(begun..)?;
+    let entries_end = [&b"/Subrs"[..], b"/CharStrings"]
+        .iter()
+        .filter_map(|name| tail.windows(name.len()).position(|window| window == *name))
+        .min()
+        .map_or(plain.len(), |at| begun.saturating_add(at));
+    let entries = plain.get(begun..entries_end)?;
+    let name = format!("/{key}");
+    let named = entries
+        .windows(name.len())
+        .enumerate()
+        .find_map(|(at, window)| {
+            let follows = entries.get(at.checked_add(name.len())?).copied()?;
+            (window == name.as_bytes() && (is_white(follows) || is_delimiter(follows)))
+                .then_some(at)
+        })?;
+    begun.checked_add(named)?.checked_add(name.len())
+}
+
+/// The decrypted text with the number the Private dictionary's entry `key` states written as
+/// `value`; `None` where the entry is not defined there or its value is not one number token.
+fn with_number_replaced(plain: &[u8], key: &str, value: &str) -> Option<Vec<u8>> {
+    let mut tokens = Tokens {
+        plain,
+        at: private_entry(plain, key)?,
+    };
+    let number = tokens.next()?;
+    let text = plain.get(number.clone())?;
+    let numeric = !text.is_empty()
+        && text
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'e' | b'E'))
+        && text.iter().any(u8::is_ascii_digit);
+    if !numeric {
+        return None;
+    }
+    let mut written = plain.get(..number.start)?.to_vec();
+    written.extend_from_slice(value.as_bytes());
+    written.extend_from_slice(plain.get(number.end..)?);
     Some(written)
 }
 
