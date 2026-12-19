@@ -82,8 +82,10 @@ of the 19 witnesses states it anywhere a converter could carry it from (ADR 8469
 5. `graphics/named-resources-are-defined` — **built** (ADR 2500): a name nothing defines gets an
    empty resource of its category (a graphics state with no parameters, a form with no area, a
    Type 3 font that paints nothing at width zero where the shows moved nothing but widths), and a
-   form, pattern or appearance that states no resources is given its page's. Left: a colour
-   space, a pattern or a shading (no empty value), a font whose text moved more than its widths, a
+   form, pattern or appearance that states no resources is given its page's. A colour space is
+   **built** at the loss `content-as-drawn`: written as the `DeviceGray` this reader draws it in,
+   refused where the dictionary states a `/DefaultGray` (ADR 8733). Left: a pattern or a shading
+   (no empty value), a font whose text moved more than its widths, a
    Type 3 glyph procedure's names, and a form reached from a page that inherits its dictionary from
    the page tree where section 6.2.2's rewrite writes no copy on that page; where the viewer draws
    such a page, the loss can be stated on an appended page under the profile. A form reached from

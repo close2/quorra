@@ -3111,6 +3111,15 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         Answer::Stated(_, Rewrite::BlendModeNormal, _) if prepared.bare_blend_modes() => {
             answer_of(BARE_BLEND_MODE_AS_DRAWN, authorised, prepared)
         }
+        // A colour space name nothing defines is written as the `DeviceGray` this reader draws
+        // it in (ADR 8733).
+        Answer::Mechanical(Rewrite::EmptyResourceDefined) if prepared.colour_spaces_as_drawn() => {
+            answer_of(
+                Answer::Loses(Loss::ContentAsDrawn, Rewrite::EmptyResourceDefined),
+                authorised,
+                prepared,
+            )
+        }
         // A font outside §9.6.2.2's fourteen that stated no `/Widths` is given this viewer's
         // layout, the loss `layout-from-this-viewer`, as `CONDITIONAL` says (ADR 2898).
         Answer::Stated(_, Rewrite::FontWidthsStated, _) if prepared.widths_from_this_viewer() => {

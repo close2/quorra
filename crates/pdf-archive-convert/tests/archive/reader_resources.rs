@@ -6,8 +6,8 @@
 //! `pdf_archive`, independently of the verb. A shape the verb refuses is planted beside the one it
 //! carries out, so that a refusal that quietly became a partial fix would fail here.
 use super::{
-    Authorisations, Because, Conforming, Decision, Flavour, Level, Limits, Rewrite, Target,
-    Verdict, convert, decision, holds, stream,
+    Authorisations, Because, Conforming, Decision, Flavour, Level, Limits, Loss, Losses, Rewrite,
+    Target, Verdict, convert, decision, holds, stream,
 };
 use pdf_syntax::Document;
 use std::fmt::Write as _;
@@ -389,11 +389,7 @@ fn a_font_nothing_defines_stays_refused_where_a_later_glyph_is_placed_from_where
 
 #[test]
 fn a_name_in_a_category_with_no_empty_value_stays_refused() {
-    for content in [
-        "/Nope cs 0 0 5 5 re f",
-        "/Nope sh",
-        "/Pattern cs /Nope scn 0 0 5 5 re f",
-    ] {
+    for content in ["/Nope sh", "/Pattern cs /Nope scn 0 0 5 5 re f"] {
         let target = Target::Two(Level::B);
         let source = page_of(target, "", content).build();
         let (report, output) = convert(&source, target, Authorisations::default());
@@ -406,6 +402,84 @@ fn a_name_in_a_category_with_no_empty_value_stays_refused() {
         );
         assert!(output.is_none(), "{content}");
     }
+}
+
+#[test]
+fn a_colour_space_nothing_defines_is_the_device_gray_the_reader_drew_at_content_as_drawn() {
+    // This reader selects `DeviceGray` for a `cs` naming nothing and reads the `sc` after it in
+    // that space; ISO 32000-2 states no colour space of that name, so defining it as the family is
+    // this reader's drawing and not the producer's statement, the loss `content-as-drawn`
+    // (ADR 8733). Planted beside it: the same page unauthorised is refused at that loss.
+    let content = "/Nope cs 0.3 sc 0 0 5 5 re f /Nope CS 0.2 SC 1 w 6 6 m 9 9 l S";
+    for target in TARGETS {
+        let source = page_of(target, "", content).build();
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert_eq!(
+            decision(&report, NAMED),
+            Decision::Unauthorised {
+                losses: Losses::one(Loss::ContentAsDrawn),
+                rewrite: Rewrite::EmptyResourceDefined,
+            },
+            "{target:?}"
+        );
+        assert!(output.is_none(), "{target:?}");
+
+        let mut authorised = Authorisations::default();
+        authorised.authorise(Loss::ContentAsDrawn);
+        let (report, output) = convert(&source, target, authorised);
+        assert_eq!(
+            decision(&report, NAMED),
+            Decision::Authorised {
+                losses: Losses::one(Loss::ContentAsDrawn),
+                rewrite: Rewrite::EmptyResourceDefined,
+            },
+            "{target:?}"
+        );
+        let output = output.expect("the page converts");
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let (document, page) = first_page(&output);
+        let resources = document.get_key(&page, "Resources");
+        let spaces = document.get_key(resources.as_dict().expect("resources"), "ColorSpace");
+        let defined = spaces
+            .as_dict()
+            .and_then(|table| table.get("Nope"))
+            .and_then(Object::as_name)
+            .map(|name| name.as_bytes().to_vec());
+        assert_eq!(defined, Some(b"DeviceGray".to_vec()), "{target:?}");
+        assert_eq!(
+            content_of(&document, &document.get_key(&page, "Contents")),
+            content.as_bytes(),
+            "the content stream is the producer's"
+        );
+        assert_eq!(dark_pixels(&output), dark_pixels(&source), "{target:?}");
+    }
+}
+
+#[test]
+fn a_colour_space_nothing_defines_stays_refused_where_the_dictionary_states_a_default_gray() {
+    // ISO 32000-2 §8.6.5.6 draws a `DeviceGray` selected under a `/DefaultGray` in that space, and
+    // the reader's own `DeviceGray` for a name nothing defines does not go through it, so the name
+    // defined there would draw what the reader did not (ADR 8733).
+    let target = Target::Four(Flavour::Plain);
+    let source = page_of(
+        target,
+        "/ColorSpace << /DefaultGray [/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 2.2 >>] >>",
+        "/Nope cs 0.3 sc 0 0 5 5 re f",
+    )
+    .build();
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::ContentAsDrawn);
+    let (report, output) = convert(&source, target, authorised);
+    assert!(
+        matches!(
+            decision(&report, NAMED),
+            Decision::Refused(Because::NotBuiltYet(text)) if text.contains("DefaultGray")
+        ),
+        "{:?}",
+        decision(&report, NAMED)
+    );
+    assert!(output.is_none());
 }
 
 #[test]

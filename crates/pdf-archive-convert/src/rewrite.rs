@@ -670,7 +670,8 @@ pub enum Rewrite {
     /// resource of its category: a form with no marks for an `XObject`, a graphics state with no
     /// parameters for an `ExtGState`, and for a `Font` a Type 3 font that draws nothing at width
     /// zero, where the text shown under the name moved by no more than its widths. The reader drew
-    /// nothing for the name, and neither does the empty resource (`doc/adr/2500`).
+    /// nothing for the name, and neither does the empty resource (`doc/adr/2500`). A `ColorSpace`
+    /// name is defined as the `DeviceGray` the reader selected for it (ADR 8733).
     EmptyResourceDefined,
     /// Every page tree node whose `/Count` is missing, no integer, or an integer other than the
     /// leaves beneath it states the number of leaves this reader walks beneath it, which ISO
@@ -1871,8 +1872,9 @@ impl Rewrite {
             }
             Self::EmptyResourceDefined => {
                 "a name a content stream used and no resource dictionary defined is defined as \
-                 what this reader drew for it: one of the standard fourteen fonts by its name, and \
-                 any other name as an empty resource of its category, which draws nothing"
+                 what this reader drew for it: one of the standard fourteen fonts by its name, a \
+                 colour space as the DeviceGray this reader selected in its place, and any other \
+                 name as an empty resource of its category, which draws nothing"
             }
             Self::PageCountRestated => {
                 "a page tree node whose Count is missing, is no integer or disagrees with its \

@@ -1,5 +1,7 @@
 # 8512 — A mesh shading's paint is bounded before it starts
 
+> **Amended by ADR 8735**: the owed census at 1:1 is done: 33 906 meshes in 548 documents, the largest 1.94 × 10^-3 of the bound, none within 1/16 of it, so 2^32 stands.
+
 Session 3038. Status: **accepted**, built in `crates/pdf-render/src/shading.rs` (`MAX_MESH_POINT_TESTS`, `mesh_demand`,
 `MeshRaster::build_within`, `ShadingRaster::build`), `backend.rs` (`BackendError::MeshTooCostly`) and the three
 backends' callers (`render-cpu` `shading.rs`/`stroke.rs`, `render-gpu` `shading.rs`/`scene.rs`, `render-raster`

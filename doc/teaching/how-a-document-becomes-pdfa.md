@@ -284,7 +284,10 @@ recovered (ADR 2502).
    (`type1_format::Followed::drops_counter_control`, ADR 7445), and so does an sfnt program's:
    where it wrote a Macintosh Roman format 6 `cmap` subtable with the entries its bytes hold, in a
    program only fonts reaching their glyphs through a `/CIDToGIDMap` stream embed, its row takes
-   `unheld-cmap-entries` (`sfnt_format::Followed::leaves_cmap_entries_unheld`, ADR 8333). A format
+   `unheld-cmap-entries` (`sfnt_format::Followed::leaves_cmap_entries_unheld`, ADR 8333). So does
+   the resources row's: where it defined a colour space name nothing defines as the `DeviceGray`
+   this reader drew it in, its row, mechanical otherwise, takes `content-as-drawn`
+   (`reader_resources::ReaderResources::colour_spaces_as_drawn`, ADR 8733). A format
    row's restatement is made
    from the program as written, wherever it is written: the metrics route's copies, and the
    programs the notdef-glyph route writes at numbers of their own, are restated too, and written
@@ -434,7 +437,7 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621 and ADR 8653.
+8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653 and ADR 8733.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -497,7 +500,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    So is a composite font whose `/CIDToGIDMap` is a name other than `Identity`, which the window
    refuses and draws from its widths alone: its program is replaced by one whose every shown glyph
    draws no mark, reached by a map stream, under the loss `refused-map-as-drawn`, the producer's
-   value named (`crates/pdf-archive-convert/src/fonts.rs::refused_map`, ADR 7382).
+   value named (`crates/pdf-archive-convert/src/fonts.rs::refused_map`, ADR 7382). And a colour
+   space name a `cs` selects and nothing defines, which the window draws in `DeviceGray`, is defined
+   as that family under the loss `content-as-drawn`, every byte of the content stream kept
+   (`crates/pdf-archive-convert/src/reader_resources.rs`, ADR 8733).
 3. **A fact supplied** — by the operator, never guessed: a font program named with `--font`, a press
    profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied at
    part 4, `as-if-printed` takes the shipped press under the loss `press-assumed`, ADR 2518), a CJK
@@ -591,7 +597,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677 and ADR 8701. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701 and ADR 8733. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

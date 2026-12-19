@@ -480,7 +480,14 @@ clock_bands = machine
 # Moved for ADR 3765: `8f54e0483` fits this page's 1.6-pixel `/SA true` box strokes to whole
 # pixels, and a fitted stroke queues no parallel sheet on the device. 4.879 to 5.785 MiB over the
 # five runs since, rounds 2259 (two), 2262, 2264 and 2266, this file's allocation rule.
-peak_anon_mib = 4.0 .. 6.5
+# Moved for `doc/questions/A2517`: the figure read 6.0 to 6.6 on `main` against that ceiling, and no
+# change of the program's raised it. The commit that band was taken on (`f8603caa5`), built beside
+# `main` (`4151a132f`) and measured interleaved with it by that band's own method on 2026-12-19,
+# read 6.10 MiB to `main`'s 6.09, and 5.41 in a run of its own an hour before; `main` read 5.96 by
+# ADR 3957's method in the same runs. So the band was taken at a low point of a spread that belongs
+# to the run (ADR 8734). 5.855 to 6.078 MiB over five runs of `main` on 2026-12-19, nine children
+# each, at a load average of 39 to 41, this file's allocation rule.
+peak_anon_mib = 5.0 .. 7.0
 # **What an open allocates, and neither the open's whole `VmHWM` nor what its process held before
 # the open.** The whole `VmHWM` is seven parts in eight the test binary's and the C library's
 # resident text, so it moves with the page cache (ADR 2244). The anonymous high-water alone still

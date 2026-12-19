@@ -1581,7 +1581,7 @@ and a form reached from pages whose resources differ are `NotBuiltYet`
 
 #### `graphics/named-resources-are-defined`
 ISO 19005-2 6.2.2, ISO 19005-4 6.2.2 · all six · **built** (`Mechanical`, ADR 2500) for the
-categories that have an empty value
+categories that have an empty value, and at the loss `content-as-drawn` for a colour space (ADR 8733)
 
 - **Mitigation** — the reader draws nothing for a name nothing defines, and a resource of the
   category that draws nothing reproduces that without editing a content stream. An `ExtGState`
@@ -1591,15 +1591,20 @@ categories that have an empty value
   at width zero (§9.6.4, Tables 110 and 111), **only where every show under the name moved the
   text by no more than its widths** — a nonzero character or word spacing, a `TJ` adjustment, a
   `'` or `"`, or a clipping render mode refuses the font by name, because the font would move what
-  the reader did not. One of the fourteen standard names (§9.6.2.2), which the reader draws from its own faces, gets a plain `Type1` font of that name instead. A `ColorSpace`, a `Pattern` or a `Shading` has no empty value in the
-  standard (a pattern that paints nothing and a shading that covers nothing are inventions of what
-  the producer meant) and stays refused by name, as does a name looked up by a Type 3 glyph
-  procedure or a soft mask's group.
+  the reader did not. One of the fourteen standard names (§9.6.2.2), which the reader draws from its own faces, gets a plain `Type1` font of that name instead. A `ColorSpace` name is selected by a `cs` or `CS`,
+  which this reader answers with `DeviceGray` and its initial colour, reading the operands after it
+  in that space; it is defined as `/DeviceGray` at the loss `content-as-drawn`, the colour being
+  this reader's and not the producer's, and stays refused by name where the dictionary it would go
+  into states a `/DefaultGray` (§8.6.5.6 would draw the name through it). A `Pattern` or a
+  `Shading` has no empty value in the standard (a pattern that paints nothing and a shading that
+  covers nothing are inventions of what the producer meant) and stays refused by name, as does a
+  name looked up by a soft mask's group.
 - **By target** — none; a Type 3 font carries no `/ToUnicode`, so the output is held to `2u` and
   `2a` by the output check and is refused there where the text it stands for needs one.
 - **From a configuration** — nothing.
 - **Departure** — none for the built categories, which meet the requirement; **C** for the refused
-  ones, where the file does not determine the appearance the reader drew.
+  ones, where the file does not determine the appearance the reader drew, and for a colour space,
+  whose colour is this reader's choice.
 
 ---
 

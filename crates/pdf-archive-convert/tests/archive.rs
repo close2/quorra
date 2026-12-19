@@ -10541,6 +10541,58 @@ fn an_xfa_resource_written_as_packets_is_kept_as_one_file_where_the_target_holds
 }
 
 #[test]
+fn an_xfa_resource_kept_from_a_source_already_claiming_its_target_is_named_in_its_history() {
+    // The fixture claims part 4's `E` flavour and fails only the XFA row, so no requirement asks
+    // for the rewrite that writes the packet; the file kept as an attachment is named in the
+    // file's own history as in the report (`doc/adr/1270`, ADR 8701). The attachment needs the
+    // document's own modification date, and section 6.1.3 keeps `/Info` only beside a
+    // `/PieceInfo`, so the catalog states one carrying the same date.
+    let data = b"<xdp:xdp xmlns:xdp=\"http://x/\"/>\n";
+    let xfa = stream(&format!("/Length {}", data.len()), data);
+    let field = "<< /FT /Tx /T (Total) /V (7) >>".to_owned();
+    let target = Target::Four(Flavour::E);
+    let packet = identification(target).replace(
+        "<pdfaid:rev>2020</pdfaid:rev>",
+        "<pdfaid:rev>2020</pdfaid:rev>\n<pdfaid:conformance>E</pdfaid:conformance>",
+    );
+    let source = Conforming {
+        target,
+        catalog: "/AcroForm << /Fields [6 0 R] /XFA 7 0 R >> \
+                  /PieceInfo << /Acme << /LastModified (D:20260101000000Z) /Private (kept) >> >>"
+            .to_owned(),
+        objects: vec![field, String::from_utf8(xfa).expect("ascii")],
+        info: Some("/ModDate (D:20260101000000Z)".to_owned()),
+        metadata: Packet::Stated(packet),
+        ..Conforming::default()
+    }
+    .build();
+    let config = "[site.\"forms/no-xfa-key\"]\nremedy = \"preserve\"\nkeep-xfa = \"attach\"\n";
+    let (report, output) = convert_with_plan(&source, &plan_from(config, target));
+    let failing: Vec<&str> = conversion(&report)
+        .decided
+        .iter()
+        .map(|decided| decided.requirement)
+        .collect();
+    assert_eq!(
+        failing,
+        ["forms/no-xfa-key"],
+        "the source fails only the XFA row"
+    );
+    let attached = &conversion(&report).attached;
+    assert_eq!(attached.len(), 1, "the resource is kept: {attached:?}");
+    let output = output.expect("the preservation converts");
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    let name = &attached.first().expect("the attachment").name;
+    assert!(
+        packet.contains(pdf_archive_convert::PRESERVED_AS_AN_ATTACHMENT)
+            && packet.contains(name.as_str()),
+        "the history names the file kept and where it was filed\n{packet}"
+    );
+}
+
+#[test]
 fn a_dynamic_xfa_form_is_refused_until_the_configuration_says_otherwise() {
     // §7.7.2's Table 29 makes `/NeedsRendering` the claim that "the document shall be regenerated
     // when the document is first opened", so the pages in the file are not what a reader of this

@@ -28,7 +28,8 @@
 //!   the name as an empty resource of its category — a form with no marks, a graphics state with
 //!   no parameters — which draws the nothing the reader drew (`doc/adr/2500`), and a standard
 //!   font name as an object of its own that the embedding route then gives the face it drew
-//!   with (`doc/adr/2522`).
+//!   with (`doc/adr/2522`). A colour space name is drawn by this reader in `DeviceGray`, so it is
+//!   defined as that family, at the loss `content-as-drawn` (ADR 8733).
 //!
 //! Both read the content-stream survey's own record of which stream looked up which name, so the
 //! population is the one the validator judged. **A shape neither can carry out is a refusal**
@@ -108,10 +109,18 @@ const SURVEY_STOPPED: &str = "the content walk stopped at one of its bounds, so 
      found missing and the streams that state no resources are not all of them";
 
 /// Why a name in a category with no empty resource is not defined.
-const NO_EMPTY_RESOURCE: &str = "a content stream names a pattern, a shading or a colour space \
-     that no resource dictionary defines. ISO 32000-2 has no empty value of those categories \
-     (a pattern that paints nothing and a shading that covers nothing are inventions of what the \
-     producer meant), so nothing is defined for the name";
+const NO_EMPTY_RESOURCE: &str = "a content stream names a pattern or a shading that no resource \
+     dictionary defines. ISO 32000-2 has no empty value of those categories (a pattern that paints \
+     nothing and a shading that covers nothing are inventions of what the producer meant), so \
+     nothing is defined for the name";
+
+/// Why a colour space name is not defined where the dictionary it is read in states a
+/// `/DefaultGray`.
+const DEFAULT_GRAY_IN_FORCE: &str = "a content stream selects a colour space by a name no resource \
+     dictionary defines, which this reader draws in DeviceGray as it stands; the dictionary the \
+     name would be defined in states a DefaultGray, and ISO 32000-2 8.6.5.6 has a DeviceGray \
+     selected there drawn in that space instead, so defining the name as DeviceGray would draw \
+     what this reader did not";
 
 /// Why a name looked up by a stream this conversion cannot follow is not defined.
 const UNFOLLOWED_STREAM: &str = "a content stream that is neither a page's contents nor an \
@@ -206,6 +215,9 @@ pub(super) struct ReaderResources {
     shared_by_content: BTreeMap<String, ObjectId>,
     /// The object a page's direct dictionary was written as, by page index.
     shared_by_page: BTreeMap<usize, ObjectId>,
+    /// Whether a colour space name was defined as `DeviceGray`: what this reader drew for it, and
+    /// not anything its producer stated, so the row costs `content-as-drawn` (ADR 8733).
+    pub(super) colour_spaces_as_drawn: bool,
     /// Where each glyph procedure of a Type 3 font that was given resources now reads its names,
     /// by the procedure's object (`doc/adr/2746`).
     pub(super) glyph_resources: BTreeMap<ObjectId, GlyphResources>,
@@ -884,7 +896,8 @@ impl Empties {
     }
 }
 
-/// The empty value of a category, for the three that have one.
+/// The empty value of a category, for the ones that have one, and the `DeviceGray` a colour space
+/// name is drawn in.
 ///
 /// ISO 32000-2 §8.4.5 Table 57 lists every entry of a graphics state parameter dictionary as
 /// optional, so an empty one sets no parameter, which is what a `gs` naming nothing set. A form
@@ -915,6 +928,10 @@ fn empty_resource(
         "Properties" => Ok(Object::Reference(
             empties.membership(document, spare, written)?,
         )),
+        // A `cs` or `CS` naming nothing: the reader selects `DeviceGray` and its initial colour
+        // in its place, and reads the `sc` operands after it in that space. ISO 32000-2 §8.6.3
+        // lets the subdictionary's value be a family name (ADR 8733).
+        "ColorSpace" => Ok(Object::Name(Name::new(&b"DeviceGray"[..]))),
         _ => Err(Because::NotBuiltYet(NO_EMPTY_RESOURCE)),
     }
 }
@@ -1093,6 +1110,14 @@ pub(super) fn supply(
         } else {
             None
         };
+        if miss.category == "ColorSpace" {
+            if read_against(document, &pages, miss, assigned)
+                .is_some_and(|dict| states_default_gray(document, &dict))
+            {
+                return Err(Because::NotBuiltYet(DEFAULT_GRAY_IN_FORCE));
+            }
+            found.colour_spaces_as_drawn = true;
+        }
         let value = empty_resource(
             document,
             miss.category,
@@ -1141,6 +1166,47 @@ pub(super) fn supply(
     }
     found.standard_fonts = empties.standards;
     Ok(found)
+}
+
+/// The resource dictionary the stream that missed `miss` was read against, as the source states
+/// it; `None` where no dictionary can be found, which [`target_of`] refuses on its own account.
+fn read_against(
+    document: &Document,
+    pages: &Pages<'_>,
+    miss: &MissingInStream,
+    assigned: Option<&ReaderResources>,
+) -> Option<Dictionary> {
+    if miss.what == GLYPH {
+        return match assigned?.glyph_resources.get(&miss.object?)? {
+            GlyphResources::Written(_, dict) => Some(dict.clone()),
+            GlyphResources::Object(id) => document.get(*id).as_dict().cloned(),
+        };
+    }
+    if miss.what == TILING_PATTERN && !miss.own_resources {
+        return Some(Dictionary::new());
+    }
+    let location = if miss.own_resources {
+        own_location(document, pages, miss.object, miss.page).ok()?
+    } else {
+        location_of(document, pages, miss.page)?
+    };
+    match location {
+        Location::Object(id) => document.get(id).as_dict().cloned(),
+        Location::InPage(_, dict) | Location::Inherited(dict) | Location::Shared(_, dict) => {
+            Some(dict)
+        }
+    }
+}
+
+/// Whether `resources` states a `/DefaultGray`, which ISO 32000-2 §8.6.5.6 puts in place of a
+/// `DeviceGray` selected under it, and which the reader's `DeviceGray` for a name nothing defines
+/// does not go through.
+fn states_default_gray(document: &Document, resources: &Dictionary) -> bool {
+    document
+        .get_key(resources, "ColorSpace")
+        .as_dict()
+        .and_then(|table| table.get("DefaultGray"))
+        .is_some_and(|value| !document.resolve(value).is_null())
 }
 
 /// Which page, stream, whether its own resources, and category a definition is made for.

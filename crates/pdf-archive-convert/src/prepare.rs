@@ -669,6 +669,15 @@ impl Prepared {
         self.owed.blend_modes.as_ref().is_ok_and(|sites| sites.bare)
     }
 
+    /// Whether the names the resources row defines include a colour space, written as the
+    /// `DeviceGray` this reader drew it in, at the loss `content-as-drawn` (ADR 8733).
+    pub(super) fn colour_spaces_as_drawn(&self) -> bool {
+        self.owed
+            .defined_resources
+            .as_ref()
+            .is_ok_and(|defined| defined.colour_spaces_as_drawn)
+    }
+
     /// Whether the widths the fonts row writes include this viewer's layout of a font outside
     /// §9.6.2.2's fourteen that stated none, the loss `layout-from-this-viewer` (ADR 2898).
     pub(super) fn widths_from_this_viewer(&self) -> bool {

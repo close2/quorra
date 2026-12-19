@@ -629,6 +629,12 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         "graphics/annotation-blend-modes-are-defined",
         Conditional::PerDocument(Losses::one(Loss::ContentAsDrawn)),
     ),
+    // A colour space name nothing defines is defined as the `DeviceGray` this reader draws it in,
+    // at the loss `content-as-drawn`; every other category's empty value loses nothing (ADR 8733).
+    (
+        "graphics/named-resources-are-defined",
+        Conditional::PerDocument(Losses::one(Loss::ContentAsDrawn)),
+    ),
     (
         "graphics/no-transfer-function-in-a-graphics-state",
         Conditional::PerDocument(Losses::one(Loss::TransferFunction)),
