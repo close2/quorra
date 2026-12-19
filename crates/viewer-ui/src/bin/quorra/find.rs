@@ -29,6 +29,9 @@ impl App {
         if self.opener.shown {
             return self.opener_list(width);
         }
+        if self.filing.files.is_some() {
+            return self.filing_list(width);
+        }
         let chrome = self.chrome.as_ref()?;
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
         self.find.draw(chrome, width, scale)

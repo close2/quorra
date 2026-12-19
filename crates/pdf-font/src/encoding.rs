@@ -380,13 +380,30 @@ fn push_component(component: &str, out: &mut String) {
 /// records the comparison). Nothing is vendored for this.
 #[must_use]
 pub fn is_listed(name: &str) -> bool {
-    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-        return false;
-    }
-    if derived_by_the_algorithm(name) {
-        return false;
-    }
-    read_fonts::ps::agl::name_to_chars(name).next().is_some()
+    has_the_shape_of_a_row(name) && read_fonts::ps::agl::name_to_chars(name).next().is_some()
+}
+
+/// The character a glyph name stands for when it is a single-character row of the Adobe Glyph
+/// List, and `None` for every other name.
+///
+/// [`is_listed`] less the list's 81 rows of several characters, and answering the character
+/// rather than the membership, so a reader that wants both pays for one lookup. A name of a row's
+/// shape — letters and digits, neither derived form — has nothing for `name_to_char` to strip or
+/// derive, so its answer can only be the single-character table's; ADR 8886 states the
+/// equivalence and the reader it is for (§9.6.5.4's (3, 1) route in `truetype.rs`).
+#[must_use]
+pub fn listed_character(name: &str) -> Option<char> {
+    has_the_shape_of_a_row(name)
+        .then(|| read_fonts::ps::agl::name_to_char(name))
+        .flatten()
+}
+
+/// Whether a name could be a row of the 2002 table: letters and digits alone, and not one of the
+/// two shapes the specification derives a value from.
+fn has_the_shape_of_a_row(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && !derived_by_the_algorithm(name)
 }
 
 /// Whether a name has one of the two shapes the Adobe Glyph List Specification derives a value
@@ -826,6 +843,55 @@ mod tests {
         ZAPF_DINGBATS_CHARACTERS,
     };
     use skrifa::raw::ps::string::STANDARD_STRINGS;
+
+    #[test]
+    fn listed_character_answers_every_single_character_row_is_listed_holds_and_no_other_name() {
+        // ADR 8886's equivalence, over every name the base encodings, the CFF standard strings
+        // and Mac OS Roman's additions spell, with the derived, ligature and variant shapes the
+        // previous test sets aside: a name `listed_character` answers is one `is_listed` holds,
+        // with `name_to_char`'s character, and a name `is_listed` holds that it does not answer
+        // is one of the rows of several characters.
+        let names = WIN_ANSI
+            .iter()
+            .chain(MAC_ROMAN.iter())
+            .copied()
+            .chain(STANDARD_STRINGS.iter().copied())
+            .chain(super::MAC_OS_ROMAN_ADDITIONS.iter().map(|(_, name)| *name))
+            .chain([
+                "dalethatafpatah",
+                "uni0042",
+                "u1F600",
+                "f_f_i",
+                "A.sc",
+                "union",
+                "notaname",
+            ]);
+        let mut answered = 0_usize;
+        for name in names {
+            let several = read_fonts::ps::agl::name_to_chars(name).nth(1).is_some();
+            match super::listed_character(name) {
+                Some(character) => {
+                    answered += 1;
+                    assert!(
+                        super::is_listed(name),
+                        "{name} is answered, so it is listed"
+                    );
+                    assert_eq!(
+                        read_fonts::ps::agl::name_to_char(name),
+                        Some(character),
+                        "{name}"
+                    );
+                }
+                None => assert!(
+                    !super::is_listed(name) || several,
+                    "{name} is listed with one character but not answered"
+                ),
+            }
+        }
+        assert!(answered > 300, "the sweep reached the list: {answered}");
+        assert_eq!(super::listed_character("dalethatafpatah"), None);
+        assert!(super::is_listed("dalethatafpatah"));
+    }
 
     #[test]
     fn a_name_is_listed_only_where_the_2002_table_has_its_row() {

@@ -822,6 +822,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("B", KeyKind::B),
         ("E", KeyKind::E),
         ("DELETE", KeyKind::Delete),
+        ("D", KeyKind::D),
     ] {
         expected.insert(format!("QUORRA_KEY_{name}"), kind as i64);
     }
@@ -858,6 +859,9 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("STOP_ARCHIVE", ActKind::StopArchive),
         ("ARRANGE", ActKind::Arrange),
         ("DELETE_HELD", ActKind::DeleteHeld),
+        ("ATTACH_TO_DOCUMENT", ActKind::AttachToDocument),
+        ("ATTACH_TO_PAGE", ActKind::AttachToPage),
+        ("DETACH", ActKind::Detach),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }

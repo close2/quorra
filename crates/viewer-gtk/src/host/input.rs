@@ -334,6 +334,8 @@ impl Host {
             }
             viewer_host::WindowAct::CloseDocument => self.close_document(),
             viewer_host::WindowAct::OpenDocument => self.choose_a_document(),
+            // The Edit menu's three file entries on their chords: the same dialogue (ADR 8887).
+            viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
@@ -1042,6 +1044,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::a | Gdk::A => Stated::A,
         Gdk::b | Gdk::B => Stated::B,
         Gdk::c | Gdk::C => Stated::C,
+        Gdk::d | Gdk::D => Stated::D,
         Gdk::e | Gdk::E => Stated::E,
         Gdk::f | Gdk::F => Stated::F,
         Gdk::h | Gdk::H => Stated::H,
@@ -1109,6 +1112,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::A => Gdk::a,
         Stated::B => Gdk::b,
         Stated::C => Gdk::c,
+        Stated::D => Gdk::d,
         Stated::E => Gdk::e,
         Stated::F => Gdk::f,
         Stated::H => Gdk::h,

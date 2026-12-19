@@ -1040,6 +1040,13 @@ impl ConfinedWindow {
                 Key::A if modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK) => {
                     self.archive_key(true);
                 }
+                // §7.11.4's file commands on `viewer_host::WindowAct::Files`' chords, the Edit
+                // menu's dialogues (ADR 8887).
+                Key::d | Key::D if modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK) => {
+                    self.ask_for_files(viewer_host::Files::AttachToPage);
+                }
+                Key::d | Key::D => self.ask_for_files(viewer_host::Files::AttachToDocument),
+                Key::Delete => self.ask_for_files(viewer_host::Files::Detach),
                 _ => return false,
             }
             return true;

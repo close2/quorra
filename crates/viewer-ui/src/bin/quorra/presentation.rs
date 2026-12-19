@@ -274,6 +274,7 @@ impl App {
             if self.opener.shown {
                 self.opener.toggle();
             }
+            self.close_filing();
             if self.find.shown {
                 self.find.toggle();
                 self.pages_left = 0;

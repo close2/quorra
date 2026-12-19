@@ -762,9 +762,9 @@ impl App {
         if self.find.shown && self.find_key(key) {
             return;
         }
-        // And the line Ctrl + O opened, for the same reason: a path is typed into it.
-        if self.opener.shown {
-            self.open_key(key);
+        // And the lines Ctrl + O and the file chords open, for the same reason: a path or a name
+        // is typed into each (ADR 8887).
+        if self.typed_line_key(key) {
             return;
         }
         let stated = press(key);
@@ -841,6 +841,9 @@ impl App {
             }
             viewer_host::WindowAct::CloseDocument => self.close_document(),
             viewer_host::WindowAct::OpenDocument => self.choose_a_document(),
+            // §7.11.4's three file commands, each on a typed line where the toolkit windows put a
+            // dialogue (ADR 8887).
+            viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
             // `/` reaches the table at all (see [`App::pressed`]), and Escape inside the bar is
             // what closes it and sends `Find::Stop`.
@@ -1062,6 +1065,7 @@ fn character(text: &str) -> Option<viewer_host::Key> {
         'a' => Stated::A,
         'b' => Stated::B,
         'c' => Stated::C,
+        'd' => Stated::D,
         'e' => Stated::E,
         'f' => Stated::F,
         'h' => Stated::H,
@@ -1395,6 +1399,7 @@ mod tests {
                 Stated::A => Key::Character("a"),
                 Stated::B => Key::Character("b"),
                 Stated::C => Key::Character("c"),
+                Stated::D => Key::Character("d"),
                 Stated::E => Key::Character("e"),
                 Stated::F => Key::Character("f"),
                 Stated::H => Key::Character("h"),

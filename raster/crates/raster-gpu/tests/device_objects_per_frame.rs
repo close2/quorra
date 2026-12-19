@@ -37,10 +37,13 @@ use raster_scene::{
 const WIDTH: u32 = 1191;
 const HEIGHT: u32 = 1684;
 
+/// llvmpipe, as every test in this suite asks: the counts are a function of the scene and the
+/// device's state and not of the adapter (ADR 8802 counted the same objects under radv and
+/// llvmpipe); only the printed share of the frame differs, and ADR 8802 states each adapter's.
 fn device() -> Device {
     gpu_lock_hook::install();
     let device = Device::headless(&Options {
-        adapter: Some("radv".into()),
+        adapter: Some("llvmpipe".into()),
         ..Options::default()
     })
     .expect("llvmpipe is present wherever this suite runs");

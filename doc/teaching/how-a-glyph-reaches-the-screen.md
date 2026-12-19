@@ -141,8 +141,9 @@ composite font's registered collection (ADR 8709).
   `crates/pdf-font/src/name_keyed.rs::simple_code_table`, through §9.6.5.2's glyph names; for a
   TrueType program by `crates/pdf-font/src/truetype.rs::truetype_code_table`, through §9.6.5.4's
   choice of `cmap` subtable and the tiers past it that ADR 1943 states as this tree's own. For a
-  name a `/Differences` array gives, the `(3, 1)` subtable is asked only if the name is a row of
-  the Adobe Glyph List or Table D.6 (`encoding::is_listed`); a name the lists do not map — `o.sc`,
+  name a `/Differences` array gives, the `(3, 1)` subtable is asked only if the name is a
+  single-character row of the Adobe Glyph List or Table D.6 (`encoding::listed_character`, whose
+  one lookup decides the membership and answers the character, ADR 8886); a name the lists do not map — `o.sc`,
   or `uni0041`, whose character the List Specification only derives — goes to `post` first, and the
   derivation is the last recovery (`truetype.rs::named_glyph`, ADR 8797). A code
   the table does not answer reaches no glyph — the code is never used as a glyph index by default.
@@ -216,7 +217,8 @@ flowchart TD
 `crates/pdf-font/src/glyph_names.rs`, `crates/pdf-font/src/loading/drawing.rs`,
 `crates/pdf-font/src/loading/substitution.rs`,
 `crates/pdf-model/src/content/text/show.rs`, `crates/pdf-model/src/content/font.rs`,
-`crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067, 8709 and 8797.
+`crates/pdf-font/src/encoding.rs`, `crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067, 8709, 8797
+and 8886.
 Redraw it when the code-to-glyph decision stops being taken once at load, or when a standard 14
 name starts being answered from the machine in more than the one case above.
 

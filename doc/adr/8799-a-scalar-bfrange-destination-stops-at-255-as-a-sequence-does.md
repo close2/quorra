@@ -33,4 +33,4 @@ of its last byte into the Private Use Area — `<10> <20> <DB7FDFF8>`, U+EFFF8 u
 longer reports one: the codes that reached the area were the undefined ones. The test that held the
 carrying span (`the_private_use_codes_are_read_off_the_statements`) now holds a span inside the area
 and states that the carrying one reports nothing. Whether ISO 19005-2 §6.2.11.7.3 should be read as
-also asking about the undefined codes is not decided here.
+also asking about the undefined codes is not decided here; it is asked as Q2586.

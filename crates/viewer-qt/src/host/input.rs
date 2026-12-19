@@ -197,6 +197,9 @@ impl Host {
             // A `QFileDialog` is a Qt object and Rust never calls one, so the key goes out as a
             // flag and the path comes back through `Host::open_chosen` (ADR 1275).
             viewer_host::WindowAct::OpenDocument => self.update.choose_document = true,
+            // The Edit menu's three file entries on their chords: the same dialogue the entry asks
+            // for, through the same flag (ADR 8887).
+            viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             // Table 29's "any other window visible" is a *permission* and this is the reader's
             // wish beside it; `Host::chrome` composes the two, so leaving full screen puts back

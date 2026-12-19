@@ -24,12 +24,11 @@
 //!   reader turns on once does not need a key (ADR 4141).
 //! - [`Does::Files`], §7.11.4's three file commands: attaching a file to the document or to a
 //!   page, and removing one. Each begins with a dialogue that is the toolkit's, a chooser or a list
-//!   of names, so the entry asks for the dialogue rather than meaning a key's command, and for
-//!   [`Does::NullFontSubstitute`]'s reason it has no key (review 2392-Q08, ADR 4147).
-//!   Both toolkit windows offer them in their Edit menus; **`quorra` has no menu and no key for
-//!   them, so it reaches none of the three**, and nothing it says tells the reader so. A chord
-//!   needs a [`crate::Key`] and a translation in `viewer-ui`, and the dialogue a chooser that
-//!   window does not have, so the gesture is the owner's to choose (ADR 8662, `doc/questions/Q2558`).
+//!   of names, so the entry asks for the dialogue rather than meaning a key's command (review
+//!   2392-Q08, ADR 4147). Each has a chord as well, shown beside it — Control with `d`, Control and
+//!   Shift with `d`, Control with Delete — which is how `quorra`, with no menu, reaches the three:
+//!   its dialogue is a typed line, a path for the two that attach and a name for the one that
+//!   removes (ADRs 8662 and 8887, `doc/questions/A2558`).
 //! - The condition a chord is read under. Escape means "stop the draw" only while the window has
 //!   warned about one ([`Waiting::Warned`]), so that entry names the condition it is read under,
 //!   rather than meaning whatever Escape means at the moment it is chosen.
@@ -114,7 +113,8 @@ impl Entry {
     pub const fn chord(&self) -> Option<(Key, Modifiers)> {
         match self.does {
             Does::Key { key, held, .. } => Some((key, held)),
-            Does::NullFontSubstitute | Does::Files(_) => None,
+            Does::Files(files) => Some(files_chord(files)),
+            Does::NullFontSubstitute => None,
         }
     }
 
@@ -152,6 +152,19 @@ const fn files(heading: Heading, label: &'static str, files: Files) -> Entry {
         heading,
         label,
         does: Does::Files(files),
+    }
+}
+
+/// The chord [`crate::ctrl_meaning`] gives each of §7.11.4's file commands (ADR 8887).
+///
+/// The entry stays a [`Does::Files`] rather than a [`Does::Key`], because choosing it asks for the
+/// dialogue and not for whatever its chord means at that moment; the chord is shown beside it,
+/// and `every_file_command_is_an_entry` holds the two tables to one another.
+const fn files_chord(files: Files) -> (Key, Modifiers) {
+    match files {
+        Files::AttachToDocument => (Key::D, Modifiers::CTRL),
+        Files::AttachToPage => (Key::D, CTRL_SHIFT),
+        Files::Detach => (Key::Delete, Modifiers::CTRL),
     }
 }
 
@@ -354,7 +367,7 @@ fn selected(viewer: &Viewer) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Does, ENTRIES, Files, Heading};
-    use crate::keys::{Key, Mode, Modifiers, Waiting, meaning};
+    use crate::keys::{Key, Meaning, Mode, Modifiers, Waiting, WindowAct, meaning};
 
     /// Every chord's meaning, as text: the key table's whole answer in the mode a menu is shown.
     fn stated() -> Vec<String> {
@@ -384,7 +397,13 @@ mod tests {
             .filter_map(|entry| match entry.does {
                 Does::Key { key, held, waiting } => meaning(key, held, Mode::Reading, waiting)
                     .map(|meant| (entry.label, format!("{meant:?}"))),
-                Does::NullFontSubstitute | Does::Files(_) => None,
+                // What the entry asks for is the act its chord means, which is what
+                // `every_file_command_is_an_entry` holds it to.
+                Does::Files(files) => Some((
+                    entry.label,
+                    format!("{:?}", Meaning::Window(WindowAct::Files(files))),
+                )),
+                Does::NullFontSubstitute => None,
             })
             .collect()
     }
@@ -408,7 +427,7 @@ mod tests {
     fn every_entry_is_one_meaning_of_its_own() {
         let chords = ENTRIES
             .iter()
-            .filter(|entry| matches!(entry.does, Does::Key { .. }))
+            .filter(|entry| matches!(entry.does, Does::Key { .. } | Does::Files(_)))
             .count();
         let offered = offered();
         assert_eq!(offered.len(), chords, "an entry's chord means nothing");
@@ -454,6 +473,12 @@ mod tests {
             ("Free text annotation", "Window(FreeText)"),
             ("Hold an annotation", "Window(Arrange)"),
             ("Delete the held annotation", "Window(DeleteHeld)"),
+            (
+                "Attach a file to the document…",
+                "Window(Files(AttachToDocument))",
+            ),
+            ("Attach a file to a page…", "Window(Files(AttachToPage))"),
+            ("Remove an attached file…", "Window(Files(Detach))"),
             ("Zoom in", "zoom: In"),
             ("Zoom out", "zoom: Out"),
             ("Fit the page", "zoom: FitPage"),
@@ -484,8 +509,9 @@ mod tests {
         }
     }
 
-    /// 2392-Q08: `Edit::Attach` and `Edit::Detach` have no key, and each of §7.11.4's three file
-    /// commands is an entry that asks for its dialogue (ADR 4147).
+    /// 2392-Q08: each of §7.11.4's three file commands is an entry that asks for its dialogue
+    /// (ADR 4147), and the chord shown beside it is the one the key table reads as that same
+    /// dialogue (ADR 8887), outside a presentation and nowhere inside one.
     #[test]
     fn every_file_command_is_an_entry() {
         for wanted in [Files::AttachToDocument, Files::AttachToPage, Files::Detach] {
@@ -494,7 +520,18 @@ mod tests {
                 .find(|entry| entry.does == Does::Files(wanted))
                 .unwrap_or_else(|| panic!("no menu entry offers {wanted:?}"));
             assert_eq!(entry.heading, Heading::Edit);
-            assert_eq!(entry.chord(), None);
+            let (key, held) = entry.chord().expect("a file command has a chord");
+            assert!(
+                matches!(
+                    meaning(key, held, Mode::Reading, Waiting::Nothing),
+                    Some(Meaning::Window(WindowAct::Files(chosen))) if chosen == wanted
+                ),
+                "{wanted:?}'s chord is its dialogue"
+            );
+            assert!(
+                meaning(key, held, Mode::Presenting, Waiting::Nothing).is_none(),
+                "and means nothing while a presentation holds the screen"
+            );
         }
     }
 

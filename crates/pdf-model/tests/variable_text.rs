@@ -3000,6 +3000,36 @@ fn a_free_texts_inner_rectangle_moves_its_text_and_not_its_callout() {
     );
 }
 
+/// A free text annotation's text is given what its border leaves of the inner rectangle.
+///
+/// Table 177: "[t]he inner rectangle is where the annotation's text should be displayed", and the
+/// border is "applied to the border of the inner rectangle"; §12.5.4 draws a border "completely
+/// inside" the rectangle it borders. So a border six points wide paints the rectangle's outer six
+/// points, and the text — whose caret stands where the first glyph is drawn — begins six points
+/// further in than it does with no border, and no further (ADR 8713).
+#[test]
+fn a_free_texts_text_begins_inside_its_border() {
+    let note = |border: &str| {
+        pdf_with_field_list(
+            "",
+            &format!(
+                "<< /Type /Annot /Subtype /FreeText /Rect [20 40 180 70] /F 4 /Contents (visible) \
+                 /DA (/Helv 12 Tf 0 g) {border} >>"
+            ),
+            "",
+            "",
+            "",
+            "",
+        )
+    };
+    let plain = caret_in(note("/Border [0 0 0]"), 0, (100.0, 55.0));
+    let bordered = caret_in(note("/Border [0 0 6]"), 0, (100.0, 55.0));
+    assert!(
+        (bordered[0] - plain[0] - 6.0).abs() < 0.01,
+        "the text starts the border's width further in: {bordered:?} against {plain:?}"
+    );
+}
+
 /// What the callout refuses, and that it refuses out loud while still drawing what it can.
 ///
 /// Two shapes of malformed statement, each named rather than guessed at (trap 5):

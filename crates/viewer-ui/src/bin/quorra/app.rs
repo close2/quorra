@@ -234,6 +234,9 @@ pub(crate) struct App {
     /// The line Ctrl + O puts over the page, where a person types the path of a document to open
     /// beside this one — this window's counterpart of the other two's file dialogue (ADR 1275).
     pub(crate) opener: FindBar,
+    /// The line one of §7.11.4's three chords puts in the same band, for a path to attach or a
+    /// name to remove — this window's counterpart of the other two's file dialogues (ADR 8887).
+    pub(crate) filing: crate::filing::Filing,
     /// Whether the panel's lists are to be asked again when the pump now running has finished,
     /// because a `Command::Focus` on its queue has moved the front (`App::give_back_the_front`).
     pub(crate) lists_due: bool,
@@ -951,6 +954,7 @@ impl App {
             },
             arrival_due: false,
             opener: FindBar::default(),
+            filing: crate::filing::Filing::default(),
             lists_due: false,
             launched: false,
             strip: viewer_ui::chrome::DocumentStrip::default(),

@@ -26,6 +26,7 @@ impl App {
             self.pages_left = 0;
             self.dispatch(Command::Find(viewer_core::Find::Stop));
         }
+        self.close_filing();
         if !self.opener.shown {
             self.opener.toggle();
             // Beside the document already showing, which is where a person reaching for a second

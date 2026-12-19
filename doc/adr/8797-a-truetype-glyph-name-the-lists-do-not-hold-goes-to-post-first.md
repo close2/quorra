@@ -1,5 +1,7 @@
 # 8797 — A TrueType glyph name the lists do not hold goes to `post` first
 
+> **Amended by ADR 8886**: the cheaper reading named under Cost is built and tested; the cost is recovered (+3.2 % to −2.6 % against this ADR's tree).
+
 Session 3075. Status: **accepted, built** (`pdf-font`'s `truetype.rs`, `named_glyph`). Audit 2331
 finding N01; ADR 2540 (`encoding::is_listed`).
 

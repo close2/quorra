@@ -1,6 +1,6 @@
 # 8663 — The confined instrument keeps its device across its waits, and says what that holds
 
-Session 3058. Status: **accepted** (the statement; dropping the device is Q2558). Finding 2473-W10. Context: ADR 2675 (the hold is the device's life); ADR 4256; ADR 4270.
+Session 3058. Status: **accepted** (the statement; dropping the device, `doc/questions/A2558`, is built by ADR 8888 in session 3086). Finding 2473-W10. Context: ADR 2675 (the hold is the device's life); ADR 4256; ADR 4270.
 
 Re-read: the confined child installs the hook, brings the device up before its clock and keeps it to the end, through two 200 ms
 sleeps (the worker's preparation, taken in at its next frame), the second worker's spawn and confinement, and `rest_until_read`'s

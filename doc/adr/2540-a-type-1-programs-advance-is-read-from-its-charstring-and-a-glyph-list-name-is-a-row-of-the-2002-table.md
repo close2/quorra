@@ -1,5 +1,7 @@
 # 2540 — A Type 1 program's advance is read from its charstring, and an Adobe Glyph List name is a row of the 2002 table
 
+> **Amended by ADR 8886**: §9.6.5.4's (3, 1) route in `truetype.rs` asks `encoding::listed_character`, `is_listed` less the 81 rows of several characters and answering the character, which is the same answer for that route; every reader of section 1's question still asks `is_listed`.
+
 Status: implemented. Session 1853. Q719 is not asked.
 Context: ISO 19005-2 sections 6.2.11.5, 6.2.11.6 and 6.2.11.7.2, ISO 19005-4 sections 6.2.10.5 and 6.2.10.6 (cited, not
 quoted); ISO 32000-2 §9.6.2.1 (Table 109); ADR 2520 section 8; `doc/pdfa-blocking-issues.md` section 8.

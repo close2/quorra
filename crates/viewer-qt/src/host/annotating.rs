@@ -29,7 +29,7 @@ pub(crate) const fn files_code(files: Files) -> u8 {
 }
 
 impl Host {
-    /// A file command chosen from the Edit menu: its dialogue, or the sentence that there is
+    /// A file command chosen from the Edit menu or on its chord: its dialogue, or the sentence that there is
     /// nothing for one to offer.
     pub(super) fn ask_for_files(&mut self, files: Files) {
         if files == Files::Detach && attaching::detachable(&self.state.viewer).is_empty() {

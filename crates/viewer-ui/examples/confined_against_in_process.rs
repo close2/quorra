@@ -44,12 +44,12 @@
 //! hook `tools/conformance/test-support/gpu_lock_hook.rs` installs — from bring-up to drop (ADRs
 //! 2664, 2675), and never by the shell.
 //!
-//! **That hold is the child's whole life, and the confined arm spends some of it without drawing**:
-//! two 200 ms waits for the worker's preparation to be taken in, the second worker's spawn and
-//! confinement, and `rest_until_read`'s 2 ms polls for each read ahead. The waits are what the
-//! figures are measured after, and a device dropped across one would come back cold for the next
-//! draw, so the instrument keeps it rather than measure a different thing; the card is held about
-//! half a second longer per confined child than its draws need (ADR 8663, `doc/questions/Q2558`).
+//! **The confined arm gives the device up across each wait that draws nothing**: the 200 ms waits
+//! for the worker's preparation to be taken in, the second worker's spawn and confinement, and
+//! `rest_until_read`'s polls for each read ahead. After each it brings a second device up and warms
+//! it with one untimed draw of the page showing ([`across_a_wait`]), so that the timed draw after
+//! the wait carries no pipeline build and the card is held only while the child draws — the
+//! owner's rule, use the device and hold it briefly (`doc/questions/A2558`, ADR 8888).
 //!
 //! A page that crosses as pixels (ADR 0607's other arm) is not drawn again on the host: the host's
 //! frame is the upload the window makes, which this does not time; such a turn is counted and said.
@@ -670,7 +670,9 @@ fn child_confined(path: &Path) {
     let first_page = ms(began);
     // The worker prepares on a thread of its own and takes the result in at its next frame; a
     // reader's first key comes later than this.
-    std::thread::sleep(Duration::from_millis(200));
+    let mut backend = across_a_wait(backend, &mut confined, |_| {
+        std::thread::sleep(Duration::from_millis(200));
+    });
     let wanted = TURNS.min(pages.saturating_sub(1));
     let mut turns = Vec::new();
     let mut before = Vec::new();
@@ -699,17 +701,19 @@ fn child_confined(path: &Path) {
     }
     let mut peak = children_kib("VmHWM:");
     drop(confined);
-    // The two other gestures on a worker of their own, as the in-process arm takes them.
-    let mut confined = Confined::start().expect("a second confined viewer starts");
-    no_viewport_yet(&mut confined);
-    confined.handle(&restrict()).expect("a restriction crosses");
-    confined.handle(&open(path)).expect("an open crosses");
-    confined.handle(&resize()).expect("a resize crosses");
+    // The two other gestures on a worker of their own, as the in-process arm takes them. The
+    // device is given up while the worker starts and brought up again for its first page, which is
+    // untimed and so is the new device's warm-up.
+    drop(backend);
+    let mut confined = second_worker(path);
+    let mut backend = device();
     assert!(draw_confined(&mut confined, &mut backend));
-    std::thread::sleep(Duration::from_millis(200));
+    backend = across_a_wait(backend, &mut confined, |_| {
+        std::thread::sleep(Duration::from_millis(200));
+    });
     let mut ahead = Vec::new();
     for _ in 0..wanted {
-        rest_until_read(&mut confined);
+        backend = across_a_wait(backend, &mut confined, rest_until_read);
         let began = Instant::now();
         confined
             .handle(&Command::GoTo(PageTarget::Next))
@@ -782,6 +786,34 @@ fn rest_until_read(confined: &mut Confined) {
         }
     }
     panic!("the worker's read ahead did not end in thirty seconds");
+}
+
+/// Starts the worker the read-ahead and read-back turns are taken on, opened at `path` and sized,
+/// with no device held while it starts.
+fn second_worker(path: &Path) -> Confined {
+    let mut confined = Confined::start().expect("a second confined viewer starts");
+    no_viewport_yet(&mut confined);
+    confined.handle(&restrict()).expect("a restriction crosses");
+    confined.handle(&open(path)).expect("an open crosses");
+    confined.handle(&resize()).expect("a resize crosses");
+    confined
+}
+
+/// Gives the device up for `wait`, which draws nothing, and brings a second one up after it, warmed
+/// by one untimed draw of the page showing so that the next timed draw carries no pipeline build.
+///
+/// The card is held only while the child draws (`doc/questions/A2558`, ADR 8888); what it costs is
+/// one bring-up and one draw per wait, outside every figure.
+fn across_a_wait(
+    backend: QuorraRasterizer,
+    confined: &mut Confined,
+    wait: impl FnOnce(&mut Confined),
+) -> QuorraRasterizer {
+    drop(backend);
+    wait(confined);
+    let mut backend = device();
+    assert!(draw_confined(confined, &mut backend), "the warm-up drew");
+    backend
 }
 
 /// Asks the worker for the frame and draws what crossed as marks on the device. Whether a page

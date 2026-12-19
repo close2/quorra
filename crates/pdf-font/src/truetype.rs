@@ -440,10 +440,14 @@ fn named_glyph(
     charset: Option<&NameKeyed>,
     glyph_name: &str,
 ) -> Option<u16> {
-    let through_character = |name: &str| {
-        if let Some(unicode) = subtables.unicode.as_ref() {
-            read_fonts::ps::agl::name_to_char(name)
-                .and_then(|character| unicode.map_codepoint(character))
+    // The (3, 1) route's character, reached through `encoding::listed_character` for a listed
+    // name so the lookup that decides membership also answers the character.
+    let by_character = |character: Option<char>| {
+        character.and_then(|character| subtables.unicode.as_ref()?.map_codepoint(character))
+    };
+    let through_character = |name: &str, listed_character: Option<char>| {
+        if subtables.unicode.is_some() {
+            by_character(listed_character.or_else(|| read_fonts::ps::agl::name_to_char(name)))
         } else if let Some(macintosh) = subtables.macintosh.as_ref() {
             encoding::mac_os_roman_code(name)
                 .and_then(|code| macintosh.map_codepoint(u32::from(code)))
@@ -465,14 +469,22 @@ fn named_glyph(
     // Specification*, which also derives a character from an unlisted name — the `uniXXXX` and
     // `uXXXX[XX]` forms, and a name with a period stripped to what precedes it (`o.sc` → `o`).
     // No derivation is a list entry, so each waits below `post` with every other unlisted
-    // name; [`encoding::is_listed`] is the test for a row, and it sets the derived shapes aside.
+    // name. A row is a name [`encoding::listed_character`] answers: it sets the derived shapes
+    // aside, and it leaves out the list's rows of several characters, which no subtable keyed by
+    // one character could answer on either side of `post` (ADR 8886).
     //
     // `issue215.pdf` is the witness for the period: its `/Differences` name eleven small-capital
     // variants, `o.sc` through `n.sc`; its `post` table names all eleven; its `/ToUnicode` maps
     // them to U+F76F and neighbours, the private-use block Adobe assigns to small capitals — so
     // the *producer* says small capitals, which only the `post` route draws.
-    let listed = encoding::is_listed(glyph_name);
-    let listed_route = listed.then(|| through_character(glyph_name)).flatten();
+    // One lookup answers both questions: `is_listed` in front of a second `name_to_char` cost
+    // `named_glyph` about 1 890 instructions a name, this about 910, and ISO 32000-2 pages 101
+    // to 110 interpret in 2.6 % fewer instructions for it (callgrind, ADR 8886).
+    let listed_character = encoding::listed_character(glyph_name);
+    let listed = listed_character.is_some();
+    let listed_route = listed
+        .then(|| through_character(glyph_name, listed_character))
+        .flatten();
 
     listed_route
         .and_then(narrow_glyph)
@@ -484,7 +496,7 @@ fn named_glyph(
         // recovery rather than the clause's route, which is why it sits below `post`.
         .or_else(|| {
             (!listed)
-                .then(|| through_character(glyph_name))
+                .then(|| through_character(glyph_name, None))
                 .flatten()
                 .and_then(narrow_glyph)
         })

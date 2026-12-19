@@ -391,7 +391,8 @@ extern "C" {
 #define QUORRA_KEY_B          33u
 #define QUORRA_KEY_E          34u
 #define QUORRA_KEY_DELETE     35u
-#define QUORRA_KEY_COUNT 36u
+#define QUORRA_KEY_D          36u
+#define QUORRA_KEY_COUNT 37u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -432,7 +433,10 @@ extern "C" {
 #define QUORRA_ACT_STOP_ARCHIVE       28u
 #define QUORRA_ACT_ARRANGE            29u
 #define QUORRA_ACT_DELETE_HELD        30u
-#define QUORRA_ACT_COUNT 31u
+#define QUORRA_ACT_ATTACH_TO_DOCUMENT 31u
+#define QUORRA_ACT_ATTACH_TO_PAGE     32u
+#define QUORRA_ACT_DETACH             33u
+#define QUORRA_ACT_COUNT 34u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per

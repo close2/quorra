@@ -1,6 +1,6 @@
 # 8662 — `quorra` has no way to attach a file, and the gesture is the owner's
 
-Session 3058. Status: **accepted** (the statement; the gesture is Q2558). Finding 2473-W04. Context: ADR 4147; ADR 4141; ADR 0814; review 2392-Q08.
+Session 3058. Status: **accepted** (the statement; the gesture, `doc/questions/A2558`, is built by ADR 8887 in session 3086). Finding 2473-W04. Context: ADR 4147; ADR 4141; ADR 0814; review 2392-Q08.
 
 Re-read: the three `Does::Files` entries have no chord by ADR 4147's own reason, and `grep -rn 'Edit::Attach\|AttachHome' crates/viewer-ui/src`
 finds nothing outside the confined worker's decode. `quorra` therefore cannot attach or detach, and, unlike Preferences, says nothing.

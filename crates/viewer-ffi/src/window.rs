@@ -1081,7 +1081,10 @@ impl Window {
             | WindowAct::Notices
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
-            | WindowAct::OpenDocument => return ActKind::of(act),
+            | WindowAct::OpenDocument
+            // A file chooser or a list of names is the caller's toolkit's, as Ctrl + O's is
+            // (ADR 8887).
+            | WindowAct::Files(_) => return ActKind::of(act),
         }
         (ActKind::Nothing, 0.0)
     }

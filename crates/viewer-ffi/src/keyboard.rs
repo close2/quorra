@@ -107,8 +107,12 @@ pub enum KeyKind {
     /// The letter `e`: an annotation taken hold of (ADR 8389). Numbered after the rest, for
     /// [`Self::B`]'s reason.
     E = 34,
-    /// Delete: the held annotation deleted (ADR 8389).
+    /// Delete: the held annotation deleted (ADR 8389); with Control, an attached file removed
+    /// (ADR 8887).
     Delete = 35,
+    /// The letter `d`: with Control, a file attached (ADR 8887). Numbered after the rest, for
+    /// [`Self::B`]'s reason.
+    D = 36,
 }
 
 impl KeyKind {
@@ -118,7 +122,7 @@ impl KeyKind {
     /// the caller passes, and one this build does not define is refused by name. What the count is
     /// for is the other direction — a caller held to translating every key the library binds, as
     /// each window is held to [`Key::ALL`].
-    pub const COUNT: u32 = 36;
+    pub const COUNT: u32 = 37;
 
     /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
     #[must_use]
@@ -160,6 +164,7 @@ impl KeyKind {
             Key::B => Self::B,
             Key::E => Self::E,
             Key::Delete => Self::Delete,
+            Key::D => Self::D,
         }
     }
 
@@ -203,6 +208,7 @@ impl KeyKind {
             33 => Self::B,
             34 => Self::E,
             35 => Self::Delete,
+            36 => Self::D,
             _ => return None,
         })
     }
@@ -247,6 +253,7 @@ impl KeyKind {
             Self::B => Key::B,
             Self::E => Key::E,
             Self::Delete => Key::Delete,
+            Self::D => Key::D,
         }
     }
 }
@@ -325,12 +332,20 @@ pub enum ActKind {
     Arrange = 29,
     /// Delete the annotation the caller holds; with none held the caller says so (ADR 8389).
     DeleteHeld = 30,
+    /// Ask the person for a file and attach it to the document: the caller's chooser, then
+    /// `quorra_attach` (ADR 8887).
+    AttachToDocument = 31,
+    /// Ask the person for a file to attach to a page, placed by the next press (ADR 8887).
+    AttachToPage = 32,
+    /// Ask the person which attached file to remove, from `quorra_attachments_read`'s names, then
+    /// `quorra_detach` (ADR 8887).
+    Detach = 33,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 31;
+    pub const COUNT: u32 = 34;
 
     /// The act a window act is, and the distance [`WindowAct::ScrollBy`] carries (zero for every
     /// other). Exhaustive with no catch-all arm.
@@ -366,6 +381,11 @@ impl ActKind {
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
+            WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
+                Self::AttachToDocument
+            }
+            WindowAct::Files(viewer_host::attaching::Files::AttachToPage) => Self::AttachToPage,
+            WindowAct::Files(viewer_host::attaching::Files::Detach) => Self::Detach,
         };
         (kind, 0.0)
     }
@@ -405,6 +425,9 @@ impl ActKind {
             28 => Self::StopArchive,
             29 => Self::Arrange,
             30 => Self::DeleteHeld,
+            31 => Self::AttachToDocument,
+            32 => Self::AttachToPage,
+            33 => Self::Detach,
             _ => return None,
         })
     }
@@ -444,6 +467,9 @@ impl ActKind {
             Self::StopArchive => "StopArchive\0",
             Self::Arrange => "Arrange\0",
             Self::DeleteHeld => "DeleteHeld\0",
+            Self::AttachToDocument => "AttachToDocument\0",
+            Self::AttachToPage => "AttachToPage\0",
+            Self::Detach => "Detach\0",
         }
     }
 

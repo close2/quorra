@@ -96,6 +96,10 @@
 //! - **Shift with `o` opens a signature's signed revision** ([`WindowAct::SignedRevision`]): `o`
 //!   opens the panel of what the document holds, and the shifted letter opens what it held when
 //!   it was signed; the standard names no key for it (ADR 3992).
+//! - **Control with `d` attaches a file to the document, Control and Shift with `d` to a page, and
+//!   Control with Delete removes one** ([`WindowAct::Files`]): §7.11.4's three file commands, which
+//!   the toolkit windows' Edit menus also offer, on a chord so that `quorra`, which has no menu,
+//!   reaches them; the standard names no key for any of them (ADR 8887).
 //! - **While a presentation is running, the three keys that ask for chrome mean nothing.** §7.7.2's
 //!   Table 29 states `FullScreen` as
 //!
@@ -132,6 +136,8 @@
 
 use pdf_model::view::{FieldName, Markup};
 use pdf_syntax::ObjectId;
+
+use crate::attaching::Files;
 use viewer_core::{
     Answer, Command, Edit, FocusMove, PageTarget, Query, Retrace, Selection, Viewer, Zoom,
 };
@@ -155,6 +161,9 @@ pub enum Key {
     B,
     /// The letter `c` — §14.8.2.5's copy.
     C,
+    /// The letter `d` — with Control, §7.11.4's attached files: a file attached to the document,
+    /// and with Shift as well to a page ([`WindowAct::Files`], ADR 8887).
+    D,
     /// The letter `e` — take hold of an annotation on the page, to delete, move or resize it
     /// ([`crate::annotating`], ADR 8389).
     E,
@@ -236,6 +245,7 @@ impl Key {
         Self::A,
         Self::B,
         Self::C,
+        Self::D,
         Self::E,
         Self::F,
         Self::H,
@@ -514,6 +524,16 @@ pub enum WindowAct {
     /// Each press takes the next signature in [`viewer_core::Query::Signatures`]' order, wrapping
     /// round to the first.
     SignedRevision,
+    /// Begin one of §7.11.4's three file commands: the window's dialogue for it, a chooser or a
+    /// list of names, whose answer is [`crate::attaching::read_to_attach`] or
+    /// [`crate::attaching::detach`] (ADR 8887).
+    ///
+    /// **A window act rather than a [`Command`] although it ends in one**, for
+    /// [`Self::OpenDocument`]'s reason: the file is chosen from the host's filesystem, which the
+    /// core never sees (`doc/ui-boundary.md` rule 2). It is the act the Edit menu's three
+    /// [`crate::menu::Does::Files`] entries ask for, on a chord, so a window with no menu reaches
+    /// them too.
+    Files(Files),
 }
 
 /// Whether a draw the window has already warned about is still running.
@@ -603,7 +623,9 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         // Enter presses a push-button §12.5.1's focus is on, which a host asks
         // `crate::pressed` about before this table; with none focused there is nothing on the
         // page for the key to press, and turning a page on it would be a second Space.
-        Key::Enter => return None,
+        // `d` is bound with Control alone: the file commands open a dialogue, and an unmodified
+        // letter is a tool on the page (ADR 8887).
+        Key::Enter | Key::D => return None,
         Key::Left | Key::PageUp => Meaning::Send(Command::GoTo(PageTarget::Previous)),
         // §12.4.4.2's "arrow key press" while a presentation is running, and the view's own
         // movement otherwise. A presented page fills the screen, so nothing is lost either way.
@@ -761,7 +783,12 @@ pub fn ctrl_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
         // find bar and the strip of open documents are both chrome the clause takes away — and a
         // key whose only effect is on something nobody can see is a key with no effect
         // (ADRs 1192, 1264).
-        Key::F | Key::Tab | Key::W | Key::O if matches!(mode, Mode::Presenting) => return None,
+        // The file commands' two keys go with them, for the archive chooser's reason below.
+        Key::F | Key::Tab | Key::W | Key::O | Key::D | Key::Delete
+            if matches!(mode, Mode::Presenting) =>
+        {
+            return None;
+        }
         Key::F => Meaning::Window(WindowAct::Find),
         // Two conventional bindings this program's tab strip earns, on ADR 1192's rule: a
         // modifier this program binds is one it has a row for, and these are the two rows a
@@ -782,6 +809,13 @@ pub fn ctrl_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
         // archive chooser's row adds it to Shift + A; Control alone with `r` has no row
         // (ADR 4216).
         Key::R if held.shift => Meaning::Window(WindowAct::SaveRevocation),
+        // §7.11.4's file commands: a file attached to the document on the letter `d`, to a page
+        // with Shift added, and one removed on Delete, the key that already removes the held
+        // annotation. Each puts up a dialogue, a window of its own, so each is gone while a
+        // presentation runs (the first row of this table, ADR 8887).
+        Key::D if held.shift => Meaning::Window(WindowAct::Files(Files::AttachToPage)),
+        Key::D => Meaning::Window(WindowAct::Files(Files::AttachToDocument)),
+        Key::Delete => Meaning::Window(WindowAct::Files(Files::Detach)),
         _ => return None,
     })
 }
@@ -988,6 +1022,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             38 => Key::A,
             56 => Key::B,
             54 => Key::C,
+            40 => Key::D,
             26 => Key::E,
             41 => Key::F,
             43 => Key::H,
@@ -1009,6 +1044,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x41 => Key::A,
             0x42 => Key::B,
             0x43 => Key::C,
+            0x44 => Key::D,
             0x45 => Key::E,
             0x46 => Key::F,
             0x48 => Key::H,
@@ -1107,6 +1143,7 @@ mod tests {
                 Key::A
                 | Key::B
                 | Key::C
+                | Key::D
                 | Key::E
                 | Key::F
                 | Key::H
@@ -1149,7 +1186,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            36,
+            37,
             "the list is the enumeration, and no shorter"
         );
     }
@@ -1162,13 +1199,20 @@ mod tests {
     fn no_key_this_program_names_is_bound_to_nothing() {
         // Enter is the one exception, and it is not bound to nothing: it presses the push-button
         // §12.5.1's focus is on, which `crate::pressed` answers before this table is asked.
-        for key in Key::ALL.iter().filter(|key| **key != Key::Enter) {
+        // `d` is the other, and it is not bound to nothing either: it is Control's row alone
+        // (ADR 8887).
+        for key in Key::ALL
+            .iter()
+            .filter(|key| !matches!(key, Key::Enter | Key::D))
+        {
             assert!(
                 meaning(*key, Modifiers::NONE, Mode::Reading, Waiting::Nothing).is_some(),
                 "{key:?} reaches the page and means nothing"
             );
         }
         assert!(meaning(Key::Enter, Modifiers::NONE, Mode::Reading, Waiting::Nothing).is_none());
+        assert!(meaning(Key::D, Modifiers::NONE, Mode::Reading, Waiting::Nothing).is_none());
+        assert!(meaning(Key::D, Modifiers::CTRL, Mode::Reading, Waiting::Nothing).is_some());
     }
 
     /// §12.4.4.2's arrow keys, and the two rows [`Mode`] exists for.
@@ -1472,7 +1516,15 @@ mod tests {
         for key in Key::ALL {
             if matches!(
                 key,
-                Key::C | Key::S | Key::P | Key::F | Key::Tab | Key::W | Key::O
+                Key::C
+                    | Key::D
+                    | Key::Delete
+                    | Key::S
+                    | Key::P
+                    | Key::F
+                    | Key::Tab
+                    | Key::W
+                    | Key::O
             ) {
                 continue;
             }

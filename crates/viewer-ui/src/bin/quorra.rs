@@ -98,6 +98,8 @@ mod composer;
 mod dispatch;
 #[path = "quorra/files.rs"]
 mod files;
+#[path = "quorra/filing.rs"]
+mod filing;
 #[path = "quorra/find.rs"]
 mod find;
 #[path = "quorra/media_window.rs"]
