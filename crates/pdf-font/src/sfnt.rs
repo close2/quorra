@@ -755,7 +755,8 @@ pub(crate) fn sfnt_records(data: &[u8]) -> Option<Vec<([u8; 4], u64, u64)>> {
 /// Returns `None` when the offsets already ascend — which is every well-formed font, so this
 /// costs one pass over `loca` and nothing else on the common path — and when any glyph's own
 /// bytes cannot be read, in which case the font is damaged in a way this cannot name and
-/// `skrifa`'s own answer stands.
+/// `skrifa`'s own answer stands; and when the rebuilt `glyf` would be longer than the whole
+/// program, which repeats one entry past anything a font is written with (ADR 8744).
 pub(crate) fn repaired_loca_order(data: &[u8]) -> Option<Vec<u8>> {
     let tables = sfnt_tables(data)?;
     let (head, head_length) = *tables.get(b"head".as_slice())?;
@@ -791,6 +792,15 @@ pub(crate) fn repaired_loca_order(data: &[u8]) -> Option<Vec<u8>> {
     let glyf = data.get(glyf_at..glyf_at.checked_add(glyf_length)?)?;
     let mut rebuilt: Vec<u8> = Vec::with_capacity(glyf_length);
     let mut offsets: Vec<u32> = Vec::with_capacity(entries);
+    // **Each start is measured once and the rebuild is bounded by the program it rebuilds**
+    // (ADR 8744). Glyphs that repeat a start are each given a copy of its entry, because an
+    // ascending `loca` can give two glyphs no shared bytes, and `issue7074_reduced.pdf`'s font
+    // repeats them: its rebuilt `glyf` is 25 300 bytes from a table of 22 676, in a program of
+    // 47 208. A `loca` alternating between one large entry and the table's end repeats it once per
+    // glyph, which without the bound copied a 64 KiB entry 32 767 times (review 2492's U11). A
+    // rebuild that would outgrow the whole program declines, and the reader's own answer for each
+    // range stands.
+    let mut lengths: BTreeMap<usize, Option<usize>> = BTreeMap::new();
     for (index, start) in starts.get(..glyphs)?.iter().enumerate() {
         // not a repair: a count or offset this writer computes, narrowed to the field's width; it
         // declines on overflow.
@@ -811,9 +821,17 @@ pub(crate) fn repaired_loca_order(data: &[u8]) -> Option<Vec<u8>> {
         }
         // An offset past the table is what a well-formed file uses for an empty glyph, and so is
         // a length of zero; both arrive here as nothing appended.
-        let Some(length) = glyph_length(glyf, *start) else {
+        let measured = *lengths
+            .entry(*start)
+            .or_insert_with(|| glyph_length(glyf, *start));
+        let Some(length) = measured else {
             continue;
         };
+        if rebuilt.len().checked_add(length)? > data.len() {
+            return None;
+        }
+        #[cfg(test)]
+        LOCA_ORDER_COPIED.with(|copied| copied.set(copied.get().saturating_add(length)));
         rebuilt.extend_from_slice(glyf.get(*start..start.checked_add(length)?)?);
         // A long `loca` needs no alignment, but padding each entry to a two-byte boundary keeps
         // the table readable under either format and costs at most one byte a glyph.
@@ -1696,4 +1714,11 @@ mod truncation_tests {
         // A whole program says nothing.
         assert_eq!(truncation(&directory(*b"head", 100, 54, 512)), None);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The `glyf` bytes [`repaired_loca_order`] copied on this thread: the instrument U11's test
+    /// counts with (ADR 7885).
+    pub(crate) static LOCA_ORDER_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

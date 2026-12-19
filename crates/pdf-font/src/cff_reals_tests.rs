@@ -128,23 +128,27 @@ fn the_restated_program_reads_as_this_reader_read_the_original_and_changes_only_
 
 /// Review 2492's U08: a Private DICT of 2^18 digitless reals `1e ff` and one operator after them.
 /// Each real searched forward for its operator, 2^35 steps; one pass from the end carries it
-/// (ADR 5929). The bound is two seconds of wall time for what takes milliseconds.
+/// (ADR 5929), and the tokens walked are counted (ADR 8743): the Private DICT's once, and the Top
+/// DICT's handful.
 #[test]
 fn a_dict_of_many_reals_before_one_operator_is_read_in_one_pass() {
     const REALS: usize = 1 << 18;
     let mut private = [0x1e, 0xff].repeat(REALS);
     private.push(6);
     let data = program(&[], &private);
-    let started = std::time::Instant::now();
+    let before = super::TOKENS_READ.with(std::cell::Cell::get);
     let found = digitless_reals(&data).expect("the fixture's DICTs are located");
-    let took = started.elapsed();
+    let read = super::TOKENS_READ
+        .with(std::cell::Cell::get)
+        .saturating_sub(before);
     assert_eq!(found.len(), REALS, "every real is found once");
     assert!(
         found.iter().all(|real| real.operator == Some(6)),
         "each is an operand of the one operator after them"
     );
     assert!(
-        took < std::time::Duration::from_secs(2),
-        "the DICT took {took:?}"
+        read <= REALS + 1 + 16,
+        "{read} tokens walked for a Private DICT of {} and a Top DICT of three",
+        REALS + 1
     );
 }

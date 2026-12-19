@@ -204,6 +204,9 @@ fn tokens(data: &[u8], range: Range<usize>) -> Vec<Token> {
 
 /// Whether a real's nibbles state a digit before its exponent or its end.
 fn states_a_digit(nibbles: &[u8]) -> bool {
+    // Adobe Technical Note #5176, section 4: nibbles 0 to 9 are digits, 0xa the decimal point,
+    // 0xb `E`, 0xc `E-`, 0xd reserved, 0xe the minus sign and 0xf the end of the number. An
+    // exponent, the reserved nibble or the end reached before a digit leaves the mantissa empty.
     for byte in nibbles {
         for nibble in [byte >> 4, byte & 0x0f] {
             match nibble {
@@ -223,6 +226,8 @@ fn states_a_digit(nibbles: &[u8]) -> bool {
 fn read_reals(tokens: &[Token], dict: DictKind, found: &mut Vec<DigitlessReal>) {
     let mut operator = None;
     let mut backwards = Vec::new();
+    #[cfg(test)]
+    TOKENS_READ.with(|read| read.set(read.get().saturating_add(tokens.len())));
     for token in tokens.iter().rev() {
         match token {
             Token::Operator(op) => operator = Some(*op),
@@ -302,3 +307,10 @@ fn index_ranges(data: &[u8], at: usize) -> Option<IndexRanges> {
 #[cfg(test)]
 #[path = "cff_reals_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+thread_local! {
+    /// The DICT tokens [`read_reals`] walked on this thread: the instrument U08's test counts with
+    /// (ADR 7885).
+    static TOKENS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}

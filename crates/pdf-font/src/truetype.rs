@@ -702,6 +702,52 @@ pub(crate) mod truetype_encoding_tests {
         }
     }
 
+    /// Review 2492's U11, in the loader's repair: a `loca` of 2^9 glyphs alternating between the
+    /// start of a `glyf` holding one 4 KiB entry and the table's end, so every even glyph repeats
+    /// that entry's start and every odd one descends. Without the bound the rebuild copied the entry
+    /// 2^8 times, 1 MiB from a program of about 6 KiB; it now declines once its `glyf` would pass
+    /// the program's length, having copied at most that length (ADR 8744).
+    #[test]
+    fn a_loca_repeating_one_large_entry_is_not_rebuilt_past_the_programs_length() {
+        const GLYPHS: usize = 1 << 9;
+        const INSTRUCTIONS: u16 = 4060;
+        // One contour of three on-curve points, padded by its instructions.
+        let mut glyf = vec![0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 2];
+        glyf.extend_from_slice(&INSTRUCTIONS.to_be_bytes());
+        glyf.resize(glyf.len() + usize::from(INSTRUCTIONS), 0);
+        glyf.extend_from_slice(&[0x01, 0x01, 0x01, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!(
+            glyph_length(&glyf, 0),
+            Some(glyf.len()),
+            "the entry measures itself"
+        );
+        let end = u32::try_from(glyf.len()).expect("small");
+        let mut loca = Vec::new();
+        for index in 0..=GLYPHS {
+            let at = if index % 2 == 0 { 0 } else { end };
+            loca.extend_from_slice(&at.to_be_bytes());
+        }
+        let mut head = vec![0u8; 54];
+        head.splice(50..52, 1_u16.to_be_bytes());
+        let mut maxp = vec![0u8; 6];
+        maxp.splice(4..6, u16::try_from(GLYPHS).expect("small").to_be_bytes());
+        let broken = sfnt(&[
+            (*b"head", head),
+            (*b"maxp", maxp),
+            (*b"loca", loca),
+            (*b"glyf", glyf),
+        ]);
+        let copied_before = crate::sfnt::LOCA_ORDER_COPIED.with(std::cell::Cell::get);
+        let repaired = repaired_loca_order(&broken);
+        let copied = crate::sfnt::LOCA_ORDER_COPIED.with(std::cell::Cell::get) - copied_before;
+        assert!(repaired.is_none(), "the rebuild declines");
+        assert!(
+            copied <= broken.len(),
+            "{copied} bytes copied for a program of {}",
+            broken.len()
+        );
+    }
+
     /// A packed `glyf` under a short `loca`, as `pdfkit-814-0.pdf` and `prawn-972-1.pdf` write
     /// one: glyphs end to end, some starting at odd offsets, each offset halved and rounded down.
     ///

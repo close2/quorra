@@ -64,10 +64,8 @@ const MAX_SINGLES: usize = 1 << 16;
 /// `1 << 15` is that figure with a little under a factor of two to spare, and what raising it
 /// costs against a hostile file is priced rather than assumed. A range is three `u32`s, so a
 /// mapping that reaches this bound holds 384 KiB and a `CMap` whose eight mappings all do holds
-/// 3 MiB — twice what the old constant admitted. [`Mapping::get`] scans ranges linearly, so a
-/// lookup on such a mapping also costs twice what it did; that scan is a property of this
-/// representation rather than of the bound, and a file able to pay it at `1 << 14` was already
-/// able to.
+/// 3 MiB — twice what the old constant admitted. A lookup bisects [`Mapping`]'s disjoint spans
+/// (ADR 5928), so the bound costs a lookup one comparison more than half of it would.
 const MAX_RANGES: usize = 1 << 15;
 
 /// Bounds the codespace ranges, which are scanned per code decoded.
@@ -269,9 +267,11 @@ impl Mapping {
         }
         // The spans are disjoint and sorted, so the one that can hold the code is the first
         // whose last code is not below it.
-        let span = self
-            .spans
-            .get(self.spans.partition_point(|span| span.high < code))?;
+        let span = self.spans.get(self.spans.partition_point(|span| {
+            #[cfg(test)]
+            SPANS_COMPARED.with(|compared| compared.set(compared.get().saturating_add(1)));
+            span.high < code
+        }))?;
         if span.low > code {
             return None;
         }
@@ -1278,7 +1278,7 @@ fn selector_of(target: &Token<'_>, bf: bool) -> Option<u32> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::{CMap, Code};
+    use super::{CMap, Code, Mapping, SPANS_COMPARED};
 
     /// The example of §9.7.5.4, reduced to the parts that decide a mapping.
     const SHIFT_JIS: &[u8] = b"
@@ -1589,12 +1589,12 @@ mod tests {
         );
     }
 
-    /// Review 2492's U07: 2^15 ranges (`MAX_RANGES`) of two codes each, and 2^20 codes asked of
-    /// the last. Walked in file order, each code was 2^15 comparisons, 2^35 in all; bisected
-    /// spans are fifteen (ADR 5928). The bound is two seconds of wall time for what takes
-    /// milliseconds.
+    /// Review 2492's U07: 2^15 ranges (`MAX_RANGES`) of two codes each, and 2^10 codes asked of
+    /// the last. Walked in file order, each code was 2^15 comparisons; bisected spans are at most
+    /// sixteen (ADR 5928), counted by the comparisons themselves (ADR 8742).
     #[test]
     fn a_code_in_the_last_of_many_ranges_is_found_by_bisection() {
+        const CODES: usize = 1 << 10;
         let mut text = String::from(
             "1 begincodespacerange <0000> <FFFF> endcodespacerange\n32768 begincidrange\n",
         );
@@ -1604,15 +1604,65 @@ mod tests {
         }
         text.push_str("endcidrange\n");
         let map = CMap::parse(text.as_bytes(), None);
-        let started = std::time::Instant::now();
-        for _ in 0..1 << 20 {
+        let before = SPANS_COMPARED.with(std::cell::Cell::get);
+        for _ in 0..CODES {
             assert_eq!(map.cid(map.next_code(&[0xFF, 0xFF])), Some(0xFFFF));
         }
-        let took = started.elapsed();
+        let compared = SPANS_COMPARED
+            .with(std::cell::Cell::get)
+            .saturating_sub(before);
         assert!(
-            took < std::time::Duration::from_secs(2),
-            "2^20 codes took {took:?}"
+            compared <= CODES * 16,
+            "{compared} comparisons for {CODES} codes over 2^15 spans"
         );
+    }
+
+    /// The code a file-order walk of `ranges` answers, which [`Mapping::spans`] must restate.
+    fn by_file_order(mapping: &Mapping, code: u32) -> Option<u32> {
+        mapping.singles.get(&code).copied().or_else(|| {
+            mapping
+                .ranges
+                .iter()
+                .find(|&&(low, high, _)| (low..=high).contains(&code))
+                .map(|&(low, _, first)| first.saturating_add(code.saturating_sub(low)))
+        })
+    }
+
+    /// ADR 5928's index against the walk it replaced, on every code of a one-byte map of 200
+    /// ranges drawn to overlap, nest and repeat, and through a `/UseCMap` whose own ranges are
+    /// laid over them: the bisected spans answer every code as the first range in file order does.
+    #[test]
+    fn overlapping_ranges_answer_as_the_file_order_walk_does() {
+        // A fixed linear congruential sequence, so the fixture is the same on every run.
+        let mut state: u32 = 0x2492_0007;
+        let mut next = |bound: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) % bound
+        };
+        let mut text = String::from("1 begincodespacerange <00> <FF> endcodespacerange\n");
+        let mut own = text.clone();
+        for (body, count) in [(&mut text, 200), (&mut own, 40)] {
+            let _ = writeln!(body, "{count} begincidrange");
+            for _ in 0..count {
+                let low = next(256);
+                let high = (low + next(48)).min(255);
+                let _ = writeln!(body, "<{low:02X}> <{high:02X}> {}", next(5000));
+            }
+            body.push_str("endcidrange\n");
+        }
+        let inherited = CMap::parse(text.as_bytes(), None);
+        let laid = CMap::parse(own.as_bytes(), Some(&inherited));
+        for map in [&inherited, &laid] {
+            let mapping = map.mappings.first().expect("one-byte mappings");
+            assert!(mapping.spans.len() > 1, "the fixture makes spans");
+            for code in 0..=255 {
+                assert_eq!(
+                    mapping.get(code, true),
+                    by_file_order(mapping, code),
+                    "code {code:02X}"
+                );
+            }
+        }
     }
 
     /// A range covering the whole two-byte space must not expand into entries.
@@ -1817,4 +1867,11 @@ mod tests {
         assert!(!again.damaged(), "{sections}");
         assert!(map.reads_alike(&again), "{sections}");
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The spans [`Mapping::get`] compared a code with on this thread: the instrument U07's test
+    /// counts with (ADR 7885).
+    static SPANS_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

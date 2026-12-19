@@ -350,10 +350,11 @@ pub fn with_glyphs_emptied(program: &[u8], glyphs: &BTreeSet<u16>) -> Result<Vec
     }
     let mut glyf = Vec::new();
     let mut loca = Vec::with_capacity(usize::from(face.count).saturating_add(1).saturating_mul(4));
+    let mut reads = GlyfReads::of(&face);
     for glyph in 0..face.count {
         loca.extend_from_slice(&offset_of(&glyf)?.to_be_bytes());
         if !glyphs.contains(&glyph) {
-            glyf.extend_from_slice(face.outline(glyph)?);
+            glyf.extend_from_slice(reads.outline(&face, glyph)?);
             while !glyf.len().is_multiple_of(4) {
                 glyf.push(0);
             }
@@ -575,10 +576,12 @@ impl<'a> Face<'a> {
     /// `used`, glyph 0, and every component a kept composite names, to any depth.
     ///
     /// Each glyph is expanded once, so a composite that names itself — which ADR 1411 finds
-    /// describes no outline — ends the walk rather than looping it.
+    /// describes no outline — ends the walk rather than looping it, and each entry's component
+    /// records are read under [`GlyfReads`], so the walk reads no more of `glyf` than it holds.
     fn closure(&self, used: &BTreeSet<u16>) -> Result<BTreeSet<u16>, Refusal> {
         let mut kept = BTreeSet::new();
         let mut pending: Vec<u16> = used.iter().copied().chain([0]).collect();
+        let mut reads = GlyfReads::of(self);
         while let Some(glyph) = pending.pop() {
             if glyph >= self.count {
                 return Err(Refusal::Malformed("glyf"));
@@ -586,7 +589,7 @@ impl<'a> Face<'a> {
             if !kept.insert(glyph) {
                 continue;
             }
-            for (_, component) in components(self.outline(glyph)?)? {
+            for (_, component) in components(reads.outline(self, glyph)?)? {
                 if !kept.contains(&component) {
                     pending.push(component);
                 }
@@ -605,9 +608,10 @@ impl<'a> Face<'a> {
         let mut glyf = Vec::new();
         let mut loca = Vec::with_capacity(glyphs.len().saturating_add(1).saturating_mul(4));
         let mut hmtx = Vec::with_capacity(glyphs.len().saturating_mul(4));
+        let mut reads = GlyfReads::of(self);
         for old in glyphs.keys() {
             loca.extend_from_slice(&offset_of(&glyf)?.to_be_bytes());
-            let mut bytes = self.outline(*old)?.to_vec();
+            let mut bytes = reads.outline(self, *old)?.to_vec();
             for (at, component) in components(&bytes)? {
                 let renumbered = glyphs.get(&component).ok_or(Refusal::Malformed("glyf"))?;
                 bytes
@@ -666,6 +670,42 @@ impl<'a> Face<'a> {
             }
         }
         Ok(out)
+    }
+}
+
+/// What one pass of a writer has read of `glyf` through `loca`, held to what `glyf` holds.
+///
+/// ISO/IEC 14496-22 states `loca`'s offsets in ascending order and a glyph's data as running from
+/// its own offset to the next glyph's, so the glyphs of a conforming face occupy disjoint ranges of
+/// `glyf` and any set of them reads at most `glyf`'s length. A pass that reads past that length has
+/// therefore read some bytes twice, through ranges that overlap or repeat, and is refused as a
+/// malformed `loca` (ADR 8741). Without the bound, a face whose every other `loca` entry spans the
+/// whole table had one pass copy it once per glyph it kept (review 2492's U11). A face whose
+/// ranges overlap but whose kept glyphs read no more than `glyf` holds is still written, as it was:
+/// the bound refuses the amplification, not the overlap.
+struct GlyfReads {
+    /// The bytes of `glyf` this pass may still read.
+    left: usize,
+}
+
+impl GlyfReads {
+    /// A pass over `face`, which may read its whole `glyf` once.
+    fn of(face: &Face<'_>) -> Self {
+        Self {
+            left: face.glyf.len(),
+        }
+    }
+
+    /// [`Face::outline`], charged to this pass.
+    fn outline<'a>(&mut self, face: &Face<'a>, glyph: u16) -> Result<&'a [u8], Refusal> {
+        let entry = face.outline(glyph)?;
+        self.left = self
+            .left
+            .checked_sub(entry.len())
+            .ok_or(Refusal::Malformed("loca"))?;
+        #[cfg(test)]
+        GLYF_BYTES_READ.with(|read| read.set(read.get().saturating_add(entry.len())));
+        Ok(entry)
     }
 }
 
@@ -1214,4 +1254,97 @@ mod tests {
             "a face of no glyphs has no .notdef"
         );
     }
+
+    /// A simple glyph of `length` bytes, its instructions the padding: one contour of three
+    /// on-curve points, as [`simple`].
+    fn long_simple(length: usize) -> Vec<u8> {
+        let instructions = length.saturating_sub(simple(1).len());
+        let mut glyph = vec![0, 1, 0, 0, 0, 0, 0, 1, 0, 10];
+        glyph.extend_from_slice(&2u16.to_be_bytes());
+        glyph.extend_from_slice(&u16::try_from(instructions).expect("small").to_be_bytes());
+        glyph.resize(glyph.len().saturating_add(instructions), 0);
+        glyph.extend_from_slice(&[0x01, 0x01, 0x01, 0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 0]);
+        glyph
+    }
+
+    /// Review 2492's U11: a face of `count` glyphs whose `loca` alternates between the start and
+    /// the end of a `glyf` holding one glyph of `length` bytes, so every even glyph's range is the
+    /// whole table and every odd glyph's descends.
+    fn overlapping_face(count: u16, length: usize) -> Vec<u8> {
+        let mut glyphs = vec![long_simple(length)];
+        glyphs.resize(usize::from(count), Vec::new());
+        let mut program = face(&glyphs, 0);
+        let tables = sfnt_tables(&program).expect("a directory");
+        let (loca, _) = tables[b"loca".as_slice()];
+        let (_, glyf_length) = tables[b"glyf".as_slice()];
+        let end = u16::try_from(glyf_length / 2).expect("small");
+        for index in 0..=usize::from(count) {
+            let entry = if index % 2 == 0 { 0 } else { end };
+            let at = loca.saturating_add(index.saturating_mul(2));
+            program[at..at.saturating_add(2)].copy_from_slice(&entry.to_be_bytes());
+        }
+        program
+    }
+
+    /// The bytes of `glyf` the writers read while `write` runs on this thread.
+    fn glyf_bytes_read<T>(write: impl FnOnce() -> T) -> (T, usize) {
+        let before = super::GLYF_BYTES_READ.with(std::cell::Cell::get);
+        let written = write();
+        let after = super::GLYF_BYTES_READ.with(std::cell::Cell::get);
+        (written, after.saturating_sub(before))
+    }
+
+    /// Review 2492's U11, in the subsetter: every even glyph of 2^9 kept, each `loca` range the
+    /// whole 4 KiB `glyf`. One pass reads the table 2^8 times over without the bound — 1 MiB
+    /// from a 4 KiB table — and is refused once it has read the table's length (ADR 8741).
+    #[test]
+    fn a_subset_through_overlapping_loca_ranges_reads_glyf_once() {
+        const LENGTH: usize = 4096;
+        let program = overlapping_face(1 << 9, LENGTH);
+        let used: BTreeSet<u16> = (0..1 << 9).step_by(2).collect();
+        let (written, read) = glyf_bytes_read(|| for_embedding(&program, &used));
+        assert!(
+            matches!(written, Err(Refusal::Malformed("loca"))),
+            "refused by name, not {written:?}"
+        );
+        assert!(read <= LENGTH, "{read} bytes read of a {LENGTH}-byte glyf");
+    }
+
+    /// U11 in [`with_glyphs_emptied`], which reads every glyph it does not empty.
+    #[test]
+    fn emptying_glyphs_through_overlapping_loca_ranges_reads_glyf_once() {
+        const LENGTH: usize = 4096;
+        let program = overlapping_face(1 << 9, LENGTH);
+        let odd: BTreeSet<u16> = (1..1 << 9).step_by(2).collect();
+        let (written, read) = glyf_bytes_read(|| with_glyphs_emptied(&program, &odd));
+        assert!(
+            matches!(written, Err(Refusal::Malformed("loca"))),
+            "refused by name, not {written:?}"
+        );
+        assert!(read <= LENGTH, "{read} bytes read of a {LENGTH}-byte glyf");
+    }
+
+    /// The control: a conforming face's subset reads each kept glyph once, twice in all (the
+    /// closure's walk and the rebuild), and is written.
+    #[test]
+    fn a_conforming_subset_reads_each_kept_glyph_once_a_pass() {
+        let mut glyphs: Vec<Vec<u8>> = (0..6).map(simple).collect();
+        glyphs.push(composite(&[2, 4]));
+        let program = face(&glyphs, 0);
+        let (written, read) = glyf_bytes_read(|| for_embedding(&program, &BTreeSet::from([6, 1])));
+        assert!(written.is_ok(), "{written:?}");
+        // `face` pads each entry to an even length, and `loca` places the padding in it.
+        let kept: usize = [0, 1, 2, 4, 6]
+            .iter()
+            .map(|glyph: &usize| glyphs[*glyph].len().next_multiple_of(2))
+            .sum();
+        assert_eq!(read, kept * 2);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes of `glyf` read under [`GlyfReads`] on this thread: the instrument U11's tests
+    /// count with (ADR 7885).
+    static GLYF_BYTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
