@@ -74,6 +74,7 @@ impl Viewer {
             }
             hold => hold,
         };
+        let (hold, bytes) = retry_of(hold, bytes);
         let limits = hold
             .as_ref()
             .map_or(pdf_syntax::Limits::DEFAULT, |hold| hold.locked.limits);
@@ -83,11 +84,24 @@ impl Viewer {
                 if let Some(hold) = &hold {
                     match hold.locked.place(&mut open) {
                         Ok(note) => placed = Some(note),
+                        // A collection's child with no pages leaves the container open under
+                        // this name, so what is owed is a sentence about it, not a failure to
+                        // open the document that is open.
                         Err(reason) => {
-                            events.push(Event::OpenFailed {
-                                document: id,
-                                reason,
-                            });
+                            events.push(
+                                if matches!(hold.locked.held, crate::interact::Held::Initial(_)) {
+                                    Event::Reported {
+                                        document: id,
+                                        page: None,
+                                        notes: vec![reason],
+                                    }
+                                } else {
+                                    Event::OpenFailed {
+                                        document: id,
+                                        reason,
+                                    }
+                                },
+                            );
                             return;
                         }
                     }
@@ -603,4 +617,19 @@ fn said_after_drawing(
         page: Some(page),
         notes,
     });
+}
+
+/// What a retry opens, and whether the hold it answers still stands.
+///
+/// The host's bytes, save for a collection's initial document, whose bytes no host has: the host
+/// re-sends the container, and the child kept in the hold is what opens. Bytes that are not the
+/// container are another open under the same name, and end the hold (ADR 8759).
+fn retry_of(hold: Option<super::Hold>, bytes: FileBytes) -> (Option<super::Hold>, FileBytes) {
+    match hold {
+        Some(hold) => match hold.locked.retried_with(&bytes) {
+            Some(retried) => (Some(hold), retried),
+            None => (None, bytes),
+        },
+        None => (None, bytes),
+    }
 }

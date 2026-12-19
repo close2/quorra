@@ -367,7 +367,8 @@ pub(crate) fn open_action(open: &mut Open) -> Option<Outcome> {
 /// "empty preview window" the panel draws. Where the named document cannot be presented — a stream
 /// that does not decode, a file that is not a PDF, a payload under a security handler this program
 /// does not have, which is §7.6.7's wrapper case — the container's pages stay and the outcome
-/// carries the sentence saying why (trap 5).
+/// carries the sentence saying why (trap 5). A named document that asks for §7.6.4.1's password
+/// is held instead, as a file a link names is, and presented once the retry brings one (ADR 8759).
 pub(crate) fn initial_document(open: &Open) -> Option<Outcome> {
     use pdf_model::collection::{Collection, Initial};
 
@@ -415,26 +416,72 @@ pub(crate) fn initial_document(open: &Open) -> Option<Outcome> {
     };
     // The container's bounds, for `pdf_model::action`'s reason about a child: a document reached
     // inside a file is held to the bounds of the file a person opened.
-    let child = match Document::open_with_limits(bytes.to_vec(), open.document.limits()) {
+    let limits = open.document.limits();
+    let bytes = pdf_syntax::FileBytes::from(bytes.to_vec());
+    let child = match Document::open_with_limits(bytes.clone(), limits) {
         Ok(child) => child,
+        // §7.6.4.1: "If this authentication attempt fails, the interactive PDF processor should
+        // prompt for a password." The child is a document this program can read once a person
+        // supplies one, which is the remote jump's reason for holding rather than declining, so
+        // it is held the same way and asked about under the container's name; the container's
+        // pages stay shown until the answer comes, and stay if it never does (ADR 8759).
+        Err(pdf_syntax::SyntaxError::PasswordRequired) => {
+            outcome.notes.push(format!(
+                "§12.3.5.1 presents {which} first, and it asks for a password (§7.6.4.1); the \
+                 container's own pages are shown until one is given"
+            ));
+            outcome.locked = Some(Box::new(Locked {
+                held: Held::Initial(InitialDocument {
+                    which,
+                    bytes,
+                    container: Arc::clone(&open.document),
+                }),
+                limits,
+            }));
+            return Some(outcome);
+        }
         Err(error) => {
             cannot(&error.to_string());
             return Some(outcome);
         }
     };
     let mut replacement = Open::around_shared(Arc::new(child));
-    if replacement.page_count == 0 {
-        cannot("it has no pages");
-        return Some(outcome);
+    match present_initial(&which, &open.document, &mut replacement) {
+        Ok(note) => {
+            outcome.notes.push(note);
+            outcome.replacement = Some(Box::new(replacement));
+        }
+        Err(why) => outcome.notes.push(why),
     }
-    replacement.parents = vec![Arc::clone(&open.document)];
-    outcome.notes.push(format!(
+    Some(outcome)
+}
+
+/// Makes a collection's child that has been read the document presented first, or says why not.
+///
+/// One function for the child opened at once and the child opened after §7.6.4.1's prompt, so
+/// that the two cannot come to disagree about what presenting it means — which is
+/// [`place_remote`]'s reason one route over.
+///
+/// # Errors
+///
+/// The sentence that keeps the container's pages: a child with no pages.
+fn present_initial(
+    which: &str,
+    container: &Arc<Document>,
+    replacement: &mut Open,
+) -> Result<String, String> {
+    if replacement.page_count == 0 {
+        return Err(format!(
+            "§12.3.5.1 presents {which} first, and it cannot be presented: it has no pages; the \
+             container's own pages are shown"
+        ));
+    }
+    replacement.parents = vec![Arc::clone(container)];
+    Ok(format!(
         "presenting {which} first, {} page(s), as §12.3.5.1's /D asks; the collection's panel \
          lists the rest",
         replacement.page_count
-    ));
-    outcome.replacement = Some(Box::new(replacement));
-    Some(outcome)
+    ))
 }
 
 /// Whether a dictionary is one of §12.4.3's article threads.
@@ -1632,6 +1679,24 @@ pub(crate) enum Held {
     Thread(ThreadJump),
     /// §12.7.8's named pages, whose Table 253 `/F` — the file named here — asked.
     NamedPage(String),
+    /// §12.3.5.1's document presented first, which the collection a host opened embeds.
+    Initial(InitialDocument),
+}
+
+/// A collection's initial document that asked for §7.6.4.1's password, held with its bytes.
+///
+/// The bytes are the container's embedded file stream, decoded, and kept here because no host has
+/// them: a host holds the file it opened, which is the container. Its retry therefore re-sends
+/// the container under the container's name, and that is what lets the retry be told from any
+/// other open of the same name (ADR 8759).
+#[derive(Debug)]
+pub(crate) struct InitialDocument {
+    /// How the notes name the child: `/D`'s entry, or the first item of the panel's order.
+    which: String,
+    /// The child's bytes, decoded out of the container.
+    bytes: pdf_syntax::FileBytes,
+    /// The container, which becomes the child's one parent once it opens.
+    container: Arc<Document>,
 }
 
 impl Locked {
@@ -1644,16 +1709,43 @@ impl Locked {
         !matches!(self.held, Held::NamedPage(_))
     }
 
+    /// The bytes a retry opens, given the bytes a host sent with it, or `None` where what the host
+    /// sent is not a retry of this hold.
+    ///
+    /// For a file a document named, the host's bytes are the file: the host was supplied it and
+    /// re-sends it. For a collection's initial document they are the container's, the one file
+    /// the host has, so they are compared with the container and the child's kept bytes are what
+    /// open; anything else sent under the container's name is a different open, which ends the
+    /// hold rather than being answered with the child (ADR 8759).
+    pub(crate) fn retried_with(
+        &self,
+        sent: &pdf_syntax::FileBytes,
+    ) -> Option<pdf_syntax::FileBytes> {
+        let Held::Initial(initial) = &self.held else {
+            return Some(sent.clone());
+        };
+        let container = initial.container.bytes();
+        let same = sent.same(container)
+            || (sent.len() == container.len()
+                && sent.read(0..sent.len()) == container.read(0..container.len()));
+        same.then(|| initial.bytes.clone())
+    }
+
     /// What the host supplied the file for, which is also what it declines the file under.
     ///
     /// `Command::Supply` with no bytes is a host's one way of saying a file will not be given,
     /// and a prompt a person cancels is that answer arriving late: the file was supplied, and
     /// then the one thing that would have made it readable was not (ADR 1345).
-    pub(crate) const fn purpose(&self) -> Purpose {
+    ///
+    /// `None` for a collection's initial document, which no host was asked to supply: a prompt
+    /// cancelled for it leaves the container showing, which is already what is shown, and the
+    /// hold ends with the next open of any name (ADR 8759).
+    pub(crate) const fn purpose(&self) -> Option<Purpose> {
         match &self.held {
-            Held::Remote(remote) => purpose_of(remote.act),
-            Held::Thread(_) => Purpose::ThreadDocument,
-            Held::NamedPage(_) => Purpose::NamedPage,
+            Held::Remote(remote) => Some(purpose_of(remote.act)),
+            Held::Thread(_) => Some(Purpose::ThreadDocument),
+            Held::NamedPage(_) => Some(Purpose::NamedPage),
+            Held::Initial(_) => None,
         }
     }
 
@@ -1670,6 +1762,9 @@ impl Locked {
             Held::NamedPage(file) => Err(format!(
                 "named page: {file} is drawn into the document that named it, not shown"
             )),
+            Held::Initial(initial) => {
+                present_initial(&initial.which, &initial.container, replacement)
+            }
         }
     }
 }
@@ -2026,6 +2121,11 @@ pub(crate) fn withdraw(open: &mut Open, locked: &Locked) -> Outcome {
             }
             request_named_page(open, &mut outcome);
         }
+        Held::Initial(initial) => outcome.notes.push(format!(
+            "{} was not opened, because the password it asks for was not given (§7.6.4.1); the \
+             container's own pages are shown",
+            initial.which
+        )),
     }
     outcome
 }

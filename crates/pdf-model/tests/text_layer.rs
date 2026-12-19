@@ -71,6 +71,24 @@ fn off_layer_text_page() -> Vec<u8> {
 /// A one-page document over the standard 14 Helvetica as `/F1`: `catalog` and `resources` are
 /// added to the catalog and the page's resources, and `extra` are objects 6 onwards.
 fn text_page(catalog: &str, resources: &str, content: &str, extra: &[String]) -> Vec<u8> {
+    page_in_font(
+        catalog,
+        resources,
+        content,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        extra,
+    )
+}
+
+/// A one-page document whose `/F1` is the font dictionary `font`, object 5; `extra` are
+/// objects 6 onward.
+fn page_in_font(
+    catalog: &str,
+    resources: &str,
+    content: &str,
+    font: &str,
+    extra: &[String],
+) -> Vec<u8> {
     let mut objects = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -82,8 +100,7 @@ fn text_page(catalog: &str, resources: &str, content: &str, extra: &[String]) ->
             "<< /Length {} >>\nstream\n{content}\nendstream",
             content.len()
         ),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-            .to_owned(),
+        font.to_owned(),
     ];
     objects.extend_from_slice(extra);
     let mut pdf = String::from("%PDF-1.7\n");
@@ -310,4 +327,59 @@ fn text_on_a_layer_that_is_off_is_read_back_and_placed_but_not_drawn() {
             .all(|placed| placed.presence == Presence::HiddenByOptionalContent),
         "every hidden code says so"
     );
+}
+
+/// A Type 3 font stating `bbox` under `/FontMatrix [0.001 0 0 0.001 0 0]`, with one glyph `a`
+/// that paints nothing, shown at 20 points from (100, 400); the first placement's lowest and
+/// highest y.
+fn type3_reach(bbox: &str) -> (f32, f32) {
+    let font = format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox {bbox} /FontMatrix [0.001 0 0 0.001 0 0] \
+         /CharProcs << /a 7 0 R >> /Encoding 6 0 R /FirstChar 97 /LastChar 97 /Widths [500] >>"
+    );
+    let extra = [
+        "<< /Type /Encoding /Differences [97 /a] >>".to_owned(),
+        "<< /Length 8 >>\nstream\n500 0 d0\nendstream".to_owned(),
+    ];
+    let bytes = page_in_font("", "", "BT /F1 20 Tf 100 400 Td (a) Tj ET", &font, &extra);
+    let document = Document::open(bytes).expect("the document opens");
+    let interpretation = page(&document, 0);
+    let placed = interpretation
+        .text_layer
+        .first()
+        .expect("the glyph is placed");
+    let ys = [
+        placed.quad[1],
+        placed.quad[3],
+        placed.quad[5],
+        placed.quad[7],
+    ];
+    let low = ys.iter().copied().fold(f32::INFINITY, f32::min);
+    let high = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    (low - 400.0, high - 400.0)
+}
+
+#[test]
+fn a_type3_glyphs_box_reaches_as_far_as_its_font_bbox() {
+    // ISO 32000-2 §9.6.4 Table 110 requires `/FontBBox` of a Type 3 font, "expressed in the glyph
+    // coordinate system"; `/FontMatrix` carries it to text space. [0 -200 500 700] at 0.001 and
+    // 20 points reaches -200 × 0.001 × 20 = -4 below the baseline and 700 × 0.001 × 20 = 14 above
+    // it, where the em box gave 0 and 20.
+    let (low, high) = type3_reach("[0 -200 500 700]");
+    assert!((low + 4.0).abs() < 1e-3, "reaches {low} below, not -4");
+    assert!((high - 14.0).abs() < 1e-3, "reaches {high} above, not 14");
+    // §7.9.5: a rectangle is "any two diagonally opposite corners", so the corners in the
+    // other order state the same box.
+    let (low, high) = type3_reach("[500 700 0 -200]");
+    assert!((low + 4.0).abs() < 1e-3 && (high - 14.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_type3_font_bbox_of_four_zeros_says_nothing_of_its_reach() {
+    // Table 110: "If all four elements of the rectangle are zero, a PDF processor shall make no
+    // assumptions about glyph sizes based on the font bounding box." The em box stands, as a
+    // documented choice (`Type3Font::extent`): one em above the baseline, nothing below.
+    let (low, high) = type3_reach("[0 0 0 0]");
+    assert!(low.abs() < 1e-3, "reaches {low} below, not 0");
+    assert!((high - 20.0).abs() < 1e-3, "reaches {high} above, not 20");
 }

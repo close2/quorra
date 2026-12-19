@@ -36,6 +36,10 @@ pub enum Event {
     /// The host prompts and sends [`crate::Command::Open`] again with what it was told. The
     /// viewer keeps nothing in the meantime — an unopened document is not an open one — so a
     /// host that never asks has simply not opened a file.
+    ///
+    /// Raised also about a collection the host opened whose §12.3.5.1 initial document asks for
+    /// a password: the container stays open under this name, and the same retry — this name, the
+    /// container's bytes, the password — presents the child in its place (ADR 8759).
     PasswordRequired {
         /// The identity the host gave it.
         document: DocumentId,

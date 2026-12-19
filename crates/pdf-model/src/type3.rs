@@ -46,7 +46,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pdf_render::Transform;
+use pdf_render::{Point, Transform};
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
 /// What is known about a `/CharProcs` dictionary the file states only in part.
@@ -201,6 +201,9 @@ pub enum Type3Error {
 pub struct Type3Font {
     /// `/FontMatrix`, which Table 110 defines as "mapping glyph space to text space".
     font_matrix: Transform,
+    /// `/FontBBox`, in glyph space, with its corners put in order (§7.9.5); `None` where the
+    /// entry is absent, unreadable, or all four zero. See [`Type3Font::extent`].
+    font_bbox: Option<[f32; 4]>,
     /// What each code is named, from `/Encoding` (§9.6.5.3).
     ///
     /// A [`Name`] rather than a `String`, because §9.6.4's step b) looks this up in
@@ -333,6 +336,7 @@ impl Type3Font {
 
         Ok(Self {
             font_matrix,
+            font_bbox: font_bbox(document, dict),
             encoding,
             char_procs,
             char_procs_damage,
@@ -369,6 +373,7 @@ impl Type3Font {
         let (first_char, widths) = widths(document, dict);
         Some(Self {
             font_matrix,
+            font_bbox: font_bbox(document, dict),
             encoding: BTreeMap::new(),
             char_procs: Dictionary::new(),
             char_procs_damage: None,
@@ -480,6 +485,40 @@ impl Type3Font {
     #[must_use]
     pub fn font_matrix(&self) -> Transform {
         self.font_matrix
+    }
+
+    /// How far this font's glyphs reach above and below the baseline, in text space at unit
+    /// size: `(ascent, descent)`, the reach a glyph's box in the text layer is given.
+    ///
+    /// ISO 32000-2 §9.6.4 Table 110 requires `/FontBBox` of a Type 3 font, "expressed in the
+    /// glyph coordinate system", and it is the font's own statement of where its marks fall;
+    /// `/FontMatrix` carries it into text space. Table 120's `/Ascent` and `/Descent` are not
+    /// required of a Type 3 font, so the box is the one statement of reach the file is bound
+    /// to make. The four corners are carried, and the highest and lowest taken, so a matrix
+    /// that shears or turns glyph space still yields the box's reach.
+    ///
+    /// The same row:
+    ///
+    /// > If all four elements of the rectangle are zero, a PDF processor shall make no
+    /// > assumptions about glyph sizes based on the font bounding box.
+    ///
+    /// So a box of four zeros, like an absent or unreadable one, gives the em box, one em above
+    /// the baseline and nothing below — a documented choice, since the file then states no
+    /// reach at all.
+    #[must_use]
+    pub fn extent(&self) -> (f32, f32) {
+        let Some([left, bottom, right, top]) = self.font_bbox else {
+            return (1.0, 0.0);
+        };
+        let heights = [(left, bottom), (right, bottom), (right, top), (left, top)]
+            .map(|(x, y)| self.font_matrix.apply(Point::new(x, y)).y);
+        let ascent = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let descent = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        if ascent.is_finite() && descent.is_finite() && ascent > descent {
+            (ascent, descent)
+        } else {
+            (1.0, 0.0)
+        }
     }
 
     /// The resources a glyph description's operators name, in the order §7.8.3 searches.
@@ -675,6 +714,28 @@ fn char_procs(
         damaged.entries,
         Some((damaged.stopped_at, damaged.error.to_string())),
     ))
+}
+
+/// `/FontBBox` read as §7.9.5's rectangle: "any two diagonally opposite corners", put in the
+/// order lower-left, upper-right. `None` where the entry is not four numbers, or where all
+/// four are zero, which Table 110 says states nothing about glyph sizes.
+fn font_bbox(document: &Document, dict: &Dictionary) -> Option<[f32; 4]> {
+    let entry = document.get_key(dict, "FontBBox");
+    let values: Vec<f32> = entry
+        .as_array()?
+        .iter()
+        .map(|item| document.resolve(item))
+        .filter_map(|item| item.as_number())
+        .map(narrow)
+        .collect();
+    // not a repair: nothing is drawn from the box. It bounds the text layer's quadrilaterals only,
+    // and where it is not four numbers that extent is the em box, this reader's documented choice
+    // for a font that states none (ADR 8758).
+    let [x0, y0, x1, y1] = <[f32; 4]>::try_from(values).ok()?;
+    if [x0, y0, x1, y1].iter().all(|value| *value == 0.0) {
+        return None;
+    }
+    Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
 }
 
 /// Reads `/FontMatrix`, which Table 110 requires and this does not invent.
@@ -932,6 +993,7 @@ mod tests {
     fn a_width_is_read_through_the_font_matrix() {
         let unit = Type3Font {
             font_matrix: Transform::new(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            font_bbox: None,
             encoding: BTreeMap::new(),
             char_procs: Dictionary::default(),
             char_procs_damage: None,
@@ -960,6 +1022,7 @@ mod tests {
     fn a_code_beyond_one_byte_takes_no_name() {
         let font = Type3Font {
             font_matrix: Transform::new(0.001, 0.0, 0.0, 0.001, 0.0, 0.0),
+            font_bbox: None,
             encoding: BTreeMap::from([(0, Name::new(&b"A"[..]))]),
             char_procs: Dictionary::default(),
             char_procs_damage: None,

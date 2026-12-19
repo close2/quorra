@@ -2097,6 +2097,15 @@ pub(crate) const MAX_CODES: usize = 1 << 14;
 /// long for its box is the document's arrangement, not a gap in this crate.
 pub(crate) const MIN_AUTO_SIZE: f32 = 1.0;
 
+/// The smallest size an auto-sized list box is given by the number of its rows.
+///
+/// ISO 32000-2 §12.7.4.3 leaves the auto-size to "an implementation dependent function", so this
+/// number is a choice and not a reading: half the conventional twelve-point body size, the
+/// smallest at which a row of an option list is still read as text at a page's natural size
+/// rather than as a rule. Below it a list box shows fewer of its options rather than smaller ones
+/// (see `auto_size`). A box too narrow for its longest option is still sized below it by width.
+pub(crate) const LIST_BOX_FLOOR: f32 = 6.0;
+
 /// How many halvings the auto-size search makes.
 ///
 /// Twenty steps take the interval from the box's height to under a millionth of a point, which
@@ -3082,7 +3091,27 @@ impl Measure<'_> {
 /// somewhere better — [`crate::appearance`] lays out the options **from `/TI` onward**, so the
 /// run measured here already *is* the window a producer scrolled to, and fitting it to the box
 /// is fitting the visible options. Trap 1's rule applied to a rule rather than to a defect.
+///
+/// **That answer holds only while the options from `/TI` on are few enough to be read at the size
+/// that fits them all**, and a long list is not: sixty options in a 100-point box fit at about a
+/// point and a half, which draws lines rather than a list (review 2332, M06). So a list box is
+/// never sized below [`LIST_BOX_FLOOR`] by the number of its rows: below it, the size is the
+/// largest at which every option's width and one row's height fit, up to the floor, and the rows
+/// past the box's foot fall outside the clip the stream opens — the window §12.7.5.4's
+/// scrolling list is, showing the options from `/TI` that fit. The widths still bind, so a box
+/// too narrow for its longest option at the floor is sized by its width, as every other shape is.
 fn auto_size(measure: &Measure, codes: &[Placed], stack: Stack) -> f32 {
+    let fitting_every_row = largest_fit(measure, codes, stack, None);
+    if !matches!(stack.shape, Shape::ListBox) || fitting_every_row >= LIST_BOX_FLOOR {
+        return fitting_every_row;
+    }
+    largest_fit(measure, codes, stack, Some(1)).min(LIST_BOX_FLOOR)
+}
+
+/// The largest size, found by halving, at which `codes` fit the box: every line's width within
+/// its room, and the height of `rows` lines — every line where `rows` is `None` — within the
+/// box's height.
+fn largest_fit(measure: &Measure, codes: &[Placed], stack: Stack, rows: Option<usize>) -> f32 {
     let fits = |size: f32| {
         let lines = match stack.shape {
             Shape::Multiline => wrap(measure, codes, size, stack),
@@ -3096,7 +3125,8 @@ fn auto_size(measure: &Measure, codes: &[Placed], stack: Stack) -> f32 {
         let held = lines.iter().enumerate().all(|(index, line)| {
             measure.width(line_codes(codes, line), size) <= stack.at(size, lines.len(), index).1
         });
-        held && size * LINE_HEIGHT * count(lines.len()) <= stack.room.height()
+        let tall = rows.map_or(lines.len(), |rows| rows.min(lines.len()));
+        held && size * LINE_HEIGHT * count(tall) <= stack.room.height()
     };
 
     // The box's height is an upper bound on any size that can fit in it, whatever the text.

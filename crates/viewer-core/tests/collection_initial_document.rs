@@ -62,6 +62,11 @@ fn stream(body: &[u8]) -> Vec<u8> {
 /// A one-page collection holding `a.pdf` (three pages) and `notes.txt`, with `initial` as the
 /// collection dictionary's `/D` entry; `files` false leaves the `/EmbeddedFiles` tree empty.
 fn collection(initial: &str, files: bool) -> Vec<u8> {
+    collection_holding(initial, files, &plain(3))
+}
+
+/// [`collection`] with `a.pdf`'s bytes given.
+fn collection_holding(initial: &str, files: bool, child: &[u8]) -> Vec<u8> {
     let names = if files {
         "(a.pdf) 5 0 R (notes.txt) 7 0 R"
     } else {
@@ -75,7 +80,7 @@ fn collection(initial: &str, files: bool) -> Vec<u8> {
         .into_bytes(),
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
-        stream(&plain(3)),
+        stream(child),
         b"<< /Type /Filespec /F (a.pdf) /UF (a.pdf) /EF << /F 4 0 R >> >>".to_vec(),
         stream(b"not a PDF"),
         b"<< /Type /Filespec /F (notes.txt) /UF (notes.txt) /EF << /F 6 0 R >> >>".to_vec(),
@@ -168,4 +173,89 @@ fn a_d_naming_a_file_that_is_not_a_pdf_keeps_the_container_and_says_so() {
             .any(|note| note.contains("notes.txt") && note.contains("cannot be presented")),
         "the window says why: {notes:?}"
     );
+}
+
+/// An initial document that asks for §7.6.4.1's password is asked about under the container's
+/// name, and presented once the host's retry brings the password with the container it opened.
+///
+/// §7.6.4.1: "If this authentication attempt fails, the interactive PDF processor should prompt
+/// for a password." The wrong answers this names: a note that the child "cannot be presented"
+/// where a prompt is owed, a retry that reopens the container, a wrong password that ends the
+/// hold, and a different file sent under the same name answered with the child (ADR 8759). The
+/// child is pdf.js's `issue6010_1.pdf`, one page under the user password `abc`, so the test is
+/// skipped where that checkout is absent, as `remote_go_to.rs`'s is.
+#[test]
+fn an_initial_document_that_asks_for_a_password_is_asked_about() {
+    let Ok(locked) = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../doc/pdf.js/test/pdfs/issue6010_1.pdf"),
+    ) else {
+        return;
+    };
+    let container = collection_holding("/D (a.pdf)", true, &locked);
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let open = |viewer: &mut Viewer, bytes: &[u8], password: Option<&str>| -> Vec<Event> {
+        viewer
+            .handle(Command::Open {
+                id: DOCUMENT,
+                bytes: bytes.to_vec().into(),
+                password: password.map(|typed| typed.to_owned().into()),
+                fragment: None,
+            })
+            .collect()
+    };
+    let said = |events: &[Event]| -> Vec<String> {
+        events
+            .iter()
+            .flat_map(|event| match event {
+                Event::Reported { notes, .. } => notes.clone(),
+                _ => Vec::new(),
+            })
+            .collect()
+    };
+    let asked = |events: &[Event]| {
+        events.iter().any(
+            |event| matches!(event, Event::PasswordRequired { document } if *document == DOCUMENT),
+        )
+    };
+
+    let first = open(&mut viewer, &container, None);
+    assert!(asked(&first), "a prompt is owed: {:?}", said(&first));
+    assert!(
+        said(&first)
+            .iter()
+            .any(|note| note.contains("\"a.pdf\"") && note.contains("asks for a password")),
+        "{:?}",
+        said(&first)
+    );
+    assert!(
+        !said(&first)
+            .iter()
+            .any(|note| note.contains("cannot be presented")),
+        "a document that wants a password is not one this reader cannot read"
+    );
+
+    let wrong = open(&mut viewer, &container, Some("wrong"));
+    assert!(asked(&wrong), "a wrong password is asked about again");
+
+    let right = open(&mut viewer, &container, Some("abc"));
+    assert!(
+        said(&right)
+            .iter()
+            .any(|note| note
+                .contains("presenting the collection's initial document \"a.pdf\" first")),
+        "the child is presented, not the container reopened: {:?}",
+        said(&right)
+    );
+
+    // Another file sent under the container's name is that file, and the hold it ends is not
+    // answered with the child.
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    open(&mut viewer, &container, None);
+    let other = open(&mut viewer, &plain(3), Some("abc"));
+    let shown = other.iter().rev().find_map(|event| match event {
+        Event::Opened { pages, .. } => Some(*pages),
+        _ => None,
+    });
+    assert_eq!(shown, Some(3), "{:?}", said(&other));
 }

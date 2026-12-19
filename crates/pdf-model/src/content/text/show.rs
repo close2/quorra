@@ -946,12 +946,13 @@ impl<'a> ShowString<'a> {
         // end: see `tally_glyph` for why it is not applied per code.
         let coverage = Coverage::default();
 
-        // Table 120's `/Ascent` and `/Descent`, which say how tall this font's line is. Read
-        // once per show operation: they are a property of the font. Table 120 requires neither
-        // of a Type 3 font, so its box is the em box.
+        // How far the font's glyphs reach above and below the baseline: Table 120's `/Ascent`
+        // and `/Descent` for a font program, and for a Type 3 font, of which Table 120 requires
+        // neither, Table 110's `/FontBBox` through its `/FontMatrix` (`Type3Font::extent`). Read
+        // once per show operation: it is a property of the font.
         let extent = match font {
             Font::Program(program) => program.extent(),
-            Font::Type3(_) => (1.0, 0.0),
+            Font::Type3(type3) => type3.extent(),
         };
         Self {
             font,

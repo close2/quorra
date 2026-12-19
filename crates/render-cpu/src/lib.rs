@@ -698,10 +698,6 @@ impl CpuRasterizer {
         // divided, and a serial third is a 3× ceiling however many strips the page grants.
         // Splitting a per-pixel pass changes no byte, which is why it needs no rule of its
         // own.
-        // Per-pixel and independent, so it is split across the same rows the strips used.
-        // Splitting a per-pixel pass changes no byte, which is why it needs no rule of its
-        // own; it is here because after the drawing is divided a serial pass over every pixel
-        // is what is left to bound the speed-up.
         let stride = (target.width as usize).saturating_mul(4).max(4);
         let area = pdf_render::page_area(list, target);
         // §14.11.2.1's clip, where the target is larger than the region the page's contents

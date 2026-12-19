@@ -509,7 +509,9 @@ The text inside the pair is `crates/pdf-model/src/variable_text.rs::lay_out`, re
 
 1. **The `/DA` string is read** (`variable_text.rs::DefaultAppearance`): `0 0 1 rg` is the colour,
    and `/Ti 12 Tf` the font and size, where the name "shall match a resource name in the Font
-   entry of the default resource dictionary". A size of zero would be auto-sized.
+   entry of the default resource dictionary". A size of zero would be auto-sized: the largest size
+   at which the text fits, and for a list box never below six points for the number of its rows,
+   so a long list shows fewer options rather than smaller ones (`variable_text.rs::auto_size`, ADR 8757).
 2. **The font is loaded once**, not once per field. `variable_text.rs::LayoutFonts` holds what one
    interpretation loaded (ADR 1956), at most `LayoutFonts::KEPT` of them, a font past those loaded
    and not kept. A font an earlier layout loaded is found first; one `/DR` names by reference is
@@ -564,7 +566,7 @@ flowchart TD
 `crates/pdf-model/src/content/font.rs`, `crates/viewer-core/src/open/interpretation.rs`,
 `crates/pdf-model/src/view.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-font/src/loading/findings.rs`, ADR 0112, ADR 1579, ADR 1604, ADR 1956, ADR 1974,
-ADR 6093 and ADR 6261. Redraw it when an edited value stops making the stored stream stale,
+ADR 6093, ADR 6261 and ADR 8757. Redraw it when an edited value stops making the stored stream stale,
 when the splice gives way to a whole reconstruction, when the layout's font cache moves, or when a
 toolkit host starts drawing the widget's appearance under its control.
 

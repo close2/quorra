@@ -26,7 +26,7 @@ impl Viewer {
         if bytes.is_none()
             && let Some(hold) = self
                 .locked
-                .take_if(|hold| hold.source == id && hold.locked.purpose() == purpose)
+                .take_if(|hold| hold.source == id && hold.locked.purpose() == Some(purpose))
         {
             self.withdraw(&hold, events);
             return;

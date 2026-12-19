@@ -1879,6 +1879,49 @@ fn auto_sizing_a_list_box_fits_the_options_the_top_index_shows() {
     );
 }
 
+/// A long auto-sized list box shows fewer of its options rather than smaller ones (review 2332,
+/// M06).
+///
+/// §12.7.4.3 leaves the size to "an implementation dependent function", and fitting every option
+/// from `/TI` on into the box sets sixty of them in a 100-point box at about a point and a half.
+/// The floor is this tree's choice (`variable_text::LIST_BOX_FLOOR`, six points), so what is
+/// derived here is only its consequence: each glyph's box is Helvetica's reach (Table 120's
+/// `/Ascent` 718 and `/Descent` -207 in the standard 14's metrics) times a size of at least six,
+/// about 5.5 points tall, and the first row laid out is still the one `/TI` names.
+#[test]
+fn an_auto_sized_list_box_of_many_options_stays_readable() {
+    let options = (0..60).fold(String::new(), |mut all, index| {
+        let _ = write!(all, "(Item{index}) ");
+        all
+    });
+    let bytes = pdf_with(
+        "",
+        &format!(
+            "<< /Type /Annot /Subtype /Widget /Rect [20 40 140 140] /F 4 /FT /Ch \
+             /T (choice) /DA (/Helv 0 Tf 0 g) /Opt [{options}] /TI 5 >>"
+        ),
+    );
+    let document = Document::open(bytes).expect("the fixture is a valid PDF");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let interpretation = pdf_model::interpret(&document, &page);
+    let first = interpretation
+        .text_layer
+        .first()
+        .expect("the options are laid out");
+    let tall = [first.quad[1], first.quad[3], first.quad[5], first.quad[7]];
+    let height = tall.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+        - tall.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(
+        height > 5.0,
+        "a row is {height} points tall, where the floor gives about 5.5"
+    );
+    assert!(
+        interpretation.text.starts_with("Item5"),
+        "the first row is the option /TI names: {:?}",
+        interpretation.text.get(..40)
+    );
+}
+
 /// What §12.7.5.4's options put on the page, and what the page says it could not do.
 ///
 /// The readback rather than the ink, because the question is *which* strings were laid out and
