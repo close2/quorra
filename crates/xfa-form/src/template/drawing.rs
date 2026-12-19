@@ -29,7 +29,7 @@ mod barcode;
 mod widget;
 pub use barcode::{Barcode, DataPrep, TextLocation};
 pub(crate) use widget::check_face;
-pub use widget::{Aspect, ImageContent, Mark, Shape, Transfer, Widget};
+pub use widget::{Aspect, Comb, ImageContent, Mark, Shape, Transfer, Widget};
 
 use super::geometry::{Margin, margin_of, measurement};
 use super::{Noted, Presence, note};

@@ -940,7 +940,7 @@ impl Draw {
                 .filter(|locale| !locale.trim().is_empty())
                 .map(str::to_owned),
             ui: kind.map(|kind| kind.local.to_string()),
-            widget: ui.and_then(|ui| super::Widget::of_ui(tree, ui, noted)),
+            widget: ui.and_then(|ui| super::Widget::of_ui(tree, ui, &element.children, noted)),
             barcode: ui
                 .and_then(|ui| tree.child(ui, "barcode"))
                 .and_then(|barcode| tree.get(barcode))

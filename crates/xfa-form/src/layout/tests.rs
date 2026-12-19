@@ -1355,31 +1355,177 @@ fn an_unfollowed_prototype_reference_is_declined_by_its_text() {
     );
 }
 
-/// Page 657: a comb presents a value one character to a cell between tines drawn from the
-/// border's bottom edge, which this layout does not draw; a field or a draw with a comb is
-/// declined by name, empty or not, since an empty comb still shows its tines (ADR 8694). The
-/// field's comb is a prototype's, reached through a `proto` (ADR 8693).
+/// The comb field `name` of `layout`: its widget frame, and its text's characters with where each
+/// starts across its widget's region.
+fn comb_of<'l>(
+    template: &Template,
+    layout: &'l Layout,
+    name: &str,
+) -> (&'l super::WidgetFrame, Vec<(String, f64)>) {
+    let field = named(template, layout, name);
+    let widget = field.widget.as_ref().expect("the widget is framed");
+    let runs = field
+        .text
+        .iter()
+        .map(|run| (run.text.clone(), run.x - widget.region.x))
+        .collect();
+    (widget, runs)
+}
+
+/// Page 657: a comb is "presented with vertical lines between the character positions", whose
+/// count `numberOfCells` "\[s]pecifies"; "\[e]ach tine of the comb is the full height of the field.
+/// Each tine's color and width is that defined for the widget border's third (bottom) edge." Eight
+/// cells across two inches are 18 points each; a character of the test metrics' 5 points is
+/// centred in its cell, 6.5 points in. The comb here is a prototype's, reached through a `proto`
+/// (ADR 8693), and a draw's comb is placed as a field's (ADR 8749).
 #[test]
-fn a_comb_is_declined_by_name() {
-    let (_, layout) = laid(
-        "<proto><field name=\"combed\"><ui><textEdit><comb numberOfCells=\"8\"/></textEdit></ui>\
-         </field></proto>\
+fn a_comb_places_one_character_to_each_cell_between_tines() {
+    let (template, layout) = laid(
+        "<proto><field name=\"combed\"><ui><textEdit><border><edge thickness=\"1pt\"/>\
+         <edge thickness=\"1pt\"/><edge thickness=\"2pt\"/></border><comb numberOfCells=\"8\"/>\
+         </textEdit></ui></field></proto>\
          <field name=\"F\" w=\"2in\" h=\"0.3in\" usehref=\".#som($template.#subform.combed)\">\
          <value><text>31121960</text></value></field>\
-         <field name=\"G\" w=\"2in\" h=\"0.3in\" usehref=\".#som($template.#subform.combed)\"/>\
-         <field name=\"H\" w=\"2in\" h=\"0.3in\"><ui><textEdit/></ui><value><text>x</text>\
-         </value></field>\
-         <draw name=\"D\" w=\"2in\" h=\"0.3in\"><ui><textEdit><comb/></textEdit></ui><value>\
-         <text>ab</text></value></draw>",
+         <draw name=\"D\" y=\"1in\" w=\"2in\" h=\"0.3in\"><ui><textEdit><comb numberOfCells=\"8\"/>\
+         </textEdit></ui><value><text>ab</text></value></draw>",
     );
-    let mut combed: Vec<_> = layout
+    assert!(
+        !layout
+            .declined
+            .iter()
+            .any(|remark| remark.what.contains("comb")),
+        "{:?}",
+        layout.declined
+    );
+    let (widget, runs) = comb_of(&template, &layout, "F");
+    let expected: Vec<_> = "31121960"
+        .chars()
+        .zip(0_u32..)
+        .map(|(c, cell)| (c.to_string(), 18.0 * f64::from(cell) + 6.5))
+        .collect();
+    assert_eq!(runs.len(), 8);
+    for ((text, x), (want, at)) in runs.iter().zip(&expected) {
+        assert!(text == want && near(*x, *at), "{runs:?}");
+    }
+    let baselines: Vec<f64> = named(&template, &layout, "F")
+        .text
+        .iter()
+        .map(|run| run.baseline)
+        .collect();
+    assert!(
+        baselines
+            .iter()
+            .all(|&baseline| near(baseline, baselines[0]))
+    );
+    let tines: Vec<f64> = widget.tines().iter().map(|x| x - widget.region.x).collect();
+    assert_eq!(tines.len(), 7);
+    assert!(
+        tines
+            .iter()
+            .zip(1_u32..)
+            .all(|(x, tine)| near(*x, 18.0 * f64::from(tine)))
+    );
+    let comb = widget.comb.expect("a comb");
+    assert_eq!(comb.cells, 8);
+    let tine = comb.tine.expect("the border's bottom edge");
+    assert!(near(tine.pen.thickness, 2.0));
+    let (_, drawn) = comb_of(&template, &layout, "D");
+    assert_eq!(drawn.len(), 2);
+    assert!(near(drawn[1].1, 18.0 + 6.5), "{drawn:?}");
+}
+
+/// Page 657: "When the value is 0 the XFA processor falls back upon the maxChars property of the
+/// associated text element. If that is also 0 or unspecified then the XFA processor draws one
+/// cell." Page 488 makes the comb "part of this border", so a widget that draws no border draws
+/// no tine, and its characters still take their cells (ADR 8749); an empty comb is still framed.
+#[test]
+fn a_comb_s_cells_fall_back_on_max_chars_and_then_one() {
+    let (template, layout) = laid(
+        "<field name=\"M\" w=\"2in\" h=\"0.3in\"><ui><textEdit><comb numberOfCells=\"0\"/>\
+         </textEdit></ui><value><text maxChars=\"4\">ab</text></value></field>\
+         <field name=\"O\" y=\"1in\" w=\"2in\" h=\"0.3in\"><ui><textEdit><comb/></textEdit></ui>\
+         <value><text/></value></field>\
+         <field name=\"E\" y=\"2in\" w=\"2in\" h=\"0.3in\"><ui><textEdit><border><edge/>\
+         </border><comb numberOfCells=\"6\"/></textEdit></ui></field>",
+    );
+    let (widget, runs) = comb_of(&template, &layout, "M");
+    assert_eq!(widget.comb.map(|comb| comb.cells), Some(4));
+    assert!(widget.comb.is_some_and(|comb| comb.tine.is_none()));
+    assert_eq!(widget.tines().len(), 3);
+    // Four cells of 36 points: the second character starts 36 + 15.5 in.
+    assert!(near(runs[1].1, 51.5), "{runs:?}");
+    let (one, _) = comb_of(&template, &layout, "O");
+    assert_eq!(one.comb.map(|comb| comb.cells), Some(1));
+    assert_eq!(one.tines(), []);
+    let field = named(&template, &layout, "E");
+    let empty = field.widget.as_ref().expect("the widget is framed");
+    assert_eq!(field.text, []);
+    assert_eq!(empty.tines().len(), 5);
+    assert!(empty.comb.is_some_and(|comb| comb.tine.is_some()));
+}
+
+/// Page 657: "the combining characters count as characters but do not contribute to the cell
+/// count": an acute accent sits in its letter's cell. Data longer than the cells "is preserved at
+/// the cost of a less than optimal appearance", so a sixth character takes a sixth cell of the
+/// same width past the widget's right edge (ADR 8749).
+#[test]
+fn a_combining_character_shares_its_base_s_cell_and_excess_runs_past_the_edge() {
+    let (template, layout) = laid(
+        "<field name=\"C\" w=\"2in\" h=\"0.3in\"><ui><textEdit><comb numberOfCells=\"4\"/>\
+         </textEdit></ui><value><text>e\u{301}x</text></value></field>\
+         <field name=\"X\" y=\"1in\" w=\"2in\" h=\"0.3in\"><ui><textEdit><comb numberOfCells=\"4\"/>\
+         </textEdit></ui><value><text>abcdef</text></value></field>",
+    );
+    let (_, runs) = comb_of(&template, &layout, "C");
+    let texts: Vec<_> = runs.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(texts, ["e\u{301}", "x"]);
+    // The accented letter advances 10 points in the test metrics: (36 - 10) / 2 into cell 0.
+    assert!(
+        near(runs[0].1, 13.0) && near(runs[1].1, 36.0 + 15.5),
+        "{runs:?}"
+    );
+    let (widget, excess) = comb_of(&template, &layout, "X");
+    assert_eq!(excess.len(), 6);
+    assert!(near(excess[5].1, 5.0 * 36.0 + 15.5), "{excess:?}");
+    assert!(excess[5].1 > widget.region.w);
+}
+
+/// Page 657 says nothing of where fewer characters than cells lie; the paragraph's `hAlign`
+/// places the run of filled cells — `right` against the last, `center` in the middle, the odd
+/// cell to the right — a choice (ADR 8749).
+#[test]
+fn h_align_places_the_filled_cells_among_the_comb_s() {
+    let (template, layout) = laid(
+        "<field name=\"R\" w=\"2in\" h=\"0.3in\"><para hAlign=\"right\"/><ui><textEdit>\
+         <comb numberOfCells=\"8\"/></textEdit></ui><value><text>abc</text></value></field>\
+         <field name=\"M\" y=\"1in\" w=\"2in\" h=\"0.3in\"><para hAlign=\"center\"/><ui><textEdit>\
+         <comb numberOfCells=\"8\"/></textEdit></ui><value><text>abc</text></value></field>",
+    );
+    let (_, right) = comb_of(&template, &layout, "R");
+    assert!(near(right[0].1, 5.0 * 18.0 + 6.5), "{right:?}");
+    let (_, centre) = comb_of(&template, &layout, "M");
+    assert!(near(centre[0].1, 2.0 * 18.0 + 6.5), "{centre:?}");
+}
+
+/// Page 657: "Rich text is not supported in comb fields." Such a value is declined by name and
+/// set as a line; the comb's tines stay (ADR 8749).
+#[test]
+fn rich_text_in_a_comb_is_declined_by_name() {
+    let (template, layout) = laid(
+        "<field name=\"T\" w=\"2in\" h=\"0.3in\"><ui><textEdit allowRichText=\"1\">\
+         <border><edge/></border><comb numberOfCells=\"8\"/></textEdit></ui><value>\
+         <exData contentType=\"text/html\"><body xmlns=\"http://www.w3.org/1999/xhtml\"><p>ab</p>\
+         </body></exData></value></field>",
+    );
+    let combed: Vec<_> = layout
         .declined
         .iter()
         .filter(|remark| remark.what.contains("comb"))
         .map(|remark| remark.object.as_str())
         .collect();
-    combed.sort_unstable();
-    assert_eq!(combed, ["D", "F", "G"], "{:?}", layout.declined);
+    assert_eq!(combed, ["T"], "{:?}", layout.declined);
+    let (widget, _) = comb_of(&template, &layout, "T");
+    assert_eq!(widget.tines().len(), 7);
 }
 
 /// Pages 56 and 748: auto-hyphenation is used "when wrapping text from one line to the next";

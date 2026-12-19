@@ -6,8 +6,9 @@
 //! - a widget's `border`, read as a container's is (pages 38 and 629), and its `margin` (page 54),
 //!   with whether that `margin` element states no inset at all, which page 54 gives a default of
 //!   its own for a text widget with a border;
-//! - whether a text widget states a `comb`, which presents its value one character to a cell
-//!   (page 657);
+//! - a text widget's `comb`, which presents its value one character to a cell, and its
+//!   `numberOfCells` (0), with the `maxChars` (0) of the container's `text` value it falls back on
+//!   (pages 657 and 863);
 //! - a `checkButton`'s `shape` (square), `size` (10pt) and `mark` (default) — pages 650–651;
 //! - an `image`'s `aspect` (fit), `contentType`, `href` and `transferEncoding` (base64), and its
 //!   content, the image data — pages 750–751.
@@ -19,6 +20,7 @@ use crate::xml::{Element, Tree};
 
 use super::super::Noted;
 use super::super::geometry::{Margin, margin_of};
+use super::super::note;
 use super::{Border, keyword};
 
 /// A widget's own frame: what its `ui`'s one-of element states about its box (page 54).
@@ -31,23 +33,46 @@ pub struct Widget {
     /// Whether it has a `margin` element that states no inset: page 54 then gives a text widget
     /// with a border a margin of its own.
     pub margin_unstated: bool,
-    /// Whether it states a `comb`: "vertical lines between the character positions", each
+    /// Its `comb`, where it states one: "vertical lines between the character positions", each
     /// character in a cell of its own (page 657).
-    pub comb: bool,
+    pub comb: Option<Comb>,
+}
+
+/// A text widget's `comb` (page 657): how many cells it divides the widget into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Comb {
+    /// The cells: page 657's `numberOfCells` "\[s]pecifies the number of character positions
+    /// available for input or display", and "\[w]hen the value is 0 the XFA processor falls back
+    /// upon the maxChars property of the associated text element. If that is also 0 or
+    /// unspecified then the XFA processor draws one cell." Never zero.
+    pub cells: u32,
 }
 
 impl Widget {
     /// Reads the widget the `ui` at `ui` holds: its one-of property (page 877), where it has one.
-    pub(crate) fn of_ui(tree: &Tree, ui: usize, noted: &mut Vec<Noted>) -> Option<Self> {
+    /// `properties` are the container's own, among which a comb finds the `value` whose `text`'s
+    /// `maxChars` it falls back on.
+    pub(crate) fn of_ui(
+        tree: &Tree,
+        ui: usize,
+        properties: &[usize],
+        noted: &mut Vec<Noted>,
+    ) -> Option<Self> {
         let kind = tree.get(ui)?.children.iter().copied().find(|&kind| {
             tree.get(kind)
                 .is_some_and(|kind| kind.local != "extras" && kind.local != "picture")
         })?;
-        Some(Self::read(tree, kind, noted))
+        Some(Self::read(tree, kind, properties, noted))
     }
 
-    /// Reads the widget element at `at`: the `ui`'s one-of property.
-    pub(crate) fn read(tree: &Tree, at: usize, noted: &mut Vec<Noted>) -> Self {
+    /// Reads the widget element at `at`: the `ui`'s one-of property, of the container whose own
+    /// properties are `properties`.
+    pub(crate) fn read(
+        tree: &Tree,
+        at: usize,
+        properties: &[usize],
+        noted: &mut Vec<Noted>,
+    ) -> Self {
         let margin_unstated = tree
             .child(at, "margin")
             .and_then(|margin| tree.get(margin))
@@ -64,9 +89,47 @@ impl Widget {
             border: Border::read(tree, at, noted),
             margin: margin_of(tree, at, noted),
             margin_unstated,
-            comb: tree.child(at, "comb").is_some(),
+            comb: tree
+                .child(at, "comb")
+                .and_then(|comb| tree.get(comb))
+                .map(|comb| {
+                    let stated = count(comb.attribute("numberOfCells"), noted);
+                    let cells = if stated > 0 {
+                        stated
+                    } else {
+                        max_chars(tree, properties, noted).max(1)
+                    };
+                    Comb { cells }
+                }),
         }
     }
+}
+
+/// The `maxChars` of the `text` the `value` among `properties` holds (page 863: "0 | integer",
+/// 0 where it is unstated, which states no maximum), which a comb falls back on (page 657).
+fn max_chars(tree: &Tree, properties: &[usize], noted: &mut Vec<Noted>) -> u32 {
+    let text = properties
+        .iter()
+        .copied()
+        .find(|&property| {
+            tree.get(property)
+                .is_some_and(|property| property.local == "value")
+        })
+        .and_then(|value| tree.child(value, "text"))
+        .and_then(|text| tree.get(text));
+    count(text.and_then(|text| text.attribute("maxChars")), noted)
+}
+
+/// An attribute of the form "0 | integer", 0 where it is unstated; an unusable value is noted and
+/// read as its default, 0.
+fn count(value: Option<&str>, noted: &mut Vec<Noted>) -> u32 {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return 0;
+    };
+    value.parse().unwrap_or_else(|_| {
+        note(noted, Noted::AttributeUnusable);
+        0
+    })
 }
 
 /// A check box's or a radio button's outline: its `shape` (page 651).

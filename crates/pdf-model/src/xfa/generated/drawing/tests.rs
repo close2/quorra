@@ -8,8 +8,8 @@ use pdf_render::{
     Color, Command, DisplayList, LineCap, Paint, PathCommand, Point, ShadingKind, Size, Transform,
 };
 use xfa_form::layout::{
-    BarcodeRefusal, CaptionGraphic, CheckBox, Cut, Node, PlacedBarcode, PlacedImage, Rect, Source,
-    WidgetFrame,
+    BarcodeRefusal, CaptionGraphic, CheckBox, CombFrame, Cut, Node, PlacedBarcode, PlacedImage,
+    Rect, Source, WidgetFrame,
 };
 use xfa_form::template::{
     Aspect, Border, Corner, Edge, Figure, Fill, Hand, Hatch, ImageContent, Mark, Outline, Pen,
@@ -621,6 +621,7 @@ fn check_box(shape: Shape, mark: Mark, asserted: bool) -> WidgetFrame {
             colour: [0, 0, 255],
         }),
         selected: Vec::new(),
+        comb: None,
     }
 }
 
@@ -638,6 +639,7 @@ fn an_open_list_s_selected_row_is_filled() {
                 w: 60.0,
                 h: 12.0,
             }],
+            comb: None,
         }),
         None,
     );
@@ -656,6 +658,7 @@ fn a_widget_s_border_frames_its_region() {
             })),
             check: None,
             selected: Vec::new(),
+            comb: None,
         }),
         None,
     );
@@ -668,6 +671,32 @@ fn a_widget_s_border_frames_its_region() {
             .iter()
             .any(|stroke| (stroke.from.y - 80.0).abs() < 1e-6 && (stroke.to.y - 80.0).abs() < 1e-6)
     );
+}
+
+/// XFA 3.3 page 657: "Each tine of the comb is the full height of the field. Each tine's color and
+/// width is that defined for the widget border's third (bottom) edge." Three cells across the
+/// 60-point region stand two tines, 20 points apart, butt-ended at its top and bottom (ADR 8749);
+/// a comb whose widget draws no border draws no tine.
+#[test]
+fn a_comb_s_tines_are_its_border_s_bottom_edge_across_the_full_height() {
+    let comb = |tine| WidgetFrame {
+        region: region(),
+        border: None,
+        check: None,
+        selected: Vec::new(),
+        comb: Some(CombFrame { cells: 3, tine }),
+    };
+    let (list, _) = field(Some(comb(Some(edge(2.0)))), None);
+    let drawn = strokes(&list);
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    for (stroke, x) in drawn.iter().zip([30.0, 50.0]) {
+        assert!((stroke.from.x - x).abs() < 1e-4 && (stroke.to.x - x).abs() < 1e-4);
+        assert!((stroke.from.y - 80.0).abs() < 1e-4 && (stroke.to.y - 40.0).abs() < 1e-4);
+        assert_eq!(stroke.width, 2.0);
+        assert_eq!(stroke.cap, LineCap::Butt);
+    }
+    let (bare, _) = field(Some(comb(None)), None);
+    assert!(strokes(&bare).is_empty());
 }
 
 /// Page 651 and the module's choices: an unasserted box is its outline alone, half a point of

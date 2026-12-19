@@ -73,7 +73,7 @@ use pdf_render::{
     Transform,
 };
 use pdf_syntax::RepairClass;
-use xfa_form::layout::{CaptionGraphic, Cut, Node, PlacedImage, Rect};
+use xfa_form::layout::{CaptionGraphic, Cut, Node, PlacedImage, Rect, WidgetFrame};
 use xfa_form::template::{
     Border, Cap, Corner, Edge, Figure, Fill, Hand, Hatch, Outline, Rgb, Shade, Slope, Stroke,
     Toward,
@@ -137,6 +137,7 @@ pub(super) fn node(
             painter.check_box(check)?;
         }
         painter.bars(&widget.selected, SELECTED);
+        painter.tines(widget);
     }
     let mut refused = node
         .image
@@ -350,6 +351,29 @@ impl Painter<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A comb's tines (XFA 3.3 page 657): "Each tine of the comb is the full height of the field.
+    /// Each tine's color and width is that defined for the widget border's third (bottom) edge."
+    /// Each is centred on its cell boundary and butt-ended, so that it reaches exactly the
+    /// region's top and bottom (ADR 8749); a widget that draws no border draws none.
+    fn tines(&mut self, widget: &WidgetFrame) {
+        let Some(edge) = widget.comb.and_then(|comb| comb.tine) else {
+            return;
+        };
+        let edge = Edge {
+            cap: Cap::Butt,
+            ..edge
+        };
+        for x in widget.tines() {
+            let tine = Rect {
+                x,
+                y: widget.region.y,
+                w: 0.0,
+                h: widget.region.h,
+            };
+            self.line(tine, Slope::Down, Hand::Even, &edge);
+        }
     }
 
     fn line(&mut self, region: Rect, slope: Slope, hand: Hand, edge: &Edge) {

@@ -212,6 +212,12 @@ fn class(c: char) -> Option<Class> {
     })
 }
 
+/// Whether `c` stays with the character before it as `LB9` keeps a combining mark or a joiner:
+/// `CM`, a combining mark, or `ZWJ`.
+pub(super) fn combines(c: char) -> bool {
+    matches!(class(c), Some(Class::Combining | Class::ZeroWidthJoiner))
+}
+
 /// U+25CC DOTTED CIRCLE, `AL`, which `LB28a` names beside the aksaras: "the class \[◌] contains
 /// the single character U+25CC DOTTED CIRCLE".
 const DOTTED_CIRCLE: char = '\u{25CC}';
@@ -365,7 +371,7 @@ fn fit(rest: &str, room: f64, advance: &dyn Fn(usize) -> f64) -> usize {
     let boundaries: Vec<usize> = rest
         .char_indices()
         .skip(1)
-        .filter(|&(_, c)| !matches!(class(c), Some(Class::Combining | Class::ZeroWidthJoiner)))
+        .filter(|&(_, c)| !combines(c))
         .map(|(at, _)| at)
         .chain([rest.len()])
         .collect();

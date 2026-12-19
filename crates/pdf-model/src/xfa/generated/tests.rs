@@ -440,3 +440,78 @@ fn a_turned_draw_is_drawn_turned_about_its_anchor() {
         assert!(near(*e, IN + 10.0) && near(*f, top + up), "{turned:?}");
     }
 }
+
+/// A form whose one signature widget is page one's, beside the signature field `field` (object 5,
+/// with a signature dictionary as object 6 and, where `widget` is given, a widget kid as object 7):
+/// the remarks page one declines.
+fn signed_with(field: &str, widget: Option<&str>) -> Vec<String> {
+    let xdp = "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template><subform name=\"A\">\
+               <pageSet><pageArea name=\"P\"><medium short=\"8.5in\" long=\"11in\"/>\
+               <contentArea w=\"8in\" h=\"10in\"/></pageArea></pageSet><field name=\"S\" \
+               w=\"2in\" h=\"0.5in\"><ui><signature/></ui></field></subform></template></xdp:xdp>";
+    let stream = format!("<< /Length {} >>\nstream\n{xdp}\nendstream", xdp.len());
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /NeedsRendering true /AcroForm << /Fields [5 0 R] \
+         /XFA 3 0 R /DR << /Font << /Helv 4 0 R >> >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [] /Count 0 >>".to_owned(),
+        stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_owned(),
+        field.to_owned(),
+        "<< /Type /Sig /Filter /Adobe.PPKLite /Contents <00> >>".to_owned(),
+    ];
+    objects.extend(widget.map(str::to_owned));
+    let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
+    let generated = page_one(&document(&objects))
+        .expect("an XFA resource")
+        .expect("page one");
+    generated
+        .declined
+        .iter()
+        .map(|remark| remark.object.clone())
+        .collect()
+}
+
+/// ISO 32000-2 §12.7.5.5: a signed field's widget appearance "defines the field's visual
+/// appearance on the page", and "\[s]ignature fields that are not intended to be visible shall have
+/// an annotation rectangle that has zero height and width. PDF processors shall treat such
+/// signatures as not visible", nor where `/F` sets `Hidden` or `NoView`. Only a visible signed signature has a
+/// signed appearance for XFA 3.3's signature widget to display (pages 496 and 567), which page one
+/// does not draw and so declines; an invisible one leaves the widget its frame (ADR 8750).
+#[test]
+fn only_a_visible_signed_signature_holds_back_a_signature_widget() {
+    let merged = |rect: &str, flags: u8| {
+        format!(
+            "<< /FT /Sig /T (S) /V 6 0 R /Type /Annot /Subtype /Widget /Rect {rect} /F {flags} >>"
+        )
+    };
+    assert_eq!(
+        signed_with(&merged("[0 0 0 0]", 4), None),
+        Vec::<String>::new()
+    );
+    assert_eq!(signed_with(&merged("[10 10 154 46]", 4), None), ["S"]);
+    // A zero width alone is not §12.7.5.5's "zero height and width".
+    assert_eq!(signed_with(&merged("[10 10 10 46]", 4), None), ["S"]);
+    assert_eq!(
+        signed_with(&merged("[10 10 154 46]", 2), None),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        signed_with(&merged("[10 10 154 46]", 32), None),
+        Vec::<String>::new()
+    );
+    let parent = "<< /FT /Sig /T (S) /V 6 0 R /Kids [7 0 R] >>";
+    let kid =
+        |rect: &str| format!("<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect {rect} >>");
+    assert_eq!(signed_with(parent, Some(&kid("[10 10 154 46]"))), ["S"]);
+    assert_eq!(
+        signed_with(parent, Some(&kid("[0 0 0 0]"))),
+        Vec::<String>::new()
+    );
+    // Unsigned: no signature dictionary, nothing to display.
+    assert_eq!(
+        signed_with("<< /FT /Sig /T (S) /Rect [10 10 154 46] >>", None),
+        Vec::<String>::new()
+    );
+}

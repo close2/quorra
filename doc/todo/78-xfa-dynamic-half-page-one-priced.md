@@ -388,16 +388,15 @@ language's accepted boundaries, which the standard states for none (ADR 8518). W
 after it starts no line, whatever its stop (ADR 8520). An `exData` holding no element is read as its
 character data, a CDATA section's markup included (page 708, ADR 8521). `xfa_issue13597`'s heading
 overlaps are its absent faces' widths (ADR 8519).
-Still declined by name: a stretch, an open list whose value is rich text, auto-hyphenation, a comb (page 657,
-ADR 8694).
+A comb places one character to a cell between tines drawn with its widget border's bottom edge (page 657, ADR 8749),
+and a signature widget is held back only by a signed signature that ISO 32000-2 §12.7.5.5 leaves visible (ADR 8750).
+Still declined by name: a stretch, an open list whose value is rich text, auto-hyphenation, a comb's rich or
+right-to-left value, a visible signed signature's appearance.
 
 **The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
 back first:
-1. The comb (page 657, ADR 8694): one character to a cell, a combining character in its base's cell,
-   and the tines from the border's bottom edge — the census's first row since Designer's date style
-   reaches its fields through a `proto` (ADR 8693); then SOM-named break targets and leaders (pages
-   322, 360) and tab stops (page 61). Images (TIFF, GIF)
-   and a signature's signed state are not the layout's.
+1. Images in TIFF and GIF, the census's image rows, then SOM-named break
+   targets and leaders (pages 322, 360) and tab stops (page 61).
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).
 3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where

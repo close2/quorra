@@ -47,7 +47,7 @@ const SIGNATURE: &str = "<field name=\"S\" y=\"3in\" w=\"2in\" h=\"1in\"><ui><si
 /// inherits (§12.7.4.1).
 const SIGNED: [&str; 2] = [
     "<< /FT /Sig /T (S) /Kids [6 0 R] >>",
-    "<< /Parent 5 0 R /V << /Type /Sig /Filter /Adobe.PPKLite >> >>",
+    "<< /Parent 5 0 R /V << /Type /Sig /Filter /Adobe.PPKLite >> /Rect [72 72 216 108] >>",
 ];
 
 /// ADR 4294: a page that draws everything its form holds, Helvetica's text and an unsigned
@@ -130,8 +130,9 @@ fn an_unpainted_image_keeps_the_producer_s_page() {
 }
 
 /// Pages 496 and 567: a signature widget displays whether the document is signed, which no page
-/// draws. In a document whose `/Sig` field holds a `/V`, its type inherited, the widget is
-/// declined by name and the producer's page kept.
+/// draws. In a document whose `/Sig` field holds a `/V`, its type inherited, and whose widget
+/// ISO 32000-2 §12.7.5.5 leaves visible, the widget is declined by name and the producer's page
+/// kept (ADR 8750).
 #[test]
 fn a_signature_in_a_signed_document_keeps_the_producer_s_page() {
     let document = form(SIGNATURE, "5 0 R", &SIGNED);

@@ -117,8 +117,8 @@ use crate::merge::{BoundItems, FormDom, FormNode, Property};
 use crate::rich_text::markup::{Embed, EmbedKind};
 use crate::rich_text::style::{RuleStyle, Underline};
 use crate::template::{
-    Border, BoxModel, Caption, Class, Construct, Container, Draw, Figure, Fixed, Font, HAlign,
-    ImageContent, Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault, Shape,
+    Border, BoxModel, Caption, Class, Construct, Container, Draw, Edge, Figure, Fixed, Font,
+    HAlign, ImageContent, Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault, Shape,
     SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
 };
 
@@ -446,6 +446,39 @@ pub struct WidgetFrame {
     /// The rows of an open choice list that hold its current selection, each highlighted under
     /// its text (page 483), and cut to the widget's margined region; none for any other widget.
     pub selected: Vec<Rect>,
+    /// A text widget's comb (page 657), where it states one.
+    pub comb: Option<CombFrame>,
+}
+
+impl WidgetFrame {
+    /// Where the tines of its comb stand, from left to right: between each two of its cells, which
+    /// divide [`Self::region`] into equal widths (page 657). None where it has no comb, or one of
+    /// a single cell.
+    #[must_use]
+    pub fn tines(&self) -> Vec<f64> {
+        let Some(comb) = &self.comb else {
+            return Vec::new();
+        };
+        let width = self.region.w / f64::from(comb.cells);
+        (1..comb.cells)
+            .map(|tine| self.region.x + width * f64::from(tine))
+            .collect()
+    }
+}
+
+/// A comb as placed (page 657): "\[a]n element that causes a field to be presented with vertical
+/// lines between the character positions". Its cells divide the widget's region into equal
+/// widths, one character to each; "\[e]ach tine of the comb is the full height of the field. Each
+/// tine's color and width is that defined for the widget border's third (bottom) edge."
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CombFrame {
+    /// How many cells: `numberOfCells`, else the value's `maxChars`, else one (page 657).
+    pub cells: u32,
+    /// The edge its tines are drawn with: the widget border's bottom edge. Page 488 says "the
+    /// comb is part of this border", so where the widget draws no border — none stated, one
+    /// hidden, or one that states no edge (page 38) — no tine is drawn (`None`), and the value is
+    /// still placed in the cells (ADR 8749).
+    pub tine: Option<Edge>,
 }
 
 /// A check box or a radio button as placed (pages 650–651).
@@ -558,10 +591,12 @@ const AUTO_HYPHENATION: &str = "wraps a paragraph that enables auto-hyphenation 
 const EMBED_UNREAD: &str = "names an embedded object that is not a field of plain text (xfa:embed, \
                             page 1222), whose text this layout does not take";
 
-/// A text widget presenting its value in a comb (page 657).
-const COMB: &str = "presents its value in a comb, one character to each cell between tines drawn \
-                    from its border's bottom edge (XFA 3.3 page 657), which this layout does not \
-                    draw yet; the value is set as a line of text and no tine is drawn";
+/// A comb whose value is rich text or text that is not simply left to right (page 657: "Rich
+/// text is not supported in comb fields").
+const COMB_UNSET: &str = "presents in a comb (XFA 3.3 page 657) a value that is rich text, which \
+                          page 657 does not support in a comb, or text that is not simply left to \
+                          right, whose cells this layout does not order; the value is set as a line \
+                          of text, and the tines are drawn";
 
 /// A check box whose items data binds (page 212): its on and off values are the template's.
 const CHECK_BOX_BOUND_ITEMS: &str = "receives its items from data by bindItems (XFA 3.3 page 212), \
@@ -707,6 +742,8 @@ struct WidgetPlan {
     check: Option<(f64, Shape, Mark, bool)>,
     /// An open choice list's selected rows, counted from its first (page 483).
     selected: Vec<u32>,
+    /// A text widget's comb: its cells (page 657).
+    comb: Option<u32>,
 }
 
 /// What an object's content is, for its natural size (Appendix B, pages 1511–1517).
@@ -1121,15 +1158,27 @@ impl Run<'_> {
         at: usize,
         (caption, caption_region): (Option<Captioned<'_>>, Rect),
         (object, block, usable): (&Object<'_>, Option<Measured>, Rect),
-        para: &Para,
+        (widget_region, para): (Rect, &Para),
     ) -> Vec<TextRun> {
         let mut text = Vec::new();
         let mut tags = Vec::new();
         let mut paragraph = 0;
         let below = below_caption(caption.as_ref(), usable);
-        let content = block.map(|block| match block {
-            Measured::Plain(block) => self.set(block, below, object.font, para),
-            Measured::Rich(block) => block.set(below, para),
+        let comb = object.widget.as_ref().and_then(|widget| widget.comb);
+        let content = block.map(|block| match (block, comb) {
+            (Measured::Plain(block), Some(cells)) => {
+                self.set_in_comb(block, (below, widget_region, cells), object.font, para)
+            }
+            (Measured::Plain(block), None) => self.set(block, below, object.font, para),
+            (Measured::Rich(block), comb) => {
+                if comb.is_some() {
+                    self.layout.declined.push(Remark {
+                        object: object.name.clone(),
+                        what: COMB_UNSET,
+                    });
+                }
+                block.set(below, para)
+            }
         });
         if let Some(caption) = caption
             && let Some(block) = caption.block
@@ -1236,7 +1285,9 @@ impl Run<'_> {
         if ui == Some("button") {
             return None;
         }
-        let (border, margin) = self.framing(container.widget.clone()?, ui, font);
+        let widget = container.widget.clone()?;
+        let comb = comb_cells(&widget, ui);
+        let (border, margin) = self.framing(widget, ui, font);
         let check = match (ui, container.check_button) {
             (Some("checkButton"), Some(button)) => {
                 // Page 759: the first `items` value is the on value, the state asserted.
@@ -1275,6 +1326,7 @@ impl Run<'_> {
             margin,
             check,
             selected,
+            comb,
         })
     }
 
@@ -1351,15 +1403,7 @@ impl Run<'_> {
             ("textEdit" | "numericEdit" | "dateTimeEdit" | "barcode", Content::Nothing) => {
                 Content::Nothing
             }
-            ("textEdit" | "numericEdit" | "dateTimeEdit", content) => {
-                if draw.widget.as_ref().is_some_and(|widget| widget.comb) {
-                    self.layout.declined.push(Remark {
-                        object: name.to_owned(),
-                        what: COMB,
-                    });
-                }
-                content
-            }
+            ("textEdit" | "numericEdit" | "dateTimeEdit", content) => content,
             ("barcode", Content::Text(value)) => match &draw.barcode {
                 Some(barcode) => Content::Barcode(Box::new(barcode::Plan::new(barcode, &value))),
                 None => Content::Text(value),
@@ -1391,12 +1435,14 @@ impl Run<'_> {
             }
         };
         let plan = draw.widget.clone().map(|widget| {
+            let comb = comb_cells(&widget, Some(ui));
             let (border, margin) = self.framing(widget, Some(ui), font);
             WidgetPlan {
                 border,
                 margin,
                 check: None,
                 selected: Vec::new(),
+                comb,
             }
         });
         (content, plan)
@@ -1502,12 +1548,6 @@ impl Run<'_> {
                 return list.content();
             }
             None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList") => {
-                if container.widget.as_ref().is_some_and(|widget| widget.comb) {
-                    self.layout.declined.push(Remark {
-                        object: label(container),
-                        what: COMB,
-                    });
-                }
                 return value
                     .filter(|value| !value.is_empty())
                     .map_or(Content::Nothing, |value| {
@@ -1797,7 +1837,8 @@ impl Run<'_> {
         let caption_graphic = caption
             .as_ref()
             .and_then(|caption| caption.placed_graphic(caption_region));
-        let mut text = self.set_all(at, (caption, caption_region), (object, block, inside), para);
+        let own = (object, block, inside);
+        let mut text = self.set_all(at, (caption, caption_region), own, (usable, para));
         let barcode = self.barcode(object, inside, &mut text);
         let (turn, filled) = self.turn(object, box_model, extent);
         // Members were placed relative to this node's content region; they move with it in
@@ -2241,6 +2282,76 @@ impl Run<'_> {
             ));
         }
         runs
+    }
+
+    /// `block`, a comb's value, set one character to each of `cells` equal cells across
+    /// `widget_region` (page 657), on the baseline its first line takes in `region` as [`Self::set`]
+    /// places it: page 657 makes a comb single-line, so its value is one line of cells.
+    ///
+    /// Page 657: "Number of cells and number of characters are not the same thing. In languages
+    /// using accents or other combining characters the combining characters count as characters
+    /// but do not contribute to the cell count." A combining character is set in its base
+    /// character's cell, as `LB9` keeps it with that character ([`text::combines`]).
+    ///
+    /// Page 657 says nothing of where fewer characters than cells lie, and nothing of the
+    /// paragraph's alignment under a comb; this layout lets `hAlign` place the run of filled
+    /// cells among the cells — `right` against the last, `center` in the middle (the odd spare cell
+    /// to the right), any other at the first — and centres each
+    /// character in its cell (ADR 8749). A value with more characters than cells takes further
+    /// cells of the same width past the widget's right edge: "the data is preserved at the cost
+    /// of a less than optimal appearance. For example if the form is being printed the excess
+    /// data may overprint other text in the direction of text flow."
+    fn set_in_comb(
+        &self,
+        block: Block,
+        (region, widget_region, cells): (Rect, Rect, u32),
+        font: &Font,
+        para: &Para,
+    ) -> Vec<(TextRun, usize)> {
+        let value: String = block.lines.iter().map(|line| line.text.as_str()).collect();
+        let Some(baseline) = self
+            .set(block, region, font, para)
+            .first()
+            .map(|(run, _)| run.baseline)
+        else {
+            return Vec::new();
+        };
+        let mut characters: Vec<String> = Vec::new();
+        for c in value.chars() {
+            match characters.last_mut() {
+                Some(base) if text::combines(c) => base.push(c),
+                _ => characters.push(c.to_string()),
+            }
+        }
+        // not a repair: more characters than `u32::MAX` all lie past the last cell either way, so
+        //   the count saturates where every cell is already filled.
+        let filled = u32::try_from(characters.len()).unwrap_or(u32::MAX);
+        let room = cells.saturating_sub(filled);
+        let first = match para.h_align {
+            HAlign::Right => room,
+            HAlign::Center => room / 2,
+            HAlign::Left | HAlign::Justify | HAlign::JustifyAll | HAlign::Radix => 0,
+        };
+        let width = widget_region.w / f64::from(cells);
+        (first..)
+            .zip(characters)
+            .map(|(cell, character)| {
+                let advance = self.metrics.advance(font, &character);
+                let run = TextRun {
+                    x: widget_region.x + width * f64::from(cell) + (width - advance) / 2.0,
+                    text: character,
+                    font: font.clone(),
+                    baseline,
+                    advance,
+                    decoration: Decoration::default(),
+                    rule: None,
+                    page_leader: None,
+                    right_to_left: false,
+                    neighbours: Neighbours::default(),
+                };
+                (run, 0)
+            })
+            .collect()
     }
 
     /// `line` spread between `left` and `right` as page 59's `justifyAll` spreads it: its text
@@ -2925,6 +3036,15 @@ fn first_line(para: &Para, caption: Option<&Captioned<'_>>) -> Para {
     }
 }
 
+/// The cells of the comb `widget` states, where its `ui` is one page 657 lets hold a comb: a
+/// `textEdit`, a `numericEdit` or a `dateTimeEdit`.
+fn comb_cells(widget: &Widget, ui: Option<&str>) -> Option<u32> {
+    widget
+        .comb
+        .filter(|_| matches!(ui, Some("textEdit" | "numericEdit" | "dateTimeEdit")))
+        .map(|comb| comb.cells)
+}
+
 /// `object`'s widget frame and image, placed: the widget fills `usable`, and its check box and
 /// its image lie `inside` its margin (pages 53–54, 650 and 750).
 fn framed(
@@ -2937,6 +3057,13 @@ fn framed(
         region: usable,
         border: plan.border.clone(),
         selected,
+        comb: plan.comb.map(|cells| CombFrame {
+            cells,
+            tine: plan
+                .border
+                .as_ref()
+                .and_then(|border| border.outline.edge(2)),
+        }),
         check: plan.check.map(|(size, shape, mark, asserted)| CheckBox {
             region: aligned(inside, size, para),
             shape,

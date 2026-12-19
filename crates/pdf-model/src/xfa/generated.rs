@@ -566,9 +566,7 @@ pub fn page_one(document: &Document) -> Option<Result<Generated, GenerateError>>
                     page.declined
                         .extend(layout.signatures.iter().map(|name| Remark {
                             object: name.clone(),
-                            what: "is a signature widget in a document that holds a signature, \
-                                   whose signed state pages 496 and 567 say the widget displays \
-                                   and no page draws; its frame alone is drawn",
+                            what: SIGNED_VISIBLY,
                         }));
                 }
                 Ok(page)
@@ -576,11 +574,22 @@ pub fn page_one(document: &Document) -> Option<Result<Generated, GenerateError>>
     )
 }
 
-/// Whether `document`'s interactive form holds a signed signature field: a field whose type,
-/// inherited (§12.7.4.1, Table 226), is `/Sig` and whose `/V` is a signature dictionary
-/// (§12.7.5.5, Table 234). XFA's signature widget displays this state (XFA 3.3 pages 496 and
-/// 567), and the form's data never holds it (page 567). The walk is bounded by the field tree's
-/// depth and count as the forms data reader's is; a cycle is visited once.
+/// A signature widget in a document holding a visible signed signature. ISO 32000-2 §12.7.5.5:
+/// the widget annotation's appearance "defines the field's visual appearance on the page", and
+/// this page does not draw a PDF appearance stream in an XFA widget's region (ADR 8750).
+const SIGNED_VISIBLY: &str = "is a signature widget in a document that holds a visible signed \
+                              signature, whose signed state pages 496 and 567 say the widget \
+                              displays and whose widget annotation's appearance stream shows it \
+                              (ISO 32000-2 §12.7.5.5), which this page does not draw; its frame \
+                              alone is drawn";
+
+/// Whether `document`'s interactive form holds a signed signature field that has a visual
+/// appearance: a field whose type, inherited (§12.7.4.1, Table 226), is `/Sig`, whose `/V` is a
+/// signature dictionary (§12.7.5.5, Table 234), and whose widget §12.7.5.5 does not make not
+/// visible ([`visible`]). XFA's signature widget displays this state (XFA 3.3 pages 496 and 567),
+/// and the form's data never holds it (page 567); an invisible signature has no appearance for
+/// any widget to display, so its widget is its frame (ADR 8750). The walk is bounded by the
+/// field tree's depth and count as the forms data reader's is; a cycle is visited once.
 fn signed(document: &Document) -> bool {
     // not a repair: a document with no readable catalog or form holds no signature field.
     let Ok(catalog) = document.catalog() else {
@@ -615,10 +624,23 @@ fn signed(document: &Document) -> bool {
         let signature = kind
             .as_name()
             .map_or(inherited, |kind| kind.as_bytes() == b"Sig");
+        let kids = document.get_key(dict, "Kids");
+        let kids = kids.as_array();
         if signature && document.get_key(dict, "V").as_dict().is_some() {
-            return true;
+            // §12.5.6.19: a field with one widget may be merged with it; otherwise its widget is
+            // its kid, and §12.7.5.5 says "signature fields shall never refer to more than one
+            // annotation".
+            let widgets = kids.map_or_default(|kids| {
+                kids.iter()
+                    .filter_map(|kid| document.resolve(kid).as_dict().cloned())
+                    .collect::<Vec<_>>()
+            });
+            if visible(document, dict) || widgets.iter().any(|widget| visible(document, widget)) {
+                return true;
+            }
+            continue;
         }
-        if let Some(kids) = document.get_key(dict, "Kids").as_array() {
+        if let Some(kids) = kids {
             pending.extend(
                 kids.iter()
                     .map(|kid| (kid.clone(), signature, depth.saturating_add(1))),
@@ -626,6 +648,28 @@ fn signed(document: &Document) -> bool {
         }
     }
     false
+}
+
+/// Whether the widget annotation `widget` is visible by ISO 32000-2 §12.7.5.5: "Signature fields
+/// that are not intended to be visible shall have an annotation rectangle that has zero height and
+/// width. PDF processors shall treat such signatures as not visible." It treats them so, too,
+/// where Table 167's `Hidden` or `NoView` is set in `/F`. A dictionary with no `/Rect` is no widget (Table 166 requires one), and is not visible.
+fn visible(document: &Document, widget: &pdf_syntax::Dictionary) -> bool {
+    /// Table 167's `Hidden` (bit 2) and `NoView` (bit 6).
+    const HIDDEN_OR_NO_VIEW: i64 = (1 << 1) | (1 << 5);
+    let rect = document.get_key(widget, "Rect");
+    let corners: Vec<f64> = rect.as_array().map_or_default(|rect| {
+        rect.iter()
+            .filter_map(|n| document.resolve(n).as_number())
+            .collect()
+    });
+    let [x0, y0, x1, y1] = corners.as_slice() else {
+        return false;
+    };
+    // not a repair: Table 166 gives `/F` the default value 0, no flag set.
+    let flags = document.get_key(widget, "F").as_integer().unwrap_or(0);
+    let empty = (x1 - x0).abs() <= 0.0 && (y1 - y0).abs() <= 0.0;
+    !empty && flags & HIDDEN_OR_NO_VIEW == 0
 }
 
 /// Converts `layout`'s first page, laid out with `fonts`.

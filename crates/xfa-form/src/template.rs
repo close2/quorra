@@ -30,8 +30,9 @@ mod prototype;
 mod som;
 
 pub use drawing::{
-    Aspect, Barcode, Border, Cap, Corner, DataPrep, Edge, Figure, Fill, Hand, Hatch, ImageContent,
-    Mark, Outline, Pen, Rgb, Shade, Shape, Slope, Stroke, TextLocation, Toward, Transfer, Widget,
+    Aspect, Barcode, Border, Cap, Comb, Corner, DataPrep, Edge, Figure, Fill, Hand, Hatch,
+    ImageContent, Mark, Outline, Pen, Rgb, Shade, Shape, Slope, Stroke, TextLocation, Toward,
+    Transfer, Widget,
 };
 pub use event::{Content, Execute, Submit};
 pub use geometry::{
@@ -1258,12 +1259,13 @@ fn read_ui(
     container: &mut Container,
     tree: &Tree,
     (at, ui): (usize, &Element),
+    properties: &[usize],
     noted: &mut Vec<Noted>,
 ) {
     container.check_button = tree
         .child(at, "checkButton")
         .map(|button| CheckButton::read(tree, button, noted));
-    container.widget = Widget::of_ui(tree, at, noted);
+    container.widget = Widget::of_ui(tree, at, properties, noted);
     container.barcode = tree
         .child(at, "barcode")
         .and_then(|barcode| tree.get(barcode))
@@ -1370,7 +1372,7 @@ fn read_properties(
             }
             "ui" => {
                 container.pictures.edit = picture(tree, child);
-                read_ui(container, tree, (child, property), noted);
+                read_ui(container, tree, (child, property), &element.children, noted);
             }
             "format" => container.pictures.format = picture(tree, child),
             "items" => {
