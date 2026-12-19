@@ -7,8 +7,9 @@
 //! override the supplied value if upon examining the image data it determines that the image data
 //! is of a different type". A JPEG is decoded by the confined worker every `DCTDecode` image goes
 //! through ([`pdf_sandbox::decode`]); a PNG by the `png` crate under a byte budget; a BMP by
-//! [`crate::xfa::bmp`] under the same bound of samples (ADR 8637). Every other kind is refused by
-//! its name, and so are:
+//! [`crate::xfa::bmp`] under the same bound of samples (ADR 8637); a TIFF by [`crate::xfa::tiff`]
+//! (ADR 8813) and a GIF by [`crate::xfa::gif`] (ADR 8814), under the same bound. Every other kind
+//! is refused by its name, and so are:
 //!
 //! - an `href`: page 751 leaves the schemes to the implementation, and this one supports none —
 //!   the renderer names no path and opens no connection (CLAUDE.md's sandbox), so an external
@@ -23,7 +24,8 @@
 //! the page says a `width` or `height` image "may overflow".
 //!
 //! **A choice**: the dimensions `actual` reads are the samples at the resolution the image states
-//! — a JFIF density, a PNG `pHYs` or a BMP's `biXPelsPerMeter` — and at 72 samples an inch, one a point, where it states
+//! — a JFIF density, a PNG `pHYs`, a BMP's `biXPelsPerMeter` or a TIFF's `XResolution` — and at
+//! 72 samples an inch, one a point, where it states
 //! none; the page names the dimensions without saying where an image that stores no resolution
 //! keeps them.
 
@@ -80,6 +82,10 @@ pub(super) fn decoded(content: &ImageContent) -> Result<Decoded, String> {
         png(&bytes)
     } else if bytes.starts_with(b"BM") {
         bmp(&bytes)
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        tiff(&bytes)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        gif(&bytes)
     } else {
         Err(format!(
             "holds an image of type {}, which this program does not decode",
@@ -252,6 +258,40 @@ fn bmp(bytes: &[u8]) -> Result<Decoded, String> {
             .offset_unstated
             .then_some(&crate::repair::XFA_BMP_OFFSET_ZERO),
         image: raster(bitmap.width, bitmap.height, bitmap.rgba, SampleAlpha::Shape),
+    })
+}
+
+/// A TIFF decoded into RGBA, no more than [`MAX_SAMPLES`] pixels (ADR 8813).
+fn tiff(bytes: &[u8]) -> Result<Decoded, String> {
+    let tiff =
+        crate::xfa::tiff::decode(bytes, MAX_SAMPLES).map_err(|error| format!("holds {error}"))?;
+    // not a repair: the module's choice, one sample a point where the image states no resolution.
+    let resolution = tiff.resolution.unwrap_or((72.0, 72.0));
+    Ok(Decoded {
+        actual: points((tiff.width, tiff.height), resolution),
+        repaired: None,
+        image: raster(tiff.width, tiff.height, tiff.rgba, SampleAlpha::Shape),
+    })
+}
+
+/// A GIF decoded into RGBA, no more than [`MAX_SAMPLES`] pixels (ADR 8814): the picture its
+/// stream shows before any wait, its transparent pixels an opacity of zero.
+fn gif(bytes: &[u8]) -> Result<Decoded, String> {
+    let gif =
+        crate::xfa::gif::decode(bytes, MAX_SAMPLES).map_err(|error| format!("holds {error}"))?;
+    // A GIF states no resolution: one sample a point down, as for every image that states none,
+    // and the pixel aspect ratio's width across where the screen descriptor gives one.
+    // not a repair: the module's choice, one sample a point where the image states no resolution.
+    let resolution = (72.0 / gif.aspect.unwrap_or(1.0), 72.0);
+    let sample_alpha = if gif.transparent() {
+        SampleAlpha::Opacity
+    } else {
+        SampleAlpha::Shape
+    };
+    Ok(Decoded {
+        actual: points((gif.width, gif.height), resolution),
+        repaired: None,
+        image: raster(gif.width, gif.height, gif.rgba, sample_alpha),
     })
 }
 

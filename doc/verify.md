@@ -920,6 +920,10 @@ cd fuzz && cargo +nightly fuzz run xfa_barcode  -- -runs=1000000  # every symbol
   # builds, Code 39, Data Matrix and PDF417, under data and options cut from the input (ADR 2900)
 cd fuzz && cargo +nightly fuzz run xfa_bmp      -- -runs=1000000  # the BMP decoder an XFA image of
   # type image/bmp reaches, every header, depth and offset under a bound of pixels (ADR 8637)
+cd fuzz && cargo +nightly fuzz run xfa_tiff     -- -runs=1000000  # the TIFF decoder an XFA image of
+  # type image/tiff reaches, every directory, compression and strip under a bound of pixels (ADR 8813)
+cd fuzz && cargo +nightly fuzz run xfa_gif      -- -runs=1000000  # the GIF decoder an XFA image of
+  # type image/gif reaches, every block, LZW stream and disposal under a bound of pixels (ADR 8814)
 cd fuzz && cargo +nightly fuzz run xps_read     -- -runs=1000000  # RFC 0017's XPS read-back under
   # small limits: a package's ZIP, XML and PNG parts, and every list it returns consistent (ADR 4447)
 cd fuzz && cargo +nightly fuzz run xfa_merge    -- -runs=1000000  # XFA 3.3's merge of a whole XDP's

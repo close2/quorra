@@ -95,6 +95,31 @@ const READ: &[(&str, &str, &str)] = &[
         "bounded: the PNG decoder's output buffer, refused past budget = MAX_SAMPLES * 4 bytes just above (picture.rs:195)",
     ),
     (
+        "pdf-model/src/xfa/gif.rs",
+        "reserved",
+        "bounded: four bytes a pixel of the logical screen, its pixels refused past the caller's max_pixels just above (gif.rs, decode)",
+    ),
+    (
+        "pdf-model/src/xfa/gif.rs",
+        "reserved / 4",
+        "bounded: one byte a pixel of the same screen (gif.rs, decode)",
+    ),
+    (
+        "pdf-model/src/xfa/gif.rs",
+        "wanted",
+        "bounded: an image's pixels, its area checked inside the screen and the images' sum refused past max_pixels in Screen::image before Lzw::decode is called",
+    ),
+    (
+        "pdf-model/src/xfa/tiff.rs",
+        "reserved",
+        "bounded: four bytes a pixel, the pixels refused past the caller's max_pixels from the directory before any strip (tiff.rs, decode)",
+    ),
+    (
+        "pdf-model/src/xfa/tiff.rs",
+        "needed",
+        "bounded: one strip's rows' bytes, at most three bytes a pixel of an image max_pixels bounded (tiff.rs, decode then pack_bits)",
+    ),
+    (
         "pdf-syntax/src/crypt.rs",
         "padded",
         "written: AES-CBC output sized from data.len() rounded to the block (crypt.rs:2029)",

@@ -822,10 +822,15 @@ fn an_external_or_undecoded_image_is_refused_by_name() {
     let (list, refused) = field(None, Some(external));
     assert!(refused.is_some_and(|why| why.contains("never fetched")));
     assert_eq!(list.commands().len(), 0);
-    let mut gif = image(Aspect::Fit, "R0lGODlhAQABAAAAACw=".to_owned());
-    gif.content.content_type = Some("image/gif".to_owned());
-    let (_, refused) = field(None, Some(gif));
-    assert!(refused.is_some_and(|why| why.contains("image/gif")));
+    let mut unknown = image(Aspect::Fit, encoded(b"\0\0\0\x0cjP  "));
+    unknown.content.content_type = Some("image/jp2".to_owned());
+    let (_, refused) = field(None, Some(unknown));
+    assert!(refused.is_some_and(|why| why.contains("image/jp2")));
+    // A GIF cut inside its screen descriptor is refused in the decoder's words.
+    let mut cut = image(Aspect::Fit, "R0lGODlhAQABAAAAACw=".to_owned());
+    cut.content.content_type = Some("image/gif".to_owned());
+    let (_, refused) = field(None, Some(cut));
+    assert!(refused.is_some_and(|why| why.contains("a GIF that ends inside a block")));
 }
 
 fn barcode(symbol: Result<Vec<Rect>, BarcodeRefusal>) -> (DisplayList, Option<String>) {
@@ -946,5 +951,68 @@ fn a_bmp_is_drawn_and_an_offset_of_zero_is_a_repair_said() {
             "red then green, opaque"
         );
         assert_eq!(decoded.repaired.map(|class| class.name), repaired);
+    }
+}
+
+/// A TIFF 6.0 file two pixels across: little-endian, eight-bit `BlackIsZero`, one uncompressed
+/// strip, no resolution stated.
+fn tiff() -> String {
+    let mut bytes = b"II".to_vec();
+    bytes.extend(42_u16.to_le_bytes());
+    bytes.extend(8_u32.to_le_bytes());
+    bytes.extend(6_u16.to_le_bytes());
+    // ImageWidth, ImageLength, BitsPerSample, PhotometricInterpretation (SHORTs), then
+    // StripOffsets and StripByteCounts (LONGs); the strip follows the 78-byte directory.
+    for (tag, field_type, value) in [
+        (256_u16, 3_u16, 2_u32),
+        (257, 3, 1),
+        (258, 3, 8),
+        (262, 3, 1),
+        (273, 4, 86),
+        (279, 4, 2),
+    ] {
+        bytes.extend(tag.to_le_bytes());
+        bytes.extend(field_type.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend([0, 255]);
+    encoded(&bytes)
+}
+
+/// A GIF 89a stream two pixels across: a two-entry global table, red and green, and one image
+/// whose three-bit codes are clear (4), 0, 1 and end (5), packed from each byte's low bit.
+fn gif() -> String {
+    let mut bytes = b"GIF89a".to_vec();
+    bytes.extend([2, 0, 1, 0, 0x80, 0, 0]);
+    bytes.extend([255, 0, 0, 0, 255, 0]);
+    bytes.extend([0x2C, 0, 0, 0, 0, 2, 0, 1, 0, 0]);
+    bytes.extend([2, 2, 0x44, 0x0A, 0, 0x3B]);
+    encoded(&bytes)
+}
+
+/// XFA 3.3 page 1234 names TIFF and GIF among the formats "in all image contexts": each is drawn
+/// through the layout, `actual` reading one sample a point where the image states no
+/// resolution, as for every other kind.
+#[test]
+fn a_tiff_and_a_gif_are_drawn_through_the_layout() {
+    for (data, content_type, expected) in [
+        (tiff(), "image/tiff", [0, 0, 0, 255, 255, 255, 255, 255]),
+        (gif(), "image/gif", [255, 0, 0, 255, 0, 255, 0, 255]),
+    ] {
+        let mut placed = image(Aspect::Actual, data);
+        placed.content.content_type = Some(content_type.to_owned());
+        let decoded = super::picture::decoded(&placed.content).expect("decoded");
+        assert_eq!(decoded.actual, (2.0, 1.0), "{content_type}");
+        assert_eq!(*decoded.image.data, expected, "{content_type}");
+        let (list, refused) = field(None, Some(placed));
+        assert_eq!(refused, None, "{content_type}");
+        assert!(
+            list.commands()
+                .iter()
+                .any(|command| matches!(command, Command::Image { .. })),
+            "{content_type} is drawn"
+        );
     }
 }

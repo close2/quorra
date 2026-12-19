@@ -394,6 +394,41 @@ packed = b"BM" + struct.pack("<IIIIiiHHIIiiII", 54 + len(rows), 0, 0, 40, 2, 2, 
 for name, data in {"example-4-27": example, "offset-zero": packed}.items():
     open(sys.argv[1] + "/" + name, "wb").write(data)' "$root/$t"
         ;;
+    # TIFFs in the shapes XFA templates embed (ADR 8813): an uncompressed 8-bit greyscale strip, and
+    # an LZW one whose rows are horizontal differences (`Predictor` 2), as `xfa_bug1718670_1` holds.
+    xfa_tiff)
+        python3 -I -c 'import sys, struct
+def tiff(fields, strip):
+    count = len(fields) + 2
+    at = 8 + 2 + count * 12 + 4
+    fields = sorted(fields + [(273, 4, at), (279, 4, len(strip))])
+    out = b"II" + struct.pack("<HIH", 42, 8, count)
+    for tag, kind, value in fields:
+        out += struct.pack("<HHI", tag, kind, 1) + (struct.pack("<HH", value, 0) if kind == 3 else struct.pack("<I", value))
+    return out + struct.pack("<I", 0) + strip
+def msb(codes, width):
+    bits = "".join(format(code, "0%db" % width) for code in codes)
+    bits += "0" * (-len(bits) % 8)
+    return bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+grey = [(256, 3, 3), (257, 3, 1), (258, 3, 8), (262, 3, 1)]
+seeds = {
+    "uncompressed": tiff(grey, bytes([10, 30, 60])),
+    "lzw-differenced": tiff(grey + [(259, 3, 5), (317, 3, 2)], msb([256, 10, 20, 30, 257], 9)),
+}
+for name, data in seeds.items():
+    open(sys.argv[1] + "/" + name, "wb").write(data)' "$root/$t"
+        ;;
+    # GIFs in the shapes XFA templates embed (ADR 8814): one image through a global table, and the
+    # same behind a graphic control extension that makes an index transparent.
+    xfa_gif)
+        python3 -I -c 'import sys
+screen = b"GIF89a" + bytes([2, 0, 1, 0, 0x80, 0, 0, 255, 0, 0, 0, 255, 0])
+image = bytes([0x2C, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2, 2, 0x44, 0x0A, 0])
+control = bytes([0x21, 0xF9, 4, 1, 0, 0, 1, 0])
+seeds = {"one-image": screen + image + b"\x3b", "transparent": screen + control + image + b"\x3b"}
+for name, data in seeds.items():
+    open(sys.argv[1] + "/" + name, "wb").write(data)' "$root/$t"
+        ;;
     # XPS packages in the vocabulary `print_job::xps::write` writes (ADR 4447), so the fuzzer starts
     # inside the page markup: a fill, a clip chain around a stroke, a group under an alpha mask
     # drawing a shared geometry, and a glyph run over a rebuilt font.

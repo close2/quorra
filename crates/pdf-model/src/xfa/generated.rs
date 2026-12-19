@@ -574,9 +574,10 @@ pub fn page_one(document: &Document) -> Option<Result<Generated, GenerateError>>
     )
 }
 
-/// A signature widget in a document holding a visible signed signature. ISO 32000-2 §12.7.5.5:
-/// the widget annotation's appearance "defines the field's visual appearance on the page", and
-/// this page does not draw a PDF appearance stream in an XFA widget's region (ADR 8750).
+/// A signature widget in a document holding a visible signed signature. XFA 3.3 page 499 leaves how
+/// the widget shows the signed state "implementation-defined"; ISO 32000-2 §12.7.5.5: the widget
+/// annotation's appearance "defines the field's visual appearance on the page", and this page does
+/// not draw a PDF appearance stream in an XFA widget's region (ADRs 8750, 8815).
 const SIGNED_VISIBLY: &str = "is a signature widget in a document that holds a visible signed \
                               signature, whose signed state pages 496 and 567 say the widget \
                               displays and whose widget annotation's appearance stream shows it \

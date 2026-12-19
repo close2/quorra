@@ -300,7 +300,9 @@ caption of one line before the content's first line, on its baseline (pages 643�
 `image` and an `imageEdit` field's value decoded — JPEG in the confined worker, PNG under a budget —
 and placed by `aspect` (pages 750–751), an unsized image 0 as page 54 allows; a BMP by this tree's
 own decoder (`BITMAPINFOHEADER`, uncompressed, 1 to 24 bits a pixel, page 1234's [BMP]; ADR 8637),
-a stated pixel offset of 0 read as a packed bitmap and recorded as a repair (ADR 8638). An external
+a stated pixel offset of 0 read as a packed bitmap and recorded as a repair (ADR 8638); a TIFF's
+first image in strips, uncompressed, LZW, Deflate or PackBits (ADR 8813); a GIF as the picture its
+stream shows before any wait (ADR 8814). An external
 `href` is never fetched, and it, a `package` encoding, a CMYK JPEG and every other kind are refused
 by name.
 Where a check box lies, its outline and marks, and an image's corner and `actual` resolution are

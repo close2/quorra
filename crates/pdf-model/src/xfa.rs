@@ -92,9 +92,11 @@ pub mod bmp;
 mod calculate;
 pub mod form_fonts;
 pub mod generated;
+pub mod gif;
 mod package;
 mod redaction;
 mod submit;
+pub mod tiff;
 mod validate;
 
 pub use calculate::{

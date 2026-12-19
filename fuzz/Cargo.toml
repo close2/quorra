@@ -601,3 +601,17 @@ path = "fuzz_targets/xfa_bmp.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "xfa_tiff"
+path = "fuzz_targets/xfa_tiff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xfa_gif"
+path = "fuzz_targets/xfa_gif.rs"
+test = false
+doc = false
+bench = false
