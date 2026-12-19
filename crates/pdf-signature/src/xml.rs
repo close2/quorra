@@ -9,6 +9,7 @@
 //!
 //! The tokenizer is `xmlparser`, the one XMP, XFDF and XFA are read with (ADR 0186).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::der;
@@ -83,7 +84,8 @@ pub(crate) fn read_tree(octets: &[u8], remaining: &mut usize) -> Result<Tree, Xm
     let mut elements: Vec<Element> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     let mut scope = Declarations {
-        bindings: Vec::new(),
+        bindings: HashMap::new(),
+        order: Vec::new(),
         declared: Vec::new(),
         none: Arc::from(""),
     };
@@ -206,9 +208,20 @@ fn end_tag(
     Ok(())
 }
 
-/// The namespace declarations in scope, innermost last, and how many each open element added.
+/// The namespace declarations in scope, and how many each open element added.
+///
+/// XML Namespaces 1.0 section 6.1 scopes a declaration to the element that makes it and its
+/// content, and an inner declaration of the same prefix overrides an outer one, so what a prefix
+/// means is the innermost binding of it that is still open. Each prefix keeps its own stack of
+/// values, innermost last, so a lookup reads one entry whatever else is in scope: a scan of every
+/// binding cost elements × declarations, which a trusted list's entry budget lets reach 10^11
+/// comparisons (review 2499's G07, ADR 8783).
 struct Declarations {
-    bindings: Vec<(String, Arc<str>)>,
+    /// Each prefix in scope (empty for the default namespace), with its bindings innermost last.
+    bindings: HashMap<String, Vec<Arc<str>>>,
+    /// The prefixes declared, in the order they were, so that an element's closing takes back its
+    /// own.
+    order: Vec<String>,
     declared: Vec<usize>,
     /// The empty namespace name, which an unprefixed element outside any default declaration has.
     none: Arc<str>,
@@ -220,16 +233,36 @@ impl Declarations {
     fn declare(&mut self, prefix: &str, uri: Arc<str>) -> Option<()> {
         let count = self.declared.last_mut()?;
         *count = count.saturating_add(1);
-        self.bindings.push((prefix.to_owned(), uri));
+        self.bindings
+            .entry(prefix.to_owned())
+            .or_default()
+            .push(uri);
+        self.order.push(prefix.to_owned());
         Some(())
     }
 
     /// Drops the innermost element's declarations as it closes.
     fn close(&mut self) -> Option<()> {
         let added = self.declared.pop()?;
-        self.bindings
-            .truncate(self.bindings.len().saturating_sub(added));
+        for _ in 0..added {
+            let Some(prefix) = self.order.pop() else {
+                break;
+            };
+            if let Some(stack) = self.bindings.get_mut(&prefix) {
+                stack.pop();
+                if stack.is_empty() {
+                    self.bindings.remove(&prefix);
+                }
+            }
+        }
         Some(())
+    }
+
+    /// The innermost binding of `prefix` in scope.
+    fn lookup(&self, prefix: &str) -> Option<&Arc<str>> {
+        #[cfg(test)]
+        tests::LOOKED_AT.with(|count| count.set(count.get().saturating_add(1)));
+        self.bindings.get(prefix).and_then(|stack| stack.last())
     }
 }
 
@@ -237,12 +270,7 @@ impl Declarations {
 /// Namespaces 1.0 section 6.2). The element refers to the binding's value rather than copying it,
 /// so the bytes a document makes this reader hold are bounded by the bytes it is (ADR 6053).
 fn resolve(element: &mut Element, scope: &Declarations) -> Result<(), XmlError> {
-    let uri = scope
-        .bindings
-        .iter()
-        .rev()
-        .find(|(prefix, _)| *prefix == element.prefix)
-        .map(|(_, uri)| uri);
+    let uri = scope.lookup(&element.prefix);
     let uri = match (uri, element.prefix.as_str()) {
         (Some(uri), _) => uri,
         (None, "") => &scope.none,
@@ -380,4 +408,81 @@ pub(crate) fn date_time(spelled: &str) -> Option<x509::Instant> {
     Some(x509::Instant::from_unix_seconds(
         local.unix_seconds().checked_sub(offset_seconds)?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_tree;
+    use std::fmt::Write as _;
+
+    thread_local! {
+        /// How many bindings this thread's lookups have read: the test's own count of the work a
+        /// prefix lookup does, the calling thread's for ADR 7885's reason.
+        pub(super) static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Review 2499's G07: a root that declares `x` first and then many other prefixes, with as
+    /// many children in `x:`. Every child's lookup read past every later declaration to reach
+    /// `x`, so `children × declarations` bindings were read; one per child now.
+    #[test]
+    fn a_prefix_declared_before_many_others_is_found_in_one_read() {
+        const OTHERS: usize = 1 << 12;
+        const CHILDREN: usize = 1 << 12;
+        let mut document = String::from("<x:root xmlns:x=\"urn:x\"");
+        for index in 0..OTHERS {
+            let _ = write!(document, " xmlns:p{index}=\"urn:p{index}\"");
+        }
+        document.push('>');
+        document.push_str(&"<x:a/>".repeat(CHILDREN));
+        document.push_str("</x:root>");
+        let mut remaining = usize::MAX;
+        LOOKED_AT.with(|count| count.set(0));
+        let tree = read_tree(document.as_bytes(), &mut remaining).expect("the document reads");
+        let looked_at = LOOKED_AT.with(std::cell::Cell::get);
+        assert_eq!(tree.elements.len(), CHILDREN + 1);
+        assert!(
+            tree.elements
+                .iter()
+                .all(|element| element.namespace() == "urn:x")
+        );
+        assert!(
+            looked_at <= CHILDREN + 1,
+            "{looked_at} bindings read for {} elements",
+            CHILDREN + 1
+        );
+    }
+
+    /// XML Namespaces 1.0 section 6.1: an inner declaration of a prefix overrides the outer one
+    /// for its element's content, and the outer one holds again after the inner element closes.
+    #[test]
+    fn the_innermost_binding_of_a_prefix_wins_and_the_outer_returns_after_it() {
+        let document = "<x:a xmlns:x=\"urn:outer\" xmlns=\"urn:default\">\
+                        <x:b xmlns:x=\"urn:inner\"><x:c/><d xmlns=\"\"/><e/></x:b>\
+                        <x:f/><g/></x:a>";
+        let mut remaining = usize::MAX;
+        let tree = read_tree(document.as_bytes(), &mut remaining).expect("the document reads");
+        let named: Vec<(&str, &str)> = tree
+            .elements
+            .iter()
+            .map(|element| (element.local.as_str(), element.namespace()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("a", "urn:outer"),
+                ("b", "urn:inner"),
+                ("c", "urn:inner"),
+                ("d", ""),
+                ("e", "urn:default"),
+                ("f", "urn:outer"),
+                ("g", "urn:default"),
+            ]
+        );
+        let undeclared = "<x:a xmlns:x=\"urn:x\"><y:b xmlns:y=\"urn:y\"/><y:c/></x:a>";
+        let mut remaining = usize::MAX;
+        assert!(
+            read_tree(undeclared.as_bytes(), &mut remaining).is_err(),
+            "a prefix whose declaration has closed is not in scope"
+        );
+    }
 }

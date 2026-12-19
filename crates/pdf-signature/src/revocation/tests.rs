@@ -20,6 +20,12 @@ use super::{
 use crate::trust::{Trust, TrustAnchors, validate};
 use crate::x509::{Certificate, Instant, parse};
 
+thread_local! {
+    /// How many item equalities this thread's [`Material::absorb`] has asked: the test's own count
+    /// of the work, the calling thread's for ADR 7885's reason.
+    pub(super) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// 2026-10-01T00:00:00Z — inside every fixture's validity period, after the CRL's `thisUpdate`
 /// and after the OCSP responses were produced.
 const AT: Instant = Instant::from_unix_seconds(1_790_812_800);
@@ -832,6 +838,50 @@ fn a_store_repeating_one_list_reads_it_once_and_answers_as_one_copy_does() {
         1,
         "the same list from two places is one list"
     );
+}
+
+/// Review 2499's G05: a store of 1 024 lists and an archive of 256 more, every one of the same
+/// length and issuer and each distinct. Absorbing the archive compared each archived list with
+/// every list held, 2.9 × 10^5 equalities of 2 KiB encodings per validation; filed under their
+/// signed bytes and signature, the distinct ones meet no candidate, and the one repeated list
+/// meets exactly its twin.
+#[test]
+fn absorbing_an_archive_asks_no_equality_of_lists_it_does_not_repeat() {
+    const HELD: usize = 1_024;
+    const ARCHIVED: usize = 256;
+    let crl = hex(fixtures::CRL);
+    let parsed = certificate_list(&crl).expect("the fixture reads");
+    let signed = |index: usize| {
+        let mut bytes = vec![0x5a; 2_040];
+        bytes.extend_from_slice(&index.to_be_bytes());
+        bytes
+    };
+    let encodings: Vec<Vec<u8>> = (0..HELD + ARCHIVED).map(signed).collect();
+    let (stored, archived) = encodings.split_at(HELD);
+    let mut held = Material::none();
+    held.lists = stored.iter().map(|bytes| with_tbs(parsed, bytes)).collect();
+    let mut archive = Material::none();
+    archive.lists = archived
+        .iter()
+        .map(|bytes| with_tbs(parsed, bytes))
+        .collect();
+    archive.lists.push(with_tbs(
+        parsed,
+        stored.first().expect("the store is not empty"),
+    ));
+    COMPARED.with(|count| count.set(0));
+    held.absorb(archive);
+    let compared = COMPARED.with(std::cell::Cell::get);
+    assert_eq!(held.lists.len(), HELD + ARCHIVED, "the repeat is held once");
+    assert_eq!(
+        compared, 1,
+        "only the repeated list is compared, with its twin"
+    );
+}
+
+/// `list` with `tbs` in place of its signed bytes.
+fn with_tbs<'a>(list: super::CertificateList<'a>, tbs: &'a [u8]) -> super::CertificateList<'a> {
+    super::CertificateList { tbs, ..list }
 }
 
 /// The listed run's validation of `leaf` as its own anchor, `others` the certificates the document

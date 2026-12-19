@@ -1513,18 +1513,49 @@ impl<'a> Material<'a> {
     ///
     /// An item already held is not added again, for [`Self::read`]'s reason: a producer that put
     /// one list in both places has supplied it once.
+    ///
+    /// **Found by an index, never by a scan.** A signature's archived material is absorbed into
+    /// the document's on every validation, so comparing each item with every item held cost the
+    /// archive's length × the store's per validation, each comparison as long as the encodings it
+    /// read (review 2499's G05). Each item is filed under its signed bytes and its signature value
+    /// — RFC 5280 section 5.1's `tbsCertList` and `signatureValue`, RFC 6960 section 4.2.1's
+    /// `tbsResponseData` and `signature` — which, with the algorithm beside them, are the whole
+    /// encoding; the equality that decides is the one it was, asked only of the items an index
+    /// entry shares (ADR 8782).
     pub fn absorb(&mut self, other: Self) {
-        for list in other.lists {
-            if !self.lists.contains(&list) {
-                self.lists.push(list);
-            }
-        }
-        for response in other.responses {
-            if !self.responses.contains(&response) {
-                self.responses.push(response);
-            }
-        }
+        absorb_distinct(&mut self.lists, other.lists, |list| {
+            (list.tbs, list.signature)
+        });
+        absorb_distinct(&mut self.responses, other.responses, |response| {
+            (response.tbs, response.signature)
+        });
         self.refused.extend(other.refused);
+    }
+}
+
+/// Adds to `held` each of `incoming` that no item held equals, where `key` files an item under
+/// bytes equal items share: a lookup per item, and the equality asked only within one key.
+fn absorb_distinct<'a, T: PartialEq>(
+    held: &mut Vec<T>,
+    incoming: Vec<T>,
+    key: impl Fn(&T) -> (&'a [u8], &'a [u8]),
+) {
+    let mut filed: std::collections::HashMap<(&'a [u8], &'a [u8]), Vec<usize>> =
+        std::collections::HashMap::with_capacity(held.len().saturating_add(incoming.len()));
+    for (at, item) in held.iter().enumerate() {
+        filed.entry(key(item)).or_default().push(at);
+    }
+    for item in incoming {
+        let under = filed.entry(key(&item)).or_default();
+        let known = under.iter().any(|&at| {
+            #[cfg(test)]
+            tests::COMPARED.with(|count| count.set(count.get().saturating_add(1)));
+            held.get(at) == Some(&item)
+        });
+        if !known {
+            under.push(held.len());
+            held.push(item);
+        }
     }
 }
 

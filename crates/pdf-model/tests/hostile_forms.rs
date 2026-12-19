@@ -528,6 +528,60 @@ fn a_radio_set_drawn_with_a_replaced_value_asks_each_kid_once() {
     outcome.assert_within_bounds();
 }
 
+/// 2496-B10's shape through a direct `/Parent`: the same set of 20 000 widgets, each naming its
+/// field by a direct copy of the field's dictionary whose `/Kids` is one indirect array. Table 226
+/// lets `/Parent` be written in place, so the set's kids are not the widget's own bytes but one
+/// shared object, and a first-holder walk per widget resolved 5 × 10^7 kids from a file linear in
+/// the set. The memo is keyed by the `/Kids` array itself where it is written as a reference.
+#[test]
+fn a_radio_set_named_through_direct_parents_asks_each_kid_once() {
+    const WIDGETS: usize = 20_000;
+    let first = 7;
+    let kids = (0..WIDGETS)
+        .map(|index| format!("{} 0 R", first + index))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] >> >>".to_vec(),
+        b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_vec(),
+        b"<< /FT /Btn /Ff 49152 /T (group) /V /Off /Kids 6 0 R >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources << >> /Annots [{kids}] >>"
+        )
+        .into_bytes(),
+        hostile_shapes::stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", b""),
+        format!("[{kids}]").into_bytes(),
+    ];
+    objects.extend((0..WIDGETS).map(|index| {
+        let on = if index < WIDGETS / 2 { "b" } else { "a" };
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Rect [0 0 1 1] \
+             /Parent << /FT /Btn /Ff 49152 /T (group) /Kids 6 0 R >> \
+             /AP << /N << /{on} 5 0 R /Off 5 0 R >> >> >>"
+        )
+        .into_bytes()
+    }));
+    let bytes = hostile_shapes::file(&objects, 1, "");
+    let outcome = hostile_shapes::in_a_child(counted(), move || {
+        let document = pdf_syntax::Document::open(bytes).expect("the table is exact");
+        let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+        let mut view = pdf_model::view::ViewState::of(&document);
+        let replaced = view.set_field(
+            &document,
+            "group",
+            &pdf_model::view::Entered::Text("a".to_owned()),
+        );
+        assert!(replaced > 0, "the value reaches the set");
+        let started = std::time::Instant::now();
+        let interpretation = pdf_model::content::interpret_with(&document, &page, &view);
+        eprintln!("B10 direct: drawn in {:?}", started.elapsed());
+        drop(interpretation);
+    });
+    print!("{}", outcome.stderr);
+    println!("B10 direct: processor {:?}", outcome.processor);
+    outcome.assert_within_bounds();
+}
+
 /// 2496-B15: a comb field of `/MaxLen` 16 384 holding 16 384 characters, hit at its right edge
 /// and at its left. Table 231 bit 25 puts one character in each cell, and the hit went back from a
 /// cell to a code by recounting the drawn characters before each boundary in turn, so the right

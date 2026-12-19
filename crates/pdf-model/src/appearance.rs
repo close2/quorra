@@ -6509,12 +6509,17 @@ impl Field {
         // the nearest ancestor that states one, which is the walk `/Ff` and `/FT` already took; a
         // field whose one widget is merged into it states none, and a set of one has nothing to be
         // exclusive with.
-        let kids = self
-            .chain()
-            .into_iter()
-            .map(|source| document.get_key(source, "Kids"))
-            .find(|value| value.as_array().is_some());
-        let Some(kids) = kids.as_ref().and_then(Object::as_array) else {
+        let found = self.chain().into_iter().find_map(|source| {
+            let value = document.get_key(source, "Kids");
+            value
+                .as_array()
+                .is_some()
+                .then(|| (value, source.get("Kids").and_then(Object::as_reference)))
+        });
+        let Some((kids, written_as)) = found else {
+            return false;
+        };
+        let Some(kids) = kids.as_array() else {
             return false;
         };
         // Every widget of a set asks this, and each asking walked the kids before it, so a set of
@@ -6522,14 +6527,19 @@ impl Field {
         // first holder of each state is a fact of the bytes, read once per set: the kids a widget
         // finds are a function of its own dictionary and of its `/Parent`, so a widget that
         // states no `/Kids` of its own shares the answer with every widget naming that parent.
-        if annotation
+        // Table 226 lets `/Parent` be written in place, and then the set is one `/Kids` array
+        // every copy names, so the answer is filed under that array where it is a reference
+        // (ADR 8781): the first holders are a function of the array alone. A parent and an array
+        // are different objects, so the two keys never meet.
+        let parent = annotation
             .get("Kids")
             .is_none_or(|kids| matches!(kids, Object::Null))
-            && let Some(parent) = annotation.get("Parent").and_then(Object::as_reference)
-        {
+            .then(|| annotation.get("Parent").and_then(Object::as_reference))
+            .flatten();
+        if let Some(set) = parent.or(written_as) {
             let first = document
                 .derived::<FirstHolders>()
-                .of(parent, || first_holders(document, kids));
+                .of(set, || first_holders(document, kids));
             return first.get(state).is_some_and(|&at| {
                 kids.get(at)
                     .is_some_and(|kid| document.resolve(kid).as_dict() != Some(annotation))
@@ -6554,8 +6564,8 @@ impl Field {
 }
 
 /// [`Field::an_earlier_button_answers_to`]'s memo: for each radio set, keyed by the field its
-/// widgets name as `/Parent`, where in `/Kids` the first widget holding each appearance state
-/// stands. A function of the bytes alone, as `Document::derived` asks (ADR 2448).
+/// widgets name as `/Parent` or, where that field is written in place, by its `/Kids` array,
+/// where in `/Kids` the first widget holding each appearance state stands. A function of the bytes alone, as `Document::derived` asks (ADR 2448).
 #[derive(Debug, Default)]
 struct FirstHolders(RwLock<HashMap<pdf_syntax::ObjectId, std::sync::Arc<StateHolders>>>);
 

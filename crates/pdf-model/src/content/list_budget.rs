@@ -164,6 +164,18 @@ pub(super) const COMMAND_BYTES: usize = size_of::<Command>();
 /// slow path runs for one operator in sixty-four (ADR 1507 section 2).
 const CHECK_EVERY: usize = 64;
 
+/// How far a text object's clip may grow, in segments, before a show asks the bound again
+/// whatever its glyph count: a mebibyte of [`PathCommand`]s.
+///
+/// §9.3.6 Table 104's modes 4 to 7 copy each glyph's whole outline into the clip, transformed, and
+/// one outline may be a hundred thousand segments, so [`CHECK_EVERY`] glyphs between two asks could
+/// add 64 such outlines, past a hundred megabytes, uncharged (review 2498's R14). Asked as the clip
+/// passes each mebibyte, one show passes the bound by at most a mebibyte and one glyph's outline.
+/// An honest text clip of a few thousand glyphs grows by kilobytes between glyph checks and never
+/// reaches this; one that does pays one ask per mebibyte it copied, against the copy itself
+/// (ADR 8784).
+const CLIP_SEGMENTS_BETWEEN_ASKS: usize = (1 << 20) / size_of::<PathCommand>();
+
 /// What one interpretation has charged to its display list.
 ///
 /// `Copy` so that a checkpoint (`Interpreter::checkpoint`) carries it as it carries the operator
@@ -187,6 +199,10 @@ pub(super) struct ListBudget {
     glyphs_since_check: usize,
     /// How many entries of the list's clip table have been charged — the table only grows.
     clips_charged: usize,
+    /// How many segments the text clip under construction held when a show last asked the bound,
+    /// so that a clip growing by outlines past [`CLIP_SEGMENTS_BETWEEN_ASKS`] asks before
+    /// [`CHECK_EVERY`] glyphs have passed (ADR 8784).
+    clip_at_ask: usize,
     /// The operator count at which the loop next asks this bound.
     next_check: usize,
     /// How much of each part of the readback has been charged, which only ever grows but for
@@ -238,13 +254,23 @@ impl ListBudget {
     }
 
     /// Counts one glyph shown, and answers whether the bound is to be asked before the next:
-    /// once every [`CHECK_EVERY`] glyphs, however the show strings divide them.
-    pub(super) const fn glyph_due(&mut self) -> bool {
+    /// once every [`CHECK_EVERY`] glyphs, however the show strings divide them, and sooner where
+    /// the text clip under construction, `clip` segments now, has grown by
+    /// [`CLIP_SEGMENTS_BETWEEN_ASKS`] since the last ask (ADR 8784).
+    pub(super) const fn glyph_due(&mut self, clip: usize) -> bool {
         self.glyphs_since_check = self.glyphs_since_check.saturating_add(1);
-        if self.glyphs_since_check < CHECK_EVERY {
+        // A clip shorter than at the last ask is a later text object's, which starts its own
+        // count.
+        if clip < self.clip_at_ask {
+            self.clip_at_ask = clip;
+        }
+        if self.glyphs_since_check < CHECK_EVERY
+            && clip.saturating_sub(self.clip_at_ask) < CLIP_SEGMENTS_BETWEEN_ASKS
+        {
             return false;
         }
         self.glyphs_since_check = 0;
+        self.clip_at_ask = clip;
         true
     }
 

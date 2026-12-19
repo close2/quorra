@@ -2777,6 +2777,125 @@ fn a_text_clip_that_never_reaches_et_is_asked_of_the_list_bound() {
     );
 }
 
+/// A TrueType program of two glyphs whose glyph 1 is one contour of `points` on-curve points in a
+/// zigzag, so that its outline is that many segments; `head` names long `loca` offsets.
+fn a_program_with_one_long_glyph(points: u16) -> Vec<u8> {
+    let be16 = u16::to_be_bytes;
+    let put = |bytes: &mut Vec<u8>, at: usize, value: &[u8]| {
+        bytes.splice(at..at + value.len(), value.iter().copied());
+    };
+    let mut glyph = Vec::new();
+    glyph.extend(be16(1)); // numberOfContours
+    glyph.extend([0u8; 8]); // the bounding box
+    glyph.extend(be16(points - 1)); // endPtsOfContours
+    glyph.extend(be16(0)); // instructionLength
+    // Flags: on the curve, one-byte x and y, x positive, y positive and negative by turns.
+    glyph.extend((0..points).map(|point| if point % 2 == 0 { 0x37u8 } else { 0x17 }));
+    glyph.extend(std::iter::repeat_n(1u8, usize::from(points)));
+    glyph.extend(std::iter::repeat_n(1u8, usize::from(points)));
+    glyph.resize(glyph.len().next_multiple_of(4), 0);
+    let glyph_length = u32::try_from(glyph.len()).expect("the glyph fits");
+    let mut head = vec![0u8; 54];
+    put(&mut head, 0, &0x0001_0000u32.to_be_bytes());
+    put(&mut head, 12, &0x5F0F_3CF5u32.to_be_bytes());
+    put(&mut head, 18, &be16(1000));
+    put(&mut head, 50, &be16(1)); // indexToLocFormat: long
+    let mut maxp = vec![0u8; 32];
+    put(&mut maxp, 0, &0x0001_0000u32.to_be_bytes());
+    put(&mut maxp, 4, &be16(2));
+    let mut hhea = vec![0u8; 36];
+    put(&mut hhea, 0, &0x0001_0000u32.to_be_bytes());
+    put(&mut hhea, 34, &be16(2));
+    let mut loca = Vec::new();
+    for offset in [0, 0, glyph_length] {
+        loca.extend(offset.to_be_bytes());
+    }
+    let tables: [(&[u8; 4], Vec<u8>); 6] = [
+        (b"glyf", glyph),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", vec![0u8; 8]),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    let mut font = Vec::new();
+    font.extend(0x0001_0000u32.to_be_bytes());
+    for field in [6u16, 64, 2, 32] {
+        font.extend(be16(field));
+    }
+    let mut offset = 12 + tables.len() * 16;
+    let mut bodies = Vec::new();
+    for (tag, body) in &tables {
+        font.extend(*tag);
+        font.extend([0u8; 4]);
+        font.extend(u32::try_from(offset).expect("small").to_be_bytes());
+        font.extend(u32::try_from(body.len()).expect("small").to_be_bytes());
+        let mut padded = body.clone();
+        padded.resize(body.len().next_multiple_of(4), 0);
+        offset += padded.len();
+        bodies.extend(padded);
+    }
+    font.extend(bodies);
+    font
+}
+
+/// Review 2498's R14: one string of 256 codes in rendering mode 7, each code a glyph whose outline
+/// is 60 000 segments.
+///
+/// §9.3.6 Table 104's mode 7 copies each glyph's whole outline into the clip, transformed. A show
+/// asked the bound every 64 glyphs, so 64 such outlines — 107 MB of clip — were added between two
+/// asks however low the bound. The clip is asked as it passes each mebibyte now (ADR 8784), and the
+/// refusal's charge, which carries the clip under construction, passes the bound by at most that
+/// mebibyte and one glyph's outline.
+#[test]
+fn a_text_clip_of_long_outlines_is_asked_of_the_list_bound_within_a_glyph() {
+    const POINTS: u16 = 60_000;
+    let program = a_program_with_one_long_glyph(POINTS);
+    let mut hex = String::with_capacity(program.len() * 2 + 1);
+    for byte in &program {
+        let _ = write!(hex, "{byte:02X}");
+    }
+    hex.push('>');
+    let text = format!("BT /F1 12 Tf 7 Tr 0 0 Td <{}> Tj ET\n", "0001".repeat(256));
+    let document = page(
+        &text,
+        "<< /Font << /F1 5 0 R >> >>",
+        &format!(
+            "5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Long /Encoding /Identity-H \
+             /DescendantFonts [6 0 R] >>\nendobj\n\
+             6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Long \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+             /FontDescriptor 7 0 R /CIDToGIDMap /Identity /DW 1000 >>\nendobj\n\
+             7 0 obj\n<< /Type /FontDescriptor /FontName /Long /Flags 4 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 1000 /Descent 0 /CapHeight 1000 /StemV 80 /FontFile2 8 0 R >>\n\
+             endobj\n\
+             8 0 obj\n<< /Length {} /Filter /ASCIIHexDecode >>\nstream\n{hex}\nendstream\nendobj\n",
+            hex.len()
+        ),
+    );
+    let interpretation = interpreted_under_a_lowered_bound(&document);
+    let charged = interpretation
+        .unsupported
+        .iter()
+        .find_map(|refusal| match refusal {
+            pdf_model::Unsupported::ListBytes { charged, .. } => Some(*charged),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "the clip passes the bound and is refused by name: {:?}",
+                interpretation.unsupported
+            )
+        });
+    let outline = usize::from(POINTS + 2) * size_of::<pdf_render::geom::PathCommand>();
+    let past = charged.saturating_sub(LOWERED);
+    println!("R14: the refusal's charge passes the bound by {past} bytes");
+    assert!(
+        past <= (1 << 20) + outline,
+        "the charge passed the bound by {past} bytes, more than a mebibyte and one outline of {outline}"
+    );
+}
+
 /// 2491-Q03: a group's elements are charged whether or not a check fell while they were drawn.
 ///
 /// A transparency group (§11.6.6) is drawn into the list and then wrapped into one command, and

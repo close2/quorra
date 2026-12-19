@@ -255,7 +255,8 @@ impl Interpreter<'_> {
     /// Counts one glyph about to be shown, and every few dozen asks the list's bound and the
     /// person's stop, answering whether the show is to stop here. One operator can show any number
     /// of glyphs, so the bound is asked inside it as the loop asks it every few dozen operators
-    /// (review 2491's Q01, ADR 5607), with the text clip under construction as bytes it holds.
+    /// (review 2491's Q01, ADR 5607), with the text clip under construction as bytes it holds —
+    /// and asked sooner where that clip grows by whole outlines faster than glyphs pass (ADR 8784).
     ///
     /// A show after the bound was spent inside an earlier string of the same `TJ` draws nothing:
     /// no operator after the one that spent it is to run.
@@ -263,7 +264,7 @@ impl Interpreter<'_> {
         if self.list_budget.reached() {
             return true;
         }
-        if !self.list_budget.glyph_due() {
+        if !self.list_budget.glyph_due(text.clip.commands().len()) {
             return false;
         }
         let held = crate::content::list_budget::held_bytes(
