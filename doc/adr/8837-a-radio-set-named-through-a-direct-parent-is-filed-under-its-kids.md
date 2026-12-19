@@ -1,4 +1,4 @@
-# 8781 — A radio set named through a direct parent is filed under its `/Kids`
+# 8837 — A radio set named through a direct parent is filed under its `/Kids`
 
 Session 3073. Status: **accepted** and **built**. Amends ADR 5925. Context: ISO 32000-2 §12.7.5.2.4,
 Table 226 (`/Parent`), Table 229 bit 26; review 2496 finding B10. Code:

@@ -6529,7 +6529,7 @@ impl Field {
         // states no `/Kids` of its own shares the answer with every widget naming that parent.
         // Table 226 lets `/Parent` be written in place, and then the set is one `/Kids` array
         // every copy names, so the answer is filed under that array where it is a reference
-        // (ADR 8781): the first holders are a function of the array alone. A parent and an array
+        // (ADR 8837): the first holders are a function of the array alone. A parent and an array
         // are different objects, so the two keys never meet.
         let parent = annotation
             .get("Kids")

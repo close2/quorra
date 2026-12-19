@@ -1,9 +1,9 @@
 # 3073 — A direct parent, an archive, a prefix and a clip, each counted
 
-2026-12-19, `pdf-viewer-lane6`, branch `round-3073` on `main` `c52a84aea`. ADRs 8781 to 8784 (8785 to
+2026-12-19, `pdf-viewer-lane6`, branch `round-3073` on `main` `c52a84aea`. ADR 8837 (renumbered from 8781, which the owner took on main) and ADRs 8782 to 8784 (8785 to
 8788 unused); no question. Lane 6, audit queue Q053's B10 and B13, Q054's D07, R14, G05 and G07.
 
-- **2496-B10** (ADR 8781): answered as stated, and fixed where it still held. Round 2715 built the
+- **2496-B10** (ADR 8837): answered as stated, and fixed where it still held. Round 2715 built the
   memo (ADR 5925), which is keyed by an indirect `/Parent`. Table 226 also lets `/Parent` be written
   in place, around one shared `/Kids` reference. 20 000 such widgets: killed past the 10 s processor
   bound before, 1.2 s after. The memo is now also filed under the `/Kids` array.
