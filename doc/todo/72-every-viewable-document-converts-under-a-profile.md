@@ -273,19 +273,23 @@ groups, in the order a slot should take them:
    `no-data-loss`'s `stop`, 13 files across pdf.js and `doc/corpora` refused with one sentence listing five
    causes. Each cause now has its own sentence, and a PDF or image the drawing refused carries the drawing's
    own refusal as the cause. By cause: **not decoded** `auth-event-ef-open` (an `/EFOpen` crypt filter);
-   **past the sixteenth** `bug1997343` (19 file specifications of UTF-8 MathML and HTML) and `064034` (18 of one
-   `.joboptions`); **not text, `derive`'s** (RFC 0014) `multimedia_annotations` (media clips), `fileAttachment`
+   **the face** `bug1997343` (19 file specifications of UTF-8 MathML and HTML); **the page budget** `064034` (18 of
+   one `.joboptions`); **not text, `derive`'s** (RFC 0014) `multimedia_annotations` (media clips), `fileAttachment`
    (`.WQ2`), `fileAttachment_fileAttachmentAnnotation` (`.WK1`, at 2b), `embedded_zip` and
    `null_PDComplexFileSpecification` (`.docx`); **the drawing's own refusal** `issue18030` at 4 (an inner
    `/Trapped` name), `digitally_signed_3D_Portfolio` (an inner undescribed schema property at 2b, an action at
    4), `preEnc_20141025_105451` (`48.rcpt.pdf`'s signature), `testPDFPackage` and pdfbox's `attachment.pdf` (a
    drawn page in a tagged document). UTF-8 XML was already laid out as text under `MOST_BYTES_AS_TEXT`; a test
    now holds it under `stop`. No file changes verdict: the work names, it converts nothing more.
-   **Proposed, priced: the count bound at the page budget.** Both count-bound files hold only text. Every
-   laid-out file spends at least one of `preserve::MOST_PAGES`' 64 pages, so a count bound of 64 refuses no file
-   the page budget admits, where 16 refuses some. `bug1997343` (19 small files) would then be laid out;
-   `064034` (18 × 29 KiB) would meet the page budget instead. The cost is up to 64 drawn PDFs converted per
-   document under the shared budget, and ADR 2536's tests at 17 move. **Price**: half a lane-4 round.
+   **Built: the count bound at the page budget** (ADR 8902). `MOST_ATTACHMENTS_AS_PAGES` is `preserve::MOST_PAGES`,
+   64: every laid-out file spends at least one appended page, so the count refuses no file the page budget admits.
+   No verdict changes. The two files the count alone refused now meet the next cause: `064034` (18 × 29 KiB of
+   text) meets the page budget, and `bug1997343` meets the face rule, since no font it holds and no shipped face
+   can set every character of its MathML and HTML (ADR 1014, `doc/questions/A47`).
+   **Built: `graphics/no-reference-xobjects` under both lower-bound profiles** (ADR 8903). ADR 1285's `preserve`
+   drops the `Ref` entry and keeps the producer's proxy form. A host supplies no referenced file by default (ADR
+   1101), so the window and a print both draw the proxy. veraPDF's `6-2-9-2-t01-fail-a` (2b) and
+   `6-2-8-2-t01-fail-a` (4) convert under both profiles.
 2. **Converter defects, owed a fix and a test.** None is open. Every `xmpMM:History` entry was
    audited against the question that writes the packet (ADR 8701). Seven were lost from a source that
    already claimed its target, and they are now written. `6-6-2-3-3-t02-fail-c` at 2b was the
@@ -342,7 +346,7 @@ groups, in the order a slot should take them:
    one statement the authority, ADR 8487), `cid-system-info-agrees-with-the-cmap` at part 4 (its
    program names a third collection; at 2b the program's `ROS` settles it, ADR 8486),
    `font-programs-embedded`'s shapes, the TrueType route), `spot-colourants-appear-in-the-colorants-dictionary`
-   with no Separation of its own, `graphics-state-blend-modes-are-defined`, `no-reference-xobjects`,
+   with no Separation of its own, `graphics-state-blend-modes-are-defined`,
    `normal-appearance-shape`, `role-map-terminates-at-a-standard-type`
    at 2a. The catalogue entry of each says what its remedy would be.
 

@@ -224,6 +224,14 @@ remedy = "discard"
 [site."graphics/image-interpolation-is-off"]
 remedy = "discard"
 
+# A reference XObject (ISO 32000-2 8.10.4): the form carrying /Ref is the proxy "processed by a
+# PDF processor when the referenced content is not available", and this viewer's window draws it,
+# since no host supplies a referenced file by default (doc/adr/1101). The Ref entry goes and the
+# form stays with the producer's bytes, so the page is drawn as the window drew it; the report
+# names every file and page that was named (doc/adr/1285, doc/adr/8903).
+[site."graphics/no-reference-xobjects"]
+remedy = "preserve"
+
 # A stream whose filter is neither one of ISO 32000-2 7.4's nor an abbreviation Table 92 gives one
 # (R07, ADR 2490): no reader of the standard decodes it (7.4, ADR 2679), so the window drew without it.
 # What this viewer drew without it is written: an image or a form as a form that draws nothing, a

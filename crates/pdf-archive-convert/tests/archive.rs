@@ -15254,6 +15254,35 @@ fn encoding_of_the_font(bytes: Vec<u8>) -> pdf_syntax::Object {
 }
 
 #[test]
+fn both_lower_bound_profiles_keep_a_reference_xobjects_proxy() {
+    // ADR 8903: a host supplies no referenced file by default (ADR 1101), so the window and a
+    // print both draw the proxy, and keeping it with the `Ref` entry gone loses nothing either
+    // profile's yardstick counts.
+    let source = a_reference_xobject();
+    let target = Target::Two(Level::B);
+    let row = "graphics/no-reference-xobjects";
+    for name in ["as-shown", "as-if-printed"] {
+        let text = pdf_archive_convert::profiles::named(name)
+            .expect("a shipped profile")
+            .text;
+        let (report, output) = convert_with_plan(&source, &plan_from(text, target));
+        let Decision::Configured { rewrite, .. } = decision(&report, row) else {
+            panic!("{name}'s preserve answers the site");
+        };
+        assert_eq!(rewrite, Rewrite::ReferenceXObjectProxied, "{name}");
+        let output = output.unwrap_or_else(|| panic!("{name} writes the file"));
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{name}"
+        );
+        let proxied = &conversion(&report).proxied_references;
+        assert_eq!(proxied.len(), 1, "{name}: {proxied:?}");
+        assert_eq!(proxied[0].file.as_deref(), Some("imported.pdf"), "{name}");
+    }
+}
+
+#[test]
 fn keep_everything_embeds_a_published_cmap_the_file_names_and_the_output_validates() {
     // ISO 19005-2 section 6.2.11.3.3 requires a CMap off the base standard's list to be embedded.
     // `UniJIS-UTF32-H` is Adobe's, published and carried in `data/cmaps`, and builds on nothing,

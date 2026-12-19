@@ -162,7 +162,7 @@ fn stop_sentence(files: &[(&str, &[u8])]) -> &'static str {
 fn each_cause_stops_the_conversion_with_its_own_sentence() {
     // ADR 8862: past the count, text past the length bound and bytes that are not text each
     // name themselves, so that a refusal says which bound or which file stopped it.
-    let names: Vec<String> = (0..17).map(|index| format!("file{index:02}.txt")).collect();
+    let names: Vec<String> = (0..65).map(|index| format!("file{index:02}.txt")).collect();
     let many: Vec<(&str, &[u8])> = names
         .iter()
         .map(|name| (name.as_str(), b"one line\n".as_slice()))
@@ -228,21 +228,47 @@ fn every_text_file_is_laid_out_and_each_is_its_own_page() {
     assert_eq!(pages_of(&output), 3);
 }
 
-#[test]
-fn the_seventeenth_file_takes_on_failure_rather_than_a_layout() {
-    // The bound is checked before any file is decoded: sixteen are laid out and the rest take
-    // the row's on-failure, each named.
-    let target = Target::Two(Level::B);
-    let names: Vec<String> = (0..17).map(|index| format!("file{index:02}.txt")).collect();
+/// `count` one-line text files, each its own attachment.
+fn one_line_files(count: usize) -> Vec<u8> {
+    let names: Vec<String> = (0..count)
+        .map(|index| format!("file{index:02}.txt"))
+        .collect();
     let files: Vec<(&str, &[u8])> = names
         .iter()
         .map(|name| (name.as_str(), b"one line\n".as_slice()))
         .collect();
-    let source = a_document_holding(&files);
-    let (report, output) = convert_with_plan(&source, &plan_from(&appended("discard"), target));
-    let output = output.expect("the seventeenth is discarded, so the conversion writes");
+    a_document_holding(&files)
+}
+
+#[test]
+fn sixty_four_files_are_each_laid_out_under_stop() {
+    // ADR 8902: the count bound is the page budget, so the sixty-four files a document's pages can
+    // carry are all laid out, one page each, and `stop` is never reached.
+    let target = Target::Two(Level::B);
+    let source = one_line_files(64);
+    let (report, output) = convert_with_plan(&source, &plan_from(&appended("stop"), target));
+    let output = output.expect("sixty-four files fit the count and the page budget");
     let outcomes = &conversion(&report).attachments;
-    assert_eq!(outcomes.len(), 17);
+    assert_eq!(outcomes.len(), 64);
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome.answer, AttachmentAnswer::AppendedAsPages(_))),
+        "{outcomes:?}"
+    );
+    assert_eq!(pages_of(&output), 65);
+}
+
+#[test]
+fn the_sixty_fifth_file_takes_on_failure_rather_than_a_layout() {
+    // The bound is checked before any file is decoded: sixty-four are laid out and the rest take
+    // the row's on-failure, each named.
+    let target = Target::Two(Level::B);
+    let source = one_line_files(65);
+    let (report, output) = convert_with_plan(&source, &plan_from(&appended("discard"), target));
+    let output = output.expect("the sixty-fifth is discarded, so the conversion writes");
+    let outcomes = &conversion(&report).attachments;
+    assert_eq!(outcomes.len(), 65);
     let removed: Vec<&AttachmentOutcome> = outcomes
         .iter()
         .filter(|outcome| matches!(outcome.answer, AttachmentAnswer::Removed(_)))
@@ -252,7 +278,7 @@ fn the_seventeenth_file_takes_on_failure_rather_than_a_layout() {
         matches!(&removed[0].answer, AttachmentAnswer::Removed(because)
             if because.contains("MOST_ATTACHMENTS_AS_PAGES"))
     );
-    assert_eq!(pages_of(&output), 17);
+    assert_eq!(pages_of(&output), 65);
 }
 
 #[test]

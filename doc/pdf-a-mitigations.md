@@ -1474,7 +1474,9 @@ ISO 19005-2 6.2.9.2, ISO 19005-4 6.2.8.2 · all six · **built** as `preserve` (
 
 - **What was built.** `remedy = "preserve"` with no other key: the `Ref` entry goes and the form
   stays with the producer's bytes, and the report names the file and page Table 95 named. A form
-  dictionary that is not a stream of its own refuses by name.
+  dictionary that is not a stream of its own refuses by name. Both lower-bound profiles answer it so
+  too (ADR 8903): no host supplies a referenced file by default (ADR 1101), so the window and a print
+  both draw the proxy.
 
 - **Mitigation** — `preserve`, and the limits document's section 2.3 already found the good one:
   §8.10.4 makes a reference XObject's containing form a **proxy** — what a processor draws when the

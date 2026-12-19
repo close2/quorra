@@ -1019,8 +1019,9 @@ const REFERENCE_XOBJECT_NOT_PROXIED: &str = "doc/pdf-a-conversion-limits.md sect
      writes down what the file was going to show. It is asked for rather than made by default, \
      because a reader that could have reached the imported content now sees the placeholder \
      instead: a configuration answering this site with remedy = \"preserve\", as the \
-     keep-everything, no-data-loss and state-every-loss profiles do, drops the Ref entry and keeps \
-     the proxy, and the report names every file and page that was named (doc/adr/1285)";
+     keep-everything, no-data-loss, state-every-loss, as-shown and as-if-printed profiles do, \
+     drops the Ref entry and keeps the proxy, and the report names every file and page that was \
+     named (doc/adr/1285, doc/adr/8903)";
 
 /// ISO 19005 section 6.2.4.3's `DeviceRGB` sentence: the `/DefaultRGB` where the preparation could
 /// build one, which it does only where the profile in hand cannot answer the clause and something

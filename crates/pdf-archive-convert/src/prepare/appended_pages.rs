@@ -1348,8 +1348,10 @@ fn the_statement_page(
 ///
 /// `CLAUDE.md` principle 3's explicit bound, checked before any file is decoded: the name tree is
 /// the producer's, and a document naming ten thousand files costs ten thousand outcomes rather
-/// than ten thousand layouts. [`preserve`]'s own page budget bounds what the ones taken can cost.
-pub(crate) const MOST_ATTACHMENTS_AS_PAGES: usize = 16;
+/// than ten thousand layouts. It equals [`preserve::MOST_PAGES`] because every file laid out spends
+/// at least one appended page, so the count refuses no file the page budget would admit, and the
+/// page budget bounds what the ones taken can cost (ADR 8902).
+pub(crate) const MOST_ATTACHMENTS_AS_PAGES: usize = preserve::MOST_PAGES;
 
 /// The longest file, in decoded bytes, laid out as text.
 ///
@@ -1373,7 +1375,7 @@ const ATTACHMENT_TOO_LONG: &str = "it is longer than the 256 KiB this converter 
      pages (MOST_BYTES_AS_TEXT)";
 
 /// Why an embedded file past the count bound is not laid out.
-const ATTACHMENT_PAST_THE_COUNT: &str = "the document names more embedded files than the sixteen \
+const ATTACHMENT_PAST_THE_COUNT: &str = "the document names more embedded files than the sixty-four \
      this converter lays out as pages in one conversion (MOST_ATTACHMENTS_AS_PAGES)";
 
 /// The refusal each cause gives where the row's `on-failure` is `stop`, one sentence per cause.
@@ -1401,9 +1403,9 @@ const TOO_LONG_STOPS: &str = "an embedded file this target does not admit is tex
 
 /// The `stop` refusal for a file past [`MOST_ATTACHMENTS_AS_PAGES`] (ADR 8862).
 const PAST_THE_COUNT_STOPS: &str = "the document names more embedded files this target does not \
-     admit than the sixteen this converter lays out as pages in one conversion \
+     admit than the sixty-four this converter lays out as pages in one conversion \
      (MOST_ATTACHMENTS_AS_PAGES), and the row's on-failure is stop; on-failure = \"discard\" removes \
-     each file past the sixteenth and names it, one answer per file (doc/adr/2536)";
+     each file past the sixty-fourth and names it, one answer per file (doc/adr/2536)";
 
 /// The `stop` refusal for a PDF or an image this reader tried to draw and did not; the drawing's
 /// own refusal travels as the cause (ADR 8863).
