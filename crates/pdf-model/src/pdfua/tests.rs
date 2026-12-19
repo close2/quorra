@@ -2039,7 +2039,10 @@ fn a_caption_is_not_reported_and_a_blockquote_is_a_warning() {
         let found = nested(kind, HOLDS_CONTENT).remove(0);
         assert!(grouped_nesting(kind, 1, true).contains(&found), "{kind}");
         assert_eq!(found.tolerated(), None, "{kind}");
-        assert_eq!(warnings(&grouped_file(kind, 1, true), &part_1()), Vec::new());
+        assert_eq!(
+            warnings(&grouped_file(kind, 1, true), &part_1()),
+            Vec::new()
+        );
     }
 }
 
