@@ -1,6 +1,6 @@
-Status: partial
+Status: complete
 Given: 2026-10-08, in conversation — transcribed by the round
-Owes: the `doc/third-party-data.md` row for the held supplement — the file was not writable by this session's account when this answer landed, so the row is owed by the first round that can append it, citing this file
+Owes: none
 
 > For Q288 I agree with your recommendantiation, please answer it.
 
@@ -26,3 +26,4 @@ Done in the same sitting as the answer, so only the manifest row named in `Owes`
 single-reader — cited by section and paraphrased, never quoted. The sentences ADR 0829 recorded
 from its fetched copy, including the two that state a revision-5 password is prepared with
 SASLprep, now rest on a held document instead of on one round's fetch.
+The manifest row is present (`doc/third-party-data.md`, the `AdobeSupplement-EL3-2008` entry), so nothing remains owed (owner, 2026-12-19, "agreed on all reminders, tidy up").
