@@ -375,7 +375,9 @@ impl Type3Font {
             widths,
             first_char,
             resources: None,
-            to_unicode: pdf_font::tounicode::ToUnicode::default(),
+            // §9.10.2's first method is a statement of the dictionary about a code, and it is the
+            // one route to the code's text a refused font keeps (ADR 8709).
+            to_unicode: pdf_font::to_unicode(document, dict),
             metrics_only: true,
         })
     }
@@ -516,6 +518,12 @@ impl Type3Font {
     pub fn text(&self, code: u32, out: &mut String) -> bool {
         if self.to_unicode.append(code, out) {
             return true;
+        }
+        // A refused font selected no glyph procedure, so the second method's condition — a glyph
+        // selection that "uses a glyph name" — is not met, and the closing permission is declined
+        // for a code no mark stands for: `/ToUnicode` is all such a font reads back (ADR 8709).
+        if self.metrics_only {
+            return false;
         }
         // §9.10.2's **second** method, which applies here: "[i]f the font is a simple font and the
         // glyph selection algorithm (see 9.6.5, "Character encoding") uses a glyph name, that name

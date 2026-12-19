@@ -3613,6 +3613,22 @@ fn caption_offset(document: &Document, annotation: &Dictionary) -> Option<[f32; 
 ///
 /// The outward direction at each end is the line's own, away from the other end — see
 /// [`draw_ending`] for what "outward" is deciding.
+///
+/// **Stroked with the line's own dash, by the clause.** The caller has written `/BS`'s width and
+/// dash pattern before this runs, and nothing here resets either. ISO 32000-2 §12.5.6.7's Table
+/// 178 gives the two entries the same object:
+///
+/// > A border style dictionary (see "Table 168 - Entries in a border style dictionary") specifying
+/// > the width and dash pattern that shall be used in drawing the line.
+///
+/// > An array of two names specifying the line ending styles that shall be used in drawing the
+/// > line.
+///
+/// So an ending is part of "drawing the line", and the dash pattern is the one that drawing uses;
+/// a solid arrowhead on a dashed line would split one border style between two parts of a stroke
+/// the table treats as one, which no entry states. Table 181 gives a polyline's `/BS` the same
+/// words, and its `/LE` the same endings. A dash longer than an ending's lines leaves them whole,
+/// and one shorter breaks them as it breaks the line (ADR 8712).
 fn draw_endings(
     stream: &mut Stream,
     endings: [Ending; 2],
@@ -8021,5 +8037,88 @@ mod text_icon_tests {
             "{:?}",
             built.owed
         );
+    }
+}
+
+#[cfg(test)]
+mod markup_tests {
+    use pdf_syntax::{Document, Limits, Object, ObjectId};
+
+    use super::{Quad, SubsetNames, for_annotation_in};
+
+    /// ISO 32000-2 §12.5.6.10, Table 182: "\[t]he text shall be oriented with respect to the edge
+    /// connecting points ( x 1 , y 1 ) and ( x 2 , y 2 )". A quadrilateral turned a quarter, its
+    /// text running up the page, reads the same whether its vertices come in the counterclockwise
+    /// order the table states or in the clockwise one: the text runs from
+    /// (x1, y1) to (x2, y2) in both, and only which of the two long edges is the bottom differs
+    /// (ADR 2818).
+    #[test]
+    fn a_turned_quadrilateral_reads_the_same_in_either_order() {
+        let counterclockwise = Quad::read(&[[0.0, 0.0], [0.0, 10.0], [-4.0, 10.0], [-4.0, 0.0]])
+            .expect("the text direction has length");
+        assert_eq!(counterclockwise.bottom, [[0.0, 0.0], [0.0, 10.0]]);
+        assert_eq!(counterclockwise.top, [[-4.0, 0.0], [-4.0, 10.0]]);
+        assert_eq!(counterclockwise.at(0.5, 1.0), [-4.0, 5.0]);
+
+        let clockwise = Quad::read(&[[-4.0, 0.0], [-4.0, 10.0], [0.0, 0.0], [0.0, 10.0]])
+            .expect("the text direction has length");
+        assert_eq!(clockwise.bottom, [[0.0, 0.0], [0.0, 10.0]]);
+        assert_eq!(clockwise.top, [[-4.0, 0.0], [-4.0, 10.0]]);
+    }
+
+    /// A slanted quadrilateral's text runs along (x1, y1)-(x2, y2), at whatever angle it is.
+    #[test]
+    fn a_slanted_quadrilateral_keeps_its_stated_edge_as_the_text_s() {
+        let quad = Quad::read(&[[0.0, 0.0], [8.0, 6.0], [5.0, 10.0], [-3.0, 4.0]])
+            .expect("the text direction has length");
+        assert_eq!(quad.bottom, [[0.0, 0.0], [8.0, 6.0]]);
+        assert_eq!(quad.top, [[-3.0, 4.0], [5.0, 10.0]]);
+    }
+
+    /// The stream a file receives for a highlight: §12.5.5's form `XObject` with `/Rect` as its
+    /// `/BBox`, so that the clause's algorithm maps it onto the rectangle as the identity, and the
+    /// outline of Table 182's quadrilateral in it.
+    #[test]
+    fn a_highlight_s_written_stream_holds_its_quadrilateral() {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            "<< /Type /Annot /Subtype /Highlight /Rect [10 10 90 40] /C [1 1 0] \
+             /QuadPoints [20 20 80 20 80 30 20 30] >>",
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (index, object) in objects.iter().enumerate() {
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        bytes.extend_from_slice(b"trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n");
+        let document = Document::open_with_limits(bytes, Limits::DEFAULT).expect("it opens");
+        let annotation = document
+            .get(ObjectId::new(3, 0))
+            .as_dict()
+            .cloned()
+            .expect("object 3 is the annotation");
+        let written = for_annotation_in(&document, &annotation, &mut SubsetNames::default())
+            .expect("a highlight is constructed");
+        assert!(written.drawn && written.owed.is_none());
+        let stream = match &written.stream {
+            Object::Stream(stream) => Some(stream),
+            _ => None,
+        }
+        .expect("a highlight's appearance is a form XObject");
+        let bbox = stream.dict.get("BBox").and_then(Object::as_array);
+        assert_eq!(
+            bbox.map(|values| values
+                .iter()
+                .filter_map(Object::as_number)
+                .collect::<Vec<_>>()),
+            Some(vec![10.0, 10.0, 90.0, 40.0]),
+            "the /BBox is the /Rect"
+        );
+        let content = String::from_utf8_lossy(&stream.data);
+        for corner in ["20 20 m", "80 20 l", "80 30 l", "20 30 l"] {
+            assert!(content.contains(corner), "{corner} in {content}");
+        }
     }
 }

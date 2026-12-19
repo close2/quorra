@@ -132,8 +132,9 @@ re-reads a dictionary. It has four variants: `Named` and `Composite` are the two
 `Substituted` is a composite font drawn from a substitute face, each code reaching the glyph of
 the character §9.10.2 gives it, in that face or in one it borrows for a character it does not draw
 (`crates/pdf-font/src/loading/substitution.rs::substituted_glyph`, ADR 3067); and `MetricsOnly` is a font
-whose program was refused, which reaches no glyph and keeps only the widths the document states
-(ADR 1094).
+whose program was refused, which reaches no glyph and keeps what the document's dictionary states of
+a code: the widths (ADR 1094), and for reading text back the producer's `/ToUnicode` and a
+composite font's registered collection (ADR 8709).
 
 - **A simple font's codes are a table**, `CodeTable` in `crates/pdf-font/src/loading.rs`: 256
   entries of an optional glyph index. For an embedded Type 1 or bare CFF program it is built by
@@ -197,7 +198,7 @@ flowchart TD
     PLACED -->|"Composite"| CID
     PLACED -->|"Substituted: the code's character in a substitute, ADR 3067"| SUB["substituted_glyph<br/>pdf-font/src/loading/substitution.rs"]
     SUB --> OUT
-    PLACED -->|"MetricsOnly: no glyph, ADR 1094"| NONE["no Placed"]
+    PLACED -->|"MetricsOnly: no glyph, widths and /ToUnicode kept, ADR 1094, 8709"| NONE["no Placed"]
     TABLE --> OUT
     CID --> OUT
 ```
@@ -211,7 +212,7 @@ flowchart TD
 `crates/pdf-font/src/glyph_names.rs`, `crates/pdf-font/src/loading/drawing.rs`,
 `crates/pdf-font/src/loading/substitution.rs`,
 `crates/pdf-model/src/content/text/show.rs`, `crates/pdf-model/src/content/font.rs`,
-`crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943 and 3067.
+`crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067 and 8709.
 Redraw it when the code-to-glyph decision stops being taken once at load, or when a standard 14
 name starts being answered from the machine in more than the one case above.
 
@@ -370,6 +371,14 @@ number of codes that reached it — glyphs drawn as `.notdef`, codes a substitut
 for (ADR 2880), and a program that drew nothing at all. A font every one of whose empty codes was
 lost, refused or unreached does not also get that last sentence.
 
+**A font whose whole program was refused takes no part in that tally.** Its codes never reach
+`account_for_a_missing_mark`: `show.rs::advance_through_a_refused_font` moves the pen by the width
+the dictionary states, counts no code as unnamed, and — because §9.10.2's `/ToUnicode` and a
+composite font's registered collection are statements about a code, not about a program — reads
+each code back and places it in the text layer where `/W` or `/Widths` put it, drawing nothing (as
+rendering mode 3 does). The page's own `Unsupported::Font` already says the whole font was refused,
+so a count per code would say it again (ADR 8709).
+
 **Two more sentences reach the same report, and neither is about a code that drew nothing.** A
 hint-reliant TrueType glyph whose instructions did not run was drawn, from its outline unhinted, so
 `crates/pdf-model/src/content.rs::report_unhinted_glyphs` asks each font once after the page and
@@ -426,7 +435,7 @@ flowchart TD
 `crates/pdf-model/src/content/text.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/pdf-model/src/content/run/text_ops.rs`,
 `crates/pdf-font/src/loading/findings.rs`, `crates/pdf-font/src/repair.rs` and ADRs 0808, 2550,
-2586, 2612, 2880, 3067, 3894, 4027, 4487 and 6261.
+2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261 and 8709.
 Redraw it when the cache gains an eviction or a second home, when a refusal stops being cached,
 or when the report's order of questions changes.
 
@@ -489,8 +498,10 @@ times `Th`, and `advance_past` in `show.rs` applies it to the text matrix after 
 Before it is drawn, `glyph_to_text` builds the matrix that takes the em-sized outline into text
 space — the size times the horizontal scale across, the size up, the rise — and the glyph's
 transform is that, then the text matrix, then the current transformation matrix. A font this tree
-refused outright still runs this stage (`advance_through_a_refused_font`): a refused font loses its
-marks, never the position of everything after it.
+refused outright still runs this stage (`advance_through_a_refused_font`, by the same `advance_past`):
+a refused font loses its marks, never the position of everything after it — nor the text its
+dictionary states, which [how text is selected and copied](how-text-is-selected-and-copied.md)
+follows into the text layer (ADR 8709).
 
 ```mermaid
 flowchart TD
@@ -523,7 +534,7 @@ flowchart TD
 `crates/pdf-model/src/content/text/placement.rs`, `crates/pdf-model/src/content/text/show.rs`,
 `crates/pdf-font/src/loading/glyphs.rs`, `crates/pdf-font/src/loading/opening.rs`,
 `crates/pdf-font/src/loading.rs`, ADR 0007, ADR 2146, ADR 2687, ADR 2898, ADR 2942, ADR 3046, ADR 6261, ADR 6280 and
-ADR 6021, which says why no file of the PDF/A crates is named here. Redraw it when the advance stops being a table built at load, when the order of the width
+ADR 6021, which says why no file of the PDF/A crates is named here, and ADR 8709. Redraw it when the advance stops being a table built at load, when the order of the width
 sources changes, or when `LoadedFont::program_advance` starts being read by layout.
 
 ## Stage 5 — a fill or a stroke in the display list, and three rasterisers (`pdf-model`, `pdf-render`, the backends)

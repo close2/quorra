@@ -855,11 +855,13 @@ fn every_object_the_first_page_needs_lies_before_the_end_of_the_first_page() {
         let read = Read::of(linearised(shape));
         let end = read.parameters.end_of_first_page;
         // "All objects that the page object refers to, to an arbitrary depth, except page tree
-        // nodes, other page objects and DPart tree nodes." Three more are placed by the clauses
+        // nodes, other page objects and DPart tree nodes." Four more are placed by the clauses
         // that name them rather than by this one, and the walk does not enter them: a page's
         // `/Thumb`, which §F.3.10 orders among the thumbnails; a thread dictionary, which §F.3.5
         // puts in part 4 "along with all thread dictionaries" and whose information dictionary
-        // §F.3.10 puts in part 9; and an embedded file stream, §F.3.10's own category (ADR 1293).
+        // §F.3.10 puts in part 9; an embedded file stream, §F.3.10's own category (ADR 1293); and a
+        // bead whose `/P` names another page, which §F.3.10 places "with the individual pages" and
+        // which this page's beads reach only along a thread's `/N` and `/V` (ADR 8710).
         let pages = Pages::new(&read.document);
         let page_numbers: Vec<u32> = (0..pages.len())
             .filter_map(|index| {
@@ -886,7 +888,14 @@ fn every_object_the_first_page_needs_lies_before_the_end_of_the_first_page() {
                 kind.as_deref(),
                 Some(b"Pages" | b"Thread" | b"EmbeddedFile" | b"DPart")
             );
-            if placed_elsewhere || (number != first && page_numbers.contains(&number)) {
+            let another_page_s_bead = matches!(kind.as_deref(), Some(b"Bead"))
+                && object.as_dict().is_some_and(|bead| {
+                    matches!(bead.get("P"), Some(Object::Reference(page)) if page.number != first)
+                });
+            if placed_elsewhere
+                || another_page_s_bead
+                || (number != first && page_numbers.contains(&number))
+            {
                 continue;
             }
             let offset = read.at(u64::from(number));

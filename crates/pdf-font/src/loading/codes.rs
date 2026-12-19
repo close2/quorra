@@ -309,8 +309,8 @@ impl LoadedFont {
             }
             // §9.10.2's closing permission — "a PDF processor may choose a character code of
             // their choosing" — is a *reader's* choice, and this reader declines it for a font
-            // whose glyphs are not on the page: naming those codes would put selectable text
-            // under blank paper. See [`Self::metrics_only`].
+            // whose glyphs are not on the page: a choice made for a code no mark stands for is
+            // text the file never stated. See [`Self::metrics_only`] and ADR 8709.
             None if self.is_metrics_only() => false,
             None => {
                 self.text_from_an_unselected_name(code, out) || Self::text_from_the_code(code, out)

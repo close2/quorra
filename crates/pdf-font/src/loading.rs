@@ -1325,12 +1325,17 @@ impl LoadedFont {
     /// # What it carries, and what it deliberately does not
     ///
     /// The widths, the default width, Table 120's extent and — for a `CMap` in writing mode 1 —
-    /// §9.7.4.3's second set of metrics. Nothing else: no glyph is reachable
-    /// ([`Self::outline`] and [`Self::glyph_index`] answer `None` for every code) and no `CMap`
-    /// of §9.10.2's is read, so [`Self::text`] names nothing. Both omissions are the same
-    /// sentence: this font marks no part of the page, and a reader that named its codes would
-    /// put selectable text under blank paper while the page's own report says the font was
-    /// refused.
+    /// §9.7.4.3's second set of metrics, and the two of §9.10.2's methods that are statements of
+    /// the *dictionary* about a code: the producer's `/ToUnicode` and, for a composite font, the
+    /// registered collection its descendant's `/CIDSystemInfo` names. No glyph is reachable
+    /// ([`Self::outline`] and [`Self::glyph_index`] answer `None` for every code), so nothing the
+    /// program would say of a glyph is read, and the clause's closing permission — "a PDF
+    /// processor may choose a character code of their choosing" — is declined: a choice made for
+    /// a code no mark stands for would be text the file never stated (ADR 8709).
+    ///
+    /// Nor is the second method read. Its condition is the glyph selection — "\[i]f the font is a
+    /// simple font and the glyph selection algorithm (see 9.6.5, "Character encoding") uses a
+    /// glyph name" — and for a refused font no glyph was selected at all.
     ///
     /// # When there is not even that
     ///
@@ -1342,6 +1347,13 @@ impl LoadedFont {
         let (stated, repaired) =
             crate::repair::logged_by(|| StatedMetrics::read(document, dict, name));
         let stated = stated?;
+        // §9.10.2's third method reads the descendant's collection; a simple font has none.
+        let collection = document
+            .get_key(dict, "DescendantFonts")
+            .as_array()
+            .and_then(<[Object]>::first)
+            .and_then(|item| document.resolve(item).as_dict().cloned())
+            .and_then(|descendant| crate::composite::collection_table(document, &descendant));
         Some(Self {
             data: Arc::from(Vec::new()),
             // No program was read, and every route that would consult this one is closed by
@@ -1363,8 +1375,8 @@ impl LoadedFont {
             // what did not happen: this font draws nothing rather than the wrong thing.
             substituted: false,
             resemblance: None,
-            to_unicode: tounicode::ToUnicode::default(),
-            collection: None,
+            to_unicode: to_unicode(document, dict),
+            collection,
             symbolic_set: None,
             glyph_names: None,
             unselected_names: None,

@@ -117,7 +117,8 @@ flowchart TD
 `crates/viewer-host/src/copying.rs` and `doc/crate-map.md`. Redraw it when the text stops being written by the pass that draws the page,
 when the selection stops being a range of that text, or when a copy stops being a command. The rule
 it draws — the text a person copies is the text the page was *drawn* from, reordered only by what
-the structure states — is the one to keep true above all.
+the structure states — is the one to keep true above all; a font this reader refused to draw is
+the one place it reads what it did not draw, and only what the dictionary states of its codes.
 
 ## Stage 1 — from `Tj` to the readback (`pdf-font`, `pdf-model`)
 
@@ -198,13 +199,21 @@ the font and the paint for the whole string (ADR 8645).
    once the group is drawn, except for a redaction, whose walk of the content counts the group's codes with the page's
    (`crates/pdf-model/src/content/transparency/soft_mask.rs`, ADR 7821).
 
-   Two kinds of code are read back as nothing. A font refused to metrics only — a program
-   `pdf-font` would not read, or a Type 3 font with no `/CharProcs` or no `/Encoding`, kept as
-   its `/Widths` through its `/FontMatrix` (ADR 8064) — is
-   `show.rs::advance_through_a_refused_font`'s: it moves the text matrix by each code's advance and
-   makes neither characters nor a box. And a code shown inside a Type 3 glyph's own description is
-   that glyph's implementation, not the page's text, so `readback.rs::read_back` answers nothing for
-   it and its `Placed` spans no characters; the code that invoked the glyph is what the page showed.
+   A font refused to metrics only — a program `pdf-font` would not read, or a Type 3 font with no
+   `/CharProcs` or no `/Encoding`, kept as its `/Widths` through its `/FontMatrix` (ADR 8064) — is
+   `show.rs::advance_through_a_refused_font`'s, and it draws nothing but still reads. It moves the
+   text matrix by each code's advance as the drawing path does, and it reads each code back through
+   the two of §9.10.2's methods that are statements of the dictionary about a code: the producer's
+   `/ToUnicode` and, for a composite font, the registered collection its descendant's
+   `/CIDSystemInfo` names. It places each code's box where `/W` or `/Widths` put it, as it does
+   text in rendering mode 3, so a search finds the text where its producer set it over paper this
+   reader left blank, which the page's own `Unsupported::Font` says. It does not read the glyph-name
+   method, whose condition is a glyph selection no refused font made, nor the clause's closing
+   permission to choose a code: a refused simple font with no `/ToUnicode` leaves each box with no
+   characters, bar the single-byte code 32 that §9.3.3 identifies with a space (ADR 8709). One kind of code is read back as nothing in every font: a code shown inside
+   a Type 3 glyph's own description is that glyph's implementation, not the page's text, so
+   `readback.rs::read_back` answers nothing for it and its `Placed` spans no characters; the code
+   that invoked the glyph is what the page showed.
 5. **Which provisional spaces stay is decided when the page is finished.**
    `crates/pdf-model/src/content/text/readback.rs::settle_word_gaps` reads each font's own threshold off
    every step it showed on the page (`crates/pdf-model/src/content/text/word_gaps.rs::own_threshold`,
@@ -242,7 +251,7 @@ flowchart LR
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-font/src/loading/codes.rs`,
 `crates/pdf-font/src/loading/opening.rs`, `crates/pdf-transform/src/redact.rs`,
 `crates/pdf-transform/tests/redact.rs`, `crates/pdf-model/tests/text_layer.rs`, ADR 0118,
-ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320 and ADR 5557. Redraw it when the readback stops being written by the drawing
+ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 5557 and ADR 8709. Redraw it when the readback stops being written by the drawing
 pass, when §9.10.2's methods change order, when the word gap stops being decided per font at the
 page's end, or when the text layer stops carrying one entry per code.
 

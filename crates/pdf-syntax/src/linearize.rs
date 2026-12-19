@@ -1396,6 +1396,69 @@ struct Boundaries {
     is_node: Vec<bool>,
     /// Whether an object is one of part 4's.
     in_part4: Vec<bool>,
+    /// The plan page a §12.4.3 bead names in `/P`, for each object that is a bead naming one.
+    bead_page: Vec<Option<usize>>,
+}
+
+impl Boundaries {
+    /// Whether a walk of `page` stops at `target`: the catalog, another page, a page tree node, a
+    /// document part, an embedded file, part 4, or another page's bead.
+    ///
+    /// The bead is §F.3.10's, which places the beads with the page that holds them rather than with
+    /// every page whose walk reaches them along a thread:
+    ///
+    /// > Note that the thread dictionaries themselves shall be located with the document catalog
+    /// > dictionary and the bead dictionaries with the individual pages.
+    ///
+    /// and §F.3.7's item b) names which page that is: "\[t]he B (beads) array and all bead
+    /// dictionaries, if any, for this page".
+    ///
+    /// A bead's `/N` and `/V` lead to the beads of other pages, so without this a page's walk
+    /// reached every bead of its thread and filed the other pages' beads as shared (ADR 8710).
+    fn stops(&self, graph: &Graph, page: usize, target: usize) -> bool {
+        target != page
+            && (target == self.root
+                || self.is_page.get(target).copied().unwrap_or(true)
+                || self.is_node.get(target).copied().unwrap_or(true)
+                || graph.dpart.get(target).copied().unwrap_or(true)
+                || graph.embedded.get(target).copied().unwrap_or(true)
+                || self.in_part4.get(target).copied().unwrap_or(true)
+                || self
+                    .bead_page
+                    .get(target)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|holder| holder != page))
+    }
+}
+
+/// The plan page each bead names in `/P`, by object.
+///
+/// A bead is a dictionary whose `/Type` is `/Bead`, or — the entry being optional in §12.4.3's
+/// Table 163 — one stating the four entries the table requires of every bead: `/N`, `/V`, `/P` and
+/// `/R`.
+fn bead_pages(graph: &Graph, is_page: &[bool]) -> Vec<Option<usize>> {
+    (0..graph.objects.len())
+        .map(|index| {
+            let dict = graph.dict(index)?;
+            let typed = dict
+                .get("Type")
+                .and_then(Object::as_name)
+                .map(Name::as_bytes)
+                == Some(b"Bead");
+            let shaped = ["N", "V", "P", "R"]
+                .iter()
+                .all(|key| dict.get(key).is_some());
+            if !(typed || shaped) {
+                return None;
+            }
+            graph
+                .refs(dict.get("P"))
+                .first()
+                .map(|edge| edge.to)
+                .filter(|page| is_page.get(*page).copied().unwrap_or(false))
+        })
+        .collect()
 }
 
 /// What §F.3.7's page walks found, before any of it is claimed for parts 6 to 8.
@@ -1465,12 +1528,14 @@ fn place(
             *flag = true;
         }
     }
+    let bead_page = bead_pages(graph, &is_page);
     let boundaries = Boundaries {
         root,
         is_page,
         nodes,
         is_node,
         in_part4,
+        bead_page,
     };
 
     // §F.3.7's page walks.
@@ -1617,13 +1682,6 @@ fn walk_pages(
     seen: &mut Seen,
 ) -> Result<Walks, LinearizeError> {
     let count = graph.objects.len();
-    let root = boundaries.root;
-    let Boundaries {
-        is_page,
-        is_node,
-        in_part4,
-        ..
-    } = boundaries;
     let mut queued = Seen::new(count);
     let mut first_reach = vec![false; count];
     let mut others: Vec<Option<Option<usize>>> = vec![None; count];
@@ -1635,15 +1693,7 @@ fn walk_pages(
     let mut entered_before = vec![false; count];
     let mut charged: u64 = 0;
     for (at, page) in pages.iter().enumerate() {
-        let stop = |target: usize| {
-            target != *page
-                && (target == root
-                    || is_page.get(target).copied().unwrap_or(true)
-                    || is_node.get(target).copied().unwrap_or(true)
-                    || graph.dpart.get(target).copied().unwrap_or(true)
-                    || graph.embedded.get(target).copied().unwrap_or(true)
-                    || in_part4.get(target).copied().unwrap_or(true))
-        };
+        let stop = |target: usize| boundaries.stops(graph, *page, target);
         let closure = page_walk(graph, *page, &stop, seen, &mut queued);
         for (index, _) in &closure {
             match entered_before.get_mut(*index) {
@@ -1692,13 +1742,6 @@ fn parts_seven_and_eight(
     claimed: &mut [bool],
     seen: &mut Seen,
 ) -> (Vec<(usize, Vec<usize>)>, Vec<usize>) {
-    let root = boundaries.root;
-    let Boundaries {
-        is_page,
-        is_node,
-        in_part4,
-        ..
-    } = boundaries;
     let Walks {
         closures,
         first_reach,
@@ -1729,15 +1772,7 @@ fn parts_seven_and_eight(
         if at == first {
             continue;
         }
-        let stop = |target: usize| {
-            target != *page
-                && (target == root
-                    || is_page.get(target).copied().unwrap_or(true)
-                    || is_node.get(target).copied().unwrap_or(true)
-                    || graph.dpart.get(target).copied().unwrap_or(true)
-                    || graph.embedded.get(target).copied().unwrap_or(true)
-                    || in_part4.get(target).copied().unwrap_or(true))
-        };
+        let stop = |target: usize| boundaries.stops(graph, *page, target);
         let skip = ["Parent", "Thumb"];
         let starts: Vec<usize> = graph.dict(*page).map_or_default(|dict| {
             dict.iter()
@@ -2404,8 +2439,27 @@ fn outline_claim(
             group.push(*index);
         }
     }
+    // A destination's page is not the outline's. One in the page tree is a page walk's already; one
+    // outside it (§12.3.2.2: "page is an indirect reference to a page object", which the tree need
+    // not hold) would otherwise bring its contents, fonts and images into the run §F.3.10 gives the
+    // outline hierarchy. Stopped here, such a page is the closing run's, §F.3.10's "other objects
+    // that are part of the document but are not required for displaying pages" (ADR 8711).
+    let page = |target: usize| {
+        graph
+            .entry(target, "Type")
+            .and_then(Object::as_name)
+            .is_some_and(|name| name.as_bytes() == b"Page")
+    };
+    let outline_only = |target: usize| reserved(target) || page(target);
     let through = group.clone();
-    group.extend(claim_walk(graph, &[], &through, claimed, reserved, seen));
+    group.extend(claim_walk(
+        graph,
+        &[],
+        &through,
+        claimed,
+        &outline_only,
+        seen,
+    ));
     group
 }
 
@@ -4216,6 +4270,112 @@ mod tests {
                 Err(LinearizeError::PageWalksPastAllowance { limit: 9, .. })
             ),
             "ten re-entries are past nine"
+        );
+    }
+
+    /// §F.3.10 places "the bead dictionaries with the individual pages": a thread of two beads on
+    /// two pages, chained through `/N` and `/V`, files the second page's bead in that page's own
+    /// section and not among the first page's shared objects, as the first page's walk would if it
+    /// followed `/N` (review 2363's W03, ADR 8710).
+    #[test]
+    fn a_bead_is_placed_with_the_page_that_holds_it() {
+        let rect = || Object::Array(vec![Object::Integer(0); 4].into());
+        let bead = |next: u32, page: u32| {
+            Object::Dictionary(dict(vec![
+                ("Type", name("Bead")),
+                ("T", to(3)),
+                ("N", to(next)),
+                ("V", to(next)),
+                ("P", to(page)),
+                ("R", rect()),
+            ]))
+        };
+        let page = |beads: u32| {
+            Object::Dictionary(dict(vec![
+                ("Type", name("Page")),
+                ("Parent", to(2)),
+                ("B", Object::Array(vec![to(beads)].into())),
+            ]))
+        };
+        // 1 the catalog, 2 the tree, 3 the thread, 4 and 5 the pages, 6 and 7 their beads.
+        let objects = vec![
+            Object::Dictionary(dict(vec![
+                ("Type", name("Catalog")),
+                ("Pages", to(2)),
+                ("Threads", Object::Array(vec![to(3)].into())),
+            ])),
+            Object::Dictionary(dict(vec![
+                ("Type", name("Pages")),
+                ("Kids", Object::Array(vec![to(4), to(5)].into())),
+                ("Count", Object::Integer(2)),
+            ])),
+            Object::Dictionary(dict(vec![("F", to(6))])),
+            page(6),
+            page(7),
+            bead(7, 4),
+            bead(6, 5),
+        ];
+        let graph = graph_of(objects);
+        let placed =
+            place(&graph, 0, None, &[3, 4], 0, &[false; 7], u64::MAX).expect("two pages place");
+        let second_bead = 6;
+        assert!(
+            !placed.first_shared.contains(&second_bead),
+            "the second page's bead is not shared with the first: {:?}",
+            placed.first_shared
+        );
+        assert!(
+            placed
+                .sections
+                .iter()
+                .any(|(at, section)| *at == 1 && section.contains(&second_bead)),
+            "it is in the second page's own section: {:?}",
+            placed.sections
+        );
+    }
+
+    /// An outline item whose `/Dest` names a page outside the page tree brings neither that page nor
+    /// its content stream into the outline's run (review 2363's W04, ADR 8711).
+    #[test]
+    fn an_outline_destination_outside_the_tree_is_not_the_outline_s() {
+        // 1 the catalog, 2 the tree, 3 the page, 4 the outlines, 5 the item, 6 the orphan page,
+        // 7 its contents.
+        let objects = vec![
+            Object::Dictionary(dict(vec![
+                ("Type", name("Catalog")),
+                ("Pages", to(2)),
+                ("Outlines", to(4)),
+                ("PageMode", name("UseOutlines")),
+            ])),
+            Object::Dictionary(dict(vec![
+                ("Type", name("Pages")),
+                ("Kids", Object::Array(vec![to(3)].into())),
+                ("Count", Object::Integer(1)),
+            ])),
+            Object::Dictionary(dict(vec![("Type", name("Page")), ("Parent", to(2))])),
+            Object::Dictionary(dict(vec![
+                ("First", to(5)),
+                ("Last", to(5)),
+                ("Count", Object::Integer(1)),
+            ])),
+            Object::Dictionary(dict(vec![
+                ("Title", Object::String(Arc::from(&b"orphan"[..]))),
+                ("Parent", to(4)),
+                ("Dest", Object::Array(vec![to(6), name("Fit")].into())),
+            ])),
+            Object::Dictionary(dict(vec![("Type", name("Page")), ("Contents", to(7))])),
+            stream(vec![]),
+        ];
+        let graph = graph_of(objects);
+        let placed =
+            place(&graph, 0, None, &[2], 0, &[false; 7], u64::MAX).expect("one page places");
+        let outline = placed
+            .outline_in_first_page
+            .expect("/UseOutlines puts the outline in part 6");
+        assert_eq!(
+            outline,
+            vec![3, 4],
+            "the outline dictionary and its item, and nothing else"
         );
     }
 

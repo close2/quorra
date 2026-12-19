@@ -262,3 +262,140 @@ fn keeping_the_metrics_does_not_quiet_the_refusal() {
         "and says what stood in: {said}"
     );
 }
+
+/// An `/Identity-H` font over a `CIDFontType2` that names no program, with `to_unicode` as its
+/// `/ToUnicode` entry (empty for none), and [`LoadedFont::metrics_only`]'s reading of it.
+///
+/// Read through the constructor rather than through a page, because whether a page refuses this
+/// font is the machine's: with a `/ToUnicode`, §9.7.4.2's route by character reaches whatever CJK
+/// face is installed, and only a machine without one refuses.
+fn refused_composite(to_unicode: &str) -> LoadedFont {
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+                /CMapName /Fixture def 1 begincodespacerange <0000> <FFFF> endcodespacerange \
+                2 beginbfchar <0001> <6F22> <0002> <5B57> endbfchar endcmap end end\n";
+    let mut out = String::from("%PDF-1.7\n");
+    let _ = write!(
+        out,
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+         5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /NoSuchMincho /Encoding /Identity-H \
+         /DescendantFonts [6 0 R] {to_unicode} >>\nendobj\n\
+         6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /NoSuchMincho \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+         /DW 1000 /W [1 [500 500]] /FontDescriptor 7 0 R >>\nendobj\n\
+         7 0 obj\n<< /Type /FontDescriptor /FontName /NoSuchMincho /Flags 4 /ItalicAngle 0 \
+         /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 /FontBBox [0 -120 1000 880] >>\n\
+         endobj\n\
+         8 0 obj\n<< /Length {} >>\nstream\n{cmap}endstream\nendobj\n\
+         trailer\n<< /Root 1 0 R /Size 9 >>\n%%EOF\n",
+        cmap.len(),
+    );
+    let document = Document::open(out.into_bytes()).expect("the fixture opens");
+    let font = document.get(ObjectId::new(5, 0));
+    let font = font.as_dict().expect("object 5 is the font");
+    LoadedFont::metrics_only(&document, font, "F1").expect("an Identity-H CMap splits the codes")
+}
+
+/// What a refused font's codes `<0001><0002>` read back as, and whether every one read something.
+fn composite_readback(to_unicode: &str) -> (String, bool) {
+    let font = refused_composite(to_unicode);
+    let mut text = String::new();
+    // Every code is asked: `all` would stop at the first that read nothing and leave the rest unread.
+    let each_named: Vec<bool> = font
+        .decode(&[0, 1, 0, 2])
+        .into_iter()
+        .map(|code| font.text(code, &mut text))
+        .collect();
+    (text, each_named.iter().all(|&named| named))
+}
+
+/// §9.10.2's first method survives the refusal of a font's program (ADR 8709).
+///
+/// The clause's first method is a statement of the dictionary about a code — a `/ToUnicode`
+/// `CMap` converts the character code itself, before any glyph is asked about — so refusing the
+/// *program* leaves it standing, and §9.10.1's searching and exporting need it whether or not a
+/// glyph was drawn. The arm without `/ToUnicode` is the control: an `Adobe-Identity` collection is
+/// excluded from the third method by name, and the reader's own choice is declined for a code no
+/// mark stands for, so nothing is read.
+#[test]
+fn a_refused_composite_font_reads_back_what_its_to_unicode_states() {
+    assert_eq!(
+        composite_readback("/ToUnicode 8 0 R"),
+        ("漢字".to_owned(), true)
+    );
+    assert_eq!(composite_readback(""), (String::new(), false));
+}
+
+/// A page whose Type 3 font has no `/CharProcs`, which `pdf_model::type3` refuses, with
+/// `to_unicode` as the font's `/ToUnicode` entry (empty for none).
+///
+/// A Type 3 font is used because its refusal is the file's alone: no installed face stands in for
+/// a font that has no program to substitute (§9.6.4).
+fn refused_type3_page(to_unicode: &str) -> Vec<u8> {
+    let content = "BT /F1 10 Tf 20 50 Td (AB) Tj ET\n";
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+                /CMapName /Fixture def 1 begincodespacerange <00> <FF> endcodespacerange \
+                2 beginbfchar <41> <6F22> <42> <5B57> endbfchar endcmap end end\n";
+    let mut out = String::from("%PDF-1.7\n");
+    let _ = write!(
+        out,
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}endstream\nendobj\n\
+         5 0 obj\n<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 65 /LastChar 66 /Widths [500 500] \
+         /Encoding << /Type /Encoding /Differences [65 /A /B] >> {to_unicode} >>\nendobj\n\
+         8 0 obj\n<< /Length {} >>\nstream\n{cmap}endstream\nendobj\n\
+         trailer\n<< /Root 1 0 R /Size 9 >>\n%%EOF\n",
+        content.len(),
+        cmap.len(),
+    );
+    out.into_bytes()
+}
+
+/// A refused font's codes are read back and placed in the text layer where `/Widths` puts them,
+/// over the paper the refusal left blank (ADR 8709).
+///
+/// Table 110's `/Widths` "shall be interpreted in glyph space as specified by `FontMatrix`", so
+/// 500 at 0.001 and size 10 is 5 points: `漢` begins at the `Td`'s 20 and `字` at 25. The control
+/// has no `/ToUnicode`, and since a refused font selected no glyph procedure, neither the second
+/// method — conditioned on a glyph selection that "uses a glyph name" — nor the reader's own
+/// choice names `A` or `B`.
+#[test]
+fn a_refused_font_is_read_back_and_placed_where_its_widths_say() {
+    let document =
+        Document::open(refused_type3_page("/ToUnicode 8 0 R")).expect("the fixture opens");
+    let page = Pages::new(&document)
+        .get(0)
+        .expect("the fixture has a page");
+    let interpretation = interpret(&document, &page);
+    assert!(
+        !interpretation.is_complete(),
+        "the refusal is still said: {:?}",
+        interpretation.unsupported
+    );
+    let placed = placed(refused_type3_page("/ToUnicode 8 0 R"), 0);
+    let at = |wanted: &str| {
+        placed
+            .iter()
+            .find(|(text, _)| text == wanted)
+            .map(|(_, x)| *x)
+            .expect("each character has its quadrilateral")
+    };
+    assert!(
+        (at("漢") - 20.0).abs() < 0.001 && (at("字") - 25.0).abs() < 0.001,
+        "placed at the Td and one width later: {placed:?}"
+    );
+
+    let unmapped = Document::open(refused_type3_page("")).expect("the control opens");
+    let page = Pages::new(&unmapped)
+        .get(0)
+        .expect("the control has a page");
+    let text = interpret(&unmapped, &page).text;
+    assert!(
+        text.trim().is_empty(),
+        "no method names a code, and none is chosen: {text:?}"
+    );
+}

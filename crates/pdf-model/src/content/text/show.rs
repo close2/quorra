@@ -812,7 +812,8 @@ impl Interpreter<'_> {
         self.move_text_cursor(text.matrix.then(state.transform));
     }
 
-    /// Moves the pen across a string whose font has no program, drawing and reading nothing.
+    /// Moves the pen across a string whose font has no program, reading back what the font's
+    /// dictionary says of its codes and drawing nothing.
     ///
     /// ISO 32000-2 §9.4.4 makes the update owed by every code a show string states, whatever
     /// became of the glyph — "\[a]fter the glyph is painted, the text matrix shall be updated
@@ -826,12 +827,17 @@ impl Interpreter<'_> {
     /// combination outright) whose descendant's `/W` states 250 for CID 3, and `/C2_2` is a font
     /// this tree loads — so the `TJ` began 3.0158 pt short of where both references put it.
     ///
-    /// Three things the ordinary path does are deliberately not done here, and they are one
-    /// sentence: this font marked no part of the page. There is no glyph to paint, no
-    /// quadrilateral for the text layer to place over blank paper, and no §9.10.2 readback — a
-    /// code named here would be selectable text with nothing under it, while the page's own
-    /// `Unsupported::Font` already says the program was refused. The string is still counted as
-    /// text the page could not draw, exactly as it was before the metrics were kept.
+    /// **Nor does the refusal cost the text.** §9.10.1 gives extraction its own purpose, apart
+    /// from rendering — a need that "arises during operations such as searching, indexing, and
+    /// exporting of text to other file formats" — and §9.10.2's `/ToUnicode` and
+    /// registered collection are statements of the dictionary about a *code*, which the refusal
+    /// of a *program* leaves standing. So each code is read back as the ordinary path reads it,
+    /// through whatever of those the font kept (`pdf_font::LoadedFont::metrics_only`), and placed
+    /// in the text layer where `/W` or `/Widths` put it, as text in §9.3.6's rendering mode 3 is:
+    /// a search finds it where its producer set it, over paper this reader left blank, while the
+    /// page's own `Unsupported::Font` says why the paper is blank (ADR 8709). The code is not
+    /// counted among those no clause could name, for the same reason: the page already reports
+    /// the whole font. The string is still counted as text the page could not draw.
     fn advance_through_a_refused_font(
         &mut self,
         font: &Font,
@@ -842,31 +848,40 @@ impl Interpreter<'_> {
         if !self.is_hidden() {
             self.text_operations = self.text_operations.saturating_add(1);
         }
-        let vertical = font.is_vertical();
-        for code in font.decode(bytes) {
-            // §9.3.3's word spacing, on the same test the drawing path uses: the rule is about
-            // the code's encoded length rather than its value.
-            let word = if code.takes_word_spacing() {
-                state.text.word_spacing
-            } else {
-                0.0
+        let codes = font.decode(bytes);
+        let (size, scale) = (state.text.size, state.text.horizontal_scale);
+        if !codes.is_empty() {
+            let to_page = text.matrix.then(state.transform);
+            let run = super::readback::ShowRun {
+                codes: &codes,
+                char_spacing: state.text.char_spacing,
+                word_spacing: state.text.word_spacing,
             };
-            let displacement = match font {
-                // §9.7.4.3's `w1`, whose horizontal component is 0 and whose vertical component
-                // `/W2` and `/DW2` state — read from the dictionary like every other metric here.
-                Font::Program(program) if vertical => program.vertical_metrics(code).0[1],
-                Font::Program(_) | Font::Type3(_) => font.advance(code),
-            };
-            text.matrix = Self::advance_step(
-                displacement,
-                state.text.size,
-                state.text.char_spacing + word,
-                state.text.horizontal_scale,
-                vertical,
-            )
-            .then(text.matrix);
-            self.move_text_cursor(text.matrix.then(state.transform));
+            self.separate_text(font, to_page, size, scale, Self::space(font, size), &run);
         }
+        // Mode 3's painting — no fill, no stroke, no clip — which is what a font with no glyphs
+        // does to the page whatever mode the state names; only the text layer reads it.
+        let blank = Parts {
+            fill: state.blend,
+            stroke: state.blend,
+            first_bullet: FirstBullet::No,
+        };
+        let painting = GlyphPainting::read(3, self.is_hidden(), state, blank);
+        let mut show = ShowString::begin(font, state, state, painting, self.reversed_chars > 0);
+        for &code in &codes {
+            let start = self.text.len();
+            self.read_back(font, code, show.reversing.then_some(&mut show.pieces));
+            let advance_em = font.advance(code);
+            // §9.7.4.3's `w1` and position vector, read from `/W2` and `/DW2` like every other
+            // metric here.
+            let program_metrics = match font {
+                Font::Program(program) => program.vertical_metrics(code),
+                Font::Type3(_) => ([0.0, 0.0], [0.0, 0.0]),
+            };
+            self.place_in_text_layer(&mut show, text, advance_em, program_metrics.1, start);
+            self.advance_past(&show, text, code, advance_em, program_metrics.0[1]);
+        }
+        self.append_reversed(&show.pieces, show.reversed_quads);
     }
 }
 /// A show string's constants and tallies: what §9.4.4's glyph loop carries from one code to the
