@@ -1329,19 +1329,17 @@ fn a_password_is_shown_as_its_echo_character() {
     assert_eq!(shown("Q"), "###");
 }
 
-/// Pages 226–229: a draw whose prototype is named by a SOM expression the reading does not follow
-/// — here one reaching its prototype only through a `proto` (Q2533) — keeps only what it states
-/// itself, so the layout declines the reference by its text, once for the two draws that name it,
-/// rather than laying them out in the defaults silently (ADR 8447). A reference naming no element
+/// Pages 226–229: a draw whose prototype reference the reading does not follow — here one naming
+/// its prototype in another document, which this reader does not fetch — keeps only what it
+/// states itself, so the layout declines the reference by its text, once for the two draws that
+/// name it, rather than laying them out in the defaults silently (ADR 8447). A reference naming no element
 /// of the template is said by the reading and declines nothing: page 229's defaults are what the
 /// form specifies (ADR 8462).
 #[test]
 fn an_unfollowed_prototype_reference_is_declined_by_its_text() {
-    let reference = ".#som($template.#subform.stylesheet.a_Para)";
+    let reference = "styles.xdp#som($template.#subform.stylesheet.a_Para)";
     let (template, layout) = laid(&format!(
-        "<proto><subform name=\"stylesheet\"><draw name=\"a_Para\"><font size=\"9pt\"/></draw>\
-         </subform></proto>\
-         <draw name=\"D\" usehref=\"{reference}\"><value><text>a</text></value></draw>\
+        "<draw name=\"D\" usehref=\"{reference}\"><value><text>a</text></value></draw>\
          <draw name=\"E\" usehref=\"{reference}\"><value><text>b</text></value></draw>\
          <draw name=\"F\" usehref=\".#som($template.#subform.missing)\"><value><text>c</text>\
          </value></draw>"
@@ -1355,6 +1353,33 @@ fn an_unfollowed_prototype_reference_is_declined_by_its_text() {
             .collect::<Vec<_>>(),
         [reference]
     );
+}
+
+/// Page 657: a comb presents a value one character to a cell between tines drawn from the
+/// border's bottom edge, which this layout does not draw; a field or a draw with a comb is
+/// declined by name, empty or not, since an empty comb still shows its tines (ADR 8694). The
+/// field's comb is a prototype's, reached through a `proto` (ADR 8693).
+#[test]
+fn a_comb_is_declined_by_name() {
+    let (_, layout) = laid(
+        "<proto><field name=\"combed\"><ui><textEdit><comb numberOfCells=\"8\"/></textEdit></ui>\
+         </field></proto>\
+         <field name=\"F\" w=\"2in\" h=\"0.3in\" usehref=\".#som($template.#subform.combed)\">\
+         <value><text>31121960</text></value></field>\
+         <field name=\"G\" w=\"2in\" h=\"0.3in\" usehref=\".#som($template.#subform.combed)\"/>\
+         <field name=\"H\" w=\"2in\" h=\"0.3in\"><ui><textEdit/></ui><value><text>x</text>\
+         </value></field>\
+         <draw name=\"D\" w=\"2in\" h=\"0.3in\"><ui><textEdit><comb/></textEdit></ui><value>\
+         <text>ab</text></value></draw>",
+    );
+    let mut combed: Vec<_> = layout
+        .declined
+        .iter()
+        .filter(|remark| remark.what.contains("comb"))
+        .map(|remark| remark.object.as_str())
+        .collect();
+    combed.sort_unstable();
+    assert_eq!(combed, ["D", "F", "G"], "{:?}", layout.declined);
 }
 
 /// Pages 56 and 748: auto-hyphenation is used "when wrapping text from one line to the next";

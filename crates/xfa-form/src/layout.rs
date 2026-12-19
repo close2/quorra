@@ -558,6 +558,11 @@ const AUTO_HYPHENATION: &str = "wraps a paragraph that enables auto-hyphenation 
 const EMBED_UNREAD: &str = "names an embedded object that is not a field of plain text (xfa:embed, \
                             page 1222), whose text this layout does not take";
 
+/// A text widget presenting its value in a comb (page 657).
+const COMB: &str = "presents its value in a comb, one character to each cell between tines drawn \
+                    from its border's bottom edge (XFA 3.3 page 657), which this layout does not \
+                    draw yet; the value is set as a line of text and no tine is drawn";
+
 /// A check box whose items data binds (page 212): its on and off values are the template's.
 const CHECK_BOX_BOUND_ITEMS: &str = "receives its items from data by bindItems (XFA 3.3 page 212), \
                                      and a check button's on and off values are read from the \
@@ -1346,7 +1351,15 @@ impl Run<'_> {
             ("textEdit" | "numericEdit" | "dateTimeEdit" | "barcode", Content::Nothing) => {
                 Content::Nothing
             }
-            ("textEdit" | "numericEdit" | "dateTimeEdit", content) => content,
+            ("textEdit" | "numericEdit" | "dateTimeEdit", content) => {
+                if draw.widget.as_ref().is_some_and(|widget| widget.comb) {
+                    self.layout.declined.push(Remark {
+                        object: name.to_owned(),
+                        what: COMB,
+                    });
+                }
+                content
+            }
             ("barcode", Content::Text(value)) => match &draw.barcode {
                 Some(barcode) => Content::Barcode(Box::new(barcode::Plan::new(barcode, &value))),
                 None => Content::Text(value),
@@ -1489,6 +1502,12 @@ impl Run<'_> {
                 return list.content();
             }
             None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList") => {
+                if container.widget.as_ref().is_some_and(|widget| widget.comb) {
+                    self.layout.declined.push(Remark {
+                        object: label(container),
+                        what: COMB,
+                    });
+                }
                 return value
                     .filter(|value| !value.is_empty())
                     .map_or(Content::Nothing, |value| {

@@ -379,22 +379,24 @@ stand-in draws is lent by the faces carried for the fourteen, in a stated order,
 first need and at most 32 characters a form (ADR 8477). A caption's image or figure is drawn in its
 region (ADR 8197). A prototype reference the reading does not follow declines the page by its text (ADR 8447). A
 `use` written as a SOM expression and a `usehref` of `#som(...)` or `.#som(...)` are resolved by
-chapter 3's grammar over the template as written (ADR 8461); a `proto` is not transparent (page 96),
-so an expression reaching its prototype only through one is said and held (Q2533), and a reference
-naming no element of the template holds nothing back (ADR 8462). A paragraph enabling
+chapter 3's grammar over the template as written (ADR 8461); where that names nothing, again with
+every `proto` passed through, a reading where the standard is silent (ADR 8693, A2533), and a
+reference naming no element of the template holds nothing back (ADR 8462). A paragraph enabling
 auto-hyphenation is declined by name where it wraps (ADR 8463): page 65 leaves its points to a
 language's accepted boundaries, which the standard states for none (ADR 8518). What an
 `xfa-tab-count` span contains is discarded, as page 1206 permits (ADR 8517), and a tab with nothing
 after it starts no line, whatever its stop (ADR 8520). An `exData` holding no element is read as its
 character data, a CDATA section's markup included (page 708, ADR 8521). `xfa_issue13597`'s heading
 overlaps are its absent faces' widths (ADR 8519).
-Still declined by name: a stretch, an open list whose value is rich text, auto-hyphenation.
+Still declined by name: a stretch, an open list whose value is rich text, auto-hyphenation, a comb (page 657,
+ADR 8694).
 
 **The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
 back first:
-1. **Q2533's answer** (a `proto` passed through by a prototype reference's expression, one arm of
-   `by_som::Run::name`), which frees the Designer forms whose styles sit in a `proto`; then
-   SOM-named break targets and leaders (pages 322, 360) and tab stops (page 61). Images (TIFF, GIF)
+1. The comb (page 657, ADR 8694): one character to a cell, a combining character in its base's cell,
+   and the tines from the border's bottom edge — the census's first row since Designer's date style
+   reaches its fields through a `proto` (ADR 8693); then SOM-named break targets and leaders (pages
+   322, 360) and tab stops (page 61). Images (TIFF, GIF)
    and a signature's signed state are not the layout's.
 2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).

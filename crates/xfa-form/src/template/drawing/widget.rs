@@ -6,6 +6,8 @@
 //! - a widget's `border`, read as a container's is (pages 38 and 629), and its `margin` (page 54),
 //!   with whether that `margin` element states no inset at all, which page 54 gives a default of
 //!   its own for a text widget with a border;
+//! - whether a text widget states a `comb`, which presents its value one character to a cell
+//!   (page 657);
 //! - a `checkButton`'s `shape` (square), `size` (10pt) and `mark` (default) — pages 650–651;
 //! - an `image`'s `aspect` (fit), `contentType`, `href` and `transferEncoding` (base64), and its
 //!   content, the image data — pages 750–751.
@@ -29,6 +31,9 @@ pub struct Widget {
     /// Whether it has a `margin` element that states no inset: page 54 then gives a text widget
     /// with a border a margin of its own.
     pub margin_unstated: bool,
+    /// Whether it states a `comb`: "vertical lines between the character positions", each
+    /// character in a cell of its own (page 657).
+    pub comb: bool,
 }
 
 impl Widget {
@@ -59,6 +64,7 @@ impl Widget {
             border: Border::read(tree, at, noted),
             margin: margin_of(tree, at, noted),
             margin_unstated,
+            comb: tree.child(at, "comb").is_some(),
         }
     }
 }

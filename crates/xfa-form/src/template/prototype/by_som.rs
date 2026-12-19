@@ -14,11 +14,21 @@
 //! is reached by its tag, "the same syntax as elements" (page 97, `$config.present.copies`). A
 //! nameable element left unnamed is transparent, its children taken as its parent's (page 94),
 //! and so are an `area` and a `variables` whatever they state (pages 95–96). `#class` matches
-//! among an element's own children (page 96). A `proto` is not nameable, and "Transparency is
-//! limited to nameable objects in the Form and Template DOMs" (page 96): its members are reached
-//! by a step naming the `proto` (`$template.root.proto.font`), never as its subform's own
-//! children. Where an expression names an element only through a `proto`, the reason says so
-//! ([`THROUGH_PROTO`], `doc/questions/Q2533`).
+//! among an element's own children (page 96). A `proto` is not nameable, and is reached by its
+//! tag (`$template.root.proto.font`).
+//!
+//! **A `proto` passed through, here alone.** An expression that names no element as written is
+//! resolved a second time with every `proto` transparent, its members taken as its parent's
+//! children as a nameless subform's are (page 94), and the element found there is the reference's.
+//! This is a reading where the standard is silent, recorded as such (ADR 8693, owner's answer
+//! `doc/questions/A2533`): page 96 says "Transparency is limited to nameable objects in the Form
+//! and Template DOMs", which a `proto` is not, and no page says how a prototype reference's
+//! expression meets a `proto`; page 225 encloses an element in one "purely for use as a
+//! prototype", where it "plays no part in the form except when it is referenced by a use or
+//! usehref attribute on some other element". The second pass only ever answers an
+//! expression the first left naming nothing, so what page 96's reading resolves is unchanged; a
+//! layout target and a script resolve over the template's containers, which hold no `proto`'s
+//! members at all (`super::super::som`), and still do not reach one.
 //!
 //! **Indexes.** An unstated index is `[0]` in a qualified expression (page 119). In an
 //! unqualified one pages 115–119 infer it from the using element's own full name; this resolver
@@ -68,10 +78,6 @@ const NAMEABLE: [&str; 30] = [
     "time",
 ];
 
-/// The reason a reference is not followed where it names an element only through a `proto`.
-pub(super) const THROUGH_PROTO: &str = "the SOM expression names an element only through a \
-     `proto`, which page 96 makes no transparent node (doc/questions/Q2533)";
-
 /// Where a reference's expression is resolved from.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Context {
@@ -100,22 +106,20 @@ impl<'t> Packet<'t> {
     }
 
     /// The element `expression` names from `context`; else `None` where it names no element,
-    /// read as written and with every `proto` passed through, or why it is not followed. An
-    /// expression naming nothing as written is resolved again with every `proto` transparent, so
-    /// that one reaching its element only through a `proto` is said as such ([`THROUGH_PROTO`]).
+    /// read as written nor with every `proto` passed through, or why it is not followed. The
+    /// second reading is asked only where the first names nothing (ADR 8693).
     pub(super) fn resolve(
         &self,
         context: Context,
         expression: &str,
     ) -> Result<usize, Option<&'static str>> {
-        match self.resolve_with(context, expression, false) {
+        let found = match self.resolve_with(context, expression, false) {
+            Err(Unresolved::Nothing) => self.resolve_with(context, expression, true),
+            as_written => as_written,
+        };
+        match found {
             Ok(found) => Ok(found),
-            Err(Unresolved::Nothing) => match self.resolve_with(context, expression, true) {
-                Err(Unresolved::Nothing) => Err(None),
-                // Through a `proto` it names one, or a construction declined there: either way
-                // the form may state what the reference would inherit.
-                Ok(_) | Err(Unresolved::Declined(_)) => Err(Some(THROUGH_PROTO)),
-            },
+            Err(Unresolved::Nothing) => Err(None),
             Err(Unresolved::Declined(construct)) => Err(Some(crate::som_declined!(
                 construct,
                 "the SOM expression uses ",
@@ -163,8 +167,8 @@ impl<'t> Packet<'t> {
 /// One resolution's walk over a [`Packet`].
 struct Run<'p, 't> {
     packet: &'p Packet<'t>,
-    /// Whether a `proto` is passed through as a transparent node: only to say why an expression
-    /// names nothing ([`THROUGH_PROTO`]).
+    /// Whether a `proto` is passed through as a transparent node: the second reading, asked
+    /// where the expression as written names nothing (ADR 8693).
     proto_transparent: bool,
     /// The visits left (principle 3).
     visits: usize,
@@ -304,7 +308,7 @@ mod tests {
     //! expression, each case under its page.
 
     use super::super::{Unfollowed, resolve};
-    use super::THROUGH_PROTO;
+    use crate::template::{Template, Unresolved};
     use crate::xml::{Tree, parse};
 
     fn resolved(text: &str) -> (Tree, Vec<Unfollowed>) {
@@ -358,33 +362,99 @@ mod tests {
         }
     }
 
-    /// Page 96: a `proto` is not nameable, so it is no transparent node; page 97 reaches it by its
-    /// tag. An expression over it names nothing as written, and is said as reaching its element
-    /// only through a `proto` (Q2533).
+    /// Page 97 reaches a `proto`, which is not nameable, by its tag; an expression stepping over
+    /// it, as Designer writes its styles, names nothing as written and its element with the
+    /// `proto` passed through, which is the reading ADR 8693 records where the standard is silent
+    /// (A2533). Both the `usehref` from `xfa` and the `use` searched for from the using element
+    /// reach the prototype.
     #[test]
-    fn a_proto_is_reached_by_its_tag() {
-        let text = |usehref: &str| {
+    fn a_proto_is_reached_by_its_tag_and_passed_through() {
+        let text = |reference: &str| {
             format!(
                 "<template><subform name=\"top\"><proto/><proto><subform name=\"sheet\"><draw \
                  name=\"bold\"><font weight=\"bold\"/></draw></subform></proto><draw name=\"d\" \
-                 usehref=\"{usehref}\"/></subform></template>"
+                 {reference}/></subform></template>"
             )
         };
-        let (tree, unfollowed) = resolved(&text(".#som($template.#subform.proto[1].sheet.bold)"));
+        for reference in [
+            "usehref=\".#som($template.#subform.proto[1].sheet.bold)\"",
+            "usehref=\".#som($template.#subform.sheet.bold)\"",
+            "usehref=\"#som($template.top.sheet.bold)\"",
+            "use=\"sheet.bold\"",
+        ] {
+            let (tree, unfollowed) = resolved(&text(reference));
+            assert_eq!(
+                inherited(&tree, "d", "font", "weight").as_deref(),
+                Some("bold"),
+                "{reference}"
+            );
+            assert!(unfollowed.is_empty(), "{reference}: {unfollowed:?}");
+        }
+    }
+
+    /// The `proto` is passed through only where the expression as written names nothing (ADR
+    /// 8693): an element page 96's reading reaches is the reference's even where a `proto` holds
+    /// another of the same name, and through the `proto` page 226's "single element" still holds,
+    /// so two members a `use` cannot tell apart are declined, not chosen between (page 115).
+    #[test]
+    fn a_proto_is_passed_through_only_where_nothing_is_named_as_written() {
+        let (tree, unfollowed) = resolved(
+            "<template><subform name=\"top\"><proto><draw name=\"bold\"><font \
+             weight=\"bold\"/></draw></proto><draw name=\"bold\"><font weight=\"normal\"/></draw>\
+             <draw name=\"d\" usehref=\"#som($template.top.bold)\"/></subform></template>",
+        );
         assert_eq!(
             inherited(&tree, "d", "font", "weight").as_deref(),
-            Some("bold")
+            Some("normal")
         );
         assert!(unfollowed.is_empty(), "{unfollowed:?}");
-        let (tree, unfollowed) = resolved(&text(".#som($template.#subform.sheet.bold)"));
-        assert_eq!(inherited(&tree, "d", "font", "weight"), None);
+        let (_, unfollowed) = resolved(
+            "<template><subform name=\"top\"><proto><draw name=\"bold\"/></proto><proto><draw \
+             name=\"bold\"/></proto><draw name=\"d\" use=\"bold\"/></subform></template>",
+        );
         assert_eq!(
             unfollowed
                 .iter()
-                .map(|u| (u.reason, u.names_nothing))
+                .map(|u| u.names_nothing)
                 .collect::<Vec<_>>(),
-            [(THROUGH_PROTO, false)]
+            [false]
         );
+        assert!(
+            unfollowed
+                .first()
+                .is_some_and(|u| u.reason.contains("prototype")),
+            "{unfollowed:?}"
+        );
+    }
+
+    /// Page 225: a `proto`'s member "plays no part in the form except when it is referenced by a
+    /// use or usehref attribute"; the reading of ADR 8693 is the prototype reference's alone. A
+    /// layout target (page 360) and a script's unqualified name (page 114) resolve over the
+    /// template's containers, and the `proto`'s subform is none of them.
+    #[test]
+    fn a_layout_target_or_a_script_does_not_pass_through_a_proto() {
+        let tree = parse(
+            "<template><subform name=\"top\"><proto><subform name=\"sheet\"><subform \
+             name=\"inner\"/></subform></proto><subform name=\"s\"/></subform></template>"
+                .as_bytes(),
+        )
+        .expect("well formed");
+        let template = Template::read(&tree, 0);
+        let s = template.resolve("top.s").expect("top.s");
+        for expression in [
+            "sheet",
+            "sheet.inner",
+            "$template.top.sheet",
+            "top.sheet.inner",
+        ] {
+            assert_eq!(
+                template.resolve_from(s, expression),
+                Err(Unresolved::Nothing),
+                "{expression}"
+            );
+        }
+        assert_eq!(template.unqualified(s, "sheet"), Vec::<usize>::new());
+        assert_eq!(template.resolve("top.sheet"), None);
     }
 
     /// Page 360: "the using object supplies the context" of a `use`; page 114's search climbs from

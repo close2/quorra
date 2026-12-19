@@ -29,9 +29,9 @@
 //! **What is not followed is said, never guessed.** A URI names an external document this reader
 //! does not fetch; an ID or expression that names no element, more than one, or one of another
 //! type is no successful reference (page 226), and so is an expression whose construction
-//! [`by_som`] declines or that reaches its element only through a `proto` (Q2533); a loop (page
-//! 229, Example 6.8, which leaves it to the form's creator) and a chain past [`MAX_CHAIN`] stop
-//! where they are found. Each is an [`Unfollowed`] for the template's reader to answer, and the
+//! [`by_som`] declines, a `proto` passed through where nothing is named as written (ADR 8693); a
+//! loop (page 229, Example 6.8, which leaves it to the form's creator) and a chain past
+//! [`MAX_CHAIN`] stop where they are found. Each is an [`Unfollowed`] for the template's reader to answer, and the
 //! element keeps what it states itself.
 //!
 //! **Two choices where the chapter states nothing.** An element whose own reference is not

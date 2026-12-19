@@ -1,6 +1,6 @@
 Status: complete
 Given: 2026-12-18, in conversation — transcribed by the round
-Owes: make `proto` transparent for prototype references (`use` and `usehref` SOM resolution in `crates/xfa-form/src/template/prototype/by_som.rs`, leaving layout targets and scripts unchanged) and record the spec-silence reading in an ADR (acting round)
+Owes: none
 
 > Q2533: agreed but find out if this is a known issue, and evaluate if we should post an issue (similar to other such cases (see answers and the doc/adr folder)
 
