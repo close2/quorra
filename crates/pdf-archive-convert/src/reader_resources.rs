@@ -29,7 +29,10 @@
 //!   no parameters — which draws the nothing the reader drew (`doc/adr/2500`), and a standard
 //!   font name as an object of its own that the embedding route then gives the face it drew
 //!   with (`doc/adr/2522`). A colour space name is drawn by this reader in `DeviceGray`, so it is
-//!   defined as that family, at the loss `content-as-drawn` (ADR 8733).
+//!   defined as that family (ADR 8733); a pattern name leaves §8.6.8's pattern that paints nothing,
+//!   and a shading name paints nothing, so they are defined as a tiling pattern whose cell marks
+//!   nothing and a mesh of no triangles (ADR 8773). Those three are this reader's drawing of a
+//!   name the producer left undefined, so they cost `content-as-drawn`.
 //!
 //! Both read the content-stream survey's own record of which stream looked up which name, so the
 //! population is the one the validator judged. **A shape neither can carry out is a refusal**
@@ -108,11 +111,10 @@ const FONT_MOVES: &str = "a text-showing operator ran with a font name no resour
 const SURVEY_STOPPED: &str = "the content walk stopped at one of its bounds, so the names it \
      found missing and the streams that state no resources are not all of them";
 
-/// Why a name in a category with no empty resource is not defined.
-const NO_EMPTY_RESOURCE: &str = "a content stream names a pattern or a shading that no resource \
-     dictionary defines. ISO 32000-2 has no empty value of those categories (a pattern that paints \
-     nothing and a shading that covers nothing are inventions of what the producer meant), so \
-     nothing is defined for the name";
+/// Why a name in a category this conversion writes no definition for is not defined.
+const NO_EMPTY_RESOURCE: &str = "a content stream names a resource that no resource dictionary \
+     defines, in a category for which this conversion has no definition that draws what this \
+     reader drew for the name, so nothing is defined for it";
 
 /// Why a colour space name is not defined where the dictionary it is read in states a
 /// `/DefaultGray`.
@@ -215,9 +217,10 @@ pub(super) struct ReaderResources {
     shared_by_content: BTreeMap<String, ObjectId>,
     /// The object a page's direct dictionary was written as, by page index.
     shared_by_page: BTreeMap<usize, ObjectId>,
-    /// Whether a colour space name was defined as `DeviceGray`: what this reader drew for it, and
-    /// not anything its producer stated, so the row costs `content-as-drawn` (ADR 8733).
-    pub(super) colour_spaces_as_drawn: bool,
+    /// Whether a colour space, pattern or shading name was defined as what this reader drew for
+    /// it, and not as anything its producer stated, so the row costs `content-as-drawn` (ADR 8733,
+    /// ADR 8773).
+    pub(super) defined_as_drawn: bool,
     /// Where each glyph procedure of a Type 3 font that was given resources now reads its names,
     /// by the procedure's object (`doc/adr/2746`).
     pub(super) glyph_resources: BTreeMap<ObjectId, GlyphResources>,
@@ -805,6 +808,10 @@ struct Empties {
     font: Option<ObjectId>,
     /// The membership dictionary that stands for a name in `Properties`.
     membership: Option<ObjectId>,
+    /// The tiling pattern that stands for a name in `Pattern`.
+    pattern: Option<ObjectId>,
+    /// The shading that stands for a name in `Shading`.
+    shading: Option<ObjectId>,
     /// The font written for each of §9.6.2.2's fourteen a content stream named and nothing defined.
     /// At most fourteen entries, however many streams name them.
     standards: BTreeMap<Vec<u8>, ObjectId>,
@@ -844,6 +851,42 @@ impl Empties {
             .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
         written.push((id, empty_membership()));
         self.membership = Some(id);
+        Ok(id)
+    }
+
+    /// The tiling pattern whose cell marks nothing, written on first use.
+    fn pattern(
+        &mut self,
+        document: &Document,
+        spare: &mut Spare,
+        written: &mut Vec<(ObjectId, Object)>,
+    ) -> Result<ObjectId, Because> {
+        if let Some(id) = self.pattern {
+            return Ok(id);
+        }
+        let id = spare
+            .take(document)
+            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+        written.push((id, empty_pattern()));
+        self.pattern = Some(id);
+        Ok(id)
+    }
+
+    /// The mesh shading of no triangles, written on first use.
+    fn shading(
+        &mut self,
+        document: &Document,
+        spare: &mut Spare,
+        written: &mut Vec<(ObjectId, Object)>,
+    ) -> Result<ObjectId, Because> {
+        if let Some(id) = self.shading {
+            return Ok(id);
+        }
+        let id = spare
+            .take(document)
+            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+        written.push((id, empty_shading()));
+        self.shading = Some(id);
         Ok(id)
     }
 
@@ -904,7 +947,8 @@ impl Empties {
 /// `XObject` is clipped to its `/BBox` (§8.10.2, Table 93), so one whose box has no area marks
 /// nothing wherever it is invoked. A Type 3 font (§9.6.4) whose one glyph procedure paints
 /// nothing and states a width of zero draws nothing and, with the character and word spacing
-/// zero, moves nothing (see [`FONT_MOVES`] for where it would).
+/// zero, moves nothing (see [`FONT_MOVES`] for where it would). A tiling pattern whose cell
+/// paints nothing and a mesh shading of no triangles are [`empty_pattern`] and [`empty_shading`].
 fn empty_resource(
     document: &Document,
     category: &'static str,
@@ -932,6 +976,17 @@ fn empty_resource(
         // in its place, and reads the `sc` operands after it in that space. ISO 32000-2 §8.6.3
         // lets the subdictionary's value be a family name (ADR 8733).
         "ColorSpace" => Ok(Object::Name(Name::new(&b"DeviceGray"[..]))),
+        // A `scn` or `SCN` naming nothing in a `Pattern` space: the reader leaves the paint at
+        // §8.6.8's initial value for that space, "a pattern object that causes nothing to be
+        // painted", and a tiling pattern whose cell marks nothing is such an object (ADR 8773).
+        "Pattern" => Ok(Object::Reference(
+            empties.pattern(document, spare, written)?,
+        )),
+        // An `sh` naming nothing: the reader paints nothing, and a mesh of no triangles covers
+        // no point of the clip it is painted in (ADR 8773).
+        "Shading" => Ok(Object::Reference(
+            empties.shading(document, spare, written)?,
+        )),
         _ => Err(Because::NotBuiltYet(NO_EMPTY_RESOURCE)),
     }
 }
@@ -1054,6 +1109,108 @@ fn empty_form() -> Object {
     }))
 }
 
+/// A tiling pattern whose cell marks nothing: §8.6.8's "pattern object that causes nothing to be
+/// painted".
+///
+/// ISO 32000-2 §8.7.3.1 Table 74 requires `/PaintType`, `/TilingType`, `/BBox`, `/XStep`,
+/// `/YStep` and `/Resources`; the box has an area and the steps are not zero, because this reader
+/// refuses a pattern stating no nonzero step (ADR 3451) and paints a pixel for a box of no area
+/// (§10.7.4). A coloured cell (`/PaintType 1`) takes no colour from the `scn` that selects it, and
+/// an empty content stream marks nothing in any cell.
+fn empty_pattern() -> Object {
+    let mut dict = Dictionary::new();
+    for (key, value) in [
+        ("Type", Object::Name(Name::new(&b"Pattern"[..]))),
+        ("PatternType", Object::Integer(1)),
+        ("PaintType", Object::Integer(1)),
+        ("TilingType", Object::Integer(1)),
+        (
+            "BBox",
+            Object::Array(
+                vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(1),
+                    Object::Integer(1),
+                ]
+                .into(),
+            ),
+        ),
+        ("XStep", Object::Integer(1)),
+        ("YStep", Object::Integer(1)),
+        ("Resources", Object::Dictionary(Dictionary::new())),
+        ("Length", Object::Integer(0)),
+    ] {
+        dict.insert(Name::new(key.as_bytes()), value);
+    }
+    Object::Stream(std::sync::Arc::new(Stream {
+        dict,
+        data: Vec::new().into(),
+        decryption_failed: false,
+    }))
+}
+
+/// A free-form triangle mesh shading (ISO 32000-2 §8.7.4.5.5, type 4) whose stream holds no
+/// vertex, so it forms no triangle and paints no point.
+///
+/// Its space is a `CalGray` (§8.6.5.2) rather than `DeviceGray`, because ISO 19005-2 section
+/// 6.2.4.3 admits a device space only under an output intent or a default space, which a document
+/// painting no device colour would otherwise not be given; no colour of it is ever painted.
+/// `/Decode` gives the two coordinates' ranges and the one component's (Table 84).
+fn empty_shading() -> Object {
+    let mut gray = Dictionary::new();
+    gray.insert(
+        Name::new(&b"WhitePoint"[..]),
+        Object::Array(
+            vec![
+                Object::Real(0.9505),
+                Object::Integer(1),
+                Object::Real(1.089),
+            ]
+            .into(),
+        ),
+    );
+    let mut dict = Dictionary::new();
+    for (key, value) in [
+        ("ShadingType", Object::Integer(4)),
+        (
+            "ColorSpace",
+            Object::Array(
+                vec![
+                    Object::Name(Name::new(&b"CalGray"[..])),
+                    Object::Dictionary(gray),
+                ]
+                .into(),
+            ),
+        ),
+        ("BitsPerCoordinate", Object::Integer(8)),
+        ("BitsPerComponent", Object::Integer(8)),
+        ("BitsPerFlag", Object::Integer(8)),
+        (
+            "Decode",
+            Object::Array(
+                vec![
+                    Object::Integer(0),
+                    Object::Integer(1),
+                    Object::Integer(0),
+                    Object::Integer(1),
+                    Object::Integer(0),
+                    Object::Integer(1),
+                ]
+                .into(),
+            ),
+        ),
+        ("Length", Object::Integer(0)),
+    ] {
+        dict.insert(Name::new(key.as_bytes()), value);
+    }
+    Object::Stream(std::sync::Arc::new(Stream {
+        dict,
+        data: Vec::new().into(),
+        decryption_failed: false,
+    }))
+}
+
 /// Every name a content stream used that its resources did not define, defined as an empty
 /// resource of its category.
 ///
@@ -1110,13 +1267,14 @@ pub(super) fn supply(
         } else {
             None
         };
-        if miss.category == "ColorSpace" {
-            if read_against(document, &pages, miss, assigned)
+        if miss.category == "ColorSpace"
+            && read_against(document, &pages, miss, assigned)
                 .is_some_and(|dict| states_default_gray(document, &dict))
-            {
-                return Err(Because::NotBuiltYet(DEFAULT_GRAY_IN_FORCE));
-            }
-            found.colour_spaces_as_drawn = true;
+        {
+            return Err(Because::NotBuiltYet(DEFAULT_GRAY_IN_FORCE));
+        }
+        if matches!(miss.category, "ColorSpace" | "Pattern" | "Shading") {
+            found.defined_as_drawn = true;
         }
         let value = empty_resource(
             document,

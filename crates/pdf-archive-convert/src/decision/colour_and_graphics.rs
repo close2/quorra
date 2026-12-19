@@ -630,7 +630,8 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         Conditional::PerDocument(Losses::one(Loss::ContentAsDrawn)),
     ),
     // A colour space name nothing defines is defined as the `DeviceGray` this reader draws it in,
-    // at the loss `content-as-drawn`; every other category's empty value loses nothing (ADR 8733).
+    // and a pattern or shading name as one that paints the nothing this reader paints, at the loss
+    // `content-as-drawn`; every other category's empty value loses nothing (ADR 8733, ADR 8773).
     (
         "graphics/named-resources-are-defined",
         Conditional::PerDocument(Losses::one(Loss::ContentAsDrawn)),

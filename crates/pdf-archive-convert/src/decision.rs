@@ -3111,9 +3111,9 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         Answer::Stated(_, Rewrite::BlendModeNormal, _) if prepared.bare_blend_modes() => {
             answer_of(BARE_BLEND_MODE_AS_DRAWN, authorised, prepared)
         }
-        // A colour space name nothing defines is written as the `DeviceGray` this reader draws
-        // it in (ADR 8733).
-        Answer::Mechanical(Rewrite::EmptyResourceDefined) if prepared.colour_spaces_as_drawn() => {
+        // A colour space, pattern or shading name nothing defines is written as what this reader
+        // draws for it (ADR 8733, ADR 8773).
+        Answer::Mechanical(Rewrite::EmptyResourceDefined) if prepared.defined_as_drawn() => {
             answer_of(
                 Answer::Loses(Loss::ContentAsDrawn, Rewrite::EmptyResourceDefined),
                 authorised,

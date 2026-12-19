@@ -387,20 +387,86 @@ fn a_font_nothing_defines_stays_refused_where_a_later_glyph_is_placed_from_where
     }
 }
 
+/// The entry a converted page's resources state for `name` in `category`, resolved.
+fn defined_on_first_page(output: &[u8], category: &str, name: &str) -> Object {
+    let (document, page) = first_page(output);
+    let resources = document.get_key(&page, "Resources");
+    let table = document.get_key(resources.as_dict().expect("resources"), category);
+    let entry = table
+        .as_dict()
+        .and_then(|table| table.get(name))
+        .cloned()
+        .expect("the name is defined");
+    document.resolve(&entry)
+}
+
 #[test]
-fn a_name_in_a_category_with_no_empty_value_stays_refused() {
-    for content in ["/Nope sh", "/Pattern cs /Nope scn 0 0 5 5 re f"] {
-        let target = Target::Two(Level::B);
-        let source = page_of(target, "", content).build();
-        let (report, output) = convert(&source, target, Authorisations::default());
-        assert!(
-            matches!(
+fn a_pattern_or_a_shading_nothing_defines_paints_the_nothing_the_reader_painted() {
+    // This reader leaves a `scn` naming nothing in a `Pattern` space at ISO 32000-2 §8.6.8's
+    // initial value, "a pattern object that causes nothing to be painted", and paints nothing for
+    // an `sh` naming nothing. The names are defined as a tiling pattern whose cell marks nothing
+    // and a mesh shading of no triangles, which is this reader's drawing and not the producer's
+    // statement: the loss `content-as-drawn` (ADR 8773). Each page paints a dark square first,
+    // so a definition that painted anything over it, or anywhere else, changes the dark pixels.
+    // Planted beside each: the same page unauthorised is refused at that loss.
+    let shapes = [
+        (
+            "0 g 0 0 10 10 re f /Pattern cs /Nope scn 0 0 5 5 re f \
+             /Pattern CS /Nope SCN 1 w 6 6 m 9 9 l S",
+            "Pattern",
+            "PatternType",
+        ),
+        ("0 g 0 0 10 10 re f /Nope sh", "Shading", "ShadingType"),
+    ];
+    for (content, category, kind) in shapes {
+        for target in TARGETS {
+            let source = page_of(target, "", content).build();
+            let (report, output) = convert(&source, target, Authorisations::default());
+            assert_eq!(
                 decision(&report, NAMED),
-                Decision::Refused(Because::NotBuiltYet(_))
-            ),
-            "{content}"
-        );
-        assert!(output.is_none(), "{content}");
+                Decision::Unauthorised {
+                    losses: Losses::one(Loss::ContentAsDrawn),
+                    rewrite: Rewrite::EmptyResourceDefined,
+                },
+                "{content} {target:?}"
+            );
+            assert!(output.is_none(), "{content} {target:?}");
+
+            let mut authorised = Authorisations::default();
+            authorised.authorise(Loss::ContentAsDrawn);
+            let (report, output) = convert(&source, target, authorised);
+            assert_eq!(
+                decision(&report, NAMED),
+                Decision::Authorised {
+                    losses: Losses::one(Loss::ContentAsDrawn),
+                    rewrite: Rewrite::EmptyResourceDefined,
+                },
+                "{content} {target:?}"
+            );
+            let output = output.expect("the page converts");
+            let held = holds(&output, target);
+            assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+            let defined = defined_on_first_page(&output, category, "Nope");
+            let dict = match &defined {
+                Object::Stream(stream) => stream.dict.clone(),
+                other => panic!("{category} /Nope is {other:?}"),
+            };
+            let expected = if category == "Pattern" { 1 } else { 4 };
+            assert_eq!(
+                dict.get(kind).and_then(Object::as_integer),
+                Some(expected),
+                "{content} {target:?}"
+            );
+            assert!(
+                dark_pixels(&source).iter().any(|dark| *dark),
+                "the square is drawn"
+            );
+            assert_eq!(
+                dark_pixels(&output),
+                dark_pixels(&source),
+                "{content} {target:?}"
+            );
+        }
     }
 }
 

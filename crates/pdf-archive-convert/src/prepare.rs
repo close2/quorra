@@ -784,13 +784,14 @@ impl Prepared {
         self.owed.blend_modes.as_ref().is_ok_and(|sites| sites.bare)
     }
 
-    /// Whether the names the resources row defines include a colour space, written as the
-    /// `DeviceGray` this reader drew it in, at the loss `content-as-drawn` (ADR 8733).
-    pub(super) fn colour_spaces_as_drawn(&self) -> bool {
+    /// Whether the names the resources row defines include a colour space, a pattern or a
+    /// shading, written as what this reader drew for it, at the loss `content-as-drawn` (ADR 8733,
+    /// ADR 8773).
+    pub(super) fn defined_as_drawn(&self) -> bool {
         self.owed
             .defined_resources
             .as_ref()
-            .is_ok_and(|defined| defined.colour_spaces_as_drawn)
+            .is_ok_and(|defined| defined.defined_as_drawn)
     }
 
     /// Whether the widths the fonts row writes include this viewer's layout of a font outside

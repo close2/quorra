@@ -257,6 +257,25 @@ groups, in the order a slot should take them:
    NoView is the flag shape `hidden-on-hover`, which both shipped profiles answer `preserve`
    (`doc/questions/A2551`, ADR 8677): the bit is cleared, the line stays drawn and printed, and the
    hiding under the pointer is the loss named per annotation in the report and in `xmpMM:History`.
+
+   **Proposed, priced: the Type 1 `BlueScale` group at `content-as-drawn`.** Across the three
+   corpora the largest `not-built-yet` group no owner answer holds is
+   `fonts/type1-programs-follow-their-format`, 17 files: ADR 8023's singletons, each refused by name,
+   and the `BlueScale` group of 8 (`issue845r` and `issue17540` in pdf.js; `mattgib_1`,
+   `joie12092-sup-0001-si`, `arsimon_1`, `meeram_1`, `Montenegro2021` and `3253-Article
+   Text-6302-1-10-20190531` in `doc/corpora`). ADR 7325 refused a `BlueScale` past Adobe Type 1 Font
+   Format section 5.6 because any other value is this converter's. The new argument is ADR 8733's:
+   `BlueScale` only controls how hints are applied (overshoot suppression), and this reader draws a Type 1
+   program with no hints (`pdf_font`'s hinting cell is only for TrueType's interpreter-bound family,
+   ADR 0727; the CFF a Type 1 program is refiled as carries none, ADR 3173). So a value that meets
+   section 5.6 draws what this reader drew. That is the loss `content-as-drawn`, and a profile that
+   withholds it keeps the refusal. The build: `pdf_font::type1::with_format_followed` writes the
+   largest six-place decimal whose product with the tallest zone is below 1, and a flag tells the
+   row's `CONDITIONAL` entry to name the loss. Tests: the restatement, the unauthorised refusal, and a
+   plant for each branch. Then veraPDF on the eight outputs, and the corpus. **Price**: one lane-4 round
+   of about 3 h, most of it the gates, because a `pdf-font` change runs `pdf-model`'s corpus,
+   `raster_golden` and `drawn_while_read` and every reverse dependency. Expected: 8 files convert under
+   `as-shown`, `as-if-printed` and `state-every-loss` at both parts; `no-data-loss` keeps them refused.
 2. **Converter defects, owed a fix and a test.** None is open. Every `xmpMM:History` entry was
    audited against the question that writes the packet (ADR 8701). Seven were lost from a source that
    already claimed its target, and they are now written. `6-6-2-3-3-t02-fail-c` at 2b was the
