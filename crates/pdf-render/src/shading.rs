@@ -3511,33 +3511,50 @@ mod tests {
     }
 
     /// 2478-E02: a mesh repeating one large triangle costs its count times its box, which no
-    /// bound on the count holds. `pdf_colour::mesh::MAX_TRIANGLES` copies of a triangle whose box
-    /// is a 1000 by 1000 target ask for 2.6 × 10^11 centre tests; the build counts them from the
-    /// boxes and refuses before painting one, by name and by number, through both the mesh's
-    /// own raster and the washed one a `/Background` takes. A thousand of the same over the same
-    /// target are within the bound, and a thousand are drawn as they always were.
+    /// bound on the count holds. Over a 4096 by 4096 target each copy's box is 2^24 centres, so
+    /// 256 copies — a thousandth of the [`super::MAX_PATCH_TRIANGLES`] that
+    /// `pdf_colour::mesh::MAX_TRIANGLES` also is — pass [`super::MAX_MESH_POINT_TESTS`] and 255 do
+    /// not; the 256 are counted from their boxes and refused before one is painted, by name and by
+    /// number, through both the mesh's own raster and the washed one a `/Background` takes. A
+    /// thousand of the same over a 1000 by 1000 target are within the bound, and a thousand are
+    /// drawn as they always were.
     ///
     /// "Before painting" is a count, not a time: the refusal's `demanded` is the sum
     /// [`super::mesh_demand`] takes over the boxes — each box's clipped area plus one visit per
     /// triangle — which a build that had painted first would have no reason to report. The
-    /// thousand are painted on a raster under [`MESH_PARALLEL_FLOOR`], so the claim is proved by
-    /// the serial walk and the test needs no pool, which keeps it under Miri (ADR 0450): the
-    /// division's own equivalence is `both_arms_of_the_division_paint_the_same_bytes`'s claim.
+    /// thousand are painted on a 4 by 4 raster, under [`MESH_PARALLEL_FLOOR`], so the claim is
+    /// proved by the serial walk and the test needs no pool, which keeps it under Miri (ADR
+    /// 0450): the division's own equivalence is `both_arms_of_the_division_paint_the_same_bytes`'s
+    /// claim. Every figure is the least that states its claim, because each copy placed and each
+    /// centre tested is interpreted there (ADR 8821).
     #[test]
     fn a_mesh_whose_boxes_pass_the_budget_is_refused_before_it_is_painted() {
         let big = Triangle {
             points: [
                 Point { x: 0.0, y: 0.0 },
-                Point { x: 2000.0, y: 0.0 },
-                Point { x: 0.0, y: 2000.0 },
+                Point {
+                    x: 10_000.0,
+                    y: 0.0,
+                },
+                Point {
+                    x: 0.0,
+                    y: 10_000.0,
+                },
             ],
             corners: Corners::Colours([Color::rgb(1.0, 0.0, 0.0); 3]),
         };
-        let mesh = vec![big; 1 << 18];
-        let target = Placed::new(0, 0, 1000, 1000);
-        let refused = MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 1000, 1000);
-        // Each copy's box is clipped to the 1000 by 1000 target and visited once.
-        let counted = (1_u64 << 18) * (1000 * 1000 + 1);
+        // Each copy's box is clipped to the 4096 by 4096 target and visited once.
+        let per_copy = (1_u64 << 24) + 1;
+        let copies = super::MAX_MESH_POINT_TESTS / per_copy + 1;
+        assert_eq!(copies, 256, "2^32 centres are 2^8 boxes of 2^24");
+        let mesh = vec![big; 256];
+        let (_, fewer) = mesh.split_last().expect("the mesh holds its copies");
+        assert!(
+            super::admit_mesh(super::mesh_demand(fewer, Placed::new(0, 0, 4096, 4096), 1)).is_ok(),
+            "one copy fewer is within the budget, so the count is the least the claim needs"
+        );
+        let refused = MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 4096, 4096);
+        let counted = copies * per_copy;
         assert!(
             matches!(
                 refused,
@@ -3549,7 +3566,7 @@ mod tests {
         );
         let washed = super::Shading {
             kind: Arc::new(super::ShadingKind::Mesh {
-                triangles: Arc::from(mesh.clone()),
+                triangles: Arc::from(mesh),
                 patches: None,
                 ramp: None,
             }),
@@ -3561,25 +3578,30 @@ mod tests {
             super::ShadingRaster::build(
                 &washed,
                 Transform::IDENTITY,
-                (0, 0, 1000, 1000),
-                (1000, 1000)
+                (0, 0, 4096, 4096),
+                (4096, 4096)
             ),
             Err(crate::BackendError::MeshTooCostly { .. })
         ));
-        let thousand = &mesh[..1000];
+        let thousand = vec![big; 1000];
         assert!(
-            super::admit_mesh(super::mesh_demand(thousand, target, 1)).is_ok(),
-            "a thousand boxes over the same target are within the budget"
+            super::admit_mesh(super::mesh_demand(
+                &thousand,
+                Placed::new(0, 0, 1000, 1000),
+                1
+            ))
+            .is_ok(),
+            "a thousand boxes over a 1000 by 1000 target are within the budget"
         );
-        let small = Placed::new(0, 0, 63, 63);
+        let small = Placed::new(0, 0, 4, 4);
         assert!(
             u64::from(small.span) * u64::from(small.rows) < MESH_PARALLEL_FLOOR,
             "the drawn case is one the shipped path walks serially"
         );
-        let raster = MeshRaster::build(thousand, None, None, Transform::IDENTITY, 63, 63)
+        let raster = MeshRaster::build(&thousand, None, None, Transform::IDENTITY, 4, 4)
             .expect("a thousand boxes are within the budget")
             .expect("the mesh covers the target");
-        assert_eq!(pixel(&raster, 10, 10), (255, 0, 0, 255));
+        assert_eq!(pixel(&raster, 2, 2), (255, 0, 0, 255));
     }
 
     /// A parametric mesh with no ramp is not a mesh whose colours can be known, and painting

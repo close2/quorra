@@ -304,10 +304,12 @@ fn at_off_the_worker_calls_nothing() {
 /// window holds no runner for a relay that has asked for no run, so each of the viewer's polls
 /// after a command is answered in the worker, and a key typed into a field and a scroll cross with
 /// no call. **Nor, once its run has finished, is it polled again** (ADR 5447): the run's answer says
-/// the window's runner holds nothing, so the scroll after it crosses with no call either.
+/// the window's runner holds nothing, so the scroll after it crosses with no call either. The run is
+/// held to [`unhurried`]'s clocks: that it ran and what it leaves polled are the claim, not how
+/// soon (ADR 8822).
 #[test]
 fn at_on_a_document_whose_scripts_hold_nothing_is_polled_without_a_call() {
-    let mut through = confined(&form(DOUBLED), Scripts::On);
+    let mut through = confined_unhurried(&form(DOUBLED), Scripts::On);
     let [typed, _] = filling("21");
     through.handle(&typed).expect("the key crosses");
     through
@@ -341,13 +343,15 @@ const ASKING: &str = "if \\(event.value != '7'\\) app.alert\\('sure?'\\); event.
 /// **A script waiting on a person keeps its polls asked until it has finished** (ADR 5447): while
 /// the window's runner holds the question, every command's polls are the window's to answer — the
 /// answer has to reach the script, and its result has to come back — and once the answered run has
-/// resumed and been taken, the runner holds nothing and the polls stop.
+/// resumed and been taken, the runner holds nothing and the polls stop. Its runs are held to
+/// [`unhurried`]'s clocks, and the wait for the resumed run outlasts them: a run past its deadline
+/// is killed on this side and can never resume, so the wait ends either way (ADR 8822).
 #[test]
 fn a_script_waiting_on_a_person_is_polled_until_it_has_finished() {
     if !script_worker_is_built() {
         return;
     }
-    let mut through = confined(&form(ASKING), Scripts::On);
+    let mut through = confined_unhurried(&form(ASKING), Scripts::On);
     let mut asked = false;
     for command in filling("21") {
         for event in through.handle(&command).expect("the entry crosses") {
@@ -372,7 +376,7 @@ fn a_script_waiting_on_a_person_is_polled_until_it_has_finished() {
     let began = Instant::now();
     while !total(&fields_through(&mut through)).contains("\"7\"") {
         assert!(
-            began.elapsed() < Duration::from_secs(30),
+            began.elapsed() < OUT_OF_THE_WAY * 2,
             "the answered script resumed"
         );
         through
@@ -451,14 +455,16 @@ fn sounded(events: impl IntoIterator<Item = Event>) -> Vec<String> {
 /// **A script's beep and console requests cross as the in-process viewer raises them** (ADR 5445):
 /// the run is the window's runner's, its outcome carries `app.beep` and `console.show` and
 /// `console.clear` back to the worker's viewer, and the viewer raises `Event::Beep` and
-/// `Event::Console` after the command, the same events in the same order as in process.
+/// `Event::Console` after the command, the same events in the same order as in process. Both
+/// sides' runs are held to [`unhurried`]'s clocks: a run killed at the quarter-second deadline
+/// keeps nothing it raised, and a loaded machine would decide the comparison (ADR 8822).
 #[test]
 fn a_script_s_beep_and_console_cross_as_the_in_process_viewer_raises_them() {
     if !script_worker_is_built() {
         return;
     }
     let bytes = form(SOUNDING);
-    let mut through = confined(&bytes, Scripts::On);
+    let mut through = confined_unhurried(&bytes, Scripts::On);
     let mut crossed = Vec::new();
     for command in filling("21") {
         crossed.extend(sounded(
@@ -468,7 +474,7 @@ fn a_script_s_beep_and_console_cross_as_the_in_process_viewer_raises_them() {
 
     let mut here = Viewer::new(400, 400, 1.0);
     let mut ours = Vec::new();
-    for command in opening(&bytes, Scripts::On)
+    for command in opening_unhurried(&bytes, Scripts::On)
         .into_iter()
         .chain(filling("21"))
     {
