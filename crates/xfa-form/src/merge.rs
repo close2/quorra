@@ -634,6 +634,28 @@ struct Data<'a> {
     /// each made it the larger part of the merge on the largest form `doc/todo/78` section 1
     /// holds (ADR 7437).
     by_attribute: HashMap<usize, HashMap<&'a str, Vec<DataNode>>>,
+    /// Where the search for a free child of a group's `by_name` list, by name and kind, starts:
+    /// every entry before it is bound or of the other kind. A binding only ever takes, so a
+    /// cursor only advances until [`Self::give_back`] frees a node of the packet, which clears
+    /// them all. Without it each instance of a repeatable container skipped every record the
+    /// instances before it had bound, and a list of `N` same-named records cost `N²/2` steps
+    /// (review 2318's X01; ADR 8840).
+    cursors: HashMap<(usize, &'a str, bool), usize>,
+    /// [`Self::cursors`] for `by_attribute`'s lists.
+    attribute_cursors: HashMap<(usize, &'a str), usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many entries of a `by_name` or `by_attribute` list the merge on this thread has
+    /// inspected: the instrument X01's test counts the search's work with (ADR 7885).
+    static INSPECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one inspected list entry, in a test build.
+fn inspected() {
+    #[cfg(test)]
+    INSPECTED.with(|count| count.set(count.get().saturating_add(1)));
 }
 
 impl<'a> Data<'a> {
@@ -661,6 +683,8 @@ impl<'a> Data<'a> {
             appends: Vec::new(),
             by_name: HashMap::new(),
             by_attribute: HashMap::new(),
+            cursors: HashMap::new(),
+            attribute_cursors: HashMap::new(),
         })
     }
 
@@ -776,14 +800,22 @@ impl<'a> Data<'a> {
             }
             self.by_attribute.insert(group, map);
         }
-        let named = self.by_attribute.get(&group)?.get(name)?;
-        named
-            .iter()
-            .copied()
-            .find(|&attribute| !self.is_consumed(attribute))
+        let (&key, named) = self.by_attribute.get(&group)?.get_key_value(name)?;
+        let cursor = self.attribute_cursors.entry((group, key)).or_insert(0);
+        while let Some(&attribute) = named.get(*cursor) {
+            inspected();
+            if !self.consumed_other.contains(&attribute) {
+                return Some(attribute);
+            }
+            *cursor = cursor.saturating_add(1);
+        }
+        None
     }
 
     /// The first child of `group` named `name` and of the kind wanted, not yet consumed.
+    ///
+    /// The search starts at the group's cursor for the name and kind, so the instances of a
+    /// repeatable container together inspect each same-named child once (ADR 8840).
     fn unconsumed(&mut self, group: DataNode, name: &str, want_group: bool) -> Option<DataNode> {
         if let DataNode::Element(group) = group {
             let tree = self.tree;
@@ -798,17 +830,19 @@ impl<'a> Data<'a> {
                 }
                 map
             });
-            let consumed = &self.consumed;
-            let found = children.get(name).and_then(|named| {
-                named.iter().copied().find(|&child| {
+            if let Some((&key, named)) = children.get_key_value(name) {
+                let cursor = self.cursors.entry((group, key, want_group)).or_insert(0);
+                while let Some(&child) = named.get(*cursor) {
+                    inspected();
                     // not a repair: an index outside the data tree names no node, so it is never
                     //   free to bind.
-                    !consumed.get(child).copied().unwrap_or(true)
+                    if !self.consumed.get(child).copied().unwrap_or(true)
                         && element_is_group(tree, child) == want_group
-                })
-            });
-            if let Some(found) = found {
-                return Some(DataNode::Element(found));
+                    {
+                        return Some(DataNode::Element(child));
+                    }
+                    *cursor = cursor.saturating_add(1);
+                }
             }
         }
         self.created_under(group).find(|&child| {
@@ -834,17 +868,28 @@ impl<'a> Data<'a> {
     /// Frees every node taken after the first `kept`, and forgets every node made after the
     /// first `created`.
     fn give_back(&mut self, kept: usize, created: usize) {
+        let mut freed_from_the_packet = false;
         for node in self.taken.drain(kept..) {
             match node {
                 DataNode::Element(at) => {
                     if let Some(flag) = self.consumed.get_mut(at) {
                         *flag = false;
                     }
+                    freed_from_the_packet = true;
                 }
-                DataNode::Created(_) | DataNode::Attribute { .. } => {
+                DataNode::Attribute { .. } => {
+                    self.consumed_other.remove(&node);
+                    freed_from_the_packet = true;
+                }
+                DataNode::Created(_) => {
                     self.consumed_other.remove(&node);
                 }
             }
+        }
+        // A cursor stands past bound entries only, and a freed one may be behind it.
+        if freed_from_the_packet {
+            self.cursors.clear();
+            self.attribute_cursors.clear();
         }
         self.created.truncate(created);
         self.appends
@@ -887,18 +932,7 @@ impl<'a> Data<'a> {
     /// (page 247), so none is sought.
     fn global(&mut self, name: &str) -> Option<DataNode> {
         if self.globals.is_none() {
-            let tree = self.tree;
-            let mut globals: HashMap<&'a str, Vec<usize>> = HashMap::new();
-            // A data value no deeper than a record is inside none: a record's content is deeper.
-            for (at, depth) in descendants(tree, self.root, self.record_depth) {
-                if depth > 0
-                    && !element_is_group(tree, at)
-                    && let Some(element) = tree.get(at)
-                {
-                    globals.entry(element.local.as_str()).or_default().push(at);
-                }
-            }
-            self.globals = Some(globals);
+            self.globals = Some(global_values(self.tree, self.root, self.record_depth));
         }
         let named = self.globals.as_ref()?.get(name)?;
         let at = match named.as_slice() {
@@ -1042,10 +1076,32 @@ fn descendants(tree: &Tree, root: usize, max_depth: usize) -> Vec<(usize, usize)
     found
 }
 
+/// The global data values under `root`, `xfa:data`, by name in document order, the records
+/// standing `record_depth` levels below it. Page 176: "Global data is any data value that is not
+/// inside any record but that is at least as high in the hierarchy as a record." A data value no
+/// deeper than a record is inside none, a record's own content being deeper; a data group is no
+/// data value. The one reading the merge and the static half (`Datasets`) both take.
+pub(crate) fn global_values(
+    tree: &Tree,
+    root: usize,
+    record_depth: usize,
+) -> HashMap<&str, Vec<usize>> {
+    let mut globals: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, depth) in descendants(tree, root, record_depth) {
+        if depth > 0
+            && !element_is_group(tree, at)
+            && let Some(element) = tree.get(at)
+        {
+            globals.entry(element.local.as_str()).or_default().push(at);
+        }
+    }
+    globals
+}
+
 /// The records of the data under `root`, `xfa:data` and the start node, in document order, and
 /// how many levels below it they stand (pages 136 and 531–532). Only data groups are records: a
 /// data value of the right name or level is not one (page 532).
-fn find_records(tree: &Tree, root: usize, rule: &RecordRule) -> (Vec<usize>, usize) {
+pub(crate) fn find_records(tree: &Tree, root: usize, rule: &RecordRule) -> (Vec<usize>, usize) {
     match rule {
         // Page 136: the first, outermost data group in the document range.
         RecordRule::First => {
@@ -1520,22 +1576,20 @@ impl<'t, 'd> Merge<'t, 'd> {
 
     /// A choice set's member: the first in data order whose name has an unbound data group in
     /// scope; in an empty merge the first member (page 349). With data and no match, none.
+    ///
+    /// Each member's first free group is [`Data::unconsumed`]'s, so a choice set repeated over
+    /// a list of records searches by cursor rather than rescanning the scope (ADR 8840).
     fn chosen(&mut self, node: usize, members: &[usize]) -> Option<usize> {
         let Some(scope) = self.scopes(node).first().copied() else {
             return members.first().copied();
         };
-        let data = self.data.as_ref()?;
-        data.children(scope).into_iter().find_map(|child| {
-            if data.is_consumed(child) || !data.is_group(child) {
-                return None;
+        let mut first: Option<((bool, usize), usize)> = None;
+        for (at, member) in self.free_groups(scope, members) {
+            if first.is_none_or(|(earliest, _)| at < earliest) {
+                first = Some((at, member));
             }
-            let name = data.name(child)?;
-            members.iter().copied().find(|&member| {
-                self.template
-                    .get(member)
-                    .is_some_and(|m| m.name.as_deref() == Some(name))
-            })
-        })
+        }
+        first.map(|(_, member)| member)
     }
 
     /// An unordered set's members: those whose name has an unbound data group in scope first, in
@@ -1544,26 +1598,37 @@ impl<'t, 'd> Merge<'t, 'd> {
         let Some(scope) = self.scopes(node).first().copied() else {
             return members;
         };
-        let Some(data) = self.data.as_ref() else {
+        if self.data.is_none() {
             return members;
-        };
-        let children = data.children(scope);
-        let position = |member: usize| {
-            let name = self.template.get(member)?.name.as_deref()?;
-            children.iter().position(|&child| {
-                !data.is_consumed(child) && data.is_group(child) && data.name(child) == Some(name)
-            })
-        };
-        let mut matched: Vec<(usize, usize)> = members
-            .iter()
-            .filter_map(|&member| Some((position(member)?, member)))
-            .collect();
+        }
+        let mut matched = self.free_groups(scope, &members);
         matched.sort_unstable();
         let first: Vec<usize> = matched.iter().map(|&(_, member)| member).collect();
         let rest = members.into_iter().filter(|member| !first.contains(member));
         let mut order = first.clone();
         order.extend(rest);
         order
+    }
+
+    /// Each member of `members` whose name has an unbound data group under `scope`, with where
+    /// that group stands in Data DOM order: the packet's children first by index, the element
+    /// list being in document order, then the merge's made nodes in the order made.
+    fn free_groups(&mut self, scope: DataNode, members: &[usize]) -> Vec<((bool, usize), usize)> {
+        let Some(data) = self.data.as_mut() else {
+            return Vec::new();
+        };
+        members
+            .iter()
+            .filter_map(|&member| {
+                let name = self.template.get(member)?.name.as_deref()?;
+                let at = match data.unconsumed(scope, name, true)? {
+                    DataNode::Element(at) => (false, at),
+                    DataNode::Created(at) => (true, at),
+                    DataNode::Attribute { .. } => return None,
+                };
+                Some((at, member))
+            })
+            .collect()
     }
 
     /// Makes the next instance of `container` under `parent`, the `made`-th, if one is owed or
@@ -3297,6 +3362,45 @@ mod tests {
         assert!(
             reasons.iter().any(|r| r.contains("$record[n]")),
             "{reasons:?}"
+        );
+    }
+
+    /// How many list entries the merge of `template` with `data` inspects, with its outline.
+    fn inspections(template: &str, data: &str) -> (usize, String) {
+        super::INSPECTED.with(|count| count.set(0));
+        let (_, outline) = merged(template, Some(data));
+        (super::INSPECTED.with(std::cell::Cell::get), outline)
+    }
+
+    /// Review 2318's X01: the instances of a repeatable subform over `N` same-named data groups
+    /// inspect each group a bounded number of times between them, where each instance used to
+    /// skip every group the instances before it bound, `N²/2` in all; and a choice set repeated
+    /// over `N` groups chooses each by the same cursors rather than rescanning the scope (pages
+    /// 341–344 and 349; ADR 8840). The bound is counted, never timed (ADR 7885).
+    #[test]
+    fn a_long_list_of_records_merges_in_linear_work() {
+        const N: usize = 1 << 13;
+        let (inspected, outline) = inspections(
+            "<subform name=\"a\"><subform name=\"b\"><occur max=\"-1\"/>\
+             <field name=\"c\"/></subform></subform>",
+            &format!("<a>{}</a>", "<b><c>1</c></b>".repeat(N)),
+        );
+        assert_eq!(outline.lines().filter(|l| l.starts_with("  b[")).count(), N);
+        assert!(
+            inspected <= 4 * N,
+            "{inspected} inspections for {N} records"
+        );
+
+        let (inspected, outline) = inspections(
+            "<subform name=\"a\"><subformSet name=\"t\" relation=\"choice\">\
+             <occur max=\"-1\"/><subform name=\"p\"><field name=\"c\"/></subform>\
+             <subform name=\"o\"><field name=\"c\"/></subform></subformSet></subform>",
+            &format!("<a>{}</a>", "<p><c>1</c></p><o><c>1</c></o>".repeat(N / 2)),
+        );
+        assert_eq!(outline.lines().filter(|l| l.starts_with("  t[")).count(), N);
+        assert!(
+            inspected <= 8 * N,
+            "{inspected} inspections for {N} records"
         );
     }
 

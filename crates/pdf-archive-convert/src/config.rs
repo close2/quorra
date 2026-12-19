@@ -3772,6 +3772,53 @@ pub struct Site {
     /// who met the distinction only in the error naming a shape had answered the half they did
     /// not mean before learning there were two.
     pub shapes: Vec<SiteShape>,
+    /// Whether `as-if-printed`'s photograph answers this site: a content-stream fault the
+    /// converter never edits, whose page is drawn as this reader draws it where `page-as-image`
+    /// is authorised and every place the validator keeps names a page (`doc/adr/2516`). The
+    /// route is taken before the decision table is read, so no row of the table shows it.
+    pub photographed: bool,
+    /// The kind of *no* the decision table answers this site with, where it refuses: a gap, the
+    /// fence, or a target no conforming file can be made for are three different facts, and a
+    /// listing that worded all three as a gap said something false about two (review 2320, L09).
+    pub refusal: Option<SiteRefusal>,
+}
+
+/// A site's refusal in the decision table: its kind's word and its sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiteRefusal {
+    /// [`super::Because::word`].
+    pub word: &'static str,
+    /// [`super::Because::sentence`].
+    pub sentence: &'static str,
+    /// Whether nothing later in this project's life closes it: the fence, or no conforming file
+    /// for this target ([`super::Because::TheFence`], [`super::Because::NotThisTarget`]).
+    pub settled: bool,
+}
+
+impl Site {
+    /// Whether some answer is built at this site: a `discard` authorising its loss, a tool, a
+    /// supplied fact, a fetched file, an in-place `preserve`, a profile's own key, a condition
+    /// the table settles, or the photograph. The question `--remedy-sites` asks of each site it
+    /// lists, before it says which answer.
+    #[must_use]
+    pub fn has_a_built_answer(&self) -> bool {
+        self.built_discard.is_some()
+            || self.takes_a_tool
+            || self.takes_a_supplied_fact
+            || self.takes_a_fetched_file
+            || self.preserves_in_place.is_some()
+            || self.answered_by_profile.is_some()
+            || self.conditional.is_some()
+            || self.photographed
+    }
+
+    /// Whether this site is a gap: no answer is built, and the table's refusal is not one of
+    /// the two kinds nothing later builds (the fence, and no conforming file for this target).
+    /// What the listing's "not built yet" counts, and what `archive_unbuilt` ranks.
+    #[must_use]
+    pub fn is_a_gap(&self) -> bool {
+        !self.has_a_built_answer() && !self.refusal.is_some_and(|refusal| refusal.settled)
+    }
 }
 
 /// One half of a requirement that splits into two shapes, as `--remedy-sites` names it.
@@ -3844,6 +3891,19 @@ pub fn sites(target: Target) -> Vec<Site> {
                         answered: shape.answered,
                     })
                     .collect(),
+                photographed: super::fenced::ROWS.contains(&requirement.id),
+                refusal: if let Row::Refused(because) = &standing {
+                    Some(SiteRefusal {
+                        word: because.word(),
+                        sentence: because.sentence(),
+                        settled: matches!(
+                            because,
+                            super::Because::TheFence(_) | super::Because::NotThisTarget(_)
+                        ),
+                    })
+                } else {
+                    None
+                },
             })
         })
         .collect()
@@ -3920,6 +3980,44 @@ mod tests {
                 .iter()
                 .find(|site| site.requirement == "graphics/image-interpolation-is-off")
                 .is_some_and(|site| site.shapes.is_empty())
+        );
+    }
+
+    /// Review 2320's L09: the listing's "not built yet" is a gap's word. A site the photograph
+    /// answers (`fenced::ROWS`, `doc/adr/2516`) has a built answer, and a site the table refuses
+    /// by the fence or for want of any conforming file is not a gap, at every target.
+    #[test]
+    fn a_photographed_or_settled_site_is_no_gap() {
+        let mut photographed = 0_usize;
+        let mut settled = 0_usize;
+        for target in Target::ALL {
+            for site in sites(target) {
+                if crate::fenced::ROWS.contains(&site.requirement) {
+                    photographed += 1;
+                    assert!(site.photographed, "{} under {target}", site.requirement);
+                    assert!(
+                        site.has_a_built_answer(),
+                        "{} under {target}",
+                        site.requirement
+                    );
+                }
+                if site.refusal.is_some_and(|refusal| refusal.settled) {
+                    settled += 1;
+                    assert!(!site.is_a_gap(), "{} under {target}", site.requirement);
+                }
+            }
+        }
+        assert!(
+            photographed > 0,
+            "no photographed site is listed at any target"
+        );
+        assert!(settled > 0, "no settled refusal is listed at any target");
+        // And the bound-names row the review named is one of them at 2b.
+        assert!(
+            sites(TWO_B)
+                .iter()
+                .find(|site| site.requirement == "file-structure/bound-names-are-valid-utf8")
+                .is_some_and(|site| !site.is_a_gap())
         );
     }
 

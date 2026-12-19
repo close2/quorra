@@ -1,7 +1,7 @@
 //! Which refusal sites still read "not built yet", and how many documents reach each.
 //!
 //! ```sh
-//! cargo run --release -p pdf-transform --example archive_unbuilt -- <dir>... [--who <site>]...
+//! cargo run --release -p pdf-archive-convert --example archive_unbuilt -- <dir>... [--who <site>]...
 //! ```
 //!
 //! `--who <site>`, which may repeat, names after the table every document failing that site at
@@ -13,11 +13,16 @@
 //! given, how many fail each such site's requirement for each of the six targets. A site no
 //! document reaches is still owed — the count ranks the work, it does not excuse any of it.
 //!
-//! **The predicate is the listing's own**, the one its "N of M sites not built yet" trailer counts:
-//! no `discard` authorises a loss there, and no tool, supplied fact, fetched file, in-place
-//! `preserve` or condition the decision table settles answers it. The count is of documents the
-//! validator reports failing the requirement, which is the population the converter refuses over
-//! at that site.
+//! **The predicate is the listing's own**, [`Site::is_a_gap`], the one its "N of M sites not built
+//! yet" trailer counts: no answer is built there, the photograph and a profile's own key included,
+//! and the table's refusal is not the fence or a target no file can conform to.
+//!
+//! **The count is of documents the validator reports failing the requirement**: how many reach the
+//! site, which ranks the work. It is not how many the converter refuses there — a document can
+//! fail a gap's requirement and still be refused earlier, or answered by a route taken before the
+//! table — and that second count is the converter's own, which `tests/archive_corpus.rs`'s
+//! `the_shipped_profiles_*` sweeps take by converting each document under each profile and
+//! tallying the refusals by site.
 
 #![expect(
     clippy::print_stdout,
@@ -30,17 +35,6 @@ use std::path::{Path, PathBuf};
 use pdf_archive::Target;
 use pdf_archive_convert::{Site, Standing, census, sites};
 use pdf_syntax::{Document, FileBytes, Limits};
-
-/// Whether `--remedy-sites` counts a site in its "not built yet" trailer: the same predicate.
-fn unbuilt(site: &Site) -> bool {
-    !(site.built_discard.is_some()
-        || site.takes_a_tool
-        || site.takes_a_supplied_fact
-        || site.takes_a_fetched_file
-        || site.preserves_in_place.is_some()
-        || site.answered_by_profile.is_some()
-        || site.conditional.is_some())
-}
 
 /// Every `.pdf` under `directory`, symbolic links followed, each directory entered once.
 ///
@@ -100,7 +94,7 @@ fn main() {
         for target in Target::ALL {
             let wanted: Vec<&'static str> = sites(target)
                 .into_iter()
-                .filter(unbuilt)
+                .filter(Site::is_a_gap)
                 .map(|site| site.requirement)
                 .collect();
             let report = pdf_archive::check(&document, target);

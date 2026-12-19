@@ -3,6 +3,18 @@
 //! Gives meaning to the object graph from `pdf-syntax`: the catalogue, the page tree with
 //! attribute inheritance, and the content streams that describe what a page looks like.
 //!
+//! # What this crate holds
+//!
+//! The page: the page tree, the content interpreter ([`content`]), annotations and their
+//! appearances, optional content, Type 3 glyphs and image decoding ([`image`]). And the readings
+//! a host asks of a *document* rather than of a page, each built over the interpreter's answers:
+//! the interactive form and its viewer state ([`view`]), §12.7.6.2's submission
+//! ([`submission`]), the PDF half of an XFA form over `xfa-form` ([`xfa`]), clause 13's media
+//! objects as far as a still page and a hand-off need them ([`media`]), ISO 14289's
+//! identification and checks ([`pdfua`]) and §12.10's geospatial measure ([`geospatial`]). The
+//! interpreter is a minority of the crate's lines; `doc/crate-map.md`'s row names every subtree,
+//! and ADR 8839 prices moving the largest of them out.
+//!
 //! # What this crate decides
 //!
 //! Page access is lazy. Time-to-first-page is the metric a user perceives, and eagerly

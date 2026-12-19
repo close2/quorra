@@ -32,8 +32,9 @@ use std::ops::Range;
 
 use super::canonical;
 use super::config::Config;
+use super::config::RecordRule;
 use super::locale::{LocaleSet, Patterns};
-use super::merge::{DataDom, DataNode, FormDom, MergeOptions};
+use super::merge::{self, DataDom, DataNode, FormDom, MergeOptions};
 use super::picture::{self, Category};
 use super::template::{Binding, Class, Container, FormatTest, Template};
 use super::xml::{self, Tree};
@@ -108,6 +109,9 @@ pub struct Bindings<'a> {
     /// Each template container's form node in the first record's Form DOM, `None` where the
     /// merge made several, whose instance only a field's name picks.
     instances: HashMap<usize, Option<usize>>,
+    /// The config packet's record rule, which the direct path reads the record by where the
+    /// merge does not answer (page 531).
+    rule: RecordRule,
 }
 
 /// The merge a written packet carries: its Form DOM, each container's one form node, and the
@@ -197,6 +201,7 @@ impl Datasets {
             template,
             form,
             instances,
+            rule: config.records().rule.clone(),
         }
     }
 
@@ -210,13 +215,13 @@ impl Datasets {
     /// The element the template's direct path names (ADR 2396): what a binding answers where
     /// the merge does not — the reading every reader of this packet followed before the merge
     /// bound by ancestor and sibling matches, and still the one for a merge refused or empty.
-    fn direct(&self, binding: Binding) -> Option<usize> {
-        let record = self.record()?;
+    fn direct(&self, binding: Binding, rule: &RecordRule) -> Option<usize> {
+        let (record, depth) = self.record(rule)?;
         match binding {
             Binding::Direct(steps) => self.walk(record, &steps),
             Binding::Global(steps, name) => self
                 .walk(record, &steps)
-                .or_else(|| self.global(record, &name)),
+                .or_else(|| self.global(depth, &name)),
             Binding::Explicit { steps, from_data } => {
                 self.walk(if from_data { self.data? } else { record }, &steps)
             }
@@ -241,10 +246,16 @@ impl Datasets {
         self.data
     }
 
-    /// The record: the first data group under `xfa:data`, which the root subform binds whatever
-    /// the two are named (chapter 4 page 182).
-    fn record(&self) -> Option<usize> {
-        self.tree.get(self.data?)?.children.first().copied()
+    /// The record the static half writes into, and how many levels below `xfa:data` the records
+    /// stand: the first record `rule` finds, which the root subform binds whatever the two are
+    /// named (chapter 4 page 182). With no `record` element, page 531: "the data loader considers
+    /// the document range to include one record of data represented by the first data group" —
+    /// a data group, so a data value before it, an empty element among them (pages 137–138), is
+    /// not the record. The merge's own reading ([`merge::find_records`]), so that a save writes
+    /// where the merge binds (review 2318's X03; ADR 8841).
+    fn record(&self, rule: &RecordRule) -> Option<(usize, usize)> {
+        let (records, depth) = merge::find_records(&self.tree, self.data?, rule);
+        Some((*records.first()?, depth))
     }
 
     fn walk(&self, from: usize, steps: &[(String, usize)]) -> Option<usize> {
@@ -262,26 +273,15 @@ impl Datasets {
         Some(at)
     }
 
-    /// A global field's data: a data value of its name outside the record, the first of them,
+    /// A global field's data: page 176's global data value of its name, in no record and no
+    /// deeper than one ([`merge::global_values`], the merge's reading), the first of them,
     /// because the record is the first and page 247 picks the global whose index is the
     /// record's number.
-    fn global(&self, record: usize, name: &str) -> Option<usize> {
-        let data = self.tree.get(self.data?)?;
-        let mut pending: Vec<usize> = data
-            .children
-            .iter()
+    fn global(&self, record_depth: usize, name: &str) -> Option<usize> {
+        merge::global_values(&self.tree, self.data?, record_depth)
+            .get(name)?
+            .first()
             .copied()
-            .filter(|&child| child != record)
-            .rev()
-            .collect();
-        while let Some(at) = pending.pop() {
-            let element = self.tree.get(at)?;
-            if element.local == name && element.children.is_empty() {
-                return Some(at);
-            }
-            pending.extend(element.children.iter().rev());
-        }
-        None
     }
 
     /// Writes each changed field's value into the data value it binds.
@@ -322,16 +322,11 @@ impl Datasets {
             kept.unkept = no_group(changes);
             return kept;
         };
-        let record = self.record();
+        let record = self.record(&config.records().rule);
         let mut nodes = Vec::new();
         let data_node = self.overlay(data, &mut nodes);
-        // `overlay` numbers the nodes in document order, so the record's node is the first child
-        // of the data node, as `record` found it.
-        let record_node = record.and_then(|_| {
-            nodes
-                .get(data_node)
-                .and_then(|n: &Node| n.children.first().copied())
-        });
+        let record_node = record
+            .and_then(|(element, _)| nodes.iter().position(|n: &Node| n.origin == Some(element)));
         // The merge this packet and template make, whose Data DOM a written packet carries. A
         // merge this crate refuses (`matchTemplate`, ADR 7181) leaves the template's own direct
         // path, which is the only match page 175 gives that mode.
@@ -395,7 +390,7 @@ impl Datasets {
         (template, locales, config): (&Template, &LocaleSet, &Config),
         (nodes, merged): (&mut Vec<Node>, Option<Merged<'_>>),
         (data_node, record_node): (usize, Option<usize>),
-        record: Option<usize>,
+        record: Option<(usize, usize)>,
         name: &str,
         entered: &Change,
     ) -> Result<(), String> {
@@ -456,7 +451,7 @@ impl Datasets {
                     Target::Node(node)
                 } else {
                     let element = record
-                        .and_then(|record| self.global(record, &global))
+                        .and_then(|(_, depth)| self.global(depth, &global))
                         .ok_or(
                             "it is bound globally, and no data value of its name is outside the record",
                         )?;
@@ -844,7 +839,10 @@ impl Bindings<'_> {
                 Some(DataNode::Created(_)) | None => None,
             });
         }
-        Ok(self.datasets.direct(binding).map(Bound::Element))
+        Ok(self
+            .datasets
+            .direct(binding, &self.rule)
+            .map(Bound::Element))
     }
 
     /// The text of the data value the field named `field` binds, as [`Datasets::value`] says.
@@ -1338,7 +1336,7 @@ pub fn item(container: &Container, which: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Bound, Change, Datasets};
-    use crate::config::Config;
+    use crate::config::{Config, RecordRule};
     use crate::locale::LocaleSet;
     use crate::template::Template;
     use crate::xml::parse;
@@ -1395,7 +1393,11 @@ mod tests {
                 "<xfa:datasets xmlns:xfa=\"x\"><xfa:data>\n<order>\n <customer><name>New</name><city>Graz</city></customer>\n<total></total><size>L</size></order>\n</xfa:data></xfa:datasets>"
             )
         );
-        let empty = datasets("<xfa:datasets><xfa:data><order/></xfa:data></xfa:datasets>");
+        // An empty record is marked a data group as page 150's Example 4.31 writes one: an empty
+        // element alone is a null data value (page 138) and no record.
+        let empty = datasets(
+            "<xfa:datasets><xfa:data><order xfa:dataNode=\"dataGroup\"/></xfa:data></xfa:datasets>",
+        );
         let kept = empty.keep(
             &t,
             (&LocaleSet::default(), &Config::default()),
@@ -1407,18 +1409,19 @@ mod tests {
         assert_eq!(
             kept.text.as_deref(),
             Some(
-                "<xfa:datasets><xfa:data><order><customer><name>A</name></customer></order></xfa:data></xfa:datasets>"
+                "<xfa:datasets><xfa:data><order xfa:dataNode=\"dataGroup\"><customer><name>A</name><city></city></customer><total></total><size></size></order></xfa:data></xfa:datasets>"
             )
         );
     }
 
-    /// A global field binds its name outside the record when the record has none, and an explicit
-    /// `$data` reference is followed from `xfa:data`.
+    /// A global field binds its name outside the record when the record has none — a data value
+    /// beside the record, at the record's level (page 176) — and an explicit `$data` reference
+    /// is followed from `xfa:data`.
     #[test]
     fn global_and_explicit_bindings_find_their_data() {
         let t = template(TEMPLATE);
         let d = datasets(
-            "<datasets><data><order/><shared><region>EU</region></shared>\
+            "<datasets><data><order><total>1</total></order><region>EU</region>\
              <codes><code>a</code><code>b</code></codes></data></datasets>",
         );
         let kept = d.keep(
@@ -1462,7 +1465,7 @@ mod tests {
     #[test]
     fn a_value_xml_cannot_hold_is_named_not_written() {
         let t = template(TEMPLATE);
-        let d = datasets("<datasets><data><order/></data></datasets>");
+        let d = datasets("<datasets><data><order xfa:dataNode=\"dataGroup\"/></data></datasets>");
         let kept = d.keep(
             &t,
             (&LocaleSet::default(), &Config::default()),
@@ -1502,7 +1505,12 @@ mod tests {
             written.value(&t, "order.customer.city").as_deref(),
             Some("tab\there")
         );
-        assert_eq!(written.value(&t, "order.customer.name"), None);
+        // Re-normalisation makes the record's `name` value (page 209); nothing of the refused
+        // value is written into it.
+        assert_eq!(
+            written.value(&t, "order.customer.name").as_deref(),
+            Some("")
+        );
     }
 
     /// The round trip (pages 203–210 and 205's "written out in XML"): a packet saved after a
@@ -1618,7 +1626,7 @@ mod tests {
             let binding = t
                 .binding(t.resolve(field).expect("a field"))
                 .expect("followed");
-            d.direct(binding)
+            d.direct(binding, &RecordRule::First)
         };
         assert_eq!(direct("registration.address.city"), None);
         assert_eq!(direct("registration.address.apt"), None);
@@ -1642,7 +1650,7 @@ mod tests {
         let binding = t
             .binding(t.resolve("registration.address.first").expect("a field"))
             .expect("followed");
-        assert_eq!(d.direct(binding), None);
+        assert_eq!(d.direct(binding, &RecordRule::First), None);
     }
 
     /// Page 200: a node a match bound is not bound again. The ancestor match of `g.x`, merged
@@ -1660,8 +1668,62 @@ mod tests {
         let binding = t
             .binding(t.resolve("form.x").expect("a field"))
             .expect("followed");
-        let named = d.direct(binding).and_then(|at| d.tree().get(at));
+        let named = d
+            .direct(binding, &RecordRule::First)
+            .and_then(|at| d.tree().get(at));
         assert_eq!(named.map(|e| e.text.as_str()), Some("A"));
+    }
+
+    /// Page 531: with no `record` element the record is "represented by the first data group",
+    /// so a data value before it is not the record, and the direct path walks from the group the
+    /// merge binds (review 2318's X03).
+    #[test]
+    fn the_record_is_the_first_data_group_not_the_first_child() {
+        let t =
+            template("<template><subform name=\"form1\"><field name=\"f\"/></subform></template>");
+        let d = packet("<g>x</g><form1><f>1</f></form1>");
+        let binding = t
+            .binding(t.resolve("form1.f").expect("a field"))
+            .expect("followed");
+        let named = d
+            .direct(binding, &RecordRule::First)
+            .and_then(|at| d.tree().get(at));
+        assert_eq!(named.map(|e| e.text.as_str()), Some("1"));
+
+        // An empty element alone is a null data value (page 138), so the packet holds no record,
+        // and a save says so rather than writing into the value.
+        let kept = packet("<form1/>").keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[("form1.f".to_owned(), Change::Text("2".to_owned()))],
+        );
+        assert_eq!(kept.text, None);
+        assert_eq!(kept.unkept.len(), 1, "{:?}", kept.unkept);
+    }
+
+    /// Page 176: global data is a data value "not inside any record but that is at least as high
+    /// in the hierarchy as a record", so a value one level below a group beside the record is
+    /// not global, and a data value beside the record is (review 2318's X03).
+    #[test]
+    fn a_value_below_record_level_is_not_global() {
+        let t = template(TEMPLATE);
+        let global = |data: &str| {
+            let d = packet(data);
+            let binding = t
+                .binding(t.resolve("order.region").expect("a field"))
+                .expect("followed");
+            d.direct(binding, &RecordRule::First)
+                .and_then(|at| d.tree().get(at))
+                .map(|e| e.text.clone())
+        };
+        assert_eq!(
+            global("<order><name>A</name></order><shared><region>EU</region></shared>"),
+            None
+        );
+        assert_eq!(
+            global("<order><name>A</name></order><region>EU</region>").as_deref(),
+            Some("EU")
+        );
     }
 
     /// Page 202's attribute binding written: the value goes into the attribute, escaped for an

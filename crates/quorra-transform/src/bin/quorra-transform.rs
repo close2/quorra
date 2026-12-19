@@ -1977,18 +1977,11 @@ fn print_remedy_sites_at(
     let mut takes_a_tool = 0_usize;
     let mut not_built = 0_usize;
     for site in &sites {
-        // The gap is a property of the site rather than of the sentence printed for it: a site
-        // whose catalogued remedy has no code behind it is one with no built `discard`, no tool to
-        // derive from and no fact to supply. Counting the predicate rather than the words means the
-        // trailer cannot disagree with the listing when a sentence is reworded (`doc/todo/66`).
-        let built = site.built_discard.is_some()
-            || site.takes_a_tool
-            || site.takes_a_supplied_fact
-            || site.takes_a_fetched_file
-            || site.preserves_in_place.is_some()
-            || site.answered_by_profile.is_some()
-            || site.conditional.is_some();
-        if !built {
+        // The gap is a property of the site rather than of the sentence printed for it, and the
+        // site answers it (`Site::is_a_gap`): counting the predicate rather than the words means
+        // the trailer cannot disagree with the listing when a sentence is reworded
+        // (`doc/todo/66`).
+        if site.is_a_gap() {
             not_built = not_built.saturating_add(1);
         }
         let mut remedy = first_answer(site);
@@ -2137,11 +2130,26 @@ fn first_answer(site: &pdf_archive_convert::Site) -> String {
         None if site.answered_by_profile.is_some() => {
             site.answered_by_profile.map_or_default(str::to_owned)
         }
+        // `doc/adr/2516`: a content-stream fault no rewrite reaches is answered by the page's
+        // photograph, which the converter takes before it reads the decision table.
+        None if site.photographed => {
+            "photographed, where `page-as-image` is authorised (the `discard` as-if-printed \
+             carries) and every place the validator keeps names a page — the page is drawn as \
+             this reader draws it and its text named in the report (doc/adr/2516)"
+                .to_owned()
+        }
         None if site.departable => {
             "stop; discard/preserve/derive not built yet; departable (doc/rfc/0007 section 4.7)"
                 .to_owned()
         }
-        None => "stop; the catalogued remedy is not built yet".to_owned(),
+        // A refusal nothing later builds says its own kind rather than "not built yet", which
+        // `Because`'s documentation keeps for the gap (review 2320, L09).
+        None => match site.refusal {
+            Some(refusal) if refusal.settled => {
+                format!("stop; {}: {}", refusal.word, refusal.sentence)
+            }
+            _ => "stop; the catalogued remedy is not built yet".to_owned(),
+        },
     }
 }
 

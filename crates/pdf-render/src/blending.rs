@@ -639,49 +639,67 @@ mod tests {
 
     use super::*;
 
-    /// A press of sixteen corners for these tests to composite through, as this module's table.
-    /// What the tests ask of the module holds for any sixteen, so the corners are the tests' own
-    /// and not the shipped press's (`pdf_colour`'s `CMYK_CORNERS`, ADR 6517), which `pdf-render`
-    /// cannot reach and which the interpreter hands over at run time; every expected pixel below
-    /// follows from these.
-    fn process_inks() -> BlendingSpace {
-        const CORNERS: [[u8; 3]; 16] = [
-            [255, 255, 255],
-            [0, 173, 239],
-            [236, 0, 140],
-            [46, 49, 146],
-            [255, 242, 0],
-            [0, 166, 80],
-            [237, 28, 36],
-            [54, 54, 57],
-            [35, 31, 32],
-            [0, 15, 36],
-            [36, 0, 0],
-            [0, 0, 2],
-            [28, 26, 0],
-            [0, 19, 0],
-            [34, 0, 0],
-            [0, 0, 0],
-        ];
-        let mut corners = [[0.0f32; 3]; 16];
-        for (target, source) in corners.iter_mut().zip(CORNERS) {
-            for (channel, value) in target.iter_mut().zip(source) {
-                *channel = f32::from(value) / 255.0;
-            }
-        }
-        BlendingSpace::new(2, corners.into()).expect("sixteen samples is a side of two")
+    /// ISO 32000-2 §10.4.2.5's conversion of one `DeviceCMYK` colour to `DeviceRGB`, which these
+    /// tests' expected colours are derived from:
+    ///
+    /// > The black component shall be added to each of the other components, which shall then
+    /// > be converted to their complementary colours by subtracting them each from 1.0.
+    ///
+    /// §10.4.2.1 ranks it below §10.3's ICC route, which is the interpreter's to choose and hand
+    /// over as samples; what these tests ask of this module — composite in the group's space,
+    /// then convert (§11.4.7) — holds for any samples, so the tests take the clause's own
+    /// conversion, which needs no profile, rather than a table nobody can derive.
+    fn device_cmyk_to_rgb(cyan: f32, magenta: f32, yellow: f32, black: f32) -> [f32; 3] {
+        [cyan, magenta, yellow].map(|ink| 1.0 - (ink + black).min(1.0))
     }
 
-    /// A grid of side three, sampled from the assumed inks, interpolates back to them.
+    /// `device_cmyk_to_rgb` sampled on a grid of `side` per axis, in [`BlendingSpace::new`]'s
+    /// order: cyan fastest, black slowest.
+    fn sampled(side: usize) -> BlendingSpace {
+        let mut grid = Vec::with_capacity(side.pow(4));
+        #[expect(clippy::cast_precision_loss, reason = "a grid index below `side`")]
+        let at = |index: usize| index as f32 / side.saturating_sub(1) as f32;
+        for black in 0..side {
+            for yellow in 0..side {
+                for magenta in 0..side {
+                    for cyan in 0..side {
+                        grid.push(device_cmyk_to_rgb(
+                            at(cyan),
+                            at(magenta),
+                            at(yellow),
+                            at(black),
+                        ));
+                    }
+                }
+            }
+        }
+        BlendingSpace::new(side, grid.into()).expect("side⁴ samples is a grid of that side")
+    }
+
+    /// The blending space these tests composite through: §10.4.2.5's conversion sampled at 0,
+    /// ½ and 1 on each axis. The conversion is linear in every cell of that grid where no
+    /// `ink + black` crosses 1.0, and in particular in the whole cell `[0, ½]⁴`, so the grid's
+    /// multilinear interpolation is the clause itself there, and at every grid point.
+    fn process_inks() -> BlendingSpace {
+        sampled(3)
+    }
+
+    /// `level` of 255 as the ink fraction a complement raster's byte stands for.
+    fn ink(level: u8) -> f32 {
+        1.0 - f32::from(level) / 255.0
+    }
+
+    /// A grid of side three, sampled from the sixteen corners, interpolates back to them.
     ///
     /// The check that generalising the sixteen corners to a grid did not change what the grid
-    /// *means*: sampling the multilinear cube at every third of the way along each axis and
+    /// *means*: sampling the multilinear cube of §10.4.2.5's corners at the middle and the two
+    /// ends of each axis and
     /// then interpolating that finer grid reproduces the cube, because a multilinear function
     /// is reproduced exactly by multilinear interpolation of its own samples. A press whose
     /// profile is not multilinear is why the finer grid exists at all (ADR 0272).
     #[test]
     fn a_finer_grid_sampled_from_the_cube_is_the_cube() {
-        let cube = process_inks();
+        let cube = sampled(2);
         let side = 3usize;
         let mut grid = Vec::with_capacity(side.pow(4));
         for black in 0..side {
@@ -714,38 +732,34 @@ mod tests {
     /// Half of registration black over paper, which is ADR 0251's own fixture.
     ///
     /// §11.4.7 composites in the page's space and converts the result, so half the ink of
-    /// registration black is `[0.5, 0.5, 0.5, 0.5]` in `DeviceCMYK` — the average of the
-    /// sixteen corners, 76.0 of 255 in red. Compositing on the device instead averages
-    /// registration black with paper, which is 127.5. The gap is 51.5 of 255 and it is what
-    /// this module exists to remove.
+    /// registration black is `[0.498, 0.498, 0.498, 0.498]` in `DeviceCMYK` (the byte 128 of a
+    /// complement raster), and §10.4.2.5 makes its red `1.0 - min(1.0, 0.498 + 0.498)`, 1 of
+    /// 255. Compositing on the device instead averages registration black with paper, which is
+    /// 128. The gap is what this module exists to remove; it depends on the conversion, and
+    /// ADR 8838 says why the 76.0 ADR 0251 printed was a table's and not the clause's.
     #[test]
-    fn half_of_registration_black_over_paper_is_the_average_of_the_cube() {
+    fn half_of_registration_black_over_paper_is_converted_after_compositing() {
         let space = process_inks();
         // Premultiplied: the ink is at full coverage over paper already composited in, so
         // every component is half way between paper's and registration black's.
         let mut chromatic = vec![128, 128, 128, 255];
         let black = vec![128, 128, 128, 255];
         resolve(&mut chromatic, &black, &space);
-        let expected = space.convert(0.498, 0.498, 0.498, 0.498);
+        let expected = device_cmyk_to_rgb(ink(128), ink(128), ink(128), ink(128));
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a converted component in 0..=1 scaled by 255"
         )]
         let level = (expected[0] * 255.0 + 0.5) as u8;
+        assert_eq!(level, 1, "§10.4.2.5 at 0.498 of every ink");
         assert_eq!(
             chromatic[3], 255,
             "the alpha is not the conversion's to move"
         );
         assert_eq!(
             chromatic[0], level,
-            "the red at half of registration black is the cube's own average, not 128"
-        );
-        assert!(
-            (76..=77).contains(&chromatic[0]),
-            "ADR 0251's number: 76.0 of 255, against the 127.5 compositing on the device gives \
-             — got {}",
-            chromatic[0]
+            "the red at half of registration black is §10.4.2.5's of the composite, not 128"
         );
     }
 
@@ -758,8 +772,9 @@ mod tests {
         assert_eq!(chromatic, vec![0, 0, 0, 0]);
     }
 
-    /// Paper converts to white and registration black to black, which is the table's own two
-    /// ends and the check that the index order is `c m y k` rather than the reverse.
+    /// Paper converts to white and registration black to black, which is §10.4.2.5 at the two
+    /// ends of the grid, and cyan alone to `(0, 1, 1)`, the check that the index order is
+    /// `c m y k` rather than the reverse.
     #[test]
     fn the_two_ends_of_the_cube_survive_the_round_trip() {
         let space = process_inks();
@@ -773,11 +788,12 @@ mod tests {
         resolve(&mut registration, &[0, 0, 0, 255], &space);
         assert_eq!(registration, vec![0, 0, 0, 255]);
 
-        // Cyan alone, which is the corner at index 1 and would be index 8 if the bits ran the
-        // other way.
+        // Cyan alone, which §10.4.2.5 makes `1.0 - min(1.0, 1.0 + 0.0)` in red and
+        // `1.0 - min(1.0, 0.0 + 0.0)` in green and blue; with the indices reversed it would be
+        // black alone, which is `(0, 0, 0)`.
         let mut cyan = vec![0, 255, 255, 255];
         resolve(&mut cyan, &[255, 255, 255, 255], &space);
-        assert_eq!(cyan, vec![0, 173, 239, 255]);
+        assert_eq!(cyan, vec![0, 255, 255, 255]);
     }
 
     /// A cube whose curves square their input, whose grid is the identity map, and whose

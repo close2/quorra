@@ -246,8 +246,8 @@ pub use cmaps::EmbeddedCMap;
 pub use config::{
     AnnotationFlagAnswers, ConfigError, Configuration, Coverage, Departure, Derivation,
     Kind as RemedyKind, Original, Placement, Preservation, Resolution, RoleMapPreset, Site,
-    SiteShape, Skipped, Statement, Supplied, Supply, UNTRUSTED_INPUT_WARNING, Unbuilt, Unmapped,
-    Winner, WriteModeSource, sites,
+    SiteRefusal, SiteShape, Skipped, Statement, Supplied, Supply, UNTRUSTED_INPUT_WARNING, Unbuilt,
+    Unmapped, Winner, WriteModeSource, sites,
 };
 pub use decision::{
     Authorisations, Because, Cause, Conditional, Decision, Loss, Losses, answered, conditional,

@@ -175,3 +175,97 @@ fn the_readings_take_the_rows_the_manifests_and_the_names() {
         Some("pdf-a")
     );
 }
+
+/// The crates whose row is held to name every large subtree. One so far: review 2312's A03 found
+/// `pdf-model`'s row silent on `xfa/`, `media/`, `submission.rs` and `pdfua/`, and ADR 8839 lists
+/// the other rows the same reading finds silent, each owed its own restatement before it joins.
+const ROWS_THAT_NAME_THEIR_SUBTREES: [&str; 1] = ["pdf-model"];
+
+/// A module holding more than one part in this many of its crate's lines is large enough that a
+/// student opening the row for "where does this live" must find it there.
+const LARGE: usize = 20;
+
+/// The lines of every `.rs` file under `path`, or of `path` itself where it is one.
+fn lines_under(path: &Path) -> usize {
+    if path.is_file() {
+        return std::fs::read_to_string(path).map_or(0, |text| text.lines().count());
+    }
+    std::fs::read_dir(path).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|p| p.is_dir() || p.extension().is_some_and(|e| e == "rs"))
+            .map(|p| lines_under(&p))
+            .sum()
+    })
+}
+
+/// Whether `text` holds `word` with no identifier character on either side.
+fn names(text: &str, word: &str) -> bool {
+    let identifier = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(at, _)| {
+        let before = text.get(..at).and_then(|t| t.chars().next_back());
+        let after = text
+            .get(at.saturating_add(word.len())..)
+            .and_then(|t| t.chars().next());
+        !before.is_some_and(identifier) && !after.is_some_and(identifier)
+    })
+}
+
+/// The top-level modules of the crate whose sources are `src` that hold more than one part in
+/// [`LARGE`] of its lines and that `row` does not name, smallest name first.
+fn unnamed_large_modules(row: &str, src: &Path) -> Vec<String> {
+    let total = lines_under(src);
+    let mut modules: BTreeSet<String> = BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(src) {
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !matches!(stem, "lib" | "main" | "bin")
+                && (path.is_dir() || path.extension().is_some_and(|e| e == "rs"))
+            {
+                modules.insert(stem.to_owned());
+            }
+        }
+    }
+    modules
+        .into_iter()
+        .filter(|module| {
+            let lines = lines_under(&src.join(format!("{module}.rs")))
+                .saturating_add(lines_under(&src.join(module)));
+            lines.saturating_mul(LARGE) > total && !names(row, module)
+        })
+        .collect()
+}
+
+/// **A row names what its crate holds** (2312-A03): every top-level module over one part in
+/// [`LARGE`] of the crate's lines is named in the crate's `doc/crate-map.md` row.
+#[test]
+fn a_crates_row_names_every_large_subtree() {
+    let root = repository_root();
+    let map = std::fs::read_to_string(root.join("doc/crate-map.md")).expect("the crate map");
+    for crate_name in ROWS_THAT_NAME_THEIR_SUBTREES {
+        let opening = format!("| `{crate_name}` |");
+        let row = map
+            .lines()
+            .find(|line| line.starts_with(&opening))
+            .expect("the crate has a row");
+        let unnamed = unnamed_large_modules(row, &root.join("crates").join(crate_name).join("src"));
+        assert!(
+            unnamed.is_empty(),
+            "`{crate_name}`'s row in doc/crate-map.md names none of {unnamed:?}, each over one \
+             part in {LARGE} of the crate's lines"
+        );
+    }
+}
+
+/// Trap 13: the word reading, planted.
+#[test]
+fn a_module_is_named_as_a_word_and_not_inside_one() {
+    assert!(names("`xfa/` is the PDF half", "xfa"));
+    assert!(!names("`xfa_form::layout`", "xfa"));
+    assert!(!names("intermediate", "media"));
+    assert!(names("clause 13's media", "media"));
+}
