@@ -12,7 +12,7 @@ use pdf_syntax::{Document, Object, ObjectId};
 
 use super::{
     Claim, FontRule, FormBreach, HeaderBreach, How, Settlement, TableBreach, Unmet, Unshown, check,
-    settle_packet, settle_update,
+    settle_packet, settle_update, warnings,
 };
 use crate::xmp::{DC, PDFUAID, Xmp};
 
@@ -1969,41 +1969,16 @@ fn grouped_file(kind: &str, roots: usize, content: bool) -> Document {
     file_of(&objects)
 }
 
-/// ADR 7853: a claim cut over a tolerated finding carries every finding and the tolerances, read
-/// off [`Unmet::tolerated`] and never decided again, and the sentence a person reads names both and
-/// says the claim is cut all the same. One `Caption` holding content is wholly tolerated; a second
-/// root adds a finding no tolerance is argued for, so the tolerance covers part; a `Div`'s same
-/// finding carries none; a file the reading finds nothing in has no shortfall.
+/// ADR 7853: a claim cut carries every finding, and the sentence a person reads names them, with a
+/// count where one repeats. No finding of this reading carries a tolerance since ADR 8781 took the
+/// `Caption` and `BlockQuote` arms out of the breaches, so the shortfall states none; a file the
+/// reading finds nothing in has no shortfall.
 #[test]
-fn a_claim_cut_over_a_tolerated_finding_names_it_and_its_tolerance() {
-    let alone = grouped_file("Caption", 1, true);
-    let shortfall = super::Shortfall::of(&alone, &part_1()).expect("the caption holds content");
-    assert_eq!(shortfall.unmet(), check(&alone, &part_1()).as_slice());
-    let tolerated = shortfall.tolerated().expect("argued in ADR 7598");
-    assert_eq!((tolerated.wholly, tolerated.places), (true, 1));
-    assert_eq!(tolerated.each.len(), 1);
-    assert_eq!(tolerated.each[0].argued_in, "ADR 7598");
-    let said = Unshown::PartNotMet(shortfall).to_string();
-    assert!(said.contains("type Caption holds a content item"), "{said}");
-    assert!(
-        said.contains("tolerated elsewhere at 1 finding(s), every finding: a Caption"),
-        "{said}"
-    );
-    assert!(
-        said.ends_with("so the claim is cut all the same)"),
-        "{said}"
-    );
-
-    let two = grouped_file("Caption", 2, true);
-    let shortfall = super::Shortfall::of(&two, &part_1()).expect("two roots and a caption");
+fn a_claim_cut_names_its_findings_and_states_no_tolerance() {
+    let two = grouped_file("Div", 2, true);
+    let shortfall = super::Shortfall::of(&two, &part_1()).expect("two roots and a Div");
     assert_eq!(shortfall.unmet().len(), 2, "{shortfall:?}");
-    let tolerated = shortfall.tolerated().expect("argued in ADR 7598");
-    assert_eq!((tolerated.wholly, tolerated.places), (false, 1));
-    assert!(
-        shortfall
-            .to_string()
-            .contains("tolerated elsewhere at 1 finding(s): a Caption")
-    );
+    assert_eq!(shortfall.tolerated(), None);
 
     let divided = grouped_file("Div", 1, true);
     let shortfall = super::Shortfall::of(&divided, &part_1()).expect("the Div holds content");
@@ -2023,32 +1998,32 @@ fn a_claim_cut_over_a_tolerated_finding_names_it_and_its_tolerance() {
     );
 }
 
-/// ADR 7598: a part 1 `Caption` or `BlockQuote` holding a content item is still reported, and the
-/// finding carries the ecosystem's tolerance with its three kinds of evidence; every other grouping
-/// type's same finding, and a finding of another arm, carries none.
+/// ADR 8781, from the Reuse working group's conclusion on `pdf-association/pdf-issues` #873: a
+/// part 1 `Caption` holding a content item is not reported at all, and a `BlockQuote` holding one is
+/// a warning that is no breach. Every other grouping type's same finding is still a breach, and no
+/// finding of this reading carries a tolerance.
 #[test]
-fn a_caption_or_blockquote_holding_content_fails_and_carries_its_tolerance() {
+fn a_caption_is_not_reported_and_a_blockquote_is_a_warning() {
     use super::nesting::HOLDS_CONTENT;
-    for kind in ["Caption", "BlockQuote"] {
-        let found = grouped_nesting(kind, 1, true);
-        let finding = nested(kind, HOLDS_CONTENT).remove(0);
-        assert!(
-            found.contains(&finding),
-            "{kind} is still reported: {found:?}"
-        );
-        let tolerance = finding.tolerated().expect("argued in ADR 7598");
-        assert_eq!(tolerance.argued_in, "ADR 7598");
-        let kinds: Vec<&str> = tolerance
-            .evidence
-            .iter()
-            .map(crate::tolerance::Evidence::kind)
-            .collect();
-        assert_eq!(
-            kinds,
-            ["standard", "assistive-technology", "validator"],
-            "{kind}"
-        );
-    }
+    let caption = grouped_file("Caption", 1, true);
+    assert_eq!(grouped_nesting("Caption", 1, true), Vec::new());
+    assert_eq!(warnings(&caption, &part_1()), Vec::new());
+    assert_eq!(check(&caption, &part_1()), Vec::new());
+
+    let quote = grouped_file("BlockQuote", 1, true);
+    assert_eq!(grouped_nesting("BlockQuote", 1, true), Vec::new());
+    assert_eq!(check(&quote, &part_1()), Vec::new());
+    assert_eq!(
+        warnings(&quote, &part_1()),
+        nested("BlockQuote", HOLDS_CONTENT)
+    );
+    assert_eq!(
+        warnings(&grouped_file("BlockQuote", 1, false), &part_1()),
+        Vec::new(),
+        "a BlockQuote holding elements alone"
+    );
+    assert_eq!(super::Shortfall::of(&quote, &part_1()), None);
+
     for kind in [
         "Document",
         "Part",
@@ -2061,14 +2036,11 @@ fn a_caption_or_blockquote_holding_content_fails_and_carries_its_tolerance() {
         "NonStruct",
         "Private",
     ] {
-        assert_eq!(nested(kind, HOLDS_CONTENT)[0].tolerated(), None, "{kind}");
+        let found = nested(kind, HOLDS_CONTENT).remove(0);
+        assert!(grouped_nesting(kind, 1, true).contains(&found), "{kind}");
+        assert_eq!(found.tolerated(), None, "{kind}");
+        assert_eq!(warnings(&grouped_file(kind, 1, true), &part_1()), Vec::new());
     }
-    let misplaced = Unmet::Nesting {
-        element: "Table",
-        breach: "holds more than one Caption",
-    };
-    assert_eq!(misplaced.tolerated(), None);
-    assert_eq!(Unmet::GenericHeadings.tolerated(), None);
 }
 
 /// ADR 4886: ISO 32000-1:2008, 14.8.4.2 — "Grouping elements shall be used solely to group other
@@ -2084,8 +2056,6 @@ fn a_grouping_element_holds_elements_alone_and_the_root_holds_one() {
         "Art",
         "Sect",
         "Div",
-        "BlockQuote",
-        "Caption",
         "TOC",
         "TOCI",
         "Index",

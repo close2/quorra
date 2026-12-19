@@ -1,5 +1,7 @@
 # 7598 — PDF/UA's grouping finding carries its tolerance, and the type moves into `pdf-model`
 
+Superseded in part by ADR 8781 (the `Caption` and `BlockQuote` arms are no longer breaches).
+
 Session 2924, an archive round. Status: **accepted and built** (`pdf_model::tolerance`,
 `pdf_model::pdfua::Unmet::tolerated`, `pdf_model::pdfua::nesting`'s `tolerance`; the test
 `a_caption_or_blockquote_holding_content_fails_and_carries_its_tolerance`; `pdf_archive::tolerance` re-exports the type). ADRs 7509, 4886;

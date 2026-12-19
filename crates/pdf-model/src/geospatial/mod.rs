@@ -26,8 +26,8 @@
 //! Table 270 lets a file name its system by `/EPSG` or by `/WKT`; the first needs IOGP's registry,
 //! the second carries every parameter inline. [`epsg`] carries the registry's subset §12.10 needs,
 //! on the owner's answer `doc/questions/A1095` (ADR 3821): a dictionary stating only a code is
-//! read through it, and one stating both is read from its WKT, which states the system the file's
-//! producer meant in full. A code the table does not hold, or one whose projection method this
+//! read through it, and one stating both is read from its WKT, which takes precedence over the code
+//! (#874's resolution, ADR 8780), and states the system the file's producer meant in full. A code the table does not hold, or one whose projection method this
 //! tree does not evaluate, is refused by its number ([`Refusal::EpsgNotCarried`],
 //! [`Refusal::EpsgMethod`]).
 //!
@@ -48,10 +48,11 @@
 //! between the points — fitted in a projected system's plane (ADR 1918) — which
 //! `crate::measurement::Viewport::page_position` runs backwards.
 //!
-//! **One sentence of Table 269 is departed from**, on the owner's answer `doc/questions/A271`: a
-//! projected system's `/GPTS` whose every pair is shaped as degrees are read as its base system's
-//! degrees rather than as the "eastings and northings" the table states, because every projected
-//! map the census found writes them so (ADR 1918).
+//! **`/GPTS` is always a latitude and a longitude.** The working group's resolution of
+//! `pdf-association/pdf-issues` #874 — read as published, ADR 8780 — makes `/GPTS` hold the
+//! latitude then the longitude, in degrees, of the geographic system underlying `/GCS`, whether
+//! `/GCS` is geographic or projected; a projected system's points are carried into its plane by the
+//! forward projection. A set that is not shaped so is refused ([`Refusal::RegistrationNotDegrees`]).
 
 pub mod datum;
 pub mod ellipsoid;
@@ -205,6 +206,20 @@ pub enum Refusal {
          that are not on one line"
     )]
     NoMap(usize),
+    /// A projected system's `/GPTS` holds a value that is no latitude or no longitude. The
+    /// registration points are "degrees of latitude and longitude" of the geographic system
+    /// underlying `/GCS` whatever `/GCS` is (`pdf-association/pdf-issues` #874, ADR 8780), so a
+    /// value outside ±90 or ±180 is not a point on the earth.
+    #[error(
+        "a registration point of the projected system is no latitude and longitude: {latitude} \
+         and {longitude} degrees"
+    )]
+    RegistrationNotDegrees {
+        /// The first number of the offending pair, which is a latitude.
+        latitude: f64,
+        /// The second, which is a longitude.
+        longitude: f64,
+    },
     /// `/PCSM` maps two directions of the object onto one line of the projected plane, so no
     /// position on the plane has one point of the object.
     #[error("the /PCSM matrix is singular, so no position on the map has one point on the page")]
@@ -261,8 +276,9 @@ fn projected_system(system: &CoordinateSystem) -> Result<ProjectedSystem, Refusa
 }
 
 impl CoordinateSystem {
-    /// The system this dictionary states: read from its `/WKT` where it states one, and
-    /// otherwise looked up by its `/EPSG` code (§12.10.3).
+    /// The system this dictionary states: read from its `/WKT` where it states one — which takes
+    /// precedence over a code stated beside it (`pdf-association/pdf-issues` #874, ADR 8780) —
+    /// and otherwise looked up by its `/EPSG` code (§12.10.3).
     ///
     /// # Errors
     ///
@@ -319,14 +335,14 @@ impl Geospatial {
     ///
     /// Where `/GCS` is geographic, Table 269 states the points as "degrees of latitude and
     /// longitude, respectively", and they are returned as the file states them. Where it is
-    /// projected, the points are "eastings and northings", and each is carried through the
-    /// system's inverse projection — except where every pair is shaped as degrees, and then they
-    /// are the base system's degrees and are returned as the file states them (ADR 1918).
+    /// projected, they are the degrees of its base system and are returned as the file states
+    /// them, a value that is no latitude or longitude refused (ADR 8780).
     ///
     /// # Errors
     ///
-    /// [`Refusal::NotStated`] without a `/GCS`, and what [`CoordinateSystem::reference_system`]
-    /// or the projection refuses.
+    /// [`Refusal::NotStated`] without a `/GCS`, [`Refusal::RegistrationNotDegrees`] for a
+    /// projected system's point outside ±90° by ±180°, and what
+    /// [`CoordinateSystem::reference_system`] or the projection refuses.
     pub fn registration_geographic(&self) -> Result<Vec<(GeographicPosition, [f64; 2])>, Refusal> {
         let system = self.coordinate_system.as_ref().ok_or(Refusal::NotStated)?;
         if !system.projected {
@@ -436,37 +452,31 @@ impl Geospatial {
     /// A projected system's registration pairs, each with its position on the earth and in the
     /// system's plane.
     ///
-    /// Table 269 states a projected system's `/GPTS` as "eastings and northings", and they are
-    /// carried to the earth by the inverse projection. **A set whose every pair lies within ±90
-    /// by ±180 is read as the base system's degrees instead**, and carried into the plane by the
-    /// forward projection: the census found 158 documents stating a projected `/GCS`, every one
-    /// of them writes its points that way and none states `/PCSM`, and read as eastings each map
-    /// would lie within a few hundred metres of its grid's origin. That is a departure from the
-    /// table's sentence, on the owner's answer `doc/questions/A271`, and its cost is a conforming
-    /// file whose every easting and northing falls within 90 by 180 units of its grid's origin,
-    /// read as degrees. What the reading rests on is NOTE 2 beside the sentence, that every
-    /// projected system includes an underlying geographic one (ADR 1918).
+    /// The points are the degrees of the system's base geographic system, latitude first, and are
+    /// carried into the plane by the forward projection: the resolution of
+    /// `pdf-association/pdf-issues` #874 makes `/GPTS` "latitude then longitude" of the geographic
+    /// system underlying `/GCS`, and Acrobat writes it so for every projected system. Every one of
+    /// the census's 158 projected maps already does (ADR 8780). A pair outside ±90 by ±180 is
+    /// no position on the earth, and is refused rather than read as the eastings and northings
+    /// Table 269 printed before the resolution.
     fn registration_in_plane(
         &self,
         projected: &ProjectedSystem,
     ) -> Result<Vec<registration::PlanePair>, Refusal> {
-        let pairs = self.registration();
-        let shaped_as_degrees = !pairs.is_empty()
-            && pairs
-                .iter()
-                .all(|([a, b], _)| a.abs() <= 90.0 && b.abs() <= 180.0);
-        pairs
+        self.registration()
             .into_iter()
-            .map(|([first, second], local)| {
-                if shaped_as_degrees {
-                    let position = GeographicPosition {
-                        latitude: first,
-                        longitude: second,
-                    };
-                    Ok((position, projected.grid(position)?, local))
-                } else {
-                    Ok((projected.geographic(first, second)?, [first, second], local))
+            .map(|([latitude, longitude], local)| {
+                if latitude.abs() > 90.0 || longitude.abs() > 180.0 {
+                    return Err(Refusal::RegistrationNotDegrees {
+                        latitude,
+                        longitude,
+                    });
                 }
+                let position = GeographicPosition {
+                    latitude,
+                    longitude,
+                };
+                Ok((position, projected.grid(position)?, local))
             })
             .collect()
     }
@@ -589,11 +599,7 @@ mod tests {
             epsg: None,
             ..utm_32n()
         };
-        let points = vec![
-            [500_000.0, 0.0],
-            [500_000.0, 5_000_000.0],
-            [700_000.0, 6_000_000.0],
-        ];
+        let points = vec![[0.0, 9.0], [45.0, 9.0], [54.0, 11.0]];
         let degrees = |system: CoordinateSystem| {
             Geospatial {
                 coordinate_system: Some(system),
@@ -639,28 +645,11 @@ mod tests {
     }
 
     #[test]
-    fn projected_registration_points_come_back_as_degrees() {
-        let geospatial = Geospatial {
-            coordinate_system: Some(utm_32n()),
-            geographic_points: vec![[500_000.0, 0.0], [500_000.0, 5_000_000.0]],
-            local_points: vec![[0.0, 0.0], [0.0, 1.0]],
-            ..Geospatial::default()
-        };
-        let points = geospatial.registration_geographic().expect("degrees");
-        assert_eq!(points.len(), 2);
-        assert!(points[0].0.latitude.abs() < 1e-12);
-        assert!((points[0].0.longitude - 9.0).abs() < 1e-12);
-        // Five thousand kilometres up the central meridian, scaled by 0.9996, is about 45°N.
-        assert!((points[1].0.latitude - 45.1).abs() < 0.1);
-        assert!((points[1].0.longitude - 9.0).abs() < 1e-12);
-        assert!(points[1].1[0].abs() < f64::EPSILON && (points[1].1[1] - 1.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn projected_registration_points_shaped_as_degrees_are_the_base_systems_degrees() {
-        // A census document's shape: a UTM /GCS whose /GPTS are its corners' latitudes and
-        // longitudes (`poppler-101379-0.pdf` in the Tika corpus), read as the base system's
-        // degrees (ADR 1918) rather than as eastings a few metres from the grid's origin.
+    fn projected_registration_points_are_the_base_systems_degrees() {
+        // `pdf-association/pdf-issues` #874's resolution, ADR 8780: `/GPTS` is a latitude then a
+        // longitude of the geographic system underlying `/GCS`, projected or not. A census
+        // document's shape: a UTM `/GCS` whose `/GPTS` are its corners' latitudes and longitudes
+        // (`poppler-101379-0.pdf` in the Tika corpus).
         let geospatial = Geospatial {
             coordinate_system: Some(utm_32n()),
             geographic_points: vec![[43.042_427, 2.742_364], [43.036_308, 2.742_389]],
@@ -686,16 +675,33 @@ mod tests {
                 ),
             ])
         );
-        // One point inside the shape and one outside it is not the shape: both are eastings
-        // and northings, as the table states them, so the first is 2.7 m north of the equator
-        // and not at 43° N.
-        let mixed = Geospatial {
-            geographic_points: vec![[43.0, 2.7], [500_000.0, 4_000_000.0]],
-            ..geospatial
-        };
-        let points = mixed.registration_geographic().expect("degrees");
-        assert!(points[0].0.latitude.abs() < 0.001, "{points:?}");
-        assert!((points[1].0.longitude - 9.0).abs() < 1e-9, "{points:?}");
+    }
+
+    #[test]
+    fn a_projected_registration_point_that_is_no_latitude_or_longitude_is_refused() {
+        // Eastings and northings, which Table 269 printed before #874's resolution, and a pair
+        // with one value in range and one not: neither is a point on the earth.
+        for points in [
+            vec![[500_000.0, 0.0], [500_000.0, 5_000_000.0]],
+            vec![[43.0, 2.7], [500_000.0, 4_000_000.0]],
+            vec![[43.0, 181.0]],
+            vec![[90.5, 2.0]],
+        ] {
+            let geospatial = Geospatial {
+                coordinate_system: Some(utm_32n()),
+                geographic_points: points,
+                local_points: vec![[0.0, 0.0], [0.0, 1.0]],
+                ..Geospatial::default()
+            };
+            assert!(
+                matches!(
+                    geospatial.registration_geographic(),
+                    Err(Refusal::RegistrationNotDegrees { .. })
+                ),
+                "{:?}",
+                geospatial.geographic_points
+            );
+        }
     }
 
     #[test]

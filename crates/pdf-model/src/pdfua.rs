@@ -1176,20 +1176,37 @@ pub enum Unmet {
 }
 
 impl Unmet {
-    /// The ecosystem's tolerance of this finding, where one has been argued (ADRs 7509, 7598).
+    /// The ecosystem's tolerance of this finding, where one has been argued (ADR 7509).
     ///
-    /// Only the arm that reports the departure decides it, from the value that arm wrote; one
-    /// is argued for a part 1 `Caption` or `BlockQuote` holding a content item directly, and no
-    /// other. **It moves no verdict**:
-    /// [`check`] returns every finding it returned, and a writer cuts or refuses a claim over a
+    /// **None is argued for any finding of this reading now**: the one arm that carried one, a
+    /// `Caption` or `BlockQuote` holding a content item, is no longer a breach (ADR 8781). The
+    /// method stays because a writer's report asks it of every finding, and a later argued arm
+    /// answers here without a change of shape. **It moves no verdict** where one is given:
+    /// [`check`] returns every breach it found, and a writer cuts or refuses a claim over a
     /// tolerated one exactly as over any other. `None` means no tolerance has been argued, not
     /// that the departure is breakage.
     #[must_use]
     pub fn tolerated(&self) -> Option<&'static crate::tolerance::Tolerance> {
-        match self {
-            Self::Nesting { element, breach } => nesting::tolerance(element, breach),
-            _ => None,
-        }
+        None
+    }
+}
+
+/// What a part 1 structure tree holds that a validator should warn of and no more (ADR 8781): a
+/// `BlockQuote` holding a content item directly, which ISO 32000-1:2008 14.8.4.2 forbids a
+/// grouping element and which the PDF Association's Reuse working group concluded
+/// (`pdf-association/pdf-issues` #873) a validator should report as a warning, because it is a
+/// technical error of PDF 1.7 that producers have long made and assistive technology presents.
+///
+/// A warning cuts no claim: [`check`] does not return it and [`Shortfall`] does not hold it. It is
+/// returned beside them for a host that tells a person what a file does that its part does not
+/// quite allow. A `Caption` holding a content item is neither returned here nor by [`check`]: the
+/// same conclusion finds a warning for it hard to justify.
+#[must_use]
+pub fn warnings(document: &Document, claim: &Claim) -> Vec<Unmet> {
+    if claim.part_number() == Some(1) {
+        nesting::warnings(document)
+    } else {
+        Vec::new()
     }
 }
 

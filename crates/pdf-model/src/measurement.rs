@@ -1346,7 +1346,8 @@ pub struct Geospatial {
     /// order.
     pub display_units: Option<[String; 3]>,
     /// `/GPTS`, points in geographic space, "as degrees of latitude and longitude, respectively"
-    /// — or as eastings and northings where `/GCS` is a projected system.
+    /// — of the geographic system underlying `/GCS` where `/GCS` is a projected system, as the
+    /// resolution of `pdf-association/pdf-issues` #874 makes them (ADR 8780).
     ///
     /// **Pairs rather than triples, because no measure read here meets the other form's
     /// condition.** Table 269 requires the array "to hold 3D point coordinates as triples
@@ -1552,10 +1553,13 @@ pub struct CoordinateSystem {
     pub epsg: Option<i64>,
     /// `/WKT`, "\[a] string of Well Known Text describing the … coordinate system".
     ///
-    /// The format is ISO 19162's, and this reader keeps the string. Both tables say the two
-    /// entries exclude each other — `/EPSG` "\[s]hall not be present if WKT is present" — while
-    /// §12.10.3's closing sentence requires one of them: "\[e]ither an EPSG code or a WKT string
-    /// shall be present". [`CoordinateSystem::is_stated`] is that requirement.
+    /// The format is ISO 19162's, and this reader keeps the string. The published tables say the
+    /// two entries exclude each other — `/EPSG` "\[s]hall not be present if WKT is present" —
+    /// while §12.10.3's closing sentence requires one of them: "\[e]ither an EPSG code or a WKT
+    /// string shall be present". The resolution of `pdf-association/pdf-issues` #874, read as
+    /// published (ADR 8780), aligns Table 270 with the clause: either or both may be present, and
+    /// **`/WKT` takes precedence** where they disagree. [`CoordinateSystem::is_stated`] is the
+    /// requirement, and `reference_system` reads the string first.
     pub wkt: Option<String>,
 }
 

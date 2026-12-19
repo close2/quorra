@@ -214,39 +214,29 @@ fn an_archive_of_a_document_that_does_not_meet_its_part_takes_the_claim() {
     assert!(json.contains("\"tolerated\": null"), "{json}");
 }
 
-/// ADR 7853: a part 1 document whose lines sit directly in `Caption`s fails ISO 32000-1 14.8.4.2's
-/// grouping rule, which ISO 14289-1 section 7.1 brings in and ADR 7598 records the PDF world
-/// tolerating. The claim is cut exactly as over any other finding, and the cut names the finding
-/// and its tolerance: in the loss a person reads, and in the JSON a host reads, with its evidence.
+/// ADR 8781, from the Reuse working group's conclusion on `pdf-association/pdf-issues` #873: a part
+/// 1 document whose lines sit directly in `Caption`s or `BlockQuote`s breaches no requirement a
+/// validator reports, ISO 32000-1 14.8.4.2 notwithstanding, so the archive keeps the claim over
+/// either. A `Div` holding the same lines is still a breach and takes it.
 #[test]
-fn an_archive_over_a_tolerated_finding_takes_the_claim_and_names_the_tolerance() {
-    let input = build(Part::One, "", "en", "Caption", Marks::Line);
+fn an_archive_keeps_the_claim_over_a_caption_or_a_blockquote_holding_lines() {
+    for element in ["Caption", "BlockQuote"] {
+        let input = build(Part::One, "", "en", element, Marks::Line);
+        let read = Document::open(input.clone()).expect("it opens");
+        let claim = Claim::of(&read).expect("it claims part 1");
+        assert_eq!(pdfua::check(&read, &claim), Vec::new(), "{element}");
+        let (report, outputs) = run(&input, &operation("archive 2b"), false).expect("it runs");
+        assert_eq!(outputs.len(), 1, "{element}: {:?}", report.refused);
+        kept(&report, &outputs[0].1);
+    }
+    let input = build(Part::One, "", "en", "Div", Marks::Line);
     let read = Document::open(input.clone()).expect("it opens");
     let claim = Claim::of(&read).expect("it claims part 1");
+    assert_ne!(pdfua::check(&read, &claim), Vec::new());
     let (report, outputs) = run(&input, &operation("archive 2b"), false).expect("it runs");
     assert_eq!(outputs.len(), 1, "{:?}", report.refused);
     let output = Document::open(outputs[0].1.clone()).expect("it opens");
     assert_eq!(Claim::of(&output), None);
-    let settlement = &report.accessibility[0].settlement;
-    let Settlement::Removed { because, .. } = settlement else {
-        panic!("{:?}", report.accessibility);
-    };
-    let [Unshown::PartNotMet(shortfall)] = because.as_slice() else {
-        panic!("{because:?}");
-    };
-    assert_eq!(shortfall.unmet(), pdfua::check(&read, &claim).as_slice());
-    let tolerated = shortfall.tolerated().expect("argued in ADR 7598");
-    assert_eq!(tolerated.each[0].argued_in, "ADR 7598");
-    let loss = settlement.loss().expect("the claim was removed");
-    assert!(loss.contains("type Caption holds a content item"), "{loss}");
-    assert!(loss.contains("tolerated elsewhere at"), "{loss}");
-    let json = report.to_json().render();
-    assert!(json.contains("\"unmet\": ["), "{json}");
-    assert!(json.contains("\"argued_in\": \"ADR 7598\""), "{json}");
-    assert!(
-        json.contains("\"kind\": \"assistive-technology\""),
-        "{json}"
-    );
 }
 
 /// ISO 14289-1 section 6.1: a part 1 file's version "may be any value from 1.0 to 1.7", and
