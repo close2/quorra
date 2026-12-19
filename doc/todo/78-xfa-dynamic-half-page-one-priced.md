@@ -418,7 +418,8 @@ run and the page may differ from what its producer intended. A dynamic form's la
 until the reader raises the level. At a level that runs scripts, they run in page 388's order before the
 layout processor starts.
 Where a script the level withholds would set a presence before page one is shown — an `initialize` or
-`docReady` script assigning one — the layout still runs, and the window shows the page its producer wrote
+`docReady` script assigning one, itself or through a function of a named script object it calls (ADR
+8894) — the layout still runs, and the window shows the page its producer wrote
 and names each such script (`doc/questions/A2569`, ADR 8854).
 
 Until the build lands the tree does what A639 says: a `/NeedsRendering` document shows the page its

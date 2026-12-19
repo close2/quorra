@@ -425,6 +425,23 @@ pub struct Script {
     pub text: String,
 }
 
+/// A named script object: a `script` element a subform's `variables` holds (XFA 3.3 pages 376–377).
+///
+/// Page 376: "XFA allows variables (defined using the variables element) to define named script
+/// objects." Their properties and methods are referenced as `object.property` and
+/// `object.method()`. The `variables` object is transparent (page
+/// 95), so a script object is named as though it were a child of the subform holding it, and a
+/// script reaches it by that name from the subform or any container under it (page 375's search up
+/// the ancestors). Page 377: "Scripts can only reference script document variables if they have
+/// the same contentType."
+#[derive(Debug, Clone)]
+pub struct ScriptObject {
+    /// Its `name`, by which a script calls its functions.
+    pub name: String,
+    /// Its text and language.
+    pub script: Script,
+}
+
 /// What a `calculate` element's `override` lets a person do to the calculated value (XFA 3.3
 /// pages 641–642).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -671,6 +688,9 @@ pub struct Container {
     pub(crate) set_properties: Vec<SetProperty>,
     /// A field's `bindItems` (page 212); `None` for every other container.
     pub(crate) bind_items: Option<BindItems>,
+    /// The named script objects its `variables` holds, in document order: a subform's (pages
+    /// 376–377); empty for every other container.
+    pub script_objects: Vec<ScriptObject>,
 }
 
 /// A `setProperty` (XFA 3.3 pages 210–212): a property of the object it sits in, which the
@@ -941,8 +961,10 @@ impl Template {
                 members: Vec::new(),
                 set_properties: Vec::new(),
                 bind_items: None,
+                script_objects: Vec::new(),
             };
             read_properties(&mut container, tree, element, noted);
+            read_script_objects(&mut container, tree, element);
             match parent.and_then(|parent| template.containers.get_mut(parent)) {
                 Some(parent) => {
                     parent.children.push(at);
@@ -1519,6 +1541,42 @@ fn read_calculate(container: &mut Container, tree: &Tree, child: usize, calculat
     container.calculation = script_of(tree, child);
 }
 
+/// Each `script` a subform's `variables` holds that states a name and non-blank text: the named
+/// script objects of XFA 3.3 pages 376–377. A nameless one can be reached by no reference, so it
+/// is not kept, and a `variables`' other document variables (boilerplate, image references) are
+/// not scripts. Page 376 gives `variables` to a subform alone.
+fn read_script_objects(container: &mut Container, tree: &Tree, element: &Element) {
+    if container.class != Class::Subform {
+        return;
+    }
+    let held = element.children.iter().filter_map(|&child| {
+        tree.get(child)
+            .filter(|variables| variables.local == "variables")
+    });
+    for &child in held.flat_map(|variables| variables.children.iter()) {
+        let Some(script) = tree.get(child) else {
+            continue;
+        };
+        if script.local != "script" || script.text.trim().is_empty() {
+            continue;
+        }
+        let Some(name) = script
+            .attribute("name")
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        container.script_objects.push(ScriptObject {
+            name: name.to_owned(),
+            script: Script {
+                language: Language::of(script.attribute("contentType")),
+                text: script.text.clone(),
+            },
+        });
+    }
+}
+
 /// The `script` element under the automation element `property`, where it holds a non-blank one.
 fn script_of(tree: &Tree, property: usize) -> Option<Script> {
     tree.child(property, "script")
@@ -1830,5 +1888,34 @@ mod tests {
             field.events.first().map(|event| event.activity.as_str()),
             Some("click")
         );
+    }
+
+    /// Example 10.4 (XFA 3.3 page 377): the `variables` of `form1` define the script object
+    /// `foo`, kept by name with its language; a nameless `script` and a `text` variable are not
+    /// script objects.
+    #[test]
+    fn example_10_4_s_script_object_is_read_by_name() {
+        let t = template(
+            "<template><subform name=\"form1\"><variables>\
+             <script name=\"foo\" contentType=\"application/x-javascript\">var a = 0;\
+             function sum(val1,val2) { return (val1 + val2) * this.factor; }</script>\
+             <script>var lost = 1;</script><text name=\"CompanyName\">AnyCo</text>\
+             </variables><field name=\"f1\"/></subform></template>",
+        );
+        let form1 = t.get(0).expect("the subform is read");
+        let names: Vec<&str> = form1
+            .script_objects
+            .iter()
+            .map(|object| object.name.as_str())
+            .collect();
+        assert_eq!(names, ["foo"]);
+        assert!(
+            form1
+                .script_objects
+                .iter()
+                .all(|object| object.script.language == super::Language::JavaScript)
+        );
+        let field = t.get(1).expect("the field is read");
+        assert!(field.script_objects.is_empty());
     }
 }

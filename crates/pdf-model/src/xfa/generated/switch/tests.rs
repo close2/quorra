@@ -210,6 +210,59 @@ fn scripts_that_set_no_presence_are_shown_generated() {
     );
 }
 
+/// A root subform's `variables` holding the script object `util` (XFA 3.3 pages 376–377), whose
+/// `reveal` sets a presence and whose `fill` sets a value and calls nothing that sets one, and a
+/// hidden subform whose `initialize` script calls `util.<call>(this)`.
+fn calling(call: &str) -> String {
+    format!(
+        "<variables><script name=\"util\" contentType=\"application/x-javascript\">\
+         function reveal(node) {{ node.presence = \"visible\"; }}\
+         // node.presence = \"hidden\" in a comment is not read\n\
+         function fill(node) {{ node.rawValue = \"x\"; return helper(node); }}\
+         function helper(node) {{ return node.presence == \"hidden\"; }}</script></variables>\
+         <subform name=\"Part\" presence=\"hidden\" layout=\"tb\">\
+         <event activity=\"initialize\"><script contentType=\"application/x-javascript\">\
+         util.{call}(this);</script></event>\
+         <draw x=\"1in\" y=\"2in\"><font typeface=\"Helvetica\" size=\"10pt\"/>\
+         <value><text>Part</text></value></draw></subform>"
+    )
+}
+
+/// ADR 8894: an `initialize` script that sets a presence only through a function of a named
+/// script object (page 376's `object.method()`) keeps the producer's page at a level that does
+/// not run scripts, the script said by its container's name.
+#[test]
+fn a_presence_set_through_a_script_object_keeps_the_producer_s_page() {
+    let body = text("1in", "Helvetica", "Hi") + &calling("reveal");
+    let document = form(&body, "", &[]);
+    let generated = page_one(&document).expect("XFA").expect("page one");
+    let Shown::Producer(held) = shown(&generated, Scripts::Withheld) else {
+        panic!("shown generated");
+    };
+    assert_eq!(held.scripted.len(), 1, "{held:?}");
+    assert_eq!(held.scripted[0].container, "Part");
+    assert_eq!(held.scripted[0].activity, "initialize");
+    assert!(matches!(
+        shown(&generated, Scripts::Run),
+        Shown::Generated { .. }
+    ));
+}
+
+/// ADR 8894: a call into a script object's function that sets no presence, nor calls one that
+/// does — its helper compares a presence — holds nothing back, though another function of the
+/// same object sets one.
+#[test]
+fn a_call_into_a_script_object_function_that_sets_none_is_shown_generated() {
+    let body = text("1in", "Helvetica", "Hi") + &calling("fill");
+    let document = form(&body, "", &[]);
+    let generated = page_one(&document).expect("XFA").expect("page one");
+    assert!(generated.scripted.is_empty(), "{:?}", generated.scripted);
+    assert!(matches!(
+        shown(&generated, Scripts::Withheld),
+        Shown::Generated { .. }
+    ));
+}
+
 /// A2569: at a level that runs the form's scripts they run before the layout starts (`doc/todo/78`
 /// section 5), so the same presence script holds nothing back.
 #[test]

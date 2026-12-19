@@ -15,13 +15,23 @@
 //! A script sets a presence where its text, comments aside, assigns to a property named `presence`:
 //! the word, not part of a longer name, then `=` that is not `==` (JavaScript's and `FormCalc`'s
 //! assignment, the `FormCalc` grammar on page 1060 and ECMA-262's). That reading errs toward the
-//! producer's page: an assignment in a branch that would not run still holds the page back. A
-//! script that reaches a presence only through a function of a `variables` script object is not
-//! seen, because this reader's template does not read script objects (ADR 8854 says so as what is
-//! left).
+//! producer's page: an assignment in a branch that would not run still holds the page back.
+//!
+//! **A call into a named script object is followed by name** (ADR 8894). Page 376 lets a
+//! subform's `variables` "define named script objects", whose methods a script calls as
+//! `object.method()`; a script that sets no presence itself may call one that does. Where a
+//! script's text calls `name.function(`, the script object of that name in scope — on the
+//! script's container or the nearest container above it that holds one (the `variables` object is
+//! transparent, page 95, and a name is looked for up the ancestors, page 375), in the script's own
+//! language (page 377) — is read the same way: the function's text, found by its declaration
+//! (JavaScript's `function name(`, `FormCalc`'s `func name(` … `endfunc`, page 1066), comments
+//! removed, and every call that text makes in turn, each function once. A fully qualified call
+//! whose object is in no container above is matched by name anywhere in the template, and an
+//! object whose text declares no function of that name is read whole: both err toward the
+//! producer's page, as the reading above does. Nothing is run.
 
 use xfa_form::merge::FormDom;
-use xfa_form::template::{Language, Performs, Script, Template};
+use xfa_form::template::{Language, Performs, Script, ScriptObject, Template};
 
 /// A container whose `initialize` or `docReady` script sets a presence, which the reader's level
 /// did not let run.
@@ -71,7 +81,9 @@ pub fn presence_scripts(template: &Template, form: &FormDom) -> Vec<Scripted> {
             let Performs::Script(script) = &event.performs else {
                 continue;
             };
-            if sets_presence(script) && !found.contains(&(node.template, activity)) {
+            if reaches_presence(template, node.template, script)
+                && !found.contains(&(node.template, activity))
+            {
                 found.push((node.template, activity));
             }
         }
@@ -93,8 +105,286 @@ pub fn presence_scripts(template: &Template, form: &FormDom) -> Vec<Scripted> {
 }
 
 /// Whether `script`'s text, its comments removed, assigns to a property named `presence`.
+#[cfg(test)]
 fn sets_presence(script: &Script) -> bool {
+    assigns_presence(&uncommented(&script.text, &script.language))
+}
+
+/// Whether `script`, a script of the container at `holder`, assigns to a presence, itself or
+/// through a function of a named script object it calls, followed by name as the module says.
+fn reaches_presence(template: &Template, holder: usize, script: &Script) -> bool {
     let code = uncommented(&script.text, &script.language);
+    let mut followed = Vec::new();
+    reaches(
+        template,
+        holder,
+        &script.language,
+        &code,
+        None,
+        &mut followed,
+    )
+}
+
+/// A function of a script object, by the container holding the object, the object's place among
+/// its script objects, and the function's name: each is followed once.
+type Followed = (usize, usize, String);
+
+/// Whether `code`, uncommented text in `language` read in the scope of the container at
+/// `holder`, assigns to a presence or calls a function that does. `own` is the script object
+/// `code` belongs to, by its holder and place, where it belongs to one: its functions may be called
+/// by their bare names, or through `this`.
+fn reaches(
+    template: &Template,
+    holder: usize,
+    language: &Language,
+    code: &str,
+    own: Option<(usize, usize)>,
+    followed: &mut Vec<Followed>,
+) -> bool {
+    if assigns_presence(code) {
+        return true;
+    }
+    for call in calls(code) {
+        let target = match call.object {
+            None | Some("this") => own,
+            Some(name) => object_in_scope(template, holder, name, language, call.qualified),
+        };
+        let Some((at, place)) = target else {
+            continue;
+        };
+        let Some(object) = template
+            .get(at)
+            .and_then(|container| container.script_objects.get(place))
+        else {
+            continue;
+        };
+        if matches!(call.object, None | Some("this")) && !declares(object, call.function) {
+            // A call through `this` or by a bare name is a function of the object only where the
+            // object declares one of that name.
+            continue;
+        }
+        let key = (at, place, call.function.to_owned());
+        if followed.contains(&key) {
+            continue;
+        }
+        followed.push(key);
+        let object_code = uncommented(&object.script.text, &object.script.language);
+        // not a repair: an object that declares no function of the name is read whole, which
+        //   errs toward the producer's page (the module says so).
+        let body = function_in(&object_code, call.function, language)
+            .unwrap_or(object_code.as_str())
+            .to_owned();
+        if reaches(template, at, language, &body, Some((at, place)), followed) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A call a script's text makes: `object.function(`, or a bare `function(`.
+struct Call<'code> {
+    /// The name before the dot, where there is one.
+    object: Option<&'code str>,
+    /// Whether the object's name is itself reached through a dot (`xfa.form.form1.foo.sum(`).
+    qualified: bool,
+    /// The function's name.
+    function: &'code str,
+}
+
+/// Every call `code` makes, in order.
+fn calls(code: &str) -> Vec<Call<'_>> {
+    let bytes = code.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    let mut previous: Option<(&str, bool)> = None;
+    while let Some(&byte) = bytes.get(at) {
+        if !identifier(byte) || byte.is_ascii_digit() {
+            if !byte.is_ascii_whitespace() && byte != b'.' {
+                previous = None;
+            }
+            at = at.saturating_add(1);
+            continue;
+        }
+        let start = at;
+        while bytes.get(at).copied().is_some_and(identifier) {
+            at = at.saturating_add(1);
+        }
+        // not a repair: `start..at` spans identifier bytes, which are ASCII, inside `code`.
+        let name = code.get(start..at).unwrap_or_default();
+        let after = skip_space(bytes, at);
+        let dotted_before = previous_byte(bytes, start) == Some(b'.');
+        match bytes.get(after).copied() {
+            Some(b'(') => {
+                let object = previous.filter(|_| dotted_before);
+                found.push(Call {
+                    object: object.map(|(object, _)| object),
+                    qualified: object.is_some_and(|(_, qualified)| qualified),
+                    function: name,
+                });
+                previous = None;
+            }
+            Some(b'.') => previous = Some((name, dotted_before)),
+            _ => previous = None,
+        }
+        at = after;
+    }
+    found
+}
+
+/// The first position at or after `at` that is not white space.
+fn skip_space(bytes: &[u8], mut at: usize) -> usize {
+    while bytes
+        .get(at)
+        .copied()
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+    {
+        at = at.saturating_add(1);
+    }
+    at
+}
+
+/// The byte before `at` that is not white space, where there is one.
+fn previous_byte(bytes: &[u8], at: usize) -> Option<u8> {
+    bytes
+        .get(..at)?
+        .iter()
+        .rev()
+        .copied()
+        .find(|byte| !byte.is_ascii_whitespace())
+}
+
+/// The script object named `name` in `language` that a script of the container at `from` reaches:
+/// the first container, from `from` up its ancestors, that holds one (pages 95, 375 and 377). A
+/// `qualified` name found above no container is looked for in every container.
+fn object_in_scope(
+    template: &Template,
+    from: usize,
+    name: &str,
+    language: &Language,
+    qualified: bool,
+) -> Option<(usize, usize)> {
+    let held = |at: usize| {
+        let container = template.get(at)?;
+        let place = container
+            .script_objects
+            .iter()
+            .position(|object| object.name == name && object.script.language == *language)?;
+        Some((at, place))
+    };
+    let mut at = Some(from);
+    // A parent chain is never longer than the containers the template holds.
+    for _ in 0..=template.container_count() {
+        let here = at?;
+        if let Some(found) = held(here) {
+            return Some(found);
+        }
+        at = template.get(here).and_then(|container| container.parent);
+    }
+    if qualified {
+        return (0..template.container_count()).find_map(held);
+    }
+    None
+}
+
+/// Whether `object` declares a function named `name`.
+fn declares(object: &ScriptObject, name: &str) -> bool {
+    let code = uncommented(&object.script.text, &object.script.language);
+    function_in(&code, name, &object.script.language).is_some()
+}
+
+/// The body of the function `name` that `code`, uncommented text in `language`, declares:
+/// JavaScript's `function name(…) { … }` or `name = function`, to its matching brace, or
+/// `FormCalc`'s `func name(…) do … endfunc` (pages 1060 and 1066), whose keywords are
+/// case-insensitive (page 1057). Page 1075 says function names are case-insensitive of the
+/// built-in functions only; a user function's name is matched the same way, which finds more and
+/// so errs toward the producer's page. A body whose end is not found runs to the text's end.
+fn function_in<'code>(code: &'code str, name: &str, language: &Language) -> Option<&'code str> {
+    match language {
+        Language::JavaScript => {
+            let start = words(code).find_map(|(at, word)| {
+                let after = skip_space(code.as_bytes(), at.saturating_add(word.len()));
+                let declares = (word == "function"
+                    && next_word(code, after).is_some_and(|next| next == name))
+                    || (word == name
+                        && matches!(code.as_bytes().get(after).copied(), Some(b'=' | b':'))
+                        && next_word(code, skip_space(code.as_bytes(), after.saturating_add(1)))
+                            .is_some_and(|next| next == "function"));
+                declares.then_some(after)
+            })?;
+            let rest = code.get(start..)?;
+            let open = rest.find('{')?;
+            let mut depth = 0_usize;
+            for (offset, byte) in rest.bytes().enumerate().skip(open) {
+                match byte {
+                    b'{' => depth = depth.saturating_add(1),
+                    b'}' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            return rest.get(open..=offset);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            rest.get(open..)
+        }
+        Language::FormCalc => {
+            let mut iter = words(code);
+            let start = loop {
+                let (at, word) = iter.next()?;
+                if word.eq_ignore_ascii_case("func") {
+                    let after = skip_space(code.as_bytes(), at.saturating_add(word.len()));
+                    if next_word(code, after).is_some_and(|next| next.eq_ignore_ascii_case(name)) {
+                        break after;
+                    }
+                }
+            };
+            let rest = code.get(start..)?;
+            let end = words(rest)
+                .find(|(_, word)| word.eq_ignore_ascii_case("endfunc"))
+                .map_or(rest.len(), |(at, _)| at);
+            rest.get(..end)
+        }
+        Language::Other(_) => None,
+    }
+}
+
+/// Every word of `code` (a run of name bytes not begun by a digit), with where it starts.
+fn words(code: &str) -> impl Iterator<Item = (usize, &str)> {
+    let bytes = code.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while let Some(&byte) = bytes.get(at) {
+            if identifier(byte) {
+                let start = at;
+                while bytes.get(at).copied().is_some_and(identifier) {
+                    at = at.saturating_add(1);
+                }
+                if !byte.is_ascii_digit() {
+                    // not a repair: `start..at` spans ASCII name bytes inside `code`.
+                    return Some((start, code.get(start..at).unwrap_or_default()));
+                }
+            } else {
+                at = at.saturating_add(1);
+            }
+        }
+        None
+    })
+}
+
+/// The word that starts at `at` in `code`, where one does.
+fn next_word(code: &str, at: usize) -> Option<&str> {
+    let rest = code.get(at..)?;
+    // not a repair: a word that runs to the text's end ends there.
+    let end = rest
+        .bytes()
+        .position(|byte| !identifier(byte))
+        .unwrap_or(rest.len());
+    rest.get(..end).filter(|word| !word.is_empty())
+}
+
+/// Whether `code`, uncommented, assigns to a property named `presence`.
+fn assigns_presence(code: &str) -> bool {
     let bytes = code.as_bytes();
     let word = b"presence";
     let mut from = 0;
@@ -185,7 +475,7 @@ fn cut(line: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Language, Script, sets_presence};
+    use super::{Language, Script, calls, function_in, sets_presence};
 
     fn javascript(text: &str) -> Script {
         Script {
@@ -230,5 +520,55 @@ mod tests {
         assert!(!sets_presence(&formcalc(
             "x = 1 // $.presence = \"hidden\""
         )));
+    }
+
+    /// Example 10.4's calls (XFA 3.3 page 377), with and without naked references: the object
+    /// is the name before the function's, and a name reached through a dot is qualified.
+    #[test]
+    fn example_10_4_s_calls_name_their_object() {
+        let found = calls("foo.sum(foo.a, foo.b); xfa.form.form1.foo.sum(1, 2); sum(3)");
+        let read: Vec<(Option<&str>, bool, &str)> = found
+            .iter()
+            .map(|call| (call.object, call.qualified, call.function))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (Some("foo"), false, "sum"),
+                (Some("foo"), true, "sum"),
+                (None, false, "sum")
+            ]
+        );
+    }
+
+    /// A function's body by its declaration: JavaScript's to the matching brace, either form, and
+    /// `FormCalc`'s `func` … `endfunc` with its keywords and name in any case (pages 1057, 1066 and
+    /// 1075).
+    #[test]
+    fn a_function_is_found_by_its_declaration() {
+        let javascript = "var f = 1; function show(n) { if (n) { n.presence = \"visible\"; } } \
+                          function other() { }";
+        assert_eq!(
+            function_in(javascript, "show", &Language::JavaScript),
+            Some("{ if (n) { n.presence = \"visible\"; } }")
+        );
+        assert_eq!(
+            function_in(
+                "hide = function (n) { n.x = 1; }",
+                "hide",
+                &Language::JavaScript
+            ),
+            Some("{ n.x = 1; }")
+        );
+        assert_eq!(
+            function_in(javascript, "absent", &Language::JavaScript),
+            None
+        );
+        let formcalc =
+            "FUNC Show(n) DO n.presence = \"visible\" ENDFUNC\nfunc other() do 1 endfunc";
+        assert_eq!(
+            function_in(formcalc, "show", &Language::FormCalc),
+            Some("Show(n) DO n.presence = \"visible\" ")
+        );
     }
 }
