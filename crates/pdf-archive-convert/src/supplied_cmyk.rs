@@ -227,17 +227,6 @@ pub(super) const NO_PLACE_TO_RECORD: &str = "the DefaultCMYK over the profile yo
 const BY_THE_INTENT: &str = "the destination profile in hand is a CMYK one, which licenses \
      DeviceCMYK itself, so no DefaultCMYK is written";
 
-/// Why no ICC `DefaultCMYK` is prepared at part 2 when nothing was supplied.
-///
-/// Part 4 always has a profile in hand (`assumed`), so this is part 2's, whose `DeviceCMYK` row
-/// reads the `DeviceN` default's answer instead; the sentence says what the operator can do.
-const NO_PRESS_SUPPLIED: &str = "this file draws in DeviceCMYK and its destination profile is of \
-     another colour family. ISO 19005 section 6.2.3 lets a file state one destination profile, \
-     so the licences left are a device independent DefaultCMYK (ISO 19005 section 6.2.4.3) - \
-     an ICC CMYK profile, which states a press - and, at part 2, the DeviceN-based default. \
-     Supply a press's profile with --output-intent-profile and it is written as the \
-     DefaultCMYK, recorded as your statement";
-
 /// Why a supplied profile of another family does not answer the clause.
 const SUPPLIED_NOT_CMYK: &str = "this file draws in DeviceCMYK, or blends a transparency group in \
      it, beside a destination profile of another colour family, and the profile supplied with \
@@ -363,7 +352,7 @@ pub(super) fn prepare(
     document: &Document,
     intent: &Intent,
     supplied: Option<&[u8]>,
-    assumed: Option<(Press, &[u8])>,
+    assumed: (Press, &[u8]),
     survey: Option<&Survey>,
     reach: Reach,
     spare: &mut Spare,
@@ -371,14 +360,9 @@ pub(super) fn prepare(
     if intent.family == DeviceFamily::Cmyk {
         return Err(Because::NotBuiltYet(BY_THE_INTENT).into());
     }
-    // The profile before the survey, so that a conversion nobody supplied a press for walks no
-    // content stream to be told so: part 4's `DeviceCMYK` row, the one that reads this sentence as
-    // its refusal, failed because the file draws in `DeviceCMYK`.
-    let (press, profile) = match (supplied, assumed) {
-        (Some(profile), _) => (Press::Supplied, profile),
-        (None, Some(assumed)) => assumed,
-        (None, None) => return Err(Because::NotBuiltYet(NO_PRESS_SUPPLIED).into()),
-    };
+    // The profile before the survey's pages are read: a supply outranks the stand-in, and one that
+    // is not a CMYK profile refuses the default whatever the pages draw.
+    let (press, profile) = supplied.map_or(assumed, |profile| (Press::Supplied, profile));
     let cmyk = Identification::read(profile).is_some_and(|stated| stated.space == *b"CMYK");
     if !cmyk {
         return Err(Because::NotBuiltYet(SUPPLIED_NOT_CMYK).into());

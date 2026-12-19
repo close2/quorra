@@ -214,11 +214,17 @@ held clips — none of which takes a number from `Spare`, so they are prepared t
 shipped CMaps and the transcodes, which do; and (ADR 8871), where they stood, `NamedLosses`, the
 losses the packet's history names before the packet is written with the three stream preparations
 whose entries they are, and `SettledRepairs`, section 5.1's damaged data and section 6.1.13's reals
-settled once the photographs are known, both borrowing one `Reads`. What is left is some 1 030
-lines; the next cut is drawn the same way, around preparations that take no number from `Spare` —
-the form and XFA keys with the reference XObjects, the history cut with the information rows and
-the parent tree, the identity `CIDToGIDMap` with the font maps, and the structure, actions, external
-data and actual texts at the end — leaving every one that does in the order it takes them. The codec
+settled once the photographs are known, both borrowing one `Reads`; and (ADR 8879) four more on
+the same `Reads`, none taking a number from `Spare`: `FormReads`, the form's two keys with the
+reference XObjects; `HistoryReads`, the history cut with the information rows and the parent tree;
+`FontRestatements`, the identity `CIDToGIDMap` with the font maps; and `LastReads`, the structure,
+actions, external data and actual texts. What is left is some 900 lines, and what is left in it is
+the preparations that do take a number from `Spare` — the shipped CMaps, the transcodes, the
+constructed appearances and the fonts, the preserved pages and the attachments, the TrueType
+routes, the packet, the `ToUnicode` maps, the two appearance constructions and the boundaries —
+each where it takes its numbers, with the histories and the `unless_recorded` withdrawals between
+them that read the packet's outcome. A further cut would have to carry `Spare` through a phase in
+that order, which is a different argument from the one these phases rest on. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
 `answer.rs`'s `encode_answer`, `event.rs`'s `encode_event`) are exhaustive matches over a
 `viewer-core` enum on purpose and want splitting only if the vocabulary does; so is

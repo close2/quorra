@@ -284,7 +284,13 @@ recovered (ADR 2502).
    so all prepared ahead of the additions that do, ADR 8847); and, where they always stood among the
    additions, `NamedLosses` (the losses the packet's history names, each a condition of its rewrite)
    and `SettledRepairs` (the damaged data and the reals, settled once the photographs are known),
-   both reading one `Reads` (ADR 8871).
+   both reading one `Reads` (ADR 8871); and four more reading the same `Reads`, none taking an
+   object number either: `FormReads` (the form's `/NeedAppearances` and `/XFA`, and the reference
+   `XObject`s kept), `HistoryReads` (the packet's incomplete history entries cut, the information
+   rows read against what that leaves, and the parent tree rebuilt), `FontRestatements` (the
+   identity `CIDToGIDMap` and the font maps as read) and `LastReads` (the structure tree's fence,
+   the action trees, the external data and the `/ActualText` entries), where the first and the last
+   each take in one read from beside an addition, which moves no number (ADR 8879).
    Where a construction was held back only by a loss nobody authorised, `Prepared` says so beside
    its refusal, and the row is that loss unauthorised rather than a refusal: the `/DefaultCMYK`
    that would have its overprint mode written 0 is the case (`cmyk_modes_unauthorised`, ADR 6774).
@@ -456,7 +462,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863 and ADR 8871.
+8805, ADR 8847, ADR 8863, ADR 8871 and ADR 8879.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -526,8 +532,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    selects, and a shading name an `sh` paints, which the window paints as nothing, are defined as
    a tiling pattern whose cell marks nothing and a mesh of no triangles under the same loss (ADR 8773).
 3. **A fact supplied** — by the operator, never guessed: a font program named with `--font`, a press
-   profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied at
-   part 4, `as-if-printed` takes the shipped press under the loss `press-assumed`, ADR 2518), a CJK
+   profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied,
+   `as-if-printed` takes the shipped press under the loss `press-assumed`, ADR 2518, at part 2 as at
+   part 4, ADR 4065, and a profile that does not authorise it has the profile of this reader's own
+   assumed inks stand in, which is no loss, so a press is always in hand, ADRs 2747 and 8878), a CJK
    pack, an attachment's media type through a `supply` row.
 4. **A page.** `preserve` with `placement = "append"` lays the document's own content on a page
    appended to it — the one content stream this program writes that no clause specifies, and so the
@@ -617,8 +625,8 @@ flowchart TD
 `crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-archive-convert/src/font_maps.rs`,
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
-1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 3358, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733 and ADR 8773. Redraw it when a page stating a loss may carry text that
+1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773 and ADR 8878. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

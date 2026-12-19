@@ -792,7 +792,7 @@ struct Destinations<'a> {
     /// Whether the intent is a CMYK one, the better of the `DeviceCMYK` sentence's two licences.
     by_intent: bool,
     /// The press a `/DefaultCMYK` states where the operator supplied none.
-    assumed_press: Option<(super::supplied_cmyk::Press, &'a [u8])>,
+    assumed_press: (super::supplied_cmyk::Press, &'a [u8]),
     /// Whether the `/DefaultCMYK` over a supplied or assumed press is prepared, which asks the
     /// survey.
     cmyk_by_supply: bool,
@@ -826,11 +826,11 @@ impl<'a> Destinations<'a> {
         let by_intent = intent
             .as_ref()
             .is_ok_and(|intent| intent.family == DeviceFamily::Cmyk);
-        let assumed_press = Some(Self::assumed_press(plan));
-        let cmyk_by_supply = wanted_by(failed, Rewrite::SuppliedDefaultCmyk)
-            && !by_intent
-            && (plan.profile.is_some() || assumed_press.is_some())
-            && intent.is_ok();
+        // A press is always in hand, supplied or stood in for (ADR 4065), so the default is
+        // asked for wherever the row failed beside an intent of another family (ADR 8878).
+        let assumed_press = Self::assumed_press(plan);
+        let cmyk_by_supply =
+            wanted_by(failed, Rewrite::SuppliedDefaultCmyk) && !by_intent && intent.is_ok();
         Self {
             replaced_destination,
             restated_destination,
@@ -930,10 +930,7 @@ impl<'a> Destinations<'a> {
 
     /// The press a `/DefaultCMYK` states where the operator supplied none.
     ///
-    /// The `/DefaultCMYK` over the operator's press profile asks the survey only where a
-    /// profile was supplied beside a file whose own intent is of another family, so a
-    /// conversion nobody supplied a press for walks nothing more than it did (`doc/adr/2130`).
-    /// Where the target's own second licence states no press, something stands in for a
+    /// The target's own second licence states no press, so something always stands in for a
     /// supply: the shipped press where the caller authorised the loss `press-assumed`
     /// (`doc/adr/2518`), or the operator's configured press there (`doc/adr/2705`); and
     /// otherwise the profile of this renderer's own assumed inks, which states what the
@@ -1675,7 +1672,7 @@ impl AnnotationReads {
     }
 }
 
-/// What the phases after the fonts read of the conversion and the document, borrowed once.
+/// What the phases after the survey read of the conversion and the document, borrowed once.
 struct Reads<'a> {
     /// The conversion the operator asked for.
     plan: &'a ArchivePlan,
@@ -1955,6 +1952,302 @@ impl SettledRepairs {
     }
 }
 
+/// The two edits of the one dictionary §12.7.3 puts `/NeedAppearances` and `/XFA` in, and the
+/// reference `XObject`s an operator's `preserve` keeps: reads of the document alone, none of which
+/// takes an object number from [`Spare`].
+struct FormReads {
+    /// The reference `XObject`s kept, where the requirement failed and the plan preserves it.
+    reference_xobjects: Result<super::in_place::ReferenceXObjects, Because>,
+    /// The interactive form whose `/NeedAppearances` is cleared.
+    form: Result<Site, Because>,
+    /// The interactive form whose `/XFA` is removed.
+    xfa: Result<Site, Because>,
+}
+
+impl FormReads {
+    /// The reference `XObject`s, then the form read once for each of its two keys.
+    fn of(reads: &Reads<'_>) -> Self {
+        let &Reads {
+            plan,
+            document,
+            failed,
+            ..
+        } = reads;
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        let reference_xobjects = asked(
+            failed.contains(super::in_place::NO_REFERENCE_XOBJECTS)
+                && plan.preservations.iter().any(|preservation| {
+                    preservation.site == super::in_place::NO_REFERENCE_XOBJECTS
+                }),
+            || super::in_place::prepare_reference_xobjects(document, plan.target),
+        );
+        // ISO 19005-2 section 6.4.1 and 6.4.2, and ISO 19005-4's same two: both edit the one
+        // dictionary §12.7.3 puts `/NeedAppearances` and `/XFA` in, so the site is read once.
+        let form = asked(wanted(Rewrite::NeedAppearancesCleared), || {
+            sites::interactive_form(document)
+        });
+        let xfa = asked(wanted(Rewrite::XfaRemoved), || {
+            // `doc/adr/1257`: a form whose own document says its pages are regenerated is the
+            // dynamic case, where the AcroForm is not the form and removing the key leaves a
+            // document nothing will build the pages of. `dynamic` is the operator's word for it.
+            if sites::xfa_form_is_dynamic(document) && !plan.forms.remove_dynamic_xfa {
+                return Err(Because::Declined(DYNAMIC_XFA_DECLINED));
+            }
+            sites::interactive_form(document)
+        });
+        Self {
+            reference_xobjects,
+            form,
+            xfa,
+        }
+    }
+}
+
+/// The catalog's packet with its incomplete history entries cut, the information rows read
+/// against the packet as that cut leaves it, and the parent tree rebuilt: none takes an object
+/// number from [`Spare`], and the preserved pages read all three.
+struct HistoryReads {
+    /// The incomplete history entries cut.
+    history_cut: Result<HistoryCut, Because>,
+    /// What the cut records in the history, empty where nothing was cut.
+    history_cut_recorded: String,
+    /// The information dictionary's entries moved into the packet.
+    information: Result<Information, Because>,
+    /// The entries the information rows' `append-statement` removed, which the statement page
+    /// lists.
+    stated_information: Vec<RemovedInformation>,
+    /// The parent tree rebuilt.
+    parent_tree: Result<super::parent_tree::Rebuilt, Because>,
+}
+
+impl HistoryReads {
+    /// The cut from the packets as the editors before it left them (`packets`, with no history
+    /// yet), the information rows from the packet the cut leaves, then the parent tree.
+    fn of(
+        reads: &Reads<'_>,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        packets: Edited<'_>,
+    ) -> Self {
+        let &Reads {
+            plan,
+            document,
+            failed,
+            ..
+        } = reads;
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        // ISO 19005-4 section 6.7.5's incomplete history entries come out of the catalog's packet
+        // last of the editors, from what the five before it left, and before this conversion's own
+        // entries are appended, so the positions cut are the producer's (ADR 8501).
+        let history_cut = asked(wanted(Rewrite::HistoryEntryRemoved), || {
+            history_entries::prepare(document, catalog, packets)
+        });
+        let history_cut_recorded = history_cut.as_ref().map_or_default(HistoryCut::history);
+        let edited = Edited {
+            history: history_cut.as_ref().ok(),
+            ..packets
+        };
+        // ISO 19005-4 section 6.1.3's two rows, read against the packet as the writers above
+        // left it: §14.3.4 permits an addition only into a silence, so what the packet
+        // already says has to be the packet this conversion is actually going to write. Before
+        // the preserved pages, because the statement page lists each entry the rows' second step
+        // removed (`doc/adr/2681`).
+        let information = asked(wanted(Rewrite::InformationMovedIntoThePacket), || {
+            prepare_information(
+                document,
+                catalog,
+                document_packet(document, catalog, edited).as_deref(),
+                // The operator's answers for a key Table 349 names nothing for and for a value
+                // not of its key's form. A site the configuration says nothing about carries the
+                // first, which loses nothing (`doc/questions/A2257`, ADR 6533), and states `stop`
+                // for the second and for a value the packet cannot carry as stated, which refuses
+                // either by name, as the extension schema container reads `undeterminable`.
+                plan.preservations
+                    .iter()
+                    .find(|preservation| {
+                        INFORMATION_REQUIREMENTS.contains(&preservation.site.as_str())
+                    })
+                    .map_or(
+                        (
+                            super::config::Unmapped::Carry,
+                            false,
+                            NotCarried::Refused,
+                            false,
+                        ),
+                        |preservation| {
+                            (
+                                preservation.unmapped,
+                                preservation.unreadable == super::config::Kind::Discard,
+                                not_carried(plan, failed),
+                                preservation.disagreeing == super::config::Kind::Discard,
+                            )
+                        },
+                    ),
+            )
+        });
+        // The entries the information rows' `append-statement` removed, which the statement page
+        // lists (`doc/adr/2681`); an entry merely dropped is the report's alone.
+        let stated_information: Vec<RemovedInformation> =
+            information.as_ref().map_or_default(|moved| {
+                moved
+                    .entries
+                    .iter()
+                    .filter_map(|entry| entry.removed.clone())
+                    .collect()
+            });
+        // Read before any page is composed, because an appended page's parent tree key comes after
+        // every key the rebuild hands out (`doc/adr/2674`).
+        let parent_tree = asked(wanted(Rewrite::ParentTreeRebuilt), || {
+            super::parent_tree::Rebuilt::of(document)
+        });
+        Self {
+            history_cut,
+            history_cut_recorded,
+            information,
+            stated_information,
+            parent_tree,
+        }
+    }
+}
+
+/// The two font restatements each named in the packet's history — the identity `CIDToGIDMap`
+/// and the font maps as read — neither of which takes an object number from [`Spare`].
+struct FontRestatements {
+    /// The fonts whose `/CIDToGIDMap` is written `/Identity`.
+    cid_to_gid: Result<sites::CidToGidSites, Because>,
+    /// Their entry in the packet's history.
+    cid_to_gid_history: Option<String>,
+    /// The font maps restated as this reader read them.
+    font_maps: Result<super::font_maps::Restated, Because>,
+    /// Their entry in the packet's history.
+    font_maps_history: Option<String>,
+}
+
+impl FontRestatements {
+    /// Both restatements with their entries, after the substitution (`substitutes`), which writes
+    /// the fonts stating a name other than `Identity` as the nothing the window drew (ADR 7382).
+    fn of(reads: &Reads<'_>, substitutes: &Result<Substitutes, Because>) -> Self {
+        let &Reads {
+            plan,
+            document,
+            input,
+            failed,
+            ..
+        } = reads;
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        let cid_to_gid = asked(wanted(Rewrite::CidToGidIdentity), || {
+            sites::cid_to_gid_maps(
+                document,
+                input,
+                plan.target,
+                substitutes.as_ref().map(|written| &written.refused_maps),
+            )
+        });
+        let cid_to_gid_history = cid_to_gid
+            .as_ref()
+            .ok()
+            .and_then(sites::CidToGidSites::history);
+        let font_maps = asked(wanted(Rewrite::FontMapsAsRead), || {
+            super::font_maps::restated(document)
+        });
+        let font_maps_history = font_maps
+            .as_ref()
+            .ok()
+            .and_then(super::font_maps::Restated::history);
+        Self {
+            cid_to_gid,
+            cid_to_gid_history,
+            font_maps,
+            font_maps_history,
+        }
+    }
+}
+
+/// The reads left after the constructed appearances — the structure tree's fence, §12.6's action
+/// trees, the streams whose data is kept outside the file, and the `/ActualText` entries removed —
+/// none of which takes an object number from [`Spare`].
+struct LastReads {
+    /// The structure tree's fence: the converter does not invent one.
+    structure: Result<(), Because>,
+    /// The actions the action rows remove.
+    actions: Result<super::actions::Removals, Because>,
+    /// The external streams embedded.
+    external_data: Result<super::external::Embedded, Because>,
+    /// The `/ActualText` entries removed.
+    actual_texts: Result<super::actual_text::Removed, Because>,
+}
+
+impl LastReads {
+    /// The four reads, the actions after the annotations the subtype rows remove
+    /// (`forbidden_annotations`), the external data out of what the caller resolved
+    /// (`remedies`) and what the plan names.
+    fn of(
+        reads: &Reads<'_>,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        remedies: &super::remedies::Remedies,
+        forbidden_annotations: &Result<ForbiddenAnnotations, Because>,
+    ) -> Self {
+        let &Reads {
+            plan,
+            document,
+            input,
+            failed,
+            ..
+        } = reads;
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        let structure = structure_tree(wanted(Rewrite::MarkInfo), document, catalog);
+        // One reading of §12.6's action trees for the three rewrites the action clauses ask for,
+        // and the rules in force are the ones *this document failed*: a rule the file already
+        // meets asks for nothing, which is `doc/adr/0947`'s second rule read over a population.
+        let actions = asked(
+            [
+                Rewrite::ForbiddenActionRemoved,
+                Rewrite::AdditionalActionsRemoved,
+                Rewrite::WidgetActionEntryRemoved,
+            ]
+            .into_iter()
+            .any(wanted),
+            || {
+                // The annotations the subtype rows remove take their action trees with them
+                // (ADR 2568), so the walk reads that removal first.
+                let removed = forbidden_annotations
+                    .as_ref()
+                    .map_or_default(|forbidden| forbidden.at.clone());
+                super::actions::prepare(document, plan.target, failed, &removed)
+            },
+        );
+        // The streams whose data the source keeps outside the file, answered out of what the
+        // caller resolved and, for a stream stating the filter keys without a `/F`, out of the
+        // file's own bytes (`doc/adr/1199`).
+        // **The bytes are the same whoever fetched them** — `doc/adr/1199`'s seam, reached from
+        // both sides: `--resolve-external-data` puts what this program's own rule permits in the
+        // plan, and a configured `preserve` with a tool puts what the operator's program
+        // returned here (`doc/adr/1209`). The plan wins a collision, because a caller who named
+        // bytes for an object said so outright.
+        let resolved: BTreeMap<ObjectId, std::sync::Arc<[u8]>> = remedies
+            .external
+            .iter()
+            .map(|(at, bytes)| (*at, std::sync::Arc::clone(bytes)))
+            .chain(
+                plan.external_data
+                    .iter()
+                    .map(|(at, bytes)| (*at, std::sync::Arc::clone(bytes))),
+            )
+            .collect();
+        let external_data = asked(wanted(Rewrite::ExternalDataEmbedded), || {
+            super::external::embed(document, input, &resolved)
+        });
+        let actual_texts = asked(wanted(Rewrite::ActualTextRemoved), || {
+            super::actual_text::removal(document, input)
+        });
+        Self {
+            structure,
+            actions,
+            external_data,
+            actual_texts,
+        }
+    }
+}
+
 impl Prepared {
     /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
     /// the loss `content-as-drawn` (`doc/adr/3643`).
@@ -2085,6 +2378,13 @@ impl Prepared {
             survey,
             ..
         } = surveyed;
+        let reads = Reads {
+            plan,
+            document,
+            input,
+            failed: &failed,
+            survey: survey.as_ref(),
+        };
         // The procedures a Type 3 font's undescribed codes are given: no stream is edited, so no
         // stream repair is in its way, and a font another Type 3 rewrite also writes is
         // [`Prepared::obstacle`]'s to refuse (`super::type3_glyphs`).
@@ -2126,13 +2426,6 @@ impl Prepared {
                     .any(|preservation| preservation.site == super::cmaps::SITE),
             || super::cmaps::prepare(document, plan.target, &mut spare),
         );
-        let reference_xobjects = asked(
-            failed.contains(super::in_place::NO_REFERENCE_XOBJECTS)
-                && plan.preservations.iter().any(|preservation| {
-                    preservation.site == super::in_place::NO_REFERENCE_XOBJECTS
-                }),
-            || super::in_place::prepare_reference_xobjects(document, plan.target),
-        );
         // ADR 1412: the four JPEG 2000 sites one transcode answers, each where it failed and
         // the plan preserves it.
         let transcode_sites: Vec<&str> = super::transcode::SITES
@@ -2148,20 +2441,11 @@ impl Prepared {
         let transcodes = asked(!transcode_sites.is_empty(), || {
             super::transcode::prepare(document, input, &mut spare, &transcode_sites)
         });
-        // ISO 19005-2 section 6.4.1 and 6.4.2, and ISO 19005-4's same two: both edit the one
-        // dictionary §12.7.3 puts `/NeedAppearances` and `/XFA` in, so the site is read once.
-        let form = asked(wanted(Rewrite::NeedAppearancesCleared), || {
-            sites::interactive_form(document)
-        });
-        let xfa = asked(wanted(Rewrite::XfaRemoved), || {
-            // `doc/adr/1257`: a form whose own document says its pages are regenerated is the
-            // dynamic case, where the AcroForm is not the form and removing the key leaves a
-            // document nothing will build the pages of. `dynamic` is the operator's word for it.
-            if sites::xfa_form_is_dynamic(document) && !plan.forms.remove_dynamic_xfa {
-                return Err(Because::Declined(DYNAMIC_XFA_DECLINED));
-            }
-            sites::interactive_form(document)
-        });
+        let FormReads {
+            reference_xobjects,
+            form,
+            xfa,
+        } = FormReads::of(&reads);
         // **The appearances this conversion constructs are content the fonts are prepared for**:
         // a value laid out in a `/DR` font is shown by that font in the written file, so the
         // survey the fonts are prepared from walks them as their annotations' normal appearances
@@ -2230,87 +2514,26 @@ impl Prepared {
         } else {
             supplied_cmyk
         };
-        // ISO 19005-4 section 6.7.5's incomplete history entries come out of the catalog's packet
-        // last of the editors, from what the five before it left, and before this conversion's own
-        // entries are appended, so the positions cut are the producer's (ADR 8501).
-        let history_cut = asked(wanted(Rewrite::HistoryEntryRemoved), || {
-            history_entries::prepare(
-                document,
-                catalog.as_ref(),
-                Edited {
-                    fresh: fresh.as_ref().ok(),
-                    headers: headers.as_ref().ok(),
-                    cleaned: properties.as_ref().ok(),
-                    respelled: respelled.as_ref().ok(),
-                    described: described.as_ref().ok(),
-                    fields: fields_described.as_ref().ok(),
-                    history: None,
-                },
-            )
-        });
-        let history_cut_recorded = history_cut.as_ref().map_or_default(HistoryCut::history);
-        let edited = Edited {
+        let packets = Edited {
             fresh: fresh.as_ref().ok(),
             headers: headers.as_ref().ok(),
             cleaned: properties.as_ref().ok(),
             respelled: respelled.as_ref().ok(),
             described: described.as_ref().ok(),
             fields: fields_described.as_ref().ok(),
-            history: history_cut.as_ref().ok(),
+            history: None,
         };
-        // ISO 19005-4 section 6.1.3's two rows, read against the packet as the writers above
-        // left it: §14.3.4 permits an addition only into a silence, so what the packet
-        // already says has to be the packet this conversion is actually going to write. Before
-        // the preserved pages, because the statement page lists each entry the rows' second step
-        // removed (`doc/adr/2681`).
-        let information = asked(wanted(Rewrite::InformationMovedIntoThePacket), || {
-            prepare_information(
-                document,
-                catalog.as_ref(),
-                document_packet(document, catalog.as_ref(), edited).as_deref(),
-                // The operator's answers for a key Table 349 names nothing for and for a value
-                // not of its key's form. A site the configuration says nothing about carries the
-                // first, which loses nothing (`doc/questions/A2257`, ADR 6533), and states `stop`
-                // for the second and for a value the packet cannot carry as stated, which refuses
-                // either by name, as the extension schema container reads `undeterminable`.
-                plan.preservations
-                    .iter()
-                    .find(|preservation| {
-                        INFORMATION_REQUIREMENTS.contains(&preservation.site.as_str())
-                    })
-                    .map_or(
-                        (
-                            super::config::Unmapped::Carry,
-                            false,
-                            NotCarried::Refused,
-                            false,
-                        ),
-                        |preservation| {
-                            (
-                                preservation.unmapped,
-                                preservation.unreadable == super::config::Kind::Discard,
-                                not_carried(plan, &failed),
-                                preservation.disagreeing == super::config::Kind::Discard,
-                            )
-                        },
-                    ),
-            )
-        });
-        // The entries the information rows' `append-statement` removed, which the statement page
-        // lists (`doc/adr/2681`); an entry merely dropped is the report's alone.
-        let stated_information: Vec<RemovedInformation> =
-            information.as_ref().map_or_default(|moved| {
-                moved
-                    .entries
-                    .iter()
-                    .filter_map(|entry| entry.removed.clone())
-                    .collect()
-            });
-        // Read before any page is composed, because an appended page's parent tree key comes after
-        // every key the rebuild hands out (`doc/adr/2674`).
-        let parent_tree = asked(wanted(Rewrite::ParentTreeRebuilt), || {
-            super::parent_tree::Rebuilt::of(document)
-        });
+        let HistoryReads {
+            history_cut,
+            history_cut_recorded,
+            information,
+            stated_information,
+            parent_tree,
+        } = HistoryReads::of(&reads, catalog.as_ref(), packets);
+        let edited = Edited {
+            history: history_cut.as_ref().ok(),
+            ..packets
+        };
         // What the page lists beside the input's failures: the requirements raised in the file
         // this conversion writes, and the encryption of a source rebuilt from its decrypted
         // objects, which `super::raised_judgements` raises from the source (`doc/adr/3995`).
@@ -2407,13 +2630,6 @@ impl Prepared {
             .as_ref()
             .ok()
             .and_then(Information::restated_history);
-        let reads = Reads {
-            plan,
-            document,
-            input,
-            failed: &failed,
-            survey: survey.as_ref(),
-        };
         let NamedLosses {
             transfers,
             transfer_history,
@@ -2570,25 +2786,12 @@ impl Prepared {
         // an interpretation the file's own history has to name (`doc/questions/A48`; ADRs 2246,
         // 3570, 7157). After the substitution, which writes the fonts stating a name other than
         // `Identity` as the nothing the window drew (ADR 7382).
-        let cid_to_gid = asked(wanted(Rewrite::CidToGidIdentity), || {
-            sites::cid_to_gid_maps(
-                document,
-                input,
-                plan.target,
-                substitutes.as_ref().map(|written| &written.refused_maps),
-            )
-        });
-        let cid_to_gid_history = cid_to_gid
-            .as_ref()
-            .ok()
-            .and_then(sites::CidToGidSites::history);
-        let font_maps = asked(wanted(Rewrite::FontMapsAsRead), || {
-            super::font_maps::restated(document)
-        });
-        let font_maps_history = font_maps
-            .as_ref()
-            .ok()
-            .and_then(super::font_maps::Restated::history);
+        let FontRestatements {
+            cid_to_gid,
+            cid_to_gid_history,
+            font_maps,
+            font_maps_history,
+        } = FontRestatements::of(&reads, &substitutes);
         let now = xmp::instant(plan.clock.now());
         let metadata = the_packet(
             plan.target,
@@ -2882,56 +3085,17 @@ impl Prepared {
                 Ok(FieldAppearances::default())
             }
         });
-        let structure = structure_tree(wanted(Rewrite::MarkInfo), document, catalog.as_ref());
-        // One reading of §12.6's action trees for the three rewrites the action clauses ask for,
-        // and the rules in force are the ones *this document failed*: a rule the file already
-        // meets asks for nothing, which is `doc/adr/0947`'s second rule read over a population.
-        let actions = asked(
-            [
-                Rewrite::ForbiddenActionRemoved,
-                Rewrite::AdditionalActionsRemoved,
-                Rewrite::WidgetActionEntryRemoved,
-            ]
-            .into_iter()
-            .any(wanted),
-            || {
-                // The annotations the subtype rows remove take their action trees with them
-                // (ADR 2568), so the walk reads that removal first.
-                let removed = forbidden_annotations
-                    .as_ref()
-                    .map_or_default(|forbidden| forbidden.at.clone());
-                super::actions::prepare(document, plan.target, &failed, &removed)
-            },
-        );
-        // The streams whose data the source keeps outside the file, answered out of what the
-        // caller resolved and, for a stream stating the filter keys without a `/F`, out of the
-        // file's own bytes (`doc/adr/1199`).
-        // **The bytes are the same whoever fetched them** — `doc/adr/1199`'s seam, reached from
-        // both sides: `--resolve-external-data` puts what this program's own rule permits in the
-        // plan, and a configured `preserve` with a tool puts what the operator's program
-        // returned here (`doc/adr/1209`). The plan wins a collision, because a caller who named
-        // bytes for an object said so outright.
-        let resolved: BTreeMap<ObjectId, std::sync::Arc<[u8]>> = remedies
-            .external
-            .iter()
-            .map(|(at, bytes)| (*at, std::sync::Arc::clone(bytes)))
-            .chain(
-                plan.external_data
-                    .iter()
-                    .map(|(at, bytes)| (*at, std::sync::Arc::clone(bytes))),
-            )
-            .collect();
-        let external_data = asked(wanted(Rewrite::ExternalDataEmbedded), || {
-            super::external::embed(document, input, &resolved)
-        });
+        let LastReads {
+            structure,
+            actions,
+            external_data,
+            actual_texts,
+        } = LastReads::of(&reads, catalog.as_ref(), remedies, &forbidden_annotations);
         // ISO 19005-2 section 6.1.13's page-boundary limit, answered by the entry's own
         // absence: §7.7.3.3's Table 31 makes four of the five boxes optional and §14.11.2.1
         // gives each of those a default that is another box in the same file (`doc/adr/1210`).
         let boundaries = asked(wanted(Rewrite::PageBoundaryRemoved), || {
             super::boundaries::removal(document, input, &mut spare)
-        });
-        let actual_texts = asked(wanted(Rewrite::ActualTextRemoved), || {
-            super::actual_text::removal(document, input)
         });
         let already = Already {
             packet_headers: headers,
