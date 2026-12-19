@@ -1,6 +1,6 @@
 [package]
 name = "pdf-media-worker"
-description = "A sound's samples decoded in a confined process of its own, started at the first sound played (RFC 0015 section 5)."
+description = "A sound's samples and a movie's H.264 pictures decoded in a confined process of its own, started at the first play (RFC 0015 sections 5 and 6)."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

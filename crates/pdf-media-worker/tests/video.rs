@@ -26,7 +26,8 @@ const WORKER: &str = env!("CARGO_BIN_EXE_pdf-media-worker");
 mod pcm_stream;
 
 use pcm_stream::{
-    Coding, Tables, held_stream, movie_of, mp4, mp4_with, picture_set, sequence_with_vui, stream,
+    Coding, Tables, held_stream, movie_of, mp4, mp4_with, picture_set, sequence, sequence_with_vui,
+    stream,
 };
 
 #[test]
@@ -279,6 +280,50 @@ fn a_set_cut_inside_its_vui_is_refused() {
     assert!(
         matches!(&error, VideoError::Refused(sentence) if sentence.contains("VUI")),
         "{error:?}"
+    );
+}
+
+/// A sequence that would have the decoder keep more reference frames than any level allows, or a
+/// frame larger than the worker outputs, is refused by name before the decoder reads it, in the
+/// session and in the confined worker, rather than growing the worker into its ceiling (H.264
+/// 7.4.2.1.1 and A.3.1 item h, `MaxDpbFrames` at most sixteen; ADR 8717).
+#[test]
+fn a_sequence_past_the_worker_s_reference_frames_is_refused_by_name() {
+    for (set, named) in [
+        (
+            sequence(1, 1, Coding::Progressive, 1000),
+            "max_num_ref_frames is 1000",
+        ),
+        (sequence(121, 68, Coding::Progressive, 1), "1936 by 1088"),
+    ] {
+        let error = Session::for_track(4, &[set.clone(), picture_set()]).expect_err("refused");
+        assert!(
+            matches!(&error, VideoError::Refused(sentence) if sentence.contains(named)),
+            "{error:?}"
+        );
+        let mut elementary = Session::elementary();
+        let mut annex_b = vec![0, 0, 0, 1];
+        annex_b.extend_from_slice(&set);
+        let error = elementary.access_unit(&annex_b).expect_err("refused");
+        assert!(
+            matches!(&error, VideoError::Refused(sentence) if sentence.contains(named)),
+            "{error:?}"
+        );
+    }
+    let (_, units, _) = stream(1, 16, 16, Coding::Progressive);
+    let file = mp4(
+        &[sequence(1, 1, Coding::Progressive, 1000), picture_set()],
+        &units,
+        16,
+        16,
+    );
+    let mut worker = MediaWorker::with_program(WORKER.into());
+    let refused = worker
+        .decode_mp4_video(&file, &mut |_| ControlFlow::Continue(()))
+        .expect_err("refused");
+    assert!(
+        matches!(&refused, MediaError::Refused(sentence) if sentence.contains("max_num_ref_frames")),
+        "{refused:?}"
     );
 }
 

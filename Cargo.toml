@@ -361,6 +361,13 @@ accesskit = "0.24.1"
 # launch path touches D-Bus. Measured before and after in ADR 0214.
 accesskit_unix = "0.22.1"
 
+# The wake an assistive technology's arrival and requests send from the adapter's thread to a GTK
+# window's main loop (ADR 8721): `glib` offers no cross-thread channel in the version this tree binds,
+# and a `glib::MainContext::spawn_local` future awaiting this channel's receiver is the binding's own
+# construction for it. Already in every toolkit host's graph through `accesskit_unix`'s `zbus`, so
+# naming it adds no package; `viewer-gtk` alone names it.
+async-channel = "2.5.0"
+
 # §14.3.2's metadata streams are XMP, which is RDF/XML (ISO 16684-1), so reading one is an
 # XML parser over untrusted bytes — 319 of the 974 corpus documents carry a stream. ADR 0186
 # has the argument; the short form is that this is the smallest thing that can do the job:

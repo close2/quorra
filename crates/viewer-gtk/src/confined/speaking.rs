@@ -119,9 +119,26 @@ impl ConfinedWindow {
     /// [`Bridge::new`] and the two sentences the in-process window says when it comes up.
     fn bring_the_bridge_up(&mut self) {
         let pending = Arc::clone(&self.speaking.pending);
+        let (wake, woken) = async_channel::bounded::<()>(1);
         self.speaking.bridge = Some(Bridge::new(move || {
             pending.store(true, Ordering::Relaxed);
+            // A full channel already holds a wake the loop has not taken, and a closed one
+            // belongs to a window that is gone: neither needs a second.
+            let _ = wake.try_send(());
         }));
+        // The drain at once rather than at the listening timer's next tick, as the in-process
+        // window does (ADR 8721).
+        let me = self.me.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while woken.recv().await.is_ok() {
+                let Some(this) = me.upgrade() else {
+                    return;
+                };
+                if let Ok(mut this) = this.try_borrow_mut() {
+                    this.drain();
+                }
+            }
+        });
         let said = match Bridge::shortfall() {
             None => "accessibility bridge up",
             Some(_) => {
@@ -246,16 +263,21 @@ impl ConfinedWindow {
                 return glib::ControlFlow::Break;
             };
             if let Ok(mut this) = this.try_borrow_mut() {
-                this.act();
-                // A client that has just arrived is given the page it is looking at.
-                if this.speaking.spoken.is_none() && this.listened_to() {
-                    this.attend(true);
-                }
-                this.send_held();
+                this.drain();
             }
             glib::ControlFlow::Continue
         });
         self.speaking.draining = Some((source, wait));
+    }
+
+    /// Carries out a client's requests and, where one has just arrived, asks for the page it is
+    /// looking at: what the timer and the wake both do.
+    fn drain(&mut self) {
+        self.act();
+        if self.speaking.spoken.is_none() && self.listened_to() {
+            self.attend(true);
+        }
+        self.send_held();
     }
 
     /// Carries out what an assistive technology asked for, as the in-process window's `act` does:

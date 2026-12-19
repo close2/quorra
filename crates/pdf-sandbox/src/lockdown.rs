@@ -143,8 +143,10 @@ const SCRIPT_ADDRESS_SPACE_LIMIT: u64 = 96 << 20;
 /// slack, for what that clip does not exercise (B pictures, many slices) and a stack grown to its
 /// 8 MiB — and RFC 0015 section 4.1's gibibyte estimate is not taken, because nothing measured needs
 /// it. A track that declares a picture past 1080 lines is refused by name
-/// (`pdf_media_worker::video::MAX_PICTURE_PIXELS`); a stream whose own sequence is larger than its
-/// track declares meets this ceiling instead, and the worker's death is said as one.
+/// (`pdf_media_worker::video::MAX_PICTURE_PIXELS`), and so is a sequence parameter set that states
+/// a larger frame or more than sixteen reference frames, before the decoder reads it — so the
+/// sixteen this is sized against is a bound the worker holds every stream to, not one it assumes
+/// (ADR 8717).
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const MEDIA_ADDRESS_SPACE_LIMIT: u64 = 256 << 20;
 

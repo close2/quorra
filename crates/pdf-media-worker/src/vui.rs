@@ -9,12 +9,15 @@
 //! its parts is absent, Annex E's inferences stand: `video_full_range_flag` 0,
 //! `colour_primaries`, `transfer_characteristics` and `matrix_coefficients` 2 (unspecified),
 //! `chroma_sample_loc_type_top_field` 0 (E.2.1). The clauses are those of Rec. ITU-T H.264 (V16)
-//! (06/2026), held as `doc/ITU-T-H.264-202606.pdf` (ADR 3537); they are cited, not quoted.
+//! (06/2026), held as `doc/ITU-T-H.264-202606.pdf` (ADR 3537); they are cited, and quoted inline
+//! only where a bound rests on their words.
 //!
 //! A set this reader cannot walk to its VUI is refused out loud rather than read as having none,
-//! because a picture drawn by the wrong matrix is plausible and wrong (trap 5).
+//! because a picture drawn by the wrong matrix is plausible and wrong (trap 5). The walk passes the
+//! fields the decoder sizes its reference frames from, so it is also where a set that would size
+//! them past the worker's ceiling is refused by name, before the decoder reads it ([`bounded`]).
 
-use crate::video::{Signal, VideoError};
+use crate::video::{MAX_PICTURE_PIXELS, Signal, VideoError};
 
 /// The sequence parameter sets' signals by `seq_parameter_set_id` (0 to 31, 7.4.2.1.1), the
 /// picture parameter sets' sequence sets by `pic_parameter_set_id` (0 to 255, 7.4.2.2), and the
@@ -182,13 +185,20 @@ fn sequence(rbsp: &[u8]) -> Result<(usize, Signal), VideoError> {
         }
         _ => {}
     }
-    bits.ue().ok_or_else(cut)?;
+    let references = bits.ue().ok_or_else(cut)?;
     bits.u(1).ok_or_else(cut)?;
-    bits.ue().ok_or_else(cut)?;
-    bits.ue().ok_or_else(cut)?;
-    if !bits.flag().ok_or_else(cut)? {
+    let width_in_mbs = u64::from(bits.ue().ok_or_else(cut)?).saturating_add(1);
+    let height_in_map_units = u64::from(bits.ue().ok_or_else(cut)?).saturating_add(1);
+    let frame_mbs_only = bits.flag().ok_or_else(cut)?;
+    if !frame_mbs_only {
         bits.u(1).ok_or_else(cut)?;
     }
+    bounded(
+        references,
+        width_in_mbs,
+        height_in_map_units,
+        frame_mbs_only,
+    )?;
     bits.u(1).ok_or_else(cut)?;
     if bits.flag().ok_or_else(cut)? {
         for _ in 0..4 {
@@ -200,6 +210,50 @@ fn sequence(rbsp: &[u8]) -> Result<(usize, Signal), VideoError> {
         vui(&mut bits, &mut signal).ok_or_else(cut)?;
     }
     Ok((index(id), signal))
+}
+
+/// The most reference frames a sequence may keep at any level: 7.4.2.1.1 holds
+/// `max_num_ref_frames` to "the range of 0 to `MaxDpbFrames` (as specified in clause A.3.1 or
+/// A.3.2), inclusive", and A.3.1 item h and A.3.2 item f set `MaxDpbFrames` to "`Min( MaxDpbMbs / (
+/// PicWidthInMbs * FrameHeightInMbs ), 16 )`".
+///
+/// The level's own `MaxDpbMbs` is not applied: a picture this worker admits is at most 8 160
+/// macroblocks, so at the largest level the quotient is past sixteen and sixteen is the bound, and
+/// the memory `Profile::Media` is sized against is what sixteen frames of [`MAX_PICTURE_PIXELS`]
+/// hold. A stream that states a level smaller than its pictures and references need is outside its
+/// level and inside the budget, and is decoded (ADR 8717).
+pub(crate) const MAX_REFERENCE_FRAMES: u32 = 16;
+
+/// Refuses, by name, a sequence that would have the decoder size its reference frames past what
+/// `Profile::Media`'s ceiling was set for, before the decoder reads the set: more than
+/// [`MAX_REFERENCE_FRAMES`] (7.4.2.1.1), or a frame of more than [`MAX_PICTURE_PIXELS`] luma samples
+/// by 7.4.2.1.1's `PicWidthInMbs` (7-13) and `FrameHeightInMbs` (7-18), sixteen by sixteen samples
+/// a macroblock (ADR 8717).
+fn bounded(
+    references: u32,
+    width_in_mbs: u64,
+    height_in_map_units: u64,
+    frame_mbs_only: bool,
+) -> Result<(), VideoError> {
+    if references > MAX_REFERENCE_FRAMES {
+        return Err(VideoError::Refused(format!(
+            "a sequence parameter set whose max_num_ref_frames is {references}, past the \
+             {MAX_REFERENCE_FRAMES} MaxDpbFrames is at most (H.264 7.4.2.1.1, A.3.1 item h)"
+        )));
+    }
+    let height_in_mbs = height_in_map_units.saturating_mul(if frame_mbs_only { 1 } else { 2 });
+    let samples = width_in_mbs
+        .saturating_mul(16)
+        .saturating_mul(height_in_mbs.saturating_mul(16));
+    if samples > u64::try_from(MAX_PICTURE_PIXELS).unwrap_or(u64::MAX) {
+        return Err(VideoError::Refused(format!(
+            "a sequence parameter set whose frame is {} by {} samples, past the \
+             {MAX_PICTURE_PIXELS} samples this worker outputs (H.264 7.4.2.1.1, (7-13), (7-18))",
+            width_in_mbs.saturating_mul(16),
+            height_in_mbs.saturating_mul(16)
+        )));
+    }
+    Ok(())
 }
 
 /// A scaling list read only to be passed (7.3.2.1.1.1).
@@ -340,6 +394,65 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    /// `value` as 9.1's `ue(v)`: as many zeros as `value + 1` has bits after its first, then
+    /// `value + 1`.
+    fn ue(value: u32) -> String {
+        let coded = format!("{:b}", u64::from(value).saturating_add(1));
+        "0".repeat(coded.len().saturating_sub(1)) + &coded
+    }
+
+    /// A Baseline sequence parameter set of level 4.0 that keeps `references` frames of
+    /// `width_in_mbs` by `height_in_mbs` macroblocks, progressive, without cropping or a VUI
+    /// (7.3.2.1.1, `pic_order_cnt_type` 2).
+    fn baseline_set(references: u32, width_in_mbs: u32, height_in_mbs: u32) -> Vec<u8> {
+        let fields = "01000010".to_owned()
+            + "00000000"
+            + "00101000"
+            + &ue(0)
+            + &ue(0)
+            + &ue(2)
+            + &ue(references)
+            + "0"
+            + &ue(width_in_mbs.saturating_sub(1))
+            + &ue(height_in_mbs.saturating_sub(1))
+            + "1"
+            + "1"
+            + "0"
+            + "0"
+            + "1";
+        packed(&fields)
+    }
+
+    #[test]
+    fn sixteen_reference_frames_of_a_1080_line_frame_are_read() {
+        // 120 by 68 macroblocks is 1920 by 1088, the largest frame MAX_PICTURE_PIXELS admits.
+        assert!(sequence(&baseline_set(16, 120, 68)).is_ok());
+    }
+
+    #[test]
+    fn more_reference_frames_than_any_level_allows_are_refused_by_name() {
+        // 7.4.2.1.1 and A.3.1 item h: MaxDpbFrames is at most sixteen at every level.
+        for references in [17, 1000] {
+            let refusal = sequence(&baseline_set(references, 1, 1))
+                .expect_err("seventeen frames is past MaxDpbFrames at every level");
+            assert!(
+                matches!(&refusal, VideoError::Refused(reason)
+                    if reason.contains("max_num_ref_frames") && reason.contains(&references.to_string())),
+                "{refusal:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sequence_frame_past_the_worker_s_picture_is_refused_before_decoding() {
+        // 121 by 68 macroblocks is 1936 by 1088, one column past 1920 by 1088.
+        let refusal = sequence(&baseline_set(1, 121, 68)).expect_err("past MAX_PICTURE_PIXELS");
+        assert!(
+            matches!(&refusal, VideoError::Refused(reason) if reason.contains("1936 by 1088")),
+            "{refusal:?}"
+        );
     }
 
     #[test]

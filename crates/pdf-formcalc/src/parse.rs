@@ -10,6 +10,7 @@
 //! refusal and never the stack.
 
 use std::fmt;
+use std::rc::Rc;
 
 use crate::lex::{self, Keyword, Kind, LexError, Punct, Token};
 
@@ -50,7 +51,11 @@ pub enum Expr {
     /// Production 84's variable declaration, with its initial value if it states one.
     Var(String, Option<Box<Expr>>),
     /// Production 84's user-defined function: its name, its parameters, its body.
-    Func(String, Vec<String>, Vec<Expr>),
+    ///
+    /// Shared rather than owned, because each evaluation of the declaration — a `func` inside a
+    /// loop is one per iteration — gives the function its parameters and body, and a copy of a
+    /// body of any size would be work a step does not count (ADR 8719).
+    Func(String, Rc<[String]>, Rc<[Expr]>),
     /// Production 94: each `if`/`elseif` condition with its list, then the `else` list.
     If(Vec<(Expr, Vec<Expr>)>, Option<Vec<Expr>>),
     /// Production 97.
@@ -532,7 +537,7 @@ impl Parser {
         self.expect_keyword(Keyword::Do)?;
         let body = self.list()?;
         self.expect_keyword(Keyword::Endfunc)?;
-        Ok(Expr::Func(name, parameters, body))
+        Ok(Expr::Func(name, parameters.into(), body.into()))
     }
 
     /// Production 102's argument list after its `(`, through its `)`.

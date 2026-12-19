@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use pdf_formcalc::{Budget, Host, HostError, Segment, Stop, Value, run};
+use pdf_formcalc::{BYTES_PER_STEP, Budget, Host, HostError, Segment, Stop, Value, run};
 
 /// A form of named values: a path `A.B` is the key `A.B`, an occurrence `[n]` is part of the key,
 /// and `[*]` is every key that begins with the name and `[`.
@@ -327,6 +327,46 @@ fn a_for_step_that_overflows_raises_an_error_exception() {
         "var i = 0 for i = 1e308 downto 0 step -1e308 do if (i > 1e308) then break endif endfor i",
     );
     assert!(matches!(outcome, Err(Stop::Exception(_))), "{outcome:?}");
+}
+
+#[test]
+fn a_step_is_a_bounded_unit_of_work() {
+    // Page 380's "means of identifying and terminating the execution of seemingly infinite
+    // loops" counts work: a turn that copies a mebibyte-long variable is charged its bytes, so
+    // the turns a budget admits copy at most its steps' worth of bytes (ADR 8719).
+    let budget = Budget {
+        steps: 10_000,
+        ..Budget::CALCULATION
+    };
+    let mut script = String::from("var a = \"x\"\n");
+    script.push_str(&"a = Concat(a, a)\n".repeat(20));
+    script.push_str("var n = 0\nwhile (1) do var b = a n = n + 1 Turns = n endwhile");
+    let mut form = Form::with(&[("Turns", Value::Null)]);
+    let outcome = run(&script, &mut form, budget);
+    assert_eq!(outcome, Err(Stop::Exceeded("step")));
+    let turns = form.fields["Turns"].number();
+    let most = f64::from(u32::try_from(10_000 * BYTES_PER_STEP / (1 << 20)).unwrap_or(u32::MAX));
+    assert!(
+        turns >= 1.0 && turns <= most,
+        "{turns} turns copied a mebibyte each, past the {most} the budget's steps carry"
+    );
+}
+
+#[test]
+fn a_function_declared_on_every_turn_is_one_step_whatever_its_size() {
+    // The declaration shares its body: a body of two hundred kilobytes declared on each of the
+    // budget's turns is not copied on each (ADR 8719). The wall-clock bound is the fallback the
+    // finding names, far past what the shared body takes and far short of a copied one.
+    let body = "1\n".repeat(100_000);
+    let script = format!("while (1) do func f() do {body} endfunc endwhile");
+    let started = std::time::Instant::now();
+    let outcome = run(&script, &mut Form::default(), Budget::CALCULATION);
+    assert_eq!(outcome, Err(Stop::Exceeded("step")));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// A script that grows `a` to 1 KiB and then declares `count` variables holding it.

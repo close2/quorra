@@ -96,11 +96,24 @@ pub enum Occurrence {
     Relative(i64),
 }
 
+/// The most bytes of string one step carries (ADR 8719).
+///
+/// A step is one expression evaluated, and an expression's value can be a string of up to
+/// [`Budget::string_bytes`], which a variable's read, a declaration, an assignment or `Concat`
+/// copies whole and a comparison reads whole. Counted only by expressions, the step budget would
+/// bound the number of such copies and not the work: a loop that declares a mebibyte-long variable
+/// on each turn copies gigabytes inside it. So a value's string bytes are charged as well, a step for
+/// each four kibibytes — page 380's "means of identifying and terminating the execution of seemingly
+/// infinite loops" counts work, and a value no longer than this costs nothing more than its
+/// expression, which is every value of the census's calculations (ADR 2482).
+pub const BYTES_PER_STEP: usize = 4096;
+
 /// Every ceiling one evaluation is held to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
-    /// How many expressions may be evaluated, loop iterations included: page 380 recommends that
-    /// a processor have some means of ending a seemingly infinite loop, and this is it.
+    /// How many expressions may be evaluated, loop iterations included, each value's string
+    /// bytes charged on top at a step for each [`BYTES_PER_STEP`]: page 380 recommends that a
+    /// processor have some means of ending a seemingly infinite loop, and this is it.
     pub steps: u64,
     /// How deep user-defined functions may call one another.
     pub calls: u32,
@@ -314,10 +327,11 @@ fn host_stop<T>(error: HostError) -> Flow<T> {
 }
 
 /// A user-defined function: its parameters, its body, and how many scopes were open where it
-/// was declared, which are the ones its body sees.
+/// was declared, which are the ones its body sees. The parameters and body are the declaration's
+/// own, shared, so a declaration is one step whatever its size (ADR 8719).
 struct Function {
-    parameters: Vec<String>,
-    body: Vec<Expr>,
+    parameters: Rc<[String]>,
+    body: Rc<[Expr]>,
     depth: usize,
 }
 
@@ -358,7 +372,17 @@ fn held_by(value: &Value) -> usize {
 
 impl<H: Host> Evaluator<'_, H> {
     fn step(&mut self) -> Flow<()> {
-        self.steps = self.steps.saturating_add(1);
+        self.spend(1)
+    }
+
+    /// Charges the bytes of string an expression's value carries, at one step for each
+    /// [`BYTES_PER_STEP`] of them, so that a step stays a bounded unit of work (ADR 8719).
+    fn charge(&mut self, bytes: usize) -> Flow<()> {
+        self.spend(u64::try_from(bytes / BYTES_PER_STEP).unwrap_or(u64::MAX))
+    }
+
+    fn spend(&mut self, steps: u64) -> Flow<()> {
+        self.steps = self.steps.saturating_add(steps);
         if self.steps > self.budget.steps {
             return Err(Signal::Stop(Stop::Exceeded("step")));
         }
@@ -465,8 +489,8 @@ impl<H: Host> Evaluator<'_, H> {
                     scope.functions.insert(
                         name.to_lowercase(),
                         Rc::new(Function {
-                            parameters: parameters.clone(),
-                            body: body.clone(),
+                            parameters: Rc::clone(parameters),
+                            body: Rc::clone(body),
                             depth,
                         }),
                     );
@@ -628,7 +652,21 @@ impl<H: Host> Evaluator<'_, H> {
         }
     }
 
+    /// Every value an expression gives passes here, so this is where its string bytes are
+    /// charged ([`Self::charge`]): each was copied or produced to be given, and every comparison,
+    /// promotion and copy an operator or a declaration then makes of it is at most a few passes
+    /// over the bytes already charged.
     fn operand(&mut self, expression: &Expr) -> Flow<Operand> {
+        let operand = self.uncharged_operand(expression)?;
+        let bytes = match &operand {
+            Operand::One(value) => held_by(value),
+            Operand::Set(values) => values.iter().map(held_by).fold(0, usize::saturating_add),
+        };
+        self.charge(bytes)?;
+        Ok(operand)
+    }
+
+    fn uncharged_operand(&mut self, expression: &Expr) -> Flow<Operand> {
         self.step()?;
         let value = match expression {
             // Page 1057: a literal past the largest number is read as an infinity, and "any
@@ -925,10 +963,12 @@ impl<H: Host> Evaluator<'_, H> {
                 if Self::plain_name(accessor).is_none_or(|name| self.variable(name).is_none()) =>
             {
                 let nodes = self.nodes(accessor)?;
-                match nodes.first() {
+                let value = match nodes.first() {
                     Some(node) => self.host.value(node),
                     None => Value::Null,
-                }
+                };
+                self.charge(held_by(&value))?;
+                value
             }
             other => self.value(other)?,
         };

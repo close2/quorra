@@ -313,13 +313,14 @@ impl Bridge {
 
     /// How long a host with no cross-thread wake should wait before draining, in milliseconds.
     ///
-    /// **This exists because two of the three hosts cannot be woken from another thread**, and the
+    /// **This exists because a host's loop may not be wakeable from another thread**, and the
     /// honest answer to that is a poll rather than a [`Self::new`] `wake` closure that does nothing
     /// (ADR 0623). `viewer-ui` has winit's `EventLoopProxy`, which is `Send`, so it never asks this
-    /// question; `viewer-gtk` cannot carry a `Weak<RefCell<Host>>` across a thread and `viewer-qt`
-    /// would need a second hand-written `unsafe` token to reach `QApplication` from one. Neither
-    /// `glib` nor `gio` offers a safe UNIX-descriptor source in the versions this tree binds, so a
-    /// self-pipe is not open either.
+    /// question. `viewer-gtk` cannot carry a `Weak<RefCell<Host>>` across a thread, but its `wake`
+    /// sends on a channel whose receiver a future on the main loop awaits, so its windows drain at
+    /// once and the poll is their fallback (ADR 8721). `viewer-qt` would need a second hand-written
+    /// `unsafe` token to reach `QApplication` from the adapter's thread, so it drains on this poll
+    /// alone, and a client arriving at its window waits up to [`Self::LISTEN_MILLIS`] for the tree.
     ///
     /// **Two intervals, and the slow one is what closes a hole a single fast one would hide.** The
     /// question a host cannot answer for itself is *when a client arrives*: `accesskit_unix`
@@ -349,7 +350,7 @@ impl Bridge {
 
     /// How often to look for one arriving, before any has.
     ///
-    /// Two seconds is a wakeup that does an atomic load and returns, twice a minute — and what it
+    /// Two seconds is a wakeup that does an atomic load and returns, thirty a minute — and what it
     /// buys is that a person who starts a screen reader while this program is already on the
     /// screen does not have to touch the window before it answers them. That case is exactly the
     /// one a faster-only poll would have hidden, because a client's *first* act is an AT-SPI call

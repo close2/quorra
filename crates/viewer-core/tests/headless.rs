@@ -11699,6 +11699,77 @@ fn a_link_across_two_lines() -> Vec<u8> {
     assemble(&body)
 }
 
+/// A tagged `Link` near the foot of a 600 by 600 first page, whose destination is the second page.
+fn a_link_at_the_foot_of_a_tall_page() -> Vec<u8> {
+    let content = "/Link <</MCID 0>> BDC BT /F1 24 Tf 20 30 Td (Onward) Tj ET EMC";
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R \
+         /MarkInfo << /Marked true >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> /Annots [8 0 R] /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding /WinAnsiEncoding >>\nendobj\n\
+         6 0 obj\n<< /Type /StructTreeRoot /K [7 0 R] >>\nendobj\n\
+         7 0 obj\n<< /Type /StructElem /S /Link /P 6 0 R /Pg 3 0 R \
+         /K [0 << /Type /OBJR /Obj 8 0 R >>] >>\nendobj\n\
+         8 0 obj\n<< /Type /Annot /Subtype /Link /Rect [20 20 200 60] /Border [0 0 0] \
+         /StructParent 1 /P 3 0 R /Dest [9 0 R /Fit] >>\nendobj\n\
+         9 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] >>\nendobj\n",
+        content.len()
+    );
+    assemble(&body)
+}
+
+/// An assistive technology's click on a `Link` whose annotation is below the viewport is carried
+/// out: the bridge's point lies outside the viewport, and the viewer maps it through the page it
+/// belongs to rather than refusing it, so §12.5.1's activation follows (ADR 8720).
+#[test]
+fn an_assistive_technologys_click_below_the_viewport_follows_the_link() {
+    let mut viewer = open_600_by_200(a_link_at_the_foot_of_a_tall_page());
+    viewer
+        .handle(Command::Zoom {
+            zoom: Zoom::Scale(1.0),
+            at: None,
+        })
+        .for_each(drop);
+    let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+        panic!("a tagged page answers with its structure");
+    };
+    let nodes = on_one_page(pages);
+    let link = nodes
+        .iter()
+        .find(|node| node.annotation.is_some())
+        .expect("the Link element names its annotation");
+    let place = link.annotation_place.expect("the annotation is placed");
+    let at = (
+        f32::midpoint(place[0], place[2]),
+        f32::midpoint(place[1], place[3]),
+    );
+    assert!(
+        at.1 > 200.0,
+        "the click's point is below the viewport: {at:?}"
+    );
+    viewer
+        .handle(Command::Pointer {
+            at,
+            action: PointerAction::Pressed,
+        })
+        .for_each(drop);
+    let events: Vec<_> = viewer
+        .handle(Command::Pointer {
+            at,
+            action: PointerAction::Released,
+        })
+        .collect();
+    let changed = events.iter().find_map(|event| match event {
+        Event::PageChanged { index, .. } => Some(*index),
+        _ => None,
+    });
+    assert_eq!(changed, Some(1), "{events:?}");
+}
+
 /// An assistive technology's click on a `Link` element aims at the annotation it names, narrowed
 /// to its first quadrilateral, rather than at the element's place (ADR 8567).
 ///

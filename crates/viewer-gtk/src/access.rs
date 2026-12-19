@@ -56,9 +56,26 @@ impl Host {
     pub(crate) fn attend(&mut self) {
         if self.accessibility.is_none() {
             let pending = Arc::clone(&self.access_pending);
+            let (wake, woken) = async_channel::bounded::<()>(1);
             self.accessibility = Some(Bridge::new(move || {
                 pending.store(true, Ordering::Relaxed);
+                // A full channel already holds a wake the loop has not taken, and a closed one
+                // belongs to a window that is gone: neither needs a second.
+                let _ = wake.try_send(());
             }));
+            // **The drain at once, not at the listening timer's next tick** (ADR 8721): a client's
+            // arrival and each of its requests wake this future on the main loop, which drains as
+            // the timer does. It awaits and costs nothing while nobody is there, and ends with the
+            // bridge, whose closure holds the only sender.
+            let me = self.me();
+            glib::MainContext::default().spawn_local(async move {
+                while woken.recv().await.is_ok() {
+                    with(&me, |host| {
+                        host.act();
+                        host.attend();
+                    });
+                }
+            });
             let said = match Bridge::shortfall() {
                 None => "accessibility bridge up",
                 Some(_) => {
