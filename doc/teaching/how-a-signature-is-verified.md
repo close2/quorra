@@ -632,11 +632,16 @@ or when a broken constraint stops withholding the verdict of stage 5.
    whole file has no update after it, so where the comparison was refused only because this reader
    rebuilt the file's table by scanning, `later` is `None` and `modifications` says why (ADR 8673).
 3. **Every answer becomes a sentence, and no sentence says more than its answer.**
-   `crates/viewer-core/src/notes.rs::about_one` words one signature: who signed, why and when; what
-   the range leaves out; the direct-object rule for a signature dictionary; then `verdicts`, which
-   words `Integrity` (`changed`) and `Authenticity` (`verifies`), and — only where a host named an
-   anchor or a trusted list — the verdict with the instant it was asked at and on whose word; then the revocation
-   attribute, the signature's own timestamp, §12.8.3.4's PAdES departures, and stage 4's policy.
+   `crates/viewer-core/src/notes.rs::about_one` words one signature as a sequence of calls, one
+   family of sentences each (ADR 8766): who signed, why and when (`signer_note`); what the range
+   leaves out (`coverage_note`, `range_notes`); the direct-object rule for a signature dictionary
+   (`indirect_values_note`); then `verdicts`, which words `Integrity` (`changed`) and
+   `Authenticity` (`verifies`), and — only where a host named an anchor or a trusted list — the
+   verdict with the instant it was asked at and on whose word; then what the reference dictionary
+   asks of a validator (`reference_dictionary_notes`); and, where the value reads as CMS, the
+   revocation attribute and the signature's own timestamp (`carried_attribute_notes`), §12.8.3.4's
+   PAdES departures (`pades_departure_note`) and profile (`pades_profile_note`), stage 4's policy
+   (`signature_policy`) and the signing-certificate attribute (`signing_certificate_notes`).
    After every signature, `signatures` adds what the security store, the document timestamps, the
    trusted lists, the fetched material and the anchors came to, and a closing paragraph naming the three questions and which of them were asked —
    **keyed on the anchors and lists that read, not on what a host handed over**, so a directory of files none of
@@ -696,8 +701,8 @@ flowchart TD
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-signature/src/verdict.rs`,
-`crates/viewer-core/src/notes.rs` (`about_one`, `verdicts`, `listed_or_local`, `changed`, `verifies`,
-`signatures`),
+`crates/viewer-core/src/notes.rs` (`about_one` and the functions it calls, `verdicts`,
+`listed_or_local`, `changed`, `verifies`, `signatures`), ADR 8766,
 `crates/viewer-core/src/open/deferred.rs`, `crates/viewer-core/src/viewer/navigation.rs`,
 `crates/viewer-core/src/viewer.rs` (`Command::Trust`'s `forget_about`),
 `crates/viewer-core/src/command.rs` (`TrustPolicy`'s `SuiteConstraint`),

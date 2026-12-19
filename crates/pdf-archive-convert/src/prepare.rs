@@ -662,55 +662,24 @@ pub(super) struct Provenance<'a> {
     pub(super) decided: &'a [(&'static str, super::decision::Losses)],
 }
 
-impl Prepared {
-    /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
-    /// the loss `content-as-drawn` (`doc/adr/3643`).
-    pub(super) fn bare_blend_modes(&self) -> bool {
-        self.owed.blend_modes.as_ref().is_ok_and(|sites| sites.bare)
-    }
+/// The requirements that failed, and the device rows an output intent is prepared as where this
+/// conversion writes device colour the input did not use: worked out first, because every
+/// preparation after it asks what failed.
+struct FailedRows {
+    /// The failed rows' identifiers, with the device rows the intent is prepared as.
+    failed: BTreeSet<&'static str>,
+    /// Whether a page this conversion appends paints device colour only an intent licenses.
+    derived_pages_need_an_intent: bool,
+}
 
-    /// Whether the names the resources row defines include a colour space, written as the
-    /// `DeviceGray` this reader drew it in, at the loss `content-as-drawn` (ADR 8733).
-    pub(super) fn colour_spaces_as_drawn(&self) -> bool {
-        self.owed
-            .defined_resources
-            .as_ref()
-            .is_ok_and(|defined| defined.colour_spaces_as_drawn)
-    }
-
-    /// Whether the widths the fonts row writes include this viewer's layout of a font outside
-    /// §9.6.2.2's fourteen that stated none, the loss `layout-from-this-viewer` (ADR 2898).
-    pub(super) fn widths_from_this_viewer(&self) -> bool {
-        self.owed
-            .font_widths
-            .as_ref()
-            .is_ok_and(super::font_widths::WidthArrays::lays_out_by_this_viewer)
-    }
-
-    /// The streams written absent under `undecodable-stream`, where the filter row's preparation
-    /// ran and found any (`doc/adr/2689`).
-    pub(super) fn undecodable(&self) -> Option<&super::undecodable::Undecodable> {
-        self.owed
-            .filter_names
-            .as_ref()
-            .ok()
-            .filter(|found| !found.streams.is_empty())
-    }
-
-    /// Works out what can be built for this document, and only what a failed requirement asks for.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "this orchestrates every preparation the verb has — each a distinct fact about \
-                  the document worked out once, in the dependency order the comments state — and \
-                  splitting it would hide that order behind a call rather than reveal it"
-    )]
-    pub(super) fn of(
+impl FailedRows {
+    /// The input's failed rows, with a device row added for each route below that writes device
+    /// colour the input did not use.
+    fn of(
         plan: &ArchivePlan,
         document: &Document,
-        source: &Document,
         input: &pdf_archive::Report,
-        omit_identification: bool,
-        provenance: Provenance<'_>,
+        provenance: &Provenance<'_>,
         remedies: &super::remedies::Remedies,
     ) -> Self {
         let mut failed: BTreeSet<&'static str> =
@@ -801,7 +770,68 @@ impl Prepared {
             derived_pages_need_an_intent = true;
             failed.insert(DEVICE_GRAY_ROW);
         }
-        let failed = failed;
+        Self {
+            failed,
+            derived_pages_need_an_intent,
+        }
+    }
+}
+
+impl Prepared {
+    /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
+    /// the loss `content-as-drawn` (`doc/adr/3643`).
+    pub(super) fn bare_blend_modes(&self) -> bool {
+        self.owed.blend_modes.as_ref().is_ok_and(|sites| sites.bare)
+    }
+
+    /// Whether the names the resources row defines include a colour space, written as the
+    /// `DeviceGray` this reader drew it in, at the loss `content-as-drawn` (ADR 8733).
+    pub(super) fn colour_spaces_as_drawn(&self) -> bool {
+        self.owed
+            .defined_resources
+            .as_ref()
+            .is_ok_and(|defined| defined.colour_spaces_as_drawn)
+    }
+
+    /// Whether the widths the fonts row writes include this viewer's layout of a font outside
+    /// §9.6.2.2's fourteen that stated none, the loss `layout-from-this-viewer` (ADR 2898).
+    pub(super) fn widths_from_this_viewer(&self) -> bool {
+        self.owed
+            .font_widths
+            .as_ref()
+            .is_ok_and(super::font_widths::WidthArrays::lays_out_by_this_viewer)
+    }
+
+    /// The streams written absent under `undecodable-stream`, where the filter row's preparation
+    /// ran and found any (`doc/adr/2689`).
+    pub(super) fn undecodable(&self) -> Option<&super::undecodable::Undecodable> {
+        self.owed
+            .filter_names
+            .as_ref()
+            .ok()
+            .filter(|found| !found.streams.is_empty())
+    }
+
+    /// Works out what can be built for this document, and only what a failed requirement asks for.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "this orchestrates every preparation the verb has — each a distinct fact about \
+                  the document worked out once, in the dependency order the comments state — and \
+                  splitting it would hide that order behind a call rather than reveal it"
+    )]
+    pub(super) fn of(
+        plan: &ArchivePlan,
+        document: &Document,
+        source: &Document,
+        input: &pdf_archive::Report,
+        omit_identification: bool,
+        provenance: Provenance<'_>,
+        remedies: &super::remedies::Remedies,
+    ) -> Self {
+        let FailedRows {
+            failed,
+            derived_pages_need_an_intent,
+        } = FailedRows::of(plan, document, input, &provenance, remedies);
         let wanted = |rewrite: Rewrite| wanted_by(&failed, rewrite);
         let mut spare = Spare::of(document);
         let catalog = document.catalog().ok();

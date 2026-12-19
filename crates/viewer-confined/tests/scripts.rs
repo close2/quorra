@@ -735,3 +735,118 @@ fn at_warn_a_form_s_runs_are_said_as_in_process() {
     );
     assert_eq!(said_through, said_here, "and the worker says what it says");
 }
+
+/// What the scripts said among `events`, as the comparison reads it: the notes and each question
+/// put to the person. Drawing is not compared, because the worker draws the page itself where the
+/// in-process viewer asks its host to.
+fn reported(events: impl IntoIterator<Item = Event>) -> Vec<String> {
+    events
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::Reported { .. }
+                    | Event::ScriptAsking { .. }
+                    | Event::AskingToRunScripts { .. }
+                    | Event::ScriptQuestionWithdrawn { .. }
+            )
+        })
+        .map(|event| format!("{event:?}"))
+        .collect()
+}
+
+/// The steps of [`a_level_handed_over_after_the_open_asks_as_in_process`] at `level`: the level
+/// handed over, the entry typed, and at *ask* the person's yes to running the document's scripts.
+fn steps(level: Scripts) -> Vec<Vec<Command>> {
+    let mut steps = vec![Vec::from(unhurried(level)), Vec::from(filling("21"))];
+    if level == Scripts::Ask {
+        steps.push(vec![Command::AnswerScripts {
+            document: DOCUMENT,
+            proceed: true,
+        }]);
+    }
+    steps
+}
+
+/// Whether `events` hold a question a script put to the person.
+fn asks(events: &[String]) -> bool {
+    events.iter().any(|event| event.starts_with("ScriptAsking"))
+}
+
+/// **A level handed over after the open takes effect without reopening, at every level, as it
+/// does in process** (CLAUDE.md's four levels, ADR 1616): the confined viewer opens the asking
+/// form at `off`, is given each level, and a person types and answers as before. The runner that
+/// arrives late walks Table 224's `/CO` over the values already there, so at `on` and `warn` the
+/// calculation's `app.alert` crosses with the level itself, and the entry typed afterwards waits
+/// behind it; at *ask* the entry asks whether the document's scripts run, and the walk follows the
+/// answer; at `off` nothing asks. Each step's events are the in-process viewer's, a batch sent
+/// while the question is held polls the window once a command, and the answered run resumes.
+#[test]
+fn a_level_handed_over_after_the_open_asks_as_in_process() {
+    if !script_worker_is_built() {
+        return;
+    }
+    for level in [Scripts::Off, Scripts::On, Scripts::Warn, Scripts::Ask] {
+        let bytes = form(ASKING);
+        let mut through = confined(&bytes, Scripts::Off);
+        let mut here = Viewer::new(400, 400, 1.0);
+        for command in opening(&bytes, Scripts::Off) {
+            for _ in here.handle(command) {}
+        }
+        let mut asked_at = None;
+        for (step, (theirs, ours)) in steps(level).into_iter().zip(steps(level)).enumerate() {
+            let crossed = reported(through.handle_all(&theirs).expect("the step crosses"));
+            let ours = reported(
+                ours.into_iter()
+                    .flat_map(|command| here.handle(command).collect::<Vec<_>>()),
+            );
+            assert_eq!(
+                crossed, ours,
+                "{level:?}, step {step}: the worker says what we say"
+            );
+            if asks(&crossed) {
+                asked_at.get_or_insert(step);
+            }
+        }
+        let expected = match level {
+            Scripts::Off => None,
+            Scripts::Ask => Some(2),
+            _ => Some(0),
+        };
+        assert_eq!(asked_at, expected, "{level:?}: where the question crossed");
+        if expected.is_none() {
+            assert_eq!(
+                through.script_calls(),
+                0,
+                "at off the window is never called"
+            );
+            continue;
+        }
+        let holding = through.script_calls();
+        let scroll = || Command::Scroll { dx: 0.0, dy: 1.0 };
+        through
+            .handle_all(&[scroll(), scroll(), scroll(), scroll()])
+            .expect("the batch crosses");
+        assert!(
+            through.script_calls() >= holding.saturating_add(4),
+            "{level:?}: each command of the batch polled the window: {} after {holding}",
+            through.script_calls()
+        );
+        through
+            .handle(&Command::AnswerScript {
+                document: DOCUMENT,
+                answer: viewer_core::ScriptAnswer::Pressed(viewer_core::AlertButton::Ok),
+            })
+            .expect("the answer crosses");
+        let began = Instant::now();
+        while !total(&fields_through(&mut through)).contains("\"7\"") {
+            assert!(
+                began.elapsed() < OUT_OF_THE_WAY,
+                "{level:?}: the answered script resumed"
+            );
+            through
+                .handle(&Command::Tick { millis: 0 })
+                .expect("the tick crosses");
+        }
+    }
+}

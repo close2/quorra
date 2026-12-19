@@ -203,11 +203,22 @@ implementation and original tests remain in `signature.rs`.
 
 ## 16. Functions
 
-`archive/prepare.rs::of`, `archive/rewrite.rs::describe`,
-and `notes.rs::about_one`. The codec
+`archive/prepare.rs::of`, of which one phase is out (ADR 8768): `FailedRows::of` works out the
+failed rows and the device rows an output intent is prepared as, before anything asks what failed.
+What is left is some 1 600 lines of preparations in dependency order, whose later steps read most
+of the earlier ones' locals; the next cut is the destination and intent group (`replaced_destination`
+to `cmyk_by_supply`), which wants one struct the later steps read from. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
 `answer.rs`'s `encode_answer`, `event.rs`'s `encode_event`) are exhaustive matches over a
-`viewer-core` enum on purpose and want splitting only if the vocabulary does. The longest functions
+`viewer-core` enum on purpose and want splitting only if the vocabulary does; so is
+`archive/rewrite.rs`'s `Rewrite::describe`, one sentence an arm, which a split could reach only
+through a catch-all or an arm that cannot be reached (ADR 8767).
+
+`notes.rs::about_one` is split by the family of sentences it says about one signature (ADR 8766):
+`about_one` keeps their order as a sequence of calls — `signer_note`, `coverage_note`,
+`range_notes`, `indirect_values_note`, `verdicts`, `reference_dictionary_notes`, and under a
+readable CMS value `carried_attribute_notes`, `pades_departure_note` for each departure,
+`pades_profile_note`, `signature_policy` and `signing_certificate_notes`. The longest functions
 the census prints are tests — `protocol/tests/panel_answers.rs`'s round trip and `launch_path.rs`'s
 bands — which are lists of cases, the remedy section 15 names for test files.
 

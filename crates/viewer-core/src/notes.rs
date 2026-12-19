@@ -1656,17 +1656,11 @@ fn range_notes(
                 .to_owned(),
         );
     }
-    // §12.8.1: "When a byte range digest is present, all values in the signature dictionary
 }
 
-/// What one signature says, what it covers, and whether the bytes under it moved.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per sentence of §12.8 that this reader can answer about a signature, \
-each with the clause it rests on beside it. The length is the size of that vocabulary; \
-splitting it further scatters one clause's reading across functions and hides which \
-sentences are answered and which are not"
-)]
+/// What one signature says, what it covers, and whether the bytes under it moved: §12.8's
+/// sentences about one signature in the order a reader meets them, each family in its own
+/// function with the clauses it rests on beside it.
 fn about_one(
     signature: &pdf_signature::signature::Signature,
     document: &Document,
@@ -1675,398 +1669,458 @@ fn about_one(
     notes: &mut Vec<String>,
     fetchable: &mut Fetchable,
 ) {
-    {
-        let who = signature.name.as_deref().unwrap_or("an unnamed signer");
-        let why = signature
-            .reason
-            .as_deref()
-            .map_or_else(String::new, |reason| format!(", reason: {reason}"));
-        // §7.9.4's date where the producer wrote a conforming one, and the file's own bytes
-        // where it did not — 2.0% of the corpus's dates are the second, and showing nothing
-        // there would hide a value a person can read perfectly well.
-        let when =
-            signature
-                .signed_at
-                .as_deref()
-                .map_or_else(String::new, |stated| match signature.signed_at_date() {
-                    Some(date) => format!(", at {date}"),
-                    None => format!(", at {stated} (not a §7.9.4 date)"),
-                });
-        notes.push(format!(
-            "this document is signed by {who}{why}{when}{}",
-            if signature.certification {
-                " (a certification signature)"
-            } else {
-                ""
-            }
-        ));
-        match signature.coverage(length) {
-            pdf_signature::signature::Coverage::WholeFile => {}
-            // **An uncovered tail is §12.8.1's ordinary case, and the `shall` is about where the
-            // range stops.** §12.8.1's NOTE 1 makes the tail an incremental update appended after
-            // signing, and its multiple-signature sentence says what "the entire PDF file" is
-            // once there are several revisions: the bytes up to the `%%EOF` "terminating the
-            // incremental update that adds the digital signature dictionary". §12.8.4.3 even
-            // requires such a tail for a DSS. So for the dictionaries Table 255 holds to the whole
-            // file (`Signature::must_cover_whole_file`), the tail is a departure only where the
-            // range does not stop at an end-of-file marker (`Signature::covers_its_revision`,
-            // ADR 3230). Whether it stops the word is `verdict::Binding`'s, which the verdict
-            // below reads (ADR 3937).
-            pdf_signature::signature::Coverage::Unsigned { tail } => {
-                if signature.must_cover_whole_file()
-                    && !signature.covers_its_revision(document.bytes())
-                {
-                    let held_by = if signature.timestamp {
-                        "a document timestamp's".to_owned()
-                    } else {
-                        format!(
-                            "/SubFilter {}'s",
-                            signature.sub_filter.as_deref().unwrap_or("")
-                        )
-                    };
-                    notes.push(format!(
-                        "{tail} bytes at the end of this file are not covered by that signature, \
-                         and its signed range does not stop at the %%EOF of a revision — Table \
-                         255 requires {held_by} signed range to cover the entire file, which \
-                         §12.8.1 reads as up to the %%EOF ending the update that added it, so \
-                         this file breaks that requirement"
-                    ));
+    signer_note(signature, notes);
+    coverage_note(signature, document, length, notes);
+    range_notes(signature, document, notes);
+    indirect_values_note(signature, notes);
+    verdicts(signature, document, asked, notes);
+    reference_dictionary_notes(signature, notes);
+    // §12.8.3.4's rules on a PAdES signature that need no certificate to check. Silent for
+    // every other `/SubFilter`, which is §12.8.3.4.1's own scope.
+    if let Ok(cms) = signature.signed_data() {
+        carried_attribute_notes(&cms, notes);
+        for departure in signature.pades_departures(&cms, document.bytes()) {
+            notes.push(pades_departure_note(departure));
+        }
+        pades_profile_note(signature, &cms, notes);
+        signature_policy(signature, &cms, asked, notes, fetchable);
+        signing_certificate_notes(&cms, notes);
+    }
+}
+
+/// Who signed, why and when, as the signature dictionary states them (Table 255's `/Name`,
+/// `/Reason` and `/M`), and whether it is a certification signature.
+fn signer_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<String>) {
+    let who = signature.name.as_deref().unwrap_or("an unnamed signer");
+    let why = signature
+        .reason
+        .as_deref()
+        .map_or_else(String::new, |reason| format!(", reason: {reason}"));
+    // §7.9.4's date where the producer wrote a conforming one, and the file's own bytes
+    // where it did not — 2.0% of the corpus's dates are the second, and showing nothing
+    // there would hide a value a person can read perfectly well.
+    let when = signature
+        .signed_at
+        .as_deref()
+        .map_or_else(String::new, |stated| match signature.signed_at_date() {
+            Some(date) => format!(", at {date}"),
+            None => format!(", at {stated} (not a §7.9.4 date)"),
+        });
+    notes.push(format!(
+        "this document is signed by {who}{why}{when}{}",
+        if signature.certification {
+            " (a certification signature)"
+        } else {
+            ""
+        }
+    ));
+}
+
+/// How much of the file the signature's `/ByteRange` covers (§12.8.1, Table 255).
+fn coverage_note(
+    signature: &pdf_signature::signature::Signature,
+    document: &Document,
+    length: u64,
+    notes: &mut Vec<String>,
+) {
+    match signature.coverage(length) {
+        pdf_signature::signature::Coverage::WholeFile => {}
+        // **An uncovered tail is §12.8.1's ordinary case, and the `shall` is about where the
+        // range stops.** §12.8.1's NOTE 1 makes the tail an incremental update appended after
+        // signing, and its multiple-signature sentence says what "the entire PDF file" is
+        // once there are several revisions: the bytes up to the `%%EOF` "terminating the
+        // incremental update that adds the digital signature dictionary". §12.8.4.3 even
+        // requires such a tail for a DSS. So for the dictionaries Table 255 holds to the whole
+        // file (`Signature::must_cover_whole_file`), the tail is a departure only where the
+        // range does not stop at an end-of-file marker (`Signature::covers_its_revision`,
+        // ADR 3230). Whether it stops the word is `verdict::Binding`'s, which the verdict
+        // below reads (ADR 3937).
+        pdf_signature::signature::Coverage::Unsigned { tail } => {
+            if signature.must_cover_whole_file() && !signature.covers_its_revision(document.bytes())
+            {
+                let held_by = if signature.timestamp {
+                    "a document timestamp's".to_owned()
                 } else {
-                    notes.push(format!(
-                        "{tail} bytes were appended after that signature and are not covered by it"
-                    ));
-                }
-            }
-            pdf_signature::signature::Coverage::Malformed => {
-                notes.push("that signature's /ByteRange does not describe this file".to_owned());
-            }
-        }
-        range_notes(signature, document, notes);
-        // shall be direct objects." The condition is the clause's — a dictionary with no
-        // `/ByteRange` states no byte range digest — and the entries are named rather than
-        // counted, because which one was written indirectly is what decides whether it matters.
-        if !signature.byte_range.is_empty() && !signature.indirect_values.is_empty() {
-            notes.push(format!(
-                "that signature writes {} as indirect references, and §12.8.1 requires every \
-                 value in a signature dictionary carrying a byte range digest to be a direct \
-                 object — an indirect one can be redefined by a later update without moving a \
-                 signed byte",
-                signature.indirect_values.join(", ")
-            ));
-        }
-        verdicts(signature, document, asked, notes);
-        // **Table 255's `/V` is the file saying which part of the validation matters**, and it is
-        // the one sentence of that entry addressed to whoever validates: "[t]he value is 1 if the
-        // Reference dictionary shall be considered critical to the validation of the signature"
-        // (§12.8.1). §12.8.2.2.2's and §12.8.2.3's second step is taken (ADR 1104) and
-        // `modifications` is where a reader is
-        // told what it came to — so what this sentence says is that the file asked for that answer
-        // to count, and where it does. The condition is the entry's own and nothing is added to it
-        // (trap 11); `/V` absent is the table's default 0.
-        if signature.reference_is_critical() {
-            notes.push(
-                "that signature states /V 1, so this file requires its signature reference \
-                 dictionary to be considered critical to validating it (Table 255) — what the \
-                 transform method's own second step came to is said separately below"
-                    .to_owned(),
-            );
-        }
-        // **Table 256's `/DigestMethod` is the other entry of that family a reader is owed**, and
-        // it names the function rather than the fact: "[a] name identifying the algorithm that
-        // shall be used when computing the digest if not specified in the certificate". The digest
-        // it parameterises is §12.8.2's modification analysis and not the byte range digest, and
-        // this program's comparison of the two revisions digests nothing: ADR 1043 section 2
-        // settles an object's identity from where both cross-reference tables place it, on the byte
-        // range digest's own warrant. So a file that states one has named a function that answers
-        // a question already answered — worth a sentence for the reason `/V 1` is, and for no
-        // other. Two
-        // conditions, both the entry's own and neither added to (trap 11): a name outside the six
-        // the table admits is the file departing from its value list, and a name inside them is
-        // the file parameterising a comparison that is not made. A dictionary stating no
-        // `/DigestMethod` says nothing, which Errata Collection 3's issue #117 makes conforming.
-        let outside: Vec<&str> = signature
-            .reference_digests
-            .iter()
-            .filter_map(|digest| match digest {
-                ReferenceDigest::NotInTheTable(name) => Some(name.as_str()),
-                ReferenceDigest::Stated(_) | ReferenceDigest::Absent => None,
-            })
-            .collect();
-        if !outside.is_empty() {
-            notes.push(format!(
-                "that signature's reference dictionary names {} as its /DigestMethod, which is \
-                 not among the six Table 256 admits — MD5, SHA1, SHA256, SHA384, SHA512 and \
-                 RIPEMD160 — so the file has not said which function its modification analysis \
-                 is computed under",
-                outside.join(", ")
-            ));
-        }
-        let mut stated: Vec<String> = signature
-            .reference_digests
-            .iter()
-            .filter_map(|digest| match digest {
-                ReferenceDigest::Stated(digest) => Some(format!("{digest:?}")),
-                ReferenceDigest::NotInTheTable(_) | ReferenceDigest::Absent => None,
-            })
-            .collect();
-        stated.dedup();
-        if !stated.is_empty() {
-            notes.push(format!(
-                "that signature's reference dictionary states /DigestMethod {}, which Table 256 \
-                 makes the algorithm for computing the digest of its transform method's \
-                 modification analysis — and this program's comparison places objects rather than \
-                 digesting them, so the name is read and said rather than acted on",
-                stated.join(", ")
-            ));
-        }
-        // §12.8.3.4's rules on a PAdES signature that need no certificate to check. Silent for
-        // every other `/SubFilter`, which is §12.8.3.4.1's own scope.
-        if let Ok(cms) = signature.signed_data() {
-            // §12.8.3.3.2's revocation information, whose object identifier the clause prints
-            // itself. Its presence is the fact this program can state: the CRLs and OCSP
-            // responses inside it are what a *validator* would use, and using them is question
-            // three.
-            //
-            // **The witnesses are counted, not named here**: `issue17069.pdf`, `issue6127.pdf`
-            // and `xfa_filled_imm1344e.pdf` carry the attribute in `doc/pdf.js`, and
-            // `examples/signature_algorithm_census` counts and names them, so the number is not
-            // written down here or in §12.8.3.3.2's ledger row.
-            //
-            // **And three is a count of `doc/pdf.js` alone** (ADR 0758): the same census over
-            // every document this tree holds finds the attribute on hundreds of signature values
-            // in hundreds of documents, nearly all of them in the crawl. Its presence is
-            // therefore ordinary rather than rare, which changes nothing this code does — the
-            // note fires on the attribute and not on a population — and everything about what a
-            // round may conclude from the three names above.
-            if cms.has_signed_attribute(pdf_signature::cms::ADBE_REVOCATION_INFO_ARCHIVAL) {
-                // **What is inside the attribute is read** (ADR 1067), because §12.8.3.3.2 prints
-                // the grammar rather than
-                // pointing at a document this tree does not hold: `RevocationInfoArchival` with
-                // its `crl [0]` and `ocsp [1]` members. So the sentence now says how much material
-                // there is, and still says the one thing that has not changed — no certificate
-                // here is trusted by anybody, because nothing has named an anchor (ADR 1039).
-                let archived = pdf_signature::revocation::archived(&cms);
-                notes.push(format!(
-                    "that signature carries revocation information with it (§12.8.3.3.2's \
-                     adbe-revocationInfoArchival attribute): {} certificate revocation list(s) \
-                     and {} OCSP response(s) this program reads, and {} piece(s) it would not \
-                     take. It makes no trust decision about any certificate",
-                    archived.lists.len(),
-                    archived.responses.len(),
-                    archived.refused.len(),
-                ));
-            }
-            // §12.8.3.3.1's *other* timestamp, and the one a reader can check without a
-            // certificate: RFC 3161 Appendix A puts the imprint over "the value of signature
-            // field within SignerInfo", which is a digest this program already has the input to.
-            // Whether the authority is anybody is the same third question as everywhere else.
-            if let Some(stamped) = pdf_signature::timestamp::signature_timestamp(&cms) {
-                notes.push(match stamped {
-                    Ok(stamp) => format!(
-                        "that signature carries a timestamp of its own (§12.8.3.3.1's unsigned \
-                         signature timestamp attribute, RFC 3161 Appendix A), stating genTime \
-                         {}. The imprint inside it {} the digest of this signature's own bytes. \
-                         Whether the authority that issued it is one to believe is the same \
-                         unanswered question as above",
-                        stamp.claim.stated,
-                        if stamp.covers_the_signature {
-                            "is"
-                        } else {
-                            "is not"
-                        }
-                    ),
-                    Err(refusal) => format!(
-                        "that signature states §12.8.3.3.1's signature timestamp attribute and \
-                         this program will not read what is in it: {refusal}"
-                    ),
-                });
-            }
-            for departure in signature.pades_departures(&cms, document.bytes()) {
-                // The one departure that names an attribute rather than a rule, worded before the
-                // match so that every arm of it can be a sentence rather than a `Cow`.
-                let repeated = match departure {
-                    PadesDeparture::AttributeStatedMoreThanOnce(attribute) => format!(
-                        "ETSI EN 319 122-2 Table 1, which §12.8.3.4.4's two profiles are defined \
-                         against, admits at most one {} attribute, and this signature states more",
-                        attribute.name()
-                    ),
-                    // The other departure that names something rather than a rule: which of ITU-T
-                    // X.690's distinguished encoding rules the value breaks, worded here for the
-                    // same reason.
-                    PadesDeparture::ValueNotDerEncoded(rule) => format!(
-                        "§12.8.3.4.2 requires the value of /Contents to be a DER-encoded CMS \
-                         SignedData object, and this one is not — {rule}"
-                    ),
-                    _ => String::new(),
+                    format!(
+                        "/SubFilter {}'s",
+                        signature.sub_filter.as_deref().unwrap_or("")
+                    )
                 };
                 notes.push(format!(
-                    "that signature states /SubFilter /ETSI.CAdES.detached, and {}",
-                    match departure {
-                        PadesDeparture::RangeDoesNotCoverTheFile =>
-                            "§12.8.3.4.2 requires its /ByteRange to cover the entire file",
-                        PadesDeparture::CertEntryPresent =>
-                            "§12.8.3.4.2 says its dictionary shall not contain a /Cert entry",
-                        PadesDeparture::BothSigningTimesStated =>
-                            "§12.8.3.4.2 permits either its /M or a signing-time attribute, not both",
-                        PadesDeparture::NoContentTypeAttribute =>
-                            "§12.8.3.4.3 (a) requires a content-type signed attribute, and it \
-                             states none",
-                        PadesDeparture::ContentTypeIsNotData =>
-                            "§12.8.3.4.3 (a) requires its content-type to be id-data",
-                        PadesDeparture::NotExactlyOneSigner =>
-                            "§12.8.3.4.3 (d) requires exactly one SignerInfo",
-                        PadesDeparture::NoMessageDigest =>
-                            "§12.8.3.4.3 (e) requires a message-digest attribute",
-                        PadesDeparture::NoSigningCertificateAttribute =>
-                            "§12.8.3.4.3 (f) requires a signing-certificate or \
-                             signing-certificate-v2 signed attribute, and it states neither",
-                        PadesDeparture::SignerLocationAndLocationEntry =>
-                            "§12.8.3.4.3 (h) says a signature stating a signer-location attribute \
-                             shall not also state a /Location entry",
-                        PadesDeparture::CounterSignature =>
-                            "§12.8.3.4.3 (i) says a counter-signature attribute shall not be used",
-                        PadesDeparture::ContentReference =>
-                            "§12.8.3.4.3 (i) says a content-reference attribute shall not be used",
-                        PadesDeparture::ContentIdentifier =>
-                            "§12.8.3.4.3 (i) says a content-identifier attribute shall not be used",
-                        PadesDeparture::ContentHints =>
-                            "§12.8.3.4.3 (i) says a content-hints attribute shall not be used",
-                        // (b), (c) and (j) each state their rule by naming a clause of ETSI
-                        // EN 319 122-1 and stating nothing themselves, so every sentence below
-                        // names both documents: the one that placed the requirement on a PDF, and
-                        // the one that says what the requirement is.
-                        PadesDeparture::SignatureTimestampIsSigned =>
-                            "§12.8.3.4.3 (b) hands its signature timestamp to ETSI EN 319 122-1 \
-                             clause 5.3, which makes that attribute an unsigned one, and this \
-                             signature states it among its signed attributes",
-                        PadesDeparture::SignatureTimestampNotOneValue =>
-                            "§12.8.3.4.3 (b)'s ETSI EN 319 122-1 clause 5.3 gives its signature \
-                             timestamp attribute exactly one AttributeValue, and this one holds a \
-                             different number",
-                        PadesDeparture::SignatureTimestampNotOverTheSignature =>
-                            "§12.8.3.4.3 (b)'s ETSI EN 319 122-1 clause 5.3 puts the token's \
-                             imprint over the SignerInfo's signature field, and this token's \
-                             imprint is a digest of something else",
-                        PadesDeparture::SignerLocationIsUnsigned =>
-                            "§12.8.3.4.3 (h) hands signer-location to ETSI EN 319 122-1 clause \
-                             5.2.5, which makes that attribute a signed one, and this signature \
-                             states it among its unsigned attributes",
-                        PadesDeparture::SignerLocationNotOneValue =>
-                            "§12.8.3.4.3 (h)'s ETSI EN 319 122-1 clause 5.2.5 gives signer-location \
-                             exactly one AttributeValue, and this one holds a different number",
-                        PadesDeparture::SignerLocationEmpty =>
-                            "§12.8.3.4.3 (h)'s ETSI EN 319 122-1 clause 5.2.5 requires a \
-                             signer-location to name a country, a locality or a postal address, \
-                             and this one names none of the three",
-                        PadesDeparture::ContentTimestampIsUnsigned =>
-                            "§12.8.3.4.3 (c) hands its content timestamp to ETSI EN 319 122-1 \
-                             clause 5.2.8, which makes that attribute a signed one, and this \
-                             signature states it among its unsigned attributes",
-                        PadesDeparture::ContentTimestampNotOneValue =>
-                            "§12.8.3.4.3 (c)'s ETSI EN 319 122-1 clause 5.2.8 gives its content \
-                             timestamp attribute exactly one AttributeValue, and this one holds a \
-                             different number",
-                        PadesDeparture::ContentTimestampNotOverTheSignedBytes =>
-                            "§12.8.3.4.3 (c)'s ETSI EN 319 122-1 clause 5.2.8 puts the token's \
-                             imprint over the external data of a detached signature, which here \
-                             is what /ByteRange covers, and this token's imprint is a digest of \
-                             something else",
-                        PadesDeparture::ContentTimestampUnreadable =>
-                            "that signature states §12.8.3.4.3 (c)'s content timestamp attribute \
-                             and this program will not read what is in it, so ETSI EN 319 122-1 \
-                             clause 5.2.8's imprint rule was not applied to it",
-                        PadesDeparture::SignerAttributesIsUnsigned =>
-                            "§12.8.3.4.3 (j) hands signer-attributes-v2 to ETSI EN 319 122-1 \
-                             clause 5.2.6.1, which makes that attribute a signed one, and this \
-                             signature states it among its unsigned attributes",
-                        PadesDeparture::SignerAttributesNotOneValue =>
-                            "§12.8.3.4.3 (j)'s ETSI EN 319 122-1 clause 5.2.6.1 gives \
-                             signer-attributes-v2 exactly one AttributeValue, and this one holds \
-                             a different number",
-                        PadesDeparture::SignerAttributesEmpty =>
-                            "§12.8.3.4.3 (j)'s ETSI EN 319 122-1 clause 5.2.6.1 forbids an empty \
-                             signer-attributes-v2, and this one states no attribute at all",
-                        PadesDeparture::CommitmentTypeAndReason =>
-                            "§12.8.3.4.4 says that where a commitment-type-indication attribute \
-                             is present a /Reason entry shall not be used, and this signature \
-                             states both",
-                        PadesDeparture::BothSigningCertificateAttributes =>
-                            "ETSI EN 319 122-2 Table 1, which §12.8.3.4.4's two profiles are \
-                             defined against, admits one of §12.8.3.4.3 (f)'s two attributes, and \
-                             this signature states both",
-                        PadesDeparture::PolicyStoreWithoutPolicyDigest =>
-                            "ETSI EN 319 122-2 Table 1's requirement (c) admits a \
-                             signature-policy-store only beside a signature-policy-identifier \
-                             carrying the policy document's digest, and this signature has none",
-                        PadesDeparture::SignaturePolicyImplied =>
-                            "ETSI EN 319 122-1 clause 5.2.9.1 forbids the signaturePolicyImplied \
-                             alternative, and this signature's signature-policy-identifier is it",
-                        PadesDeparture::SignaturePolicyIdentifierIsUnsigned =>
-                            "§12.8.3.4.4 requires a signature-policy-identifier as a signed \
-                             attribute, and this signature states it among its unsigned ones",
-                        PadesDeparture::SigningCertificateV2StatesSha1 =>
-                            "ETSI EN 319 122-2 Table 1's requirement (a) reserves SHA-1 for the \
-                             signing-certificate attribute, and this signature's \
-                             signing-certificate-v2 states it",
-                        PadesDeparture::AttributeStatedMoreThanOnce(_)
-                        | PadesDeparture::ValueNotDerEncoded(_) => repeated.as_str(),
-                    }
+                    "{tail} bytes at the end of this file are not covered by that signature, \
+                     and its signed range does not stop at the %%EOF of a revision — Table \
+                     255 requires {held_by} signed range to cover the entire file, which \
+                     §12.8.1 reads as up to the %%EOF ending the update that added it, so \
+                     this file breaks that requirement"
                 ));
-            }
-            // §12.8.3.4.4's profiles, said whether or not anything departs from them: which of the
-            // two a signature follows decides which of ETSI EN 319 122-2 Table 1's columns its
-            // attributes were read against, and a reader of the departures above needs to know
-            // which column that was.
-            if let Some(profile) = signature.pades_profile(&cms) {
+            } else {
                 notes.push(format!(
-                    "that signature presents itself as §12.8.3.4.4's {}, because it states {} \
-                     signature-policy-identifier among its signed attributes",
-                    match profile {
-                        PadesProfile::BasicElectronicSignature => "PAdES-E-BES profile",
-                        PadesProfile::ExplicitPolicyElectronicSignature => "PAdES-E-EPES profile",
-                        _ => "profile this build has no name for",
-                    },
-                    match profile {
-                        PadesProfile::ExplicitPolicyElectronicSignature => "a",
-                        _ => "no",
-                    }
+                    "{tail} bytes were appended after that signature and are not covered by it"
                 ));
-            }
-            signature_policy(signature, &cms, asked, notes, fetchable);
-            // §12.8.3.4.5 (a)'s first sentence, said whether or not the signature verifies and
-            // whatever the `/SubFilter` is: RFC 5035 section 5.4.1 puts the same rule on any CMS
-            // object carrying the attribute, and `Signature::authenticity` already refuses on a
-            // mismatch. What this adds is the *positive* half, which the verdict above cannot
-            // carry — that the signer signed a statement about which certificate it used and this
-            // is that certificate — and the two refusals, which say the comparison was not made.
-            for binding in pdf_signature::signature::signing_certificate_bindings(&cms) {
-                let attribute = binding.version().attribute_name();
-                notes.push(match binding {
-                    SigningCertificateBinding::Matches { .. } => format!(
-                        "that signature's {attribute} attribute names the certificate it was \
-                         checked under (§12.8.3.4.5 (a)); who issued that certificate, and \
-                         whether anyone should trust it, is the question this program does not \
-                         answer"
-                    ),
-                    SigningCertificateBinding::Differs { .. } => format!(
-                        "that signature's {attribute} attribute names a different certificate \
-                         from the one it carries, which §12.8.3.4.5 (a) says makes it invalid"
-                    ),
-                    SigningCertificateBinding::Unreadable { ref error, .. } => format!(
-                        "that signature states a {attribute} attribute this program could not \
-                         read ({error}), so §12.8.3.4.5 (a)'s comparison was not made"
-                    ),
-                    SigningCertificateBinding::CertificateNotDer { .. } => format!(
-                        "that signature states a {attribute} attribute and its certificate is not \
-                         written in DER, so §12.8.3.4.5 (a)'s comparison was not made"
-                    ),
-                    SigningCertificateBinding::NoSignerCertificate { .. } => format!(
-                        "that signature states a {attribute} attribute and carries no certificate \
-                         answering to its signer, so §12.8.3.4.5 (a)'s comparison was not made"
-                    ),
-                });
             }
         }
+        pdf_signature::signature::Coverage::Malformed => {
+            notes.push("that signature's /ByteRange does not describe this file".to_owned());
+        }
+    }
+}
+
+/// The values of a signature dictionary with a byte range digest that are written indirectly
+/// (§12.8.1).
+fn indirect_values_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<String>) {
+    // §12.8.1: "When a byte range digest is present, all values in the signature dictionary
+    // shall be direct objects." The condition is the clause's — a dictionary with no
+    // `/ByteRange` states no byte range digest — and the entries are named rather than
+    // counted, because which one was written indirectly is what decides whether it matters.
+    if !signature.byte_range.is_empty() && !signature.indirect_values.is_empty() {
+        notes.push(format!(
+            "that signature writes {} as indirect references, and §12.8.1 requires every \
+             value in a signature dictionary carrying a byte range digest to be a direct \
+             object — an indirect one can be redefined by a later update without moving a \
+             signed byte",
+            signature.indirect_values.join(", ")
+        ));
+    }
+}
+
+/// What the signature reference dictionary asks of whoever validates: Table 255's `/V` and
+/// Table 256's `/DigestMethod`.
+fn reference_dictionary_notes(
+    signature: &pdf_signature::signature::Signature,
+    notes: &mut Vec<String>,
+) {
+    // **Table 255's `/V` is the file saying which part of the validation matters**, and it is
+    // the one sentence of that entry addressed to whoever validates: "[t]he value is 1 if the
+    // Reference dictionary shall be considered critical to the validation of the signature"
+    // (§12.8.1). §12.8.2.2.2's and §12.8.2.3's second step is taken (ADR 1104) and
+    // `modifications` is where a reader is
+    // told what it came to — so what this sentence says is that the file asked for that answer
+    // to count, and where it does. The condition is the entry's own and nothing is added to it
+    // (trap 11); `/V` absent is the table's default 0.
+    if signature.reference_is_critical() {
+        notes.push(
+            "that signature states /V 1, so this file requires its signature reference \
+             dictionary to be considered critical to validating it (Table 255) — what the \
+             transform method's own second step came to is said separately below"
+                .to_owned(),
+        );
+    }
+    // **Table 256's `/DigestMethod` is the other entry of that family a reader is owed**, and
+    // it names the function rather than the fact: "[a] name identifying the algorithm that
+    // shall be used when computing the digest if not specified in the certificate". The digest
+    // it parameterises is §12.8.2's modification analysis and not the byte range digest, and
+    // this program's comparison of the two revisions digests nothing: ADR 1043 section 2
+    // settles an object's identity from where both cross-reference tables place it, on the byte
+    // range digest's own warrant. So a file that states one has named a function that answers
+    // a question already answered — worth a sentence for the reason `/V 1` is, and for no
+    // other. Two
+    // conditions, both the entry's own and neither added to (trap 11): a name outside the six
+    // the table admits is the file departing from its value list, and a name inside them is
+    // the file parameterising a comparison that is not made. A dictionary stating no
+    // `/DigestMethod` says nothing, which Errata Collection 3's issue #117 makes conforming.
+    let outside: Vec<&str> = signature
+        .reference_digests
+        .iter()
+        .filter_map(|digest| match digest {
+            ReferenceDigest::NotInTheTable(name) => Some(name.as_str()),
+            ReferenceDigest::Stated(_) | ReferenceDigest::Absent => None,
+        })
+        .collect();
+    if !outside.is_empty() {
+        notes.push(format!(
+            "that signature's reference dictionary names {} as its /DigestMethod, which is \
+             not among the six Table 256 admits — MD5, SHA1, SHA256, SHA384, SHA512 and \
+             RIPEMD160 — so the file has not said which function its modification analysis \
+             is computed under",
+            outside.join(", ")
+        ));
+    }
+    let mut stated: Vec<String> = signature
+        .reference_digests
+        .iter()
+        .filter_map(|digest| match digest {
+            ReferenceDigest::Stated(digest) => Some(format!("{digest:?}")),
+            ReferenceDigest::NotInTheTable(_) | ReferenceDigest::Absent => None,
+        })
+        .collect();
+    stated.dedup();
+    if !stated.is_empty() {
+        notes.push(format!(
+            "that signature's reference dictionary states /DigestMethod {}, which Table 256 \
+             makes the algorithm for computing the digest of its transform method's \
+             modification analysis — and this program's comparison places objects rather than \
+             digesting them, so the name is read and said rather than acted on",
+            stated.join(", ")
+        ));
+    }
+}
+
+/// The two unsigned attributes a signature carries for later validation and this program reads:
+/// §12.8.3.3.2's revocation information and §12.8.3.3.1's signature timestamp.
+fn carried_attribute_notes(cms: &pdf_signature::cms::SignedData<'_>, notes: &mut Vec<String>) {
+    // §12.8.3.3.2's revocation information, whose object identifier the clause prints
+    // itself. Its presence is the fact this program can state: the CRLs and OCSP
+    // responses inside it are what a *validator* would use, and using them is question
+    // three.
+    //
+    // **The witnesses are counted, not named here**: `issue17069.pdf`, `issue6127.pdf`
+    // and `xfa_filled_imm1344e.pdf` carry the attribute in `doc/pdf.js`, and
+    // `examples/signature_algorithm_census` counts and names them, so the number is not
+    // written down here or in §12.8.3.3.2's ledger row.
+    //
+    // **And three is a count of `doc/pdf.js` alone** (ADR 0758): the same census over
+    // every document this tree holds finds the attribute on hundreds of signature values
+    // in hundreds of documents, nearly all of them in the crawl. Its presence is
+    // therefore ordinary rather than rare, which changes nothing this code does — the
+    // note fires on the attribute and not on a population — and everything about what a
+    // round may conclude from the three names above.
+    if cms.has_signed_attribute(pdf_signature::cms::ADBE_REVOCATION_INFO_ARCHIVAL) {
+        // **What is inside the attribute is read** (ADR 1067), because §12.8.3.3.2 prints
+        // the grammar rather than
+        // pointing at a document this tree does not hold: `RevocationInfoArchival` with
+        // its `crl [0]` and `ocsp [1]` members. So the sentence now says how much material
+        // there is, and still says the one thing that has not changed — no certificate
+        // here is trusted by anybody, because nothing has named an anchor (ADR 1039).
+        let archived = pdf_signature::revocation::archived(cms);
+        notes.push(format!(
+            "that signature carries revocation information with it (§12.8.3.3.2's \
+             adbe-revocationInfoArchival attribute): {} certificate revocation list(s) \
+             and {} OCSP response(s) this program reads, and {} piece(s) it would not \
+             take. It makes no trust decision about any certificate",
+            archived.lists.len(),
+            archived.responses.len(),
+            archived.refused.len(),
+        ));
+    }
+    // §12.8.3.3.1's *other* timestamp, and the one a reader can check without a
+    // certificate: RFC 3161 Appendix A puts the imprint over "the value of signature
+    // field within SignerInfo", which is a digest this program already has the input to.
+    // Whether the authority is anybody is the same third question as everywhere else.
+    if let Some(stamped) = pdf_signature::timestamp::signature_timestamp(cms) {
+        notes.push(match stamped {
+            Ok(stamp) => format!(
+                "that signature carries a timestamp of its own (§12.8.3.3.1's unsigned \
+                 signature timestamp attribute, RFC 3161 Appendix A), stating genTime \
+                 {}. The imprint inside it {} the digest of this signature's own bytes. \
+                 Whether the authority that issued it is one to believe is the same \
+                 unanswered question as above",
+                stamp.claim.stated,
+                if stamp.covers_the_signature {
+                    "is"
+                } else {
+                    "is not"
+                }
+            ),
+            Err(refusal) => format!(
+                "that signature states §12.8.3.3.1's signature timestamp attribute and \
+                 this program will not read what is in it: {refusal}"
+            ),
+        });
+    }
+}
+
+/// One way a `/SubFilter /ETSI.CAdES.detached` signature departs from §12.8.3.4's rules, as the
+/// sentence that names the rule.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per departure, each a sentence naming its rule: a list of cases, kept \
+              exhaustive so that a new departure fails to compile until its sentence is written \
+              (ADR 8767)"
+)]
+fn pades_departure_note(departure: PadesDeparture) -> String {
+    // The one departure that names an attribute rather than a rule, worded before the
+    // match so that every arm of it can be a sentence rather than a `Cow`.
+    let repeated = match departure {
+        PadesDeparture::AttributeStatedMoreThanOnce(attribute) => format!(
+            "ETSI EN 319 122-2 Table 1, which §12.8.3.4.4's two profiles are defined \
+             against, admits at most one {} attribute, and this signature states more",
+            attribute.name()
+        ),
+        // The other departure that names something rather than a rule: which of ITU-T
+        // X.690's distinguished encoding rules the value breaks, worded here for the
+        // same reason.
+        PadesDeparture::ValueNotDerEncoded(rule) => format!(
+            "§12.8.3.4.2 requires the value of /Contents to be a DER-encoded CMS \
+             SignedData object, and this one is not — {rule}"
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "that signature states /SubFilter /ETSI.CAdES.detached, and {}",
+        match departure {
+            PadesDeparture::RangeDoesNotCoverTheFile =>
+                "§12.8.3.4.2 requires its /ByteRange to cover the entire file",
+            PadesDeparture::CertEntryPresent =>
+                "§12.8.3.4.2 says its dictionary shall not contain a /Cert entry",
+            PadesDeparture::BothSigningTimesStated =>
+                "§12.8.3.4.2 permits either its /M or a signing-time attribute, not both",
+            PadesDeparture::NoContentTypeAttribute =>
+                "§12.8.3.4.3 (a) requires a content-type signed attribute, and it \
+                 states none",
+            PadesDeparture::ContentTypeIsNotData =>
+                "§12.8.3.4.3 (a) requires its content-type to be id-data",
+            PadesDeparture::NotExactlyOneSigner =>
+                "§12.8.3.4.3 (d) requires exactly one SignerInfo",
+            PadesDeparture::NoMessageDigest =>
+                "§12.8.3.4.3 (e) requires a message-digest attribute",
+            PadesDeparture::NoSigningCertificateAttribute =>
+                "§12.8.3.4.3 (f) requires a signing-certificate or \
+                 signing-certificate-v2 signed attribute, and it states neither",
+            PadesDeparture::SignerLocationAndLocationEntry =>
+                "§12.8.3.4.3 (h) says a signature stating a signer-location attribute \
+                 shall not also state a /Location entry",
+            PadesDeparture::CounterSignature =>
+                "§12.8.3.4.3 (i) says a counter-signature attribute shall not be used",
+            PadesDeparture::ContentReference =>
+                "§12.8.3.4.3 (i) says a content-reference attribute shall not be used",
+            PadesDeparture::ContentIdentifier =>
+                "§12.8.3.4.3 (i) says a content-identifier attribute shall not be used",
+            PadesDeparture::ContentHints =>
+                "§12.8.3.4.3 (i) says a content-hints attribute shall not be used",
+            // (b), (c) and (j) each state their rule by naming a clause of ETSI
+            // EN 319 122-1 and stating nothing themselves, so every sentence below
+            // names both documents: the one that placed the requirement on a PDF, and
+            // the one that says what the requirement is.
+            PadesDeparture::SignatureTimestampIsSigned =>
+                "§12.8.3.4.3 (b) hands its signature timestamp to ETSI EN 319 122-1 \
+                 clause 5.3, which makes that attribute an unsigned one, and this \
+                 signature states it among its signed attributes",
+            PadesDeparture::SignatureTimestampNotOneValue =>
+                "§12.8.3.4.3 (b)'s ETSI EN 319 122-1 clause 5.3 gives its signature \
+                 timestamp attribute exactly one AttributeValue, and this one holds a \
+                 different number",
+            PadesDeparture::SignatureTimestampNotOverTheSignature =>
+                "§12.8.3.4.3 (b)'s ETSI EN 319 122-1 clause 5.3 puts the token's \
+                 imprint over the SignerInfo's signature field, and this token's \
+                 imprint is a digest of something else",
+            PadesDeparture::SignerLocationIsUnsigned =>
+                "§12.8.3.4.3 (h) hands signer-location to ETSI EN 319 122-1 clause \
+                 5.2.5, which makes that attribute a signed one, and this signature \
+                 states it among its unsigned attributes",
+            PadesDeparture::SignerLocationNotOneValue =>
+                "§12.8.3.4.3 (h)'s ETSI EN 319 122-1 clause 5.2.5 gives signer-location \
+                 exactly one AttributeValue, and this one holds a different number",
+            PadesDeparture::SignerLocationEmpty =>
+                "§12.8.3.4.3 (h)'s ETSI EN 319 122-1 clause 5.2.5 requires a \
+                 signer-location to name a country, a locality or a postal address, \
+                 and this one names none of the three",
+            PadesDeparture::ContentTimestampIsUnsigned =>
+                "§12.8.3.4.3 (c) hands its content timestamp to ETSI EN 319 122-1 \
+                 clause 5.2.8, which makes that attribute a signed one, and this \
+                 signature states it among its unsigned attributes",
+            PadesDeparture::ContentTimestampNotOneValue =>
+                "§12.8.3.4.3 (c)'s ETSI EN 319 122-1 clause 5.2.8 gives its content \
+                 timestamp attribute exactly one AttributeValue, and this one holds a \
+                 different number",
+            PadesDeparture::ContentTimestampNotOverTheSignedBytes =>
+                "§12.8.3.4.3 (c)'s ETSI EN 319 122-1 clause 5.2.8 puts the token's \
+                 imprint over the external data of a detached signature, which here \
+                 is what /ByteRange covers, and this token's imprint is a digest of \
+                 something else",
+            PadesDeparture::ContentTimestampUnreadable =>
+                "that signature states §12.8.3.4.3 (c)'s content timestamp attribute \
+                 and this program will not read what is in it, so ETSI EN 319 122-1 \
+                 clause 5.2.8's imprint rule was not applied to it",
+            PadesDeparture::SignerAttributesIsUnsigned =>
+                "§12.8.3.4.3 (j) hands signer-attributes-v2 to ETSI EN 319 122-1 \
+                 clause 5.2.6.1, which makes that attribute a signed one, and this \
+                 signature states it among its unsigned attributes",
+            PadesDeparture::SignerAttributesNotOneValue =>
+                "§12.8.3.4.3 (j)'s ETSI EN 319 122-1 clause 5.2.6.1 gives \
+                 signer-attributes-v2 exactly one AttributeValue, and this one holds \
+                 a different number",
+            PadesDeparture::SignerAttributesEmpty =>
+                "§12.8.3.4.3 (j)'s ETSI EN 319 122-1 clause 5.2.6.1 forbids an empty \
+                 signer-attributes-v2, and this one states no attribute at all",
+            PadesDeparture::CommitmentTypeAndReason =>
+                "§12.8.3.4.4 says that where a commitment-type-indication attribute \
+                 is present a /Reason entry shall not be used, and this signature \
+                 states both",
+            PadesDeparture::BothSigningCertificateAttributes =>
+                "ETSI EN 319 122-2 Table 1, which §12.8.3.4.4's two profiles are \
+                 defined against, admits one of §12.8.3.4.3 (f)'s two attributes, and \
+                 this signature states both",
+            PadesDeparture::PolicyStoreWithoutPolicyDigest =>
+                "ETSI EN 319 122-2 Table 1's requirement (c) admits a \
+                 signature-policy-store only beside a signature-policy-identifier \
+                 carrying the policy document's digest, and this signature has none",
+            PadesDeparture::SignaturePolicyImplied =>
+                "ETSI EN 319 122-1 clause 5.2.9.1 forbids the signaturePolicyImplied \
+                 alternative, and this signature's signature-policy-identifier is it",
+            PadesDeparture::SignaturePolicyIdentifierIsUnsigned =>
+                "§12.8.3.4.4 requires a signature-policy-identifier as a signed \
+                 attribute, and this signature states it among its unsigned ones",
+            PadesDeparture::SigningCertificateV2StatesSha1 =>
+                "ETSI EN 319 122-2 Table 1's requirement (a) reserves SHA-1 for the \
+                 signing-certificate attribute, and this signature's \
+                 signing-certificate-v2 states it",
+            PadesDeparture::AttributeStatedMoreThanOnce(_)
+            | PadesDeparture::ValueNotDerEncoded(_) => repeated.as_str(),
+        }
+    )
+}
+
+/// Which of §12.8.3.4.4's two profiles the signature presents itself as.
+fn pades_profile_note(
+    signature: &pdf_signature::signature::Signature,
+    cms: &pdf_signature::cms::SignedData<'_>,
+    notes: &mut Vec<String>,
+) {
+    // §12.8.3.4.4's profiles, said whether or not anything departs from them: which of the
+    // two a signature follows decides which of ETSI EN 319 122-2 Table 1's columns its
+    // attributes were read against, and a reader of the departures above needs to know
+    // which column that was.
+    if let Some(profile) = signature.pades_profile(cms) {
+        notes.push(format!(
+            "that signature presents itself as §12.8.3.4.4's {}, because it states {} \
+             signature-policy-identifier among its signed attributes",
+            match profile {
+                PadesProfile::BasicElectronicSignature => "PAdES-E-BES profile",
+                PadesProfile::ExplicitPolicyElectronicSignature => "PAdES-E-EPES profile",
+                _ => "profile this build has no name for",
+            },
+            match profile {
+                PadesProfile::ExplicitPolicyElectronicSignature => "a",
+                _ => "no",
+            }
+        ));
+    }
+}
+
+/// What each signing-certificate attribute the signature states came to (§12.8.3.4.5 (a)).
+fn signing_certificate_notes(cms: &pdf_signature::cms::SignedData<'_>, notes: &mut Vec<String>) {
+    // §12.8.3.4.5 (a)'s first sentence, said whether or not the signature verifies and
+    // whatever the `/SubFilter` is: RFC 5035 section 5.4.1 puts the same rule on any CMS
+    // object carrying the attribute, and `Signature::authenticity` already refuses on a
+    // mismatch. What this adds is the *positive* half, which the verdict above cannot
+    // carry — that the signer signed a statement about which certificate it used and this
+    // is that certificate — and the two refusals, which say the comparison was not made.
+    for binding in pdf_signature::signature::signing_certificate_bindings(cms) {
+        let attribute = binding.version().attribute_name();
+        notes.push(match binding {
+            SigningCertificateBinding::Matches { .. } => format!(
+                "that signature's {attribute} attribute names the certificate it was \
+                 checked under (§12.8.3.4.5 (a)); who issued that certificate, and \
+                 whether anyone should trust it, is the question this program does not \
+                 answer"
+            ),
+            SigningCertificateBinding::Differs { .. } => format!(
+                "that signature's {attribute} attribute names a different certificate \
+                 from the one it carries, which §12.8.3.4.5 (a) says makes it invalid"
+            ),
+            SigningCertificateBinding::Unreadable { ref error, .. } => format!(
+                "that signature states a {attribute} attribute this program could not \
+                 read ({error}), so §12.8.3.4.5 (a)'s comparison was not made"
+            ),
+            SigningCertificateBinding::CertificateNotDer { .. } => format!(
+                "that signature states a {attribute} attribute and its certificate is not \
+                 written in DER, so §12.8.3.4.5 (a)'s comparison was not made"
+            ),
+            SigningCertificateBinding::NoSignerCertificate { .. } => format!(
+                "that signature states a {attribute} attribute and carries no certificate \
+                 answering to its signer, so §12.8.3.4.5 (a)'s comparison was not made"
+            ),
+        });
     }
 }
 
