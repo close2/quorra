@@ -172,39 +172,48 @@ impl<'p> OntoPass<'p> {
         // A mappable buffer cannot be bound as storage, so the frame is copied into one that
         // can, put onto the backdrop there, and copied on: a second copy of the device's own,
         // which is what lets the host convert nothing.
-        let staged = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster readback onto"),
-            size,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let params = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster readback onto params"),
-            size: 32,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let staged = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster readback onto"),
+                size,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        );
+        let params = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster readback onto params"),
+                size: 32,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         queue.write_buffer(
             &params,
             0,
             &onto_params(backdrop, width, height, bytes_per_row),
         );
-        let group = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster readback onto"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: staged.as_entire_binding(),
-                },
-            ],
-        });
+        let group = crate::device_objects::bind_group(
+            gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster readback onto"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: staged.as_entire_binding(),
+                    },
+                ],
+            },
+        );
         Ok((
             Self {
                 staged,
@@ -273,12 +282,15 @@ pub(crate) fn copy_out(
         }
         None => (None, None),
     };
-    let buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("raster readback"),
-        size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
+    let buffer = crate::device_objects::buffer(
+        gpu,
+        &wgpu::BufferDescriptor {
+            label: Some("raster readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        },
+    );
     let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("raster readback copy"),
     });

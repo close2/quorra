@@ -332,14 +332,17 @@ impl SegmentArena {
             return;
         };
         let capacity = live.saturating_mul(4).next_power_of_two().max(1 << 20);
-        let compacted = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster segment arena"),
-            size: capacity,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let compacted = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster segment arena"),
+                size: capacity,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        );
         let mut ranges: Vec<(u32, u32, u32)> = self
             .entries
             .iter()
@@ -389,14 +392,17 @@ impl SegmentArena {
 
     fn grow(&mut self, gpu: &wgpu::Device, queue: &wgpu::Queue, needed: u64) {
         let capacity = needed.next_power_of_two().max(1 << 20);
-        let grown = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster segment arena"),
-            size: capacity,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let grown = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster segment arena"),
+                size: capacity,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        );
         if let Some(old) = self.buffer.take()
             && self.used > 0
         {
@@ -1061,12 +1067,15 @@ impl ComputePersist {
         max_frame_bytes: u64,
     ) -> Result<(), RenderError> {
         let capacity = Self::price(total, max_frame_bytes)?;
-        self.edges = Some(gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster compute edges"),
-            size: u64::from(capacity).saturating_mul(16).max(16),
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        }));
+        self.edges = Some(crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster compute edges"),
+                size: u64::from(capacity).saturating_mul(16).max(16),
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            },
+        ));
         self.capacity_edges = capacity;
         Ok(())
     }
@@ -1213,22 +1222,28 @@ pub(crate) fn dispatch_chain(
     let sized_by_its_count = persist.capacity_edges == 0;
     let record_bytes: Vec<u8> = records.iter().flat_map(|word| word.to_le_bytes()).collect();
     let storage = |label: &str, bytes: &[u8]| {
-        let buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: bytes.len().max(16) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buffer = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes.len().max(16) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         queue.write_buffer(&buffer, 0, bytes);
         buffer
     };
     let sized = |label: &str, bytes: u64, extra: wgpu::BufferUsages| {
-        gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: bytes.max(16),
-            usage: wgpu::BufferUsages::STORAGE | extra,
-            mapped_at_creation: false,
-        })
+        crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes.max(16),
+                usage: wgpu::BufferUsages::STORAGE | extra,
+                mapped_at_creation: false,
+            },
+        )
     };
     let tiles_buffer = storage("raster compute tiles", &record_bytes);
     let tile_count = compute.tiles.len() as u32;
@@ -1251,12 +1266,15 @@ pub(crate) fn dispatch_chain(
             .flat_map(|word| word.to_le_bytes())
             .collect()
     };
-    let params_buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("raster compute params"),
-        size: 16,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let params_buffer = crate::device_objects::buffer(
+        gpu,
+        &wgpu::BufferDescriptor {
+            label: Some("raster compute params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
     queue.write_buffer(&params_buffer, 0, &params(persist.capacity_edges));
     let flag = sized(
         "raster compute overflow flag",
@@ -1264,12 +1282,15 @@ pub(crate) fn dispatch_chain(
         wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
     );
     queue.write_buffer(&flag, 0, &[0u8; 4]);
-    let readback = gpu.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("raster compute overflow readback"),
-        size: 16,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let readback = crate::device_objects::buffer(
+        gpu,
+        &wgpu::BufferDescriptor {
+            label: Some("raster compute overflow readback"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
     // The count pass binds the offsets and edges slots to placeholders: the shader
     // touches neither under EMIT = false, and a bind group needs a buffer either way
     // — two of them, because one buffer bound read-only and read-write in a single
@@ -1300,19 +1321,22 @@ pub(crate) fn dispatch_chain(
                          offsets: &wgpu::Buffer,
                          edges: &wgpu::Buffer,
                          flag_slot: &wgpu::Buffer| {
-        gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster compute flatten"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                entry(0, arena_buffer),
-                entry(1, &tiles_buffer),
-                entry(2, &counts_buffer),
-                entry(3, offsets),
-                entry(4, edges),
-                entry(5, &params_buffer),
-                entry(6, flag_slot),
-            ],
-        })
+        crate::device_objects::bind_group(
+            gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster compute flatten"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    entry(0, arena_buffer),
+                    entry(1, &tiles_buffer),
+                    entry(2, &counts_buffer),
+                    entry(3, offsets),
+                    entry(4, edges),
+                    entry(5, &params_buffer),
+                    entry(6, flag_slot),
+                ],
+            },
+        )
     };
     let count_group = flatten_group(
         &pipelines.count,
@@ -1320,15 +1344,18 @@ pub(crate) fn dispatch_chain(
         &placeholder_write,
         &placeholder_flag,
     );
-    let scan_group = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("raster compute scan"),
-        layout: &pipelines.scan.get_bind_group_layout(0),
-        entries: &[
-            entry(0, &counts_buffer),
-            entry(1, &offsets_buffer),
-            entry(2, &params_buffer),
-        ],
-    });
+    let scan_group = crate::device_objects::bind_group(
+        gpu,
+        &wgpu::BindGroupDescriptor {
+            label: Some("raster compute scan"),
+            layout: &pipelines.scan.get_bind_group_layout(0),
+            entries: &[
+                entry(0, &counts_buffer),
+                entry(1, &offsets_buffer),
+                entry(2, &params_buffer),
+            ],
+        },
+    );
 
     // The whole chain, one submission, in pass order: count, scan, emit, deposit,
     // the image round-trip, and the eight bytes the end of the frame will read — two
@@ -1411,19 +1438,22 @@ pub(crate) fn dispatch_chain(
         .expect("grown before the emit")
         .clone();
     let emit_group = flatten_group(&pipelines.emit, &offsets_buffer, &edges_buffer, &flag);
-    let deposit_group = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("raster compute deposit"),
-        layout: &pipelines.deposit.get_bind_group_layout(0),
-        entries: &[
-            entry(0, &tiles_buffer),
-            entry(1, &offsets_buffer),
-            entry(2, &counts_buffer),
-            entry(3, &edges_buffer),
-            entry(4, &acc_buffer),
-            entry(5, &image),
-            entry(6, &params_buffer),
-        ],
-    });
+    let deposit_group = crate::device_objects::bind_group(
+        gpu,
+        &wgpu::BindGroupDescriptor {
+            label: Some("raster compute deposit"),
+            layout: &pipelines.deposit.get_bind_group_layout(0),
+            entries: &[
+                entry(0, &tiles_buffer),
+                entry(1, &offsets_buffer),
+                entry(2, &counts_buffer),
+                entry(3, &edges_buffer),
+                entry(4, &acc_buffer),
+                entry(5, &image),
+                entry(6, &params_buffer),
+            ],
+        },
+    );
     {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: None,

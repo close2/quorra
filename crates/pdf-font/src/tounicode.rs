@@ -154,6 +154,20 @@ impl From<crate::Code> for SourceCode {
 }
 
 /// One `beginbfrange` entry whose destination is a single scalar value.
+///
+/// ISO 32000-2 §9.10.3 states the range by the destination's *last byte*, not by its scalar
+/// value:
+///
+/// > In this case, the last byte of the string shall be incremented for each consecutive
+/// > code in the source code range.
+///
+/// and bounds it: "This ensures that the last byte of the string shall not be incremented past
+/// 255; otherwise, the result of mapping is undefined." Adding `code - low` to the scalar is the
+/// same arithmetic only while the last byte does not carry, so a span is stored with `high` cut
+/// to the last code whose byte stays at or below 255 ([`Span::defined_high`]) — the treatment
+/// [`ToUnicode::take_sequence_range`] gives a sequence destination (ADR 2972), so one sentence
+/// has one answer whatever the destination holds (ADR 8799). `<00> <02> <00FE>` therefore maps
+/// codes 0 and 1 and leaves code 2 unmapped rather than giving it U+0100.
 #[derive(Debug, Clone, Copy)]
 struct Span {
     /// The lowest code the span covers.
@@ -164,6 +178,20 @@ struct Span {
     first: u32,
     /// How many bytes the span's source codes were written in.
     length: u8,
+}
+
+impl Span {
+    /// The highest code of `low..=high` whose destination's last byte §9.10.3 defines: the last
+    /// byte of `target` plus `code - low` may not pass 255.
+    ///
+    /// Never below `low`, because a byte is at most 255. The codes cut off are the ones the clause
+    /// calls undefined, so leaving them unmapped is its answer rather than a repair.
+    fn defined_high(low: u32, high: u32, target: &[u8]) -> u32 {
+        // A scalar destination is never empty, so the `high` of an empty one is never asked.
+        target.last().map_or(high, |&last| {
+            high.min(low.saturating_add(u32::from(u8::MAX.saturating_sub(last))))
+        })
+    }
 }
 
 /// Maps character codes to the text they represent.
@@ -463,7 +491,7 @@ impl ToUnicode {
                             self.lengths |= 1 << length;
                             self.ranges.push(Span {
                                 low,
-                                high,
+                                high: Span::defined_high(low, high, target),
                                 first,
                                 length,
                             });
@@ -1152,7 +1180,7 @@ mod states_tests {
 
 #[cfg(test)]
 mod code_length_tests {
-    use super::{SourceCode, ToUnicode};
+    use super::{Mapping, SourceCode, ToUnicode};
 
     fn sized(value: u32, length: u8) -> SourceCode {
         SourceCode {
@@ -1231,5 +1259,33 @@ mod code_length_tests {
         assert_eq!(text(&map, sized(1, 1)).as_deref(), Some("f\u{fe}"));
         assert_eq!(text(&map, sized(2, 1)).as_deref(), Some("f\u{ff}"));
         assert_eq!(text(&map, sized(3, 1)), None);
+    }
+
+    /// §9.10.3's one sentence, one answer: a scalar destination stops where a sequence does.
+    ///
+    /// `<00FE>` is one scalar and is stored as a span; `<006600FE>` is a sequence and goes
+    /// through [`ToUnicode::take_sequence_range`]. Both last bytes start at 0xFE, so both ranges
+    /// define two codes and leave the third, whose last byte would pass 255, unmapped — and the
+    /// span's mappings, as [`ToUnicode::mappings`] lists them, end there too.
+    #[test]
+    fn a_scalar_destination_stops_at_255_as_a_sequence_does() {
+        let scalar = ToUnicode::parse(b"1 beginbfrange <00> <02> <00FE> endbfrange");
+        let sequence = ToUnicode::parse(b"1 beginbfrange <00> <02> <006600FE> endbfrange");
+        assert_eq!(text(&scalar, sized(0, 1)).as_deref(), Some("\u{fe}"));
+        assert_eq!(text(&scalar, sized(1, 1)).as_deref(), Some("\u{ff}"));
+        for code in 0..=2 {
+            assert_eq!(
+                text(&scalar, sized(code, 1)).is_some(),
+                text(&sequence, sized(code, 1)).is_some(),
+                "code {code}"
+            );
+        }
+        assert_eq!(text(&scalar, sized(2, 1)), None);
+        assert!(!scalar.states(sized(2, 1)));
+        assert!(
+            scalar
+                .mappings()
+                .all(|mapping| !matches!(mapping, Mapping::Span { high, .. } if high > 1))
+        );
     }
 }

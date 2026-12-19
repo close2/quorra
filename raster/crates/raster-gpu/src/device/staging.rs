@@ -215,12 +215,15 @@ impl Device {
             if data.is_empty() {
                 None
             } else {
-                let buffer = self.gpu.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size: data.len() as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
+                let buffer = crate::device_objects::buffer(
+                    &self.gpu,
+                    &wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size: data.len() as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    },
+                );
                 self.queue.write_buffer(&buffer, 0, data);
                 Some(buffer)
             }
@@ -320,20 +323,23 @@ impl Device {
             // (ADR 0080), so the sheet is a copy source as well as a destination.
             usage |= wgpu::TextureUsages::COPY_SRC;
         }
-        let texture = self.gpu.create_texture(&wgpu::TextureDescriptor {
-            label: Some("raster scratch coverage"),
-            size: wgpu::Extent3d {
-                width: scratch.width,
-                height: scratch.height,
-                depth_or_array_layers: 1,
+        let texture = crate::device_objects::texture(
+            &self.gpu,
+            &wgpu::TextureDescriptor {
+                label: Some("raster scratch coverage"),
+                size: wgpu::Extent3d {
+                    width: scratch.width,
+                    height: scratch.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage,
-            view_formats: &[],
-        });
+        );
         if !scratch.data.is_empty() {
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -377,20 +383,23 @@ impl Device {
         }
         let (atlas_w, atlas_h) = self.atlas.dimensions();
         let (texture, _) = self.atlas_texture.get_or_insert_with(|| {
-            let texture = self.gpu.create_texture(&wgpu::TextureDescriptor {
-                label: Some("raster glyph atlas"),
-                size: wgpu::Extent3d {
-                    width: atlas_w,
-                    height: atlas_h,
-                    depth_or_array_layers: 1,
+            let texture = crate::device_objects::texture(
+                &self.gpu,
+                &wgpu::TextureDescriptor {
+                    label: Some("raster glyph atlas"),
+                    size: wgpu::Extent3d {
+                        width: atlas_w,
+                        height: atlas_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
                 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
+            );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             (texture, view)
         });

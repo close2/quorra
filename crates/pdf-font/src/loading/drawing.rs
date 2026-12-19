@@ -509,6 +509,21 @@ impl LoadedFont {
     /// (`doc/todo/_scan-conversion.md`). [`Target::Mono`] and [`Engine::Interpreter`] are the
     /// combination [`OutlineGlyphCollection::require_interpreter`]'s own documentation
     /// prescribes for this family.
+    ///
+    /// **The bound the programs run under is the dependency's, and it is stated here because no
+    /// argument passes one** (principle 3; ADR 8800). Any document reaches this interpreter, since
+    /// the family is decided by the face's name. `skrifa` 0.47 ends every run of `fpgm`, `prep`
+    /// or a glyph's program at 1 000 000 instructions, at 32 nested calls, and — for `fpgm` and
+    /// `prep` — at `300 + 22 × (cvt entries)` backward jumps or loop-call iterations (a glyph's
+    /// run takes its count from its points instead), and refuses a jump that would loop in place; each is
+    /// a typed error, so a hostile program is refused by name and drawn from its stated outline.
+    /// Its memory is sized by `maxp`'s sixteen-bit counts and the `cvt` table's length, both
+    /// bounded by the program's own bytes. The bound is per run, not per page: a page that shows
+    /// many glyphs, each with a long program, spends time once per glyph, because an outline is
+    /// built once per font and kept — and a page's time is spent rather than refused, stopping it
+    /// being the person's (ADR 0657), the position `pdf-model`'s list budget states. The tests
+    /// beside `instructed_sfnt` plant a program at each edge, so a bump that moves one fails
+    /// there, as `cff`'s operation budget is held for `read-fonts` (ADR 2572).
     fn hinting(&self, glyphs: &OutlineGlyphCollection) -> Option<&Hinting> {
         self.hinting
             .get_or_init(|| {

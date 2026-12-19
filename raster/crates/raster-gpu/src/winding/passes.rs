@@ -41,17 +41,20 @@ impl WindingTexture {
             Some(held) if held.0.width >= extent.width && held.0.height >= extent.height => held,
             outgrown => {
                 let size = covering(outgrown.as_ref().map(|(size, _, _)| *size), extent);
-                let texture = gpu.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("raster winding"),
-                    size,
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: WINDING_FORMAT,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                });
+                let texture = crate::device_objects::texture(
+                    gpu,
+                    &wgpu::TextureDescriptor {
+                        label: Some("raster winding"),
+                        size,
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: WINDING_FORMAT,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING
+                            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    },
+                );
                 let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                 (size, texture, view)
             }

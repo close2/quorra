@@ -140,7 +140,11 @@ composite font's registered collection (ADR 8709).
   entries of an optional glyph index. For an embedded Type 1 or bare CFF program it is built by
   `crates/pdf-font/src/name_keyed.rs::simple_code_table`, through §9.6.5.2's glyph names; for a
   TrueType program by `crates/pdf-font/src/truetype.rs::truetype_code_table`, through §9.6.5.4's
-  choice of `cmap` subtable and the tiers past it that ADR 1943 states as this tree's own. A code
+  choice of `cmap` subtable and the tiers past it that ADR 1943 states as this tree's own. For a
+  name a `/Differences` array gives, the `(3, 1)` subtable is asked only if the name is a row of
+  the Adobe Glyph List or Table D.6 (`encoding::is_listed`); a name the lists do not map — `o.sc`,
+  or `uni0041`, whose character the List Specification only derives — goes to `post` first, and the
+  derivation is the last recovery (`truetype.rs::named_glyph`, ADR 8797). A code
   the table does not answer reaches no glyph — the code is never used as a glyph index by default.
 - **For the running example there is no program**, and the table is built against a face this tree
   carries: `crates/pdf-font/src/substituted.rs::substitute_code_table` turns each name of
@@ -212,7 +216,7 @@ flowchart TD
 `crates/pdf-font/src/glyph_names.rs`, `crates/pdf-font/src/loading/drawing.rs`,
 `crates/pdf-font/src/loading/substitution.rs`,
 `crates/pdf-model/src/content/text/show.rs`, `crates/pdf-model/src/content/font.rs`,
-`crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067 and 8709.
+`crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067, 8709 and 8797.
 Redraw it when the code-to-glyph decision stops being taken once at load, or when a standard 14
 name starts being answered from the machine in more than the one case above.
 
@@ -240,7 +244,9 @@ name starts being answered from the machine in more than the one case above.
   0727's hint-reliant family alone is drawn through a
   hinting instance (`hinting`, a `OnceLock`, built only for such a face), and a hinted draw that
   fails is drawn again unhinted and recorded, glyph and interpreter's reason, so that stage 3's
-  report can say it (ADR 3894).
+  report can say it (ADR 3894). The interpreter runs under `skrifa`'s own bounds — a million
+  instructions, 32 nested calls, a cap on backward jumps — stated on `hinting` and held at their
+  edges by tests, not by an argument of ours (ADR 8800).
 
 **Each point is the one the charstring states.** `read-fonts`' own drawing keeps a Type 1 or CFF
 point only in whole units, rounded down, before any matrix; every one of the three routes above
@@ -329,7 +335,7 @@ flowchart TD
 `crates/pdf-font/src/charstring_points.rs`, `crates/pdf-font/src/embed/reach.rs`,
 `crates/pdf-font/src/loading.rs`, `crates/pdf-font/src/metrics.rs`,
 `crates/pdf-font/src/substituted.rs`, `crates/pdf-font/src/cff_budget_tests.rs`, the `read-fonts`
-and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710, 7806, 7813 and 7837. Redraw it when a program kind gains an evaluator of this tree's
+and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710, 7806, 7813, 7837 and 8800. Redraw it when a program kind gains an evaluator of this tree's
 own, when the budget stops being the evaluator's, or when a substitute stops being re-wound.
 
 ## Stage 3 — the outline is kept, and a refused glyph is said out loud (`pdf-font`, `pdf-model`)
@@ -493,7 +499,8 @@ widths given in the font program.").
 
 **The pen moves, and the glyph is placed, in `pdf-model`.** §9.4.4 gives the displacement; for
 horizontal writing `crates/pdf-model/src/content/text/placement.rs::advance_step` computes it as
-the advance times the font size, plus `Tc`, plus `Tw` where the code is the single-byte 32, all
+the advance times the font size, plus `Tc`, plus `Tw` where the code is a single-byte 32 the font's codespace holds (`Code::takes_word_spacing`;
+a one-byte 32 that §9.7.6.3's recovery returned is not one, ADR 8798), all
 times `Th`, and `advance_past` in `show.rs` applies it to the text matrix after the glyph is drawn.
 Before it is drawn, `glyph_to_text` builds the matrix that takes the em-sized outline into text
 space — the size times the horizontal scale across, the size up, the rise — and the glyph's
@@ -534,7 +541,7 @@ flowchart TD
 `crates/pdf-model/src/content/text/placement.rs`, `crates/pdf-model/src/content/text/show.rs`,
 `crates/pdf-font/src/loading/glyphs.rs`, `crates/pdf-font/src/loading/opening.rs`,
 `crates/pdf-font/src/loading.rs`, ADR 0007, ADR 2146, ADR 2687, ADR 2898, ADR 2942, ADR 3046, ADR 6261, ADR 6280 and
-ADR 6021, which says why no file of the PDF/A crates is named here, and ADR 8709. Redraw it when the advance stops being a table built at load, when the order of the width
+ADR 6021, which says why no file of the PDF/A crates is named here, ADR 8709 and ADR 8798. Redraw it when the advance stops being a table built at load, when the order of the width
 sources changes, or when `LoadedFont::program_advance` starts being read by layout.
 
 ## Stage 5 — a fill or a stroke in the display list, and three rasterisers (`pdf-model`, `pdf-render`, the backends)

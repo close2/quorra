@@ -771,6 +771,10 @@ pub(super) fn unpack_matted_eight_bit_device(
             _ => {}
         }
     };
+    // Rows divide across the pool, and no floor is wanted: an image reaches this route only at
+    // [`MATTE_TABLE_FLOOR`] pixels or more, and at that floor, 256 × 256 RGB, the pool's four
+    // threads took 0.54 ms against 0.92 ms on one; at 2048 × 2048, 24 ms against 63 ms (the
+    // fastest of 61 runs on a loaded machine; ADR 8801). `invert_matte_in_place` shares the reason.
     out.par_chunks_exact_mut(pixel_row)
         .enumerate()
         .for_each(|(y, pixels)| fill(y, pixels));

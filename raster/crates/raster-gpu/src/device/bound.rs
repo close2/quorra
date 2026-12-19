@@ -87,22 +87,26 @@ impl Device {
         viewport: &Viewport<'_>,
     ) -> Result<Bound<'a>, RenderError> {
         match into {
-            Target::Readback | Target::ReadbackOnto(_) => Ok(Bound::Owned(
-                self.gpu.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("raster readback target"),
-                    size: wgpu::Extent3d {
-                        width: viewport.width,
-                        height: viewport.height,
-                        depth_or_array_layers: 1,
+            Target::Readback | Target::ReadbackOnto(_) => {
+                Ok(Bound::Owned(crate::device_objects::texture(
+                    &self.gpu,
+                    &wgpu::TextureDescriptor {
+                        label: Some("raster readback target"),
+                        size: wgpu::Extent3d {
+                            width: viewport.width,
+                            height: viewport.height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: WARM_FORMAT,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
                     },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: WARM_FORMAT,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                }),
-            )),
+                )))
+            }
             Target::Texture(texture) => {
                 Self::validate_texture(texture, viewport)?;
                 Ok(Bound::Borrowed(texture))

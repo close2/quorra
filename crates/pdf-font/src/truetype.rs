@@ -459,31 +459,31 @@ fn named_glyph(
     // > name shall be looked up in the font program's "post" table (if one is present) and
     // > the associated glyph description shall be used.
     //
-    // Those are two *lists*, and **no entry in either contains a FULL STOP**. A name like
-    // `o.sc` is therefore one the lists do not map, and the sentence above is what applies
-    // to it. What `read_fonts::ps::agl::name_to_char` implements is the wider *Adobe Glyph
-    // List Specification*, whose algorithm for an unlisted name strips everything after the
-    // first period — so it answers `o` for `o.sc`, which is a real letter and hides the
-    // clause's own next step behind it.
+    // Those are two *lists*. A name that is not a row of them is one "the glyph name cannot be
+    // mapped as specified", and the sentence above is what applies to it: `post` first. What
+    // `read_fonts::ps::agl::name_to_char` implements is the wider *Adobe Glyph List
+    // Specification*, which also derives a character from an unlisted name — the `uniXXXX` and
+    // `uXXXX[XX]` forms, and a name with a period stripped to what precedes it (`o.sc` → `o`).
+    // No derivation is a list entry, so each waits below `post` with every other unlisted
+    // name; [`encoding::is_listed`] is the test for a row, and it sets the derived shapes aside.
     //
-    // `issue215.pdf` is the witness and it settles the reading three times over: its
-    // `/Differences` name eleven small-capital variants, `o.sc` through `n.sc`; its `post`
-    // table names all eleven; its `/ToUnicode` maps them to U+F76F and neighbours, the
-    // private-use block Adobe assigns to small capitals — so the *producer* says small
-    // capitals. We drew `openmagazin` in lower case where four references draw small caps.
-    let unlisted = glyph_name.contains('.');
-    let listed_route = (!unlisted).then(|| through_character(glyph_name)).flatten();
+    // `issue215.pdf` is the witness for the period: its `/Differences` name eleven small-capital
+    // variants, `o.sc` through `n.sc`; its `post` table names all eleven; its `/ToUnicode` maps
+    // them to U+F76F and neighbours, the private-use block Adobe assigns to small capitals — so
+    // the *producer* says small capitals, which only the `post` route draws.
+    let listed = encoding::is_listed(glyph_name);
+    let listed_route = listed.then(|| through_character(glyph_name)).flatten();
 
     listed_route
         .and_then(narrow_glyph)
         .or_else(|| post.glyph(glyph_name))
         .or_else(|| charset.and_then(|charset| charset.by_name.get(glyph_name).copied()))
         // Last, and only for a name the lists do not hold: the specification's algorithmic
-        // form. A font with no `post` entry for `o.sc` states nothing better than "an o",
-        // and drawing one beats drawing nothing — but it is a recovery rather than the
-        // clause's route, which is why it sits below `post` rather than above it.
+        // forms. A font with no `post` entry for `o.sc` or `uni0041` states nothing better than
+        // the character the name derives, and drawing it beats drawing nothing — but it is a
+        // recovery rather than the clause's route, which is why it sits below `post`.
         .or_else(|| {
-            unlisted
+            (!listed)
                 .then(|| through_character(glyph_name))
                 .flatten()
                 .and_then(narrow_glyph)
@@ -1359,6 +1359,34 @@ pub(crate) mod truetype_encoding_tests {
             named_glyph(&PostNames::new(&font), &subtables, None, "o.alt"),
             Some(1)
         );
+    }
+
+    /// A name the Adobe Glyph List Specification *derives* a character from, rather than lists,
+    /// is one the lists cannot map, so the `post` table decides before the derivation.
+    ///
+    /// §9.6.5.4 names two lists and then sends a name they cannot map to `post`. `uni0041` is
+    /// in neither list: the specification's algorithm derives U+0041 from its shape. The fixture
+    /// puts both answers in reach — the (3, 1) subtable holds U+0041 at glyph 5 and the `post`
+    /// table names glyph 7 `uni0041` — so the clause's order is glyph 7. The `u` form is the same
+    /// rule, and the derivation still answers a name the program does not carry.
+    #[test]
+    fn a_derived_glyph_name_reaches_the_post_table_before_its_derived_character() {
+        let data = sfnt(&[
+            (*b"cmap", cmap(3, 1, 0x0041, &[5])),
+            (*b"post", post(GLYPH, "uni0041")),
+        ]);
+        let font = FontRef::new(&data).expect("readable");
+        let subtables = Subtables::read(&font);
+        let names = PostNames::new(&font);
+
+        assert_eq!(
+            named_glyph(&names, &subtables, None, "uni0041"),
+            Some(GLYPH)
+        );
+        // A listed name still takes the clause's first route.
+        assert_eq!(named_glyph(&names, &subtables, None, "A"), Some(5));
+        // A derived name the program does not carry falls back to the derivation.
+        assert_eq!(named_glyph(&names, &subtables, None, "u0041"), Some(5));
     }
 
     /// The mapping of this processor's choosing reaches a subtable §9.6.5.4 never names.

@@ -127,14 +127,17 @@ fn globals_bind_group(
         &to_bytes(&globals_lanes(sheet, offset, channel, pane)),
         wgpu::BufferUsages::UNIFORM,
     );
-    gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("raster winding globals"),
-        layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: buffer.as_entire_binding(),
-        }],
-    })
+    crate::device_objects::bind_group(
+        gpu,
+        &wgpu::BindGroupDescriptor {
+            label: Some("raster winding globals"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        },
+    )
 }
 
 /// The twelve `f32` lanes of `winding.wgsl`'s `Globals`, in its order.
@@ -174,12 +177,15 @@ fn create_buffer(
     usage: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
     let size = (data.len() as u64).max(4);
-    let buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size,
-        usage: usage | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let buffer = crate::device_objects::buffer(
+        gpu,
+        &wgpu::BufferDescriptor {
+            label: Some(label),
+            size,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
     if !data.is_empty() {
         queue.write_buffer(&buffer, 0, data);
     }

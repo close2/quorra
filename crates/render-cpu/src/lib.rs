@@ -58,15 +58,13 @@ mod surface;
 mod thin_segment;
 pub mod video;
 
-use rayon::iter::{IndexedParallelIterator as _, ParallelIterator as _};
-use rayon::slice::ParallelSliceMut as _;
 use std::sync::Arc;
 
 pub use area::{UnionCondition, UnionDecline};
 pub use glimpse::{Finished, Glance, Glimpse, Underway};
 pub use image::centres::{DeviceSamples, unsmoothed_on_device};
 pub use strips::MAX_STRIPS;
-use strips::{PIXEL_PASS_ROWS, drawn_row_by_row, plan_strips};
+use strips::{drawn_row_by_row, plan_strips};
 pub use stroke::folding_stroke_outline;
 pub use surface::Shown;
 use surface::Surface;
@@ -685,44 +683,9 @@ impl CpuRasterizer {
         // §11.4.7's page group is isolated, so the medium's colour is composited with the
         // finished page rather than being the backdrop its blend modes saw. Before the
         // conversion below, because `tiny-skia`'s pixels are premultiplied here and that is
-        // where the composite is exact.
-        //
-        // **Where 𝑊 stops is §14.11.2.1's page boundary and not the target's edge**, which is
-        // the whole of `page_area`: a target that *is* its page takes one colour everywhere and
-        // is unchanged by the distinction, and a window takes the surround wherever no page
-        // lies. See `pdf_render::medium` for which of the two colours the standard states.
-        //
-        // Both this and the conversion below are per-pixel and independent, so they are run
-        // across the same rows the strips used. **They are not an afterthought**: on a
-        // 1192×1684 page they were together a third of what was left after the drawing was
-        // divided, and a serial third is a 3× ceiling however many strips the page grants.
-        // Splitting a per-pixel pass changes no byte, which is why it needs no rule of its
-        // own.
-        let stride = (target.width as usize).saturating_mul(4).max(4);
-        let area = pdf_render::page_area(list, target);
-        // §14.11.2.1's clip, where the target is larger than the region the page's contents
-        // stop at — a window, which shows ground beside the page and the next page of a column
-        // where a page-sized raster showed neither. `None` for every page-sized target, which
-        // is what leaves every gate in this tree byte for byte where it was.
-        let crop = pdf_render::crop_area(list, target);
-        let medium = self.medium;
-        pixmap
-            .data_mut()
-            .par_chunks_mut(stride.saturating_mul(PIXEL_PASS_ROWS))
-            .enumerate()
-            .for_each(|(chunk, rows)| {
-                // Which row of the target this chunk starts at — the one thing a split pass
-                // has to know that a whole-target one does not.
-                let first =
-                    u32::try_from(chunk.saturating_mul(PIXEL_PASS_ROWS)).unwrap_or(u32::MAX);
-                // The page's own ink first and the medium under it second: the crop is about
-                // what the *page* may show, and running it after the composite would cut the
-                // colours a window puts beside the page instead.
-                if let Some(crop) = crop {
-                    pdf_render::crop_to_page(rows, target.width, first, crop);
-                }
-                pdf_render::impose_within(rows, target.width, first, area, medium);
-            });
+        // where the composite is exact. `strips::finish_rows` holds the crop, the medium and
+        // the rows they are divided across.
+        strips::finish_rows(pixmap.data_mut(), list, target, self.medium);
 
         let mut data = pixmap.take_demultiplied();
 

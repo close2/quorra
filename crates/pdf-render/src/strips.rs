@@ -1092,7 +1092,10 @@ impl<'a> StripInputs<'a> {
     /// [`replay_ratio`] of the list's extents under `boundaries`, counted on the pool.
     ///
     /// Serially it was about 470 M of the 5 964 M instructions of one plan of the owner's witness
-    /// (ADR 1882 §1); the time this pool count saves on its own is **unmeasured**.
+    /// (ADR 1882 §1). On a 40 000-command page read in ten pieces it took 454 µs on the pool's
+    /// four threads against 788 µs on one (the fastest of 61 runs on a loaded machine; ADR 8801);
+    /// a list under `LEAST_PIECE` commands is read in one piece, which rayon runs on the calling
+    /// thread as it runs any single item, so no floor beyond that one is wanted.
     #[must_use]
     pub fn replay_ratio(&self, boundaries: &[u32]) -> f64 {
         let (touches, commands) = self

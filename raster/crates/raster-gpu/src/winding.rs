@@ -132,14 +132,17 @@ pub(crate) fn render_into(
     let (resolve_pipeline, _) =
         pipelines.get(Kind::WindingResolve, wgpu::TextureFormat::R8Unorm)?;
     let texture_layout = pipelines.sampled_layout();
-    let winding_source = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("raster winding source"),
-        layout: &texture_layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(&winding_view),
-        }],
-    });
+    let winding_source = crate::device_objects::bind_group(
+        gpu,
+        &wgpu::BindGroupDescriptor {
+            label: Some("raster winding source"),
+            layout: &texture_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&winding_view),
+            }],
+        },
+    );
 
     let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("raster coverage"),
@@ -212,22 +215,25 @@ mod tests {
             ..Sheet::default()
         };
         sheet.push_tile([0.0, 0.0, SIDE as f32, SIDE as f32], even_odd, &vertices);
-        let texture = gpu.create_texture(&wgpu::TextureDescriptor {
-            label: Some("winding test sheet"),
-            size: wgpu::Extent3d {
-                width: SIDE,
-                height: SIDE,
-                depth_or_array_layers: 1,
+        let texture = crate::device_objects::texture(
+            gpu,
+            &wgpu::TextureDescriptor {
+                label: Some("winding test sheet"),
+                size: wgpu::Extent3d {
+                    width: SIDE,
+                    height: SIDE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut reuse = super::WindingTexture::default();
         render_into(
@@ -246,12 +252,15 @@ mod tests {
         // Copy out, 256-aligned as wgpu requires, and drop the padding.
         let row = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded = SIDE.next_multiple_of(row);
-        let buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("winding test readback"),
-            size: u64::from(padded) * u64::from(SIDE),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buffer = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("winding test readback"),
+                size: u64::from(padded) * u64::from(SIDE),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            },
+        );
         let mut encoder =
             gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         encoder.copy_texture_to_buffer(

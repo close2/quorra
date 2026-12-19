@@ -47,33 +47,39 @@ impl Executor<'_> {
     ) -> wgpu::BindGroup {
         let (gpu, _) = self.device.wgpu();
         let bytes = uniform_bytes(op, self.region, mask.1);
-        let uniform = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster function params"),
-            size: bytes.len() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster function params"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         let (_, queue) = self.device.wgpu();
         queue.write_buffer(&uniform, 0, &bytes);
         let layout = self.device.pipelines().function_layout();
-        gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster function"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(scratch),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(mask.0),
-                },
-            ],
-        })
+        crate::device_objects::bind_group(
+            gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster function"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(scratch),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(mask.0),
+                    },
+                ],
+            },
+        )
     }
 
     /// The generated pipelines this op draws with — one for an ordinary mark, the

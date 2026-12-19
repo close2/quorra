@@ -340,6 +340,9 @@ pub(super) fn opacity_multiplied_in_place(image: &mut Image, mask: MaskSamples<'
     };
     let (pixels, _) = data.as_chunks_mut::<4>();
     let above = mask.data;
+    // [`band_pixels`]' floor was measured on colour conversion, and holds for this cheaper pass
+    // too: at the floor, 512 × 512, the pool's four threads took 378 µs against 475 µs on one; at
+    // 2048 × 2048, 6.9 ms against 9.4 ms (the fastest of 61 runs on a loaded machine; ADR 8801).
     match band_pixels(pixels.len()) {
         Some(band) => pixels
             .par_chunks_mut(band)

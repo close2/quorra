@@ -49,10 +49,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rayon::iter::{
-    IndexedParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _,
-};
-use rayon::slice::ParallelSliceMut as _;
+use rayon::iter::{IntoParallelRefMutIterator as _, ParallelIterator as _};
 
 use pdf_render::{DisplayList, MarkBounds, Raster, RasterFormat, Selection, TargetSpec};
 
@@ -643,7 +640,7 @@ impl Underway {
     pub fn look(&self) -> Option<Raster> {
         let tables = self.tables.as_ref().filter(|_| self.stopped.is_none())?;
         let mut copy = self.joined()?;
-        finish_rows(copy.data_mut(), tables, self.target, self.rasterizer.medium);
+        crate::strips::finish_rows(copy.data_mut(), tables, self.target, self.rasterizer.medium);
         Some(raster_of(copy, self.target))
     }
 
@@ -688,7 +685,7 @@ impl Underway {
             _ => self.joined(),
         }
         .ok_or("the finished target could not be allocated")?;
-        finish_rows(whole.data_mut(), list, self.target, self.rasterizer.medium);
+        crate::strips::finish_rows(whole.data_mut(), list, self.target, self.rasterizer.medium);
         Ok(Finished {
             raster: raster_of(whole, self.target),
             declined,
@@ -699,33 +696,6 @@ impl Underway {
         self.stopped = Some(reason);
         false
     }
-}
-
-/// The per-pixel passes `CpuRasterizer::rasterize` ends a page with on a list this module
-/// admits — §14.11.2.1's crop, then §11.4.7's medium under the marks — over the whole target.
-///
-/// Split by rows on the pool as the whole draw splits them; a per-pixel pass is the same bytes
-/// either way, which is the rule that lets the whole draw split it.
-fn finish_rows(
-    premultiplied: &mut [u8],
-    list: &DisplayList,
-    target: TargetSpec,
-    medium: pdf_render::Medium,
-) {
-    let crop = pdf_render::crop_area(list, target);
-    let area = pdf_render::page_area(list, target);
-    let stride = (target.width as usize).saturating_mul(4).max(4);
-    premultiplied
-        .par_chunks_mut(stride.saturating_mul(crate::strips::PIXEL_PASS_ROWS))
-        .enumerate()
-        .for_each(|(chunk, rows)| {
-            let first = u32::try_from(chunk.saturating_mul(crate::strips::PIXEL_PASS_ROWS))
-                .unwrap_or(u32::MAX);
-            if let Some(crop) = crop {
-                pdf_render::crop_to_page(rows, target.width, first, crop);
-            }
-            pdf_render::impose_within(rows, target.width, first, area, medium);
-        });
 }
 
 /// A finished pixmap as the [`Raster`] every backend hands over: straight alpha, by

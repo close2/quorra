@@ -5,7 +5,8 @@
 //! to the byte (ADR 0139); the planner reads the list on the pool and decides the cut on one
 //! thread (ADR 1882).
 
-use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, ParallelIterator as _};
+use rayon::slice::ParallelSliceMut as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -44,6 +45,68 @@ const MAX_REPLAY: f64 = 1.25;
 /// Large enough that a page under this many rows is done on one thread, which is where the
 /// scheduling would cost more than the work.
 pub(crate) const PIXEL_PASS_ROWS: usize = 64;
+
+/// The fewest target pixels [`finish_rows`] divides across the pool; below it the pass runs on the
+/// calling thread (ADR 8801).
+///
+/// Measured on the pass itself over an empty list, the pool's four threads against a one-thread
+/// pool, the fastest of 61 runs on a loaded machine: 128 × 128 took 26 µs on the pool and 11 µs
+/// on one thread; 300 × 424 (127 200 pixels) 69–81 µs against 80–88 µs, the crossing; 600 × 848
+/// 143–190 µs against 309–342 µs; 1192 × 1684 0.70 ms against 2.2 ms. A target under
+/// [`PIXEL_PASS_ROWS`] rows is one chunk, which rayon runs on the calling thread anyway.
+pub(crate) const PIXEL_PASS_POOL_PIXELS: usize = 1 << 17;
+
+/// The per-pixel passes a page ends with — §14.11.2.1's crop, then §11.4.7's medium under the
+/// marks — over the whole of a premultiplied target, `CpuRasterizer::rasterize`'s and
+/// `glimpse`'s alike.
+///
+/// Both are per-pixel and independent, so on a target of [`PIXEL_PASS_POOL_PIXELS`] or more they
+/// are run across the same rows the strips used. **They are not an afterthought**: on a 1192×1684
+/// page they were together a third of what was left after the drawing was divided, and a serial
+/// third is a 3× ceiling however many strips the page grants. Splitting a per-pixel pass changes
+/// no byte, which is why it needs no rule of its own, and why the floor below which it is not
+/// split changes none either.
+///
+/// **Where 𝑊 stops is §14.11.2.1's page boundary and not the target's edge**, which is the whole
+/// of `page_area`: a target that *is* its page takes one colour everywhere and is unchanged by the
+/// distinction, and a window takes the surround wherever no page lies. See `pdf_render::medium`
+/// for which of the two colours the standard states. The crop applies only where the target is
+/// larger than the region the page's contents stop at — a window — and is `None` for every
+/// page-sized target.
+pub(crate) fn finish_rows(
+    premultiplied: &mut [u8],
+    list: &DisplayList,
+    target: TargetSpec,
+    medium: pdf_render::Medium,
+) {
+    let crop = pdf_render::crop_area(list, target);
+    let area = pdf_render::page_area(list, target);
+    let stride = (target.width as usize).saturating_mul(4).max(4);
+    let chunk_bytes = stride.saturating_mul(PIXEL_PASS_ROWS);
+    let pass = |(chunk, rows): (usize, &mut [u8])| {
+        // Which row of the target this chunk starts at — the one thing a split pass has to know
+        // that a whole-target one does not.
+        let first = u32::try_from(chunk.saturating_mul(PIXEL_PASS_ROWS)).unwrap_or(u32::MAX);
+        // The page's own ink first and the medium under it second: the crop is about what the
+        // *page* may show, and running it after the composite would cut the colours a window
+        // puts beside the page instead.
+        if let Some(crop) = crop {
+            pdf_render::crop_to_page(rows, target.width, first, crop);
+        }
+        pdf_render::impose_within(rows, target.width, first, area, medium);
+    };
+    if premultiplied.len() / 4 < PIXEL_PASS_POOL_PIXELS {
+        premultiplied
+            .chunks_mut(chunk_bytes)
+            .enumerate()
+            .for_each(pass);
+    } else {
+        premultiplied
+            .par_chunks_mut(chunk_bytes)
+            .enumerate()
+            .for_each(pass);
+    }
+}
 
 /// Fewest rows a strip may have, below which the target is drawn serially.
 ///

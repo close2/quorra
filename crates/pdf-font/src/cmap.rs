@@ -147,9 +147,15 @@ impl Code {
     /// The rule is about the code's *encoded length*, which is why that length is carried
     /// here rather than answered per font: an embedded `CMap` may define codes of several
     /// lengths in one font, and four of the corpus's do.
+    ///
+    /// A code §9.7.6.3's recovery returns is not one the `CMap` *defines*: the clause calls it
+    /// invalid, its bytes being ones that "do not match any codespace range", and
+    /// only its length comes from the best partial match. A one-byte 0x20
+    /// recovered that way is therefore not "code 32 as a single-byte code", and takes no word
+    /// spacing. A simple font's code is always in its codespace ([`Code::single_byte`]).
     #[must_use]
     pub const fn takes_word_spacing(self) -> bool {
-        self.length == 1 && self.value == 32
+        self.in_codespace && self.length == 1 && self.value == 32
     }
 }
 
@@ -1462,6 +1468,27 @@ mod tests {
                 .takes_word_spacing(),
             "Identity-H's codes are all two bytes"
         );
+    }
+
+    /// §9.3.3's "a composite font that defines code 32 as a single-byte code": a one-byte 0x20
+    /// that §9.7.6.3's recovery returns is an invalid code, which the `CMap` does not define, so
+    /// it takes no word spacing.
+    ///
+    /// The codespace is `<00> <1F>` and `<8000> <FFFF>`: 0x20 matches no first byte, so rule a)
+    /// chooses the shortest range and returns one byte of value 32 outside every range.
+    #[test]
+    fn a_recovered_one_byte_code_32_takes_no_word_spacing() {
+        let map = CMap::parse(
+            b"2 begincodespacerange <00> <1F> <8000> <FFFF> endcodespacerange
+              1 begincidrange <00> <1F> 0 endcidrange",
+            None,
+        );
+        let code = map.next_code(b"\x20");
+        assert_eq!(
+            (code.value(), code.length(), code.in_codespace()),
+            (32, 1, false)
+        );
+        assert!(!code.takes_word_spacing());
     }
 
     /// §9.7.5.4 c) forbids `bfchar` in an `Encoding` `CMap` and §9.7.6.2 names it among the

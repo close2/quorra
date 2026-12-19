@@ -2633,6 +2633,109 @@ mod simple_font_subtype_tests {
         assert!(logged(&document).is_empty(), "{:?}", logged(&document));
     }
 
+    /// Whether a hint-reliant font whose `fpgm` is `fpgm` is refused by the interpreter, by name.
+    ///
+    /// Refused means drawn from its stated outline — the square's top at 0.4 em — with
+    /// `font/truetype-instructions-unstarted` logged; run means drawn and nothing logged. Either
+    /// way the load and the drawing return, which is what each caller below is about.
+    fn hint_program_refused(fpgm: &[u8]) -> bool {
+        let (document, dict) = crate::fixture::symbolic_font_with_binary_program(
+            "TrueType",
+            &instructed_sfnt("DFKai-SB", fpgm),
+        );
+        let top = top_of_a(&document, &dict);
+        let logged: Vec<&str> = document
+            .repairs()
+            .into_iter()
+            .map(|repair| repair.class.name)
+            .collect();
+        match logged.as_slice() {
+            [] => false,
+            [name] if *name == crate::repair::TRUETYPE_INSTRUCTIONS_UNSTARTED.name => {
+                assert!((top - 0.4).abs() < 1e-3, "the stated outline: {top}");
+                true
+            }
+            other => panic!("one refusal, by name: {other:?}"),
+        }
+    }
+
+    /// A hostile hint program ends, and the bound that ends it is the one
+    /// [`LoadedFont::hinting`] states (ADR 8800).
+    ///
+    /// Any document reaches this interpreter, because `require_interpreter` is decided by the
+    /// face's family name. `skrifa` 0.47 bounds a program run with a backward-jump count of
+    /// `300 + 22 × (cvt entries)` for `fpgm` and `prep` (this fixture has no `cvt`, so 300), and
+    /// refuses a jump of offset −1, which would loop in place. Each edge is planted here: a
+    /// counted loop of 300 backward jumps runs and one of 301 is refused, and an endless `JMPR`
+    /// back to its own `PUSHW` is refused. A dependency bump that moved the bound fails here.
+    #[test]
+    fn a_hint_program_that_loops_is_refused_at_the_backward_jump_bound() {
+        // PUSHW n; loop: PUSHB 1, SUB, DUP, PUSHW −8, SWAP, JROT (back to the loop while the
+        // counter is not zero); POP. A counter of n makes n − 1 backward jumps.
+        let counted = |n: u16| {
+            let [high, low] = n.to_be_bytes();
+            vec![
+                0xB8, high, low, 0xB0, 0x01, 0x61, 0x20, 0xB8, 0xFF, 0xF8, 0x23, 0x78, 0x21,
+            ]
+        };
+        assert!(
+            !hint_program_refused(&counted(301)),
+            "300 backward jumps run"
+        );
+        assert!(hint_program_refused(&counted(302)), "301 are refused");
+        // PUSHW −3, JMPR: back to the PUSHW, for ever.
+        assert!(hint_program_refused(&[0xB8, 0xFF, 0xFD, 0x1C]));
+    }
+
+    /// A hint function that calls itself is refused at the call-depth bound (ADR 8800).
+    ///
+    /// `skrifa` 0.47's call stack holds 32 records. Function 1 takes a count, and while it is not
+    /// zero calls itself with one less (`DUP`, `IF`, `PUSHB 1`, `SUB`, `PUSHB 1`, `CALL`, `ELSE`,
+    /// `POP`, `EIF`): a count of `d` is `d + 1` nested calls. 32 calls run and 33 are refused.
+    #[test]
+    fn a_hint_function_that_recurses_is_refused_at_the_call_depth_bound() {
+        let recursing = |count: u8| {
+            vec![
+                0xB0, 0x01, 0x2C, // PUSHB 1, FDEF
+                0x20, 0x58, 0xB0, 0x01, 0x61, 0xB0, 0x01, 0x2B, 0x1B, 0x21, 0x59, // body
+                0x2D, // ENDF
+                0xB1, count, 0x01, 0x2B, // PUSHB[1] count 1, CALL
+            ]
+        };
+        assert!(!hint_program_refused(&recursing(31)), "32 nested calls run");
+        assert!(hint_program_refused(&recursing(32)), "33 are refused");
+    }
+
+    /// A hint program that neither loops nor recurses deeply but runs long is refused at the
+    /// instruction bound (ADR 8800).
+    ///
+    /// `skrifa` 0.47 refuses a run past 1 000 000 instructions. Function 0 takes a depth `d` and,
+    /// while it is not zero, calls itself twice with `d − 1` — a binary tree of `2^(d+1) − 1` calls
+    /// whose inner calls run twelve instructions and whose leaves run five, so about
+    /// `17 × 2^d` in all: about 557 000 at depth 15, which runs, and 1 114 000 at depth 16, which
+    /// is refused. Every jump is forward and the deepest chain is 17 calls, so neither other bound
+    /// is what decides. A bump that halved or doubled the bound fails here.
+    #[test]
+    fn a_hint_program_that_runs_long_is_refused_at_the_instruction_bound() {
+        let tree = |depth: u8| {
+            vec![
+                0xB0, 0x00, 0x2C, // PUSHB 0, FDEF
+                // DUP, IF, PUSHB 1, SUB, DUP, PUSHB 0, CALL, PUSHB 0, CALL, ELSE, POP, EIF
+                0x20, 0x58, 0xB0, 0x01, 0x61, 0x20, 0xB0, 0x00, 0x2B, 0xB0, 0x00, 0x2B, 0x1B, 0x21,
+                0x59, 0x2D, // ENDF
+                0xB1, depth, 0x00, 0x2B, // PUSHB[1] depth 0, CALL
+            ]
+        };
+        assert!(
+            !hint_program_refused(&tree(15)),
+            "about 557 000 instructions run"
+        );
+        assert!(
+            hint_program_refused(&tree(16)),
+            "about 1 114 000 are refused"
+        );
+    }
+
     /// A family font whose program starts but one of whose glyphs' own instructions fail draws
     /// that glyph from its stated outline, and says so (`doc/adr/3894`).
     ///

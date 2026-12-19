@@ -60,6 +60,20 @@ const TO_UNICODE_WITHOUT_SPACE: &str = "/CIDInit /ProcSet findresource begin\n\
      2 beginbfchar\n<0041> <0041>\n<0042> <0042>\nendbfchar\nendcmap\n\
      CMapName currentdict /CMap defineresource pop\nend\nend";
 
+/// `/F6`'s encoding: a `CMap` whose one-byte range stops below 0x20, so a byte 0x20 matches no
+/// codespace range and §9.7.6.3's recovery returns it as an invalid one-byte code.
+const GAP_AT_SPACE: &str = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+     2 begincodespacerange\n<00> <1F>\n<8000> <FFFF>\nendcodespacerange\n\
+     1 begincidrange\n<8000> <FFFF> 0\nendcidrange\nendcmap\n\
+     CMapName currentdict /CMap defineresource pop\nend\nend";
+
+/// `/F6`'s `/ToUnicode`: the one two-byte code its `CMap` defines that the test shows, read as
+/// "A", which is what lets a machine's `sfnt` face stand in for the unembedded font.
+const GAP_TO_UNICODE: &str = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+     1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+     1 beginbfchar\n<8041> <0041>\nendbfchar\nendcmap\n\
+     CMapName currentdict /CMap defineresource pop\nend\nend";
+
 /// A one-page fixture with a simple font `/F1` and an `Identity-H` composite font `/F0`.
 ///
 /// Both are substituted rather than embedded, which is what makes the pair comparable: the
@@ -70,13 +84,14 @@ const TO_UNICODE_WITHOUT_SPACE: &str = "/CIDInit /ProcSet findresource begin\n\
 /// `/F2` names code 32 `/.notdef`, which no method of §9.10.2 can turn into a character —
 /// `issue4304.pdf`'s shape, in 895 bytes of corpus; `/F3` names it `/bullet`, which the
 /// Adobe Glyph List answers, so §9.10.2 has spoken and §9.3.3 must not; and `/F4` is a
-/// composite font whose codes are two bytes, which §9.3.3 excludes by name.
+/// composite font whose codes are two bytes, which §9.3.3 excludes by name. `/F6` is a composite
+/// font whose embedded `CMap` defines no code 32 ([`GAP_AT_SPACE`]).
 fn fixture(content: &str) -> Vec<u8> {
     let body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] \
-         /Resources << /Font << /F1 5 0 R /F0 6 0 R /F2 10 0 R /F3 11 0 R /F4 12 0 R /F5 14 0 R >> \
+         /Resources << /Font << /F1 5 0 R /F0 6 0 R /F2 10 0 R /F3 11 0 R /F4 12 0 R /F5 14 0 R /F6 15 0 R >> \
          /ExtGState << /Half << /ca 0.5 /CA 0.5 >> /Knock << /TK true >> \
          /NoKnock << /TK false >> /Mult << /ca 0.5 /BM /Multiply >> \
          /Dark << /ca 0.5 /BM /Darken >> >> >> /Contents 4 0 R >>\nendobj\n\
@@ -99,10 +114,18 @@ fn fixture(content: &str) -> Vec<u8> {
          /DescendantFonts [7 0 R] /ToUnicode 13 0 R >>\nendobj\n\
          13 0 obj\n<< /Length {} >>\nstream\n{TO_UNICODE_WITHOUT_SPACE}\nendstream\nendobj\n\
          14 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /TestCID /Encoding /Identity-V \
-         /DescendantFonts [7 0 R] /ToUnicode 9 0 R >>\nendobj\n",
+         /DescendantFonts [7 0 R] /ToUnicode 9 0 R >>\nendobj\n\
+         15 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /TestCID /Encoding 16 0 R \
+         /DescendantFonts [7 0 R] /ToUnicode 17 0 R >>\nendobj\n\
+         16 0 obj\n<< /Type /CMap /CMapName /GapAtSpace \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+         /Length {} >>\nstream\n{GAP_AT_SPACE}\nendstream\nendobj\n\
+         17 0 obj\n<< /Length {} >>\nstream\n{GAP_TO_UNICODE}\nendstream\nendobj\n",
         content.len() + 1,
         TO_UNICODE.len() + 1,
         TO_UNICODE_WITHOUT_SPACE.len() + 1,
+        GAP_AT_SPACE.len() + 1,
+        GAP_TO_UNICODE.len() + 1,
     );
 
     let mut out = String::from("%PDF-1.7\n");
@@ -134,13 +157,13 @@ fn interpret(content: &str) -> pdf_model::Interpretation {
 
 /// Whether this machine can stand in for one of the fixture's composite fonts.
 ///
-/// `/F0`, `/F4` and `/F5` embed no program, and §9.7.4.2 leaves such a font reachable only by character
+/// `/F0`, `/F4`, `/F5` and `/F6` embed no program, and §9.7.4.2 leaves such a font reachable only by character
 /// — so `pdf-font` draws it from an `sfnt` face the machine offers and never from the compiled-in
 /// faces, which are name-keyed CFF. A machine with none refuses all three and every assertion
 /// about them would be a sentence about this machine's font collection. The simple fonts below
 /// are unaffected: §9.6.2.2's fourteen are compiled in.
 ///
-/// `object` is the fixture's own object number for the font — 6 for `/F0`, 12 for `/F4`, 14 for `/F5` — and the
+/// `object` is the fixture's own object number for the font — 6 for `/F0`, 12 for `/F4`, 14 for `/F5`, 15 for `/F6` — and the
 /// question goes to `pdf-font`'s own search rather than to the shape of a refusal, so a load that
 /// started failing for some other reason fails here rather than skipping (ADR 1154).
 fn machine_offers_a_face_for(object: u32) -> bool {
@@ -217,6 +240,27 @@ fn word_spacing_does_not_reach_a_two_byte_code_32() {
     assert_eq!(
         with, without,
         "a two-byte code 32 takes no word spacing, so `Tw` must change nothing"
+    );
+}
+
+/// §9.3.3: nor to a one-byte 0x20 that the font's `CMap` does not define.
+///
+/// The clause's composite case is "a composite font that defines code 32 as a single-byte code".
+/// `/F6`'s codespace has no range holding 0x20, so §9.7.6.3 calls the byte an invalid code and
+/// recovers it as one byte; it is a single byte of value 32 that the `CMap` never defined, and
+/// `Tw` must leave the glyph after it where it was.
+#[test]
+fn word_spacing_does_not_reach_a_recovered_one_byte_code_32() {
+    if !machine_offers_a_face_for(15) {
+        println!("{NO_FACE}");
+        return;
+    }
+    let without = placements("BT /F6 10 Tf 0 Tw 0 0 Td <208041> Tj ET");
+    let with = placements("BT /F6 10 Tf 50 Tw 0 0 Td <208041> Tj ET");
+
+    assert_eq!(
+        with, without,
+        "an invalid one-byte code 32 takes no word spacing, so `Tw` must change nothing"
     );
 }
 

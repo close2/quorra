@@ -46,6 +46,7 @@ mod census;
 mod compose;
 mod compute;
 pub mod device;
+pub mod device_objects;
 mod encode;
 pub mod error;
 pub mod frame;

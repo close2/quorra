@@ -244,6 +244,12 @@ fn sampled_grid<const AXES: usize>(
 
     /// How many points one piece of the pool's work samples: enough that a piece is tens of
     /// microseconds of conversion rather than the pool's own bookkeeping.
+    ///
+    /// No floor beyond it is wanted, because the grid's side is a constant: with a conversion as
+    /// cheap as three powers, [`INTO_PARENT_SIDE`]'s 35 937 points took 1.08 ms on the pool's
+    /// four threads against 1.81 ms on one, and [`COMPOSED_PRESS_SIDE`]'s 83 521 points 1.58 ms
+    /// against 3.68 ms (the fastest of 61 runs on a loaded machine; ADR 8801). A grid under one
+    /// piece runs on the calling thread.
     const POINTS_PER_PIECE: usize = 1024;
 
     let last = side.saturating_sub(1).max(1);

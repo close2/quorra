@@ -31,26 +31,32 @@ impl Device {
     /// page-space instances by (viewer ADR 2022).
     pub(crate) fn region_globals(&self, region: Region, view: LineView) -> wgpu::BindGroup {
         let bytes = globals_bytes(region, view);
-        let buffer = self.gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster globals"),
-            size: GLOBALS_BYTES as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buffer = crate::device_objects::buffer(
+            &self.gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster globals"),
+                size: GLOBALS_BYTES as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         self.queue.write_buffer(&buffer, 0, &bytes);
         self.bind_globals(&buffer)
     }
 
     fn bind_globals(&self, globals: &wgpu::Buffer) -> wgpu::BindGroup {
         let layout = self.pipelines.globals_layout();
-        self.gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster globals"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
-        })
+        crate::device_objects::bind_group(
+            &self.gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster globals"),
+                layout: &layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals.as_entire_binding(),
+                }],
+            },
+        )
     }
 
     /// The lane bind group: atlas, scratch, soft mask and where that mask sits
@@ -64,28 +70,31 @@ impl Device {
     ) -> wgpu::BindGroup {
         let uniform = self.quad_uniform("raster mask placement", &placement.bytes());
         let layout = self.pipelines.textures_layout();
-        self.gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster lane sources"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(atlas),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(scratch),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(mask),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: uniform.as_entire_binding(),
-                },
-            ],
-        })
+        crate::device_objects::bind_group(
+            &self.gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster lane sources"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(atlas),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(scratch),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(mask),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ],
+            },
+        )
     }
 
     /// The composite pass's uniform + bind group for one `ChildOp` (§11.4.5).
@@ -107,71 +116,83 @@ impl Device {
         scratch: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         let bytes = composite_params_bytes(op, region, backdrop.1, child.1, group_alpha.1, mask.1);
-        let uniform = self.gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster composite params"),
-            size: 160,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform = crate::device_objects::buffer(
+            &self.gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster composite params"),
+                size: 160,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         self.queue.write_buffer(&uniform, 0, &bytes);
         let layout = self.pipelines.composite_layout();
-        self.gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster composite"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(backdrop.0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(child.0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(mask.0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(scratch),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(group_alpha.0),
-                },
-            ],
-        })
+        crate::device_objects::bind_group(
+            &self.gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster composite"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(backdrop.0),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(child.0),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(mask.0),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(scratch),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(group_alpha.0),
+                    },
+                ],
+            },
+        )
     }
 
     /// The reduce pass's uniform + bind group for one mask (§11.5; byte-agreed).
     pub(crate) fn reduce_bind(&self, plan: &MaskPlan, src: &wgpu::TextureView) -> wgpu::BindGroup {
         let bytes = reduce_params_bytes(plan);
-        let uniform = self.gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("raster reduce params"),
-            size: 288,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform = crate::device_objects::buffer(
+            &self.gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("raster reduce params"),
+                size: 288,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         self.queue.write_buffer(&uniform, 0, &bytes);
         let layout = self.pipelines.reduce_layout();
-        self.gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster reduce"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(src),
-                },
-            ],
-        })
+        crate::device_objects::bind_group(
+            &self.gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster reduce"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(src),
+                    },
+                ],
+            },
+        )
     }
 
     /// The blit pass's bind group: read from `origin` in a source `size` texels across,
@@ -189,30 +210,36 @@ impl Device {
         let uniform =
             self.quad_uniform("raster blit placement", &blit_placement_bytes(origin, size));
         let layout = self.pipelines.blit_layout();
-        self.gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster blit"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(src),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform.as_entire_binding(),
-                },
-            ],
-        })
+        crate::device_objects::bind_group(
+            &self.gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster blit"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(src),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ],
+            },
+        )
     }
 
     /// One single-quad uniform buffer, written whole.
     pub(super) fn quad_uniform(&self, label: &str, bytes: &[u8]) -> wgpu::Buffer {
-        let uniform = self.gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: bytes.len() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform = crate::device_objects::buffer(
+            &self.gpu,
+            &wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         self.queue.write_buffer(&uniform, 0, bytes);
         uniform
     }

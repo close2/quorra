@@ -6840,12 +6840,18 @@ mod tests {
         let supplementary = ToUnicode::parse(b"1 beginbfchar\n<03> <DBC0DD6D>\nendbfchar\n");
         assert_eq!(private_use_codes(&supplementary), vec![(3, 0x10_016D)]);
 
-        // A span running U+EFFF8 upwards, which crosses into Supplementary Private Use Area-A
-        // at U+F0000: the first code that reaches it is eight past the span's low code, and it
-        // is the only one reported, because one `bfrange` line is one statement.
-        let span = ToUnicode::parse(b"1 beginbfrange\n<10> <20> <DB7FDFF8>\nendbfrange\n");
+        // A span onto the area is one statement, reported by its first code. Its destination's
+        // last byte may not pass 255 (ISO 32000-2 section 9.10.3), so the span's defined codes
+        // are 0x10 to 0x1F, not 0x10 to 0x20.
+        let span = ToUnicode::parse(b"1 beginbfrange\n<10> <20> <E0F0>\nendbfrange\n");
         assert_eq!(span.mappings().count(), 1);
-        assert_eq!(private_use_codes(&span), vec![(0x18, 0xF_0000)]);
+        assert_eq!(private_use_codes(&span), vec![(0x10, 0xE0F0)]);
+
+        // A span from U+EFFF8 would reach Supplementary Private Use Area-A at U+F0000 only by
+        // carrying out of its last byte, which the clause leaves undefined and the parser does
+        // not map (ADR 8799), so it states nothing about the area.
+        let carried = ToUnicode::parse(b"1 beginbfrange\n<10> <20> <DB7FDFF8>\nendbfrange\n");
+        assert_eq!(private_use_codes(&carried), [] as [(u32, u32); 0]);
 
         let missing = ToUnicode::parse(b"1 beginbfrange\n<10> <20> <0041>\nendbfrange\n");
         assert_eq!(private_use_codes(&missing), [] as [(u32, u32); 0]);

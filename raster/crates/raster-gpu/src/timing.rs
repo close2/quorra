@@ -37,18 +37,24 @@ impl PassQuery {
                 ty: wgpu::QueryType::Timestamp,
                 count: 2,
             }),
-            resolve: gpu.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("raster timestamp resolve"),
-                size: 16,
-                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
-            map: gpu.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("raster timestamp map"),
-                size: 16,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            }),
+            resolve: crate::device_objects::buffer(
+                gpu,
+                &wgpu::BufferDescriptor {
+                    label: Some("raster timestamp resolve"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            ),
+            map: crate::device_objects::buffer(
+                gpu,
+                &wgpu::BufferDescriptor {
+                    label: Some("raster timestamp map"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                },
+            ),
         }
     }
 }

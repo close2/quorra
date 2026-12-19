@@ -108,12 +108,15 @@ fn bind_layer(
         layer.within.is_some(),
         target,
     );
-    let uniform = gpu.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("raster present placement"),
-        size: bytes.len() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let uniform = crate::device_objects::buffer(
+        gpu,
+        &wgpu::BufferDescriptor {
+            label: Some("raster present placement"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
     queue.write_buffer(&uniform, 0, &bytes);
     let (bind, detail) = captured(gpu, || {
         // Mip 0 explicitly: a layer with more than one level is legitimate and the
@@ -128,24 +131,27 @@ fn bind_layer(
             array_layer_count: Some(1),
             ..Default::default()
         });
-        gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("raster present"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        })
+        crate::device_objects::bind_group(
+            gpu,
+            &wgpu::BindGroupDescriptor {
+                label: Some("raster present"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            },
+        )
     });
     match detail {
         Some(detail) => Err(LayerProblem::Unbindable { detail }),
@@ -277,20 +283,24 @@ mod tests {
     /// A texture satisfying the whole layer contract, on `device`.
     fn layer_texture(device: &Device) -> wgpu::Texture {
         let (gpu, _) = device.wgpu();
-        gpu.create_texture(&wgpu::TextureDescriptor {
-            label: Some("a layer"),
-            size: wgpu::Extent3d {
-                width: 32,
-                height: 16,
-                depth_or_array_layers: 1,
+        crate::device_objects::texture(
+            gpu,
+            &wgpu::TextureDescriptor {
+                label: Some("a layer"),
+                size: wgpu::Extent3d {
+                    width: 32,
+                    height: 16,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: WARM_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: WARM_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })
+        )
     }
 
     /// Bind `texture` as a layer of `device`, and say what happened.
@@ -605,22 +615,25 @@ mod tests {
         extra: wgpu::TextureUsages,
     ) -> wgpu::Texture {
         let (gpu, _) = device.wgpu();
-        gpu.create_texture(&wgpu::TextureDescriptor {
-            label: Some("a layer"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
+        crate::device_objects::texture(
+            gpu,
+            &wgpu::TextureDescriptor {
+                label: Some("a layer"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: WARM_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | extra,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: WARM_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | extra,
-            view_formats: &[],
-        })
+        )
     }
 
     /// One row of `texture`'s pixels, read back.
@@ -633,12 +646,15 @@ mod tests {
         let width = texture.width();
         let bytes = width.checked_mul(4).expect("a test texture's row fits u32");
         let padded = bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("present test readback"),
-            size: u64::from(padded),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buffer = crate::device_objects::buffer(
+            gpu,
+            &wgpu::BufferDescriptor {
+                label: Some("present test readback"),
+                size: u64::from(padded),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            },
+        );
         let mut encoder =
             gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         encoder.copy_texture_to_buffer(

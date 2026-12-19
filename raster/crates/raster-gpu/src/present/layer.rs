@@ -262,7 +262,7 @@ mod tests {
     /// A texture with everything the contract asks for, then one field changed by the
     /// caller of this helper.
     fn texture(gpu: &wgpu::Device, descriptor: &wgpu::TextureDescriptor<'_>) -> wgpu::Texture {
-        gpu.create_texture(descriptor)
+        crate::device_objects::texture(gpu, descriptor)
     }
 
     /// What a host that read the documentation creates: a target it can render into and
