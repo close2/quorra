@@ -335,9 +335,11 @@ run() {
     # A test line that ran nothing exits 0: `--ignored` over a file with no ignored test is green
     # while checking nothing. It is a failure here, wherever in the line `cargo test` stands —
     # behind `tools/bounded.sh` as much as at its head — and `tests/batch.rs` holds every line's
-    # flag to its file's `#[ignore]` attributes before anything runs (ADR 1392).
+    # flag to its file's `#[ignore]` attributes before anything runs (ADR 1392). The output reaches
+    # `grep -q` as a here-string, never a pipe: under `pipefail` a writer that `grep -q` stopped
+    # reading turns a match into status 141 (ADR 8846, ADR 8870). The same holds below.
     if [ "$rc" -eq 0 ] && [[ " $* " == *" cargo test "* ]] &&
-        ! printf '%s\n' "$out" | grep -qE 'test result: [a-z]+\. [1-9][0-9]* passed'; then
+        ! grep -qE 'test result: [a-z]+\. [1-9][0-9]* passed' <<< "$out"; then
         rc=98; out+=$'\nran zero tests — a green line that checked nothing (ADR 1392)'
     fi
     # A clock gate that judged nothing fails one test with a line of its own, so the binary's other
@@ -350,7 +352,7 @@ run() {
     # A2460) before its line is written: each entry released by its user-instruction count against
     # `main`'s build, or held, on a line of its own, and the gate's line ends in their summary. Any
     # other failure of the walk is not offered to it, and the 30 s detector itself is unchanged.
-    if [ "$rc" -ne 0 ] && [ "$name" = t2-corpus ] && printf '%s\n' "$out" | grep -q '^held by slow entries alone'; then
+    if [ "$rc" -ne 0 ] && [ "$name" = t2-corpus ] && grep -q '^held by slow entries alone' <<< "$out"; then
         local walk released
         walk=$(mktemp); printf '%s\n' "$out" > "$walk"
         released=$("$wt/tools/bounded.sh" --lock --tree 12 --round "$merge_round" --nice 0 -- \
@@ -841,7 +843,8 @@ commit_batch() {
         comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$got") | sed 's/^/    staged, not in the population: /'
         return 1
     fi
-    if printf '%s\n' "$got" | grep -q '^scratchpad/'; then
+    # A here-string, not a pipe, for the reason `run` gives (ADR 8846, ADR 8870).
+    if grep -q '^scratchpad/' <<< "$got"; then
         echo "a path under scratchpad/ is staged — nothing committed:"
         printf '%s\n' "$got" | grep '^scratchpad/' | sed 's/^/    /'
         return 1

@@ -211,9 +211,14 @@ walk and the one walk; `Definitions`, the resources defined and the font row the
 last; `InlineRepairs`; `PacketEdits`, the XMP packet's editors; and (ADR 8847) `AnnotationReads`, the
 section 6.3 removals and what reads them — the embedded files, the relocation by default and the
 held clips — none of which takes a number from `Spare`, so they are prepared together ahead of the
-shipped CMaps and the transcodes, which do. What is left is some 1 150 lines, from the Type 3 glyph
-procedures on; the next cut is drawn the same way, around preparations that take no number from
-`Spare`, leaving every one that does in the order it takes them. The codec
+shipped CMaps and the transcodes, which do; and (ADR 8871), where they stood, `NamedLosses`, the
+losses the packet's history names before the packet is written with the three stream preparations
+whose entries they are, and `SettledRepairs`, section 5.1's damaged data and section 6.1.13's reals
+settled once the photographs are known, both borrowing one `Reads`. What is left is some 1 030
+lines; the next cut is drawn the same way, around preparations that take no number from `Spare` —
+the form and XFA keys with the reference XObjects, the history cut with the information rows and
+the parent tree, the identity `CIDToGIDMap` with the font maps, and the structure, actions, external
+data and actual texts at the end — leaving every one that does in the order it takes them. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
 `answer.rs`'s `encode_answer`, `event.rs`'s `encode_event`) are exhaustive matches over a
 `viewer-core` enum on purpose and want splitting only if the vocabulary does; so is

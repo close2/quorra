@@ -1739,7 +1739,8 @@ section_hosts() {
             events=$(names_in_code Event crates/viewer-ffi/src)
             for variant in $missing; do
                 event=$(printf '%s\n' $carried_by_an_event | sed -n "s/^$variant://p")
-                if [ -n "$event" ] && printf '%s\n' "$events" | grep -qx "$event"; then
+                # A here-string: under `pipefail` a pipe into `grep -q` can fail a match (ADR 8870).
+                if [ -n "$event" ] && grep -qx "$event" <<< "$events"; then
                     carried="$carried $variant (Event::$event)"
                 else
                     unreached="$unreached $variant"

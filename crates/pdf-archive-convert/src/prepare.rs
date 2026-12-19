@@ -1675,6 +1675,286 @@ impl AnnotationReads {
     }
 }
 
+/// What the phases after the fonts read of the conversion and the document, borrowed once.
+struct Reads<'a> {
+    /// The conversion the operator asked for.
+    plan: &'a ArchivePlan,
+    /// The document converted.
+    document: &'a Document,
+    /// The validator's report on it.
+    input: &'a pdf_archive::Report,
+    /// The rows it failed.
+    failed: &'a BTreeSet<&'static str>,
+    /// The one walk of its content, where a reason to walk asked for it.
+    survey: Option<&'a Survey>,
+}
+
+/// The losses named in the packet's history before the packet is written, each a condition of
+/// its rewrite, and the three stream preparations whose entries they are: none takes an object
+/// number from [`Spare`], so they are worked out together and no number moves.
+struct NamedLosses {
+    /// The transfer functions section 6.2.5 removes.
+    transfers: Result<super::transfer::TransferFunctions, Because>,
+    /// Their entry: each function other than the identity.
+    transfer_history: Option<String>,
+    /// The images, inline or not, written with interpolation off.
+    smoothing_history: Option<String>,
+    /// The halftones whose name is removed.
+    halftone_name_history: Option<String>,
+    /// The annotations written drawing the nothing their appearance dictionary selected.
+    unselected_history: Option<String>,
+    /// The `hidden-on-hover` annotations kept with `ToggleNoView` clear.
+    hover_history: Option<String>,
+    /// The overprint modes restated over `DeviceCMYK` marks.
+    overprint_mode_history: Option<String>,
+    /// The states the supplied `/DefaultCMYK` needs set to 0.
+    default_overprint_history: Option<String>,
+    /// The runs written as numbers.
+    as_drawn_history: Option<String>,
+    /// The Type 3 widths written.
+    type3_history: Option<String>,
+    /// The streams no reader decodes.
+    undecodable: Result<super::undecodable::Undecodable, Because>,
+    /// Their entry.
+    undecodable_history: Option<String>,
+    /// The streams whose ASCII data stops before its marker.
+    ascii_data: Result<super::ascii_data::Restated, Because>,
+    /// Their entry.
+    ascii_data_history: Option<String>,
+}
+
+impl NamedLosses {
+    /// Each entry from the preparation it names, in the order the history lists them.
+    fn of(
+        reads: &Reads<'_>,
+        hidden_annotations: Option<&HiddenAnnotations>,
+        supplied_cmyk: Option<&super::supplied_cmyk::SuppliedCmyk>,
+        inline_smoothing: Option<&super::inline_smoothing::Unsmoothed>,
+        as_drawn: Option<&super::as_drawn::Drawn>,
+        type3_widths: Option<&super::type3_widths::Restated>,
+    ) -> Self {
+        let &Reads {
+            plan,
+            document,
+            input,
+            failed,
+            survey,
+        } = reads;
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        // ISO 19005-2 section 6.2.5's transfer functions, prepared before the packet: a function
+        // other than the identity is written into its `xmpMM:History` before it goes, and the
+        // record is a condition of the removal (`doc/adr/1964`).
+        let transfers = asked(wanted(Rewrite::IdentityTransferFunctionRemoved), || {
+            super::transfer::removal(document, input)
+        });
+        let transfer_history = transfers
+            .as_ref()
+            .ok()
+            .and_then(super::transfer::TransferFunctions::history);
+        // The images set to `/Interpolate false` are named in the same history, and the entry is a
+        // condition of the rewrite, withdrawn below where the packet will not take it (ADRs 2498,
+        // 1964).
+        // An inline image's `/I` written false is the same loss and the same entry's second half
+        // (`doc/questions/A978`).
+        let inline_smoothing_history = inline_smoothing.map(|unsmoothed| {
+            let citation = input
+                .failures()
+                .find(|judgement| judgement.id == super::inline_smoothing::SITE)
+                .map_or("", |judgement| judgement.citation.as_str());
+            super::inline_smoothing::history(unsmoothed, citation)
+        });
+        let smoothing_history = match (
+            wanted(Rewrite::InterpolationOff)
+                .then(|| super::smoothing::history(input))
+                .flatten(),
+            inline_smoothing_history,
+        ) {
+            (Some(images), Some(inline)) => Some(format!("{images}; {inline}")),
+            (images, inline) => images.or(inline),
+        };
+        // The two press statements the archive cannot carry, a halftone's name and overprint mode
+        // 1 over the DeviceCMYK marks it governed, are named in the same history with where each
+        // was stated, a condition of the rewrite as smoothing's entry is of its own
+        // (`doc/adr/2693`).
+        let halftone_name_history = wanted(Rewrite::HalftoneNameRemoved)
+            .then(|| super::halftones::name_history(document, input))
+            .flatten();
+        // The annotations written drawing the nothing their appearance dictionary selected are
+        // named in the same history, the loss `unselected-appearance` (ADR 7093).
+        let unselected_history = wanted(Rewrite::NormalAppearanceFromState)
+            .then(|| sites::unselected_history(document, input))
+            .flatten();
+        // The annotations of the `hidden-on-hover` shape kept with `ToggleNoView` clear are named in
+        // the same history, the loss that shape's answer takes (ADR 8677).
+        let hover_history = hidden_annotations.and_then(|hidden| {
+            let citation = input
+                .failures()
+                .find(|judgement| judgement.id == super::in_place::PRINTABLE_AND_VISIBLE)
+                .map_or("", |judgement| judgement.citation.as_str());
+            super::in_place::hover_history(&hidden.hover, citation)
+        });
+        // The table answers the overprint site with the restatement and the decision turns it into
+        // the loss where a DeviceCMYK mark was governed, so the site is asked for by the first.
+        let overprint_mode_history = survey
+            .filter(|_| wanted(Rewrite::OverprintModeRestated))
+            .and_then(|survey| super::overprint::zeroed_history(document, survey, input));
+        // The states the `/DefaultCMYK` needs set to 0 are named the same way, in an entry of their
+        // own; the default is already a condition of the record, so the entry goes with it
+        // (`doc/adr/2749`).
+        let default_overprint_history = supplied_cmyk.and_then(|supplied| {
+            super::overprint::default_history(&supplied.modes, plan.target.part())
+        });
+        // Each run written as a number is named in the same history, a condition of the rewrite
+        // as smoothing's entry is of its own (`doc/adr/2638`).
+        let as_drawn_history = as_drawn.map(|drawn| {
+            let citation = input
+                .failures()
+                .find(|judgement| judgement.id == super::fenced::OPERATORS)
+                .map_or("", |judgement| judgement.citation.as_str());
+            super::as_drawn::history(drawn, citation)
+        });
+        // Each Type 3 width written is named in the same history, the operand the producer wrote
+        // kept there (`doc/adr/2907`).
+        let type3_history = type3_widths
+            .filter(|restated| restated.writes_anything())
+            .map(|restated| {
+                let citation = input
+                    .failures()
+                    .find(|judgement| judgement.id == super::type3_widths::SITE)
+                    .map_or("", |judgement| judgement.citation.as_str());
+                restated.history(citation)
+            });
+        // The streams no reader decodes, each named in the same history before it is written
+        // absent, a condition of the rewrite as smoothing's entry is of its own (`doc/adr/2689`).
+        let undecodable = asked(wanted(Rewrite::FilterNamesSpelledOut), || {
+            super::undecodable::survey(document, input)
+        });
+        let undecodable_history = undecodable
+            .as_ref()
+            .ok()
+            .and_then(super::undecodable::Undecodable::history);
+        // The streams whose ASCII data stops before its marker, each named in the same history
+        // before it is written as the bytes decoded, a condition of the rewrite as the streams no
+        // reader decodes are of theirs (`doc/adr/3494`).
+        let ascii_data = asked(wanted(Rewrite::AsciiDataAsDecoded), || {
+            super::ascii_data::restate(document, input)
+        });
+        let ascii_data_history = ascii_data
+            .as_ref()
+            .ok()
+            .and_then(super::ascii_data::Restated::history);
+        Self {
+            transfers,
+            transfer_history,
+            smoothing_history,
+            halftone_name_history,
+            unselected_history,
+            hover_history,
+            overprint_mode_history,
+            default_overprint_history,
+            as_drawn_history,
+            type3_history,
+            undecodable,
+            undecodable_history,
+            ascii_data,
+            ascii_data_history,
+        }
+    }
+}
+
+/// The two answers settled once the photographs are known — section 5.1's damaged data written
+/// as decoded, and section 6.1.13's values written as reals — each kept off a stream another
+/// repair writes: neither takes an object number from [`Spare`].
+struct SettledRepairs {
+    /// The values written as reals.
+    integer_reals: Result<super::integer_reals::Restated, Because>,
+    /// The streams written as decoded from their damaged data.
+    base_standard: Result<super::base_standard::Answered, Because>,
+    /// Their entry in the packet's history.
+    damaged_data_history: Option<String>,
+}
+
+impl SettledRepairs {
+    /// The damaged data answered, the reals walked and settled against every stream the other
+    /// repairs write (`written`, in the order they were prepared), then the answer settled.
+    fn of(
+        reads: &Reads<'_>,
+        substitutes: &Result<Substitutes, Because>,
+        as_drawn: Option<&super::as_drawn::Drawn>,
+        written: &[&BTreeMap<ObjectId, Object>],
+        resources_defined: bool,
+    ) -> Self {
+        let &Reads {
+            plan,
+            document,
+            input,
+            failed,
+            survey,
+        } = reads;
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        // The streams section 5.1's answer writes as the bytes decoded from their damaged data,
+        // each named in the same history before it is written, as the ASCII restatement's are (ADR
+        // 3522).
+        let base_standard = asked(wanted(Rewrite::DamagedDataAsDecoded), || {
+            super::base_standard::answer(document, input, plan.target)
+        });
+        // Its repairs inside content are answered where a photograph or the run rewrite writes
+        // the content again, and refused by name elsewhere; a damaged stream only photographed
+        // pages named is not written (ADR 3521).
+        let photographed: BTreeSet<ObjectId> = substitutes
+            .as_ref()
+            .map_or_default(|substitutes| substitutes.photographs.keys().copied().collect());
+        let taken_off_by_photographs =
+            super::hexadecimal::taken_off_by(document, survey, &photographed);
+        // The values section 6.1.13 bounds inside a content stream, written as reals once the
+        // photographs are known: a stream a photograph takes off its page is not this repair's to
+        // write, and its values are not the output's. After every other stream repair for the
+        // reason `super::type3_widths` gives: a stream one of them writes keeps the row's refusal
+        // rather than being written twice (`doc/adr/3533`).
+        let integer_reals_refused =
+            Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM);
+        let integer_reals = asked(wanted(Rewrite::IntegerWrittenAsReal), || {
+            let walked =
+                super::integer_reals::walk(document, survey, integer_reals_refused.clone())?;
+            let mut others = written.to_vec();
+            if let Ok(answered) = &base_standard {
+                others.push(&answered.at);
+            }
+            walked.settle(
+                document,
+                (&taken_off_by_photographs, &photographed),
+                &others,
+                integer_reals_refused,
+            )
+        });
+        // The blend-mode rows restate every `/BM` the validator found undefined, the bare name
+        // this reader logs a repair at among them (`doc/adr/3643`); the output's own check holds
+        // the rewrite to having reached each.
+        let blend_modes_restated = wanted(Rewrite::BlendModeNormal)
+            && sites::blend_modes(document, input).is_ok_and(|sites| sites.bare);
+        let base_standard = super::base_standard::settled(
+            base_standard,
+            document,
+            (
+                as_drawn,
+                integer_reals.as_ref().ok(),
+                resources_defined,
+                blend_modes_restated,
+            ),
+            (&photographed, &taken_off_by_photographs),
+        );
+        let damaged_data_history = base_standard
+            .as_ref()
+            .ok()
+            .and_then(super::base_standard::Answered::history);
+        Self {
+            integer_reals,
+            base_standard,
+            damaged_data_history,
+        }
+    }
+}
+
 impl Prepared {
     /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
     /// the loss `content-as-drawn` (`doc/adr/3643`).
@@ -2127,192 +2407,64 @@ impl Prepared {
             .as_ref()
             .ok()
             .and_then(Information::restated_history);
-        // ISO 19005-2 section 6.2.5's transfer functions, prepared before the packet: a function
-        // other than the identity is written into its `xmpMM:History` before it goes, and the
-        // record is a condition of the removal (`doc/adr/1964`).
-        let transfers = asked(wanted(Rewrite::IdentityTransferFunctionRemoved), || {
-            super::transfer::removal(document, input)
-        });
-        let transfer_history = transfers
-            .as_ref()
-            .ok()
-            .and_then(super::transfer::TransferFunctions::history);
-        // The images set to `/Interpolate false` are named in the same history, and the entry is a
-        // condition of the rewrite, withdrawn below where the packet will not take it (ADRs 2498,
-        // 1964).
-        // An inline image's `/I` written false is the same loss and the same entry's second half
-        // (`doc/questions/A978`).
-        let inline_smoothing_history = inline_smoothing.as_ref().ok().map(|unsmoothed| {
-            let citation = input
-                .failures()
-                .find(|judgement| judgement.id == super::inline_smoothing::SITE)
-                .map_or("", |judgement| judgement.citation.as_str());
-            super::inline_smoothing::history(unsmoothed, citation)
-        });
-        let smoothing_history = match (
-            wanted(Rewrite::InterpolationOff)
-                .then(|| super::smoothing::history(input))
-                .flatten(),
-            inline_smoothing_history,
-        ) {
-            (Some(images), Some(inline)) => Some(format!("{images}; {inline}")),
-            (images, inline) => images.or(inline),
-        };
-        // The two press statements the archive cannot carry, a halftone's name and overprint mode
-        // 1 over the DeviceCMYK marks it governed, are named in the same history with where each
-        // was stated, a condition of the rewrite as smoothing's entry is of its own
-        // (`doc/adr/2693`).
-        let halftone_name_history = wanted(Rewrite::HalftoneNameRemoved)
-            .then(|| super::halftones::name_history(document, input))
-            .flatten();
-        // The annotations written drawing the nothing their appearance dictionary selected are
-        // named in the same history, the loss `unselected-appearance` (ADR 7093).
-        let unselected_history = wanted(Rewrite::NormalAppearanceFromState)
-            .then(|| sites::unselected_history(document, input))
-            .flatten();
-        // The annotations of the `hidden-on-hover` shape kept with `ToggleNoView` clear are named in
-        // the same history, the loss that shape's answer takes (ADR 8677).
-        let hover_history = hidden_annotations.as_ref().ok().and_then(|hidden| {
-            let citation = input
-                .failures()
-                .find(|judgement| judgement.id == super::in_place::PRINTABLE_AND_VISIBLE)
-                .map_or("", |judgement| judgement.citation.as_str());
-            super::in_place::hover_history(&hidden.hover, citation)
-        });
-        // The table answers the overprint site with the restatement and the decision turns it into
-        // the loss where a DeviceCMYK mark was governed, so the site is asked for by the first.
-        let overprint_mode_history = survey
-            .as_ref()
-            .filter(|_| wanted(Rewrite::OverprintModeRestated))
-            .and_then(|survey| super::overprint::zeroed_history(document, survey, input));
-        // The states the `/DefaultCMYK` needs set to 0 are named the same way, in an entry of their
-        // own; the default is already a condition of the record, so the entry goes with it
-        // (`doc/adr/2749`).
-        let default_overprint_history = supplied_cmyk.as_ref().ok().and_then(|supplied| {
-            super::overprint::default_history(&supplied.modes, plan.target.part())
-        });
-        // Each run written as a number is named in the same history, a condition of the rewrite
-        // as smoothing's entry is of its own (`doc/adr/2638`).
-        let as_drawn_history = as_drawn.as_ref().ok().map(|drawn| {
-            let citation = input
-                .failures()
-                .find(|judgement| judgement.id == super::fenced::OPERATORS)
-                .map_or("", |judgement| judgement.citation.as_str());
-            super::as_drawn::history(drawn, citation)
-        });
-        // Each Type 3 width written is named in the same history, the operand the producer wrote
-        // kept there (`doc/adr/2907`).
-        let type3_history = type3_widths
-            .as_ref()
-            .ok()
-            .filter(|restated| type3_granted && restated.writes_anything())
-            .map(|restated| {
-                let citation = input
-                    .failures()
-                    .find(|judgement| judgement.id == super::type3_widths::SITE)
-                    .map_or("", |judgement| judgement.citation.as_str());
-                restated.history(citation)
-            });
-        // The streams no reader decodes, each named in the same history before it is written
-        // absent, a condition of the rewrite as smoothing's entry is of its own (`doc/adr/2689`).
-        let undecodable = asked(wanted(Rewrite::FilterNamesSpelledOut), || {
-            super::undecodable::survey(document, input)
-        });
-        let undecodable_history = undecodable
-            .as_ref()
-            .ok()
-            .and_then(super::undecodable::Undecodable::history);
-        // The streams whose ASCII data stops before its marker, each named in the same history
-        // before it is written as the bytes decoded, a condition of the rewrite as the streams no
-        // reader decodes are of theirs (`doc/adr/3494`).
-        let ascii_data = asked(wanted(Rewrite::AsciiDataAsDecoded), || {
-            super::ascii_data::restate(document, input)
-        });
-        let ascii_data_history = ascii_data
-            .as_ref()
-            .ok()
-            .and_then(super::ascii_data::Restated::history);
-        // The streams section 5.1's answer writes as the bytes decoded from their damaged data,
-        // each named in the same history before it is written, as the ASCII restatement's are (ADR
-        // 3522).
-        let base_standard = asked(wanted(Rewrite::DamagedDataAsDecoded), || {
-            super::base_standard::answer(document, input, plan.target)
-        });
-        // Its repairs inside content are answered where a photograph or the run rewrite writes
-        // the content again, and refused by name elsewhere; a damaged stream only photographed
-        // pages named is not written (ADR 3521).
-        let photographed: BTreeSet<ObjectId> = substitutes
-            .as_ref()
-            .map_or_default(|substitutes| substitutes.photographs.keys().copied().collect());
-        let taken_off_by_photographs =
-            super::hexadecimal::taken_off_by(document, survey.as_ref(), &photographed);
-        // The values section 6.1.13 bounds inside a content stream, written as reals once the
-        // photographs are known: a stream a photograph takes off its page is not this repair's to
-        // write, and its values are not the output's. After every other stream repair for the
-        // reason `super::type3_widths` gives: a stream one of them writes keeps the row's refusal
-        // rather than being written twice (`doc/adr/3533`).
-        let integer_reals_refused =
-            Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM);
-        let integer_reals = asked(wanted(Rewrite::IntegerWrittenAsReal), || {
-            let walked = super::integer_reals::walk(
-                document,
-                survey.as_ref(),
-                integer_reals_refused.clone(),
-            )?;
-            let mut others = Vec::new();
-            if let Ok(completed) = &hexadecimal {
-                others.push(&completed.at);
-            }
-            if let Ok(restated) = &languages {
-                others.push(&restated.streams);
-            }
-            if let Ok(drawn) = &as_drawn {
-                others.push(&drawn.at);
-            }
-            if let Ok(restated) = &type3_widths {
-                others.push(&restated.at);
-            }
-            if let Ok(unsmoothed) = &inline_smoothing {
-                others.push(&unsmoothed.at);
-            }
-            if let Ok(reencoded) = &inline_filters {
-                others.push(&reencoded.at);
-            }
-            if let Ok(restated) = &ascii_data {
-                others.push(&restated.at);
-            }
-            if let Ok(answered) = &base_standard {
-                others.push(&answered.at);
-            }
-            walked.settle(
-                document,
-                (&taken_off_by_photographs, &photographed),
-                &others,
-                integer_reals_refused,
-            )
-        });
-        // The blend-mode rows restate every `/BM` the validator found undefined, the bare name
-        // this reader logs a repair at among them (`doc/adr/3643`); the output's own check holds
-        // the rewrite to having reached each.
-        let blend_modes_restated = wanted(Rewrite::BlendModeNormal)
-            && sites::blend_modes(document, input).is_ok_and(|sites| sites.bare);
-        let base_standard = super::base_standard::settled(
-            base_standard,
+        let reads = Reads {
+            plan,
             document,
-            (
-                as_drawn.as_ref().ok(),
-                integer_reals.as_ref().ok(),
-                defined_resources
-                    .as_ref()
-                    .is_ok_and(|defined| !defined.at.is_empty()),
-                blend_modes_restated,
-            ),
-            (&photographed, &taken_off_by_photographs),
+            input,
+            failed: &failed,
+            survey: survey.as_ref(),
+        };
+        let NamedLosses {
+            transfers,
+            transfer_history,
+            smoothing_history,
+            halftone_name_history,
+            unselected_history,
+            hover_history,
+            overprint_mode_history,
+            default_overprint_history,
+            as_drawn_history,
+            type3_history,
+            undecodable,
+            undecodable_history,
+            ascii_data,
+            ascii_data_history,
+        } = NamedLosses::of(
+            &reads,
+            hidden_annotations.as_ref().ok(),
+            supplied_cmyk.as_ref().ok(),
+            inline_smoothing.as_ref().ok(),
+            as_drawn.as_ref().ok(),
+            type3_widths.as_ref().ok().filter(|_| type3_granted),
         );
-        let damaged_data_history = base_standard
-            .as_ref()
-            .ok()
-            .and_then(super::base_standard::Answered::history);
+        let written: Vec<&BTreeMap<ObjectId, Object>> = [
+            hexadecimal.as_ref().ok().map(|completed| &completed.at),
+            languages.as_ref().ok().map(|restated| &restated.streams),
+            as_drawn.as_ref().ok().map(|drawn| &drawn.at),
+            type3_widths.as_ref().ok().map(|restated| &restated.at),
+            inline_smoothing
+                .as_ref()
+                .ok()
+                .map(|unsmoothed| &unsmoothed.at),
+            inline_filters.as_ref().ok().map(|reencoded| &reencoded.at),
+            ascii_data.as_ref().ok().map(|restated| &restated.at),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let SettledRepairs {
+            integer_reals,
+            base_standard,
+            damaged_data_history,
+        } = SettledRepairs::of(
+            &reads,
+            &substitutes,
+            as_drawn.as_ref().ok(),
+            &written,
+            defined_resources
+                .as_ref()
+                .is_ok_and(|defined| !defined.at.is_empty()),
+        );
         // The source's header, where it named no version ISO 32000-2 defines: the output's header
         // states the target's, and the record of what the producer wrote there is a condition of
         // writing it (`doc/adr/2558`, `doc/adr/2692`). Read off the source, not a structure this program rebuilt from it.
