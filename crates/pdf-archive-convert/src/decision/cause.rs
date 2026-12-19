@@ -75,6 +75,13 @@ pub enum Cause {
     /// A PNG image would not decode.
     #[error("the PNG image: {0}")]
     Png(Arc<png::DecodingError>),
+    /// An embedded file this converter tried to draw as appended pages was not drawn, and this is
+    /// the drawing's own refusal: for a PDF, what stopped its conversion to the outer target, each
+    /// inner refusal with its sentence (`doc/adr/3517`); for an image, the decoder's. Held as the
+    /// sentence the drawing composed, because the inner conversion's refusals are already a report
+    /// rather than one error (ADR 8863).
+    #[error("{0}")]
+    EmbeddedFileNotDrawn(String),
     /// A step the refused one rested on was itself refused, for the reason it gives.
     #[error("{}", step_refused(.0))]
     Step(Box<super::Because>),
@@ -110,6 +117,7 @@ impl PartialEq for Cause {
             (Self::XmpRead(a), Self::XmpRead(b)) => a == b,
             (Self::XmpWrite(a), Self::XmpWrite(b)) => a == b,
             (Self::Png(a), Self::Png(b)) => Arc::ptr_eq(a, b),
+            (Self::EmbeddedFileNotDrawn(a), Self::EmbeddedFileNotDrawn(b)) => a == b,
             (Self::Step(a), Self::Step(b)) => a == b,
             _ => false,
         }

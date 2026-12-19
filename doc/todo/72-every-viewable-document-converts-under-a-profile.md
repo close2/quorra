@@ -269,16 +269,23 @@ groups, in the order a slot should take them:
    `desc:version` is a qualified text (ISO 16684-1 section 7.8), which the type namer read as a structure
    in two namespaces. It now reads it as ADR 8581's rows do. Nine convert under `as-shown`. Four stop on
    `forms/no-xfa-key`, and two keep a real two-namespace structure under `no-data-loss`.
-   **Proposed, priced: `embedded-files/embedded-file-is-itself-pdfa`'s 12 per row.** One sentence,
-   `ATTACHMENT_NOT_LAID_OUT`, covers five causes (not text, PDF, PNG or JPEG; does not decode; text
-   past 256 KiB; past the sixteenth; and the `on-failure = "stop"` the profile chose), and the 12
-   files mix them: PDFs (`attachment.pdf`, `PDF1.pdf`, `48.rcpt.pdf`, four 3D portfolio members),
-   MathML, `.joboptions`, a docx, two spreadsheets, a nine-byte `foo.txt`. The build starts by giving
-   each cause its own sentence and probing each file's cause. Then a PDF this reader opens and refuses
-   to lay out gets that PDF's own refusal as its cause, and UTF-8 XML is laid out as text, which
-   `MOST_BYTES_AS_TEXT` already bounds. Office and spreadsheet formats are `derive`'s (RFC 0014), and
-   stay the profile's `stop`. **Price**: one lane-4 round of about 3 h. No `pdf-font` change, so
-   `pdf-archive-convert`'s gates alone.
+   **Built: `embedded-files/embedded-file-is-itself-pdfa`'s causes, each named** (ADRs 8862, 8863). Under
+   `no-data-loss`'s `stop`, 13 files across pdf.js and `doc/corpora` refused with one sentence listing five
+   causes. Each cause now has its own sentence, and a PDF or image the drawing refused carries the drawing's
+   own refusal as the cause. By cause: **not decoded** `auth-event-ef-open` (an `/EFOpen` crypt filter);
+   **past the sixteenth** `bug1997343` (19 file specifications of UTF-8 MathML and HTML) and `064034` (18 of one
+   `.joboptions`); **not text, `derive`'s** (RFC 0014) `multimedia_annotations` (media clips), `fileAttachment`
+   (`.WQ2`), `fileAttachment_fileAttachmentAnnotation` (`.WK1`, at 2b), `embedded_zip` and
+   `null_PDComplexFileSpecification` (`.docx`); **the drawing's own refusal** `issue18030` at 4 (an inner
+   `/Trapped` name), `digitally_signed_3D_Portfolio` (an inner undescribed schema property at 2b, an action at
+   4), `preEnc_20141025_105451` (`48.rcpt.pdf`'s signature), `testPDFPackage` and pdfbox's `attachment.pdf` (a
+   drawn page in a tagged document). UTF-8 XML was already laid out as text under `MOST_BYTES_AS_TEXT`; a test
+   now holds it under `stop`. No file changes verdict: the work names, it converts nothing more.
+   **Proposed, priced: the count bound at the page budget.** Both count-bound files hold only text. Every
+   laid-out file spends at least one of `preserve::MOST_PAGES`' 64 pages, so a count bound of 64 refuses no file
+   the page budget admits, where 16 refuses some. `bug1997343` (19 small files) would then be laid out;
+   `064034` (18 × 29 KiB) would meet the page budget instead. The cost is up to 64 drawn PDFs converted per
+   document under the shared budget, and ADR 2536's tests at 17 move. **Price**: half a lane-4 round.
 2. **Converter defects, owed a fix and a test.** None is open. Every `xmpMM:History` entry was
    audited against the question that writes the packet (ADR 8701). Seven were lost from a source that
    already claimed its target, and they are now written. `6-6-2-3-3-t02-fail-c` at 2b was the

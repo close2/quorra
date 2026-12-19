@@ -69,6 +69,29 @@ fn a_plain_pdf_of(count: usize) -> Vec<u8> {
     out
 }
 
+#[test]
+fn a_drawn_file_that_stops_the_conversion_names_the_drawings_own_refusal() {
+    // ADR 8863: a file this reader tried to draw and did not refuses a `stop` row with the
+    // drawing's own sentence as the cause, never folded into a sentence that names no file.
+    let png = a_png();
+    let broken = &png[..12];
+    let source = a_document_holding(&[("cut.png", broken)]);
+    let target = Target::Two(Level::B);
+    let row = appended(target).replace("\"discard\"", "\"stop\"");
+    let (report, output) = convert_with_plan(&source, &plan_from(&row, target));
+    assert!(output.is_none(), "the cut PNG stops the conversion");
+    let refused = decision(&report, "embedded-files/embedded-file-is-itself-pdfa");
+    let Decision::Refused(because) = &refused else {
+        panic!("the row is refused: {refused:?}");
+    };
+    assert!(because.sentence().contains("tried to draw"), "{refused:?}");
+    let cause = because
+        .cause()
+        .expect("the drawing's refusal is the cause")
+        .to_string();
+    assert!(cause.contains("PNG"), "the cause names the PNG: {cause}");
+}
+
 /// A four-by-three RGBA PNG, half its pixels transparent.
 fn a_png() -> Vec<u8> {
     let mut bytes = Vec::new();

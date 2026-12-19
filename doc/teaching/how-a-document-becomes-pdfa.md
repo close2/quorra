@@ -378,8 +378,9 @@ it fails at leaves the output with a resource entry no content stream names, the
 ADR 8437; the fence's own exceptions are a closed list of edits under which no mark moves, the
 latest an inline image's LZW data written as Flate inside its `BI` … `EI`, ADR 8453),
 `NotBuiltYet` (the converter owes it; `NotBuiltYetFrom` is the same *no* carrying the `Cause` —
-the font, syntax, XMP or PNG reader's own error the step stopped on — which the report names on a
-line under the sentence, ADR 6653), `NotThisTarget` (no conforming file exists for this target: a Level U font showing a code the
+the font, syntax, XMP or PNG reader's own error the step stopped on, or the refusal of an embedded
+file a `preserve` row tried to draw, ADR 8863 — which the report names on a line under the sentence,
+ADR 6653), `NotThisTarget` (no conforming file exists for this target: a Level U font showing a code the
 file states no character for is one, since Level B asks nothing of extraction, ADR 8485),
 `Declined` (the caller asked for the refusal, as `--no-substitute` does, or left untaken the profile
 key that lifts it: the census row of a page tree node stating no `/Kids`, declined until the profile
@@ -455,7 +456,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847 and ADR 8871.
+8805, ADR 8847, ADR 8863 and ADR 8871.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

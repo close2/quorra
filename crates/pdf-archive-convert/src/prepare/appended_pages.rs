@@ -9,7 +9,7 @@
 //! vocabulary naming a requirement and a loss, and every page laid out is bounded before any is.
 
 use super::super::ArchivePlan;
-use super::super::decision::{Because, Loss, Losses};
+use super::super::decision::{Because, Cause, Loss, Losses};
 use super::super::fonts::Substitutes;
 use super::super::preserve::{self, Composed};
 use super::super::report::{Preserved, SetIn};
@@ -1376,12 +1376,85 @@ const ATTACHMENT_TOO_LONG: &str = "it is longer than the 256 KiB this converter 
 const ATTACHMENT_PAST_THE_COUNT: &str = "the document names more embedded files than the sixteen \
      this converter lays out as pages in one conversion (MOST_ATTACHMENTS_AS_PAGES)";
 
-/// Why an embedded file nothing here can lay out stops a row whose `on-failure` is `stop`.
-const ATTACHMENT_NOT_LAID_OUT: &str = "an embedded file this target does not admit cannot be \
-     laid out as pages (it is neither UTF-8 text nor a PDF, PNG or JPEG file this reader draws, \
-     does not decode, is text longer than 256 KiB, or is past the sixteenth), and the row's \
-     on-failure is stop; on-failure = \"discard\" removes such a file \
-     and names it, one answer per file (doc/adr/2536)";
+/// The refusal each cause gives where the row's `on-failure` is `stop`, one sentence per cause.
+///
+/// ISO 19005-2 section 6.8 and ISO 19005-4 section 6.9 admit an embedded file only where it is
+/// itself a conforming PDF/A file, so a file no appended page carries keeps the requirement failed,
+/// and `stop` is the profile's word that such a file refuses the conversion rather than being lost
+/// (`doc/adr/2536`). The sentence names which of the causes held, so that a person reading a refusal
+/// knows whether a bound, the file's bytes or this reader stopped it (ADR 8862).
+const NOT_TEXT_STOPS: &str = "an embedded file this target does not admit is neither UTF-8 text \
+     free of control characters nor a PDF, PNG or JPEG file, so no page this reader lays out can \
+     carry it, and the row's on-failure is stop; on-failure = \"discard\" removes such a file and \
+     names it, one answer per file (doc/adr/2536)";
+
+/// The `stop` refusal for a file whose stream does not decode (ADR 8862).
+const NOT_DECODED_STOPS: &str = "an embedded file this target does not admit has a stream that \
+     does not decode, so there are no bytes a page could carry, and the row's on-failure is stop; \
+     on-failure = \"discard\" removes such a file and names it, one answer per file (doc/adr/2536)";
+
+/// The `stop` refusal for a text file past [`MOST_BYTES_AS_TEXT`] (ADR 8862).
+const TOO_LONG_STOPS: &str = "an embedded file this target does not admit is text longer than the \
+     256 KiB this converter lays out as pages (MOST_BYTES_AS_TEXT), and the row's on-failure is \
+     stop; on-failure = \"discard\" removes such a file and names it, one answer per file \
+     (doc/adr/2536)";
+
+/// The `stop` refusal for a file past [`MOST_ATTACHMENTS_AS_PAGES`] (ADR 8862).
+const PAST_THE_COUNT_STOPS: &str = "the document names more embedded files this target does not \
+     admit than the sixteen this converter lays out as pages in one conversion \
+     (MOST_ATTACHMENTS_AS_PAGES), and the row's on-failure is stop; on-failure = \"discard\" removes \
+     each file past the sixteenth and names it, one answer per file (doc/adr/2536)";
+
+/// The `stop` refusal for a PDF or an image this reader tried to draw and did not; the drawing's
+/// own refusal travels as the cause (ADR 8863).
+const NOT_DRAWN_STOPS: &str = "an embedded file this target does not admit is a PDF or an image \
+     this reader tried to draw as pages and did not, for the reason the drawing gives, and the \
+     row's on-failure is stop; on-failure = \"discard\" removes such a file and names it, one \
+     answer per file (doc/adr/2536)";
+
+/// Why no appended page carries one embedded file: one cause each, so that `discard`'s removal and
+/// `stop`'s refusal both name which held (ADR 8862).
+#[derive(Debug, Clone, PartialEq)]
+enum NoPage {
+    /// The bytes are neither text this reader sets nor a file it draws.
+    NotText,
+    /// The embedded file stream does not decode.
+    NotDecoded,
+    /// Text past [`MOST_BYTES_AS_TEXT`].
+    TooLong,
+    /// Past [`MOST_ATTACHMENTS_AS_PAGES`].
+    PastTheCount,
+    /// A PDF or an image the drawing refused, with the drawing's own sentence: for a PDF, what
+    /// stopped its conversion to the outer target (`doc/adr/3517`), never swallowed (ADR 8863).
+    NotDrawn(String),
+}
+
+impl NoPage {
+    /// The reason a removal under `discard` names, after "no page carries it, because".
+    fn because(&self) -> &str {
+        match self {
+            Self::NotText => ATTACHMENT_NOT_TEXT,
+            Self::NotDecoded => ATTACHMENT_NOT_DECODED,
+            Self::TooLong => ATTACHMENT_TOO_LONG,
+            Self::PastTheCount => ATTACHMENT_PAST_THE_COUNT,
+            Self::NotDrawn(sentence) => sentence,
+        }
+    }
+
+    /// The refusal under `stop`: the cause's own sentence, and a drawing's refusal as its cause.
+    fn stops(self) -> Because {
+        match self {
+            Self::NotText => Because::NotBuiltYet(NOT_TEXT_STOPS),
+            Self::NotDecoded => Because::NotBuiltYet(NOT_DECODED_STOPS),
+            Self::TooLong => Because::NotBuiltYet(TOO_LONG_STOPS),
+            Self::PastTheCount => Because::NotBuiltYet(PAST_THE_COUNT_STOPS),
+            Self::NotDrawn(sentence) => Because::NotBuiltYetFrom(
+                NOT_DRAWN_STOPS,
+                Box::new(Cause::EmbeddedFileNotDrawn(sentence)),
+            ),
+        }
+    }
+}
 
 /// One drawn file whose pages were written: its row, its specification, its name, how many
 /// pages it brought and the objects they reach.
@@ -1430,7 +1503,8 @@ struct AttachmentsToLayOut<'a> {
 ///
 /// **One answer per file** (`doc/adr/2536`): the row is the site's, and the outcome is each
 /// object's. A file this reader cannot set as text takes the row's `on-failure` — `discard`
-/// removes it and names it, and `stop` refuses the conversion with [`ATTACHMENT_NOT_LAID_OUT`].
+/// removes it and names it, and `stop` refuses the conversion with the sentence of the cause that held
+/// ([`NoPage::stops`]).
 fn attachments_to_lay_out<'a>(
     document: &Document,
     site: &'static str,
@@ -1452,7 +1526,7 @@ fn attachments_to_lay_out<'a>(
     }
     for (index, (at, name)) in files.each.iter().enumerate() {
         let refused = if index >= MOST_ATTACHMENTS_AS_PAGES {
-            Some(ATTACHMENT_PAST_THE_COUNT.to_owned())
+            Some(NoPage::PastTheCount)
         } else if let Some(file) = drawn.get(at) {
             // A PDF or an image, answered before the layout because the colour it paints in
             // decided the output intent (`super::super::remedies`).
@@ -1461,24 +1535,22 @@ fn attachments_to_lay_out<'a>(
                     out.drawn.push((site, *at, name.clone(), file));
                     None
                 }
-                Err(sentence) => Some(sentence.clone()),
+                Err(sentence) => Some(NoPage::NotDrawn(sentence.clone())),
             }
         } else {
             match attached_bytes(document, *at) {
-                None => Some(ATTACHMENT_NOT_DECODED.to_owned()),
-                Some(bytes) if bytes.len() > MOST_BYTES_AS_TEXT => {
-                    Some(ATTACHMENT_TOO_LONG.to_owned())
-                }
-                Some(bytes) if !reads_as_text(&bytes) => Some(ATTACHMENT_NOT_TEXT.to_owned()),
+                None => Some(NoPage::NotDecoded),
+                Some(bytes) if bytes.len() > MOST_BYTES_AS_TEXT => Some(NoPage::TooLong),
+                Some(bytes) if !reads_as_text(&bytes) => Some(NoPage::NotText),
                 Some(bytes) => {
                     out.texts.push((site, *at, name.clone(), bytes));
                     None
                 }
             }
         };
-        if let Some(because) = refused {
+        if let Some(cause) = refused {
             if !discard {
-                return Err(Because::NotBuiltYet(ATTACHMENT_NOT_LAID_OUT));
+                return Err(cause.stops());
             }
             out.removed.push(super::super::report::AttachmentOutcome {
                 site,
@@ -1486,7 +1558,8 @@ fn attachments_to_lay_out<'a>(
                 name: name.clone(),
                 annotations: Vec::new(),
                 answer: super::super::report::AttachmentAnswer::Removed(format!(
-                    "no page carries it, because {because}"
+                    "no page carries it, because {}",
+                    cause.because()
                 )),
                 stated_on: None,
                 lost: Vec::new(),

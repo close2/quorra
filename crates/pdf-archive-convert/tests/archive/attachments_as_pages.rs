@@ -133,10 +133,80 @@ fn a_file_no_page_can_carry_stops_a_row_whose_on_failure_is_stop() {
     let (report, output) = convert_with_plan(&source, &plan_from(&appended("stop"), target));
     assert!(output.is_none(), "the binary file stops the conversion");
     let refused = decision(&report, "embedded-files/embedded-file-is-itself-pdfa");
+    // The sentence names the cause that held — the bytes are not text — and nothing else.
     assert!(
-        matches!(refused, Decision::Refused(_)),
-        "the site is refused with the sentence naming on-failure: {refused:?}"
+        matches!(&refused, Decision::Refused(because)
+            if because.sentence().contains("neither UTF-8 text")
+                && because.sentence().contains("on-failure is stop")
+                && because.cause().is_none()),
+        "the site is refused with the not-text sentence naming on-failure: {refused:?}"
     );
+}
+
+/// The sentence a `stop` row refuses `files` with.
+fn stop_sentence(files: &[(&str, &[u8])]) -> &'static str {
+    let target = Target::Two(Level::B);
+    let source = a_document_holding(files);
+    let (report, output) = convert_with_plan(&source, &plan_from(&appended("stop"), target));
+    assert!(
+        output.is_none(),
+        "a file no page carries stops the conversion"
+    );
+    match decision(&report, "embedded-files/embedded-file-is-itself-pdfa") {
+        Decision::Refused(because) => because.sentence(),
+        other => panic!("the row is refused: {other:?}"),
+    }
+}
+
+#[test]
+fn each_cause_stops_the_conversion_with_its_own_sentence() {
+    // ADR 8862: past the count, text past the length bound and bytes that are not text each
+    // name themselves, so that a refusal says which bound or which file stopped it.
+    let names: Vec<String> = (0..17).map(|index| format!("file{index:02}.txt")).collect();
+    let many: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|name| (name.as_str(), b"one line\n".as_slice()))
+        .collect();
+    let past_the_count = stop_sentence(&many);
+    assert!(
+        past_the_count.contains("MOST_ATTACHMENTS_AS_PAGES"),
+        "{past_the_count}"
+    );
+    let long = vec![b'a'; 256 * 1024 + 1];
+    let too_long = stop_sentence(&[("long.txt", &long)]);
+    assert!(too_long.contains("MOST_BYTES_AS_TEXT"), "{too_long}");
+    let not_text = stop_sentence(&[BLOB]);
+    assert!(not_text.contains("neither UTF-8 text"), "{not_text}");
+    for (a, b) in [
+        (past_the_count, too_long),
+        (too_long, not_text),
+        (not_text, past_the_count),
+    ] {
+        assert_ne!(a, b, "two causes, two sentences");
+    }
+}
+
+#[test]
+fn a_mathml_file_is_laid_out_as_the_text_it_holds_under_stop() {
+    // XML is UTF-8 text free of control characters, so it is set as the characters it holds
+    // (doc/adr/2536: set as written, not rendered), and a `stop` row never reaches its refusal.
+    let target = Target::Two(Level::B);
+    let mathml: (&str, &[u8]) = (
+        "mathml-1.xml",
+        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<math \
+          xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi><mo>=</mo><mn>2</mn></math>\n",
+    );
+    let source = a_document_holding(&[mathml]);
+    let (report, output) = convert_with_plan(&source, &plan_from(&appended("stop"), target));
+    let output = output.expect("the MathML file is text, so stop is never reached");
+    let answers: Vec<&AttachmentAnswer> = conversion(&report)
+        .attachments
+        .iter()
+        .map(|outcome| &outcome.answer)
+        .collect();
+    assert_eq!(answers, vec![&AttachmentAnswer::AppendedAsPages(vec![1])]);
+    assert_eq!(pages_of(&output), 2);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
 }
 
 #[test]
