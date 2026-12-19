@@ -892,6 +892,25 @@ pub struct Ramp {
 /// which is why it is stated as a fraction of a level and not as a tolerance.
 const COLLINEAR: f32 = 1.0 / 512.0;
 
+/// How many samples [`Ramp::sample_across_at`] takes across an interval `span` of the unit
+/// domain wide, at a ramp's `resolution`.
+///
+/// As many as keep the interval's spacing at or under the `1 / (resolution - 1)` an unbroken ramp
+/// has, so a ramp of one interval is sampled exactly as before and an interval twice as wide as
+/// another gets twice its samples. Three at least: the interval's two ends and its middle.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a resolution bounded by Ramp::MAX_RESOLUTION, exact in an f32, and a span in the \
+              unit interval, so the product is a non-negative number no larger than it"
+)]
+fn samples_across(span: f32, resolution: usize) -> usize {
+    let gaps = resolution.saturating_sub(1).max(1);
+    let wanted = (span.clamp(0.0, 1.0) * gaps as f32).ceil() as usize;
+    wanted.min(gaps).saturating_add(1).max(3)
+}
+
 /// Drops the stops a rasteriser would have computed anyway.
 ///
 /// [`Ramp::sample_across`] samples a colour function at [`Ramp::RESOLUTION`] positions because
@@ -1091,8 +1110,10 @@ impl Ramp {
     /// step; the samples between two breaks are spread evenly over the interval, so a ramp
     /// with no breaks is exactly what [`Self::sample`] used to build.
     ///
-    /// The total number of stops stays near [`Self::RESOLUTION`]: a function with many bounds
-    /// gets fewer samples inside each interval rather than more stops overall, because the
+    /// Each interval is sampled as finely as a ramp with no breaks is, its samples in proportion
+    /// to its width, so that §10.7.3's tolerance is met in a wide interval beside narrow ones as
+    /// it is in a ramp of one interval. The total stays near [`Self::RESOLUTION`], with at most
+    /// three more for each interval — the floor of its two ends and its middle — because the
     /// stops are what a rasteriser walks per pixel batch.
     #[must_use]
     pub fn sample_across(breaks: &[f32], colour_at: impl FnMut(f32) -> Color) -> Self {
@@ -1123,16 +1144,14 @@ impl Ramp {
         edges.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         edges.dedup();
 
-        // Samples per interval, so that the whole ramp is about RESOLUTION stops however many
-        // intervals there are. Three is the floor: the ends of the interval and its middle.
         let intervals = edges.len().saturating_add(1);
-        let per_interval = resolution.checked_div(intervals).unwrap_or(3).max(3);
-
-        let mut stops: Vec<Stop> = Vec::with_capacity(resolution.saturating_add(8));
+        let mut stops: Vec<Stop> =
+            Vec::with_capacity(resolution.saturating_add(intervals.saturating_mul(3)));
         let mut low = 0.0f32;
         for index in 0..intervals {
             let high = edges.get(index).copied().unwrap_or(1.0);
             let span = high - low;
+            let per_interval = samples_across(span, resolution);
             for step in 0..per_interval {
                 #[expect(
                     clippy::cast_precision_loss,
@@ -3276,6 +3295,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A wide interval of a stitching function among many narrow ones is sampled as finely as a
+    /// ramp of one interval, and so meets §10.7.3's tolerance — "the allowable colour error
+    /// between a shading approximated by piecewise linear interpolation and the true value of a
+    /// (possibly nonlinear) shading function" — at the 1/256 [`Ramp::RESOLUTION`] stands for.
+    ///
+    /// A hundred bounds a thousandth apart, then one interval of nine tenths. Shared equally,
+    /// that interval had three samples, and a quadratic across it is some thirteen levels off.
+    #[test]
+    fn a_wide_interval_among_narrow_ones_is_sampled_by_its_width() {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an index below a thousand, which f32 holds exactly"
+        )]
+        let breaks: Vec<f32> = (1..=100).map(|index| index as f32 / 1_000.0).collect();
+        let curve = |t: f32| Color::rgb(t * t, 0.0, 0.0);
+        let ramp = Ramp::sample_across(&breaks, curve);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an index below a thousand, which f32 holds exactly"
+        )]
+        let worst = (0..=900)
+            .map(|index| 0.1 + index as f32 / 1_000.0)
+            .map(|t| (ramp.colour_at(t).r - curve(t).r).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            worst <= 1.0 / 256.0,
+            "the wide interval is {} levels off",
+            worst * 255.0
+        );
+        assert!(
+            ramp.stops.len() <= Ramp::RESOLUTION + 3 * 101,
+            "and the ramp stays near its resolution: {} stops",
+            ramp.stops.len()
+        );
     }
 
     /// A break makes a step, and a ramp without one averages across it.

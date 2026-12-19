@@ -84,7 +84,11 @@ impl Interpreter<'_> {
     /// `BDC`: opens a marked-content section whose property list may govern optional content
     /// (§8.11.3.2), name an artifact (§14.8.2.2.2), reverse its characters (§14.8.2.5.3), carry
     /// replacement text and descriptions (§14.9), an identifier (§14.7.5.2) or associated files
-    /// (§14.13.5). One property list is read for all of them (ADR 2320).
+    /// (§14.13.5).
+    ///
+    /// §14.6.2 gives the operand two forms, a dictionary inline or a name under `/Properties`,
+    /// and every entry below is read from the one list that resolves to; it is looked up once,
+    /// here, rather than once for each entry that wants it (ADR 8685).
     fn begin_marked_properties(
         &mut self,
         operands: &[Object],
@@ -96,11 +100,7 @@ impl Interpreter<'_> {
         // comparison a name has ("an exact binary match") and which costs nothing.
         let tag = name_at(operands, 0);
         let tag = tag.as_ref().map_or(&[][..], Name::as_bytes);
-        let hides = tag == b"OC"
-            && name_at(operands, 1).is_some_and(|name| {
-                self.unresolved_resource(resources, "Properties", &name)
-                    .is_some_and(|oc| !self.shows_optional_content(&oc))
-            });
+        let hides = self.hides_optional_content(tag, operands, resources);
         if marked.len() >= MAX_MARKED_DEPTH {
             self.note(Unsupported::LimitReached {
                 limit: "MAX_MARKED_DEPTH",
@@ -115,17 +115,70 @@ impl Interpreter<'_> {
             }
             return;
         }
-        // §14.9's four entries, all from the one property list this section
-        // names, so that a tagged page reads it once rather than four times.
-        let (actual_text, described) = self.accessibility(resources, operands.get(1));
+        let operand = operands.get(1);
+        let list = self.property_list(resources, operand);
+        let section = self.read_property_list(tag, hides, list.as_ref(), resources, operand);
+        // §14.6.2: a property list named by the operand "shall be defined as a named resource
+        // in the Properties subdictionary"; one the resources do not hold states nothing, and an
+        // optional-content sequence naming it is shown (`hides` above).
+        if list.is_none() && matches!(operand, Some(Object::Name(_))) {
+            self.say_repair(&crate::repair::PROPERTY_LIST_UNRESOLVED);
+        }
+        self.open_marking(section.mcid);
+        let reversed = section.reversed;
+        marked.push(section);
+        if hides {
+            self.hidden = self.hidden.saturating_add(1);
+        }
+        if reversed {
+            self.reversed_chars = self.reversed_chars.saturating_add(1);
+        }
+    }
+
+    /// Whether a `BDC` hides what it encloses: §8.11.3.2's optional content, a section tagged
+    /// `OC` whose property list is a group or a membership dictionary the configuration turns
+    /// off.
+    ///
+    /// The one lookup that does not read the list's value: a group is an indirect object, and
+    /// what decides its state is which object it is, so the operand is resolved to its
+    /// reference and not to the dictionary [`Self::property_list`] returns.
+    fn hides_optional_content(
+        &mut self,
+        tag: &[u8],
+        operands: &[Object],
+        resources: &Dictionary,
+    ) -> bool {
+        tag == b"OC"
+            && name_at(operands, 1).is_some_and(|name| {
+                self.unresolved_resource(resources, "Properties", &name)
+                    .is_some_and(|oc| !self.shows_optional_content(&oc))
+            })
+    }
+
+    /// The section a `BDC` opens: what its tag and property list (§14.6.2) say of it, each entry
+    /// read from `list`, the one dictionary the operand resolved to, beside whether it `hides`
+    /// what it encloses and where in the readback it starts.
+    ///
+    /// Every field is written here rather than over a `Marked::default()`, whose fields this
+    /// would replace and so drop: an empty drop is still a call per `BDC`, and it measured as
+    /// more instructions than the lookups this function saves (ADR 8685).
+    fn read_property_list(
+        &self,
+        tag: &[u8],
+        hides: bool,
+        list: Option<&Dictionary>,
+        resources: &Dictionary,
+        operand: Option<&Object>,
+    ) -> Marked {
+        // §14.9's four entries, from this list and, where it states none, from the structure
+        // element its `/MCID` names.
+        let (actual_text, described) = self.accessibility(list);
         // §14.8.2.2.2's two forms of an artifact are `/Artifact BMC` and
         // `/Artifact <<propertyList>> BDC`; this is the second, and the property
         // list is Table 363's.
         let artifact = (tag == b"Artifact").then(|| {
-            self.property_list(resources, operands.get(1))
-                .map_or_default(|list| crate::structure::Artifact::read(self.document, &list))
+            list.map_or_default(|list| crate::structure::Artifact::read(self.document, list))
         });
-        let reversed = tag == b"ReversedChars";
         // §14.13.5: "One or more files may be associated with sections of content in
         // a content stream by enclosing those sections between the marked-content
         // operators BDC and EMC … with a marked-content tag of AF." NOTE 2 is why
@@ -136,24 +189,15 @@ impl Interpreter<'_> {
         // `attachment::associated_in_property_list`. A named resource that is the
         // array itself is the clause's own example's form (ADR 1461).
         let associated = if tag == b"AF" {
-            self.associated_files(resources, operands.get(1))
+            self.associated_files(resources, operand, list)
         } else {
             Vec::new()
         };
-        let list = self.property_list(resources, operands.get(1));
-        // §14.6.2: a property list named by the operand "shall be defined as a named resource
-        // in the Properties subdictionary"; one the resources do not hold states nothing, and an
-        // optional-content sequence naming it is shown (`hides` above).
-        if list.is_none() && matches!(operands.get(1), Some(Object::Name(_))) {
-            self.say_repair(&crate::repair::PROPERTY_LIST_UNRESOLVED);
-        }
-        let mcid = list.and_then(|list| self.document.get_key(&list, "MCID").as_integer());
-        self.open_marking(mcid);
-        marked.push(Marked {
+        Marked {
             hides,
             presence: Presence::of(hides || self.is_hidden()),
             starts_at: self.text.len(),
-            mcid,
+            mcid: list.and_then(|list| self.document.get_key(list, "MCID").as_integer()),
             // §14.9.4's replacement text, which belongs to *extraction* and not to
             // drawing: the marks are unchanged and what a reader copies is not.
             actual_text_owner: actual_text.as_ref().and_then(|(_, owner)| *owner),
@@ -163,14 +207,8 @@ impl Interpreter<'_> {
             actual_text: actual_text.map(|((text, _), _)| text),
             described,
             artifact,
-            reversed,
+            reversed: tag == b"ReversedChars",
             associated,
-        });
-        if hides {
-            self.hidden = self.hidden.saturating_add(1);
-        }
-        if reversed {
-            self.reversed_chars = self.reversed_chars.saturating_add(1);
         }
     }
 

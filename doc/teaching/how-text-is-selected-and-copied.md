@@ -255,11 +255,13 @@ A `BDC` is read by the `Operator::BeginMarkedProperties` arm of
 `crates/pdf-model/src/content/run/marked_ops.rs::run_marked_content_op`, the method for Table 50's marked-content
 family (ADR 2304), which hands it to `begin_marked_properties` in the same file. Its property list may be
 written inline or named in the `/Properties` resources (§14.6.2), and
-`crates/pdf-model/src/content/marked.rs::property_list` reads both (ADR 0060). From the one list
-that method takes whether an `/OC` tag names a layer that is off (the one place a section is made hidden,
-§8.11.3.2), an `/MCID`, whether the tag is `/Artifact` or `/ReversedChars`, the associated files of an
-`/AF` tag (§14.13.5), and §14.9's `/ActualText`, `/Alt`, `/E` and `/Lang`, and it pushes a `Marked`
-that remembers where in the readback the section began. Everything else happens at the `EMC`.
+`crates/pdf-model/src/content/marked.rs::property_list` reads both (ADR 0060), once per `BDC`
+(ADR 8685). `hides_optional_content` asks whether an `/OC` tag names a layer that is off (the one
+place a section is made hidden, §8.11.3.2, and the one lookup that wants the group's reference
+rather than its value), and from the one list `read_property_list` takes an `/MCID`, whether the tag
+is `/Artifact` or `/ReversedChars`, the associated files of an `/AF` tag (§14.13.5), and §14.9's
+`/ActualText`, `/Alt`, `/E` and `/Lang`, and builds the `Marked` that remembers those and where in
+the readback the section began, which the method pushes. Everything else happens at the `EMC`.
 
 §14.9's four entries have a second home. The clause puts them on a structure element as well as on
 a property list, and a sequence with an `/MCID` names its element through §14.7.5.4's parent tree —
@@ -357,7 +359,7 @@ flowchart TD
 `crates/pdf-model/src/content/marked.rs`, `crates/pdf-model/src/content/text/readback.rs`,
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-model/src/accessibility.rs`,
 `crates/pdf-model/src/structure.rs`, `crates/viewer-core/src/open.rs`, ADR 0060, ADR 1100,
-ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213, ADR 7286 and ADR 8669. Redraw it when a replacement stops being applied to the readback during
+ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213, ADR 7286, ADR 8669 and ADR 8685. Redraw it when a replacement stops being applied to the readback during
 interpretation, when the line-end rule changes, when the soft hyphen starts being removed before a
 copy asks, when §14.9's entries stop being read from the element an `/MCID` names, or when a span
 is recorded before the replacements rather than after them.

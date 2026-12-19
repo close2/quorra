@@ -543,10 +543,9 @@ impl Interpreter<'_> {
     /// first page costs 96 M instructions, so a lookup per entry would pay it four times.
     pub(super) fn accessibility(
         &self,
-        resources: &Dictionary,
-        operand: Option<&Object>,
+        list: Option<&Dictionary>,
     ) -> (Option<(Replacement, Option<ObjectId>)>, Option<Accessible>) {
-        let Some(list) = self.property_list(resources, operand) else {
+        let Some(list) = list else {
             return (None, None);
         };
         // §7.9.2.2.2: a Unicode text string may carry "an escape sequence using a language tag
@@ -579,11 +578,11 @@ impl Interpreter<'_> {
             _ => None,
         };
         let mut actual_text =
-            replacement(self.document.get_key(&list, "ActualText")).map(|text| (text, None));
+            replacement(self.document.get_key(list, "ActualText")).map(|text| (text, None));
         let mut described = Accessible {
-            alt: phrase(self.document.get_key(&list, "Alt")),
-            expansion: phrase(self.document.get_key(&list, "E")),
-            language: language(self.document.get_key(&list, "Lang")),
+            alt: phrase(self.document.get_key(list, "Alt")),
+            expansion: phrase(self.document.get_key(list, "E")),
+            language: language(self.document.get_key(list, "Lang")),
             phrase_owner: None,
         };
 
@@ -594,7 +593,7 @@ impl Interpreter<'_> {
             || described.expansion.is_none()
             || described.language.is_none();
         let mcid = missing
-            .then(|| self.document.get_key(&list, "MCID").as_integer())
+            .then(|| self.document.get_key(list, "MCID").as_integer())
             .flatten();
         // §14.9's four change what the page reads back and are spoken as, and no mark: a reading
         // wanted for its marks first leaves the element unread, and says it did, so that the
@@ -738,24 +737,27 @@ impl Interpreter<'_> {
     /// The files §14.13.5 associates with an `AF`-tagged section, in either form its named
     /// resource takes.
     ///
-    /// A property list — inline, or a dictionary under `/Properties` — is read by
-    /// `attachment::associated_in_property_list`; a named resource that is itself the array of
-    /// file specifications, which is §14.13.10's EXAMPLE 2, by `attachment::associated_in_array`.
+    /// `list` is the property list the operand resolved to — inline, or a dictionary under
+    /// `/Properties` — and is read by `attachment::associated_in_property_list`. Where the
+    /// operand resolved to none, a named resource that is itself the array of file
+    /// specifications, which is §14.13.10's EXAMPLE 2, is read by
+    /// `attachment::associated_in_array`: a resource is a dictionary or an array, never both.
     pub(super) fn associated_files(
         &self,
         resources: &Dictionary,
         operand: Option<&Object>,
+        list: Option<&Dictionary>,
     ) -> Vec<crate::attachment::Attachment> {
+        if let Some(list) = list {
+            return crate::attachment::associated_in_property_list(self.document, list);
+        }
         if let Some(Object::Name(name)) = operand
             && let Some(entry) = self.resource(resources, "Properties", name)
             && let Some(items) = self.document.resolve(&entry).as_array()
         {
             return crate::attachment::associated_in_array(self.document, items);
         }
-        self.property_list(resources, operand)
-            .map_or_default(|list| {
-                crate::attachment::associated_in_property_list(self.document, &list)
-            })
+        Vec::new()
     }
 
     /// The property list a `BDC` operand names, inline or through `/Properties`.

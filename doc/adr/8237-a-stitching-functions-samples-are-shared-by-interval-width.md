@@ -1,6 +1,6 @@
 # 8237 — A stitching function's samples are shared by interval width
 
-Session 3004. Status: **proposed** — the code waits for the owner's A2505 (`doc/questions/Q2505-…`), which carries it as a patch with the ten `raster_golden` lines it moves. Finding 2478-E04. Context: ISO 32000-2 §7.10.4 (type 3 functions), §10.7.3
+Session 3004. Status: **accepted** and built, by the owner's answer `doc/questions/A2505` ("agreed": **Take**), with the ten `raster_golden` lines `doc/questions/Q2505-…` lists. Finding 2478-E04. Context: ISO 32000-2 §7.10.4 (type 3 functions), §10.7.3
 (smoothness tolerance), ADR 1217, `crates/pdf-render/src/shading.rs` (`Ramp::sample_across_at`, `samples_across`).
 
 ## What was wrong

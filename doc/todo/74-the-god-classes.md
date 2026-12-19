@@ -204,8 +204,7 @@ implementation and original tests remain in `signature.rs`.
 ## 16. Functions
 
 `archive/prepare.rs::of`, `archive/rewrite.rs::describe`,
-`notes.rs::about_one`; and `run_marked_content_op`'s `BDC` arm, now `begin_marked_properties` in
-`content/run/marked_ops.rs`, which reads six property-list entries in turn. The codec
+and `notes.rs::about_one`. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
 `answer.rs`'s `encode_answer`, `event.rs`'s `encode_event`) are exhaustive matches over a
 `viewer-core` enum on purpose and want splitting only if the vocabulary does. The longest functions
@@ -231,6 +230,12 @@ did; the ADR has the instruction counts of the forms that matched twice.
 `content/text/show.rs::show_text`, split by what is decided once per show-text operator (ADR 8645):
 `font_to_show` (§9.3.1 Table 103), `painting_of_show` (§9.3.6 Table 104 and §11.7.4) and
 `ShowString::begin` (§14.8.2.5.3, Table 120) before the loop over its codes, which stays whole.
+
+`run_marked_content_op`'s `BDC` arm, `begin_marked_properties` in `content/run/marked_ops.rs`, looks
+the operand's property list up once, by §14.6.2's two forms, and hands that one dictionary to every
+entry read from it (ADR 8685): `hides_optional_content` (§8.11.3.2, the one lookup that wants the
+group's reference) and `read_property_list` (§14.9's four entries, §14.8.2.2.2's artifact, §14.13.5's
+files, §14.7.5.2's `/MCID`).
 
 ## 17. Next, in the census's order
 
