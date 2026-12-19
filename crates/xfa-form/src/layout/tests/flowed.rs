@@ -259,24 +259,65 @@ fn example_8_10_right_to_left_rows_in_a_tb_parent() {
     assert!(layout.declined.is_empty(), "{:?}", layout.declined);
 }
 
-/// Pages 282–284, Examples 8.11 and 8.12: a member of a tiled flow that aligns itself against
-/// the flow's direction is placed in the flow's direction and declined by name, because the pages
-/// show where it lies only in figures; the flow's own direction is no remark.
+/// Page 284, Example 8.12: three members of an `lr-tb` flow that each align right lie on one
+/// line, in flow order, packed against its right edge, as the figure draws them (ADR 8855).
 #[test]
-fn examples_8_11_and_8_12_an_h_align_against_a_tiled_flow_is_declined_by_name() {
+fn example_8_12_members_aligned_right_pack_against_the_line_s_end() {
     let (template, layout) = laid(
         "<subform name=\"S\" layout=\"lr-tb\" w=\"10in\">\
          <subform hAlign=\"right\" w=\"2in\" h=\"1in\" name=\"A1\"/>\
-         <subform hAlign=\"left\" w=\"2in\" h=\"1in\" name=\"B1\"/></subform>\
-         <subform name=\"R\" layout=\"rl-tb\" w=\"10in\" y=\"2in\">\
-         <subform hAlign=\"right\" w=\"2in\" h=\"1in\" name=\"A2\"/>\
-         <subform hAlign=\"center\" w=\"2in\" h=\"1in\" name=\"C2\"/></subform>",
+         <subform hAlign=\"right\" w=\"2in\" h=\"1in\" name=\"B1\"/>\
+         <subform hAlign=\"right\" w=\"2in\" h=\"1in\" name=\"C1\"/></subform>",
     );
-    at(named(&template, &layout, "A1"), 0.0, 0.0);
-    at(named(&template, &layout, "B1"), 2.0 * IN, 0.0);
-    at(named(&template, &layout, "A2"), 8.0 * IN, 2.0 * IN);
-    at(named(&template, &layout, "C2"), 6.0 * IN, 2.0 * IN);
-    assert_eq!(declined(&layout), ["A1", "C2"]);
+    at(named(&template, &layout, "A1"), 4.0 * IN, 0.0);
+    at(named(&template, &layout, "B1"), 6.0 * IN, 0.0);
+    at(named(&template, &layout, "C1"), 8.0 * IN, 0.0);
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+}
+
+/// Page 283, Example 8.11: in an `rl-tb` flow, `A1` aligned right lies at the flow's own edge
+/// and `B1` aligned left at the opposite one on the same line; `C1`, centred, would come before
+/// `B1`'s zone, so it starts a line of its own and is centred on it, as the figure draws them
+/// (ADR 8855).
+#[test]
+fn example_8_11_a_centred_member_after_the_far_edge_s_starts_a_line() {
+    let (template, layout) = laid(
+        "<subform name=\"S\" layout=\"rl-tb\" w=\"10in\">\
+         <subform hAlign=\"right\" w=\"2in\" h=\"1in\" name=\"A1\"/>\
+         <subform hAlign=\"left\" w=\"2in\" h=\"1in\" name=\"B1\"/>\
+         <subform hAlign=\"center\" w=\"2in\" h=\"1in\" name=\"C1\"/></subform>",
+    );
+    at(named(&template, &layout, "A1"), 8.0 * IN, 0.0);
+    at(named(&template, &layout, "B1"), 0.0, 0.0);
+    at(named(&template, &layout, "C1"), 4.0 * IN, IN);
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+}
+
+/// A centred run between a start run and an end run on one `lr-tb` line is centred on the line
+/// and moved off the start run where it would overlap it.
+#[test]
+fn a_centred_run_is_moved_off_the_start_run() {
+    let (template, layout) = laid(
+        "<subform name=\"S\" layout=\"lr-tb\" w=\"10in\">\
+         <subform w=\"4.5in\" h=\"1in\" name=\"L\"/>\
+         <subform hAlign=\"center\" w=\"2in\" h=\"1in\" name=\"M\"/>\
+         <subform hAlign=\"right\" w=\"1in\" h=\"1in\" name=\"R\"/></subform>",
+    );
+    at(named(&template, &layout, "L"), 0.0, 0.0);
+    at(named(&template, &layout, "M"), 4.5 * IN, 0.0);
+    at(named(&template, &layout, "R"), 9.0 * IN, 0.0);
+}
+
+/// Page 845 defines `justify` for lines of text: a member of a tiled flow aligned so is placed
+/// at the flow's own edge and declined by name.
+#[test]
+fn a_justified_member_of_a_tiled_flow_is_declined_by_name() {
+    let (template, layout) = laid(
+        "<subform name=\"S\" layout=\"lr-tb\" w=\"10in\">\
+         <subform hAlign=\"justify\" w=\"2in\" h=\"1in\" name=\"J\"/></subform>",
+    );
+    at(named(&template, &layout, "J"), 0.0, 0.0);
+    assert_eq!(declined(&layout), ["J"]);
 }
 
 /// Pages 268 and 280: a flowing subform placed in a positioned one lies at its offsets and

@@ -2,7 +2,7 @@
 //! the layout and the conversion draw, decline or substitute by the XFA 3.3 page each test names.
 //! The face is §9.6.2.2's Helvetica, stated by name in `/DR` as `/Helv`.
 
-use super::{Shown, shown};
+use super::{Scripts, Shown, shown};
 use crate::xfa::generated::page_one;
 use crate::xfa::tests_support::document;
 
@@ -57,7 +57,7 @@ fn a_whole_page_is_shown_generated() {
     let document = form(&(text("1in", "Helvetica", "Hi") + SIGNATURE), "", &[]);
     let generated = page_one(&document).expect("XFA").expect("page one");
     assert_eq!(
-        shown(&generated),
+        shown(&generated, Scripts::Withheld),
         Shown::Generated {
             substituted: &[],
             warned: &[]
@@ -71,7 +71,7 @@ fn a_whole_page_is_shown_generated() {
 fn a_stand_in_typeface_is_shown_and_said() {
     let document = form(&text("1in", "Myriad Pro", "Hi"), "", &[]);
     let generated = page_one(&document).expect("XFA").expect("page one");
-    match shown(&generated) {
+    match shown(&generated, Scripts::Withheld) {
         Shown::Generated { substituted, .. } => {
             assert_eq!(substituted.len(), 1, "{substituted:?}");
             assert_eq!(substituted[0].font.typeface, "Myriad Pro");
@@ -91,7 +91,7 @@ fn a_declined_construction_keeps_the_producer_s_page() {
         &[],
     );
     let generated = page_one(&document).expect("XFA").expect("page one");
-    let Shown::Producer(held) = shown(&generated) else {
+    let Shown::Producer(held) = shown(&generated, Scripts::Withheld) else {
         panic!("shown generated");
     };
     assert!(held.declined.iter().any(|remark| remark.object == "C"));
@@ -104,7 +104,7 @@ fn a_declined_construction_keeps_the_producer_s_page() {
 fn an_unset_character_keeps_the_producer_s_page() {
     let document = form(&text("1in", "Helvetica", "H\u{fdd0}"), "", &[]);
     let generated = page_one(&document).expect("XFA").expect("page one");
-    let Shown::Producer(held) = shown(&generated) else {
+    let Shown::Producer(held) = shown(&generated, Scripts::Withheld) else {
         panic!("shown generated");
     };
     assert_eq!(held.unset.len(), 1, "{held:?}");
@@ -123,7 +123,7 @@ fn an_unpainted_image_keeps_the_producer_s_page() {
         &[],
     );
     let generated = page_one(&document).expect("XFA").expect("page one");
-    let Shown::Producer(held) = shown(&generated) else {
+    let Shown::Producer(held) = shown(&generated, Scripts::Withheld) else {
         panic!("shown generated");
     };
     assert_eq!(held.unpainted.len(), 1, "{held:?}");
@@ -137,7 +137,7 @@ fn an_unpainted_image_keeps_the_producer_s_page() {
 fn a_signature_in_a_signed_document_keeps_the_producer_s_page() {
     let document = form(SIGNATURE, "5 0 R", &SIGNED);
     let generated = page_one(&document).expect("XFA").expect("page one");
-    let Shown::Producer(held) = shown(&generated) else {
+    let Shown::Producer(held) = shown(&generated, Scripts::Withheld) else {
         panic!("shown generated");
     };
     assert_eq!(held.declined.len(), 1, "{held:?}");
@@ -150,5 +150,76 @@ fn a_signature_in_a_signed_document_keeps_the_producer_s_page() {
 fn a_signed_document_without_a_signature_widget_is_shown_generated() {
     let document = form(&text("1in", "Helvetica", "Hi"), "5 0 R", &SIGNED);
     let generated = page_one(&document).expect("XFA").expect("page one");
-    assert!(matches!(shown(&generated), Shown::Generated { .. }));
+    assert!(matches!(
+        shown(&generated, Scripts::Withheld),
+        Shown::Generated { .. }
+    ));
+}
+
+/// A subform `Part` hidden in the template, which its `initialize` script shows, beside a `draw`
+/// the same script hides: the page one the form generates without scripts is not its producer's.
+const SHOWN_BY_SCRIPT: &str = "<subform name=\"Part\" presence=\"hidden\" layout=\"tb\">\
+                               <event activity=\"initialize\"><script \
+                               contentType=\"application/x-javascript\">\
+                               this.presence = \"visible\";</script></event>\
+                               <draw x=\"1in\" y=\"2in\"><font typeface=\"Helvetica\" \
+                               size=\"10pt\"/><value><text>Part</text></value></draw></subform>";
+
+/// A2569: at a level that does not run scripts, a form whose `initialize` script sets a presence
+/// (XFA 3.3 pages 390 and 408) keeps the producer's page, the script said by its container's name.
+#[test]
+fn a_withheld_presence_script_keeps_the_producer_s_page() {
+    let body = text("1in", "Helvetica", "Hi") + SHOWN_BY_SCRIPT;
+    let document = form(&body, "", &[]);
+    let generated = page_one(&document).expect("XFA").expect("page one");
+    let Shown::Producer(held) = shown(&generated, Scripts::Withheld) else {
+        panic!("shown generated");
+    };
+    assert_eq!(held.scripted.len(), 1, "{held:?}");
+    assert_eq!(held.scripted[0].container, "Part");
+    assert_eq!(held.scripted[0].activity, "initialize");
+    assert!(
+        held.scripted[0]
+            .reason()
+            .starts_with("Part's initialize script sets a presence")
+    );
+    assert!(held.declined.is_empty() && held.unpainted.is_empty() && held.unset.is_empty());
+}
+
+/// A2569: a form whose `initialize` and application `docReady` scripts change nothing about a
+/// presence — a value set, a comparison of a presence — holds nothing back (pages 388 and 390).
+#[test]
+fn scripts_that_set_no_presence_are_shown_generated() {
+    let body = text("1in", "Helvetica", "Hi")
+        + "<field name=\"F\" x=\"1in\" y=\"3in\" w=\"2in\" h=\"0.5in\"><ui><textEdit/></ui>\
+           <font typeface=\"Helvetica\" size=\"10pt\"/>\
+           <event activity=\"initialize\"><script contentType=\"application/x-javascript\">\
+           if (this.presence == \"hidden\") { this.rawValue = \"x\"; }</script></event>\
+           <event activity=\"docReady\" ref=\"$host\"><script>$.rawValue = \"y\"</script>\
+           </event></field>";
+    let document = form(&body, "", &[]);
+    let generated = page_one(&document).expect("XFA").expect("page one");
+    assert!(generated.scripted.is_empty(), "{:?}", generated.scripted);
+    assert!(
+        matches!(
+            shown(&generated, Scripts::Withheld),
+            Shown::Generated { .. }
+        ),
+        "{:?}",
+        shown(&generated, Scripts::Withheld)
+    );
+}
+
+/// A2569: at a level that runs the form's scripts they run before the layout starts (`doc/todo/78`
+/// section 5), so the same presence script holds nothing back.
+#[test]
+fn a_presence_script_at_a_level_that_runs_scripts_is_shown_generated() {
+    let body = text("1in", "Helvetica", "Hi") + SHOWN_BY_SCRIPT;
+    let document = form(&body, "", &[]);
+    let generated = page_one(&document).expect("XFA").expect("page one");
+    assert_eq!(generated.scripted.len(), 1, "{:?}", generated.scripted);
+    assert!(matches!(
+        shown(&generated, Scripts::Run),
+        Shown::Generated { .. }
+    ));
 }

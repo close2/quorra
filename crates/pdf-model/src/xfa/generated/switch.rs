@@ -8,7 +8,17 @@
 //! decline. The generated page is shown only where it is whole: nothing the layout declined,
 //! no font whose face would not load, no character a face had no code for, no image or barcode
 //! left unpainted. Anything else keeps the producer's page, and each construction that held it
-//! back is said. Two things do not hold it back and are said alongside it:
+//! back is said.
+//!
+//! **A whole page is still held back where scripts the reader has not let run would change what
+//! it shows** (A2569, ADR 8854): at a level that does not run the form's scripts, a form that
+//! states an `initialize` or `docReady` script setting a presence ([`super::scripted`]) shows the
+//! page its producer wrote, each such script said by name. A page that tells its reader to enable
+//! scripts is less of the form than the page its producer wrote for exactly the processors that do
+//! not run them (§K.1). At a level that runs them they run before the layout starts (`doc/todo/78`
+//! section 5), so they hold nothing back.
+//!
+//! Two things do not hold it back and are said alongside it:
 //!
 //! - a typeface `/AcroForm /DR` did not supply, set in a stand-in, which XFA 3.3 page 58 permits;
 //! - a layout warning, which page 277 asks a layout processor to emit about a form it still lays
@@ -19,6 +29,7 @@
 
 use xfa_form::layout::Remark;
 
+use super::scripted::Scripted;
 use super::{Generated, Undrawn, Unpainted};
 use crate::xfa::form_fonts::{Unset, Unsupplied};
 
@@ -48,22 +59,41 @@ pub struct Held<'page> {
     pub unset: &'page [Unset],
     /// The images and barcodes not drawn.
     pub unpainted: &'page [Unpainted],
+    /// The scripts that would set a presence before the page is shown, which the reader's level
+    /// did not let run; empty at a level that runs them.
+    pub scripted: &'page [Scripted],
 }
 
-/// What the window shows for the page `generated` describes: the generated page where it drew
-/// everything its form holds, and otherwise the producer's, with what held it back.
+/// Whether the reader's level runs the form's scripts (`CLAUDE.md`'s four levels; `off`, the
+/// default, runs none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scripts {
+    /// The level does not run them, so the page is laid out without them.
+    Withheld,
+    /// The level runs them, before the layout starts (page 388's order).
+    Run,
+}
+
+/// What the window shows for the page `generated` describes, at a level whose `scripts` are as
+/// given: the generated page where it drew everything its form holds and no withheld script would
+/// set a presence, and otherwise the producer's, with what held it back.
 #[must_use]
-pub fn shown(generated: &Generated) -> Shown<'_> {
+pub fn shown(generated: &Generated, scripts: Scripts) -> Shown<'_> {
     let held = Held {
         declined: &generated.declined,
         undrawn: &generated.undrawn,
         unset: &generated.unset,
         unpainted: &generated.unpainted,
+        scripted: match scripts {
+            Scripts::Withheld => &generated.scripted,
+            Scripts::Run => &[],
+        },
     };
     if held.declined.is_empty()
         && held.undrawn.is_empty()
         && held.unset.is_empty()
         && held.unpainted.is_empty()
+        && held.scripted.is_empty()
     {
         Shown::Generated {
             substituted: &generated.unsupplied,

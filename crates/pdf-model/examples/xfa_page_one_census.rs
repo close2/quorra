@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::BufRead as _;
 
-use pdf_model::xfa::generated::switch::{Shown, shown};
+use pdf_model::xfa::generated::switch::{Scripts, Shown, shown};
 use pdf_model::xfa::generated::{Generated, page_one};
 use pdf_model::xfa::stated;
 use pdf_syntax::{Document, FileBytes};
@@ -109,7 +109,7 @@ fn main() {
             }
             Some(Ok(generated)) => generated,
         };
-        match shown(&generated) {
+        match shown(&generated, Scripts::Withheld) {
             Shown::Generated { .. } => {
                 whole = whole.saturating_add(1);
                 println!(
@@ -151,6 +151,13 @@ fn main() {
                 for unpainted in held.unpainted {
                     println!("\tunpainted\t{}", unpainted.refusal);
                     holding.hold(format!("unpainted: {}", unpainted.refusal), &path);
+                }
+                for scripted in held.scripted {
+                    println!("\tscripted\t{}\t{}", scripted.container, scripted.activity);
+                    holding.hold(
+                        "scripted: a withheld script that sets a presence".to_owned(),
+                        &path,
+                    );
                 }
             }
         }

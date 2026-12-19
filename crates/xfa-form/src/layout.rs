@@ -128,11 +128,11 @@ use crate::template::{
 /// fill the line exactly would otherwise each take a line of their own (ADR 8374).
 const FIT_TOLERANCE: f64 = 1e-6;
 
-/// What a member of a tiled flow that aligns itself other than by its flow's direction is
-/// declined with: pages 283–284 give `hAlign` in `lr-tb` and `rl-tb` parents only as examples
-/// whose results are figures, and no sentence of the text says where such a member lies.
-const TILED_H_ALIGN: &str = "aligns itself against the direction of a tiled flow, which pages \
-                             283–284 show only in figures; it is placed in the flow's direction";
+/// What a member of a flowing parent that aligns itself by a text-only alignment is declined
+/// with: page 845 defines `justify`, `justifyAll` and `radix` for lines of text.
+const FLOWED_TEXT_ALIGN: &str = "aligns itself by justify, justifyAll or radix, which page 845 \
+                                 defines for lines of text and not for an object in a flowing \
+                                 parent";
 
 /// What an object turned by an angle page 732 does not allow is declined with.
 const ROTATE_UNUSABLE: &str = "is rotated by an angle that is not a multiple of 90 degrees, which \
@@ -941,6 +941,35 @@ enum Flow {
     /// `rl-row`: the same from the right (page 327).
     RightToLeftRow,
 }
+
+/// Where on a tiled line a member's `hAlign` puts it (pages 282–284, ADR 8855): at the edge the
+/// flow starts from, centred, or at the edge it runs towards. Ordered as a line holds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Zone {
+    /// The flow's own edge: `left` in `lr-tb`, `right` in `rl-tb`, and the default of each.
+    Start,
+    /// `center`.
+    Centre,
+    /// The opposite edge.
+    End,
+}
+
+impl Zone {
+    /// The zone `h_align` names in a tiled `flow`. Page 282 makes the flow's own edge the default;
+    /// a text-only alignment (page 845) is placed there too, declined by its caller.
+    fn of(flow: Flow, h_align: Option<HAlign>) -> Self {
+        match (flow, h_align) {
+            (_, Some(HAlign::Center)) => Self::Centre,
+            (Flow::LeftToRight, Some(HAlign::Right)) | (Flow::RightToLeft, Some(HAlign::Left)) => {
+                Self::End
+            }
+            _ => Self::Start,
+        }
+    }
+}
+
+/// One tiled line's members as the flow takes them: each with its width and its zone.
+type Tiled = Vec<(usize, f64, f64, Zone)>;
 
 impl Flow {
     /// Whether the flow places its members one below another, as `tb` does and a table its rows
@@ -1926,10 +1955,14 @@ impl Run<'_> {
     /// will not fit the line's remaining width, a line as tall as its tallest member. A member
     /// wider than a line has a line of its own and extends past it (page 280's Example 8.7: no
     /// split is made across); where the width grows without a bound every member shares one line.
+    ///
+    /// On a tiled line each member lies in the zone its `hAlign` names ([`Zone`]), and a member
+    /// whose zone comes before the zone of the member before it on the line starts a new line
+    /// ([`Self::aligned`] says where each lies; ADR 8855).
     fn flow(&self, flow: Flow, members: &[usize], room: Option<f64>) -> Flowed {
         let mut placed = Vec::with_capacity(members.len());
         let (mut x, mut y, mut line, mut width) = (0.0, 0.0, 0.0_f64, 0.0_f64);
-        let mut line_open = false;
+        let mut open: Tiled = Vec::new();
         for &member in members {
             let Some(extent) = self.nodes.get(member).map(Node::footprint) else {
                 continue;
@@ -1940,15 +1973,21 @@ impl Run<'_> {
                 width = width.max(extent.w);
                 continue;
             }
-            if line_open && room.is_some_and(|room| x + extent.w > room + FIT_TOLERANCE) {
+            let zone = Zone::of(flow, self.h_align(member));
+            let behind = open.last().is_some_and(|&(.., last)| zone < last);
+            let overfull = room.is_some_and(|room| x + extent.w > room + FIT_TOLERANCE);
+            if !open.is_empty() && (behind || overfull) {
+                width = width.max(Self::aligned(&mut placed, &open, room, y));
+                open.clear();
                 y += line;
                 (x, line) = (0.0, 0.0);
             }
-            placed.push((member, x, y));
+            open.push((member, extent.w, extent.h, zone));
             x += extent.w;
             line = line.max(extent.h);
-            width = width.max(x);
-            line_open = true;
+        }
+        if !open.is_empty() {
+            width = width.max(Self::aligned(&mut placed, &open, room, y));
         }
         Flowed {
             flow,
@@ -1958,13 +1997,69 @@ impl Run<'_> {
         }
     }
 
+    /// Places one tiled line's members at `down`, each its distance along the flow from the
+    /// flow's own edge, and answers how far along the line reaches. Pages 283–284 show this only
+    /// in figures, and the rule is this layout's reading of both (ADR 8855): the start zone's
+    /// members are packed from the flow's own edge, the end zone's against the opposite edge of a
+    /// line `room` wide, in flow order, and the centre zone's as one run centred on the line,
+    /// moved off either packed run where it would overlap. A line whose width has no bound is as
+    /// wide as its members, so they lie one after another as they were taken.
+    fn aligned(
+        placed: &mut Vec<(usize, f64, f64)>,
+        line: &Tiled,
+        room: Option<f64>,
+        down: f64,
+    ) -> f64 {
+        let sum = |zone: Zone| -> f64 {
+            line.iter()
+                .filter(|&&(.., z)| z == zone)
+                .map(|&(_, w, ..)| w)
+                .sum()
+        };
+        let (start, centre, end) = (sum(Zone::Start), sum(Zone::Centre), sum(Zone::End));
+        // not a repair: a line whose width has no bound is as wide as its members (page 280).
+        let total = room.unwrap_or(start + centre + end);
+        let centred = ((total - centre) / 2.0)
+            .min(total - end - centre)
+            .max(start);
+        let mut along = [0.0, centred, (total - end).max(centred + centre)];
+        let mut reach = 0.0_f64;
+        for &(member, w, _, zone) in line {
+            let at = match zone {
+                Zone::Start => 0,
+                Zone::Centre => 1,
+                Zone::End => 2,
+            };
+            let Some(x) = along.get_mut(at) else {
+                continue;
+            };
+            placed.push((member, *x, down));
+            *x += w;
+            reach = reach.max(*x);
+        }
+        reach
+    }
+
+    /// The `hAlign` the member `member` states, from its template container's or draw's box.
+    fn h_align(&self, member: usize) -> Option<HAlign> {
+        let template = self.template;
+        let model = match self.nodes.get(member)?.source {
+            Source::Container { template: at, .. } | Source::Laid(at) => {
+                template.get(at).map(|c| &c.box_model)
+            }
+            Source::Draw(at) => template.draw(at).map(|draw| &draw.box_model),
+            Source::PageArea(_) | Source::ContentArea(_) => None,
+        };
+        model.and_then(|model| model.h_align)
+    }
+
     /// Moves each member `flowed` placed to its place in `usable`, the flowing container's usable
     /// region, by the member's `hAlign` (pages 282–284 and 845): in `tb`, `left`, `center` or
     /// `right` across the region, `left` where it states none; in `lr-tb` lines run from the
     /// left and in `rl-tb` they are mirrored to run from the right, the default page 282 names
-    /// for each. Every rectangle is relative to the container's content region `content`.
+    /// for each, each member where [`Self::flow`] aligned it on its line. Every rectangle is
+    /// relative to the container's content region `content`.
     fn place_flowed(&mut self, flowed: Flowed, usable: Rect, content: Rect) {
-        let template = self.template;
         let (left, top) = (usable.x - content.x, usable.y - content.y);
         for (member, along, down) in flowed.placed {
             // Page 286: a member is placed by the box it covers turned, its "adjusted axes".
@@ -1972,14 +2067,10 @@ impl Run<'_> {
             else {
                 continue;
             };
-            let model = match source {
-                Source::Container { template: at, .. } | Source::Laid(at) => {
-                    template.get(at).map(|c| &c.box_model)
-                }
-                Source::Draw(at) => template.draw(at).map(|draw| &draw.box_model),
-                Source::PageArea(_) | Source::ContentArea(_) => None,
-            };
-            let h_align = model.and_then(|model| model.h_align);
+            let h_align = self.h_align(member);
+            let text_only = h_align.is_some_and(|h_align| {
+                !matches!(h_align, HAlign::Left | HAlign::Center | HAlign::Right)
+            });
             let x = match (flowed.flow, h_align) {
                 // Page 329: a cell lies in its columns, whatever it aligns itself by.
                 (Flow::Row, _) => along,
@@ -1990,22 +2081,18 @@ impl Run<'_> {
                 }
                 (Flow::TopToBottom | Flow::Table, Some(HAlign::Right)) => usable.w - extent.w,
                 (Flow::TopToBottom | Flow::Table, Some(_)) => {
-                    self.remark_on(
-                        source,
-                        "aligns itself by justify, justifyAll or radix, which page 845 defines \
-                         for lines of text and not for an object in a flowing parent",
-                    );
+                    self.remark_on(source, FLOWED_TEXT_ALIGN);
                     0.0
                 }
-                (Flow::LeftToRight, h_align) => {
-                    if h_align.is_some_and(|h_align| h_align != HAlign::Left) {
-                        self.remark_on(source, TILED_H_ALIGN);
+                (Flow::LeftToRight, _) => {
+                    if text_only {
+                        self.remark_on(source, FLOWED_TEXT_ALIGN);
                     }
                     along
                 }
-                (Flow::RightToLeft, h_align) => {
-                    if h_align.is_some_and(|h_align| h_align != HAlign::Right) {
-                        self.remark_on(source, TILED_H_ALIGN);
+                (Flow::RightToLeft, _) => {
+                    if text_only {
+                        self.remark_on(source, FLOWED_TEXT_ALIGN);
                     }
                     usable.w - along - extent.w
                 }

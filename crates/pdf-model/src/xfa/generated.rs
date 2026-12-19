@@ -49,6 +49,7 @@ use super::MergeError;
 use crate::forms_data::{MAX_FIELD_DEPTH, MAX_FIELDS};
 
 mod drawing;
+pub mod scripted;
 pub mod switch;
 use super::form_fonts::{Face, FaceSource, FormFonts, Set, Unset, Unsupplied, same_face};
 
@@ -522,6 +523,9 @@ pub struct Generated {
     /// The repairs decoding the page's images made, each as its class, once; [`page_one`] has
     /// recorded each on the document.
     pub repaired: Vec<&'static RepairClass>,
+    /// The containers whose `initialize` or `docReady` script sets a presence, which no script
+    /// run left as the template states it ([`scripted`], A2569).
+    pub scripted: Vec<scripted::Scripted>,
 }
 
 /// Why page one was not generated.
@@ -543,7 +547,8 @@ pub enum GenerateError {
 /// `None` where the document states no XFA resource in either of §K.2's forms.
 ///
 /// No script runs: the reader's level `off` is the default, and at it page one is laid out from
-/// the template and the data alone (`doc/todo/78` section 5).
+/// the template and the data alone (`doc/todo/78` section 5). The scripts that would have set a
+/// presence before the page is shown are named in [`Generated::scripted`], for the switch.
 ///
 /// # Errors
 ///
@@ -557,6 +562,7 @@ pub fn page_one(document: &Document) -> Option<Result<Generated, GenerateError>>
                 let fonts = FormFonts::new(document);
                 let layout = layout::lay_out(&template, &form, &locales, &fonts)?;
                 let mut page = generated(&layout, &fonts)?;
+                page.scripted = scripted::presence_scripts(&template, &form);
                 // The image's data may be the template's or the data's, and the conversion keeps
                 // neither stream, so the repair is recorded at the file as a whole.
                 for class in &page.repaired {
@@ -673,7 +679,8 @@ fn visible(document: &Document, widget: &pdf_syntax::Dictionary) -> bool {
     !empty && flags & HIDDEN_OR_NO_VIEW == 0
 }
 
-/// Converts `layout`'s first page, laid out with `fonts`.
+/// Converts `layout`'s first page, laid out with `fonts`. Its [`Generated::scripted`] is empty:
+/// the scripts are the Form DOM's, which [`page_one`] reads.
 ///
 /// # Errors
 ///
@@ -690,6 +697,7 @@ pub fn generated(layout: &Layout, fonts: &FormFonts<'_>) -> Result<Generated, Ge
         undrawn: converted.undrawn,
         unpainted: converted.unpainted,
         repaired: converted.repaired,
+        scripted: Vec::new(),
     })
 }
 
