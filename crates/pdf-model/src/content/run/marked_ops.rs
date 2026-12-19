@@ -120,7 +120,10 @@ impl Interpreter<'_> {
         let section = self.read_property_list(tag, hides, list.as_ref(), resources, operand);
         // §14.6.2: a property list named by the operand "shall be defined as a named resource
         // in the Properties subdictionary"; one the resources do not hold states nothing, and an
-        // optional-content sequence naming it is shown (`hides` above).
+        // optional-content sequence naming it is shown (`hides` above). A resource that is an
+        // array is no property list either — Issue #374's NOTE 4: "a marked-content property list
+        // is always a dictionary" — so an `AF` section naming §14.13.10's EXAMPLE 2 array is told
+        // this too, while `associated_files` keeps the files the array names (ADR 8728).
         if list.is_none() && matches!(operand, Some(Object::Name(_))) {
             self.say_repair(&crate::repair::PROPERTY_LIST_UNRESOLVED);
         }

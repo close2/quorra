@@ -170,6 +170,17 @@ fn example_2s_data_table_is_associated_with_the_section_it_encloses() {
         "the range is the section's own content: {:?}",
         drawn.text
     );
+    // Issue #374 retires the array: the named resource "shall specify this dictionary", the one
+    // whose `MCAF` holds the array, and NOTE 4 says "a marked-content property list is always a
+    // dictionary". So the files are kept as a repair and the repair is said, by a class whose
+    // sentence names them (ADR 8728).
+    let unresolved = &pdf_model::repair::PROPERTY_LIST_UNRESOLVED;
+    assert!(
+        drawn.repaired.contains(&unresolved),
+        "the array is reported as no property list: {:?}",
+        drawn.repaired
+    );
+    assert!(unresolved.read_instead.contains("AF section"));
 }
 
 /// EXAMPLE 3: a file associated with a form `XObject`, through the form dictionary's `/AF`.

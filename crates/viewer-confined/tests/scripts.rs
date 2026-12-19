@@ -141,6 +141,28 @@ fn confined(bytes: &[u8], level: Scripts) -> Confined {
     confined
 }
 
+/// The commands that open `bytes` at `level` as [`opening`] does, with [`unhurried`]'s runners
+/// and sequence budget in place of `viewer_host::scripting`'s, for a test whose subject is what a
+/// run leaves rather than how long it takes.
+fn opening_unhurried(bytes: &[u8], level: Scripts) -> Vec<Command> {
+    let mut commands = opening(bytes, level);
+    let at = commands
+        .iter()
+        .position(|command| matches!(command, Command::Scripts(_)))
+        .expect("the opening states its level");
+    commands.splice(at..=at, unhurried(level));
+    commands
+}
+
+/// A confined viewer that has handled [`opening_unhurried`].
+fn confined_unhurried(bytes: &[u8], level: Scripts) -> Confined {
+    let mut confined = Confined::start().expect("a confined viewer starts");
+    confined
+        .handle_all(&opening_unhurried(bytes, level))
+        .expect("the opening crosses");
+    confined
+}
+
 /// Fills `A` through the worker, and answers every sentence a report said on the way.
 fn fill_through(confined: &mut Confined, typed: &str) -> Vec<String> {
     let mut said = Vec::new();
@@ -172,19 +194,20 @@ fn total(fields: &[viewer_core::FormField]) -> String {
 }
 
 /// A calculation through the worker leaves the form as the in-process viewer leaves it: the same
-/// runner, asked from the other side of the boundary, assigned the same value.
+/// runner, asked from the other side of the boundary, assigned the same value. Both sides are
+/// given [`unhurried`]'s clocks, so the comparison is not a race with the machine (ADR 8727).
 #[test]
 fn a_calculation_through_the_worker_is_the_in_process_one() {
     if !script_worker_is_built() {
         return;
     }
     let bytes = form(DOUBLED);
-    let mut through = confined(&bytes, Scripts::On);
+    let mut through = confined_unhurried(&bytes, Scripts::On);
     let said = fill_through(&mut through, "21");
     let crossed = fields_through(&mut through);
 
     let mut here = Viewer::new(400, 400, 1.0);
-    for command in opening(&bytes, Scripts::On)
+    for command in opening_unhurried(&bytes, Scripts::On)
         .into_iter()
         .chain(filling("21"))
     {
@@ -372,12 +395,13 @@ fn a_script_waiting_on_a_person_is_polled_until_it_has_finished() {
 /// the window's runner, and the worker's link holds the commands written ahead of that call's
 /// answer for its reader. The calculation committed inside a batch assigns what it assigns one
 /// command at a time, and a question held keeps every command of a later batch polling the window.
+/// Its runs are held to [`unhurried`]'s clocks: what the batch answers is the claim, not how soon.
 #[test]
 fn a_batch_crosses_at_once_and_the_calls_inside_it_are_answered() {
     if !script_worker_is_built() {
         return;
     }
-    let mut through = confined(&form(DOUBLED), Scripts::On);
+    let mut through = confined_unhurried(&form(DOUBLED), Scripts::On);
     let mut batch = Vec::from(filling("21"));
     batch.push(Command::Scroll { dx: 0.0, dy: 1.0 });
     through.handle_all(&batch).expect("the batch crosses");
@@ -390,7 +414,7 @@ fn a_batch_crosses_at_once_and_the_calls_inside_it_are_answered() {
         "the calculation ran inside the batch"
     );
 
-    let mut asking = confined(&form(ASKING), Scripts::On);
+    let mut asking = confined_unhurried(&form(ASKING), Scripts::On);
     let asked = asking
         .handle_all(&filling("21"))
         .expect("the entry crosses")
@@ -581,39 +605,26 @@ fn notes_of(events: impl IntoIterator<Item = Event>) -> Vec<String> {
 /// A deadline, a wall and a sequence budget no run of these tests is meant to reach.
 const OUT_OF_THE_WAY: Duration = Duration::from_mins(1);
 
-/// The runners `Scripts::On` makes, `viewer_host::scripting`'s worker, with its deadline and its
-/// wall out of the way (ADR 5014).
+/// What both sides are told after the open: sequences held to [`OUT_OF_THE_WAY`], then scripts
+/// run at `level` by `viewer_host::scripting`'s runners with their deadline and wall held to it
+/// too (ADRs 5014, 8727).
 ///
 /// The form tests ask whether the worker's form and the in-process one agree, and every clock
 /// between a keystroke and the calculated value makes that answer a measure of the machine: a
 /// calculation's questions cross to the worker's form and back, and on a loaded machine they
 /// outlast the run's deadline, the form realm's wall or the view state's one-second sequence
 /// budget. The run stops, the activation keeps nothing it calculated, and the fields differ for
-/// a reason that is not the subject. The first two are this runner's; the third is
-/// [`unhurried`]'s `Command::SequenceBudget` (ADRs 7333, 7389).
-#[derive(Debug)]
-struct Unhurried;
-
-impl viewer_core::ScriptRunners for Unhurried {
-    fn runner(&self) -> std::sync::Arc<dyn pdf_model::view::ScriptRunner> {
-        std::sync::Arc::new(
-            pdf_script_worker::ScriptWorker::new()
-                .with_deadline(OUT_OF_THE_WAY)
-                .with_wall(OUT_OF_THE_WAY),
-        )
-    }
-}
-
-/// What both sides are told after the open: sequences held to [`OUT_OF_THE_WAY`], then scripts
-/// run at `level` — by [`Unhurried`]'s runners at `on`, by `viewer_host::scripting`'s otherwise.
+/// a reason that is not the subject. The first two are the runner's, stated through
+/// `viewer_host::scripting_held_to` at every level so that `warn`'s sentence and the desk a held
+/// question crosses are the product's; the third is `Command::SequenceBudget` (ADRs 7333, 7389).
 fn unhurried(level: Scripts) -> [Command; 2] {
-    let scripting = match level {
-        Scripts::On => viewer_core::Scripting::Run(std::sync::Arc::new(Unhurried)),
-        other => viewer_host::scripting(other),
+    let clocks = viewer_host::ScriptClocks {
+        deadline: OUT_OF_THE_WAY,
+        wall: OUT_OF_THE_WAY,
     };
     [
         Command::SequenceBudget(OUT_OF_THE_WAY),
-        Command::Scripts(scripting),
+        Command::Scripts(viewer_host::scripting_held_to(level, clocks)),
     ]
 }
 

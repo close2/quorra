@@ -1412,7 +1412,13 @@ mod tests {
     /// costs; a list of marks a band or two high keeps its index (ADR 8241).
     ///
     /// Twenty-eight bands on seven threads, so each page-spanning mark would be twenty-eight keys,
-    /// seven times [`super::KEYS_PER_COMMAND`].
+    /// seven times [`super::KEYS_PER_COMMAND`]. The seven are the claim, so the test needs the
+    /// pool and declines under Miri rather than being made serial.
+    #[cfg_attr(
+        miri,
+        ignore = "crossbeam-epoch's retag under rayon, not this tree's: the claim is a pool of \
+                  seven threads, so the reading is divided across it (ADR 0450)"
+    )]
     #[test]
     fn an_index_past_four_keys_a_command_is_dropped_and_the_costs_hold() {
         const {

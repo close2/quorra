@@ -5,9 +5,10 @@
 mod hostile_shapes;
 
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hostile_shapes::Bounds;
+use pdf_model::destination::destinations_resolved;
 use viewer_core::{Command, DocumentId, Event, PageTarget, Viewer};
 
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -29,8 +30,10 @@ fn listed(first: u32, step: u32, count: u32) -> String {
 /// destination names one element whose page is stated only by the last of its 500 children.
 /// Every turn resolved every item's destination, searching the element for its page each time,
 /// to find the section the title bar names. Resolved once beside the outline by the preparation
-/// (ADR 4460), ten turns after it cost less than it did, by the clock around each, where each turn
-/// cost about what the preparation does.
+/// (ADR 4460), the preparation resolves each item's destination once and ten turns after it
+/// resolve none, counted on this thread by `pdf_model::destination::destinations_resolved` rather
+/// than timed against the preparation, which raced the machine (ADR 8726). The processor-time
+/// bound around the child is the hang guard, not the claim (ADR 5021).
 #[test]
 fn a_page_turn_names_its_section_without_resolving_the_outline_again() {
     let outcome =
@@ -77,11 +80,15 @@ fn a_page_turn_names_its_section_without_resolving_the_outline_again() {
                 })
                 .for_each(drop);
             let preparation = viewer.preparation().expect("the outline is still to read");
-            let started = Instant::now();
+            let before = destinations_resolved();
             let prepared = preparation.run();
-            let preparing = started.elapsed();
+            assert_eq!(
+                destinations_resolved() - before,
+                ITEMS as usize,
+                "the preparation resolves each item's destination once"
+            );
             viewer.prepared(prepared).for_each(drop);
-            let started = Instant::now();
+            let before = destinations_resolved();
             for index in 4..=13 {
                 let events: Vec<Event> = viewer
                     .handle(Command::GoTo(PageTarget::Index(index)))
@@ -97,11 +104,10 @@ fn a_page_turn_names_its_section_without_resolving_the_outline_again() {
                     "the turn to page {index} names its section"
                 );
             }
-            let turning = started.elapsed();
-            // Each turn resolved what the preparation reads; now ten cost less than it did once.
-            assert!(
-                turning < preparing,
-                "ten turns took {turning:?}, the preparation {preparing:?}"
+            assert_eq!(
+                destinations_resolved() - before,
+                0,
+                "ten turns name their sections without resolving the outline again"
             );
         });
     outcome.assert_within_bounds();

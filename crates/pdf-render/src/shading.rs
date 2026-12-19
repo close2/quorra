@@ -3514,8 +3514,15 @@ mod tests {
     /// bound on the count holds. `pdf_colour::mesh::MAX_TRIANGLES` copies of a triangle whose box
     /// is a 1000 by 1000 target ask for 2.6 × 10^11 centre tests; the build counts them from the
     /// boxes and refuses before painting one, by name and by number, through both the mesh's
-    /// own raster and the washed one a `/Background` takes. A thousand of the same, under the
-    /// bound, is drawn as it always was.
+    /// own raster and the washed one a `/Background` takes. A thousand of the same over the same
+    /// target are within the bound, and a thousand are drawn as they always were.
+    ///
+    /// "Before painting" is a count, not a time: the refusal's `demanded` is the sum
+    /// [`super::mesh_demand`] takes over the boxes — each box's clipped area plus one visit per
+    /// triangle — which a build that had painted first would have no reason to report. The
+    /// thousand are painted on a raster under [`MESH_PARALLEL_FLOOR`], so the claim is proved by
+    /// the serial walk and the test needs no pool, which keeps it under Miri (ADR 0450): the
+    /// division's own equivalence is `both_arms_of_the_division_paint_the_same_bytes`'s claim.
     #[test]
     fn a_mesh_whose_boxes_pass_the_budget_is_refused_before_it_is_painted() {
         let big = Triangle {
@@ -3527,15 +3534,18 @@ mod tests {
             corners: Corners::Colours([Color::rgb(1.0, 0.0, 0.0); 3]),
         };
         let mesh = vec![big; 1 << 18];
-        let started = std::time::Instant::now();
+        let target = Placed::new(0, 0, 1000, 1000);
         let refused = MeshRaster::build(&mesh, None, None, Transform::IDENTITY, 1000, 1000);
+        // Each copy's box is clipped to the 1000 by 1000 target and visited once.
+        let counted = (1_u64 << 18) * (1000 * 1000 + 1);
         assert!(
             matches!(
                 refused,
                 Err(crate::BackendError::MeshTooCostly { demanded, limit })
-                    if demanded > limit && limit == super::MAX_MESH_POINT_TESTS
+                    if demanded == counted && limit == super::MAX_MESH_POINT_TESTS
             ),
-            "refused by name"
+            "refused by name, at the count of its boxes: {:?}",
+            refused.as_ref().err()
         );
         let washed = super::Shading {
             kind: Arc::new(super::ShadingKind::Mesh {
@@ -3556,13 +3566,17 @@ mod tests {
             ),
             Err(crate::BackendError::MeshTooCostly { .. })
         ));
-        // Both refusals together are a walk over the boxes; painting would have been minutes.
+        let thousand = &mesh[..1000];
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(30),
-            "{:?}",
-            started.elapsed()
+            super::admit_mesh(super::mesh_demand(thousand, target, 1)).is_ok(),
+            "a thousand boxes over the same target are within the budget"
         );
-        let raster = MeshRaster::build(&mesh[..1000], None, None, Transform::IDENTITY, 1000, 1000)
+        let small = Placed::new(0, 0, 63, 63);
+        assert!(
+            u64::from(small.span) * u64::from(small.rows) < MESH_PARALLEL_FLOOR,
+            "the drawn case is one the shipped path walks serially"
+        );
+        let raster = MeshRaster::build(thousand, None, None, Transform::IDENTITY, 63, 63)
             .expect("a thousand boxes are within the budget")
             .expect("the mesh covers the target");
         assert_eq!(pixel(&raster, 10, 10), (255, 0, 0, 255));

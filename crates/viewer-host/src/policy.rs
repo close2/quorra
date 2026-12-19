@@ -2271,11 +2271,41 @@ pub fn scripts(word: &str) -> Result<Scripts, SettingError> {
 /// `off` nothing is constructed at all.
 #[must_use]
 pub fn scripting(level: Scripts) -> viewer_core::Scripting {
+    scripting_with(level, None)
+}
+
+/// [`scripting`], with each worker holding a run to `clocks` rather than to
+/// `pdf_script_worker::DEADLINE` and the worker's default wall.
+///
+/// **For a test whose subject is not the clock.** A form test asks whether the worker's form and
+/// the in-process one agree, and on a loaded machine a run that crosses the boundary outlasts the
+/// quarter-second deadline for a reason that is not its subject; such a test states a deadline and
+/// a wall no healthy run reaches, and keeps everything else [`scripting`] builds — the worker, the
+/// desk a held question crosses, `warn`'s sentence (ADR 8727). The product's levels are
+/// [`scripting`]'s, and no window calls this: the clocks are still a host's to state and the
+/// worker's to be killed at (ADR 5014's third point).
+#[must_use]
+pub fn scripting_held_to(level: Scripts, clocks: ScriptClocks) -> viewer_core::Scripting {
+    scripting_with(level, Some(clocks))
+}
+
+/// The deadline and the wall a host holds each script run to, for [`scripting_held_to`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptClocks {
+    /// How long one trigger's run may take before its worker is killed on this side.
+    pub deadline: std::time::Duration,
+    /// The wall the worker builds its realm under (ADR 5014).
+    pub wall: std::time::Duration,
+}
+
+/// The runners for `level`, held to `clocks` where a caller states them.
+fn scripting_with(level: Scripts, clocks: Option<ScriptClocks>) -> viewer_core::Scripting {
+    let workers = |warn| std::sync::Arc::new(Workers { warn, clocks });
     match level {
         Scripts::Off => viewer_core::Scripting::Off,
-        Scripts::Ask => viewer_core::Scripting::Ask(std::sync::Arc::new(Workers { warn: false })),
-        Scripts::Warn => viewer_core::Scripting::Run(std::sync::Arc::new(Workers { warn: true })),
-        Scripts::On => viewer_core::Scripting::Run(std::sync::Arc::new(Workers { warn: false })),
+        Scripts::Ask => viewer_core::Scripting::Ask(workers(false)),
+        Scripts::Warn => viewer_core::Scripting::Run(workers(true)),
+        Scripts::On => viewer_core::Scripting::Run(workers(false)),
     }
 }
 
@@ -2306,6 +2336,8 @@ pub fn script_answer_wait() -> std::time::Duration {
 struct Workers {
     /// Whether each run is said, which is `warn`'s difference from `on`.
     warn: bool,
+    /// The clocks a caller of [`scripting_held_to`] stated; `None` is the worker's own.
+    clocks: Option<ScriptClocks>,
 }
 
 impl viewer_core::ScriptRunners for Workers {
@@ -2321,9 +2353,12 @@ impl viewer_core::ScriptRunners for Workers {
         std::sync::Arc<dyn pdf_model::view::ScriptRunner>,
         Option<std::sync::Arc<dyn viewer_core::ScriptAsks>>,
     ) {
-        let worker = std::sync::Arc::new(
-            pdf_script_worker::ScriptWorker::new().with_answer_wait(script_answer_wait()),
-        );
+        let mut worker =
+            pdf_script_worker::ScriptWorker::new().with_answer_wait(script_answer_wait());
+        if let Some(clocks) = self.clocks {
+            worker = worker.with_deadline(clocks.deadline).with_wall(clocks.wall);
+        }
+        let worker = std::sync::Arc::new(worker);
         let desk: std::sync::Arc<dyn viewer_core::ScriptAsks> = std::sync::Arc::new(Desk {
             worker: std::sync::Arc::clone(&worker),
         });

@@ -742,6 +742,10 @@ impl Interpreter<'_> {
     /// operand resolved to none, a named resource that is itself the array of file
     /// specifications, which is §14.13.10's EXAMPLE 2, is read by
     /// `attachment::associated_in_array`: a resource is a dictionary or an array, never both.
+    /// That array is the printed §14.13.5's form, which Issue #374 retires — the named resource
+    /// "shall specify this dictionary", the one whose `MCAF` holds the array — so reading it is a
+    /// repair, and `begin_marked_properties` reports it as `model/property-list-unresolved`,
+    /// whose sentence says the files were kept (ADR 8728).
     pub(super) fn associated_files(
         &self,
         resources: &Dictionary,

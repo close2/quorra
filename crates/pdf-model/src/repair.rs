@@ -180,8 +180,10 @@ classes! {
          ending nothing was ignored, and a sequence left open ended with its stream";
     /// A `BDC` naming a property list its resources do not hold as a dictionary.
     PROPERTY_LIST_UNRESOLVED = "model/property-list-unresolved", "ISO 32000-2 §14.6.2",
-        "a BDC naming a property list the Properties resources do not hold was read as stating \
-         no properties, and an optional-content sequence as shown";
+        "a BDC naming a property list the Properties resources do not hold as a dictionary was \
+         read as stating no properties, and an optional-content sequence as shown; an AF section \
+         whose named resource is the array of file specifications itself was associated with \
+         those files";
     /// A graphics state parameter dictionary's entry of a type Table 57 does not give it.
     GRAPHICS_STATE_ENTRY_OF_THE_WRONG_TYPE = "model/graphics-state-entry-of-the-wrong-type",
         "ISO 32000-2 §8.4.5",

@@ -413,6 +413,8 @@ impl Destination {
         document: &Document,
         locate: &dyn Fn(ObjectId) -> Option<usize>,
     ) -> Option<usize> {
+        // A thread being torn down has no count to raise.
+        let _ = RESOLVED.try_with(|count| count.set(count.get().saturating_add(1)));
         let Target::Object(id) = self.target else {
             return None;
         };
@@ -621,6 +623,26 @@ impl Key<'_> {
             Self::Name(bytes) | Self::String(bytes) => bytes,
         }
     }
+}
+
+thread_local! {
+    /// How many destinations this thread has resolved to a page.
+    static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many destinations the calling thread has resolved to a page, by [`Destination::page_index`]
+/// or [`Destination::page_index_with`], whatever each answered.
+///
+/// A count for a test to read where its claim is that a page turn resolves nothing it resolved
+/// before — ADR 4460's sections, which a turn reads by a lookup rather than by resolving every
+/// outline item again. It is the calling thread's rather than the process's, because `cargo test`
+/// runs a binary's tests on threads of one process and a process's count would take in theirs
+/// (ADR 7885); a reader that moved the resolution to another thread would read 0 where a count is
+/// claimed, a failure that says so. ADR 8726.
+#[must_use]
+pub fn destinations_resolved() -> usize {
+    // not a repair: this thread's own count, not a value the file states.
+    RESOLVED.try_with(std::cell::Cell::get).unwrap_or(0)
 }
 
 #[cfg(test)]
