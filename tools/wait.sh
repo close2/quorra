@@ -268,7 +268,11 @@ self_test() {
     trap 'rm -rf "$scratch"' EXIT
     local me=${BASH_SOURCE[0]}
     check() { # <name> <expected status> <status> <output> <ERE the output must match>
-        if [ "$3" -eq "$2" ] && printf '%s\n' "$4" | grep -q -E -- "$5"; then
+        # The output is a here-string, not a pipe: `printf` writes a line a call, `grep -q` leaves
+        # at its first match, and under `pipefail` a writer still holding a later line takes
+        # SIGPIPE and fails a case whose output matched, as often as a loaded machine runs the
+        # reader between two of those writes (ADR 8846).
+        if [ "$3" -eq "$2" ] && grep -q -E -- "$5" <<< "$4"; then
             printf 'ok   %s\n' "$1"
         else
             printf 'FAIL %s: status %s (wanted %s), output:\n%s\n' "$1" "$3" "$2" "$4"

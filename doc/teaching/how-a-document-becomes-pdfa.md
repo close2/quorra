@@ -279,7 +279,9 @@ recovered (ADR 2502).
    `Destinations` (the destination profiles, the intent and the press), `Surveyed` (the one walk
    of the content streams, where anything asks for it), `Definitions` (the resources defined, and
    the font row a definition raises), `ColourDefaults`, `StreamRepairs` and `InlineRepairs` (each
-   repair kept from a stream an earlier one writes), and `PacketEdits` (the XMP packet's editors).
+   repair kept from a stream an earlier one writes), `PacketEdits` (the XMP packet's editors), and
+   `AnnotationReads` (the section 6.3 removals and what reads them, none taking an object number,
+   so all prepared ahead of the additions that do, ADR 8847).
    Where a construction was held back only by a loss nobody authorised, `Prepared` says so beside
    its refusal, and the row is that loss unauthorised rather than a refusal: the `/DefaultCMYK`
    that would have its overprint mode written 0 is the case (`cmyk_modes_unauthorised`, ADR 6774).
@@ -449,8 +451,8 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789 and ADR
-8805.
+8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
+8805 and ADR 8847.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

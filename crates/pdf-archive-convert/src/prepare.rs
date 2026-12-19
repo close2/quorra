@@ -1570,6 +1570,111 @@ impl PacketEdits {
     }
 }
 
+/// The preparations that read the annotations the section 6.3 rows are about, and what reads
+/// their removal: none takes an object number from [`Spare`], so they are worked out together
+/// before the shipped character maps and the transcodes, which do, and no number moves.
+struct AnnotationReads {
+    /// The annotations the two section 6.3.1 rows remove.
+    forbidden_annotations: Result<ForbiddenAnnotations, Because>,
+    /// The annotations the section 6.3.2 and 6.3.3 losses remove.
+    hidden_annotations: Result<HiddenAnnotations, Because>,
+    /// Whether the annotations with no `/F` may be marked.
+    flagless_annotations: FlaglessAnnotations,
+    /// The appearance states beyond the one a dictionary selects.
+    extra_appearance_states: Result<ExtraAppearanceStates, Because>,
+    /// The states an appearance names automatically.
+    automatic_states: Result<sites::AutomaticStates, Because>,
+    /// The embedded files, less those the removal takes off the page.
+    embedded_files: Result<sites::EmbeddedFiles, Because>,
+    /// Whether the removal's marks are relocated though nobody asked (ADR 6149).
+    relocated_by_default: bool,
+    /// The annotations whose clip the document holds and the removal would take with them.
+    held_clips: Vec<ObjectId>,
+}
+
+impl AnnotationReads {
+    /// The removals, each over its own requirement's population, then what reads them.
+    fn of(
+        plan: &ArchivePlan,
+        document: &Document,
+        input: &pdf_archive::Report,
+        failed: &BTreeSet<&'static str>,
+        remedies: &super::remedies::Remedies,
+    ) -> Self {
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        // The annotations the two section 6.3.1 rows are about, worked out before the pages are
+        // composed: a `preserve` remedy at either site keeps these annotations' normal
+        // appearances, so the removal's population is what the composition is built from.
+        let forbidden_annotations = asked(wanted(Rewrite::ForbiddenAnnotationRemoved), || {
+            prepare_forbidden_annotations(document, plan.target)
+        });
+        // The three section 6.3.2 and 6.3.3 losses, each over the population its own requirement
+        // reported, so that none of them can act on an annotation that requirement passed.
+        let hidden_annotations = asked(
+            wanted(Rewrite::HiddenAnnotationRemoved)
+                || (plan.annotation_flags.is_some() && wanted(Rewrite::AnnotationFlags)),
+            || prepare_hidden_annotations(document, plan.target, plan.annotation_flags),
+        );
+        let flagless_annotations = if wanted(Rewrite::AnnotationFlags) {
+            flagless_annotations(document, plan.target.part() == pdf_archive::Part::Four)
+        } else {
+            FlaglessAnnotations::MayMark
+        };
+        let extra_appearance_states = asked(wanted(Rewrite::ExtraAppearanceStatesRemoved), || {
+            prepare_extra_appearance_states(document, plan.target)
+        });
+        let automatic_states = asked(wanted(Rewrite::AutomaticStatesRemoved), || {
+            sites::automatic_states(document)
+        });
+        // **Read before the pages are composed and after the annotations' removal**: an
+        // attachment the plan appends as pages is one of these files, and a file attachment
+        // annotation section 6.3.1 takes off the page no longer reaches its file (`doc/adr/2536`).
+        let as_pages = ATTACHMENT_REQUIREMENTS.into_iter().any(|site| {
+            failed.contains(site)
+                && (plan
+                    .preservations
+                    .iter()
+                    .any(|preservation| preservation.site == site && preservation.by_page)
+                    || appends_derived_pages(remedies, site))
+        });
+        let embedded_files = asked(wanted(Rewrite::EmbeddedFileRemoved), || {
+            sites::embedded_files(
+                document,
+                input,
+                forbidden_annotations
+                    .as_ref()
+                    .ok()
+                    .map(|removals| &removals.at),
+                as_pages,
+            )
+        });
+        // ADR 6149: the removal's marks are relocated though nobody asked, where all they gave a
+        // reader was their appearance.
+        let relocated_by_default = super::relocated_by_default::applies(
+            plan,
+            document,
+            forbidden_annotations.as_ref().ok(),
+        );
+        // ISO 19005-4 Annex A.2's row, where it failed: the annotations whose clip the document
+        // holds and the removal would take with them, which the row's refusal names (ADR 6574).
+        let held_clips = if failed.contains(super::FOUR_F_EMBEDDED_FILES) {
+            annotations_and_attachments::held_clips(document, forbidden_annotations.as_ref().ok())
+        } else {
+            Vec::new()
+        };
+        Self {
+            forbidden_annotations,
+            hidden_annotations,
+            flagless_annotations,
+            extra_appearance_states,
+            automatic_states,
+            embedded_files,
+            relocated_by_default,
+            held_clips,
+        }
+    }
+}
+
 impl Prepared {
     /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
     /// the loss `content-as-drawn` (`doc/adr/3643`).
@@ -1721,24 +1826,16 @@ impl Prepared {
         // and an entry cannot be written for pages nobody has worked out yet. What they carry is
         // the producer's own packets — the bytes the removal above is about to edit — so this is
         // prepared after `properties` and reads what it found.
-        // The annotations the two section 6.3.1 rows are about, worked out before the pages are
-        // composed: a `preserve` remedy at either site keeps these annotations' normal
-        // appearances, so the removal's population is what the composition is built from.
-        let forbidden_annotations = asked(wanted(Rewrite::ForbiddenAnnotationRemoved), || {
-            prepare_forbidden_annotations(document, plan.target)
-        });
-        // The three section 6.3.2 and 6.3.3 losses, each over the population its own requirement
-        // reported, so that none of them can act on an annotation that requirement passed.
-        let hidden_annotations = asked(
-            wanted(Rewrite::HiddenAnnotationRemoved)
-                || (plan.annotation_flags.is_some() && wanted(Rewrite::AnnotationFlags)),
-            || prepare_hidden_annotations(document, plan.target, plan.annotation_flags),
-        );
-        let flagless_annotations = if wanted(Rewrite::AnnotationFlags) {
-            flagless_annotations(document, plan.target.part() == pdf_archive::Part::Four)
-        } else {
-            FlaglessAnnotations::MayMark
-        };
+        let AnnotationReads {
+            forbidden_annotations,
+            hidden_annotations,
+            flagless_annotations,
+            extra_appearance_states,
+            automatic_states,
+            embedded_files,
+            relocated_by_default,
+            held_clips,
+        } = AnnotationReads::of(plan, document, input, &failed, remedies);
         // `doc/adr/1286`: the table refuses the site, so only an operator's `preserve` asks for
         // this, and the streams take object numbers from the same spare range as every addition.
         let shipped_cmaps = asked(
@@ -1771,12 +1868,6 @@ impl Prepared {
         let transcodes = asked(!transcode_sites.is_empty(), || {
             super::transcode::prepare(document, input, &mut spare, &transcode_sites)
         });
-        let extra_appearance_states = asked(wanted(Rewrite::ExtraAppearanceStatesRemoved), || {
-            prepare_extra_appearance_states(document, plan.target)
-        });
-        let automatic_states = asked(wanted(Rewrite::AutomaticStatesRemoved), || {
-            sites::automatic_states(document)
-        });
         // ISO 19005-2 section 6.4.1 and 6.4.2, and ISO 19005-4's same two: both edit the one
         // dictionary §12.7.3 puts `/NeedAppearances` and `/XFA` in, so the site is read once.
         let form = asked(wanted(Rewrite::NeedAppearancesCleared), || {
@@ -1790,28 +1881,6 @@ impl Prepared {
                 return Err(Because::Declined(DYNAMIC_XFA_DECLINED));
             }
             sites::interactive_form(document)
-        });
-        // **Read before the pages are composed and after the annotations' removal**: an
-        // attachment the plan appends as pages is one of these files, and a file attachment
-        // annotation section 6.3.1 takes off the page no longer reaches its file (`doc/adr/2536`).
-        let as_pages = ATTACHMENT_REQUIREMENTS.into_iter().any(|site| {
-            failed.contains(site)
-                && (plan
-                    .preservations
-                    .iter()
-                    .any(|preservation| preservation.site == site && preservation.by_page)
-                    || appends_derived_pages(remedies, site))
-        });
-        let embedded_files = asked(wanted(Rewrite::EmbeddedFileRemoved), || {
-            sites::embedded_files(
-                document,
-                input,
-                forbidden_annotations
-                    .as_ref()
-                    .ok()
-                    .map(|removals| &removals.at),
-                as_pages,
-            )
         });
         // **The appearances this conversion constructs are content the fonts are prepared for**:
         // a value laid out in a `/DR` font is shown by that font in the written file, so the
@@ -1969,13 +2038,6 @@ impl Prepared {
         if source.is_encrypted() && !std::ptr::eq(source, document) {
             stated_raised.push(("file-structure/no-encryption", 1));
         }
-        // ADR 6149: the removal's marks are relocated though nobody asked, where all they gave a
-        // reader was their appearance.
-        let relocated_by_default = super::relocated_by_default::applies(
-            plan,
-            document,
-            forbidden_annotations.as_ref().ok(),
-        );
         let preserved = the_preserved_pages(
             plan,
             document,
@@ -2009,13 +2071,6 @@ impl Prepared {
             embedded_files.as_ref().ok(),
             &mut spare,
         );
-        // ISO 19005-4 Annex A.2's row, where it failed: the annotations whose clip the document
-        // holds and the removal would take with them, which the row's refusal names (ADR 6574).
-        let held_clips = if failed.contains(super::FOUR_F_EMBEDDED_FILES) {
-            annotations_and_attachments::held_clips(document, forbidden_annotations.as_ref().ok())
-        } else {
-            Vec::new()
-        };
         // The statement's own entry beside what the pages preserved: it carries no content of
         // the document's, so it is not one of the rows `preserved_history` opens with
         // `PRESERVED_AS_A_PAGE` (`doc/rfc/0014` section 4).

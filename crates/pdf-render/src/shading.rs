@@ -3213,7 +3213,12 @@ mod tests {
     /// **A uniform run is the run every middle would have made, stop for stop and bit for bit**
     /// (ADR 1632): constant ramps, ramps that are constant and then are not, steps at one
     /// position, negative zeros, and the non-finite channels and positions the shortcut leaves to
-    /// the arithmetic — over every length up to forty and a pseudo-random choice of each.
+    /// the arithmetic — over every length below twelve and a hundred pseudo-random choices of each.
+    ///
+    /// A colour drawn holds until the next is drawn, so a run of each of the six, the non-finite
+    /// ones included, is common at those lengths; that, not the length, is what the shortcut's
+    /// refusals are found by, and each figure is the least at which every one of them dropped
+    /// still fails this test (ADR 8848).
     #[test]
     #[expect(
         clippy::indexing_slicing,
@@ -3265,19 +3270,18 @@ mod tests {
             seed ^= seed << 5;
             seed
         };
-        for length in 0..40usize {
-            for _ in 0..200 {
+        for length in 0..12usize {
+            for _ in 0..100 {
                 let mut at = 0.0f32;
+                let mut colour = colours[0];
                 let stops: Vec<Stop> = (0..length)
                     .map(|_| {
                         let draw = next();
-                        // Mostly the same colour, so that uniform runs are common; a repeated
+                        // Mostly the colour before, so that uniform runs are common; a repeated
                         // position now and then, which is a step; a NaN position rarely.
-                        let colour = if draw % 4 == 0 {
-                            colours[(draw / 4) as usize % colours.len()]
-                        } else {
-                            colours[0]
-                        };
+                        if draw % 4 == 0 {
+                            colour = colours[(draw / 4) as usize % colours.len()];
+                        }
                         if draw % 7 != 0 {
                             at += 1.0 / 64.0;
                         }
