@@ -274,7 +274,12 @@ recovered (ADR 2502).
    preserved — so that **a decision that cannot be carried out is a refusal rather than a plan**.
    What it is asked for is worked out first, by `FailedRows::of`: the failed rows, with the device
    row an output intent is prepared as wherever the conversion writes device colour the input did
-   not use, and whether an appended page needs that intent (ADR 8768).
+   not use, and whether an appended page needs that intent (ADR 8768). `Prepared::of` then calls
+   the phases the rest read from, in the order each reads the one before (ADR 8789):
+   `Destinations` (the destination profiles, the intent and the press), `Surveyed` (the one walk
+   of the content streams, where anything asks for it), `Definitions` (the resources defined, and
+   the font row a definition raises), `ColourDefaults`, `StreamRepairs` and `InlineRepairs` (each
+   repair kept from a stream an earlier one writes), and `PacketEdits` (the XMP packet's editors).
    Where a construction was held back only by a loss nobody authorised, `Prepared` says so beside
    its refusal, and the row is that loss unauthorised rather than a refusal: the `/DefaultCMYK`
    that would have its overprint mode written 0 is the case (`cmyk_modes_unauthorised`, ADR 6774).
@@ -441,7 +446,7 @@ flowchart TD
 `crates/pdf-archive/src/survey.rs`, ADR 0947, ADR 0816, ADR 2502, ADR 2516, ADR
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
-8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768 and ADR 8773.
+8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773 and ADR 8789.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

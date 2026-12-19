@@ -777,112 +777,48 @@ impl FailedRows {
     }
 }
 
-impl Prepared {
-    /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
-    /// the loss `content-as-drawn` (`doc/adr/3643`).
-    pub(super) fn bare_blend_modes(&self) -> bool {
-        self.owed.blend_modes.as_ref().is_ok_and(|sites| sites.bare)
-    }
+/// The destination profiles, the output intent and the press a `/DefaultCMYK` states: worked out
+/// second, because every colour preparation after them asks which intent this conversion writes
+/// and whether it answers the `DeviceCMYK` sentence itself.
+struct Destinations<'a> {
+    /// [`Prepared::replaced_destination`], prepared before the intent names it.
+    replaced_destination: Result<ReplacedDestination, Because>,
+    /// [`Prepared::restated_destination`].
+    restated_destination: Result<RestatedDestination, Because>,
+    /// [`Prepared::intent`].
+    intent: Result<Intent, Because>,
+    /// [`Prepared::supplied_destination`], which names the intent's profile.
+    supplied_destination: Result<SuppliedDestination, Because>,
+    /// Whether the intent is a CMYK one, the better of the `DeviceCMYK` sentence's two licences.
+    by_intent: bool,
+    /// The press a `/DefaultCMYK` states where the operator supplied none.
+    assumed_press: Option<(super::supplied_cmyk::Press, &'a [u8])>,
+    /// Whether the `/DefaultCMYK` over a supplied or assumed press is prepared, which asks the
+    /// survey.
+    cmyk_by_supply: bool,
+}
 
-    /// Whether the names the resources row defines include a colour space, a pattern or a
-    /// shading, written as what this reader drew for it, at the loss `content-as-drawn` (ADR 8733,
-    /// ADR 8773).
-    pub(super) fn defined_as_drawn(&self) -> bool {
-        self.owed
-            .defined_resources
-            .as_ref()
-            .is_ok_and(|defined| defined.defined_as_drawn)
-    }
-
-    /// Whether the widths the fonts row writes include this viewer's layout of a font outside
-    /// §9.6.2.2's fourteen that stated none, the loss `layout-from-this-viewer` (ADR 2898).
-    pub(super) fn widths_from_this_viewer(&self) -> bool {
-        self.owed
-            .font_widths
-            .as_ref()
-            .is_ok_and(super::font_widths::WidthArrays::lays_out_by_this_viewer)
-    }
-
-    /// The streams written absent under `undecodable-stream`, where the filter row's preparation
-    /// ran and found any (`doc/adr/2689`).
-    pub(super) fn undecodable(&self) -> Option<&super::undecodable::Undecodable> {
-        self.owed
-            .filter_names
-            .as_ref()
-            .ok()
-            .filter(|found| !found.streams.is_empty())
-    }
-
-    /// Works out what can be built for this document, and only what a failed requirement asks for.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "this orchestrates every preparation the verb has — each a distinct fact about \
-                  the document worked out once, in the dependency order the comments state — and \
-                  splitting it would hide that order behind a call rather than reveal it"
-    )]
-    pub(super) fn of(
-        plan: &ArchivePlan,
+impl<'a> Destinations<'a> {
+    /// Each in the order the next reads it: the replaced destination before the intent that names
+    /// it, the intent before the supplied destination and the press that answer to its family.
+    fn of(
+        plan: &'a ArchivePlan,
         document: &Document,
-        source: &Document,
-        input: &pdf_archive::Report,
-        omit_identification: bool,
-        provenance: Provenance<'_>,
-        remedies: &super::remedies::Remedies,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        failed: &BTreeSet<&'static str>,
+        spare: &mut Spare,
     ) -> Self {
-        let FailedRows {
+        let replaced_destination = Self::replaced(plan, document, catalog, failed);
+        let restated_destination = Self::restated(document, catalog, failed);
+        let intent = Self::intent(
+            plan,
+            document,
+            catalog,
             failed,
-            derived_pages_need_an_intent,
-        } = FailedRows::of(plan, document, input, &provenance, remedies);
-        let wanted = |rewrite: Rewrite| wanted_by(&failed, rewrite);
-        let mut spare = Spare::of(document);
-        let catalog = document.catalog().ok();
-        let replaced_destination = match (
-            wanted(Rewrite::DestinationProfileReplaced),
-            catalog.as_ref(),
-        ) {
-            (true, Some(catalog)) => replaced_destination(plan, document, catalog),
-            (true, None) => Err(Because::NotBuiltYet(NO_CATALOG)),
-            (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
-        };
-        let restated_destination = match (
-            wanted(Rewrite::DestinationProfileRestated),
-            catalog.as_ref(),
-        ) {
-            (true, Some(catalog)) => super::destination::restated(document, catalog),
-            (true, None) => Err(Because::NotBuiltYet(NO_CATALOG)),
-            (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
-        };
-        // A PDF/A entry stating no profile is given the profile this conversion's own entry would
-        // name, so the intent is prepared for it as for the entry (`doc/adr/2035`).
-        let intent = match (
+            spare,
             &replaced_destination,
-            wanted(Rewrite::OutputIntent) || wanted(Rewrite::DestinationProfileSupplied),
-            catalog.as_ref(),
-        ) {
-            // The intent names the profile every entry already names, and that object is the one
-            // this conversion writes: so it is what the report names and what any entry added
-            // beside them must name too.
-            (Ok(replaced), _, _) => Ok(replaced.intent()),
-            (Err(_), true, Some(catalog)) => {
-                let catalog = super::lowering::catalog_as_lowered(document, plan.target, catalog);
-                prepare_intent(plan, document, &catalog, &failed, &mut spare)
-            }
-            (Err(_), true, None) => Err(Because::NotBuiltYet(NO_CATALOG)),
-            // Nothing failed that an output intent answers, so nothing is prepared and the
-            // reason is never read: `decide` consults this only for a requirement `wanted`
-            // has already found in the table.
-            (Err(_), false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
-        };
-        let supplied_destination = match (
-            wanted(Rewrite::DestinationProfileSupplied),
-            catalog.as_ref(),
-            intent.as_ref(),
-        ) {
-            (true, Some(catalog), Ok(intent)) => supplied_destination(document, catalog, intent),
-            (true, None, _) => Err(Because::NotBuiltYet(NO_CATALOG)),
-            (true, Some(_), Err(because)) => Err(because.clone()),
-            (false, _, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
-        };
+        );
+        let supplied_destination = Self::supplied(document, catalog, failed, &intent);
         // The `DeviceCMYK` sentence offers two licences and the output intent is the better one,
         // so the default is prepared only where the profile in hand cannot answer the clause —
         // which is `Answer::CmykUnderPartTwo`'s choice, taken here so that the packet knows
@@ -890,31 +826,176 @@ impl Prepared {
         let by_intent = intent
             .as_ref()
             .is_ok_and(|intent| intent.family == DeviceFamily::Cmyk);
-        // The `/DefaultCMYK` over the operator's press profile asks the survey only where a
-        // profile was supplied beside a file whose own intent is of another family, so a
-        // conversion nobody supplied a press for walks nothing more than it did (`doc/adr/2130`).
-        // Where the target's own second licence states no press, something stands in for a
-        // supply: the shipped press where the caller authorised the loss `press-assumed`
-        // (`doc/adr/2518`), or the operator's configured press there (`doc/adr/2705`); and
-        // otherwise the profile of this renderer's own assumed inks, which states what the
-        // window drew and is no loss (`doc/adr/2747`). Part 2 asks for the same stand-in: its
-        // `DeviceN` default draws every mark through §10.4.2.5's formula where the source drew
-        // them through the inks, so it is the answer only where no `ICCBased` default can be
-        // written, and then a named loss (`doc/adr/4065`).
-        let assumed_press = Some(
-            match (
-                plan.authorised.grants(Loss::PressAssumed),
-                plan.press.as_deref(),
-            ) {
-                (true, Some(configured)) => (super::supplied_cmyk::Press::Configured, configured),
-                (true, None) => (super::supplied_cmyk::Press::Assumed, CMYK),
-                (false, _) => (super::supplied_cmyk::Press::Inks, ASSUMED_INKS),
-            },
-        );
-        let cmyk_by_supply = wanted(Rewrite::SuppliedDefaultCmyk)
+        let assumed_press = Some(Self::assumed_press(plan));
+        let cmyk_by_supply = wanted_by(failed, Rewrite::SuppliedDefaultCmyk)
             && !by_intent
             && (plan.profile.is_some() || assumed_press.is_some())
             && intent.is_ok();
+        Self {
+            replaced_destination,
+            restated_destination,
+            intent,
+            supplied_destination,
+            by_intent,
+            assumed_press,
+            cmyk_by_supply,
+        }
+    }
+
+    /// The destination profile written over one this reader does not draw through.
+    fn replaced(
+        plan: &ArchivePlan,
+        document: &Document,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        failed: &BTreeSet<&'static str>,
+    ) -> Result<ReplacedDestination, Because> {
+        match (
+            wanted_by(failed, Rewrite::DestinationProfileReplaced),
+            catalog,
+        ) {
+            (true, Some(catalog)) => replaced_destination(plan, document, catalog),
+            (true, None) => Err(Because::NotBuiltYet(NO_CATALOG)),
+            (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
+        }
+    }
+
+    /// The destination profile whose header is restated as what its own bytes are.
+    fn restated(
+        document: &Document,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        failed: &BTreeSet<&'static str>,
+    ) -> Result<RestatedDestination, Because> {
+        match (
+            wanted_by(failed, Rewrite::DestinationProfileRestated),
+            catalog,
+        ) {
+            (true, Some(catalog)) => super::destination::restated(document, catalog),
+            (true, None) => Err(Because::NotBuiltYet(NO_CATALOG)),
+            (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
+        }
+    }
+
+    /// The output intent to add, or why one cannot be.
+    ///
+    /// A PDF/A entry stating no profile is given the profile this conversion's own entry would
+    /// name, so the intent is prepared for it as for the entry (`doc/adr/2035`).
+    fn intent(
+        plan: &ArchivePlan,
+        document: &Document,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        failed: &BTreeSet<&'static str>,
+        spare: &mut Spare,
+        replaced_destination: &Result<ReplacedDestination, Because>,
+    ) -> Result<Intent, Because> {
+        match (
+            replaced_destination,
+            wanted_by(failed, Rewrite::OutputIntent)
+                || wanted_by(failed, Rewrite::DestinationProfileSupplied),
+            catalog,
+        ) {
+            // The intent names the profile every entry already names, and that object is the one
+            // this conversion writes: so it is what the report names and what any entry added
+            // beside them must name too.
+            (Ok(replaced), _, _) => Ok(replaced.intent()),
+            (Err(_), true, Some(catalog)) => {
+                let catalog = super::lowering::catalog_as_lowered(document, plan.target, catalog);
+                prepare_intent(plan, document, &catalog, failed, spare)
+            }
+            (Err(_), true, None) => Err(Because::NotBuiltYet(NO_CATALOG)),
+            // Nothing failed that an output intent answers, so nothing is prepared and the
+            // reason is never read: `decide` consults this only for a requirement `wanted`
+            // has already found in the table.
+            (Err(_), false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
+        }
+    }
+
+    /// The PDF/A output intents stating no destination profile, given the intent's.
+    fn supplied(
+        document: &Document,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        failed: &BTreeSet<&'static str>,
+        intent: &Result<Intent, Because>,
+    ) -> Result<SuppliedDestination, Because> {
+        match (
+            wanted_by(failed, Rewrite::DestinationProfileSupplied),
+            catalog,
+            intent.as_ref(),
+        ) {
+            (true, Some(catalog), Ok(intent)) => supplied_destination(document, catalog, intent),
+            (true, None, _) => Err(Because::NotBuiltYet(NO_CATALOG)),
+            (true, Some(_), Err(because)) => Err(because.clone()),
+            (false, _, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
+        }
+    }
+
+    /// The press a `/DefaultCMYK` states where the operator supplied none.
+    ///
+    /// The `/DefaultCMYK` over the operator's press profile asks the survey only where a
+    /// profile was supplied beside a file whose own intent is of another family, so a
+    /// conversion nobody supplied a press for walks nothing more than it did (`doc/adr/2130`).
+    /// Where the target's own second licence states no press, something stands in for a
+    /// supply: the shipped press where the caller authorised the loss `press-assumed`
+    /// (`doc/adr/2518`), or the operator's configured press there (`doc/adr/2705`); and
+    /// otherwise the profile of this renderer's own assumed inks, which states what the
+    /// window drew and is no loss (`doc/adr/2747`). Part 2 asks for the same stand-in: its
+    /// `DeviceN` default draws every mark through §10.4.2.5's formula where the source drew
+    /// them through the inks, so it is the answer only where no `ICCBased` default can be
+    /// written, and then a named loss (`doc/adr/4065`).
+    fn assumed_press(plan: &'a ArchivePlan) -> (super::supplied_cmyk::Press, &'a [u8]) {
+        match (
+            plan.authorised.grants(Loss::PressAssumed),
+            plan.press.as_deref(),
+        ) {
+            (true, Some(configured)) => (super::supplied_cmyk::Press::Configured, configured),
+            (true, None) => (super::supplied_cmyk::Press::Assumed, CMYK),
+            (false, _) => (super::supplied_cmyk::Press::Inks, ASSUMED_INKS),
+        }
+    }
+}
+
+/// The content survey, and every reason this conversion has to walk the pages for it: worked out
+/// third, because the survey is asked for by the destinations' intent and press as by the failed
+/// rows, and every preparation after it that reads what a page drew reads this one walk.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate reason to walk that a later preparation reads by name, \
+              carried out of the function that decides them; a set would read them back as words \
+              no arm is checked against, and they are not a state machine's states"
+)]
+struct Surveyed {
+    /// Whether a page shows a hexadecimal string of an odd number of digits, which
+    /// `super::hexadecimal` completes.
+    odd_digits: bool,
+    /// The part 4 page overrides a `/DefaultRGB` is written for, or why none is.
+    rgb_page_contexts: Result<Option<super::default_rgb::PageContexts>, Because>,
+    /// Whether a fenced row's pages are photographed.
+    photographs_fenced: bool,
+    /// Whether a page whose `DeviceCMYK` marks are blended under a non-zero overprint mode is
+    /// photographed beside the `ICCBased` default.
+    photographs_blended: bool,
+    /// Whether a run the reader draws as a number is written so.
+    runs_drawn: bool,
+    /// Whether an operator this reader repaired is written out.
+    operators_drawn: bool,
+    /// Whether an `ri` operand naming no intent is written as the one drawn.
+    intents_drawn: bool,
+    /// Whether a `CIDFont` names a `/CIDToGIDMap` this reader refuses.
+    refused_maps: bool,
+    /// The one walk of every content stream, where anything above asked for it.
+    survey: Option<Survey>,
+}
+
+impl Surveyed {
+    /// Each reason to walk, then the walk where any of them holds.
+    fn of(
+        plan: &ArchivePlan,
+        document: &Document,
+        input: &pdf_archive::Report,
+        failed: &BTreeSet<&'static str>,
+        intent: &Result<Intent, Because>,
+        cmyk_by_supply: bool,
+    ) -> Self {
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
         // **One survey, for every preparation that asks what the pages actually drew** — the two
         // that read a font's advances and the two that prove a change of encoding moves no mark —
         // because a second walk of every content stream would double a large document's cost.
@@ -990,32 +1071,66 @@ impl Prepared {
             || photographs_repaired
             || photographs_blended)
             .then(|| Survey::of(document));
-        // **The definitions are worked out before the fonts**, because a name this reader draws
-        // from its own faces is defined as a font the embedding route then has to embed
-        // (`doc/adr/2522`). `fonts/font-programs-embedded` did not fail in the source, which
-        // defined no such font; it fails in the file this conversion writes, so it is raised here
-        // as a failed requirement of the source would have been, and the output is held to it
-        // afterwards like any other (the same rule as the device rows above, `doc/adr/1990`).
-        // Before the forms' resources: a page given the dictionary it inherits holds that copy's
-        // `XObject` table, which is where a form it reaches is given its own copy (`doc/adr/8381`).
+        Self {
+            odd_digits,
+            rgb_page_contexts,
+            photographs_fenced,
+            photographs_blended,
+            runs_drawn,
+            operators_drawn,
+            intents_drawn,
+            refused_maps,
+            survey,
+        }
+    }
+}
+
+/// The names this conversion defines for a page's resources, and the font row a definition raises:
+/// worked out fourth, from the survey, for the reason `Prepared::of` states where it asks.
+struct Definitions {
+    /// The resource dictionaries written onto pages that state or inherit none.
+    page_resources: Result<PageResources, Because>,
+    /// The copies of a form's resources a page reaching it is given.
+    form_resources: Result<ReaderResources, Because>,
+    /// The names the resources row defines.
+    defined_resources: Result<ReaderResources, Because>,
+    /// The fonts this reader draws from its own faces that the definitions name.
+    standard_fonts: BTreeMap<Vec<u8>, ObjectId>,
+    /// The rows this conversion raises, each with the number of sites it raises it at.
+    raised: Vec<(&'static str, usize)>,
+    /// The failed rows, with the raised ones.
+    failed: BTreeSet<&'static str>,
+}
+
+impl Definitions {
+    /// The page resources, then the forms' copies they hold, then the names defined; and the font
+    /// row raised where a definition names one of this reader's faces.
+    fn of(
+        document: &Document,
+        input: &pdf_archive::Report,
+        survey: Option<&Survey>,
+        failed: BTreeSet<&'static str>,
+        spare: &mut Spare,
+    ) -> Self {
+        let wanted = |rewrite: Rewrite| wanted_by(&failed, rewrite);
         let page_resources = asked(
             wanted(Rewrite::PageResources)
                 || !sites::resources_absent(document).is_empty()
                 || !sites::boxes_substituted(document).is_empty(),
-            || sites::page_resources(document, input, survey.as_ref()),
+            || sites::page_resources(document, input, survey),
         );
         let form_resources = asked(wanted(Rewrite::PageResources), || {
-            let survey = survey.as_ref().ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
-            reader_resources::assign(document, survey, &mut spare, page_resources.as_ref().ok())
+            let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
+            reader_resources::assign(document, survey, spare, page_resources.as_ref().ok())
         });
         let defined_resources = asked(wanted(Rewrite::EmptyResourceDefined), || {
-            let survey = survey.as_ref().ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
-            reader_resources::supply(document, survey, &mut spare, form_resources.as_ref().ok())
+            let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
+            reader_resources::supply(document, survey, spare, form_resources.as_ref().ok())
         });
         let standard_fonts: BTreeMap<Vec<u8>, ObjectId> = defined_resources
             .as_ref()
             .ok()
-            .zip(survey.as_ref())
+            .zip(survey)
             .map_or_default(|(defined, survey)| defined.rendered_standard_fonts(survey));
         let raised: Vec<(&'static str, usize)> = if standard_fonts.is_empty()
             || failed.contains(fonts::EMBEDDED_PROGRAMS)
@@ -1033,36 +1148,74 @@ impl Prepared {
             raising.extend(raised.iter().map(|(id, _)| *id));
             raising
         };
-        let wanted = |rewrite: Rewrite| wanted_by(&failed, rewrite);
-        let hexadecimal = asked(odd_digits, || {
-            super::hexadecimal::complete(document, survey.as_ref())
-        });
-        let (supplied_cmyk, cmyk_modes_unauthorised) =
-            match (wanted(Rewrite::SuppliedDefaultCmyk), intent.as_ref()) {
-                (true, Ok(intent)) => match super::supplied_cmyk::prepare(
-                    document,
-                    intent,
-                    plan.profile.as_deref(),
-                    assumed_press,
-                    survey.as_ref(),
-                    super::supplied_cmyk::Reach {
-                        zero_modes: plan.authorised.grants(Loss::OverprintMode),
-                        photographed: photographs_blended,
-                    },
-                    &mut spare,
-                ) {
-                    Ok(supplied) => (Ok(supplied), None),
-                    Err(not) => (Err(not.because), not.unauthorised),
+        Self {
+            page_resources,
+            form_resources,
+            defined_resources,
+            standard_fonts,
+            raised,
+            failed,
+        }
+    }
+}
+
+/// The colour-space defaults the intent leaves to be written, each over the survey: worked out after
+/// the hexadecimal repair and before the stream repairs, the order their objects are numbered in.
+struct ColourDefaults {
+    /// [`Prepared::supplied_cmyk`].
+    supplied_cmyk: Result<super::supplied_cmyk::SuppliedCmyk, Because>,
+    /// [`Prepared::cmyk_modes_unauthorised`].
+    cmyk_modes_unauthorised: Option<super::supplied_cmyk::Press>,
+    /// [`Prepared::default_cmyk`], prepared only where the supplied one is not.
+    default_cmyk: Result<DefaultCmyk, Because>,
+    /// [`Prepared::shown_alternates`].
+    shown_alternates: Result<super::shown_alternates::Shown, Because>,
+    /// [`Prepared::default_gray`].
+    default_gray: Result<super::default_gray::DefaultGray, Because>,
+    /// [`Prepared::default_rgb`].
+    default_rgb: Result<super::default_rgb::DefaultRgb, Because>,
+}
+
+impl ColourDefaults {
+    /// The `/DefaultCMYK` over a press first, the formula's only where that one is not, then the
+    /// alternates shown, the grey and the RGB defaults.
+    fn of(
+        plan: &ArchivePlan,
+        document: &Document,
+        failed: &BTreeSet<&'static str>,
+        destinations: &Destinations<'_>,
+        surveyed: &Surveyed,
+        spare: &mut Spare,
+    ) -> Self {
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        let (supplied_cmyk, cmyk_modes_unauthorised) = match (
+            wanted(Rewrite::SuppliedDefaultCmyk),
+            destinations.intent.as_ref(),
+        ) {
+            (true, Ok(intent)) => match super::supplied_cmyk::prepare(
+                document,
+                intent,
+                plan.profile.as_deref(),
+                destinations.assumed_press,
+                surveyed.survey.as_ref(),
+                super::supplied_cmyk::Reach {
+                    zero_modes: plan.authorised.grants(Loss::OverprintMode),
+                    photographed: surveyed.photographs_blended,
                 },
-                (true, Err(because)) => (Err(because.clone()), None),
-                (false, _) => (Err(Because::NotBuiltYet(NOT_ASKED_FOR)), None),
-            };
+                spare,
+            ) {
+                Ok(supplied) => (Ok(supplied), None),
+                Err(not) => (Err(not.because), not.unauthorised),
+            },
+            (true, Err(because)) => (Err(because.clone()), None),
+            (false, _) => (Err(Because::NotBuiltYet(NOT_ASKED_FOR)), None),
+        };
         let default_cmyk = match (
-            wanted(Rewrite::DefaultCmyk) && !by_intent && supplied_cmyk.is_err(),
-            intent.as_ref(),
+            wanted(Rewrite::DefaultCmyk) && !destinations.by_intent && supplied_cmyk.is_err(),
+            destinations.intent.as_ref(),
         ) {
             (true, Ok(intent)) => {
-                prepare_default_cmyk(document, intent, survey.as_ref(), &mut spare)
+                prepare_default_cmyk(document, intent, surveyed.survey.as_ref(), spare)
             }
             (true, Err(because)) => Err(because.clone()),
             (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
@@ -1072,25 +1225,66 @@ impl Prepared {
         } else {
             Err(Because::NotBuiltYet(NOT_ASKED_FOR))
         };
-        let default_gray = match (wanted(Rewrite::DefaultGray), intent.as_ref()) {
+        let default_gray = match (wanted(Rewrite::DefaultGray), destinations.intent.as_ref()) {
             (true, Ok(intent)) => {
-                super::default_gray::prepare(document, intent, survey.as_ref(), &mut spare)
+                super::default_gray::prepare(document, intent, surveyed.survey.as_ref(), spare)
             }
             (true, Err(because)) => Err(because.clone()),
             (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
         };
-        let default_rgb = match (wanted(Rewrite::DefaultRgb), intent.as_ref()) {
+        let default_rgb = match (wanted(Rewrite::DefaultRgb), destinations.intent.as_ref()) {
             (true, Ok(intent)) => super::default_rgb::prepare(
                 document,
                 intent,
-                survey.as_ref(),
-                &rgb_page_contexts,
+                surveyed.survey.as_ref(),
+                &surveyed.rgb_page_contexts,
                 plan.target,
-                &mut spare,
+                spare,
             ),
             (true, Err(because)) => Err(because.clone()),
             (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
         };
+        Self {
+            supplied_cmyk,
+            cmyk_modes_unauthorised,
+            default_cmyk,
+            shown_alternates,
+            default_gray,
+            default_rgb,
+        }
+    }
+}
+
+/// The repairs written into content streams, each kept from a stream an earlier one writes:
+/// worked out after the colour defaults, in the order each reads the ones before.
+struct StreamRepairs {
+    /// The hexadecimal strings of an odd number of digits completed.
+    hexadecimal: Result<super::hexadecimal::Completed, Because>,
+    /// The language entries restated.
+    languages: Result<super::languages::Restated, Because>,
+    /// The runs, operators and rendering intents written as this reader drew them.
+    as_drawn: Result<super::as_drawn::Drawn, Because>,
+    /// Whether the profile grants the loss `type3-width-as-drawn`.
+    type3_granted: bool,
+    /// The Type 3 glyph widths restated, written only where [`Self::type3_granted`].
+    type3_widths: Result<super::type3_widths::Restated, Because>,
+}
+
+impl StreamRepairs {
+    /// The hexadecimal repair, then the languages, the content written as drawn and the Type 3
+    /// widths, each after the ones whose streams it must not write twice.
+    fn of(
+        plan: &ArchivePlan,
+        document: &Document,
+        remedies: &super::remedies::Remedies,
+        failed: &BTreeSet<&'static str>,
+        surveyed: &Surveyed,
+        spare: &mut Spare,
+    ) -> Self {
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        let hexadecimal = asked(surveyed.odd_digits, || {
+            super::hexadecimal::complete(document, surveyed.survey.as_ref())
+        });
         // After the repair, because a content stream both reach is respelled from its bytes: the
         // value written is the operator's where a `supply` answered the site, and §14.9.2.2's
         // empty identifier otherwise (`doc/adr/2066`).
@@ -1100,7 +1294,7 @@ impl Prepared {
                 let tag = |site: &str| remedies.languages.get(site).map_or("", String::as_str);
                 Ok(super::languages::restate(
                     document,
-                    survey.as_ref(),
+                    surveyed.survey.as_ref(),
                     hexadecimal.as_ref().ok(),
                     super::languages::Values {
                         catalog: tag(super::languages::CATALOG_SITE),
@@ -1111,22 +1305,25 @@ impl Prepared {
         );
         // After both other stream repairs, because a stream either writes is refused rather than
         // written twice (`super::as_drawn`).
-        let as_drawn = asked(runs_drawn || operators_drawn || intents_drawn, || {
-            let drawn = super::as_drawn::write(
-                document,
-                survey.as_ref(),
-                hexadecimal.as_ref().ok(),
-                operators_drawn || intents_drawn,
-            )?;
-            super::as_drawn::apart_from(drawn, languages.as_ref().ok())
-        });
+        let as_drawn = asked(
+            surveyed.runs_drawn || surveyed.operators_drawn || surveyed.intents_drawn,
+            || {
+                let drawn = super::as_drawn::write(
+                    document,
+                    surveyed.survey.as_ref(),
+                    hexadecimal.as_ref().ok(),
+                    surveyed.operators_drawn || surveyed.intents_drawn,
+                )?;
+                super::as_drawn::apart_from(drawn, languages.as_ref().ok())
+            },
+        );
         // After every other stream repair, for the same reason: a glyph procedure one of them
         // writes keeps this row's refusal rather than being written twice (`super::type3_widths`).
         // Prepared wherever the row failed, so that a profile that does not grant the loss is told
         // which loss it is; written, recorded and kept from the photograph only where it does.
         let type3_granted = plan.authorised.grants(Loss::Type3WidthAsDrawn);
         let type3_widths = asked(wanted(Rewrite::Type3WidthRestated), || {
-            let restated = super::type3_widths::restate(document, survey.as_ref(), &mut spare)?;
+            let restated = super::type3_widths::restate(document, surveyed.survey.as_ref(), spare)?;
             let mut others = Vec::new();
             if let Ok(completed) = &hexadecimal {
                 others.push(&completed.at);
@@ -1144,28 +1341,57 @@ impl Prepared {
                 restated.unwritten()
             })
         });
+        Self {
+            hexadecimal,
+            languages,
+            as_drawn,
+            type3_granted,
+            type3_widths,
+        }
+    }
+}
+
+/// The repairs written into inline images, after every content-stream repair for the reason
+/// `super::type3_widths` gives.
+struct InlineRepairs {
+    /// The inline images' `/I` written false.
+    inline_smoothing: Result<super::inline_smoothing::Unsmoothed, Because>,
+    /// The inline images' LZW data written as Flate.
+    inline_filters: Result<super::inline_filters::Reencoded, Because>,
+}
+
+impl InlineRepairs {
+    /// The `/I` edit, then the filter, each kept from every stream already written.
+    fn of(
+        document: &Document,
+        input: &pdf_archive::Report,
+        failed: &BTreeSet<&'static str>,
+        surveyed: &Surveyed,
+        repairs: &StreamRepairs,
+    ) -> Self {
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
         // An inline image's `/I` written false, after every other stream repair for the reason
         // `super::type3_widths` gives: a content stream one of them writes keeps this row's
         // refusal rather than being written twice. Not asked where a photograph answers the row
         // (`super::decision::decide`), so that the history names no edit the output does not
         // carry (`doc/questions/A978`, `doc/adr/3373`).
         let inline_smoothing = asked(
-            wanted(Rewrite::InlineInterpolationOff) && !photographs_fenced,
+            wanted(Rewrite::InlineInterpolationOff) && !surveyed.photographs_fenced,
             || {
                 let mut others = Vec::new();
-                if let Ok(completed) = &hexadecimal {
+                if let Ok(completed) = &repairs.hexadecimal {
                     others.push(&completed.at);
                 }
-                if let Ok(restated) = &languages {
+                if let Ok(restated) = &repairs.languages {
                     others.push(&restated.streams);
                 }
-                if let Ok(drawn) = &as_drawn {
+                if let Ok(drawn) = &repairs.as_drawn {
                     others.push(&drawn.at);
                 }
-                if let Ok(restated) = &type3_widths {
+                if let Ok(restated) = &repairs.type3_widths {
                     others.push(&restated.at);
                 }
-                super::inline_smoothing::write(document, survey.as_ref(), &others)
+                super::inline_smoothing::write(document, surveyed.survey.as_ref(), &others)
             },
         );
         // An inline image's LZW data written as Flate, after the `/I` edit for the same reason: a
@@ -1176,34 +1402,68 @@ impl Prepared {
         let inline_filters = match super::inline_filters::another_filter(input) {
             Some(fenced) if wanted(Rewrite::InlineFlateInsteadOfLzw) => Err(fenced),
             _ => asked(
-                wanted(Rewrite::InlineFlateInsteadOfLzw) && !photographs_fenced,
+                wanted(Rewrite::InlineFlateInsteadOfLzw) && !surveyed.photographs_fenced,
                 || {
                     let mut others = Vec::new();
-                    if let Ok(completed) = &hexadecimal {
+                    if let Ok(completed) = &repairs.hexadecimal {
                         others.push(&completed.at);
                     }
-                    if let Ok(restated) = &languages {
+                    if let Ok(restated) = &repairs.languages {
                         others.push(&restated.streams);
                     }
-                    if let Ok(drawn) = &as_drawn {
+                    if let Ok(drawn) = &repairs.as_drawn {
                         others.push(&drawn.at);
                     }
-                    if let Ok(restated) = &type3_widths {
+                    if let Ok(restated) = &repairs.type3_widths {
                         others.push(&restated.at);
                     }
                     if let Ok(unsmoothed) = &inline_smoothing {
                         others.push(&unsmoothed.at);
                     }
-                    super::inline_filters::write(document, input, survey.as_ref(), &others)
+                    super::inline_filters::write(document, input, surveyed.survey.as_ref(), &others)
                 },
             ),
         };
-        // The procedures a Type 3 font's undescribed codes are given: no stream is edited, so no
-        // stream repair is in its way, and a font another Type 3 rewrite also writes is
-        // [`Prepared::obstacle`]'s to refuse (`super::type3_glyphs`).
-        let type3_glyphs = asked(wanted(Rewrite::Type3GlyphDescribed), || {
-            super::type3_glyphs::describe(document, input, survey.as_ref(), &mut spare)
-        });
+        Self {
+            inline_smoothing,
+            inline_filters,
+        }
+    }
+}
+
+/// The edits made to the document's XMP packets, each in what the one before it left: worked out
+/// before the appended pages, whose history entry the packet carries, and the pages read what the
+/// removal found.
+struct PacketEdits {
+    /// The packets composed afresh where this tree cannot read the one the file holds.
+    fresh: Result<Fresh, Because>,
+    /// The packet headers and framing restated.
+    headers: Result<Headers, Because>,
+    /// The properties outside their schema removed.
+    properties: Result<Cleaned, Because>,
+    /// The extension schemas' prefixes respelled.
+    respelled: Result<Respelled, Because>,
+    /// The names of the properties removed, for the recorded action.
+    removals: String,
+    /// The names of the containers discarded, for theirs.
+    discards: String,
+    /// The extension schemas described.
+    described: Result<SchemasDescribed, Because>,
+    /// The structure fields described.
+    fields_described: Result<FieldsDescribed, Because>,
+}
+
+impl PacketEdits {
+    /// The replacement, the framing, then the four editors in the order each reads the last.
+    fn of(
+        plan: &ArchivePlan,
+        document: &Document,
+        catalog: Option<&pdf_syntax::object::Dictionary>,
+        input: &pdf_archive::Report,
+        failed: &BTreeSet<&'static str>,
+        remedies: &super::remedies::Remedies,
+    ) -> Self {
+        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
         // **The replacement comes before every editor**, because a stream it replaces has no
         // producer bytes left for one to write into: ISO 19005-2 section 6.6.2.1's packet is
         // composed afresh where this tree cannot read the one the file holds, and the three
@@ -1211,7 +1471,7 @@ impl Prepared {
         // whose one fault is a NUL as its header's `begin` value is passed over instead, and the
         // framing below carries it respelled (ADR 6429).
         let fresh = asked(wanted(Rewrite::FreshMetadataPacket), || {
-            prepare_fresh_packets(document, catalog.as_ref(), &failed)
+            prepare_fresh_packets(document, catalog, failed)
         });
         // ISO 19005-2 section 6.6.2.1's header attributes are cut before the two writers that
         // rewrite the RDF this header wraps, on the bytes the file holds rather than theirs, and
@@ -1261,7 +1521,7 @@ impl Prepared {
         let described = asked(wanted(Rewrite::ExtensionSchemaDescribed), || {
             prepare_schema_descriptions(
                 document,
-                catalog.as_ref(),
+                catalog,
                 &schema_packets(document, input, SCHEMAS_REQUIREMENT),
                 plan.preservations.iter().any(|preservation| {
                     preservation.site == SCHEMAS_REQUIREMENT && preservation.discard_undeterminable
@@ -1283,7 +1543,7 @@ impl Prepared {
         let fields_described = asked(wanted(Rewrite::ExtensionFieldDescribed), || {
             prepare_field_descriptions(
                 document,
-                catalog.as_ref(),
+                catalog,
                 &schema_packets(document, input, FIELDS_SITE),
                 Edited {
                     fresh: fresh.as_ref().ok(),
@@ -1297,6 +1557,165 @@ impl Prepared {
                 &remedies.field_descriptions,
             )
         });
+        Self {
+            fresh,
+            headers,
+            properties,
+            respelled,
+            removals,
+            discards,
+            described,
+            fields_described,
+        }
+    }
+}
+
+impl Prepared {
+    /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
+    /// the loss `content-as-drawn` (`doc/adr/3643`).
+    pub(super) fn bare_blend_modes(&self) -> bool {
+        self.owed.blend_modes.as_ref().is_ok_and(|sites| sites.bare)
+    }
+
+    /// Whether the names the resources row defines include a colour space, a pattern or a
+    /// shading, written as what this reader drew for it, at the loss `content-as-drawn` (ADR 8733,
+    /// ADR 8773).
+    pub(super) fn defined_as_drawn(&self) -> bool {
+        self.owed
+            .defined_resources
+            .as_ref()
+            .is_ok_and(|defined| defined.defined_as_drawn)
+    }
+
+    /// Whether the widths the fonts row writes include this viewer's layout of a font outside
+    /// §9.6.2.2's fourteen that stated none, the loss `layout-from-this-viewer` (ADR 2898).
+    pub(super) fn widths_from_this_viewer(&self) -> bool {
+        self.owed
+            .font_widths
+            .as_ref()
+            .is_ok_and(super::font_widths::WidthArrays::lays_out_by_this_viewer)
+    }
+
+    /// The streams written absent under `undecodable-stream`, where the filter row's preparation
+    /// ran and found any (`doc/adr/2689`).
+    pub(super) fn undecodable(&self) -> Option<&super::undecodable::Undecodable> {
+        self.owed
+            .filter_names
+            .as_ref()
+            .ok()
+            .filter(|found| !found.streams.is_empty())
+    }
+
+    /// Works out what can be built for this document, and only what a failed requirement asks for.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "this orchestrates every preparation the verb has — each a distinct fact about \
+                  the document worked out once, in the dependency order the comments state — and \
+                  splitting it would hide that order behind a call rather than reveal it"
+    )]
+    pub(super) fn of(
+        plan: &ArchivePlan,
+        document: &Document,
+        source: &Document,
+        input: &pdf_archive::Report,
+        omit_identification: bool,
+        provenance: Provenance<'_>,
+        remedies: &super::remedies::Remedies,
+    ) -> Self {
+        let FailedRows {
+            failed,
+            derived_pages_need_an_intent,
+        } = FailedRows::of(plan, document, input, &provenance, remedies);
+        let mut spare = Spare::of(document);
+        let catalog = document.catalog().ok();
+        let destinations = Destinations::of(plan, document, catalog.as_ref(), &failed, &mut spare);
+        let surveyed = Surveyed::of(
+            plan,
+            document,
+            input,
+            &failed,
+            &destinations.intent,
+            destinations.cmyk_by_supply,
+        );
+        // **The definitions are worked out before the fonts**, because a name this reader draws
+        // from its own faces is defined as a font the embedding route then has to embed
+        // (`doc/adr/2522`). `fonts/font-programs-embedded` did not fail in the source, which
+        // defined no such font; it fails in the file this conversion writes, so it is raised here
+        // as a failed requirement of the source would have been, and the output is held to it
+        // afterwards like any other (the same rule as the device rows above, `doc/adr/1990`).
+        // Before the forms' resources: a page given the dictionary it inherits holds that copy's
+        // `XObject` table, which is where a form it reaches is given its own copy (`doc/adr/8381`).
+        let Definitions {
+            page_resources,
+            form_resources,
+            defined_resources,
+            standard_fonts,
+            raised,
+            failed,
+        } = Definitions::of(
+            document,
+            input,
+            surveyed.survey.as_ref(),
+            failed,
+            &mut spare,
+        );
+        let wanted = |rewrite: Rewrite| wanted_by(&failed, rewrite);
+        let ColourDefaults {
+            supplied_cmyk,
+            cmyk_modes_unauthorised,
+            default_cmyk,
+            shown_alternates,
+            default_gray,
+            default_rgb,
+        } = ColourDefaults::of(
+            plan,
+            document,
+            &failed,
+            &destinations,
+            &surveyed,
+            &mut spare,
+        );
+        let Destinations {
+            replaced_destination,
+            restated_destination,
+            intent,
+            supplied_destination,
+            ..
+        } = destinations;
+        let repairs = StreamRepairs::of(plan, document, remedies, &failed, &surveyed, &mut spare);
+        let InlineRepairs {
+            inline_smoothing,
+            inline_filters,
+        } = InlineRepairs::of(document, input, &failed, &surveyed, &repairs);
+        let StreamRepairs {
+            hexadecimal,
+            languages,
+            as_drawn,
+            type3_granted,
+            type3_widths,
+        } = repairs;
+        let Surveyed {
+            photographs_blended,
+            refused_maps,
+            survey,
+            ..
+        } = surveyed;
+        // The procedures a Type 3 font's undescribed codes are given: no stream is edited, so no
+        // stream repair is in its way, and a font another Type 3 rewrite also writes is
+        // [`Prepared::obstacle`]'s to refuse (`super::type3_glyphs`).
+        let type3_glyphs = asked(wanted(Rewrite::Type3GlyphDescribed), || {
+            super::type3_glyphs::describe(document, input, survey.as_ref(), &mut spare)
+        });
+        let PacketEdits {
+            fresh,
+            headers,
+            properties,
+            respelled,
+            removals,
+            discards,
+            described,
+            fields_described,
+        } = PacketEdits::of(plan, document, catalog.as_ref(), input, &failed, remedies);
         // **The appended pages, composed before the packet** and for the packet's sake: the
         // history entry naming them is a condition of the permission (`doc/adr/1014` section 5),
         // and an entry cannot be written for pages nobody has worked out yet. What they carry is

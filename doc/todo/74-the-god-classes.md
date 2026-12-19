@@ -203,11 +203,16 @@ implementation and original tests remain in `signature.rs`.
 
 ## 16. Functions
 
-`archive/prepare.rs::of`, of which one phase is out (ADR 8768): `FailedRows::of` works out the
-failed rows and the device rows an output intent is prepared as, before anything asks what failed.
-What is left is some 1 600 lines of preparations in dependency order, whose later steps read most
-of the earlier ones' locals; the next cut is the destination and intent group (`replaced_destination`
-to `cmyk_by_supply`), which wants one struct the later steps read from. The codec
+`archive/prepare.rs::of`, of which eight phases are out, each a struct `of` calls in order: `FailedRows`
+(ADR 8768), the failed rows and the device rows an output intent is prepared as; then (ADR 8789)
+`Destinations`, the destination profiles, the intent and the press; `Surveyed`, the reasons to
+walk and the one walk; `Definitions`, the resources defined and the font row they raise;
+`ColourDefaults`; `StreamRepairs`, the content-stream repairs in the order each keeps from the
+last; `InlineRepairs`; `PacketEdits`, the XMP packet's editors. What is left is some 1 200 lines,
+from the Type 3 glyph procedures on. The stretch after the packet editors is not one group: the
+annotations the appended pages are composed from are interleaved with the shipped CMaps and the
+transcodes, which take object numbers from `Spare` in that order, so the next cut is drawn around
+what reads the annotations without moving a `Spare` call. The codec
 functions under `protocol/` (`command.rs`'s `encode_command` and `decode_command_holding`,
 `answer.rs`'s `encode_answer`, `event.rs`'s `encode_event`) are exhaustive matches over a
 `viewer-core` enum on purpose and want splitting only if the vocabulary does; so is
