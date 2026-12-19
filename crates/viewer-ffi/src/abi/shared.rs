@@ -65,6 +65,16 @@ pub(super) fn hand_over<T>(read: Result<T, Status>, out: &mut *mut T) -> c_int {
     }
 }
 
+/// Whether `count` elements of `T` can be one array a caller holds: no allocation is larger
+/// than `isize::MAX` bytes, which is the precondition a raw pointer's `add` and `from_raw_parts`
+/// state, so a count past it names no array and is answered `QUORRA_OUT_OF_RANGE` before
+/// anything is read or reserved (review 2501's I09, ADR 8829).
+pub(super) fn caller_array_fits<T>(count: usize) -> bool {
+    count
+        .checked_mul(size_of::<T>())
+        .is_some_and(|bytes| isize::try_from(bytes).is_ok())
+}
+
 /// A NUL-terminated argument as an owned `String`, or `None` for a null pointer.
 ///
 /// Owned rather than borrowed because what it becomes is a [`viewer_core::Command`] field, which

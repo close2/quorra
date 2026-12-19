@@ -605,6 +605,7 @@ pub(crate) fn run(
         })?;
     let indices = pages.indices();
     let outline = Outline::read(document, &pages);
+    let name_trees = NameTrees::read(document, &indices);
     let marks = match plan.pieces {
         Pieces::AtBookmarks(depth) => {
             let marks = bookmark_cuts(document, &pages, &outline, depth);
@@ -661,6 +662,7 @@ pub(crate) fn run(
                 all_pages: &all_pages,
                 indices: &indices,
                 outline: &outline,
+                name_trees: &name_trees,
                 version,
                 form,
                 sinks,
@@ -707,6 +709,8 @@ struct Job<'a> {
     indices: &'a BTreeMap<ObjectId, usize>,
     /// §12.3.3's outline, read once for the whole split.
     outline: &'a Outline,
+    /// The name trees and the catalog `/Dests`, read once for the whole split.
+    name_trees: &'a NameTrees,
     /// The header's version.
     version: Version,
     /// Which cross-reference form.
@@ -1547,87 +1551,66 @@ fn left_behind_in_a_tree(name: &str, category: &str, keys: &[Vec<u8>]) -> String
 /// No key can collide, because a piece has one source; §7.9.6's "\[t]he keys contained within the
 /// various nodes' Names entries shall not overlap" is `merge`'s problem and not this one.
 fn carry_name_trees(piece: &mut Piece<'_>, job: &Job<'_>, held: &BTreeSet<usize>) -> CarriedNames {
-    let document = job.document;
+    let trees_read = job.name_trees;
     let mut out = CarriedNames {
         names: None,
         dests: None,
         dropped: 0,
-        left: Vec::new(),
-        web_capture: Vec::new(),
+        left: trees_read.unknown.clone(),
+        web_capture: trees_read.web_capture.clone(),
         cut_short: Vec::new(),
     };
     let mut catalog: BTreeMap<Vec<u8>, Object> = BTreeMap::new();
-    for (key, value) in crate::merge::catalog_dests(document) {
-        if lands_in(job, held, &value) {
-            let carried = piece.carry(&value, 0);
-            catalog.insert(key, carried);
-        } else {
-            out.dropped = out.dropped.saturating_add(1);
+    let landing = trees_read.catalog.landing_in(held);
+    out.dropped = out
+        .dropped
+        .saturating_add(trees_read.catalog.pairs.len().saturating_sub(landing.len()));
+    for at in landing {
+        if let Some((key, value)) = trees_read.catalog.pairs.get(at) {
+            let carried = piece.carry(value, 0);
+            catalog.insert(key.clone(), carried);
         }
     }
     let mut trees: Vec<(&'static str, BTreeMap<Vec<u8>, Object>)> = Vec::new();
-    for category in crate::merge::NAME_TREES {
-        if crate::merge::is_web_capture(category) {
-            let entries = crate::merge::tree_entries(document, category).pairs.len();
-            if entries > 0 {
-                out.web_capture.push((category, entries));
-            }
-            continue;
-        }
+    for tree in &trees_read.trees {
         let mut kept: BTreeMap<Vec<u8>, Object> = BTreeMap::new();
         let mut left: Vec<Vec<u8>> = Vec::new();
-        let collected = crate::merge::tree_entries(document, category);
-        if let Some(cut) = &collected.cut {
-            out.cut_short.push(crate::merge::tree_cut_short(
-                category,
-                cut,
-                collected.pairs.len(),
-            ));
+        if let Some(cut_short) = &tree.cut_short {
+            out.cut_short.push(cut_short.clone());
         }
-        for (key, value) in collected.pairs {
-            let keep = if category == "Dests" {
-                lands_in(job, held, &value)
-            } else {
-                value
-                    .as_reference()
-                    .is_some_and(|id| piece.assembly.copied(0, id).is_some())
-            };
-            if keep {
-                let carried = piece.carry(&value, 0);
-                kept.insert(key, carried);
-            } else if category == "Dests" {
-                out.dropped = out.dropped.saturating_add(1);
-            } else {
-                left.push(key);
+        if let Some(dests) = &tree.dests {
+            let landing = dests.landing_in(held);
+            out.dropped = out
+                .dropped
+                .saturating_add(dests.pairs.len().saturating_sub(landing.len()));
+            for at in landing {
+                if let Some((key, value)) = dests.pairs.get(at) {
+                    let carried = piece.carry(value, 0);
+                    kept.insert(key.clone(), carried);
+                }
             }
-        }
-        if !kept.is_empty() {
-            trees.push((category, kept));
-        }
-        if !left.is_empty() {
-            out.left.push((category.to_owned(), left));
-        }
-    }
-
-    // Table 33 closes §7.7.4's name dictionary, so a key outside [`crate::merge::NAME_TREES`] is
-    // one this program has no rule for subsetting; it is named rather than passed through, so
-    // that the warning is about everything the piece lost rather than everything it recognised.
-    if let Ok(catalog_dict) = document.catalog() {
-        let names = document.get_key(&catalog_dict, "Names");
-        if let Some(names) = names.as_dict() {
-            for (key, _) in names.iter() {
-                if !crate::merge::NAME_TREES
-                    .iter()
-                    .any(|known| known.as_bytes() == key.as_bytes())
-                {
-                    out.left.push((
-                        String::from_utf8_lossy(key.as_bytes()).into_owned(),
-                        Vec::new(),
-                    ));
+        } else {
+            for (key, value) in &tree.pairs {
+                let keep = value
+                    .as_reference()
+                    .is_some_and(|id| piece.assembly.copied(0, id).is_some());
+                if keep {
+                    let carried = piece.carry(value, 0);
+                    kept.insert(key.clone(), carried);
+                } else {
+                    left.push(key.clone());
                 }
             }
         }
+        if !kept.is_empty() {
+            trees.push((tree.category, kept));
+        }
+        if !left.is_empty() {
+            out.left.push((tree.category.to_owned(), left));
+        }
     }
+    // The categories Table 33 does not list follow the ones it does, as they were found.
+    out.left.rotate_left(trees_read.unknown.len());
 
     if !trees.is_empty() {
         let mut dict = Dictionary::new();
@@ -1654,11 +1637,152 @@ fn carry_name_trees(piece: &mut Piece<'_>, job: &Job<'_>, held: &BTreeSet<usize>
     out
 }
 
-/// Whether this destination value names a page the piece holds.
-fn lands_in(job: &Job<'_>, held: &BTreeSet<usize>, value: &Object) -> bool {
-    Destination::read(job.document, value)
-        .and_then(|destination| destination.page_index_with(job.document, job.indices))
-        .is_some_and(|index| held.contains(&index))
+/// The document's name trees and its catalog `/Dests`, read once for the whole split (review
+/// 2500's W11, ADR 8832).
+///
+/// Every piece asks the same trees the same questions, and the answers that do not depend on
+/// the piece are read here: each tree flattened, each destination resolved to the page it lands
+/// on, and the destinations indexed by that page, so a piece takes the entries its own pages own
+/// rather than resolving every destination of the document again. What does depend on the piece
+/// — whether the closure walk copied an object a tree names — is still asked per piece, and
+/// those categories' left-behind keys are named in each piece's warning, so that question is as
+/// large as the warning it answers.
+struct NameTrees {
+    /// §12.3.2.4's PDF 1.1 home, the catalog's own `/Dests`.
+    catalog: Landings,
+    /// Each category of [`crate::merge::NAME_TREES`] but the web capture ones, in that order.
+    trees: Vec<NameTree>,
+    /// The web capture trees, left behind whole, with how many entries each holds.
+    web_capture: Vec<(&'static str, usize)>,
+    /// The name dictionary's keys Table 33 does not list, each named with no keys.
+    unknown: Vec<(String, Vec<Vec<u8>>)>,
+}
+
+/// One §7.9.6 tree of [`NameTrees`].
+struct NameTree {
+    /// Table 33's key for it.
+    category: &'static str,
+    /// Its entries, for a category whose values are objects the closure walk reaches.
+    pairs: Vec<(Vec<u8>, Object)>,
+    /// Its entries with where each lands, for `/Dests`, which is entered by name.
+    dests: Option<Landings>,
+    /// The sentence for a walk that stopped at its bound.
+    cut_short: Option<String>,
+}
+
+/// Destinations in the order the document states them, and which of them land on each page.
+struct Landings {
+    /// Key and unresolved value, as stated.
+    pairs: Vec<(Vec<u8>, Object)>,
+    /// For each page index, the positions in [`Self::pairs`] of the destinations landing there.
+    by_page: BTreeMap<usize, Vec<usize>>,
+}
+
+impl Landings {
+    /// Resolves each destination once, `Destination::read` being the reader's own §12.3.2.4.
+    fn of(
+        document: &Document,
+        indices: &BTreeMap<ObjectId, usize>,
+        pairs: Vec<(Vec<u8>, Object)>,
+    ) -> Self {
+        let mut by_page: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (at, (_, value)) in pairs.iter().enumerate() {
+            #[cfg(test)]
+            READINGS.with(|count| count.set((count.get().0, count.get().1.saturating_add(1))));
+            if let Some(page) = Destination::read(document, value)
+                .and_then(|destination| destination.page_index_with(document, indices))
+            {
+                by_page.entry(page).or_default().push(at);
+            }
+        }
+        Self { pairs, by_page }
+    }
+
+    /// The positions of the destinations landing on a page of `held`, in the document's order,
+    /// which is the order they are carried in.
+    fn landing_in(&self, held: &BTreeSet<usize>) -> Vec<usize> {
+        let mut landing: Vec<usize> = held
+            .iter()
+            .filter_map(|page| self.by_page.get(page))
+            .flatten()
+            .copied()
+            .collect();
+        landing.sort_unstable();
+        landing
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many trees and destinations this thread's splits read: the instrument of
+    /// `tests::the_name_trees_are_read_once_per_split`, the calling thread's so that a test
+    /// running beside it is not counted (ADR 7885).
+    static READINGS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+impl NameTrees {
+    /// Reads every tree once.
+    fn read(document: &Document, indices: &BTreeMap<ObjectId, usize>) -> Self {
+        let catalog = Landings::of(document, indices, crate::merge::catalog_dests(document));
+        let mut trees = Vec::new();
+        let mut web_capture = Vec::new();
+        for category in crate::merge::NAME_TREES {
+            let collected = crate::merge::tree_entries(document, category);
+            #[cfg(test)]
+            READINGS.with(|count| count.set((count.get().0.saturating_add(1), count.get().1)));
+            if crate::merge::is_web_capture(category) {
+                if !collected.pairs.is_empty() {
+                    web_capture.push((category, collected.pairs.len()));
+                }
+                continue;
+            }
+            let cut_short = collected
+                .cut
+                .as_ref()
+                .map(|cut| crate::merge::tree_cut_short(category, cut, collected.pairs.len()));
+            let (pairs, dests) = if category == "Dests" {
+                (
+                    Vec::new(),
+                    Some(Landings::of(document, indices, collected.pairs)),
+                )
+            } else {
+                (collected.pairs, None)
+            };
+            trees.push(NameTree {
+                category,
+                pairs,
+                dests,
+                cut_short,
+            });
+        }
+        // Table 33 closes §7.7.4's name dictionary, so a key outside [`crate::merge::NAME_TREES`]
+        // is one this program has no rule for subsetting; it is named rather than passed through,
+        // so that the warning is about everything the piece lost rather than everything it
+        // recognised.
+        let mut unknown = Vec::new();
+        if let Ok(catalog_dict) = document.catalog() {
+            let names = document.get_key(&catalog_dict, "Names");
+            if let Some(names) = names.as_dict() {
+                for (key, _) in names.iter() {
+                    if !crate::merge::NAME_TREES
+                        .iter()
+                        .any(|known| known.as_bytes() == key.as_bytes())
+                    {
+                        unknown.push((
+                            String::from_utf8_lossy(key.as_bytes()).into_owned(),
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
+        }
+        Self {
+            catalog,
+            trees,
+            web_capture,
+            unknown,
+        }
+    }
 }
 
 /// One §12.3.3 outline item a piece keeps, and the kept items under it.
@@ -1906,7 +2030,89 @@ fn build_outline_item(
 
 #[cfg(test)]
 mod tests {
-    use super::{CARRIED, NOT_CARRIED, RECONCILED};
+    use super::{CARRIED, NOT_CARRIED, READINGS, RECONCILED};
+    use crate::range::Selection;
+    use crate::split::{Pieces, SplitPlan};
+    use crate::{Budget, MemorySinks, Plan, Policy, Source, apply};
+
+    /// A document of `pages` pages whose `/Names /Dests` tree holds `dests` destinations, the
+    /// `n`th landing on page `n % pages`.
+    fn named_destinations(pages: usize, dests: usize) -> Vec<u8> {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R /Names 3 0 R >>".to_owned(),
+            format!(
+                "<< /Type /Pages /Kids [{}] /Count {pages} >>",
+                (0..pages)
+                    .map(|page| format!("{} 0 R", page.saturating_add(4)))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        ];
+        let names: Vec<String> = (0..dests)
+            .map(|at| {
+                format!(
+                    "(d{at:06}) [{} 0 R /Fit]",
+                    at.checked_rem(pages).unwrap_or_default().saturating_add(4)
+                )
+            })
+            .collect();
+        objects.push(format!("<< /Dests << /Names [{}] >> >>", names.join(" ")));
+        for _ in 0..pages {
+            objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>".to_owned());
+        }
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        let xref = bytes.len();
+        let size = objects.len().saturating_add(1);
+        bytes.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for offset in offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                .as_bytes(),
+        );
+        bytes
+    }
+
+    /// `split --each-page` of a 200-page document with 2 000 named destinations reads each tree
+    /// and resolves each destination once, not once per piece (review 2500's W11, ADR 8832).
+    #[test]
+    fn the_name_trees_are_read_once_per_split() {
+        let (pages, dests) = (200, 2_000);
+        let bytes = named_destinations(pages, dests);
+        // One thread, so that every piece is written on the thread whose count is read.
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a pool of one thread");
+        let (readings, outputs) = pool.install(|| {
+            READINGS.with(|count| count.set((0, 0)));
+            let sinks = MemorySinks::new();
+            apply(
+                &Plan::Split(SplitPlan {
+                    source: 0,
+                    pages: "1-end".parse::<Selection>().expect("a selection"),
+                    pieces: Pieces::EachPage,
+                    names: "piece-%d.pdf".parse().expect("a pattern"),
+                }),
+                &[Source::new(bytes)],
+                &sinks,
+                &Policy::default(),
+                &Budget::default(),
+            )
+            .expect("the split applies");
+            (READINGS.with(std::cell::Cell::get), sinks.into_outputs())
+        });
+        assert_eq!(outputs.len(), pages);
+        assert_eq!(readings, (crate::merge::NAME_TREES.len(), dests));
+    }
 
     /// Every Table 29 entry has exactly one stated fate in a piece (ADR 3970).
     #[test]

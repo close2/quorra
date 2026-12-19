@@ -206,7 +206,7 @@ impl Graft {
         if let Some(incoming) = &self.incoming {
             let mut carried = Vec::new();
             for top in &incoming.tops {
-                let value = carry.value(top, 0)?;
+                let value = carry.value(top)?;
                 if let (Some(language), Object::Reference(id)) = (&incoming.language, &value)
                     && let Some(Object::Dictionary(element)) = carry.out.get_mut(id)
                     && element.get("Lang").is_none()
@@ -218,13 +218,13 @@ impl Graft {
             let at = self.insertion_index(document, &kids, position);
             kids.splice(at..at, carried);
             for (key, value) in &incoming.entries {
-                entries.push((key.saturating_add(self.shift), carry.value(value, 0)?));
+                entries.push((key.saturating_add(self.shift), carry.value(value)?));
             }
             next_key = self.shift.saturating_add(incoming.next_key);
             if !incoming.ids.is_empty() {
                 let mut ids = incoming.holder_ids.clone();
                 for (key, value) in &incoming.ids {
-                    ids.push((key.clone(), carry.value(value, 0)?));
+                    ids.push((key.clone(), carry.value(value)?));
                 }
                 ids.sort_by(|a, b| a.0.cmp(&b.0));
                 let id = carry.allocate();
@@ -245,7 +245,7 @@ impl Graft {
                     .cloned()
                     .unwrap_or_default();
                 for (name, value) in added {
-                    map.insert(name.clone(), carry.value(value, 0)?);
+                    map.insert(name.clone(), carry.value(value)?);
                 }
                 root.insert(Name::new(key.as_bytes()), Object::Dictionary(map));
             }
@@ -257,7 +257,7 @@ impl Graft {
                 }
                 let mut list = kid_list(Some(&document.get_key(&root, key)));
                 for value in &added {
-                    list.push(carry.value(value, 0)?);
+                    list.push(carry.value(value)?);
                 }
                 root.insert(Name::new(key.as_bytes()), Object::Array(list.into()));
             }

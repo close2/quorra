@@ -9,6 +9,7 @@
 
 use pdf_render::Transform;
 use pdf_render::geom::Point;
+use pdf_syntax::ObjectId;
 use pdf_syntax::object::{Dictionary, Name, Object};
 use std::sync::Arc;
 
@@ -17,6 +18,17 @@ use super::{
     ArrayElement, Codes, CompositeCodes, Operand, Type3Marks, Walk, bbox_of_points, linear,
     mapping, narrow, numbers, overlaps, plain_numbers, split_codes, write_number, write_pdf_string,
 };
+
+/// Which font a `Tf` selected, for [`Walk::fonts_read`]: its object where `/Resources /Font`
+/// names one, otherwise the resource scope it was written in; each with the name the content
+/// used.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum FontKey {
+    /// A font named by reference.
+    Object(ObjectId, Vec<u8>),
+    /// A font written directly in the resource dictionary of [`Walk::scope`]'s number.
+    Direct(u64, Vec<u8>),
+}
 
 /// §9.3.6 Table 104's modes that fill the glyphs, and those that stroke them.
 const FILLING_MODES: [f64; 4] = [0.0, 2.0, 4.0, 6.0];
@@ -38,7 +50,7 @@ impl Walk<'_> {
             self.font_size = size.unwrap_or(0.0) as f32;
         }
         self.codes = match &name {
-            Some(name) => Some(self.font_codes(name)?),
+            Some(name) => Some(self.remembered_font_codes(name)?),
             None => None,
         };
         self.font = name.and_then(|name| {
@@ -105,6 +117,33 @@ impl Walk<'_> {
                 self.fonts_outside.insert(font);
             }
         }
+    }
+
+    /// [`Self::font_codes`], read once per font per walk (ADR 8830).
+    ///
+    /// A font written as a reference is the same font wherever its object is named, so its key is
+    /// the object; one written directly in a resource dictionary is the same font only while that
+    /// dictionary is in force, so its key is the scope ([`Walk::scope`]). The name is in both keys
+    /// because the refusals and the Type 3 reading say the name the content used. A refusal is
+    /// not remembered: it refuses the page, so it is read once either way.
+    fn remembered_font_codes(&mut self, name: &[u8]) -> Result<Codes, String> {
+        let entry = self
+            .document
+            .get_key(&self.resources, "Font")
+            .as_dict()
+            .and_then(|fonts| fonts.get_by_name(&Name::new(name)))
+            .and_then(Object::as_reference);
+        let key = match entry {
+            Some(id) => FontKey::Object(id, name.to_vec()),
+            None => FontKey::Direct(self.scope, name.to_vec()),
+        };
+        if let Some(codes) = self.fonts_read.get(&key) {
+            return Ok(codes.clone());
+        }
+        self.font_readings = self.font_readings.saturating_add(1);
+        let codes = self.font_codes(name)?;
+        self.fonts_read.insert(key, codes.clone());
+        Ok(codes)
     }
 
     /// How the named font's codes are read, or a refusal for a font the walk will not cut.

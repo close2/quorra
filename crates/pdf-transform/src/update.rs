@@ -244,11 +244,15 @@ pub const INFORMATION_KEYS: [&str; 9] = [
 /// booleans: "This shall be the name True , not the boolean value true ."
 const TRAPPED: [&str; 3] = ["True", "False", "Unknown"];
 
-/// How deep a carried value is rewritten before its tail is dropped.
+/// How deep one carried object's direct nesting of arrays and dictionaries is rewritten before
+/// its tail is dropped.
 ///
-/// The parser's own `max_depth` is 256, so nothing it admitted is deeper — `merge.rs`'s
-/// constant and its reason.
-const MAX_DEPTH: usize = 257;
+/// The parser's own `max_depth` is 256 and counts nesting inside one object, so nothing it
+/// admitted is deeper — `merge.rs`'s constant and its reason. A reference is not nesting: the
+/// object it names is carried from the [`Carry`]'s queue at depth 0, so a chain of references
+/// (article beads by `/N`, replies by `/IRT`, actions by `/Next`) is carried whole however long
+/// it is, and the map of carried objects is what ends a cycle (review 2500's W13, ADR 8831).
+const MAX_NESTING: usize = 257;
 
 /// The four entries Table 31 marks inheritable, which §7.7.3.3 makes a closed list.
 const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
@@ -1287,7 +1291,7 @@ fn build_page(
                 None => stripped = true,
             },
             _ => {
-                out.insert(key.clone(), carry.value(value, 0)?);
+                out.insert(key.clone(), carry.value(value)?);
             }
         }
     }
@@ -1298,11 +1302,24 @@ fn build_page(
             continue;
         }
         if let Some(value) = inherited(incoming, source, key) {
-            out.insert(Name::new(key.as_bytes()), carry.value(&value, 0)?);
+            out.insert(Name::new(key.as_bytes()), carry.value(&value)?);
         }
     }
     out.insert(Name::new(&b"Parent"[..]), Object::Reference(parent));
     Ok((Object::Dictionary(out), stripped))
+}
+
+/// §7.6's decryption refused this stream, and the reader holds it empty: carried, it would be
+/// written empty, the page's content replaced by nothing in silence. `write::incremental_update`
+/// refuses the same object in its own document for the same reason.
+fn refuse_an_undecrypted_stream(source: ObjectId, resolved: &Object) -> Result<(), Refusal> {
+    match resolved {
+        Object::Stream(stream) if stream.decryption_failed => Err(Refusal::Assembly(format!(
+            "object {} {} of the document carried in is a stream §7.6's decryption                          refused, so its data cannot be written into this one",
+            source.number, source.generation
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// The walk that copies one document's objects into another's numbering.
@@ -1319,6 +1336,9 @@ struct Carry<'a> {
     /// What every carried §14.7.5.4 key is moved by, where the incoming structure tree is
     /// carried with the pages ([`structure`]); `None` where it is not.
     shift: Option<i64>,
+    /// Objects numbered but not yet carried: a reference is answered with its new number at
+    /// once and its object carried from here, so following references costs no stack.
+    queued: Vec<(ObjectId, Object)>,
 }
 
 impl<'a> Carry<'a> {
@@ -1330,6 +1350,7 @@ impl<'a> Carry<'a> {
             out: BTreeMap::new(),
             next,
             shift: None,
+            queued: Vec::new(),
         }
     }
 
@@ -1355,9 +1376,87 @@ impl<'a> Carry<'a> {
         id
     }
 
-    /// One value, with every reference in it carried.
-    fn value(&mut self, value: &Object, depth: usize) -> Result<Object, Refusal> {
-        if depth >= MAX_DEPTH {
+    /// One value, with every reference in it carried, and every object those reach.
+    ///
+    /// The objects are carried from a work list rather than by recursion, the map of what has
+    /// been numbered being the visited set; each object's own nesting is bounded by
+    /// [`MAX_NESTING`] from 0. A reference therefore costs neither depth nor stack.
+    fn value(&mut self, value: &Object) -> Result<Object, Refusal> {
+        self.number_depth_first(value)?;
+        let carried = self.nested(value, 0)?;
+        while let Some((id, resolved)) = self.queued.pop() {
+            let object = self.nested(&resolved, 0)?;
+            self.out.insert(id, object);
+        }
+        Ok(carried)
+    }
+
+    /// Numbers every object `value` reaches that is not yet numbered, in the order a depth-first
+    /// walk first meets them, and queues each for [`Self::value`] to carry.
+    ///
+    /// The order is a choice with a reason: the numbers are written into the update, and the
+    /// depth-first order is the one this carry has always given, so an update carrying a chain
+    /// short enough to have been carried before is written byte for byte as it was. The walk
+    /// keeps its own stack of reference lists, one per object, so its depth is a heap
+    /// allocation and not the thread's stack.
+    fn number_depth_first(&mut self, value: &Object) -> Result<(), Refusal> {
+        let mut first = Vec::new();
+        self.references_in(value, 0, &mut first);
+        let mut stack: Vec<std::vec::IntoIter<ObjectId>> = vec![first.into_iter()];
+        while let Some(references) = stack.last_mut() {
+            let Some(source) = references.next() else {
+                stack.pop();
+                continue;
+            };
+            if self.map.contains_key(&source) {
+                continue;
+            }
+            let resolved = self.incoming.get(source);
+            refuse_an_undecrypted_stream(source, &resolved)?;
+            let id = self.reserve(source);
+            let mut inner = Vec::new();
+            self.references_in(&resolved, 0, &mut inner);
+            self.queued.push((id, resolved));
+            stack.push(inner.into_iter());
+        }
+        Ok(())
+    }
+
+    /// The references [`Self::nested`] meets in `value`, in the order it meets them.
+    fn references_in(&self, value: &Object, depth: usize, out: &mut Vec<ObjectId>) {
+        if depth >= MAX_NESTING {
+            return;
+        }
+        match value {
+            Object::Reference(source) => out.push(*source),
+            Object::Array(items) => {
+                for item in items.iter() {
+                    self.references_in(item, depth.saturating_add(1), out);
+                }
+            }
+            Object::Dictionary(dict) => self.references_in_dictionary(dict, depth, out),
+            Object::Stream(stream) => {
+                let dict =
+                    pdf_syntax::serialize::carried_stream_dictionary(self.incoming, &stream.dict);
+                self.references_in_dictionary(&dict, depth, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// [`Self::references_in`] over a dictionary's entries, as [`Self::dictionary`] carries them.
+    fn references_in_dictionary(&self, dict: &Dictionary, depth: usize, out: &mut Vec<ObjectId>) {
+        for (key, value) in dict.iter() {
+            if self.shifted(key, value).is_none() {
+                self.references_in(value, depth.saturating_add(1), out);
+            }
+        }
+    }
+
+    /// [`Self::value`]'s rewrite of one object's direct content, `depth` levels into it; a
+    /// reference [`Self::number_depth_first`] did not reach is numbered and queued here.
+    fn nested(&mut self, value: &Object, depth: usize) -> Result<Object, Refusal> {
+        if depth >= MAX_NESTING {
             // The parser admitted nothing deeper, so this is a value no document can state; a
             // null rather than a refusal, because §7.3.10 makes it a legible answer.
             return Ok(Object::Null);
@@ -1368,27 +1467,15 @@ impl<'a> Carry<'a> {
                     return Ok(Object::Reference(*known));
                 }
                 let resolved = self.incoming.get(*source);
-                // §7.6's decryption refused this stream, and the reader holds it empty: carried,
-                // it would be written empty, the page's content replaced by nothing in silence.
-                // `write::incremental_update` refuses the same object in its own document for
-                // the same reason.
-                if let Object::Stream(stream) = &resolved
-                    && stream.decryption_failed
-                {
-                    return Err(Refusal::Assembly(format!(
-                        "object {} {} of the document carried in is a stream §7.6's decryption                          refused, so its data cannot be written into this one",
-                        source.number, source.generation
-                    )));
-                }
+                refuse_an_undecrypted_stream(*source, &resolved)?;
                 let id = self.reserve(*source);
-                let carried = self.value(&resolved, depth.saturating_add(1))?;
-                self.out.insert(id, carried);
+                self.queued.push((id, resolved));
                 Object::Reference(id)
             }
             Object::Array(items) => Object::Array(
                 (items
                     .iter()
-                    .map(|item| self.value(item, depth.saturating_add(1)))
+                    .map(|item| self.nested(item, depth.saturating_add(1)))
                     .collect::<Result<Vec<_>, _>>()?)
                 .into(),
             ),
@@ -1417,7 +1504,7 @@ impl<'a> Carry<'a> {
         for (key, value) in dict.iter() {
             let value = match (self.shifted(key, value), value) {
                 (Some(shifted), _) => shifted,
-                (None, value) => self.value(value, depth.saturating_add(1))?,
+                (None, value) => self.nested(value, depth.saturating_add(1))?,
             };
             out.insert(key.clone(), value);
         }
@@ -2072,4 +2159,151 @@ fn carried_ids(
         ids.push(id);
     }
     Ok(ids)
+}
+
+#[cfg(test)]
+mod carry_tests {
+    //! [`super::Carry::value`] counts an object's own nesting and follows references from a work
+    //! list, so a long chain is carried whole, a cycle ends, and only a nest deeper than the
+    //! parser admits inside one object is cut (review 2500's W13, ADR 8831). The instrument is
+    //! what the carry holds afterwards: how many objects, and how many `/N` links became null.
+
+    use pdf_syntax::object::{Dictionary, Name, Object};
+    use pdf_syntax::{Document, Limits, ObjectId};
+
+    use super::{Carry, MAX_NESTING};
+
+    /// A file of `objects`, numbered from 1, the first its catalog.
+    fn opened(objects: &[String]) -> Document {
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        let xref = bytes.len();
+        let size = objects.len().saturating_add(1);
+        bytes.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for offset in offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                .as_bytes(),
+        );
+        Document::open_with_limits(bytes, Limits::DEFAULT).expect("the fixture opens")
+    }
+
+    /// Carries object 2 of `document`, answering how many objects the carry holds and how many
+    /// of them were cut: a null where an object stood, or a null `/N`.
+    fn carried(document: &Document) -> (usize, usize) {
+        let mut carry = Carry::new(document, 1000);
+        let value = carry
+            .value(&Object::Reference(ObjectId::new(2, 0)))
+            .expect("the chain carries");
+        assert!(matches!(value, Object::Reference(_)), "{value:?}");
+        let nulls = carry
+            .out
+            .values()
+            .filter(|object| {
+                matches!(object, Object::Null)
+                    || object
+                        .as_dict()
+                        .is_some_and(|dict| matches!(dict.get("N"), Some(Object::Null)))
+            })
+            .count();
+        (carry.out.len(), nulls)
+    }
+
+    /// Object 1 the catalog, then `beads` beads from object 2, each naming the next by `/N` and
+    /// the last naming the first, as §12.4.3's thread beads do.
+    fn ring(beads: usize) -> Document {
+        let mut objects = vec!["<< /Type /Catalog >>".to_owned()];
+        for index in 0..beads {
+            let next = if index.saturating_add(1) == beads {
+                2
+            } else {
+                index.saturating_add(3)
+            };
+            objects.push(format!("<< /Type /Bead /N {next} 0 R >>"));
+        }
+        opened(&objects)
+    }
+
+    #[test]
+    fn a_ring_of_beads_is_carried_whole_and_ends() {
+        let beads = 2_000;
+        assert_eq!(carried(&ring(beads)), (beads, 0));
+    }
+
+    #[test]
+    fn a_chain_whose_objects_each_nest_deeply_is_carried_whole() {
+        // Each object holds its link 100 arrays deep: inside the parser's 256, and past it
+        // once the fourth object is reached if a reference's object were counted as nesting
+        // under its referrer.
+        let deep = 100;
+        let mut objects = vec!["<< /Type /Catalog >>".to_owned()];
+        for index in 0..4_usize {
+            let link = if index == 3 {
+                "null".to_owned()
+            } else {
+                format!("{} 0 R", index.saturating_add(3))
+            };
+            objects.push(format!(
+                "<< /N {link} /Deep {}{link}{} >>",
+                "[".repeat(deep),
+                "]".repeat(deep)
+            ));
+        }
+        let document = opened(&objects);
+        let mut carry = Carry::new(&document, 1000);
+        carry
+            .value(&Object::Reference(ObjectId::new(2, 0)))
+            .expect("the chain carries");
+        // Every object's innermost `/Deep` element is the link written there, not a cut null.
+        let innermost = |object: &Object| {
+            let mut value = object.as_dict().and_then(|dict| dict.get("Deep")).cloned();
+            while let Some(Object::Array(items)) = value {
+                value = items.first().cloned();
+            }
+            value
+        };
+        let links: Vec<_> = carry.out.values().map(innermost).collect();
+        assert_eq!(links.len(), 4);
+        assert_eq!(
+            links
+                .iter()
+                .filter(|link| matches!(link, Some(Object::Reference(_))))
+                .count(),
+            3,
+            "{links:?}"
+        );
+    }
+
+    #[test]
+    fn a_direct_nest_past_the_parsers_depth_is_cut_at_its_own_bound() {
+        // Built rather than parsed: the parser admits nothing this deep, so only a value made in
+        // memory reaches the bound.
+        let mut value = Object::Integer(1);
+        for _ in 0..MAX_NESTING.saturating_add(10) {
+            value = Object::Array(vec![value].into());
+        }
+        let mut dict = Dictionary::new();
+        dict.insert(Name::new(&b"Deep"[..]), value);
+        let document = ring(1);
+        let mut carry = Carry::new(&document, 1000);
+        let carried = carry
+            .value(&Object::Dictionary(dict))
+            .expect("the value carries");
+        let mut levels = 0_usize;
+        let mut value = carried.as_dict().and_then(|dict| dict.get("Deep")).cloned();
+        while let Some(Object::Array(items)) = value {
+            levels = levels.saturating_add(1);
+            value = items.first().cloned();
+        }
+        assert_eq!(levels, MAX_NESTING.saturating_sub(1));
+        assert_eq!(value, Some(Object::Null));
+    }
 }

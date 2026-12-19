@@ -254,7 +254,10 @@ impl Walk<'_> {
             added_overrides: std::mem::take(&mut self.added_overrides),
             added_masks: std::mem::take(&mut self.added_masks),
             stream_base: std::mem::replace(&mut self.stream_base, ctm),
+            scope: self.scope,
         };
+        self.scopes_entered = self.scopes_entered.saturating_add(1);
+        self.scope = self.scopes_entered;
         if group {
             self.graphics.stroking_alpha = 1.0;
             self.graphics.fill_alpha = 1.0;
@@ -284,6 +287,7 @@ impl Walk<'_> {
         let overrides = std::mem::replace(&mut self.added_overrides, saved.added_overrides);
         let masks = std::mem::replace(&mut self.added_masks, saved.added_masks);
         self.stream_base = saved.stream_base;
+        self.scope = saved.scope;
         let resources = std::mem::replace(&mut self.resources, saved.resources);
         self.ctm = saved.ctm;
         self.ctm_stack = saved.ctm_stack;

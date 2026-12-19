@@ -2127,6 +2127,8 @@ struct Frame {
     added_overrides: Overrides,
     added_masks: AddedMasks,
     stream_base: Transform,
+    /// The enclosing stream's resource scope ([`Walk::scope`]).
+    scope: u64,
 }
 
 /// Byte-range edits to one content stream: start, end, and the bytes that replace the range.
@@ -2674,6 +2676,18 @@ struct Walk<'a> {
     /// What this walk has charged against [`MAX_WALKED`]: every content stream it entered, the
     /// page's, a form's or a tiling cell's, at its length and [`ENTRY_CHARGE`] (ADR 6056).
     walked: u64,
+    /// How each font this walk selected reads its codes, read once per font (review 2500's
+    /// W15, ADR 8830): a content stream may select the same font at every `Tf`, and reading a
+    /// composite font's `CMap` again at each is a parse per operator.
+    fonts_read: HashMap<text::FontKey, Codes>,
+    /// How many times a font's codes were read rather than found in [`Self::fonts_read`].
+    font_readings: usize,
+    /// Which resource dictionary the current stream's names resolve in: 0 for the page's, and a
+    /// new number at every frame entered, so a font written directly in a resource dictionary is
+    /// remembered only where that dictionary is the one in force.
+    scope: u64,
+    /// How many frames this walk has entered, the source of [`Self::scope`]'s numbers.
+    scopes_entered: u64,
 }
 
 /// What one walk of one page may interpret, in content bytes, each stream it enters charged its
@@ -2757,6 +2771,10 @@ impl<'a> Walk<'a> {
             painted: 0,
             painted_gone: 0,
             walked: 0,
+            fonts_read: HashMap::new(),
+            font_readings: 0,
+            scope: 0,
+            scopes_entered: 0,
         }
     }
 
@@ -6214,5 +6232,123 @@ mod copy_refusal_tests {
         let value = Object::Reference(ObjectId::new(2, 0));
         let privatised = privatise(&mut assembly, &document, &value, &private);
         assert!(refused_by_the_assembly(&privatised), "{privatised:?}");
+    }
+}
+
+#[cfg(test)]
+mod font_reading_tests {
+    //! A font's codes are read once per walk, however many `Tf` operators select it (review
+    //! 2500's W15, ADR 8830). The instrument is the walk's own count of readings
+    //! ([`super::Walk::font_readings`]), so what is counted is the work, not the time.
+
+    use std::collections::HashMap;
+
+    use pdf_model::Pages;
+    use pdf_syntax::{Document, Limits};
+
+    use super::{Walk, base_transform, interpret_allowed, map_box};
+
+    /// How many times the content selects the font before it shows one string.
+    const SELECTIONS: usize = 20_000;
+
+    /// A one-page file whose content selects `/F1` [`SELECTIONS`] times, then shows `(A)`; `font`
+    /// is what `/Resources /Font /F1` holds, and objects from 4 on are `extra`.
+    fn file(font: &str, extra: &[&str]) -> Document {
+        let mut content = String::from("BT\n");
+        for _ in 0..SELECTIONS {
+            content.push_str("/F1 12 Tf\n");
+        }
+        content.push_str("72 700 Td (A) Tj\nET\n");
+        let stream = format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        );
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 {font} >> >> >>"
+        );
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            page,
+            stream,
+        ];
+        objects.extend(extra.iter().map(|object| (*object).to_owned()));
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        let xref = bytes.len();
+        let size = objects.len().saturating_add(1);
+        bytes.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for offset in offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                .as_bytes(),
+        );
+        Document::open_with_limits(bytes, Limits::DEFAULT).expect("the fixture opens")
+    }
+
+    /// How many times one walk of page 1, under a region over the shown string, read a font's
+    /// codes.
+    fn readings(document: &Document) -> usize {
+        let pages = Pages::new(document);
+        let page = pages.get(0).expect("the fixture has a page");
+        let content = page.content(document);
+        let draw = crate::render::page_to_draw(&page, None, false);
+        let interpretation = interpret_allowed(document, &draw, None);
+        let region = map_box(base_transform(&page), [60.0, 690.0, 100.0, 720.0]);
+        let counts = HashMap::new();
+        let mut walk = Walk::new(document, &page, &interpretation, vec![region], &counts);
+        walk.run_stream(&content).expect("the page is walked");
+        walk.font_readings
+    }
+
+    #[test]
+    fn a_font_named_by_reference_is_read_once_however_often_it_is_selected() {
+        let document = file(
+            "5 0 R",
+            &["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"],
+        );
+        assert_eq!(readings(&document), 1);
+    }
+
+    #[test]
+    fn a_composite_font_with_an_embedded_cmap_is_read_once() {
+        let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+                    /CMapName /Planted def /CMapType 1 def 1 begincodespacerange <00> <FF> \
+                    endcodespacerange 1 begincidrange <00> <FF> 0 endcidrange endcmap \
+                    CMapName currentdict /CMap defineresource pop end end";
+        let cmap_stream = format!(
+            "<< /Type /CMap /CMapName /Planted /CIDSystemInfo << /Registry (Adobe) /Ordering \
+             (Identity) /Supplement 0 >> /Length {} >>\nstream\n{cmap}\nendstream",
+            cmap.len()
+        );
+        let document = file(
+            "5 0 R",
+            &[
+                "<< /Type /Font /Subtype /Type0 /BaseFont /Planted /Encoding 6 0 R \
+                 /DescendantFonts [7 0 R] >>",
+                &cmap_stream,
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Planted /CIDSystemInfo \
+                 << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 >>",
+            ],
+        );
+        assert_eq!(readings(&document), 1);
+    }
+
+    #[test]
+    fn a_font_written_in_the_resource_dictionary_is_read_once_in_its_scope() {
+        let document = file(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            &[],
+        );
+        assert_eq!(readings(&document), 1);
     }
 }

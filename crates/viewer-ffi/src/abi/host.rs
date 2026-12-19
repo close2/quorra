@@ -3,7 +3,7 @@
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
 use super::layouts::QUORRA_RESTRICT_INHERIT;
-use super::shared::{copy_out, owned_text, script_answer};
+use super::shared::{caller_array_fits, copy_out, owned_text, script_answer};
 use crate::events::Events;
 use crate::keyboard::{ActKind, KeyKind};
 use crate::kinds::{
@@ -478,6 +478,9 @@ pub unsafe extern "C" fn quorra_recipient_key(
 /// A `count` of zero clears the store, which is how a caller withdraws one. The bytes are copied
 /// before this returns, so the caller may free them immediately.
 ///
+/// A `count` or a length past what one array can hold (`isize::MAX` bytes) is answered
+/// `QUORRA_OUT_OF_RANGE` before anything is read or reserved.
+///
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move: an entry
 /// point *added* is one an old caller never calls.
 ///
@@ -507,12 +510,21 @@ pub unsafe extern "C" fn quorra_trust_anchors(
     if count > 0 && (certificates.is_null() || lengths.is_null()) {
         return Status::NullArgument.code();
     }
-    let mut held = Vec::with_capacity(count);
+    if !caller_array_fits::<*const u8>(count) {
+        return Status::OutOfRange.code();
+    }
+    // Grown as elements are read rather than reserved on `count`: the count is the caller's word,
+    // and a reservation made on it before one element is read turns a wrong count into an abort
+    // inside `extern "C"` (ADR 8829).
+    let mut held = Vec::new();
     for index in 0..count {
         let pointer = *certificates.add(index);
         let length = *lengths.add(index);
         if pointer.is_null() {
             return Status::NullArgument.code();
+        }
+        if !caller_array_fits::<u8>(length) {
+            return Status::OutOfRange.code();
         }
         let name = if names.is_null() {
             format!("certificate {}", index.saturating_add(1))
@@ -563,6 +575,9 @@ pub unsafe extern "C" fn quorra_trust_anchors(
 /// A `count` of zero withdraws the lists. The anchors and the acceptance stay as
 /// [`quorra_trust_anchors`] set them. The bytes are copied before this returns.
 ///
+/// A `count` or a length past what one array can hold (`isize::MAX` bytes) is answered
+/// `QUORRA_OUT_OF_RANGE` before anything is read or reserved.
+///
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move.
 ///
 /// # Safety
@@ -587,16 +602,26 @@ pub unsafe extern "C" fn quorra_trusted_lists(
     if count > 0 && (lists.is_null() || lengths.is_null() || names.is_null()) {
         return Status::NullArgument.code();
     }
-    let mut held = Vec::with_capacity(count);
+    if !caller_array_fits::<*const u8>(count) {
+        return Status::OutOfRange.code();
+    }
+    // Grown as elements are read rather than reserved on `count`: the count is the caller's word,
+    // and a reservation made on it before one element is read turns a wrong count into an abort
+    // inside `extern "C"` (ADR 8829).
+    let mut held = Vec::new();
     for index in 0..count {
         let pointer = *lists.add(index);
         let name = *names.add(index);
+        let length = *lengths.add(index);
         if pointer.is_null() || name.is_null() {
             return Status::NullArgument.code();
         }
+        if !caller_array_fits::<u8>(length) {
+            return Status::OutOfRange.code();
+        }
         held.push((
             CStr::from_ptr(name).to_string_lossy().into_owned(),
-            core::slice::from_raw_parts(pointer, *lengths.add(index)).to_vec(),
+            core::slice::from_raw_parts(pointer, length).to_vec(),
         ));
     }
     let source = if source.is_null() {
@@ -638,6 +663,9 @@ pub unsafe extern "C" fn quorra_trusted_lists(
 /// A `count` of zero withdraws the files. The bytes are copied before this returns, so the caller
 /// may free them immediately.
 ///
+/// A `count` or a length past what one array can hold (`isize::MAX` bytes) is answered
+/// `QUORRA_OUT_OF_RANGE` before anything is read or reserved.
+///
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move: an entry
 /// point *added* is one an old caller never calls.
 ///
@@ -662,12 +690,21 @@ pub unsafe extern "C" fn quorra_reference_files(
     if count > 0 && (files.is_null() || lengths.is_null()) {
         return Status::NullArgument.code();
     }
-    let mut held = Vec::with_capacity(count);
+    if !caller_array_fits::<*const u8>(count) {
+        return Status::OutOfRange.code();
+    }
+    // Grown as elements are read rather than reserved on `count`: the count is the caller's word,
+    // and a reservation made on it before one element is read turns a wrong count into an abort
+    // inside `extern "C"` (ADR 8829).
+    let mut held = Vec::new();
     for index in 0..count {
         let pointer = *files.add(index);
         let length = *lengths.add(index);
         if pointer.is_null() {
             return Status::NullArgument.code();
+        }
+        if !caller_array_fits::<u8>(length) {
+            return Status::OutOfRange.code();
         }
         let name = if names.is_null() {
             format!("file {}", index.saturating_add(1))
@@ -720,6 +757,9 @@ pub unsafe extern "C" fn quorra_reference_files(
 /// Calling it with every count zero and a null `language` withdraws the answer. The strings are
 /// copied before this returns.
 ///
+/// A `count` or a length past what one array can hold (`isize::MAX` bytes) is answered
+/// `QUORRA_OUT_OF_RANGE` before anything is read or reserved.
+///
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move: an
 /// entry point *added* is one an old caller never calls.
 ///
@@ -743,29 +783,34 @@ pub unsafe extern "C" fn quorra_audience(
     let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
         return Status::NullArgument.code();
     };
-    let read = |list: *const *const c_char, count: usize| -> Option<Vec<String>> {
+    let read = |list: *const *const c_char, count: usize| -> Result<Vec<String>, Status> {
         if count == 0 {
-            return Some(Vec::new());
+            return Ok(Vec::new());
         }
         if list.is_null() {
-            return None;
+            return Err(Status::NullArgument);
         }
-        let mut out = Vec::with_capacity(count);
+        if !caller_array_fits::<*const c_char>(count) {
+            return Err(Status::OutOfRange);
+        }
+        // Grown as names are read, never reserved on the caller's count (ADR 8829).
+        let mut out = Vec::new();
         for index in 0..count {
             let given = *list.add(index);
             if given.is_null() {
-                return None;
+                return Err(Status::NullArgument);
             }
             out.push(CStr::from_ptr(given).to_string_lossy().into_owned());
         }
-        Some(out)
+        Ok(out)
     };
-    let (Some(individual), Some(title), Some(organisation)) = (
+    let (individual, title, organisation) = match (
         read(names, name_count),
         read(titles, title_count),
         read(organisations, organisation_count),
-    ) else {
-        return Status::NullArgument.code();
+    ) {
+        (Ok(individual), Ok(title), Ok(organisation)) => (individual, title, organisation),
+        (Err(status), _, _) | (_, Err(status), _) | (_, _, Err(status)) => return status.code(),
     };
     let language = if language.is_null() {
         None
