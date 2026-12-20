@@ -358,7 +358,9 @@ pub(super) fn the_preserved_pages(
     }
     let graphics = stated_graphics(plan, document, input, failed);
     let fonts = stated_fonts(plan, substitutes);
-    let requirements = stated_requirements(plan, input, failed, raised, decided);
+    let protection = super::super::SourceProtection::of(document);
+    let requirements =
+        stated_requirements(plan, input, failed, raised, decided, protection.as_ref());
     let statement_text = statement_of(
         document,
         plan.target,
@@ -1282,6 +1284,7 @@ fn stated_requirements<'a>(
     failed: &BTreeSet<&'static str>,
     raised: &[(&'static str, usize)],
     decided: &[(&'static str, Losses)],
+    protection: Option<&'a super::super::SourceProtection>,
 ) -> Vec<statement::RequirementStated<'a>> {
     let asked = |site: &str| {
         plan.preservations
@@ -1295,6 +1298,15 @@ fn stated_requirements<'a>(
                 .iter()
                 .find(|(decided, _)| *decided == site)
                 .map(|(_, losses)| *losses)
+        })
+    };
+    // The encryption's claim goes under its loss only where the row keeping it asked for the page:
+    // a statement nobody configured is the plain `append-statement` entry (`doc/adr/9062`).
+    let claim_of = |site: &str| {
+        protection.filter(|_| {
+            plan.preservations
+                .iter()
+                .any(|preservation| preservation.site == site && preservation.keeps_the_claim)
         })
     };
     let mut out: Vec<statement::RequirementStated<'a>> = input
@@ -1311,6 +1323,7 @@ fn stated_requirements<'a>(
                 places,
                 total: *total,
                 asked: asked(judgement.id)?,
+                claim: claim_of(judgement.id),
             })
         })
         .collect();
@@ -1327,6 +1340,7 @@ fn stated_requirements<'a>(
             places: &[],
             total: *total,
             asked,
+            claim: claim_of(id),
         });
     }
     out

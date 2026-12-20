@@ -181,3 +181,122 @@ fn an_encrypted_source_states_the_encryption_it_lost_on_the_page() {
     );
     assert!(holds_fact(&page, "Loss: encryption,"), "{page}");
 }
+
+/// `bytes` written again with ISO 32000-2 §7.6's standard handler, the user password empty and
+/// Table 22's bit 5 — copying or extracting text and graphics — withheld.
+fn encrypted_withholding_copy(bytes: &[u8]) -> Vec<u8> {
+    use pdf_syntax::serialize::{Access, Assembly, Form, Options, Protection};
+    let source = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
+    let mut assembly = Assembly::new(vec![&source]);
+    for number in 1..=64 {
+        let id = ObjectId::new(number, 0);
+        if matches!(source.get(id), pdf_syntax::Object::Null) {
+            break;
+        }
+        assembly.copy(0, id).expect("the assembly takes it");
+    }
+    assembly.set_root(ObjectId::new(1, 0));
+    let mut out = Vec::new();
+    pdf_syntax::serialize_encrypted(
+        &assembly,
+        pdf_syntax::Version { major: 1, minor: 7 },
+        Options::new(Form::of(&source)),
+        &Protection {
+            access: Access {
+                copy: false,
+                ..Access::ALL
+            },
+            ..Protection::owner_only("owner")
+        },
+        &mut pdf_syntax::SystemEntropy,
+        &mut out,
+    )
+    .expect("the fixture is encrypted");
+    out
+}
+
+#[test]
+fn keep_everythings_preserve_writes_the_encryptions_claim_on_the_page() {
+    // doc/adr/9062: the shipped `keep-everything` answers `file-structure/no-encryption` with a
+    // `preserve` whose `record` names the report, the history and the page. The removal is ADR
+    // 1187's; the page states the loss and, under it, what the source's encryption dictionary
+    // asserted — each Table 22 operation the flag word permitted or withheld. Part 4 alone, as
+    // above: the handler this tree writes is a PDF 2.0 construct.
+    let source = encrypted_withholding_copy(
+        &Conforming {
+            contents: Some((String::new(), PAINTS_IN_DEVICE_RGB.to_vec())),
+            ..Conforming::default()
+        }
+        .build(),
+    );
+    let target = Target::Four(Flavour::Plain);
+    let text = pdf_archive_convert::profiles::named("keep-everything")
+        .expect("a shipped profile")
+        .text;
+    let config = Configuration::read(text, target).expect("it reads");
+    let plan = ArchivePlan {
+        authorised: config.authorisations(target),
+        ..plan_from(text, target)
+    };
+    let (report, output) = convert_with_plan(&source, &plan);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let converted = conversion(&report);
+    let statement = converted
+        .statement
+        .clone()
+        .unwrap_or_else(|| panic!("no statement: {}", converted.render()));
+    assert!(
+        statement.sites.contains(&"file-structure/no-encryption"),
+        "{:?}",
+        statement.sites
+    );
+    let page = stated(&output, &statement);
+    assert!(holds_fact(&page, "Loss: encryption,"), "{page}");
+    assert!(
+        holds_fact(&page, "Encrypted under: the Standard handler, V 5, R 6"),
+        "{page}"
+    );
+    assert!(
+        holds_fact(&page, "Withheld: copy or extract text and graphics (bit 5)"),
+        "{page}"
+    );
+    assert!(
+        holds_fact(&page, "Permitted: print the document (bit 3)"),
+        "{page}"
+    );
+    assert!(
+        holds_fact(&page, "Opened with the owner password: no"),
+        "{page}"
+    );
+    assert!(holds_fact(&page, "Tried before: no step"), "{page}");
+    // The report and the file's own history carry the same claim (doc/adr/1187).
+    let protection = converted.protection.as_ref().expect("the report names it");
+    assert_eq!(
+        protection.withheld(),
+        ["copy or extract text and graphics (bit 5)"]
+    );
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains(pdf_archive_convert::PERMISSIONS_NO_LONGER_ASSERTED),
+        "{packet}"
+    );
+}
+
+#[test]
+fn an_append_statement_at_the_encryption_states_the_loss_without_the_claim() {
+    // The claim goes on the page only where the row keeping it asked for the page; a plain
+    // `append-statement` lists the requirement, the loss and its places, as it did.
+    let source = encrypted_withholding_copy(
+        &Conforming {
+            contents: Some((String::new(), PAINTS_IN_DEVICE_RGB.to_vec())),
+            ..Conforming::default()
+        }
+        .build(),
+    );
+    let target = Target::Four(Flavour::Plain);
+    let (_, output, statement) = converted_with_statement(&source, target);
+    let page = stated(&output, &statement);
+    assert!(holds_fact(&page, "Loss: encryption,"), "{page}");
+    assert!(!page.contains("Withheld:"), "{page}");
+}

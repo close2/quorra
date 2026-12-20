@@ -1069,6 +1069,10 @@ pub struct Preservation {
     /// that states the loss is composed where every appended page is — or the step after
     /// `preserve:append` (`doc/rfc/0014` section 4, `A706`).
     pub statement: Option<Statement>,
+    /// Whether the row is `file-structure/no-encryption`'s `preserve` with `record` naming the
+    /// page: the statement then writes what the source's encryption asserted under the loss
+    /// (`doc/adr/9062`).
+    pub keeps_the_claim: bool,
 }
 
 /// The requirements a built `preserve` may answer by appending pages.
@@ -1276,6 +1280,78 @@ const A_CHAIN_STAYS_A_CHAIN: &str = "ISO 19005-2 section 6.2.11.3.3 and ISO 1900
 const KEPT_IN_PLACE_TAKES_NO_PLACEMENT: &str = "at this site `preserve` keeps the object where it \
      is — the clause leaves one way to make it conform that takes nothing out of the document — so \
      there is nothing for a page or an attachment to hold. Remove the placement key (doc/adr/1285)";
+
+/// The requirement whose `preserve` keeps a claim while the thing claiming it goes.
+///
+/// ISO 19005-2 and ISO 19005-4 section 6.1.3 forbid the trailer's `/Encrypt`, so no output is
+/// encrypted and none can enforce ISO 32000-2 §7.6.4.2's Table 22 flags. What survives is the
+/// *assertion* — which operations the producer withheld — and `doc/pdf-a-mitigations.md` names
+/// keeping it as this site's `preserve` beside the `discard` the removal is (`doc/adr/1187`). So a
+/// `preserve` row here takes [`Loss::Encryption`] as a `discard` row does, and keeps the claim in
+/// every place its `record` key names: the report and the output's own `xmpMM:History`, which the
+/// removal writes wherever it is taken, and the statement page (`doc/adr/9062`).
+const CLAIM_RECORDED: &str = "file-structure/no-encryption";
+
+/// The places `record` may name at [`CLAIM_RECORDED`], each a place the claim is written.
+const CLAIM_RECORDS: [&str; 3] = ["report", "history", "page"];
+
+/// Why a password answer other than `stop` is refused at [`CLAIM_RECORDED`].
+const ONLY_STOP_WITHOUT_A_PASSWORD: &str = "a document this conversion cannot open without a \
+     password it was not given cannot be read at all, so it is refused whatever the row says; \
+     `stop` is the one answer this version carries out (doc/adr/9062)";
+
+/// Whether a row is [`CLAIM_RECORDED`]'s `preserve`, which takes the encryption loss and keeps its
+/// claim.
+fn keeps_the_claim(row: &Row) -> bool {
+    row.remedy == Kind::Preserve && row.site == CLAIM_RECORDED
+}
+
+/// Reads `record` and `on-missing-password` at [`CLAIM_RECORDED`]'s `preserve`: whether the claim
+/// goes on the statement page too, or the error naming a word this version does not carry out.
+///
+/// Elsewhere the two keys belong to rows whose `preserve` is not built — the signature rows — and
+/// are left to [`Configuration::unbuilt`]'s note, which names the row.
+fn claim_record_key(tbl: &toml::Table, site: &str, remedy: Kind) -> Result<bool, ConfigError> {
+    if site != CLAIM_RECORDED || remedy != Kind::Preserve {
+        return Ok(false);
+    }
+    if let Some(value) = tbl.get("record")
+        && value.as_list().is_none()
+    {
+        return Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: site.to_owned(),
+            key: "record".to_owned(),
+            wanted: "a list of \"report\", \"history\" and \"page\"",
+            found: value.kind(),
+        });
+    }
+    let records = string_list(tbl, "record");
+    if records
+        .iter()
+        .any(|record| !CLAIM_RECORDS.contains(&record.as_str()))
+    {
+        return Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: site.to_owned(),
+            key: "record".to_owned(),
+            wanted: "a list of \"report\", \"history\" and \"page\"",
+            found: "another word",
+        });
+    }
+    match tbl.get("on-missing-password").and_then(Value::as_text) {
+        None | Some("stop") => {}
+        Some(word) => {
+            return Err(ConfigError::NotBuiltThatWay {
+                line: tbl.line,
+                site: site.to_owned(),
+                asked: format!("on-missing-password = {word:?}"),
+                why: ONLY_STOP_WITHOUT_A_PASSWORD,
+            });
+        }
+    }
+    Ok(records.iter().any(|record| record == "page"))
+}
 
 /// Whether this target admits an embedded file that is not itself a conforming PDF.
 ///
@@ -1659,6 +1735,9 @@ struct Row {
     unreadable_program: Kind,
     /// `source = "shipped-cmaps"` — a `CMap` is embedded from the published set (`doc/adr/1286`).
     shipped_cmaps: bool,
+    /// `record` naming `"page"` at [`CLAIM_RECORDED`]: the claim the removal keeps is written on
+    /// the statement page as well as into the report and the file's history (`doc/adr/9062`).
+    claim_on_page: bool,
     /// The 1-based line its header sits on, for an error a person can find.
     line: usize,
 }
@@ -1920,7 +1999,8 @@ impl Configuration {
             // section 6.3.3's appearance dictionary, for one stating none — is answered by the
             // same removal. Its own site is still answered by the `preserve` first.
             let discards = row.remedy == Kind::Discard
-                || (keeps_marks_per_annotation(row) && row.on_failure == Kind::Discard);
+                || (keeps_marks_per_annotation(row) && row.on_failure == Kind::Discard)
+                || keeps_the_claim(row);
             if discards && let Some(answered) = losses.get(row.site.as_str()) {
                 let binds = requirement_binds(&row.site, target);
                 for loss in answered.iter() {
@@ -2036,6 +2116,10 @@ impl Configuration {
                 Kind::Preserve if PRESERVABLE_IN_PLACE.contains(&row.site.as_str()) => true,
                 // A `CMap` embedded from the published set, which the row asks for by its source.
                 Kind::Preserve if row.site == EMBEDDABLE_CMAP => row.shipped_cmaps,
+                // The encryption's claim, kept while its enforcement goes: the report and the
+                // history are written wherever the loss is taken, and `record` adds the page
+                // ([`CLAIM_RECORDED`]).
+                Kind::Preserve if row.site == CLAIM_RECORDED => true,
                 // ISO 19005-4 section 6.1.3's two rows: the move is built, and the one answer
                 // this version recognises and does not carry out is the container over a
                 // namespace no file states ([`UNMAPPED_NEEDS_A_NAMESPACE`]).
@@ -2205,6 +2289,7 @@ impl Configuration {
                         && row.states_the_loss
                         && (DERIVABLE.contains(&row.site.as_str())
                             || statement_hands_on(&row.site)))
+                    || (keeps_the_claim(row) && row.claim_on_page)
             })
             .map(|row| Preservation {
                 site: row.site.clone(),
@@ -2219,6 +2304,7 @@ impl Configuration {
                                 && row.site != EMBEDDABLE_CMAP
                                 && !PRESERVABLE_INFORMATION.contains(&row.site.as_str())
                                 && !PRESERVABLE_XFA.contains(&row.site.as_str())
+                                && row.site != CLAIM_RECORDED
                         }
                     },
                 by_attachment: row.original.is_some_and(Original::attaches_it)
@@ -2238,6 +2324,7 @@ impl Configuration {
                 draws_documents: true,
                 keeps_media: row.keep_media == Some(Placement::Attach),
                 statement: steps::statement(row),
+                keeps_the_claim: keeps_the_claim(row) && row.claim_on_page,
                 unmapped: row.unmapped,
                 unreadable: row.unreadable,
                 disagreeing: row.disagreeing,
@@ -2673,6 +2760,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         profile_text_key(tbl, &site, "copyright")?,
     );
     let shipped_cmaps = source_key(tbl, &site)?;
+    let claim_on_page = claim_record_key(tbl, &site, remedy)?;
     let (unmapped, language) = (unmapped_key(tbl, &site)?, language_key(tbl, &site)?);
     let (media_types, role_map) = (string_map(tbl, "media-types"), string_map(tbl, "role-map"));
     let field_descriptions = field_descriptions_key(tbl, &site)?;
@@ -2720,6 +2808,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         role_map_preset,
         language,
         field_descriptions,
+        claim_on_page,
         line: tbl.line,
     })
 }
@@ -4642,5 +4731,100 @@ reason = \"we accept it\"
         let none = Configuration::read("[profile]\ndefault = \"stop\"\n", Target::Two(Level::A))
             .expect("reads");
         assert_eq!(none.fallback, None);
+    }
+
+    #[test]
+    fn the_encryptions_preserve_takes_its_loss_and_keeps_the_claim_where_record_names() {
+        // doc/adr/9062: a `preserve` at the encryption row is the removal ADR 1187 built, its
+        // claim kept in the report and the history wherever the loss is taken, and on the
+        // statement page where `record` names the page.
+        let text = "\
+[site.\"file-structure/no-encryption\"]
+remedy = \"preserve\"
+record = [\"report\", \"history\", \"page\"]
+on-missing-password = \"stop\"
+";
+        for target in [TWO_B, Target::Two(Level::A), Target::Four(Flavour::F)] {
+            let config = Configuration::read(text, target).expect("it reads");
+            assert!(config.authorisations(target).grants(Loss::Encryption));
+            assert_eq!(config.unbuilt(target), [] as [Unbuilt; 0]);
+            let preservations = config.preservations(target);
+            let claim = preservations
+                .iter()
+                .find(|preservation| preservation.site == CLAIM_RECORDED)
+                .expect("the page is asked for");
+            assert!(claim.keeps_the_claim && !claim.by_page && !claim.by_attachment);
+            let asked = claim.statement.as_ref().expect("the loss is stated");
+            assert_eq!(asked.before, None);
+        }
+        // Without the page the claim is the report's and the history's, and no page is composed
+        // for it.
+        let text = "\
+[site.\"file-structure/no-encryption\"]
+remedy = \"preserve\"
+record = [\"report\", \"history\"]
+";
+        let config = Configuration::read(text, TWO_B).expect("it reads");
+        assert!(config.authorisations(TWO_B).grants(Loss::Encryption));
+        assert_eq!(config.unbuilt(TWO_B), [] as [Unbuilt; 0]);
+        assert!(
+            config
+                .preservations(TWO_B)
+                .iter()
+                .all(|preservation| preservation.site != CLAIM_RECORDED)
+        );
+    }
+
+    #[test]
+    fn the_encryptions_preserve_refuses_a_record_or_a_password_answer_it_does_not_carry_out() {
+        let text = "\
+[site.\"file-structure/no-encryption\"]
+remedy = \"preserve\"
+record = [\"report\", \"attachment\"]
+";
+        let error = Configuration::read(text, TWO_B).expect_err("an unknown place");
+        assert!(
+            matches!(error, ConfigError::WrongValue { ref key, .. } if key == "record"),
+            "{error}"
+        );
+        let text = "\
+[site.\"file-structure/no-encryption\"]
+remedy = \"preserve\"
+record = [\"page\"]
+on-missing-password = \"ask\"
+";
+        let error = Configuration::read(text, TWO_B).expect_err("only stop is carried out");
+        assert!(
+            matches!(error, ConfigError::NotBuiltThatWay { ref asked, .. } if asked.contains("ask")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn keep_everything_answers_the_encryption_with_a_remedy_it_carries_out_at_every_target() {
+        let text = crate::profiles::named("keep-everything")
+            .expect("a shipped profile")
+            .text;
+        for target in [
+            TWO_B,
+            Target::Two(Level::U),
+            Target::Two(Level::A),
+            Target::Four(Flavour::Plain),
+            Target::Four(Flavour::F),
+            Target::Four(Flavour::E),
+        ] {
+            let config = Configuration::read(text, target).expect("it reads");
+            assert!(
+                config
+                    .unbuilt(target)
+                    .iter()
+                    .all(|unbuilt| unbuilt.site != CLAIM_RECORDED),
+                "{target}"
+            );
+            assert!(
+                config.authorisations(target).grants(Loss::Encryption),
+                "{target}"
+            );
+        }
     }
 }

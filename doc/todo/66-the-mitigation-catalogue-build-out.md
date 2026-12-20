@@ -42,6 +42,13 @@ something is an attachment — six rows, each qualified to 4f and 4e for the att
 PDF/A (ADR 1285). What it still answers there with a remedy this version does not carry out is what
 `--remedy-sites --to 2b --config doc/profiles/keep-everything.toml` prints, and not a number here.
 
+**Which unbuilt answer to build next is ranked by the documents reaching its site**:
+`cargo run --release -p pdf-archive-convert --example archive_unbuilt -- doc/pdf.js/test/pdfs doc/corpora
+--who <site>` (and again over `doc/veraPDF-corpus`) names every document failing the site at each target, for
+each site the `--remedy-sites` notes above name. The most reached, `keep-everything`'s 4f and 4e `preserve` at
+`annotations/appearance-dictionary-holds-only-normal`, waits on `doc/questions/Q2608`: its catalogue entry
+calls the attachment almost certainly not worth doing, and the profile asks for it.
+
 **The profile half needs no corpus, which is a property of the question rather than a shortcut.**
 The note comes from `Configuration::unbuilt`, which reads the answers a profile gives and asks which
 of them have code behind them; both are properties of the profile and the target, so a conversion
@@ -91,8 +98,12 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
 - **File structure and encryption** (`file-structure/no-encryption`, `crypt-filter-is-identity`,
   `permissions-dictionary-keys`): **built** — `Loss::Encryption`, the word `encryption`, with
   `crates/pdf-archive-convert/src/protection.rs` carrying the producer's Table 22 flags into the
-  report and the output's own `xmpMM:History` (catalogue item 5, ADR 1187). The third row was
-  already `Mechanical` (ADR 1007).
+  report and the output's own `xmpMM:History` (catalogue item 5, ADR 1187). The encryption row's
+  `preserve` is **built** too (ADR 9062): the same loss, with `record` naming where the claim is
+  kept, `page` writing it on the statement page. The third row was already `Mechanical` (ADR 1007).
+  What is not built is the signature rows' `record`
+  (`file-structure/document-signature-states-no-digest` and `…/permissions-dictionary-keys`): the
+  history entry and the page need the signature's statement, which no step composes yet.
 - **Colour** (`graphics/separations-of-one-name-agree`): **built** as a `supply` —
   `winner = "first" | "most-used"` names which of the file's own definitions of an ink the archive
   keeps, so every byte written is the producer's (ADR 1188). `no-overprint-mode-one-under-icc-cmyk`'s

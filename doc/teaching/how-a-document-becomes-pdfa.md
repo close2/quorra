@@ -179,7 +179,8 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    conversion consumes: `authorised` (a `discard` at a site the decision table answers with a
    loss *is* `--authorise <that loss>`, read off the same table by `config.rs::loss_sites`, and so
    is a forbidden-annotation row's second step `discard`, which takes the annotation itself where
-   no page carries its marks, ADR 8942), the departures,
+   no page carries its marks, ADR 8942, and so is the encryption row's `preserve`, the same removal
+   with its claim kept where its `record` names, ADR 9062), the departures,
    the form answers, the per-object `annotation_flags` answers, the `derive`, `supply` and
    `preserve` rows, the `resolutions` (the `preserve` rows that fetch what a stream keeps outside
    the file), the tools they declare, the `press` the profile names by path, and `unbuilt` — the
@@ -233,7 +234,7 @@ flowchart TD
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/viewer-host/src/archiving.rs`,
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
-`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954 and ADR 9016. Redraw it when a row carries out more than two steps per
+`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016 and ADR 9062. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, or when the library starts reading the file itself.
 

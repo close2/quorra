@@ -397,7 +397,16 @@ fn resolved(row: &Row, tools: &BTreeMap<String, Tool>, target: Target) -> Result
 }
 
 /// What a row's statement page says was tried, where the row's loss is stated.
+///
+/// The encryption row's `preserve` with `record` naming the page states its loss there as its own
+/// first act, so nothing is tried before it (`doc/adr/9062`).
 pub(super) fn statement(row: &Row) -> Option<Statement> {
+    if super::keeps_the_claim(row) && row.claim_on_page {
+        return Some(Statement {
+            before: None,
+            skipped: row.skipped.clone(),
+        });
+    }
     row.states_the_loss.then(|| Statement {
         before: (row.remedy != Kind::Discard).then(|| step_word(row)),
         skipped: row.skipped.clone(),

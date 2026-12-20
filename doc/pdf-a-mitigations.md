@@ -187,7 +187,12 @@ ISO 19005-2 6.1.3, ISO 19005-4 6.1.3 · all six · **built** (ADR 1187): `Loss::
   holds no `/Encrypt`: the act was being performed and nobody had named it. What the build adds is
   the *decision* — section 3.5's Ask, so nothing is lost in silence — and the `preserve` below,
   which is now the report's line per document and an `xmpMM:History` entry naming every Table 22
-  flag the source withheld.
+  flag the source withheld. **The `preserve` word is read** (ADR 9062): a row stating it takes the
+  same loss, and `record = ["report", "history", "page"]` names where the claim is kept — the first
+  two wherever the loss is taken, `page` on the statement page under the loss, as the handler with
+  its `/V` and `/R`, one `Permitted:` or `Withheld:` line per Table 22 operation, and whether the
+  owner password opened the source. `on-missing-password` takes `stop` alone; `keep-everything`
+  answers the row this way at all six targets.
 - **Mitigation** — `discard`, and **a `preserve` nobody had written down beside it**. Decrypting and
   dropping `/Encrypt` is the limits document's section 3.5 Ask and stays that. What the limits
   document's section 3.5 treats as lost with it is Table 22's `/P` flags — *"no printing", "no

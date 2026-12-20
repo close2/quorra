@@ -24,6 +24,7 @@ use std::fmt::Write as _;
 
 use pdf_archive::{Finding, Target, table};
 
+use super::super::SourceProtection;
 use super::super::config::Statement;
 use super::super::decision::Losses;
 use super::{MOST_STATED_OBJECTS, MOST_STATEMENT_BYTES, STATEMENT_TOO_LONG, TOO_MANY_STATED};
@@ -44,6 +45,9 @@ pub(crate) struct RequirementStated<'a> {
     pub(crate) total: usize,
     /// What the row says was tried before, and what the target passed over.
     pub(crate) asked: &'a Statement,
+    /// Where the row is the encryption's `preserve` with `record` naming the page: what the
+    /// source's encryption dictionary asserted, written under the loss (`doc/adr/9062`).
+    pub(crate) claim: Option<&'a SourceProtection>,
 }
 
 /// Appends one entry per requirement to a statement's `text`, numbered from `before`, or the
@@ -88,6 +92,9 @@ pub(crate) fn entries(
                 "   Failed at {unlisted}{more} place(s), counted and not listed"
             );
         }
+        if let Some(claim) = entry.claim {
+            claimed(out, claim);
+        }
         match &entry.asked.before {
             Some(step) => {
                 let _ = writeln!(out, "   Tried before: {step}");
@@ -102,6 +109,32 @@ pub(crate) fn entries(
         return Err(STATEMENT_TOO_LONG);
     }
     Ok(())
+}
+
+/// The claim a removed encryption made, one fact a line: the handler the producer named, with
+/// Table 20's `/V` and Table 21's `/R`, then each operation of ISO 32000-2 §7.6.4.2's Table 22
+/// and whether the flag word permitted it, in the clause's order.
+///
+/// Every value is the source's (`SourceProtection::of` reads them and computes none) and every
+/// label is a word of this page's fixed vocabulary, which is what `CLAUDE.md`'s first authoring
+/// amendment admits on a page this program appends: the statement an encryption made to its
+/// reader stands where the amendment's own example, the statement a signature made, stands.
+fn claimed(out: &mut String, claim: &SourceProtection) {
+    let algorithm = claim
+        .algorithm
+        .map_or_else(|| "unstated".to_owned(), |value| value.to_string());
+    let _ = writeln!(
+        out,
+        "   Encrypted under: the {} handler, V {algorithm}, R {}",
+        super::escaped(&claim.handler),
+        claim.revision
+    );
+    for (operation, granted) in &claim.permissions {
+        let word = if *granted { "Permitted" } else { "Withheld" };
+        let _ = writeln!(out, "   {word}: {operation}");
+    }
+    let owner = if claim.as_owner { "yes" } else { "no" };
+    let _ = writeln!(out, "   Opened with the owner password: {owner}");
 }
 
 /// One place, as the validator recorded it: the object, the page counted from one, and the name of
