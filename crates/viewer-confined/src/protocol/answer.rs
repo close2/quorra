@@ -473,6 +473,7 @@ pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8
             writer.bytes(&bytes).strings(&page.reports);
             encode_fields(&mut writer, &page.fields);
             writer.strings(&page.annotations_lost);
+            encode_press(&mut writer, page.press.as_ref());
         }
         Answer::PrintSize(size) => {
             writer.u8(k::PRINT_SIZE).f32(size.width).f32(size.height);
@@ -773,6 +774,7 @@ pub(crate) fn decode_answer_reusing(
                 reports: reader.strings("a print page's reports")?,
                 fields: decode_fields(&mut reader)?,
                 annotations_lost: reader.strings("a print page's lost annotations")?,
+                press: decode_press(&mut reader)?,
             }
         }
         k::PROPERTIES => {
@@ -810,6 +812,58 @@ pub(crate) fn decode_answer_reusing(
 /// ADR 4340's verdicts as they cross: the field, its widget, the two strings compared and how
 /// they compared. The fields' names cross as one table of links (ADRs 4741, 4761), so a verdict
 /// naming every field of a deep chain carries each name as one link and not as its text.
+/// The press a print page converts into (§14.11.5's "from CIE" table, ADR 9054): its
+/// `/DestOutputProfile` as the stream decodes and the two strings a person recognises it by. The
+/// parsed profile does not cross; the side that holds the printer parses the bytes itself.
+fn encode_press(writer: &mut Writer, press: Option<&pdf_model::output_intent::PrintPress>) {
+    match press {
+        Some(press) => {
+            writer
+                .u8(1)
+                .bytes(&press.bytes)
+                .option_str(press.intent.subtype.as_deref())
+                .option_str(press.intent.condition.as_deref());
+        }
+        None => {
+            writer.u8(0);
+        }
+    }
+}
+
+/// [`encode_press`]'s reading. **The profile is a claim**, as every dimension the worker states
+/// is: bytes that do not parse as an ICC profile, or one that is not of four components — the only
+/// press `pdf_model::output_intent::press_on_page` ever names — refuse the answer rather than send
+/// a spool converted through a profile nobody chose.
+fn decode_press(
+    reader: &mut Reader<'_>,
+) -> Result<Option<Box<crate::CrossedPress>>, ProtocolError> {
+    match reader.u8("whether a print page names a press")? {
+        0 => Ok(None),
+        1 => {
+            let bytes: std::sync::Arc<[u8]> = reader.bytes("a press's profile")?.into();
+            let profile = pdf_model::icc::Profile::parse(&bytes)
+                .filter(|profile| profile.channels() == 4)
+                .ok_or(ProtocolError::Unbuildable {
+                    what: "a press's profile",
+                    why: "not an ICC profile of four components",
+                })?;
+            let subtype = reader.option_string("a press's output intent subtype")?;
+            let condition = reader.option_string("a press's output condition")?;
+            Ok(Some(Box::new(crate::CrossedPress(
+                pdf_model::output_intent::PrintPress {
+                    profile: std::sync::Arc::new(profile),
+                    bytes,
+                    intent: pdf_model::output_intent::OutputIntent { subtype, condition },
+                },
+            ))))
+        }
+        value => Err(ProtocolError::Unrecognised {
+            what: "whether a print page names a press",
+            value: u32::from(value),
+        }),
+    }
+}
+
 pub(super) fn encode_fields(writer: &mut Writer, fields: &[pdf_model::printed::FieldOnPaper]) {
     use pdf_model::printed::Verdict;
     let places = panels::encode_name_links(writer, fields.iter().map(|field| field.field.link()));

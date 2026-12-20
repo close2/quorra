@@ -24,6 +24,12 @@
 //! Each page's marks are then asked one page at a time, drawn off GTK's thread as
 //! `viewer_host::printing::PrintingPage`, painted and finished, and Escape stops the page that is
 //! drawing, as in the in-process window.
+//!
+//! **The press's route is offered here too** (ADR 9054). The worker sends each page's marks with
+//! the press its output intent names, and this side — which holds the grant and the socket —
+//! draws, spools and submits them through `viewer_host::print_route::PressPrint`, as the
+//! in-process window does; the job's hold is asked once the dialogue chose the route, since GTK's
+//! operation stops before the first `draw-page` that holds a toolkit job here.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -36,10 +42,13 @@ use viewer_confined::{Confined, ConfinedError, Reply};
 use viewer_core::{Command, Event, Printing, Query};
 use viewer_host::printing::{Held, Loss, PrintingPage};
 
+use viewer_host::print_route::{PressPrint, Progress};
+use viewer_host::print_submission::PrintGrant;
+
 use crate::host::printing::{
-    PRINT_HELD, PrintingWindow, Spooling, TOO_MANY_PAGES, default_printer, drawing_note,
-    finish_the_printed_page, not_to_print, run_the_print_dialogue, said_before_the_dialogue,
-    stopped_at,
+    PRINT_HELD, PressChosen, PrintingWindow, Spooling, TOO_MANY_PAGES, default_printer,
+    drawing_note, finish_the_printed_page, not_to_print, run_the_print_dialogue,
+    said_before_the_dialogue, stopped_at,
 };
 
 use super::ConfinedWindow;
@@ -52,6 +61,8 @@ pub(crate) enum PrintAsk {
     Count(Vec<usize>),
     /// This page's marks, zero-based, to draw for the printer.
     Page(usize),
+    /// This page's marks and press, zero-based, to draw for the press's route (ADR 9054).
+    Press(usize),
 }
 
 /// What the worker answered a print job with.
@@ -63,6 +74,8 @@ pub(crate) enum Printed {
     Counted(Vec<Loss>),
     /// [`PrintAsk::Page`]'s page, or `None` where the worker's viewer answered no print page.
     Page(Option<Box<CrossedPage>>),
+    /// [`PrintAsk::Press`]'s page, or `None` where the worker's viewer answered no print page.
+    Pressed(Option<Box<CrossedPage>>),
 }
 
 /// §12.2's Table 147 and each page's size, as the dialogue opens on them.
@@ -85,6 +98,8 @@ pub(crate) struct CrossedPage {
     target: Option<pdf_render::TargetSpec>,
     /// What the page already reports.
     reports: Vec<String>,
+    /// The press its output intent names, which the press's route converts it into.
+    press: Option<pdf_model::output_intent::PrintPress>,
 }
 
 /// The courier's half: what a batch's print job is answered with, asked after its commands.
@@ -147,24 +162,33 @@ pub(super) fn ask(
             }
             Ok(Some(Printed::Counted(losses)))
         }
-        Some(&PrintAsk::Page(page)) => Ok(Some(Printed::Page(
-            match confined.query(Query::PrintPage(page))? {
-                Reply::PrintPage {
-                    page,
-                    list,
-                    target,
-                    reports,
-                    ..
-                } => Some(Box::new(CrossedPage {
-                    page,
-                    list,
-                    target,
-                    reports,
-                })),
-                _ => None,
-            },
-        ))),
+        Some(&PrintAsk::Page(page)) => Ok(Some(Printed::Page(crossed(confined, page)?))),
+        Some(&PrintAsk::Press(page)) => Ok(Some(Printed::Pressed(crossed(confined, page)?))),
     }
+}
+
+/// Page `page`'s `Query::PrintPage` answer as it crossed, or `None` where it was no print page.
+fn crossed(
+    confined: &mut Confined,
+    page: usize,
+) -> Result<Option<Box<CrossedPage>>, ConfinedError> {
+    Ok(match confined.query(Query::PrintPage(page))? {
+        Reply::PrintPage {
+            page,
+            list,
+            target,
+            reports,
+            press,
+            ..
+        } => Some(Box::new(CrossedPage {
+            page,
+            list,
+            target,
+            reports,
+            press: press.map(|crossed| crossed.0),
+        })),
+        _ => None,
+    })
 }
 
 /// Whether a grant runs GTK's print dialogue.
@@ -212,6 +236,28 @@ pub(crate) struct PrintJob {
     refused: Option<String>,
     /// §12.2's Table 147, which the dialogue opens on, until it does.
     preferences: Option<ViewerPreferences>,
+    /// The core's grant, which the press's route is offered and submitted under (ADR 9054).
+    grant: Option<PrintGrant>,
+    /// The press's route, once the dialogue chose it.
+    pressing: Option<Pressing>,
+}
+
+/// The press's route in this window (ADR 9054): the worker sends each page's marks and press as it
+/// already sends a printed page's, and this side — which holds the printer's grant — draws, spools
+/// and submits them exactly as the in-process window does. The worker's system calls do not
+/// change, and it names no path.
+#[derive(Debug)]
+enum Pressing {
+    /// The dialogue chose it, and the job's hold is asked: GTK's operation was stopped in
+    /// `begin-print`, before the first `draw-page` that holds a toolkit job here.
+    Held(Box<PressChosen>),
+    /// The job runs, and `awaiting` is the page whose marks are being asked of the worker.
+    Running {
+        /// The job, boxed as the chosen job is, since a window holds one of these at most.
+        print: Box<PressPrint>,
+        /// The page asked and not yet crossed, zero-based.
+        awaiting: Option<usize>,
+    },
 }
 
 /// The confined window, as the print dialogue asks it (ADR 5261).
@@ -269,21 +315,17 @@ impl PrintingWindow for ConfinedPrinting {
         window.end_the_print_job()
     }
 
-    /// The worker's viewer is behind the pipe, and the spool writer that would draw its pages here
-    /// is not built (`doc/todo/76` row 9), so this window's dialogue offers no press route.
-    fn press_grant(&self) -> Option<viewer_host::print_submission::PrintGrant> {
-        None
+    /// The grant `Event::Printing` carried: this side spools the pages that cross and submits
+    /// them under it (ADR 9054). Asked inside the dialogue's own idle turn, when the window is not
+    /// borrowed.
+    fn press_grant(&self) -> Option<PrintGrant> {
+        let window = self.0.upgrade()?;
+        let window = window.try_borrow().ok()?;
+        window.print.as_ref()?.grant
     }
 
-    /// Never reached, since [`Self::press_grant`] offers no route; ended and said were it ever.
-    fn press(&self, chosen: crate::host::printing::PressChosen) {
-        self.say(&format!(
-            "this window cannot spool for {}, so nothing was sent",
-            chosen.route.queue()
-        ));
-        if let Some(refused) = self.end() {
-            self.say(&refused);
-        }
+    fn press(&self, chosen: PressChosen) {
+        later(&self.0, move |window| window.start_the_press_print(chosen));
     }
 }
 
@@ -316,18 +358,24 @@ impl ConfinedWindow {
             }
             Some(Printed::Counted(losses)) => self.print_counted(losses),
             Some(Printed::Page(page)) => self.print_crossed(page),
+            Some(Printed::Pressed(page)) => self.press_crossed(page),
         }
     }
 
     /// `Event::Printing`: the dialogue, opened on the answers that crossed with the grant.
-    pub(super) fn print_granted(
-        &mut self,
-        pages: usize,
-        fidelity: viewer_core::Fidelity,
-        scaling_held: bool,
-    ) {
+    pub(super) fn print_granted(&mut self, granted: &Event) {
+        let Event::Printing {
+            pages,
+            fidelity,
+            scaling_held,
+            ..
+        } = *granted
+        else {
+            return;
+        };
         let job = self.print.get_or_insert_with(PrintJob::default);
         job.pages = pages;
+        job.grant = PrintGrant::of(granted);
         let preferences = job.preferences.take().unwrap_or_default();
         if self.print_dialogue == Dialogue::Driven {
             return;
@@ -402,12 +450,17 @@ impl ConfinedWindow {
         }
     }
 
-    /// The hold let the job through: the deferred page's marks are asked.
+    /// The hold let the job through: the deferred page's marks are asked, or the press's job
+    /// starts.
     fn print_held_through(&mut self) {
         let Some(job) = self.print.as_mut() else {
             return;
         };
         job.counted = true;
+        if let Some(Pressing::Held(chosen)) = job.pressing.take() {
+            self.run_the_press_print(*chosen);
+            return;
+        }
         if let Some(deferred) = &job.deferred {
             job.asking = Some(PrintAsk::Page(deferred.page));
             self.reask = true;
@@ -421,6 +474,13 @@ impl ConfinedWindow {
         let Some(job) = self.print.as_mut() else {
             return;
         };
+        if job.pressing.is_some() {
+            // GTK's operation is already over, so nobody asks `end` for the sentence: the job
+            // ends here and says it.
+            drop(self.end_the_print_job());
+            self.say(&said);
+            return;
+        }
         job.refused = Some(said);
         if let Some(deferred) = job.deferred.take() {
             deferred.sheet.cancel();
@@ -445,6 +505,7 @@ impl ConfinedWindow {
             list,
             target,
             reports,
+            ..
         } = *crossed;
         let drawing = PrintingPage::crossed(page, list, target, reports);
         self.say(&drawing_note(page, deferred.sheet.of()));
@@ -466,6 +527,133 @@ impl ConfinedWindow {
                 glib::ControlFlow::Continue
             }
         });
+    }
+
+    /// The press's route, chosen in the dialogue (ADR 9054): the job's hold asked of the worker
+    /// over the chosen pages first, since GTK's operation was stopped before the first `draw-page`
+    /// that holds a toolkit job in this window.
+    fn start_the_press_print(&mut self, chosen: PressChosen) {
+        let Some(job) = self.print.as_mut() else {
+            return;
+        };
+        job.asking = Some(PrintAsk::Count(chosen.pages.clone()));
+        job.pressing = Some(Pressing::Held(Box::new(chosen)));
+        self.reask = true;
+        self.send_held();
+    }
+
+    /// The hold let the press's job through: it starts, each page asked of the worker in turn
+    /// and drawn, spooled and submitted on this side — the in-process window's
+    /// `start_the_press_print`, with the pages crossing in place of an in-process viewer's
+    /// answers. Escape stops it with nothing sent.
+    fn run_the_press_print(&mut self, chosen: PressChosen) {
+        let Some(job) = self.print.as_mut() else {
+            return;
+        };
+        let Some(grant) = job.grant else {
+            // No grant, no press offer: the dialogue could not have chosen this route.
+            return;
+        };
+        let title = self.window.title().map(|title| title.to_string());
+        let queue = chosen.route.queue().to_owned();
+        job.pressing = Some(Pressing::Running {
+            print: Box::new(PressPrint::start_job(
+                chosen.route,
+                grant,
+                chosen.dpi,
+                chosen.pages,
+                title.unwrap_or_else(|| queue.clone()),
+                chosen.template,
+            )),
+            awaiting: None,
+        });
+        self.say(&format!(
+            "printing to {queue} in the press's colourants, over IPP"
+        ));
+        let me = self.me.clone();
+        glib::timeout_add_local(viewer_host::printing::POLL, move || {
+            let Some(window) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            // A window inside a turn of its own is looked at on the next tick.
+            let Ok(mut window) = window.try_borrow_mut() else {
+                return glib::ControlFlow::Continue;
+            };
+            if window.mind_the_press_print() {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    /// The press's job looked at once: the next page's sheet sent and its marks asked of the
+    /// worker, or the job ended on its sentence. Answers whether it is over. Nothing is looked at
+    /// while a page is being asked, since [`PressPrint::wait`] would hand on the next.
+    fn mind_the_press_print(&mut self) -> bool {
+        let Some(job) = self.print.as_mut() else {
+            return true;
+        };
+        let Some(Pressing::Running { print, awaiting }) = job.pressing.as_mut() else {
+            return true;
+        };
+        if awaiting.is_some() {
+            return false;
+        }
+        let (scale, of) = (print.scale(), print.of());
+        match print.wait(std::time::Duration::ZERO) {
+            Progress::Waiting => false,
+            Progress::Next(index) => {
+                *awaiting = Some(index);
+                let size = job.sizes.get(index).copied().flatten();
+                job.asking = Some(PrintAsk::Press(index));
+                // §12.5.6.22's media is the page's own on the press's route, so it reaches the
+                // worker ahead of the page, in the same batch (ADR 8958).
+                if let Some(size) = size {
+                    self.dispatch(Command::Print(Printing::Paper(
+                        viewer_host::print_route::own_size_sheet(size, scale),
+                    )));
+                }
+                self.say(&drawing_note(index, i32::try_from(of).unwrap_or(i32::MAX)));
+                self.reask = true;
+                self.send_held();
+                false
+            }
+            Progress::Over { notes, ending } => {
+                for note in &notes {
+                    self.say(note);
+                }
+                drop(self.end_the_print_job());
+                self.say(&ending);
+                true
+            }
+        }
+    }
+
+    /// The asked page's marks and press, crossed: drawn off GTK's thread for the press's job, or
+    /// the job stopped where the worker answered no print page.
+    fn press_crossed(&mut self, crossed: Option<Box<CrossedPage>>) {
+        let Some(Pressing::Running { print, awaiting }) =
+            self.print.as_mut().and_then(|job| job.pressing.as_mut())
+        else {
+            return;
+        };
+        let Some(index) = awaiting.take() else {
+            return;
+        };
+        print.start_crossed(
+            index,
+            crossed.map(|crossed| {
+                let CrossedPage {
+                    page,
+                    list,
+                    target,
+                    reports,
+                    press,
+                } = *crossed;
+                (PrintingPage::crossed(page, list, target, reports), press)
+            }),
+        );
     }
 
     /// The page drawing for the printer, looked at once, and finished on its sheet once its draw
@@ -492,6 +680,12 @@ impl ConfinedWindow {
     /// Escape while a page draws for the printer: the draw stops at its next command, and the
     /// job ends at that page (ADR 4127). Answers whether a page was drawing.
     pub(super) fn stop_the_printing(&mut self) -> bool {
+        if let Some(Pressing::Running { print, .. }) =
+            self.print.as_mut().and_then(|job| job.pressing.as_mut())
+        {
+            print.stop();
+            return true;
+        }
         let Some((drawing, _)) = self.print.as_ref().and_then(|job| job.drawing.as_ref()) else {
             return false;
         };
@@ -501,14 +695,26 @@ impl ConfinedWindow {
 
     /// The worker is gone while a page waited on it: the job spools nothing more, and says why.
     pub(super) fn print_lost(&mut self, why: &str) {
+        let lost = format!("the confined viewer it asked for the page is gone ({why})");
+        match self.print.as_mut().and_then(|job| job.pressing.as_mut()) {
+            Some(Pressing::Running { print, awaiting }) if awaiting.is_some() => {
+                // Nothing will cross for the page asked, so the job is looked at again.
+                *awaiting = None;
+                print.stop_on(lost);
+                return;
+            }
+            Some(Pressing::Held(_)) => {
+                self.refuse_the_print(format!("nothing was printed: {lost}"));
+                return;
+            }
+            _ => {}
+        }
         if self
             .print
             .as_ref()
             .is_some_and(|job| job.deferred.is_some())
         {
-            self.refuse_the_print(format!(
-                "printing ended: the confined viewer it asked for the page is gone ({why})"
-            ));
+            self.refuse_the_print(format!("printing ended: {lost}"));
         }
     }
 

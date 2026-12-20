@@ -227,3 +227,119 @@ fn a_window_s_press_print_stops_on_a_page_not_given_and_sends_when_all_drew() {
         )
     );
 }
+
+/// ADR 9054: a confined window's press job takes each page as its marks crossed — drawn on the
+/// window's side by `PrintingPage::crossed` — with the press the worker's answer named, so the
+/// page is spooled in the press's colourants and the spool sent as one Print-Job, as an
+/// in-process window's is.
+#[test]
+fn a_press_print_of_crossed_pages_spools_them_in_the_press_s_colourants_and_sends_one_job() {
+    let (address, served) = endpoint(1, |request| {
+        let mut job = vec![0x02];
+        attribute(&mut job, 0x21, "job-id", &7_i32.to_be_bytes());
+        response(request, 0x0000, &job)
+    });
+    let printer = Printer::at(&address).expect("an ipp address");
+    let route = Route::of("test", printer, Ok(pdf_in_colour()));
+    let mut print = super::PressPrint::start_job(
+        route.press().expect("the press's route").clone(),
+        grant(),
+        Some(72.0),
+        vec![0],
+        "crossed".to_owned(),
+        JobTemplate::default(),
+    );
+    assert!(matches!(
+        print.wait(Duration::ZERO),
+        super::Progress::Next(0)
+    ));
+    let list = std::sync::Arc::new(pdf_render::DisplayList::new(pdf_render::Size::new(
+        2.0, 1.0,
+    )));
+    let target = pdf_render::TargetSpec {
+        width: 2,
+        height: 1,
+        transform: pdf_render::Transform::IDENTITY,
+    };
+    let crossed = crate::printing::PrintingPage::crossed(
+        0,
+        list,
+        Some(target),
+        vec!["the worker's report".to_owned()],
+    );
+    print.start_crossed(0, Some((crossed, Some(crate::spool::tests::press()))));
+    let until = Instant::now()
+        .checked_add(Duration::from_secs(10))
+        .expect("ten seconds from now");
+    let (notes, ending) = loop {
+        match print.wait(Duration::from_millis(50)) {
+            super::Progress::Over { notes, ending } => break (notes, ending),
+            super::Progress::Next(index) => panic!("page {index} asked of a one-page job"),
+            super::Progress::Waiting => assert!(Instant::now() < until, "the job ended"),
+        }
+    };
+    assert!(
+        notes.contains(&"the worker's report".to_owned()),
+        "{notes:?}"
+    );
+    assert_eq!(
+        ending,
+        "sent to test over IPP as job 7: 1 page in the press's colourants"
+    );
+    let received = served.join().expect("the endpoint");
+    assert_eq!(received[0].operation, PRINT_JOB);
+}
+
+/// A crossed page the worker answered no print page for stops the job on the sentence every host
+/// says, and a job stopped because its source of pages went away ends on that reason, with
+/// nothing sent: the address answers no one, so an attempt would have been a failure instead.
+#[test]
+fn a_press_print_whose_crossed_page_is_missing_or_whose_worker_is_gone_sends_nothing() {
+    let route = Route::of("nowhere", somewhere(), Ok(pdf_in_colour()));
+    let press = route.press().expect("the press's route").clone();
+    let start = || {
+        super::PressPrint::start_job(
+            press.clone(),
+            grant(),
+            Some(72.0),
+            vec![0, 1],
+            "nothing".to_owned(),
+            JobTemplate::default(),
+        )
+    };
+    let ending_of = |print: &mut super::PressPrint| {
+        let until = Instant::now()
+            .checked_add(Duration::from_secs(10))
+            .expect("ten seconds from now");
+        loop {
+            match print.wait(Duration::from_millis(50)) {
+                super::Progress::Over { ending, .. } => break ending,
+                super::Progress::Next(index) => panic!("page {index} asked after a stop"),
+                super::Progress::Waiting => assert!(Instant::now() < until, "the job ended"),
+            }
+        }
+    };
+    let mut missing = start();
+    assert!(matches!(
+        missing.wait(Duration::ZERO),
+        super::Progress::Next(0)
+    ));
+    missing.start_crossed(0, None);
+    assert_eq!(
+        ending_of(&mut missing),
+        format!(
+            "nothing was sent to nowhere: {}",
+            crate::printing::not_to_print(0)
+        )
+    );
+    let mut gone = start();
+    assert!(matches!(
+        gone.wait(Duration::ZERO),
+        super::Progress::Next(0)
+    ));
+    gone.stop_on("the confined viewer it asked for the page is gone".to_owned());
+    assert_eq!(
+        ending_of(&mut gone),
+        "nothing was sent to nowhere: the confined viewer it asked for the page is gone"
+    );
+}

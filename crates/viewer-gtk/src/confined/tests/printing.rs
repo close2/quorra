@@ -154,3 +154,59 @@ fn a_job_the_level_lets_through_paints_the_workers_page() {
     assert_eq!(sheet.done(), ["defer", "paint 1250x1250", "finish"]);
     assert_eq!(side.end(), None, "a job that printed ends on no refusal");
 }
+
+/// The press's route the dialogue would hand on for both pages of the stamped document, to a
+/// queue at an address nothing answers, so no job can be sent anywhere.
+fn chosen_for_nowhere() -> crate::host::printing::PressChosen {
+    let printer = viewer_host::print_submission::Printer::at("ipp://127.0.0.1:9/printers/nowhere")
+        .expect("an ipp address");
+    let accepts = viewer_host::print_submission::Accepts {
+        formats: vec!["application/pdf".to_owned()],
+        colour: Some(true),
+    };
+    let route = viewer_host::print_route::Route::of("nowhere", printer, Ok(accepts));
+    crate::host::printing::PressChosen {
+        route: route.press().expect("a queue taking PDF in colour").clone(),
+        pages: vec![0, 1],
+        dpi: Some(72.0),
+        template: viewer_host::print_submission::JobTemplate::default(),
+    }
+}
+
+/// **The press's route in the confined window** (ADR 9054): the grant `Event::Printing` carried
+/// is what the dialogue offers it under, the job's hold is the worker's count — asked here since
+/// GTK's operation stopped before the first `draw-page` — and each page's marks cross, are drawn
+/// and spooled on this side and submitted under that grant. The queue's address answers nobody,
+/// so the job ends on the failure, said out loud, as the in-process window's would.
+#[gtk4::test]
+fn the_press_route_spools_the_workers_pages_here_and_says_what_the_printer_did() {
+    let (window, side) = granted("press-through", PrintLosses::Print);
+    assert!(side.press_grant().is_some(), "the grant offers the route");
+    side.press(chosen_for_nowhere());
+    turn_until(&window, "ended the press's job", |window| {
+        window.print.is_none()
+    });
+    let said = window.borrow().said.clone().unwrap_or_default();
+    assert!(
+        said.starts_with("nothing printed on nowhere: "),
+        "the job reached the printer's address and says what became of it: {said}"
+    );
+}
+
+/// A press job the worker's count refuses sends nothing and ends on the sentence that names the
+/// loss, with no GTK operation left to finish.
+#[gtk4::test]
+fn a_press_job_the_workers_count_refuses_sends_nothing_and_says_why() {
+    let (window, side) = granted("press-refused", PrintLosses::Refuse);
+    side.press(chosen_for_nowhere());
+    turn_until(&window, "ended the refused job", |window| {
+        window.print.is_none()
+    });
+    let said = window.borrow().said.clone().unwrap_or_default();
+    assert!(
+        said.starts_with("nothing was printed")
+            && said.contains("--print-losses=refuse")
+            && said.contains("object 4"),
+        "the refusal names the level and the stamp: {said}"
+    );
+}

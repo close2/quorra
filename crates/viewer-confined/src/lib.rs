@@ -816,6 +816,12 @@ pub enum Reply {
         /// object, so that a silent job here refuses by their kind (ADR 4337 point 5) — see
         /// [`viewer_core::PrintPage::annotations_lost`].
         annotations_lost: Vec<String>,
+        /// The press the page converts into on the press's route, its profile parsed on this
+        /// side from the bytes that crossed — see [`viewer_core::PrintPage::press`] (ADR 9054).
+        ///
+        /// Boxed because a press is two `Arc`s and two strings, which would make every reply
+        /// this worker sends that much larger.
+        press: Option<Box<CrossedPress>>,
     },
     /// §12.9's measurement of a traced path, formatted as the document states.
     ///
@@ -832,6 +838,21 @@ pub enum Reply {
         /// (ADR 1593).
         located: Option<viewer_core::Located>,
     },
+}
+
+/// A print page's press as it crossed ([`Reply::PrintPage`]'s `press`): the output intent's
+/// `/DestOutputProfile`, parsed on this side from the bytes the worker sent, and the strings a
+/// person recognises it by.
+///
+/// A type of its own so that a reply compares: two presses are one press where their profile
+/// bytes and their names are, since the parsed profile is a function of the bytes.
+#[derive(Debug, Clone)]
+pub struct CrossedPress(pub pdf_model::output_intent::PrintPress);
+
+impl PartialEq for CrossedPress {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.bytes == other.0.bytes && self.0.intent == other.0.intent
+    }
 }
 
 /// One of §7.11.4's embedded files, as a panel lists them.

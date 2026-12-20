@@ -24,7 +24,9 @@
 //! [`PressJob`]. The job's own thread converts and compresses it into the spool
 //! ([`crate::spool::SpoolingJob`]), and once the last page is in, submits the spool. So neither the
 //! `B2A` conversion of a page at a printer's resolution nor the exchange with the printer is done
-//! on the thread that reads keys.
+//! on the thread that reads keys. A confined window's page is its worker's marks and press as they
+//! crossed, drawn on the window's side ([`PressPrint::start_crossed`], ADR 9054): the spool and the
+//! submission are the same, and the worker holds no printer.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -519,6 +521,21 @@ impl PressPrint {
         }
     }
 
+    /// Page `index`'s marks as they crossed from a confined worker, with the press its answer
+    /// named: drawn on this side as `crate::printing::PrintingPage::crossed` draws them (ADR 5261),
+    /// or, where the worker answered no print page, the job stopped on the reason — the rule
+    /// [`Self::start`] keeps for the page the in-process viewer answers (ADR 9054).
+    pub fn start_crossed(
+        &mut self,
+        index: usize,
+        crossed: Option<(crate::printing::PrintingPage, Option<PrintPress>)>,
+    ) {
+        match crossed {
+            Some(drawing) => self.drawing = Some(drawing),
+            None => self.stop_on(crate::printing::not_to_print(index)),
+        }
+    }
+
     /// Waits at most `within` for the page drawing or the job, answering what the window does
     /// next.
     pub fn wait(&mut self, within: Duration) -> Progress {
@@ -581,8 +598,9 @@ impl PressPrint {
         }
     }
 
-    /// Stops the job on `why`: no more pages, and nothing sent.
-    fn stop_on(&mut self, why: String) {
+    /// Stops the job on `why`: no more pages, and nothing sent. A window says why where its
+    /// source of pages went away — a confined worker gone while a page was asked of it.
+    pub fn stop_on(&mut self, why: String) {
         self.stopped.get_or_insert(why);
         self.pages.clear();
         self.closed = true;

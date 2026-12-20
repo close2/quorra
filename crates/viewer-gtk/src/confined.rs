@@ -1567,12 +1567,7 @@ impl ConfinedWindow {
                     self.want_panels();
                 }
             }
-            Event::Printing {
-                pages,
-                fidelity,
-                scaling_held,
-                ..
-            } => self.print_granted(pages, fidelity, scaling_held),
+            granted @ Event::Printing { .. } => self.print_granted(&granted),
             other => self.media_or_unserved(other),
         }
     }

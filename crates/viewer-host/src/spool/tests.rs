@@ -9,7 +9,7 @@ use pdf_syntax::{Document, Object};
 use super::{Colourants, Spool, SpoolError, number};
 
 /// A real press profile, carried for the archive's press conversions (`data/icc/PROVENANCE.md`).
-fn press() -> PrintPress {
+pub(crate) fn press() -> PrintPress {
     let bytes: Arc<[u8]> = Arc::from(
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),

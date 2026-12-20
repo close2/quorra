@@ -485,7 +485,9 @@ what would print. **Two windows print.** `quorra-gtk` spools through `GtkPrintOp
 processor backend drew — the same backend the oracle certifies — into the toolkit's context;
 `quorra-gtk --confined` runs the same GTK dialogue over its worker, the page sizes and Table 147
 crossing with the grant, the job held over the losses its courier counts at the first deferred page,
-and each page's marks drawn on this side (ADR 5261); the
+and each page's marks drawn on this side (ADR 5261) — and it offers the press's route too, the
+worker sending each page's marks with the press its output intent names and this side, which holds
+the grant, spooling and submitting them as the in-process window does (ADR 9054); the
 winit host has no toolkit dialogue: it shows what would print and opens a card of its own over it,
 listing this machine's CUPS queues and sending the press's spool to one that takes PDF in colour,
 with Table 147's range, copies and duplex, and nothing to one that does not (ADRs 1179, 1180, 1203,

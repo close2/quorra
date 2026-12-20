@@ -1335,3 +1335,103 @@ fn an_images_layout_crosses_with_its_samples() {
         })
     ));
 }
+
+/// A real press profile of four components, carried for the archive's press conversions
+/// (`data/icc/PROVENANCE.md`).
+fn a_press() -> pdf_model::output_intent::PrintPress {
+    let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/icc/GRACoL2006_Coated1v2.icc"
+        ))
+        .as_slice(),
+    );
+    pdf_model::output_intent::PrintPress {
+        profile: std::sync::Arc::new(
+            pdf_model::icc::Profile::parse(&bytes).expect("the press profile parses"),
+        ),
+        bytes,
+        intent: pdf_model::output_intent::OutputIntent {
+            subtype: Some("GTS_PDFX".to_owned()),
+            condition: Some("GRACoL 2006 Coated".to_owned()),
+        },
+    }
+}
+
+/// Page one of the filled form, asked under a running print job, handed to `with`.
+fn with_a_print_page<T>(with: impl FnOnce(Answer<'_>) -> T) -> T {
+    let mut viewer = viewer_core::Viewer::new(400, 400, 1.0);
+    let _: Vec<Event> = viewer
+        .handle(Command::Open {
+            id: DocumentId(1),
+            bytes: a_filled_form().into(),
+            password: None,
+            fragment: None,
+        })
+        .collect();
+    let _: Vec<Event> = viewer
+        .handle(Command::Print(viewer_core::Printing::Start(
+            viewer_core::Sheet {
+                media: Some([0.0, 0.0, 595.0, 842.0]),
+                scale: 300.0 / 72.0,
+                page_scale: 1.0,
+            },
+        )))
+        .collect();
+    with(viewer.query(Query::PrintPage(0)))
+}
+
+/// ADR 9054: the press a print page's output intent names crosses with the page — its profile's
+/// bytes and the two strings a person recognises it by — and is parsed on the side that holds the
+/// printer, which spools the page in that press's colourants.
+#[test]
+fn a_print_page_carries_its_press_across_parsed_on_the_printers_side() {
+    let encoded = with_a_print_page(|mut answer| {
+        let Answer::PrintPage(page) = &mut answer else {
+            panic!("a job is running, so page one prints: {answer:?}");
+        };
+        page.press = Some(a_press());
+        encode_answer(&answer, &Marks::default()).expect("a print page crosses")
+    });
+    let Reply::PrintPage { press, .. } = decode_answer(&encoded).expect("it reads back") else {
+        panic!("a print page answer decodes as one");
+    };
+    let crate::CrossedPress(press) = *press.expect("the press crossed");
+    assert_eq!(press.bytes, a_press().bytes);
+    assert_eq!(press.intent, a_press().intent);
+    assert_eq!(press.profile.channels(), 4, "parsed on this side");
+
+    // The filled form states no output intent, so its page names no press.
+    let encoded = with_a_print_page(|answer| {
+        encode_answer(&answer, &Marks::default()).expect("a print page crosses")
+    });
+    let Reply::PrintPage { press, .. } = decode_answer(&encoded).expect("it reads back") else {
+        panic!("a print page answer decodes as one");
+    };
+    assert!(press.is_none(), "a page drawn through no intent names none");
+}
+
+/// The worker's profile is a claim: bytes that are no ICC profile of four components refuse the
+/// answer, rather than leave a spool converted through a profile nobody chose.
+#[test]
+fn a_print_page_whose_press_is_no_four_component_profile_is_refused() {
+    let encoded = with_a_print_page(|mut answer| {
+        let Answer::PrintPage(page) = &mut answer else {
+            panic!("a job is running, so page one prints: {answer:?}");
+        };
+        let mut press = a_press();
+        press.bytes = std::sync::Arc::from(&b"not a profile"[..]);
+        page.press = Some(press);
+        encode_answer(&answer, &Marks::default()).expect("a print page crosses")
+    });
+    assert!(
+        matches!(
+            decode_answer(&encoded),
+            Err(ProtocolError::Unbuildable {
+                what: "a press's profile",
+                ..
+            })
+        ),
+        "the claim is refused"
+    );
+}

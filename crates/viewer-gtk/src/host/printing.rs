@@ -39,9 +39,9 @@ pub(crate) trait PrintingWindow {
     /// The job is over, however it ended: §8.11.4.5's groups revert and the inputs are let go.
     /// Answers the sentence a job held after `begin-print` was refused with, where one was.
     fn end(&self) -> Option<String>;
-    /// The core's grant, where this window can spool a page over IPP itself: `None` where its
-    /// viewer is behind the confined worker's pipe, whose spool writer is not built
-    /// (`doc/todo/76` row 9), so its dialogue offers no press route (ADR 8958).
+    /// The core's grant, under which this window spools a page and submits it over IPP itself —
+    /// the in-process viewer's pages, or the pages a confined worker's marks crossed as (ADRs
+    /// 8958, 9054). `None` offers the dialogue no press route.
     fn press_grant(&self) -> Option<viewer_host::print_submission::PrintGrant>;
     /// Runs the press's route for the job the dialogue settled on ([`PressChosen`]): each page
     /// drawn, spooled and sent, and the job ended once it is over.
