@@ -543,10 +543,21 @@ pub struct PathInputs {
     /// (h) and (i), `initial-permitted-subtrees` and `initial-excluded-subtrees`.
     pub name_constraints: Option<names::NameConstraints>,
     /// When the material that answers section 6.1.3 (a)(3) for each certificate must have been
-    /// issued: none by default, and ETSI TS 119 172-4 REQ-4.2-03 c) ii)'s freshness — the host's
-    /// [`crate::trusted_list::Rules`] choose zero or 24 hours — for the validation an EU qualified
-    /// level rests on ([`crate::verdict::level`]).
+    /// issued: none by default. ETSI TS 119 172-4 REQ-4.2-03 c) ii)'s freshness for the validation
+    /// an EU qualified level rests on — the host's [`crate::trusted_list::Rules`] choose zero or 24
+    /// hours ([`crate::verdict::level`]) — is [`Self::target_revocation_issuance`]'s, because the
+    /// clause sets it for the signing certificate alone.
     pub revocation_issuance: revocation::Issuance,
+    /// Where stated, the issuance the material answering for the target certificate — the signing
+    /// certificate, position 0 of the path — must meet, in place of
+    /// [`Self::revocation_issuance`]; every other certificate on the path, and every path a search
+    /// for a list's issuer opens, keeps that one.
+    ///
+    /// ETSI TS 119 172-4 V1.2.1 REQ-4.2-03 c) ii) sets the revocation freshness of the validation
+    /// an EU qualified level rests on for the signing certificate of the signature only, and its
+    /// NOTE 3 recalls that TS 119 172-1's revocation constraints may differ by certificate type —
+    /// signer, CA, responder, list issuer, time-stamping unit (review 2388 Y09, ADR 9040).
+    pub target_revocation_issuance: Option<revocation::Issuance>,
     /// What the search does with a target certificate that is itself one of the anchors.
     pub end_entity_anchors: EndEntityAnchors,
 }
@@ -1039,7 +1050,15 @@ pub fn validate_constrained<'p, 'c: 'p>(
                     examined: 1,
                 });
             }
-            let asked = anchor_revocation(target, others, material, at, inputs.revocation_issuance);
+            let asked = anchor_revocation(
+                target,
+                others,
+                material,
+                at,
+                inputs
+                    .target_revocation_issuance
+                    .unwrap_or(inputs.revocation_issuance),
+            );
             return Validation::pathless(Trust::Anchored {
                 length: 0,
                 revocation: asked.revocation,
@@ -1513,12 +1532,12 @@ impl<'p, 'c: 'p> Search<'_, 'p, 'c> {
                 // (ADR 4197).
                 wanted.extend(named(&subject, certificate, self.material));
             } else {
-                let (answer, issued) = revocation::status_within_issued(
-                    &subject,
-                    self.material,
-                    self.at,
-                    self.inputs.revocation_issuance,
-                );
+                let issuance = match self.inputs.target_revocation_issuance {
+                    Some(target) if subject.position == 0 => target,
+                    _ => self.inputs.revocation_issuance,
+                };
+                let (answer, issued) =
+                    revocation::status_within_issued(&subject, self.material, self.at, issuance);
                 if subject.position == 0 {
                     target_issued = issued;
                 }

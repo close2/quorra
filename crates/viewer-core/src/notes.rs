@@ -1231,7 +1231,9 @@ fn standing(chain: &pdf_signature::timestamp::Chain) -> pdf_signature::verdict::
 /// The innermost established timestamp covering this signature is the one taken, because that is
 /// the closest statement anybody made about the moment the signature was still being relied on. A
 /// token whose own authority this program could not establish supplies nothing (ADR 1071), which is
-/// why this answers `None` without an anchor and every verdict falls back to the host's clock.
+/// why this answers `None` without an anchor and every verdict falls back to the host's clock; so
+/// does one whose imprint is not the digest of its range, or whose range does not cover this
+/// signature's value (`Link::established_for`, ADR 9039).
 fn established_over(
     chain: &pdf_signature::timestamp::Chain,
     signature: usize,
@@ -1239,11 +1241,7 @@ fn established_over(
     chain
         .links
         .iter()
-        .filter(|link| link.covers.contains(&signature))
-        .find_map(|link| match link.time {
-            pdf_signature::timestamp::Time::Established { at, .. } => Some(at),
-            _ => None,
-        })
+        .find_map(|link| link.established_for(signature))
 }
 
 /// The instant a signature's own timestamp attribute establishes, where it carries one.

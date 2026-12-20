@@ -146,7 +146,10 @@ those bytes still hash to what the signature recorded?
    `Signature::covers_its_revision` says no: §12.8.1 reads "the entire PDF file", once a file holds
    several revisions, as the bytes up to the `%%EOF` that ends the signature's own update, so a
    range that stops at an end-of-file marker covers its revision and the tail is later updates
-   (ADR 3230).
+   (ADR 3230). The marker's five bytes are not enough: `Signature::signed_end` also asks that a
+   cross-reference section of the file's chain begin between the signature value and the marker,
+   because §7.5.6 has an update end with its section and trailer, and `%%EOF` inside a string of the
+   signed update ends nothing (ADR 9038).
    `Signature::excluded` asks the question arithmetic cannot — *what sits in the gap* — because
    §12.8.1 says the only thing left out is the signature value itself, and bytes in the gap that are
    not `/Contents` are the classic forgery.
@@ -202,11 +205,11 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/pdf-signature/src/signature.rs` (`signatures`,
 `collect`, `read`, `coverage`, `excluded`, `must_cover_whole_file`, `covers_its_revision`,
-`integrity`, `signed_digests`, `signed_bytes`, `usage_rights_signatures`),
+`signed_end`, `integrity`, `signed_digests`, `signed_bytes`, `usage_rights_signatures`),
 `crates/pdf-signature/src/cms.rs` (`signed_data`), `crates/pdf-signature/src/eddsa.rs`,
 `crates/pdf-signature/src/verdict/binding.rs` (`Binding`, `of_range`),
 `crates/viewer-core/src/notes.rs` (`every_signature`, `range_notes`), ADR 0215, ADR 0812, ADR 2814,
-ADR 3230, ADR 3937 and ADR 4063.
+ADR 3230, ADR 3937, ADR 4063 and ADR 9038.
 Redraw it when a new `/SubFilter` places its digest somewhere else, when the walk starts to depend on
 `/SigFlags`, or when a route other than `EdDSA`'s starts holding the signed bytes in memory. A test of this stage's
 behaviour over real files is `crates/pdf-signature/tests/signatures.rs`.
@@ -410,7 +413,9 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    opens a socket.
 4. **The instant is proven, not read.** `viewer-core`'s `notes.rs::signatures` asks the path at a
    `BestSignatureTime`: the reader's clock, unless something proved the signature existed earlier —
-   a §12.8.5 document timestamp over it, or the signature's own RFC 3161 timestamp attribute — and
+   a §12.8.5 document timestamp that vouches for it (`timestamp.rs::Link::vouches_for`: its range
+   covers every byte up to the signature's end and its imprint is the digest of that range, ADR
+   9039), or the signature's own RFC 3161 timestamp attribute — and
    then the earliest proven moment, which is ETSI EN 319 102-1 clause 5.5.4's rule. A token's
    `genTime` becomes an instant only when its own signature verifies and its own path reaches an
    anchor — a document timestamp's through `crates/pdf-signature/src/timestamp.rs::established`,
@@ -418,7 +423,8 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    `notes.rs`'s `signature_timestamps_instant` asks only of a token whose imprint covers this
    signature's value (`SignatureTimestamp::covers_the_signature`) — and §12.8.5's chain of document
    timestamps is established from the outside in, each earlier token asked about at the instant the
-   one over it established (`crates/pdf-signature/src/timestamp.rs::chain`, ADR 1071).
+   nearest one over it that vouches for it established (`crates/pdf-signature/src/timestamp.rs::chain`,
+   ADRs 1071, 9039).
 
 The answer is `Trust`. `Trust::Anchored` carries the path's length and what the material said about
 revocation; `NoPathToAnyAnchor` and `Refused` say how far the search got, and `Cut` that a bound
@@ -457,7 +463,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
 `crates/pdf-signature/src/verdict.rs` (`Anchored::listed`), ADR 1039, ADR 1067, ADR 1071, ADR 2724,
-ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630 and ADR 8782. Redraw
+ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782 and ADR 9039. Redraw
 it when anything here opens a socket, when a default anchor set appears, when the store or its
 certificates start being read more than once per document, when the candidates stop being chosen
 by name before their bound or a cut search stops saying so, when name chaining stops being byte comparison, when the defaults the signer's path is

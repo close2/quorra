@@ -1527,6 +1527,16 @@ pub enum Pumped {
     /// The bytes this turn wrote stand — they are what the producer's compressor emitted from
     /// bytes the producer wrote — and there are no more.
     Damaged(usize, Damage),
+    /// The chain's stages together have emitted the bound the pump was made with, and the chain
+    /// has not ended: no byte is written and none will be (ADR 3949's one budget, review 2387 Y04,
+    /// ADR 9041).
+    ///
+    /// A refusal rather than damage, for the reason [`FilterRefusal::TooLarge`] is one: the filters
+    /// were working and a bound of this reader's stopped them.
+    TooLarge {
+        /// The bound, in bytes, summed over every stage's output.
+        limit: usize,
+    },
 }
 
 /// One of §7.4's filters as a *resumable* decoder: which filter, and with the parameter that
@@ -1677,6 +1687,16 @@ pub struct Pump {
     /// Set once end-of-data or damage has been reported, so that a further turn is a no-op
     /// rather than a second report.
     finished: bool,
+    /// The bytes every stage of the chain may emit, summed: ADR 3949's one budget, which the
+    /// whole-buffer route spends through [`ChainBudget`].
+    ///
+    /// **Every stage's output is charged, not the last one's alone** (review 2387 Y04, ADR 9041).
+    /// A reader bounds what reaches it, and a chain whose last stage emits nothing —
+    /// `[/FlateDecode /FlateDecode /ASCIIHexDecode]` decoding to white space — reaches it with
+    /// nothing on every turn while the stages in front of it inflate without limit.
+    budget: usize,
+    /// What the stages have emitted so far, every stage counted.
+    spent: usize,
 }
 
 /// One stage of a chain in progress: its decoder, and the bytes it has produced that the next
@@ -2357,8 +2377,12 @@ impl Pump {
     /// `FlateDecode`'s white-space skip and zlib-then-raw fallback are `flate`'s, kept
     /// exactly: a stream missing its two-byte header is common in the wild, and a decoder that
     /// has produced nothing yet can be restarted under the other framing for nothing.
+    ///
+    /// `budget` bounds the bytes every stage emits, summed (ADR 3949): the document's
+    /// `Limits::max_stream_len`, as the whole-buffer route's [`ChainBudget`] takes it. A chain that
+    /// reaches it before its end answers [`Pumped::TooLarge`].
     #[must_use]
-    pub fn new(pumping: Pumping, data: SharedBytes) -> Self {
+    pub fn new(pumping: Pumping, data: SharedBytes, budget: usize) -> Self {
         let count = pumping.stages().len();
         let running = pumping
             .stages()
@@ -2387,6 +2411,8 @@ impl Pump {
             pumping,
             running,
             finished: false,
+            budget,
+            spent: 0,
         }
     }
 
@@ -2422,6 +2448,10 @@ impl Pump {
     pub fn pump(&mut self, out: &mut [u8]) -> Pumped {
         if self.finished || out.is_empty() {
             return Pumped::Wrote(0);
+        }
+        if self.spent >= self.budget {
+            self.finished = true;
+            return Pumped::TooLarge { limit: self.budget };
         }
         let count = self.running.len();
         let mut progressed = false;
@@ -2475,8 +2505,17 @@ impl Pump {
                 None => (self.data.get(self.at..).unwrap_or_default(), true),
             };
 
+            // What the budget leaves, which no stage's room may pass. A stage left no room by it
+            // is not turned: the pass ends with the chain short of its end, and the next call
+            // refuses it.
+            let left = self.budget.saturating_sub(self.spent);
             let turned = if index.saturating_add(1) == count {
-                running.engine.turn(input, last, out)
+                // not a repair: a prefix of the caller's window by this pump's own count.
+                let room = out.get_mut(..left.min(out.len())).unwrap_or_default();
+                if room.is_empty() {
+                    continue;
+                }
+                running.engine.turn(input, last, room)
             } else {
                 let Running {
                     engine,
@@ -2487,6 +2526,9 @@ impl Pump {
                 // not a repair: a range of this reader's own link buffer by its own fill count, not
                 // a value the file states.
                 let room = link.get_mut(*filled..).unwrap_or_default();
+                let width = room.len().min(left);
+                // not a repair: a prefix of this reader's own link buffer by its own count.
+                let room = room.get_mut(..width).unwrap_or_default();
                 if room.is_empty() {
                     // The stage after this one has to drain the link before there is anywhere
                     // to put more.
@@ -2498,6 +2540,7 @@ impl Pump {
             if turned.took > 0 || turned.wrote > 0 {
                 progressed = true;
             }
+            self.spent = self.spent.saturating_add(turned.wrote);
             match upstream.as_deref_mut() {
                 Some(up) => up.at = up.at.saturating_add(turned.took),
                 None => self.at = self.at.saturating_add(turned.took),
@@ -2524,6 +2567,12 @@ impl Pump {
             }
         }
 
+        self.answer(wrote, progressed)
+    }
+
+    /// What one pass of [`Self::pump`] comes to, given the bytes it wrote into the caller's window
+    /// and whether any stage moved.
+    fn answer(&mut self, wrote: usize, progressed: bool) -> Pumped {
         let first_damage = self.first_damage();
         match self.running.last().and_then(|last| last.done) {
             Some(Ending::Ended) => {
@@ -2539,6 +2588,12 @@ impl Pump {
                 Pumped::Damaged(wrote, first_damage.unwrap_or(last_damage))
             }
             None if progressed => Pumped::Wrote(wrote),
+            // The budget left no room to every stage that could have moved, so the pass moved
+            // nothing and the chain is short of its end.
+            None if self.spent >= self.budget => {
+                self.finished = true;
+                Pumped::TooLarge { limit: self.budget }
+            }
             // **Unreachable, and loud rather than silent because the alternative is a hang.**
             // A pass moves nothing only if every stage is waiting for input that will not come,
             // and a stage whose source is closed is given `last`, on which every engine here
@@ -4078,6 +4133,7 @@ mod tests {
             let (wrote, done) = match pumped {
                 super::Pumped::Wrote(wrote) => (wrote, false),
                 super::Pumped::Ended(wrote) | super::Pumped::Damaged(wrote, _) => (wrote, true),
+                super::Pumped::TooLarge { .. } => (0, true),
             };
             out.extend_from_slice(buffer.get(..wrote).unwrap_or_default());
             if done {
@@ -4102,6 +4158,7 @@ mod tests {
                 let mut pump = super::Pump::new(
                     super::Pumping::single(super::Stage::Lzw { early_change: true }),
                     crate::SharedBytes::from(data),
+                    Limits::default().max_stream_len,
                 );
                 let (pumped, end) = drain(&mut pump, window);
                 assert_eq!(
@@ -4135,12 +4192,14 @@ mod tests {
                 early_change: false,
             }),
             crate::SharedBytes::from(packed.as_slice()),
+            Limits::default().max_stream_len,
         );
         assert_eq!(drain(&mut late, 16).0.as_slice(), &*whole);
 
         let mut early = super::Pump::new(
             super::Pumping::single(super::Stage::Lzw { early_change: true }),
             crate::SharedBytes::from(packed.as_slice()),
+            Limits::default().max_stream_len,
         );
         assert_ne!(
             drain(&mut early, 16).0.as_slice(),
@@ -4169,6 +4228,7 @@ mod tests {
             let mut pump = super::Pump::new(
                 super::Pumping::single(super::Stage::Lzw { early_change: true }),
                 crate::SharedBytes::from(data.as_slice()),
+                Limits::default().max_stream_len,
             );
             let (bytes, end) = drain(&mut pump, 2);
             assert_eq!(bytes.as_slice(), &*whole.data);
@@ -4236,6 +4296,7 @@ mod tests {
         let mut pump = super::Pump::new(
             super::Pumping::single(super::Stage::Lzw { early_change: true }),
             crate::SharedBytes::from(bomb.as_slice()),
+            Limits::default().max_stream_len,
         );
         let mut produced = 0usize;
         loop {
@@ -4246,6 +4307,9 @@ mod tests {
                     break;
                 }
                 super::Pumped::Damaged(_, damage) => panic!("the bomb is whole, not {damage:?}"),
+                super::Pumped::TooLarge { limit } => {
+                    panic!("the bomb fits the default budget, not {limit}")
+                }
             }
         }
         assert!(
@@ -4420,6 +4484,7 @@ mod tests {
         super::Pump::new(
             super::Pumping::of(stages.to_vec()).expect("a chain of at least one stage"),
             crate::SharedBytes::from(data),
+            Limits::default().max_stream_len,
         )
     }
 
@@ -4576,6 +4641,9 @@ mod tests {
                     break;
                 }
                 super::Pumped::Damaged(_, damage) => panic!("the bomb is whole, not {damage:?}"),
+                super::Pumped::TooLarge { limit } => {
+                    panic!("the bomb fits the default budget, not {limit}")
+                }
             }
         }
         assert_eq!(produced, 8 << 20, "every byte of it came through");

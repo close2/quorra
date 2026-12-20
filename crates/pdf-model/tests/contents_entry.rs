@@ -312,3 +312,73 @@ fn a_part_truncated_to_nothing_is_still_reported() {
         }]
     );
 }
+
+/// **A page's part read through the window is refused at its chain's bound when the chain's last
+/// stage emits nothing** (review 2387 Y04, ADR 9041). The part is `[/FlateDecode /FlateDecode
+/// /ASCIIHexDecode]` over eight mebibytes of white space, which §7.4.2's filter ignores, under a
+/// bound of one: nothing reaches the reader, so Table 31's bound over what does never comes, and
+/// the pump's bound over every stage's output is what names the part.
+///
+/// Calibrated per trap 13: under the default bound the same page reads to its end and reports
+/// nothing, a part of white space being an empty drawing.
+#[test]
+fn a_windowed_part_whose_last_stage_emits_nothing_is_refused_at_the_chains_bound() {
+    use pdf_model::content::reader::ContentReader;
+    use pdf_syntax::Limits;
+    use pdf_syntax::serialize::flate_encode;
+    const LIMIT: usize = 1 << 20;
+    let mut hex = vec![b' '; 8 << 20];
+    hex.push(b'>');
+    let once = flate_encode(&hex, 9).expect("a zlib stream of white space");
+    let stream = flate_encode(&once, 9).expect("a zlib stream of that one");
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for object in [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Resources << >> \
+         /Contents 4 0 R >>\nendobj\n",
+    ] {
+        offsets.push(out.len());
+        out.extend_from_slice(object.as_bytes());
+    }
+    offsets.push(out.len());
+    out.extend_from_slice(
+        format!(
+            "4 0 obj\n<< /Filter [/FlateDecode /FlateDecode /ASCIIHexDecode] /Length {} >>\n\
+             stream\n",
+            stream.len()
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(&stream);
+    out.extend_from_slice(b"\nendstream\nendobj\n");
+    let table = out.len();
+    out.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n").as_bytes(),
+    );
+    let issues_under = |limits: Limits| {
+        let document = Document::open_with_limits(out.clone(), limits).expect("the fixture opens");
+        let page = pdf_model::Pages::new(&document)
+            .get(0)
+            .expect("the fixture has a page");
+        let mut reader = ContentReader::for_page(&document, &page);
+        while reader.with_token(|token| token.is_some()) {}
+        reader.take_issues()
+    };
+    assert_eq!(
+        issues_under(Limits {
+            max_stream_len: LIMIT,
+            ..Limits::default()
+        }),
+        vec![ContentIssue::TooLarge {
+            part: Some(0),
+            limit: LIMIT
+        }]
+    );
+    assert_eq!(issues_under(Limits::default()), Vec::new());
+}

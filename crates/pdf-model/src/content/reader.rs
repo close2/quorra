@@ -1348,7 +1348,7 @@ impl Window {
         window.shape = Shape::SelfContained;
         window.parts.push(Part {
             index: 0,
-            source: PartSource::Pumped(pdf_syntax::Pump::new(pumping, data)),
+            source: PartSource::Pumped(pdf_syntax::Pump::new(pumping, data, limit)),
             filters,
             kept: 0,
             object: None,
@@ -1764,6 +1764,7 @@ impl Window {
             buffer,
             filled,
             issues,
+            shape,
             ..
         } = self;
         let Some(part) = parts.get_mut(*index) else {
@@ -1810,6 +1811,17 @@ impl Window {
                         }
                     });
                     (wrote, true)
+                }
+                // The part's stages together reached the bound before its filter's own end (ADR
+                // 9041): the refusal the whole-buffer route names `FilterRefusal::TooLarge`, said
+                // as `push` says that one for a page's part, and as the window's own bound says it
+                // for one of the other four, whose read has one part.
+                Pumped::TooLarge { limit } => {
+                    issues.push(ContentIssue::TooLarge {
+                        part: (*shape == Shape::Contents).then_some(part.index),
+                        limit,
+                    });
+                    (0, true)
                 }
             },
         };

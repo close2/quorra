@@ -1006,6 +1006,33 @@ pub struct Link {
     pub material_uncovered: Vec<u32>,
 }
 
+impl Link {
+    /// Whether this timestamp is evidence about signature `index` of
+    /// [`crate::signature::signatures`]'s answers: its range covers that signature's revision
+    /// whole, value included ([`Self::covers`]), and its imprint is the digest of the bytes the
+    /// range names ([`Self::integrity`]).
+    ///
+    /// The second half is the one a covering range cannot answer. A token states an instant over
+    /// the bytes whose digest it holds; where those are not the bytes its range now names, the
+    /// instant is a statement about some other document, and ETSI EN 319 102-1 clause 5.5.4 step
+    /// 3) a) has a time-stamp whose message imprint fails its check dropped from the tokens a
+    /// best signature time is taken from (review 2387 Y33, ADR 9039).
+    #[must_use]
+    pub fn vouches_for(&self, index: usize) -> bool {
+        matches!(self.integrity, Integrity::Unchanged { .. }) && self.covers.contains(&index)
+    }
+
+    /// The instant this timestamp establishes for signature `index`: its [`Time::Established`]
+    /// instant where it [vouches for](Self::vouches_for) that signature, and `None` otherwise.
+    #[must_use]
+    pub fn established_for(&self, index: usize) -> Option<Instant> {
+        match self.time {
+            Time::Established { at, .. } if self.vouches_for(index) => Some(at),
+            _ => None,
+        }
+    }
+}
+
 /// §12.8.5's document timestamps over one document, in the order their ranges nest.
 ///
 /// [`Self::links`] is ordered by how much of the file each timestamp's range names, least first,
@@ -1107,7 +1134,10 @@ pub fn chain(
         let mut covers = Vec::new();
         if ends_a_revision {
             for (other, candidate) in signatures.iter().enumerate() {
-                if other != *index && covers_to(candidate) <= extent {
+                // Every byte up to the candidate's end, its value among them: a range whose hole
+                // swallowed an earlier signature's value would have stamped a document without
+                // it (review 2387 Y33).
+                if other != *index && names_every_byte_before(signature, covers_to(candidate)) {
                     covers.push(other);
                 }
             }
@@ -1185,7 +1215,8 @@ fn nothing_left_uncovered(chain: &mut Chain) {
 ///
 /// The direction is the whole of ADR 1071 section 2: the outermost token is the only one nothing
 /// later covers, so it is the only one the caller's instant is spent on, and every earlier one is
-/// asked about at the instant the token above it established.
+/// asked about at the instant the nearest later token that [vouches for](Link::vouches_for) it
+/// established — the caller's instant where none does.
 fn establish(
     chain: &mut Chain,
     signatures: &[Signature],
@@ -1195,29 +1226,45 @@ fn establish(
     material: &Material<'_>,
     at: Instant,
 ) {
-    let mut asked_at = AskedAt::TheCallersInstant(at);
     for position in (0..chain.links.len()).rev() {
-        let Some(signature) = chain
+        let Some((index, signature)) = chain
             .links
             .get(position)
-            .and_then(|link| signatures.get(link.signature))
+            .and_then(|link| Some((link.signature, signatures.get(link.signature)?)))
         else {
             continue;
         };
+        // The nearest later link that vouches for this one: a later token whose range does not
+        // cover this one, or whose imprint is not the digest of its range, established nothing
+        // about it (review 2387 Y33, ADR 9039).
+        let asked_at = chain
+            .links
+            .iter()
+            .enumerate()
+            .skip(position.saturating_add(1))
+            .find_map(|(later, link)| {
+                link.established_for(index)
+                    .map(|at| AskedAt::ALaterTimestamp { at, link: later })
+            })
+            .unwrap_or(AskedAt::TheCallersInstant(at));
         let time = established(signature, file, anchors, lists, material, asked_at);
-        if let Time::Established {
-            at: established_at, ..
-        } = time
-        {
-            asked_at = AskedAt::ALaterTimestamp {
-                at: established_at,
-                link: position,
-            };
-        }
         if let Some(link) = chain.links.get_mut(position) {
             link.time = time;
         }
     }
+}
+
+/// Whether `signature`'s `/ByteRange` names every byte of the file before `end`: its pairs, read
+/// in order from offset zero, leave no gap until `end` is reached.
+fn names_every_byte_before(signature: &Signature, end: u64) -> bool {
+    let mut reached = 0_u64;
+    for &(start, length) in &signature.byte_range {
+        if start > reached || reached >= end {
+            break;
+        }
+        reached = reached.max(start.saturating_add(length));
+    }
+    reached >= end
 }
 
 /// The last byte a signature's `/ByteRange` names, exclusive.

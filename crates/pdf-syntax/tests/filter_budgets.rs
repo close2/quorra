@@ -154,3 +154,51 @@ fn a_chain_at_the_stage_bound_is_run() {
         Err(StreamRefusal::Cut(_))
     ));
 }
+
+/// `[/FlateDecode /FlateDecode /ASCIIHexDecode]` whose `ASCIIHexDecode` input is `spaces` bytes of
+/// white space and its EOD: §7.4.2 has the last stage ignore white space, so the chain decodes to
+/// nothing while its middle stage inflates every one of those bytes.
+fn white_space_behind_two_inflates(spaces: usize) -> Vec<u8> {
+    let mut hex = vec![b' '; spaces];
+    hex.push(b'>');
+    let once = flate_encode(&hex, 9).expect("a zlib stream of white space");
+    flate_encode(&once, 9).expect("a zlib stream of that one")
+}
+
+/// **The windowed route spends ADR 3949's one budget too** (review 2387 Y04, ADR 9041). A pumped
+/// chain whose last stage emits nothing hands its reader nothing on every turn, so a bound over
+/// what reaches the reader never comes; the pump charges every stage's output against the bound
+/// it was made with and refuses the chain there, in a number of turns the bound sets.
+///
+/// Calibrated per trap 13: under the default bound the same chain runs to its end and decodes to
+/// nothing, so the refusal is the budget's and not the chain's.
+#[test]
+fn a_pumped_chain_whose_last_stage_emits_nothing_is_refused_at_the_chains_bound() {
+    use pdf_syntax::SharedBytes;
+    use pdf_syntax::filter::{Pump, Pumped, Pumping, Stage};
+    const SPACES: usize = 16 << 20;
+    const BUDGET: usize = 4 << 20;
+    let encoded = white_space_behind_two_inflates(SPACES);
+    let run = |budget: usize| {
+        let pumping = Pumping::of(vec![Stage::Inflate, Stage::Inflate, Stage::AsciiHex])
+            .expect("a chain of three stages");
+        let mut pump = Pump::new(pumping, SharedBytes::from(encoded.as_slice()), budget);
+        let mut window = [0_u8; 4096];
+        let mut turns = 0_usize;
+        loop {
+            turns = turns.saturating_add(1);
+            match pump.pump(&mut window) {
+                Pumped::Wrote(_) => {}
+                ended => return (ended, turns),
+            }
+        }
+    };
+    let (ended, turns) = run(BUDGET);
+    assert_eq!(ended, Pumped::TooLarge { limit: BUDGET });
+    assert!(
+        turns <= BUDGET / 1024,
+        "{turns} turns spent a {BUDGET}-byte budget"
+    );
+    let (ended, _) = run(Limits::default().max_stream_len);
+    assert_eq!(ended, Pumped::Ended(0), "the chain decodes to nothing");
+}

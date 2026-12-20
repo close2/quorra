@@ -37,7 +37,11 @@ impl Document {
                 .map(StreamSource::Whole);
         };
         Ok(StreamSource::Pumped {
-            pump: crate::filter::Pump::new(pumping, stream.data.clone()),
+            pump: crate::filter::Pump::new(
+                pumping,
+                stream.data.clone(),
+                self.limits.max_stream_len,
+            ),
             decoding: Decoding {
                 encoded: stream.data.clone(),
                 chain,
@@ -120,7 +124,11 @@ impl Document {
                 why: FilterRefusal::TooLarge { .. },
                 ..
             }) => Ok(StreamSource::Pumped {
-                pump: crate::filter::Pump::new(pumping, stream.data.clone()),
+                pump: crate::filter::Pump::new(
+                    pumping,
+                    stream.data.clone(),
+                    self.limits.max_stream_len,
+                ),
                 decoding: Decoding {
                     encoded: stream.data.clone(),
                     chain,
@@ -209,13 +217,12 @@ impl Document {
     /// predecessor, which is not a transformation a window can apply to a few thousand bytes at
     /// a time; it occurs on cross-reference streams and images rather than on content streams.
     ///
-    /// **What bounds a pumped chain is not here, and that is the road's whole argument.** A
-    /// window has no allocation to bound, so it makes no `TooLarge`: the aggregate bound is the
-    /// reader's, §7.7.3.3's, applied over the whole content by `pdf_model::content::reader`, and
-    /// what ends a bomb is that bound — Table 31's `max_stream_len` over the concatenation, since
-    /// every token takes at least one byte — or the person's stop, never a count of the operators
-    /// it decodes to (ADR 1809). The memory a chain costs is `LINK` bytes per stage regardless of
-    /// what it names.
+    /// **Two bounds end a pumped chain, and neither is a count of operators** (ADR 1809). The
+    /// pump charges every stage's output, summed, against the document's `max_stream_len` and
+    /// answers `Pumped::TooLarge` past it — ADR 3949's one budget, which a chain whose last stage
+    /// emits nothing would otherwise escape (ADR 9041) — and the reader applies §7.7.3.3's
+    /// Table 31 bound over the whole content in `pdf_model::content::reader`. The memory a chain
+    /// costs is `LINK` bytes per stage regardless of what it names.
     ///
     /// **The chain comes back beside the route, and both are the same two reads.** Deciding
     /// whether a stream pumps means reading `/Filter` and every `/DecodeParms`, which is also

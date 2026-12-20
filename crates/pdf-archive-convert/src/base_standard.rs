@@ -623,7 +623,8 @@ fn drawn_in_part(
     while prefix.len() <= most {
         let (wrote, damage) = match pump.pump(&mut turn) {
             Pumped::Wrote(wrote) => (wrote, None),
-            Pumped::Ended(_) => return None,
+            // The pump's own bound is the document's bound on a decode, refused as a bound.
+            Pumped::Ended(_) | Pumped::TooLarge { .. } => return None,
             Pumped::Damaged(wrote, damage) => (wrote, Some(damage)),
         };
         prefix.extend_from_slice(turn.get(..wrote)?);

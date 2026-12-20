@@ -532,6 +532,10 @@ fn a_later_timestamp_covers_the_earlier_one_and_the_material_beside_it() {
     );
     assert_eq!(outer.covers, vec![0], "the later one covers the earlier");
     assert!(
+        outer.vouches_for(0),
+        "and its imprint is its range's digest, so it is evidence about the earlier one"
+    );
+    assert!(
         inner.material_covered.is_empty(),
         "the CRL is in a revision the first timestamp predates"
     );
@@ -595,6 +599,80 @@ fn a_store_appended_after_the_outermost_timestamp_is_listed_and_not_refused() {
         [] as [ChainRefusal; 0],
         "a later revision after an %%EOF is §12.8.4.3's shape"
     );
+}
+
+/// **A later token whose imprint is not its range's digest establishes nothing about the earlier
+/// one** (review 2387 Y33, ADR 9039). `two_timestamps_holding` puts one token, minted outside this
+/// tree, in both dictionaries, so each authority is established through the listed service while
+/// neither imprint is the digest of its range: the outer range covers the inner whole, and the
+/// instant it states is about other bytes.
+///
+/// The calibration (trap 13) is the token's own establishment, which must hold for the assertion
+/// about `asked_at` to mean anything, and `a_later_timestamp_covers_the_earlier_one_and_the_material_beside_it`,
+/// where the same chain with honest imprints vouches.
+#[test]
+fn a_later_timestamp_whose_imprint_is_not_its_ranges_establishes_nothing_about_the_earlier() {
+    use crate::trusted_list::time_stamp::tests::{ASKED, PROVIDER, ROOT, TOKEN, list, qtst};
+    let root = hex(ROOT);
+    let lists = [list("AT", PROVIDER, &[qtst(&root)])];
+    let document =
+        Document::open(fixtures::two_timestamps_holding(&hex(TOKEN))).expect("the fixture opens");
+    let chain = chain(
+        &document,
+        &TrustAnchors::none(),
+        &lists,
+        &Material::none(),
+        ASKED,
+    );
+    let [inner, outer] = chain.links.as_slice() else {
+        panic!("two links, not {:?}", chain.links.len());
+    };
+    assert!(
+        matches!(outer.time, Time::Established { .. }),
+        "the calibration: the token's authority is established: {:?}",
+        outer.time
+    );
+    assert_eq!(outer.covers, vec![inner.signature]);
+    assert!(
+        matches!(outer.integrity, Integrity::Changed { .. }),
+        "{:?}",
+        outer.integrity
+    );
+    assert!(!outer.vouches_for(inner.signature));
+    assert_eq!(outer.established_for(inner.signature), None);
+    let Time::Established { asked_at, .. } = inner.time else {
+        panic!(
+            "the inner token is established at the caller's instant: {:?}",
+            inner.time
+        );
+    };
+    assert_eq!(
+        asked_at,
+        AskedAt::TheCallersInstant(ASKED),
+        "the outer token's instant is not spent on a token it does not vouch for"
+    );
+}
+
+/// A timestamp covers an earlier signature only where its range names every byte up to that
+/// signature's end, the value among them (review 2387 Y33): a hole that swallowed the earlier
+/// value leaves the earlier signature outside what was stamped.
+#[test]
+fn a_range_names_every_byte_before_an_end_only_without_a_gap() {
+    let with = |byte_range: Vec<(u64, u64)>| Signature {
+        byte_range,
+        ..document_timestamp(Vec::new())
+    };
+    let honest = with(vec![(0, 500), (600, 400)]);
+    assert!(super::names_every_byte_before(&honest, 500));
+    assert!(
+        !super::names_every_byte_before(&honest, 550),
+        "the hole is unsigned"
+    );
+    assert!(!super::names_every_byte_before(&honest, 1_000));
+    let whole = with(vec![(0, 1_000)]);
+    assert!(super::names_every_byte_before(&whole, 1_000));
+    assert!(!super::names_every_byte_before(&whole, 1_001));
+    assert!(!super::names_every_byte_before(&with(vec![(8, 992)]), 100));
 }
 
 /// **The same chain with the outermost range ending inside its revision**: §12.8.1's end is not

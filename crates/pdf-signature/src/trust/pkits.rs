@@ -69,6 +69,7 @@ fn run(id: &str, path: &[&str], runs: &[Run]) {
             inhibit_any_policy: flag(expected.any_inhibit),
             name_constraints: None,
             revocation_issuance: crate::revocation::Issuance::default(),
+            target_revocation_issuance: None,
             end_entity_anchors: super::EndEntityAnchors::IssuersOnly,
         };
         let validation = validate_constrained(

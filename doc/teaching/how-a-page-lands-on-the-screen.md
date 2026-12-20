@@ -307,7 +307,8 @@ content stream of its own (§9.6.4), whose marks take the road above. A text pag
 
 **The interpreter has budgets, because the standard describes valid files and the world has others.**
 A decompression bomb is turned into time rather than memory by the window the stream is read
-through (ADR 0365), and a display list is bounded in bytes while `interpret` takes no clock
+through (ADR 0365), and that time is bounded by the bytes every stage of its filter chain emits,
+summed, which the window's pump charges against `max_stream_len` (ADRs 3949, 9041); a display list is bounded in bytes while `interpret` takes no clock
 (ADR 1507). The entry points are `crates/pdf-model/src/content.rs::interpret` and its variants
 (`interpret_with`, which takes the viewer's state, and `interpret_replaceable`, which also takes a
 font cache and the documents a reference XObject may name, and answers with a replacement beside
@@ -357,7 +358,7 @@ flowchart TD
 `crates/pdf-model/src/content/text.rs` with `text/`, `crates/pdf-model/src/content/font.rs`,
 `crates/pdf-font/src/loading/findings.rs`,
 `crates/pdf-colour/src/colour.rs` with `crates/pdf-colour/src/colour/`,
-`crates/pdf-render/src/display_list.rs`, ADR 1507, ADR 0365, ADR 6009, ADR 6174, ADR 6213 and ADR 6261.
+`crates/pdf-render/src/display_list.rs`, ADR 1507, ADR 0365, ADR 9041, ADR 6009, ADR 6174, ADR 6213 and ADR 6261.
 Redraw it when an operator family moves to another module, when `draw_mark` and the `draw` it ends
 in stop being the single way a mark reaches the list, or when a stage between the lexer and the loop appears. The table above
 is the part most likely to go stale first: `ls crates/pdf-model/src/content/` is its check.

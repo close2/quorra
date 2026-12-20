@@ -88,6 +88,7 @@ fn ascii85_windowed_reader_accepts_the_two_byte_eod_marker() {
     let mut pump = Pump::new(
         Pumping::single(Stage::Ascii85),
         pdf_syntax::SharedBytes::from(&b"z~>"[..]),
+        Limits::default().max_stream_len,
     );
     let mut output = [0_u8; 8];
 
@@ -108,6 +109,7 @@ fn ascii85_windowed_reader_reports_a_malformed_eod_marker() {
         let mut pump = Pump::new(
             Pumping::single(Stage::Ascii85),
             pdf_syntax::SharedBytes::from(input.as_slice()),
+            Limits::default().max_stream_len,
         );
         let mut output = [0_u8; 8];
         assert_eq!(

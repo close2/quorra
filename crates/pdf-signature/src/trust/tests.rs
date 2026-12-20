@@ -882,3 +882,172 @@ fn a_search_stopped_at_its_steps_names_the_cut() {
         "the steps' bound is named: {answer:?}"
     );
 }
+
+/// **ETSI TS 119 172-4 V1.2.1 REQ-4.2-03 c) ii)'s freshness is the signing certificate's alone**
+/// (review 2388 Y09, ADR 9040). A hierarchy of three — [`freshness::ROOT`], the authority
+/// [`freshness::AUTHORITY`] it issued, and the signer [`freshness::SIGNER`] the authority issued —
+/// with the signer's CRL issued after the instant asked about and the authority's CRL a month
+/// before it, inside its own `thisUpdate` to `nextUpdate` window.
+///
+/// The bound stated for the target alone ([`super::PathInputs::target_revocation_issuance`]) asks
+/// the signer's CRL to be fresh and judges the authority's by its window, so the path's status is
+/// good. The calibration (trap 13) is the same bound stated for every certificate
+/// ([`super::PathInputs::revocation_issuance`]), under which the authority's CRL is stale and
+/// the status is not good.
+#[test]
+fn a_freshness_bound_for_the_signing_certificate_leaves_its_authoritys_crl_to_its_window() {
+    use super::{EndEntityAnchors, PathInputs, Purpose, validate_constrained};
+    use crate::revocation::Issuance;
+    let (root, authority, signer) = (
+        hex(freshness::ROOT),
+        hex(freshness::AUTHORITY),
+        hex(freshness::SIGNER),
+    );
+    let crls = [hex(freshness::ROOT_CRL), hex(freshness::AUTHORITY_CRL)];
+    let crls: Vec<&[u8]> = crls.iter().map(Vec::as_slice).collect();
+    let material = Material::read(&crls, &[]);
+    assert!(material.refused.is_empty(), "{:?}", material.refused);
+    let anchors = TrustAnchors::of(&[certificate(&root)]);
+    let others = [certificate(&authority)];
+    let target = certificate(&signer);
+    let fresh = Issuance {
+        fresh_after: Some(freshness::ASKED),
+        ..Issuance::default()
+    };
+    let status = |inputs: &PathInputs| {
+        let validation = validate_constrained(
+            &target,
+            &others,
+            &anchors,
+            &material,
+            freshness::ASKED,
+            Purpose::Unstated,
+            inputs,
+        );
+        let Trust::Anchored {
+            length, revocation, ..
+        } = validation.trust
+        else {
+            panic!("the fixture chain validates: {:?}", validation.trust);
+        };
+        assert_eq!(length, 2, "the signer and its authority");
+        revocation
+    };
+    let signer_only = status(&PathInputs {
+        target_revocation_issuance: Some(fresh),
+        end_entity_anchors: EndEntityAnchors::IssuersOnly,
+        ..PathInputs::default()
+    });
+    assert!(
+        matches!(signer_only, Revocation::Good { covered: 2, .. }),
+        "{signer_only:?}"
+    );
+    let every_certificate = status(&PathInputs {
+        revocation_issuance: fresh,
+        ..PathInputs::default()
+    });
+    assert!(
+        !matches!(every_certificate, Revocation::Good { .. }),
+        "the calibration: the authority's CRL is not fresh: {every_certificate:?}"
+    );
+}
+
+/// A hierarchy of three issued for [`a_freshness_bound_for_the_signing_certificate_leaves_its_authoritys_crl_to_its_window`]
+/// with `openssl` 3.5 (RSA 2048, SHA-256, every certificate valid 2026-01-01 to 2036-01-01), on the
+/// footing [`fixtures`] states: test vectors rather than oracles.
+mod freshness {
+    use crate::x509::Instant;
+
+    /// 2026-12-01T00:00:00Z: after [`ROOT_CRL`] was issued and before [`AUTHORITY_CRL`] was.
+    pub(super) const ASKED: Instant = Instant::from_unix_seconds(1_796_083_200);
+
+    /// `C=AT, O=quorra, CN=quorra freshness test root`, self-signed, `cA` `TRUE`.
+    pub(super) const ROOT: &str = "\
+    308203563082023ea00302010202143f86f330f08d52c66f7d34620c22225e57b1c478300d06092a864886f70d01010b\
+    05003043310b3009060355040613024154310f300d060355040a0c0671756f7272613123302106035504030c1a71756f\
+    7272612066726573686e657373207465737420726f6f74301e170d3236303130313030303030305a170d333630313031\
+    3030303030305a3043310b3009060355040613024154310f300d060355040a0c0671756f727261312330210603550403\
+    0c1a71756f7272612066726573686e657373207465737420726f6f7430820122300d06092a864886f70d010101050003\
+    82010f003082010a0282010100b4d6f28327d7e8d205df295380866bffc0b41729b10de0bbd24567c9fa9ab11f3290e0\
+    0bc17bdc691673eae0cdbabbfe19170e5a387c0625cae19e50ba336c441cbfc6e3e1f52db84724b65680dbba02710493\
+    f15eded8d09b44cf0fb4e7422844869f3118462c9836069a52d6db1a512eb4cfe476841d9ffba8dc6fd0a3052bc4fb56\
+    8e2fc5360d88933fe6f351c3b3178a02371a0ab608071e8429648370f00ceda7028ea84244cc501d8a812b961c99323b\
+    785bb5133eb6681c6f821808d9cc5e6f07a58de30841b140c3e0380a3c3b6032424069450da6ebf6421d6559165fcc2c\
+    8c3a8a08e57be65acfb3189bc983ca336de9d582d36edc06143d1b6b230203010001a3423040300f0603551d130101ff\
+    040530030101ff300e0603551d0f0101ff040403020106301d0603551d0e041604144a3d75bee1f0f0eefeb54bbc322d\
+    e20d25855fd2300d06092a864886f70d01010b050003820101007c4d71ecfe943b6fdb18791aa7003acf7c30fc1e6cd4\
+    392249991b4f9bdadc757b53ea9bc06d23be67a52f10bb4a2bbc1bfce361b4b0bb8a6cc463585c2c1156d5631c7309a2\
+    9dafb766e28c38681305a1d053be5f68c6877924f22e03094b40e409d84397d2fc8894d45ba12212a4825a6acc5b3e1a\
+    5c5ede9310fb26712cd7b40be150cb850154142df27acc675bd0dc8d2d4db0f3f52c6ca0a6a305ca9b91773285b24243\
+    7cb5907752e22522d7ab994c97db1aaef69cef9944e4a3cfc2ac0210f8272986112a7c8f8df3a5244517bb3cb1afb01e\
+    fbd3bdc4ae41f8c070ca24389b43f451caaf4c4c4cd2bcfa645e73d3605b39f51654ce63d389e3df2774";
+
+    /// `CN=quorra freshness test authority`, issued by [`ROOT`], `cA` `TRUE`, `keyCertSign` and
+    /// `cRLSign`.
+    pub(super) const AUTHORITY: &str = "\
+    3082036930820251a003020102020102300d06092a864886f70d01010b05003043310b3009060355040613024154310f\
+    300d060355040a0c0671756f7272613123302106035504030c1a71756f7272612066726573686e657373207465737420\
+    726f6f74301e170d3236303130313030303030305a170d3336303130313030303030305a3048310b3009060355040613\
+    024154310f300d060355040a0c0671756f7272613128302606035504030c1f71756f7272612066726573686e65737320\
+    7465737420617574686f7269747930820122300d06092a864886f70d01010105000382010f003082010a0282010100ae\
+    fcf76d3172b4285c9b783b566185c4f8ead63271698f910f6d65d04a91beb54a60e531e74683847bea6b80935e348760\
+    e505d646b4a975fc0a12238a9554c790abaee5bb8db8901df49315c696173222b4466502ebff1ab8829cbc15c616666c\
+    0d70c21aa1a72c7b79836b19aadb7b02703edd2553474b95fe9165511230d5429e8d35a5851bd0c78a595dbfc24142c2\
+    3a51adda41a99a903d3a568f78d0ab453994992c2ab8d140021ffe0419150b37daf629bb3ee36c6c0e10a0ccd57914f7\
+    10c7e2d82102e9a05dfd9a6cf82e10886896bc62520de2aea05e351eb61653491b8db8517d6d76e8ba55f73129ef463e\
+    d9bda22fc7ee0fc96ab98f55582f930203010001a3633061300f0603551d130101ff040530030101ff300e0603551d0f\
+    0101ff040403020106301d0603551d0e04160414dfd229c9b4a5dc6c36b7f56f5e8c313315941b96301f0603551d2304\
+    18301680144a3d75bee1f0f0eefeb54bbc322de20d25855fd2300d06092a864886f70d01010b05000382010100553f94\
+    c05aac7baca0659fa1d3f2cbff91799732e28eda2d0e478e3c754214b5cc8b45af9e4fc6e256f6f11b9561005395b16e\
+    5ab68a1b794e3d7fa550864701a6e806c400803681f1fdf9ab449e1a846275d4903c95a08666a2203329e7ba3adbafd8\
+    1a015a33cf9c9737658beff554e74052e48d55191c3a751c633e5a2024c1c28e0261ea118a6f981410323ac93c87791c\
+    469ec9b1711e9e8ecb910ca40b8bbdf3043adf4fdc04d92b2e9d67a1ce5bf3e4ccd605d4622844d794929caf003277b4\
+    3f7553fc795557cc864aa76288790333e854975a0d6d17027be3a86e5e7db1bd6a5e20dd9885ff5a98f557f9214b55ee\
+    4d8fd81a272386a16cfcf5b30b";
+
+    /// `CN=quorra freshness test signer`, issued by [`AUTHORITY`], `cA` `FALSE`.
+    pub(super) const SIGNER: &str = "\
+    3082036830820250a003020102020103300d06092a864886f70d01010b05003048310b3009060355040613024154310f\
+    300d060355040a0c0671756f7272613128302606035504030c1f71756f7272612066726573686e657373207465737420\
+    617574686f72697479301e170d3236303130313030303030305a170d3336303130313030303030305a3045310b300906\
+    0355040613024154310f300d060355040a0c0671756f7272613125302306035504030c1c71756f727261206672657368\
+    6e6573732074657374207369676e657230820122300d06092a864886f70d01010105000382010f003082010a02820101\
+    00bb82c1ac2e5b5fe1a3fe61f7957e9bbff8b1ad90953ee20cafb2ba4fc27d2d4c2984797f10a215a3156542b94939f3\
+    b68006f44bab450c16b1926c06b20c0445682e02816479b7942c9399e9014a718935ff491033bbac56646fe4c49ae2dd\
+    6b2fcc1caa127d27409ae59a225ff96de532de896f0274c9814f501dfe03b2b009c7270f97052d871c45f8fb3979bf49\
+    4a8a44b78c0273bce8116cc5ec7bc7cc94f0a005474279c7b5d4c825b7d124e1203826ecaa03a7c23afb7139f24a5493\
+    f20a12ab62ad4ed818ff5fcb0e9588d9521342b433fc8edb5ee0192cce4e24535509b37ab81072085940ed36c70909cd\
+    625b9b2972a2522203adac865fc270e2d30203010001a360305e300c0603551d130101ff04023000300e0603551d0f01\
+    01ff0404030206c0301d0603551d0e0416041439220a4b5b146b1b1fc8c907d4618d9dada5713f301f0603551d230418\
+    30168014dfd229c9b4a5dc6c36b7f56f5e8c313315941b96300d06092a864886f70d01010b050003820101007473036b\
+    a348c6824f89d4932a001781589dc8f54dfe4f1af373251f55510252de84578abeb51179c0fa8bba3f6390f2dca59895\
+    15494f0a75e50a87053526132e54cfaa1e71784e115517bc7aa543838ef7806394ca135dc78cea90a1990981ecb2c262\
+    e1c2411e2c124eb0397fe26760954acc8a8100efdbdb41c48a249ff0b81eb577c0807f830f348e9430783787fe61c65c\
+    3636aeafee96fba800d2ea67a61c38bcf522e7195be65b2fdd9666baa18a33869e4d44a4767e85c90a5255545cdaabf5\
+    58321f8188fe286335895a632dee7b5fa5541b40e96cc860b84d164339403049bcaa4c7437c4d3ff1e0a752bbd6c810b\
+    1489297d9fba860099add7d2";
+
+    /// [`ROOT`]'s CRL, `thisUpdate` 2026-11-01, `nextUpdate` 2036-11-01, listing nothing.
+    pub(super) const ROOT_CRL: &str = "\
+    3082019c308185020101300d06092a864886f70d01010b05003043310b3009060355040613024154310f300d06035504\
+    0a0c0671756f7272613123302106035504030c1a71756f7272612066726573686e657373207465737420726f6f74170d\
+    3236313130313030303030305a170d3336313130313030303030305aa00e300c300a0603551d140403020101300d0609\
+    2a864886f70d01010b050003820101000812c938b531a7412e1c76bb8579d9051c839074ca0f1f1d879198c4f2b5f046\
+    8f1aea83e3b5dd1fbf7021d06514bc86c1bda95914fb389d5974dd9bd840e797ed9529e5271bf1732875122966935e14\
+    318770a5f8e61f15ffa72c29447dd6ed2a89d70dae86d1a3e0c2a846407c028240e536b45b47107f86237c8cec9e8e93\
+    3593d57aad96703426c03f7251ef552b5117c3e4c17bf0153192568da81462b4a90cc20e77f189cd31c1836aaf3503c4\
+    fa91c7814532a3020cc222e4252c57a7ff2560113a707208d56640587cc9b81b8720cd09c34ae00572e1a2815b8c327f\
+    cd711c5e5cb99018275a85e139ca92b5321a7951cf874a3428ba9df74f8e88be";
+
+    /// [`AUTHORITY`]'s CRL, `thisUpdate` 2026-12-02, `nextUpdate` 2036-12-02, listing nothing.
+    pub(super) const AUTHORITY_CRL: &str = "\
+    308201a130818a020101300d06092a864886f70d01010b05003048310b3009060355040613024154310f300d06035504\
+    0a0c0671756f7272613128302606035504030c1f71756f7272612066726573686e657373207465737420617574686f72\
+    697479170d3236313230323030303030305a170d3336313230323030303030305aa00e300c300a0603551d1404030201\
+    01300d06092a864886f70d01010b05000382010100a1bccd3f302bc27880d998b222ce124b4651bf5029a05873278348\
+    365cd86788a732af1ad1c8ffd28607994df8327e4cfdb5b61936bdc42152dd1b6f182f2b4dc936a0fd65367766968c5c\
+    adaf6635d9b18ac6feeaf02abc2a6ff40ef84409c30f4e3b6a4edc8bbded1746868ab53b34adab9ddd94d180e6667f23\
+    510c119106305b06742c2436b0117bda00bfc650f75a7e6aeef4772e92d1641b17577abb3922df1288c642a57903aba1\
+    bc947cd7510e8031ad368c0fd275dd8e01ef3f023bcea3df5b58ddeb705455e909c593862332b761eb8c235755b41514\
+    eea058a6904c657870cbd157f204a1d268222c0f3a972fa554626b44503b11011ecd0ad195";
+}

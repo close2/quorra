@@ -100,7 +100,11 @@ impl Document {
         let Some(pumpable) = self.pumping(stream) else {
             return Err(too_large);
         };
-        let mut pump = crate::filter::Pump::new(pumpable.pumping, stream.data.clone());
+        let mut pump = crate::filter::Pump::new(
+            pumpable.pumping,
+            stream.data.clone(),
+            self.limits.max_stream_len,
+        );
         let mut data = vec![0u8; most];
         let mut filled = 0usize;
         let mut damage = None;
@@ -118,6 +122,9 @@ impl Document {
                     damage = Some(found);
                     break;
                 }
+                // The chain's stages together reached the document's bound before `most` bytes
+                // came out of it: the bound the whole-buffer attempt above already refused by.
+                crate::filter::Pumped::TooLarge { .. } => return Err(too_large),
             }
         }
         data.truncate(filled);

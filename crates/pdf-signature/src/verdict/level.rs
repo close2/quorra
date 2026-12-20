@@ -38,7 +38,7 @@
 //! clause 5.2.5.4 step 2) measures it; an end-entity certificate representing a trust anchor is
 //! held to no constraint (d)); and the signature's signed attributes reference its signing
 //! certificate (h)). [`determine`] runs this tree's verdict again over the listed service's
-//! identities under exactly those constraints — [`crate::trust::PathInputs::revocation_issuance`]
+//! identities under exactly those constraints — [`crate::trust::PathInputs::target_revocation_issuance`]
 //! for the freshness, [`crate::trust::EndEntityAnchors::Unconstrained`] for d) and
 //! [`Acceptance::RevocationMustBeGood`] for the check, except on the path of no certificates d)
 //! makes, where no status is owed (ADR 4059) — and its [`Valid`] is the `TOTAL-PASSED`
@@ -275,11 +275,13 @@ pub fn determine(valid: &Valid, asked: &Asked<'_, '_>) -> Option<Level> {
         .filter_map(|der| crate::x509::parse(der).ok())
         .collect();
     let inputs = PathInputs {
-        // REQ-4.2-03 c) ii): the chosen rules' freshness against the best signature time.
-        revocation_issuance: Issuance {
+        // REQ-4.2-03 c) ii): the chosen rules' freshness against the best signature time, for
+        // the signing certificate of the signature and for no other certificate on its path
+        // (review 2388 Y09, ADR 9040).
+        target_revocation_issuance: Some(Issuance {
             fresh_after: Some(asked.rules.fresh_after(when.at())),
             ..Issuance::default()
-        },
+        }),
         // REQ-4.2-03 d): an end-entity certificate representing a trust anchor is unconstrained.
         end_entity_anchors: EndEntityAnchors::Unconstrained,
         ..PathInputs::default()

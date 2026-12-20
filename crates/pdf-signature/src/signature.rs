@@ -362,9 +362,12 @@ pub enum Excluded {
 /// on to parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignedEnd {
-    /// The last signed byte ends an `%%EOF` comment, or the EOL marker permitted after one.
+    /// The last signed byte ends an `%%EOF` comment, or the EOL marker permitted after one, and
+    /// the marker terminates an update: the range ends the file, or a cross-reference section of
+    /// the file's chain lies between the signature value and the marker.
     AtAnEndOfFileMarker,
-    /// It ends somewhere else.
+    /// It ends somewhere else, which includes bytes reading `%%EOF` that terminate no update of
+    /// the file — inside a string, say (review 2387 Y31).
     Elsewhere,
     /// The `/ByteRange` names bytes this file does not have.
     RangeNotInThisFile,
@@ -1342,6 +1345,11 @@ impl Signature {
     /// §7.2.3's: a CARRIAGE RETURN, a LINE FEED, or the pair. [`Excluded`] says what the *hole* in
     /// a range may hold; this says where the range may stop, and the two together are the whole of
     /// what §12.8.1 asks of a `/ByteRange` without a certificate in hand.
+    ///
+    /// **The marker's bytes are not enough** where the range leaves a tail: the same five bytes
+    /// may sit inside a string of the signed update, so a range stopping short of the file's end
+    /// is also asked whether an update of the file's chain ends there
+    /// (`Signature::an_update_ends_before`, ADR 9038).
     #[must_use]
     pub fn signed_end(&self, file: &FileBytes) -> SignedEnd {
         /// §7.5.5's end-of-file marker.
@@ -1366,11 +1374,37 @@ impl Signature {
         } else if bytes.ends_with(b"\n") || bytes.ends_with(b"\r") {
             bytes = &bytes[..bytes.len().saturating_sub(1)];
         }
-        if bytes.ends_with(MARKER) {
+        if !bytes.ends_with(MARKER) {
+            return SignedEnd::Elsewhere;
+        }
+        if end == file.len() || self.an_update_ends_before(file, end) {
             SignedEnd::AtAnEndOfFileMarker
         } else {
             SignedEnd::Elsewhere
         }
+    }
+
+    /// Whether a cross-reference section of `file`'s chain begins after this signature's value
+    /// and before `end`: the half of §12.8.1's "terminating the incremental update that adds the
+    /// digital signature dictionary" that the marker's bytes cannot say (review 2387 Y31, ADR
+    /// 9038).
+    ///
+    /// §7.5.6 has an update append "the changed and new objects", then "a cross-reference section"
+    /// and "a trailer"; an update's marker therefore follows its section, and the section is one
+    /// the chain from the file's last `startxref` through `/Prev` names. Bytes reading `%%EOF`
+    /// with no such section between the value and them — inside a string, or anywhere else in the
+    /// body of the signed update — terminate nothing. The value is where the last pair of
+    /// `/ByteRange` begins; a range of one pair leaves none out, and any section before `end`
+    /// answers. A chain this reader cannot walk names no section, so such a file's range is
+    /// refused here rather than believed: the one who would gain from the walk failing is whoever
+    /// wrote the unsigned bytes.
+    fn an_update_ends_before(&self, file: &FileBytes, end: usize) -> bool {
+        let after_value = self.byte_range.last().map_or(0, |&(start, _)| {
+            usize::try_from(start).unwrap_or(usize::MAX)
+        });
+        pdf_syntax::xref::sections(file, pdf_syntax::Limits::default())
+            .iter()
+            .any(|section| section.offset >= after_value && section.offset < end)
     }
 
     /// Runs `feed` over every byte `/ByteRange` names, in the order the pairs state them, a
@@ -1562,7 +1596,8 @@ impl Signature {
     }
 
     /// [`Self::trust_for`] under RFC 5280 section 6.1.1's further inputs, and with the issuance
-    /// bound [`trust::PathInputs::revocation_issuance`] places on the revocation material.
+    /// bounds [`trust::PathInputs::revocation_issuance`] and
+    /// [`trust::PathInputs::target_revocation_issuance`] place on the revocation material.
     ///
     /// The caller with inputs of its own is ETSI TS 119 172-4 clause 4.2's validation, whose
     /// REQ-4.2-03 c) constrains the revocation material an EU qualified level rests on
@@ -5185,6 +5220,105 @@ mod tests {
             beyond.signed_end(document.bytes()),
             SignedEnd::RangeNotInThisFile,
             "a range naming a byte the file does not have is refused rather than measured"
+        );
+    }
+
+    /// §12.8.1 ends a signed range at the `%%EOF` "terminating the incremental update that adds
+    /// the digital signature dictionary" (review 2387 Y31, ADR 9038). The planted defect is a
+    /// string after the signature dictionary whose bytes are `%%EOF` and a LINE FEED, with the
+    /// range stopping just after them: the bytes read as the marker and terminate nothing, and the
+    /// rest of the revision — the string's close, the cross-reference section, the trailer — is
+    /// parsed by every reader and under no digest.
+    ///
+    /// The calibration (trap 13) is the same signed revision with an update appended and the
+    /// range at the revision's own marker, which is §12.8.1's shape and stays one.
+    #[test]
+    fn an_end_of_file_marker_inside_a_string_does_not_end_the_signed_revision() {
+        use crate::verdict::binding::{Binding, Unbound};
+        /// Hexadecimal characters reserved for the signature value.
+        const ROOM: usize = 64;
+        let find = |bytes: &[u8], needle: &[u8]| {
+            bytes
+                .windows(needle.len())
+                .position(|window| window == needle)
+                .expect("the builder wrote it")
+        };
+        let signed = |planted: &str, end_of: &dyn Fn(&[u8]) -> usize, appended: &[u8]| {
+            let dictionary = format!(
+                "<< /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                 /ByteRange [0000000000 0000000000 0000000000 0000000000] /Contents <{}> >>",
+                "0".repeat(ROOM)
+            );
+            let mut bytes = document_bytes(&[
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 3 >> >>",
+                "<< /Type /Pages /Count 0 /Kids [] >>",
+                "<< /Unused true >>",
+                "<< /FT /Sig /T (Signature1) /V 5 0 R /Subtype /Widget >>",
+                &dictionary,
+                planted,
+            ]);
+            let end = end_of(&bytes);
+            bytes.extend_from_slice(appended);
+            let open = find(&bytes, b"/Contents <").saturating_add(10);
+            let close = open.saturating_add(ROOM).saturating_add(2);
+            let range = format!(
+                "[{:010} {open:010} {close:010} {:010}]",
+                0,
+                end.saturating_sub(close)
+            );
+            let placeholder = b"[0000000000 0000000000 0000000000 0000000000]";
+            let at = find(&bytes, placeholder);
+            bytes.splice(at..at.saturating_add(placeholder.len()), range.bytes());
+            bytes
+        };
+
+        let planted = signed(
+            "(%%EOF\n)",
+            &|bytes| find(bytes, b"(%%EOF\n").saturating_add(b"(%%EOF\n".len()),
+            b"",
+        );
+        let (document, signature) = only_signature(&planted);
+        assert!(matches!(
+            signature.coverage(document.bytes().len() as u64),
+            Coverage::Unsigned { .. }
+        ));
+        assert_eq!(
+            signature.signed_end(document.bytes()),
+            SignedEnd::Elsewhere,
+            "the marker's bytes inside a string terminate no update"
+        );
+        assert!(!signature.covers_its_revision(document.bytes()));
+        assert_eq!(
+            Binding::of_range(&signature, document.bytes()).range(),
+            Some(&Unbound::StopsInsideARevision),
+            "the verdict withholds the word over the unsigned rest of the revision"
+        );
+
+        // The calibration: an incremental update after the signed revision's own `%%EOF`.
+        let first_section = |bytes: &[u8]| find(bytes, b"xref\n0 7");
+        let honest_end = |bytes: &[u8]| bytes.len();
+        let unappended = signed("(nothing)", &honest_end, b"");
+        let section = first_section(&unappended);
+        let update_at = unappended.len();
+        let update = format!(
+            "3 0 obj\n<< /Later true >>\nendobj\nxref\n3 1\n{update_at:010} 00000 n \ntrailer\n\
+             << /Size 7 /Root 1 0 R /Prev {section} >>\nstartxref\n{}\n%%EOF\n",
+            update_at.saturating_add("3 0 obj\n<< /Later true >>\nendobj\n".len())
+        );
+        let honest = signed("(nothing)", &honest_end, update.as_bytes());
+        let (document, signature) = only_signature(&honest);
+        assert!(matches!(
+            signature.coverage(document.bytes().len() as u64),
+            Coverage::Unsigned { .. }
+        ));
+        assert_eq!(
+            signature.signed_end(document.bytes()),
+            SignedEnd::AtAnEndOfFileMarker,
+            "the signed revision's own marker, with a later update after it"
+        );
+        assert_eq!(
+            Binding::of_range(&signature, document.bytes()).range(),
+            None
         );
     }
 
