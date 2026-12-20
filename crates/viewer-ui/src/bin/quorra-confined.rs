@@ -139,7 +139,7 @@ use winit::window::{Window, WindowId};
 
 use crate::arguments::{Arguments, arguments};
 use crate::device::Device;
-use crate::exchange::{Exchanging, Held, Waiting};
+use crate::exchange::{Exchanging, Held, Waiting, Woken};
 use crate::screen::{Draw, Screen};
 
 /// The one document this window opens; the identity is the host's to choose.
@@ -200,9 +200,13 @@ struct Host {
     opening: Option<viewer_host::Loading<Result<Opened, String>>>,
     /// What the title says about a document still opening past `WARN`, or nothing.
     loading: Option<String>,
-    /// A command still out with the worker past `WARN`, on a thread of its own, until the tick
-    /// that finds it answered (ADR 1827).
+    /// The errand out with the worker on a thread of its own, until the wake or the tick that
+    /// finds it answered (ADRs 1827, 9086).
     exchanging: Option<Exchanging>,
+    /// The serial of the errand started last, which tells its wake from a late one.
+    errand: u64,
+    /// What an errand's thread wakes the loop with; `None` in a test, whose loop is its own ticks.
+    waker: Option<winit::event_loop::EventLoopProxy<Woken>>,
     /// What the reader did while the worker was busy, to be done in order once it answers.
     held: VecDeque<Held>,
     /// What the title says about the command still out, or nothing.
@@ -394,6 +398,8 @@ impl Host {
             opening: None,
             loading: None,
             exchanging: None,
+            errand: 0,
+            waker: None,
             held: VecDeque::new(),
             waiting: None,
             held_for: None,
@@ -445,7 +451,7 @@ impl Host {
     }
 }
 
-impl ApplicationHandler for Host {
+impl ApplicationHandler<Woken> for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -573,6 +579,12 @@ impl ApplicationHandler for Host {
             WindowEvent::RedrawRequested => self.present(),
             _ => {}
         }
+    }
+
+    /// An errand's thread has its answer (`exchange`): taken in now, and what it lets go is done
+    /// in the `about_to_wait` that follows.
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, woken: Woken) {
+        self.woken(woken);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -757,7 +769,10 @@ fn main() {
     let began = Instant::now();
     let mut host = Host::launched_with(arguments(), began);
     host.anticipate();
-    let event_loop = EventLoop::new().expect("an event loop");
+    let event_loop = EventLoop::<Woken>::with_user_event()
+        .build()
+        .expect("an event loop");
+    host.waker = Some(event_loop.create_proxy());
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop.run_app(&mut host).expect("the event loop runs");
 }

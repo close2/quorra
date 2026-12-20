@@ -1,4 +1,4 @@
-//! A command the worker is still performing past `WARN`, and what the window does meanwhile.
+//! What the window asks of its worker, asked on a thread of its own, and what it does meanwhile.
 //!
 //! **Every exchange with the worker blocks the thread that makes it for as long as the document
 //! takes** — `viewer_confined::Confined` says so of itself, and means it: a page that crosses as
@@ -8,12 +8,16 @@
 //! process and draw on a thread of their own, so their loop was never inside a draw; this one's
 //! viewer is a process, and its loop was inside every one.
 //!
-//! **The shape is ADR 1811's, one level further in** (ADR 1827). Each command goes to the worker
-//! on a thread of its own — the [`viewer_host::Loading`] the open already uses — and the window
-//! waits for it no longer than `viewer_host::drawing::WARN`. Every command a launch gate or a drive
-//! sends is answered inside that, and is then handled exactly where and as it was before. A command
-//! still out at `WARN` is left to its thread: the title says what the worker is doing, the window
-//! answers its loop, and `about_to_wait` takes the answer in on the tick that finds it ready.
+//! **So the loop's thread makes no exchange that can interpret a page** (ADRs 1827, 9086). An
+//! errand — a command and the frame and view it leaves, which field a Tab landed in, a keystroke
+//! read against the field's value and sent as its whole, §12.9's path measured — goes to the worker
+//! on a thread of its own (the [`viewer_host::Loading`] the open already uses), the loop goes back
+//! to its events at once, and the thread wakes it with winit's user event when the answer is in
+//! ([`Woken`]). The answer is then handled exactly where and in the order it was when the loop
+//! asked for itself: a command's events, then the frame, then the view. A command still out at
+//! `WARN` is said in the title, from the figure the worker relays. Two requests stay on the loop's
+//! thread, because the worker answers each from what it holds without reading a page: telling it
+//! the loop rests (`read_ahead`) and which route a priced page takes (`route`).
 //!
 //! **What the reader does meanwhile is held, in order, and done once the worker answers.** The
 //! worker is one viewer performing one command at a time (`viewer-core`'s rule 4), so a key cannot
@@ -32,8 +36,8 @@
 
 use std::time::{Duration, Instant};
 
-use viewer_confined::{Confined, ConfinedError};
-use viewer_core::{Command, Event};
+use viewer_confined::{Confined, ConfinedError, Reply};
+use viewer_core::{Command, Event, Query, Viewing};
 use viewer_host::Loading;
 use viewer_host::drawing::WARN;
 use viewer_host::trace::Topic;
@@ -42,9 +46,100 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use crate::Host;
 use crate::arguments::brief;
 
-/// A command out with the worker on a thread of its own: the worker comes back with what it
-/// answered, and with whether the command carried a file a document named (`asking`'s offer).
-pub(crate) type Exchanging = Loading<(Confined, Result<Vec<Event>, ConfinedError>, bool)>;
+/// An errand out with the worker on a thread of its own: the worker comes back with what it
+/// answered.
+pub(crate) type Exchanging = Loading<(Confined, Answer)>;
+
+/// What wakes the loop from a thread of this window's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Woken {
+    /// The errand of this serial has its answer: the thread is returning, so joining it now waits
+    /// only for the return. The serial is what tells a wake for the errand out now from a late one
+    /// for an errand the loop already took in on a tick.
+    Answered(u64),
+}
+
+/// What an errand brought back from the worker.
+#[derive(Debug)]
+pub(crate) enum Answer {
+    /// A command's events, and the frame and view it left where it was answered.
+    Commanded(Commanded),
+    /// Which annotation §12.5.1's focus is on, and the fields on the pages shown where it is one.
+    Focus {
+        /// `Query::Focus`'s answer.
+        focus: Result<Reply, ConfinedError>,
+        /// `Query::Fields`' answer, asked only where something is focused.
+        fields: Option<Vec<viewer_core::FormField>>,
+    },
+    /// §12.9's path measured through this many points.
+    Measured {
+        /// The points the path had when it was asked.
+        points: usize,
+        /// `Query::Measure`'s answer.
+        reply: Result<Reply, ConfinedError>,
+    },
+    /// A keystroke left the field's value as it was, so nothing was sent.
+    Unchanged,
+}
+
+/// A command's answer: its events, whether it carried a file a document named (`asking`'s offer),
+/// and what the view shows after it.
+#[derive(Debug)]
+pub(crate) struct Commanded {
+    /// The command's events, or the worker's refusal.
+    pub(crate) answered: Result<Vec<Event>, ConfinedError>,
+    /// Whether the command carried an offer, which lives for this one command (ADR 2040).
+    pub(crate) offering: bool,
+    /// The frame and the view, asked only where the command was answered.
+    pub(crate) shown: Option<Shown>,
+}
+
+/// The frame a command left and where the reader is looking, asked behind it on the errand's
+/// thread.
+#[derive(Debug)]
+pub(crate) struct Shown {
+    /// `Query::Frame`'s answer.
+    pub(crate) frame: Result<Reply, ConfinedError>,
+    /// From the command's sending to the frame's arrival, which prices the device's route (ADR
+    /// 2017): taken on the thread, so the loop's own turn is not counted in it.
+    pub(crate) crossed_in: Duration,
+    /// `Query::View`'s answer, asked only beside a frame. A refusal here is deliberately not a
+    /// death: the frame has crossed, and the next command finds a worker that will not answer.
+    pub(crate) view: Option<Viewing>,
+}
+
+/// Sends `command` and asks for the frame and view it leaves: the errand of every command.
+pub(crate) fn commanded(confined: &mut Confined, command: &Command, sent: Instant) -> Commanded {
+    let offering = matches!(
+        command,
+        Command::Supply { bytes: Some(_), .. } | Command::Open { .. }
+    );
+    let answered = confined.handle(command);
+    let shown = answered.is_ok().then(|| shown(confined, sent));
+    Commanded {
+        answered,
+        offering,
+        shown,
+    }
+}
+
+/// Asks the frame and, beside a frame, the view.
+fn shown(confined: &mut Confined, sent: Instant) -> Shown {
+    let frame = confined.query(Query::Frame);
+    let crossed_in = sent.elapsed();
+    let view = match &frame {
+        Ok(Reply::Frame(_)) => match confined.query(Query::View) {
+            Ok(Reply::View(view)) => Some(view),
+            _ => None,
+        },
+        _ => None,
+    };
+    Shown {
+        frame,
+        crossed_in,
+        view,
+    }
+}
 
 /// What the window took while the worker was busy, to be done once it answers.
 #[derive(Debug)]
@@ -172,8 +267,8 @@ impl Host {
         }
     }
 
-    /// Sends one command to the worker on a thread of its own, and waits for it no longer than
-    /// `WARN`.
+    /// Sends one command to the worker on a thread of its own, with the frame and view it leaves
+    /// asked behind it there, and goes back to the loop at once.
     pub(crate) fn send(&mut self, command: Command) {
         if self.trace.on(Topic::Events) {
             match self.held_for.take() {
@@ -186,33 +281,46 @@ impl Host {
                     .say(Topic::Events, format_args!("-> {}", brief(&command))),
             }
         }
+        if self.confined.is_none() {
+            return;
+        }
+        let sent = Instant::now();
+        self.sent = Some(sent);
+        self.start(move |confined| Answer::Commanded(commanded(confined, &command, sent)));
+    }
+
+    /// Starts `errand` with the worker on a thread of its own, which wakes the loop when the answer
+    /// is in. Nothing is started where there is no worker to ask: a stopped window, or one whose
+    /// worker is out on another errand, which the callers hold behind it.
+    pub(crate) fn start(&mut self, errand: impl FnOnce(&mut Confined) -> Answer + Send + 'static) {
         let Some(mut confined) = self.confined.take() else {
             return;
         };
-        self.sent = Some(Instant::now());
-        // An offer lives for the one command that carries it: a supply with bytes, or the open
-        // that is §7.6.4.1's next attempt at one (ADR 2040).
-        let offering = matches!(
-            command,
-            Command::Supply { bytes: Some(_), .. } | Command::Open { .. }
-        );
-        let exchanging: Exchanging = Loading::start_reporting(move |progress| {
-            // The worker relays how far a page has got inside the exchange, whatever the command
+        self.errand = self.errand.wrapping_add(1);
+        let (serial, waker) = (self.errand, self.waker.clone());
+        self.exchanging = Some(Loading::start_reporting(move |progress| {
+            // The worker relays how far a page has got inside the exchange, whatever the errand
             // (ADR 1811); this thread is the one waiting on it now.
             confined.report_progress_to(progress);
-            let answered = confined.handle(&command);
-            (confined, answered, offering)
-        });
-        if exchanging.wait() {
-            self.answered(exchanging);
+            let answer = errand(&mut confined);
+            if let Some(waker) = waker {
+                // A loop that has closed has nobody to wake.
+                let _ = waker.send_event(Woken::Answered(serial));
+            }
+            (confined, answer)
+        }));
+    }
+
+    /// The loop was woken by an errand's thread: the errand out now is taken in where the wake is
+    /// its own, and a late wake for one already taken in on a tick is nothing.
+    pub(crate) fn woken(&mut self, woken: Woken) {
+        let Woken::Answered(serial) = woken;
+        if serial != self.errand {
             return;
         }
-        self.trace.say(
-            Topic::Events,
-            format_args!("the worker is still performing it past the warning"),
-        );
-        self.exchanging = Some(exchanging);
-        self.mind_the_exchange();
+        if let Some(exchanging) = self.exchanging.take() {
+            self.answered(exchanging);
+        }
     }
 
     /// Tells the worker the loop rests, once per command answered, so that it reads the page
@@ -242,34 +350,46 @@ impl Host {
         }
     }
 
-    /// Takes in what the worker answered: its events, then the frame the view now shows.
+    /// Takes in what the worker answered: a command's events, then the frame the view now shows;
+    /// which field the keyboard is in; a measured path.
     pub(crate) fn answered(&mut self, exchanging: Exchanging) {
         if self.waiting.take().is_some() {
             self.retitle();
         }
-        let Ok((confined, answered, offering)) = exchanging.join() else {
+        let Ok((confined, answer)) = exchanging.join() else {
             self.stop("the thread performing a command in the worker panicked".to_owned());
             return;
         };
         if self.stopped.is_some() {
-            // The reader ended this worker while the command was out. Dropping the handle reaps
+            // The reader ended this worker while the errand was out. Dropping the handle reaps
             // the process, which `stop` explains.
             drop(confined);
             return;
         }
         self.confined = Some(confined);
-        self.ahead_of_the_held(|host| match answered {
-            Ok(events) => {
-                for event in events {
-                    host.event(event);
+        match answer {
+            Answer::Commanded(Commanded {
+                answered,
+                offering,
+                shown,
+            }) => self.ahead_of_the_held(|host| match answered {
+                Ok(events) => {
+                    for event in events {
+                        host.event(event);
+                    }
+                    if offering {
+                        host.supplied();
+                    }
+                    if let Some(shown) = shown {
+                        host.take_frame(shown);
+                    }
                 }
-                if offering {
-                    host.supplied();
-                }
-                host.pull_frame();
-            }
-            Err(problem) => host.died(&problem),
-        });
+                Err(problem) => host.died(&problem),
+            }),
+            Answer::Focus { focus, fields } => self.focused(focus, fields),
+            Answer::Measured { points, reply } => Self::measured(points, reply),
+            Answer::Unchanged => {}
+        }
     }
 
     /// Runs `work` with what the reader did meanwhile set aside, so that whatever `work` asks of
@@ -339,6 +459,12 @@ impl Host {
         let Some(reading) = exchanging.showing() else {
             return;
         };
+        if self.waiting.is_none() {
+            self.trace.say(
+                Topic::Events,
+                format_args!("the worker is still performing it past the warning"),
+            );
+        }
         let waiting = match reading.fraction() {
             Some(fraction) if fraction < 1.0 => {
                 let sentence = viewer_host::loading::reading(reading);
@@ -393,7 +519,7 @@ mod tests {
     use viewer_core::{Command, PageTarget};
     use winit::keyboard::{Key, NamedKey};
 
-    use super::Held;
+    use super::{Held, Woken};
     use crate::Host;
 
     /// A host with no window and no worker, as `tests::a_host` builds it.
@@ -498,5 +624,123 @@ mod tests {
         let held: Vec<String> = host.held.iter().map(|held| format!("{held:?}")).collect();
         assert!(held[0].contains("First"), "{held:?}");
         assert!(held[1].contains("ArrowRight"), "{held:?}");
+    }
+
+    /// Two pages, each its own size, written with a cross-reference table whose offsets are
+    /// counted rather than typed (§7.5.4), so that the worker reads it without repair.
+    fn two_pages() -> Vec<u8> {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
+        ];
+        let mut file = b"%PDF-2.0\n".to_vec();
+        let mut offsets = Vec::new();
+        for (number, object) in (1..).zip(objects) {
+            offsets.push(file.len());
+            file.extend_from_slice(format!("{number} 0 obj\n{object}\nendobj\n").as_bytes());
+        }
+        let table = file.len();
+        // The free entry for object 0 and one per object (§7.5.4).
+        let size = objects.len().saturating_add(1);
+        file.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for offset in offsets {
+            file.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        file.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n")
+                .as_bytes(),
+        );
+        file
+    }
+
+    /// A host holding a real confined worker with [`two_pages`] open in it, each errand taken
+    /// in as its wake would.
+    fn opened() -> Host {
+        let mut host = a_host();
+        host.confined = Some(crate::start_worker(&host.canceller, false).expect(
+            "`pdf-view-worker` is built beside the tests: cargo build -p viewer-confined --bins",
+        ));
+        host.send(Command::Resize {
+            width: 300,
+            height: 400,
+            scale: 1.0,
+        });
+        land(&mut host);
+        host.send(Command::Open {
+            id: crate::DOCUMENT,
+            bytes: two_pages().into(),
+            password: None,
+            fragment: None,
+        });
+        land(&mut host);
+        assert!(host.stopped.is_none(), "{:?}", host.stopped);
+        host
+    }
+
+    /// The wake of the errand out now, as its thread sends it.
+    fn land(host: &mut Host) {
+        let errand = host.errand;
+        host.woken(Woken::Answered(errand));
+    }
+
+    /// A page turn leaves the loop at once — the worker is out with the command when `send`
+    /// returns — and the wake takes the turn's events, frame and view in. The behaviour this
+    /// replaces waited up to `WARN` inside `send` and then asked the frame and the view on the
+    /// loop's thread, so the discriminating assertion is the first: the worker is still out.
+    #[test]
+    fn a_page_turn_leaves_the_loop_at_once_and_its_wake_takes_the_view_in() {
+        let mut host = opened();
+        host.send(Command::GoTo(PageTarget::Next));
+        assert!(
+            host.busy() && host.confined.is_none(),
+            "the loop came back with the worker out on the turn"
+        );
+        // A late wake, for the errand before, takes nothing in.
+        host.woken(Woken::Answered(host.errand.wrapping_sub(1)));
+        assert!(host.busy(), "a late wake joined the errand out now");
+        land(&mut host);
+        assert!(!host.busy() && host.stopped.is_none(), "{:?}", host.stopped);
+        assert_eq!(host.page, 1, "the turn's events were taken in");
+        // The view asked beside the frame on the errand's thread is where a restart goes back to.
+        host.died(&viewer_confined::ConfinedError::WorkerDied {
+            detail: "a test's".to_owned(),
+        });
+        assert_eq!(host.resume.map(|reopen| reopen.view.page), Some(1));
+    }
+
+    /// Escape while a turn is out ends the worker at once, and the errand's answer, when it
+    /// comes, is dropped with the worker rather than taken in.
+    #[test]
+    fn an_answer_that_lands_after_the_abort_is_dropped() {
+        let mut host = opened();
+        host.send(Command::GoTo(PageTarget::Next));
+        host.press(&Key::Named(NamedKey::Escape));
+        assert!(
+            host.stopped.is_some(),
+            "the abort did not wait for the turn"
+        );
+        land(&mut host);
+        assert!(host.confined.is_none() && !host.busy());
+        assert_eq!(host.page, 0, "nothing of the turn was taken in");
+    }
+
+    /// A Tab's question waits behind the move, and the field it lands in is asked on the errand's
+    /// thread: a page without fields answers that nothing is typed into.
+    #[test]
+    fn a_tab_s_focus_is_asked_behind_the_move() {
+        let mut host = opened();
+        host.press(&Key::Named(NamedKey::Tab));
+        assert!(
+            host.held.iter().any(|held| matches!(held, Held::Focus)),
+            "{:?}",
+            host.held
+        );
+        land(&mut host);
+        host.release_held();
+        assert!(host.busy(), "the focus went out as an errand of its own");
+        land(&mut host);
+        assert!(host.typing.is_none() && host.stopped.is_none());
     }
 }

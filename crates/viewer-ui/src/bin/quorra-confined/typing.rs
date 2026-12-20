@@ -15,13 +15,39 @@
 //! And §12.9's measuring, which `m` turns on as in the other three windows: a press is a point, and
 //! what the worker makes of the path — §12.10's position among it (ADR 1593) — is printed.
 
-use viewer_confined::Reply;
+use std::time::Instant;
+
+use viewer_confined::{ConfinedError, Reply};
 use viewer_core::{Command, Edit, Entered, FocusMove, FormField, Query};
 use viewer_host::form::{ControlKind, control_kind};
+use viewer_host::trace::Topic;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::Host;
-use crate::exchange::Held;
+use crate::arguments::brief;
+use crate::exchange::{Answer, Held, commanded};
+
+/// What a keystroke does to a field's value, applied on the errand's thread to the value read there.
+enum Keystroke {
+    /// Backspace: the last character taken back.
+    Backspace,
+    /// A character, or Space's.
+    Append(String),
+}
+
+impl Keystroke {
+    /// The value after this keystroke.
+    fn applied_to(&self, current: &str) -> String {
+        match self {
+            Self::Backspace => {
+                let mut shorter = current.to_owned();
+                shorter.pop();
+                shorter
+            }
+            Self::Append(text) => format!("{current}{text}"),
+        }
+    }
+}
 
 /// What a key did while this window was asked about a field.
 pub(crate) enum Typed {
@@ -66,8 +92,7 @@ impl Host {
             // typing is the surprise this state exists to prevent.
             return Typed::Taken;
         }
-        let current = self.value_of(&field).unwrap_or_default();
-        let next = match key {
+        let keystroke = match key {
             // Escape abandons what was typed, XFA 3.3 page 402's example of a value "not
             // committed", and gives the keyboard back to the page; the page's own Escape is the
             // abort, and a person leaving a field has not asked to end the worker (ADR 2756).
@@ -88,27 +113,70 @@ impl Host {
                 eprintln!("note: the keyboard is back on the page");
                 return Typed::Taken;
             }
-            Key::Named(NamedKey::Backspace) => {
-                let mut shorter = current.clone();
-                shorter.pop();
-                shorter
-            }
-            Key::Named(NamedKey::Space) => format!("{current} "),
-            Key::Character(text) if !text.is_empty() => format!("{current}{text}"),
+            Key::Named(NamedKey::Backspace) => Keystroke::Backspace,
+            Key::Named(NamedKey::Space) => Keystroke::Append(" ".to_owned()),
+            Key::Character(text) if !text.is_empty() => Keystroke::Append((*text).to_owned()),
             _ => return Typed::Taken,
         };
-        if next != current {
-            self.dispatch(Command::Edit(Edit::SetField {
-                field,
-                value: Entered::Text(next),
-            }));
-        }
+        self.type_into(field, keystroke);
         Typed::Taken
     }
 
-    /// Asks which field the keyboard is in after a Tab, and says so where it is one to type into.
+    /// Reads the field's value from the worker and sends it whole with the keystroke applied, on
+    /// the errand's thread (`exchange`): the read and the send are one errand, so no other command
+    /// comes between the value read and the value written.
+    fn type_into(&mut self, field: pdf_model::view::QualifiedName, keystroke: Keystroke) {
+        if self.confined.is_none() {
+            return;
+        }
+        let (trace, sent) = (self.trace, Instant::now());
+        self.sent = Some(sent);
+        self.start(move |confined| {
+            let current = match confined.query(Query::Fields) {
+                Ok(Reply::Fields(fields)) => fields
+                    .into_iter()
+                    .find(|shown| shown.name.qualified == field)
+                    .and_then(|shown| shown.value)
+                    .map(|value| value.text),
+                _ => None,
+            }
+            .unwrap_or_default();
+            let next = keystroke.applied_to(&current);
+            if next == current {
+                return Answer::Unchanged;
+            }
+            let command = Command::Edit(Edit::SetField {
+                field,
+                value: Entered::Text(next),
+            });
+            trace.say(Topic::Events, format_args!("-> {}", brief(&command)));
+            Answer::Commanded(commanded(confined, &command, sent))
+        });
+    }
+
+    /// Asks which field the keyboard is in after a Tab, on the errand's thread (`exchange`);
+    /// [`Self::focused`] takes the answer in.
     pub(crate) fn ask_the_focus(&mut self) {
-        self.typing = self.focused_text_field();
+        self.start(|confined| {
+            let focus = confined.query(Query::Focus);
+            let fields = match &focus {
+                Ok(Reply::Focus { .. }) => match confined.query(Query::Fields) {
+                    Ok(Reply::Fields(fields)) => Some(fields),
+                    _ => None,
+                },
+                _ => None,
+            };
+            Answer::Focus { focus, fields }
+        });
+    }
+
+    /// Takes in which field the keyboard is in, and says so where it is one to type into.
+    pub(crate) fn focused(
+        &mut self,
+        focus: Result<Reply, ConfinedError>,
+        fields: Option<Vec<FormField>>,
+    ) {
+        self.typing = self.focused_text_field(focus, fields);
         if let Some(field) = &self.typing {
             eprintln!("note: typing into the field {field}");
         }
@@ -120,9 +188,12 @@ impl Host {
     /// A multiline field, a password field — whose value answers as bullets, so a keystroke read
     /// back would append to the bullets (ADR 0247) — a file-select control and a read-only field
     /// are not typed into here, and a note says which.
-    fn focused_text_field(&mut self) -> Option<pdf_model::view::QualifiedName> {
-        let confined = self.confined.as_mut()?;
-        let object = match confined.query(Query::Focus) {
+    fn focused_text_field(
+        &mut self,
+        focus: Result<Reply, ConfinedError>,
+        fields: Option<Vec<FormField>>,
+    ) -> Option<pdf_model::view::QualifiedName> {
+        let object = match focus {
             Ok(Reply::Focus { object, .. }) => object,
             // `Reply::None`: nothing is focused. `Confined::query` refuses any other answer to
             // this question, by name (review 2385's W09).
@@ -132,7 +203,7 @@ impl Host {
                 return None;
             }
         };
-        let field = self.fields()?.into_iter().find(|field| {
+        let field = fields?.into_iter().find(|field| {
             field
                 .widgets
                 .iter()
@@ -161,40 +232,28 @@ impl Host {
         Some(field.name.qualified)
     }
 
-    /// What a field says now, read from the worker.
-    fn value_of(&mut self, name: &pdf_model::view::QualifiedName) -> Option<String> {
-        self.fields()?
-            .into_iter()
-            .find(|field| field.name.qualified == *name)?
-            .value
-            .map(|shown| shown.text)
-    }
-
-    /// The fields on the pages the worker is showing.
-    fn fields(&mut self) -> Option<Vec<FormField>> {
-        match self.confined.as_mut()?.query(Query::Fields) {
-            Ok(Reply::Fields(fields)) => Some(fields),
-            _ => None,
-        }
-    }
-
-    /// A press on the page while measuring is on: one more point, and the sentence the other
-    /// windows say about the path, printed.
+    /// A press on the page while measuring is on: one more point, and the path measured on the
+    /// errand's thread (`exchange`).
     pub(crate) fn measure_at(&mut self) {
         if !self.measuring.point(self.cursor) {
             return;
         }
         let points = self.measuring.points().to_vec();
-        let Some(confined) = self.confined.as_mut() else {
-            return;
-        };
-        let (traced, located) = match confined.query(Query::Measure(&points)) {
+        self.start(move |confined| Answer::Measured {
+            points: points.len(),
+            reply: confined.query(Query::Measure(&points)),
+        });
+    }
+
+    /// The sentence the other windows say about a measured path, printed.
+    pub(crate) fn measured(points: usize, reply: Result<Reply, ConfinedError>) {
+        let (traced, located) = match reply {
             Ok(Reply::Measured { traced, located }) => (Some(*traced), located),
             _ => (None, None),
         };
         eprintln!(
             "note: {}",
-            viewer_host::measuring::said(points.len(), traced.as_ref(), located.as_ref())
+            viewer_host::measuring::said(points, traced.as_ref(), located.as_ref())
         );
     }
 

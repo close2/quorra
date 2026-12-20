@@ -1016,7 +1016,8 @@ pass.
   `Command::View` restore the view the worker produced when one dies (ADR 0737), and the graphics
   device draws its pages on a render thread of the window's own, the CPU thread kept for the
   frames the device refuses and each said in the title (ADRs 0725, 1466), `--cpu` the window with
-  no device. `quorra-gtk --confined` is the same boundary in GTK, for pages, selecting all,
+  no device; every request that can interpret a page goes to the worker as an errand on a thread
+  of its own, which wakes the loop with the answer (ADR 9086). `quorra-gtk --confined` is the same boundary in GTK, for pages, selecting all,
   copying and find — asked through `viewer_host::answering`, the seam every window's decisions now
   take (ADR 5069) — and off by default until the rest of what that window does crosses too (ADRs
   5005, 5006). The three

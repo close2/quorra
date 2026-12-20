@@ -2,27 +2,32 @@
 //!
 //! Methods of [`crate::Host`], which this file continues (ADR 2352).
 
-use std::time::Instant;
-
 use viewer_confined::{Payload, Reply};
-use viewer_core::{Command, Query};
+use viewer_core::Command;
 use viewer_host::trace::Topic;
 
 use crate::device::Presented;
+use crate::exchange::Shown;
 use crate::{Host, Presentation, device, pricing};
 
 impl Host {
-    /// Asks the confined viewer for the frame and hands it to the screen.
-    pub(crate) fn pull_frame(&mut self) {
-        if self.stopped.is_some() {
+    /// Hands the frame a command left to the screen, asked behind the command on its errand's
+    /// thread (`exchange`).
+    ///
+    /// A frame whose command's events sent another command is not taken: that command is out now
+    /// and brings the frame it leaves, and the screen would otherwise show a view already left.
+    pub(crate) fn take_frame(&mut self, shown: Shown) {
+        if self.stopped.is_some() || self.exchanging.is_some() {
             return;
         }
-        let began = self.sent.take().unwrap_or_else(Instant::now);
-        let asked = match self.confined.as_mut() {
-            Some(confined) => confined.query(Query::Frame),
-            None => return,
-        };
-        match asked {
+        // `sent` stays: it is what the rest is told against (ADR 4244), and the price is the
+        // thread's own reading.
+        let Shown {
+            frame,
+            crossed_in,
+            view,
+        } = shown;
+        match frame {
             Ok(Reply::Frame(frames)) => {
                 self.trace.say(
                     Topic::Frames,
@@ -69,9 +74,9 @@ impl Host {
                     self.retitle();
                 }
                 if self.screen.draws_on_the_device() {
-                    let forecasts =
-                        self.pricing
-                            .frame(&frames, began.elapsed(), self.screen.extent());
+                    let forecasts = self
+                        .pricing
+                        .frame(&frames, crossed_in, self.screen.extent());
                     self.route(&forecasts);
                 }
                 self.screen.take(frames, &mut self.drawing);
@@ -81,7 +86,7 @@ impl Host {
                 // recovery that is not working rather than the length of the reading. The view is
                 // *asked for* rather than assembled from what this window sent: `Zoom` and
                 // `Scroll` are relative and the viewer clamps them, so only the viewer knows.
-                if let Some(view) = self.view() {
+                if let Some(view) = view {
                     self.resuming.showing(view);
                 }
                 self.ask_frame();

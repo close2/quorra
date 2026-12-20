@@ -4,8 +4,8 @@
 
 use std::time::Instant;
 
-use viewer_confined::{Canceller, Confined, ConfinedError, Reopen, Reply, Resume};
-use viewer_core::{Command, Query, Viewing};
+use viewer_confined::{Canceller, Confined, ConfinedError, Reopen, Resume};
+use viewer_core::Command;
 use viewer_host::trace::Topic;
 
 use crate::exchange::Held;
@@ -188,8 +188,8 @@ impl Host {
     /// this fails again and `Resuming`'s budget ends it.
     ///
     /// **The view is one command and not three** (ADR 0737): [`Command::View`] states the page,
-    /// the magnification and the offset together, in the values [`Query::View`] answered with,
-    /// which is what makes the restore exact. Replaying a `GoTo`, a `Zoom` and a `Scroll` of the
+    /// the magnification and the offset together, in the values [`viewer_core::Query::View`]
+    /// answered with, which is what makes the restore exact. Replaying a `GoTo`, a `Zoom` and a `Scroll` of the
     /// difference would land near it and would need this window to know which of the three resets
     /// the others.
     pub(crate) fn reopen(&mut self, reopen: Reopen) {
@@ -406,18 +406,5 @@ impl Host {
         }
         self.loading = Some(said);
         self.retitle();
-    }
-
-    /// Where the confined viewer says the reader is looking, or nothing if it cannot say.
-    ///
-    /// A refusal here is deliberately *not* a death: this question is asked beside a frame that
-    /// has already crossed, so a worker that will not answer it will be found by the next command
-    /// — and treating it as a death here would start a worker from inside the frame pull, which is
-    /// exactly the nesting [`Host::resume`] exists to prevent.
-    pub(crate) fn view(&mut self) -> Option<Viewing> {
-        match self.confined.as_mut()?.query(Query::View) {
-            Ok(Reply::View(view)) => Some(view),
-            _ => None,
-        }
     }
 }
