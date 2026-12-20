@@ -319,6 +319,7 @@ impl Viewer {
             controls: &referenced.controls,
             field_flags: &referenced.field_flags,
             fields: &referenced.fields,
+            contents: &referenced.contents,
             values: &referenced.values,
             glyphs: &referenced.glyphs,
         };
@@ -403,9 +404,44 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
         controls,
         field_flags: flags,
         fields,
+        contents: annotation_contents(open, shown),
         values,
         glyphs,
     }
+}
+
+/// Table 166's `/Contents` of each annotation the page's own `/Annots` lists, as this view shows
+/// it: the text a person retyped where they retyped one, else the file's.
+///
+/// §14.9.3 makes the entry the annotation's alternate description (see
+/// `crate::accessibility::finish`). Decoded as §7.9.2.2's text string, its language escapes taken
+/// out. An empty one says nothing and is left out, so an element whose annotation states one is
+/// not named by an empty string over its other names.
+fn annotation_contents(open: &Open, shown: &pdf_model::Page) -> BTreeMap<ObjectId, String> {
+    let mut out = BTreeMap::new();
+    let entry = pdf_model::page_annots(&open.document, &shown.dict);
+    let Some(array) = entry.as_array() else {
+        return out;
+    };
+    for object in array.iter().filter_map(pdf_syntax::Object::as_reference) {
+        let text = if let Some(retyped) = open.view.annotation(object).contents {
+            retyped.to_owned()
+        } else {
+            let stated = open.document.get(object);
+            let Some(dict) = stated.as_dict() else {
+                continue;
+            };
+            let pdf_syntax::Object::String(bytes) = open.document.get_key(dict, "Contents") else {
+                continue;
+            };
+            open.document
+                .text_string(&bytes, pdf_syntax::Site::WholeFile)
+        };
+        if !text.trim().is_empty() {
+            out.insert(object, text);
+        }
+    }
+    out
 }
 
 /// Where a click on each link annotation of the page lands for certain, where its §12.5.6.5
@@ -450,9 +486,9 @@ fn narrowed_links(
     narrowed
 }
 
-/// The six readings [`referenced_objects`] answers with, keyed by the annotation each is about.
+/// The readings [`referenced_objects`] answers with, keyed by the annotation each is about.
 ///
-/// A value rather than a tuple because they are five different facts about one page and a caller
+/// A value rather than a tuple because they are different facts about one page and a caller
 /// reading `.1` would have to remember which; `Default` is the answer for a page whose structure
 /// tree names no object at all, which is nearly every page.
 #[derive(Default)]
@@ -470,6 +506,8 @@ struct Referenced {
     field_flags: BTreeMap<ObjectId, crate::FieldFlags>,
     /// The name §14.9.3 says a user interface shows for each such widget's field (ADR 1394).
     fields: BTreeMap<ObjectId, String>,
+    /// §14.9.3's alternate description of each annotation the page lists ([`annotation_contents`]).
+    contents: BTreeMap<ObjectId, String>,
     /// §12.7.4.3's text for each such widget whose field is a text field or a combo box (ADR 1489).
     values: BTreeMap<ObjectId, pdf_model::view::ShownValue>,
     /// Where §12.7.4.3's layout placed each glyph of those values, in default user space

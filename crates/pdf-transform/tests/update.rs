@@ -1225,3 +1225,37 @@ fn a_label_past_this_reader_s_bound_is_rebuilt_as_its_producer_stated_it() {
         ],
     );
 }
+
+/// A carried page's named destination is said to resolve among this document's names, from the
+/// catalog's `/Dests` dictionary as well as from `/Names`.
+///
+/// ISO 32000-2 §12.3.2.4 defines names for destinations in the catalog's `/Dests` dictionary (PDF
+/// 1.1) and, "alternatively", in the `/Dests` name tree of its `/Names` dictionary (PDF 1.2). An
+/// in-place insertion carries neither, so the incoming page's link `/Dest /intro`
+/// is looked up in the holder, whose own `/intro` names its own page 1. Both homes are the same
+/// namespace, so the warning names the dictionary the incoming document used.
+#[test]
+fn a_carried_link_s_name_is_said_to_resolve_among_this_document_s_names() {
+    let holder = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Dests << /intro [3 0 R /Fit] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+    ]);
+    let incoming = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Dests << /intro [3 0 R /Fit] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest /intro >>",
+    ]);
+    let (_, warnings) = amend(
+        &holder,
+        Edit::InsertPages { from: 1, at: 2 },
+        Some(&incoming),
+    )
+    .expect("inserted");
+    let line = warned(&warnings, "states /Dests");
+    assert!(
+        line.contains("§12.3.2.4") && line.contains("resolved among this document's names"),
+        "{line}"
+    );
+}

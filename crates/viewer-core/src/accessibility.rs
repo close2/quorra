@@ -204,7 +204,10 @@ pub struct AccessibilityNode {
     /// states as the title a person navigating by section would be told (ADR 1405). **A `Form`
     /// element with neither** is named by the field its widget annotation belongs to — Table 226's
     /// `/TU`, else §12.7.4.2's fully qualified name, which is
-    /// [`pdf_model::view::FieldName::shown`]'s order and §14.9.3's `shall` (ADR 1394).
+    /// [`pdf_model::view::FieldName::shown`]'s order and §14.9.3's `shall` (ADR 1394). **An
+    /// element with none of those** that references an annotation is named by the annotation's
+    /// `/Contents`, which §14.9.3 makes "the source for an alternate description" of an annotation
+    /// that displays text.
     pub name: String,
     /// Whether [`Self::name`] is the element's Table 355 `/T` — the producer's title for it —
     /// rather than its own text, a substitution or its field's name.
@@ -2025,10 +2028,34 @@ pub(crate) struct Readback<'a> {
     /// The name §14.9.3 says a user interface shows for each such widget's field: Table 226's
     /// `/TU`, else §12.7.4.2's fully qualified name.
     pub(crate) fields: &'a BTreeMap<ObjectId, String>,
+    /// Table 166's `/Contents` for each annotation of this page that states a non-empty one, or
+    /// the text a person retyped into it: §14.9.3's source of the annotation's alternate
+    /// description.
+    pub(crate) contents: &'a BTreeMap<ObjectId, String>,
     /// §12.7.4.3's text for each such widget whose field is a text field or a combo box.
     pub(crate) values: &'a BTreeMap<ObjectId, pdf_model::view::ShownValue>,
     /// Where §12.7.4.3's layout placed each glyph of those values, in default user space.
     pub(crate) glyphs: &'a BTreeMap<ObjectId, Vec<pdf_model::view::FieldGlyph>>,
+}
+
+/// The name of an element with no text of its own: its title, else the field of a widget it
+/// references, else the `/Contents` of an annotation it references (ADR 1405, ADR 1394, ADR 8911).
+fn named_by_what_it_references(
+    title: Option<String>,
+    objects: &[ObjectId],
+    page: &Readback<'_>,
+) -> Option<String> {
+    title
+        .or_else(|| {
+            objects
+                .iter()
+                .find_map(|object| page.fields.get(object).cloned())
+        })
+        .or_else(|| {
+            objects
+                .iter()
+                .find_map(|object| page.contents.get(object).cloned())
+        })
 }
 
 /// Turns a gathered element into what crosses the boundary.
@@ -2052,20 +2079,19 @@ pub(crate) fn finish(
     // "a text string representing it in human-readable form" and it is stated on the element
     // itself; then the field, because §14.9.3 makes `/TU` the name "used in place of the actual
     // field name when an interactive PDF processor identifies the field in a user-interface", and
-    // a node on this bus is such a place. Neither replaces anything below the element: a title
-    // names a section and its children still say what is in it.
+    // a node on this bus is such a place. Then the annotation's `/Contents`, because §14.9.3
+    // makes it the annotation's description: "For annotation types that normally display text,
+    // the Contents entry of the annotation dictionary shall be used as the source for an
+    // alternate description. For annotation types that do not display text, a Contents entry may
+    // be included to specify an alternate description." It comes after the field, whose name
+    // §14.9.3 makes what an interface identifies a field by, and is read for every subtype
+    // because the second sentence lets any annotation state one. None of these replaces
+    // anything below the element: a title names a section and its children still say what is in
+    // it.
     let unnamed = name.trim().is_empty() && !substituted;
     let titled = unnamed && gathered.title.is_some();
     let name = if unnamed {
-        gathered
-            .title
-            .or_else(|| {
-                gathered
-                    .objects
-                    .iter()
-                    .find_map(|object| page.fields.get(object).cloned())
-            })
-            .unwrap_or(name)
+        named_by_what_it_references(gathered.title, &gathered.objects, page).unwrap_or(name)
     } else {
         name
     };

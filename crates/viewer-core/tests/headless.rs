@@ -11806,3 +11806,37 @@ fn a_links_click_place_is_its_first_quadrilateral_not_the_elements_place() {
         "the element's middle, {middle}, is between the lines: that is why it is not the target"
     );
 }
+
+/// An `Annot` element whose annotation displays text is named by that annotation's `/Contents`.
+///
+/// ISO 32000-2 §14.9.3: "For annotation types that normally display text, the Contents entry of
+/// the annotation dictionary shall be used as the source for an alternate description." A `Text`
+/// annotation contributes no text of its own to the page, so without the entry the element has
+/// nothing to be named by; the `Square` beside it states no `/Contents` and stays unnamed.
+#[test]
+fn an_annotation_element_is_named_by_the_annotation_s_contents() {
+    let body = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R \
+         /MarkInfo << /Marked true >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Annots [7 0 R 8 0 R] \
+         /StructParents 0 >>\nendobj\n\
+         4 0 obj\n<< /Type /StructTreeRoot /K [5 0 R 6 0 R] >>\nendobj\n\
+         5 0 obj\n<< /Type /StructElem /S /Annot /P 4 0 R /Pg 3 0 R \
+         /K << /Type /OBJR /Obj 7 0 R >> >>\nendobj\n\
+         6 0 obj\n<< /Type /StructElem /S /Annot /P 4 0 R /Pg 3 0 R \
+         /K << /Type /OBJR /Obj 8 0 R >> >>\nendobj\n\
+         7 0 obj\n<< /Type /Annot /Subtype /Text /Rect [20 20 40 40] /Contents (Check the totals) \
+         /StructParent 1 /P 3 0 R >>\nendobj\n\
+         8 0 obj\n<< /Type /Annot /Subtype /Square /Rect [100 20 140 60] /StructParent 2 \
+         /P 3 0 R >>\nendobj\n";
+    let viewer = open_600_by_200(assemble(body));
+    let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+        panic!("the query always answers");
+    };
+    let names: Vec<String> = pages
+        .iter()
+        .flat_map(|page| page.nodes.iter())
+        .map(|node| node.name.trim().to_owned())
+        .collect();
+    assert_eq!(names, ["Check the totals", ""], "{names:?}");
+}

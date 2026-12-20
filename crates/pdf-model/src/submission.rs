@@ -236,6 +236,9 @@ struct Entry {
     /// The file this entry carries, where §12.7.5.3's `FileSelect` makes it a file-select
     /// control and this document holds the file it names.
     file: Option<SelectedFile>,
+    /// Table 228's `/RV`, the rich text string of `value`, where the field states one that
+    /// [`stated_rich`] lets travel beside it.
+    rich: Option<String>,
 }
 
 /// §12.7.5.3's file-select control, with the file the field's value names.
@@ -951,6 +954,7 @@ fn chosen(
                     name: name.clone(),
                     value: None,
                     file: None,
+                    rich: None,
                 });
             }
             continue;
@@ -961,14 +965,70 @@ fn chosen(
             continue;
         }
         let widgets = table.get(name).map_or(&[][..], Vec::as_slice);
+        let rich = stated_rich(document, dict, &value, shown, owed);
         chosen.entries.push(Entry {
             name: name.clone(),
             value: Some(exported(document, view, widgets, &field, value)),
             file: None,
+            rich,
         });
     }
 
     chosen
+}
+
+/// The field's Table 228 `/RV`, where it may travel beside `value`.
+///
+/// Table 249 gives an FDF field dictionary the same `/RV`, "\[a] rich text string", and §12.7.8.3.2
+/// has importing a field replace "the corresponding entries in the field with the same fully
+/// qualified name in the target document"; XFDF 3.0's *The value and value-richtext elements in
+/// fields* (page 31) maps `<value-richtext>` onto the same entry. So a field's formatting crosses
+/// either format only if it is written here, and the importers already read it back.
+///
+/// **It travels only where it is still the value's.** Table 231 bit 26 makes the rich text
+/// string the value's formatted text, and a person's edit replaces `/V` and leaves the `/RV` the
+/// file stated: sending that `/RV` would replace the target's with formatting of text the field no
+/// longer holds. The comparison is the one the layout uses (`rich_text::same_characters`, ADR
+/// 1635). A string that is not well formed is not sent either, because XFDF carries the markup as
+/// elements and a reading that had to repair it does not know what it says. Each case is said in
+/// `owed`. `/RV` is local to the terminal field (§12.7.4.1, ADR 2979), so it is read through
+/// [`crate::inheritance::Inherited`].
+fn stated_rich(
+    document: &Document,
+    widget: &Dictionary,
+    value: &Object,
+    shown: &str,
+    owed: &mut Vec<String>,
+) -> Option<String> {
+    let stated = crate::inheritance::Inherited::of(document, widget).get(document, "RV");
+    if stated.is_null() {
+        return None;
+    }
+    let plain = text_of(value)?;
+    let Some(markup) = crate::variable_text::value_text(document, &stated) else {
+        owed.push(format!(
+            "field {shown}: its /RV is neither the text string nor the text stream Table 228 \
+             requires, so its rich text is not sent"
+        ));
+        return None;
+    };
+    match crate::rich_text::well_formed_characters(&markup) {
+        Some(characters) if crate::rich_text::same_characters(&characters, &plain) => Some(markup),
+        Some(_) => {
+            owed.push(format!(
+                "field {shown}: its /RV, Table 228's rich text string, states other characters \
+                 than the value sent, so the value goes without its formatting"
+            ));
+            None
+        }
+        None => {
+            owed.push(format!(
+                "field {shown}: its /RV is not well-formed rich text, so its formatting is not \
+                 sent"
+            ));
+            None
+        }
+    }
 }
 
 /// A field's value in the terms it is exported in, for every format a submission composes.
@@ -1152,6 +1212,7 @@ fn file_entry(
                 name: name.to_owned(),
                 value: None,
                 file: Some(file),
+                rich: None,
             }),
             // §7.11.1's string form, "just the name of the target file in a standard
             // format". The pathname a person typed is written as typed: §7.11.2's
@@ -1161,6 +1222,7 @@ fn file_entry(
                 name: name.to_owned(),
                 value: Some(Object::String(pathname.into())),
                 file: None,
+                rich: None,
             }),
             Selected::Nothing => {}
         },
@@ -1172,6 +1234,7 @@ fn file_entry(
                 name: name.to_owned(),
                 value: None,
                 file: Some(file),
+                rich: None,
             }),
             // A pathname and no file. Submitting the pathname as the value would be the
             // wrong value under the right name — the clause asks for the contents — so
@@ -1194,6 +1257,7 @@ fn file_entry(
                 name: name.to_owned(),
                 value: None,
                 file: Some(file),
+                rich: None,
             }),
             Selected::Elsewhere(pathname) => owed.push(format!(
                 "field {shown}: a file-select control naming {}, a file outside this \
@@ -1797,6 +1861,8 @@ struct Node {
     /// carries the file it names. Written as `/V`, a §7.11.3 specification around §7.11.4's
     /// embedded file stream, in place of the `value` above.
     file: Option<SelectedFile>,
+    /// Table 249's `/RV`, beside `value`, where [`stated_rich`] let it travel.
+    rich: Option<String>,
     /// Whether this node is a field the submission names, as against an ancestor it passes
     /// through on the way to one.
     named: bool,
@@ -1841,6 +1907,12 @@ impl Node {
             ));
         } else if let Some(value) = self.value {
             dict.insert(Name::new(&b"V"[..]), value);
+            if let Some(rich) = self.rich {
+                dict.insert(
+                    Name::new(&b"RV"[..]),
+                    Object::String(pdf_syntax::text_string::encode_text_string(&rich).into()),
+                );
+            }
         }
         if !self.kids.is_empty() {
             dict.insert(
@@ -1992,6 +2064,7 @@ fn tree(entries: &[Entry], owed: &mut Vec<String>) -> Node {
         }
         node.named = true;
         node.value.clone_from(&entry.value);
+        node.rich.clone_from(&entry.rich);
         node.file = entry.file.as_ref().map(|file| SelectedFile {
             name: file.name.clone(),
             media_type: file.media_type.clone(),
@@ -2070,11 +2143,20 @@ fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out:
     } else if let Some(value) = node.value {
         match values_of(&value) {
             Some(texts) => {
+                let single = texts.len() == 1;
                 for text in texts {
                     out.push_str(&pad);
                     out.push_str("  <value>");
                     crate::xfdf::escape(&text, false, out);
                     out.push_str("</value>\n");
+                }
+                // The content model's `(value? & value-richtext?)`: one value, and its rich text
+                // beside it as the markup it is.
+                if let Some(rich) = node.rich.as_deref().filter(|_| single) {
+                    out.push_str(&pad);
+                    out.push_str("  <value-richtext>");
+                    out.push_str(without_declaration(rich));
+                    out.push_str("</value-richtext>\n");
                 }
             }
             // A signature's `/V` is a dictionary, and XFDF 3.0's `value` element says "Signature
@@ -2091,6 +2173,26 @@ fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out:
     }
     out.push_str(&pad);
     out.push_str("</field>\n");
+}
+
+/// A rich text string without the XML declaration it may open with.
+///
+/// XML 1.0 section 2.8 allows a declaration only at the very start of a document, and a
+/// `<value-richtext>` is in the middle of one; what the element holds is the string's `<body>`,
+/// which XFDF 3.0's *value-richtext* (page 36) describes as its content.
+fn without_declaration(rich: &str) -> &str {
+    let trimmed = rich.trim_start();
+    if trimmed.starts_with("<?xml")
+        && let Some(end) = trimmed.find("?>")
+    {
+        // not a repair: `end` is where "?>" begins, found in this same string, so the slice
+        // after it is within the string; `get` answers `None` for nothing that can happen here.
+        return trimmed
+            .get(end.saturating_add(2)..)
+            .unwrap_or(trimmed)
+            .trim_start();
+    }
+    rich
 }
 
 /// A field value as the `<value>` elements XFDF writes for it: one for a string or a name, one for

@@ -1212,16 +1212,34 @@ fn raise_version(
 /// 0821's clause-by-clause derivation). An update is not building one, so what the incoming
 /// document says about its pages at the document level does not come with them — and trap 5's
 /// rule is that this is said out loud rather than discovered.
-const NOT_CARRIED: [(&str, &str); 5] = [
-    ("AcroForm", "§12.7's interactive form"),
-    ("OCProperties", "§8.11's optional content configuration"),
-    ("Outlines", "§12.3.3's outline"),
+///
+/// §12.3.2.4 gives named destinations two homes, the catalog's `/Dests` dictionary and the
+/// `/Dests` tree in `/Names`, and either one is a namespace a carried link or action keeps
+/// pointing into by name. Once the page is in this document that name is looked up among *this*
+/// document's destinations, so it may lead to one of this document's pages or to nothing, and
+/// the third column says so for both homes alike.
+const NOT_CARRIED: [(&str, &str, &str); 6] = [
+    ("AcroForm", "§12.7's interactive form", ""),
+    ("OCProperties", "§8.11's optional content configuration", ""),
+    ("Outlines", "§12.3.3's outline", ""),
     (
         "Names",
         "§7.9.6's name trees, including its named destinations",
+        NAMES_RESOLVE_HERE,
     ),
-    ("StructTreeRoot", "§14.7's structure tree"),
+    (
+        "Dests",
+        "§12.3.2.4's dictionary of named destinations",
+        NAMES_RESOLVE_HERE,
+    ),
+    ("StructTreeRoot", "§14.7's structure tree", ""),
 ];
+
+/// What becomes of a carried link or action that names a destination, for either of §12.3.2.4's
+/// homes of names.
+const NAMES_RESOLVE_HERE: &str = "; a carried link or action that names a destination is \
+                                  resolved among this document's names, which may name another \
+                                  page or none";
 
 /// Refuses a page whose `/Annots` holds a §12.7 widget.
 ///
@@ -2118,7 +2136,7 @@ fn report_losses(
             ),
         });
     }
-    for (key, what) in NOT_CARRIED {
+    for (key, what, then) in NOT_CARRIED {
         if grafted && key == "StructTreeRoot" {
             continue;
         }
@@ -2128,7 +2146,7 @@ fn report_losses(
                 page: None,
                 detail: format!(
                     "source {from} states /{key}, and {what} is not carried by an in-place \
-                     insertion: the pages arrive without it"
+                     insertion: the pages arrive without it{then}"
                 ),
             });
         }

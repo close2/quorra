@@ -1387,3 +1387,70 @@ fn a_required_field_with_no_value_is_named_when_the_form_is_exported() {
         "the flag with no value is the one named: {named:?}"
     );
 }
+
+/// Two text fields, each with Table 231 bit 26 set and a Table 228 `/RV`: `rich`'s states the
+/// characters of its `/V`, `stale`'s states others.
+fn rich_text_form() -> Document {
+    let source = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>\n\
+         endobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> \
+         /Annots [4 0 R 5 0 R] >>\nendobj\n\
+         4 0 obj\n<< /Type /Annot /Subtype /Widget /Rect [20 40 180 100] /F 4 /FT /Tx \
+         /Ff 33554432 /T (rich) /V (bold) /RV (<?xml version=\"1.0\"?><body><b>bold</b></body>) \
+         /DA (/Helv 12 Tf 0 g) >>\nendobj\n\
+         5 0 obj\n<< /Type /Annot /Subtype /Widget /Rect [20 120 180 180] /F 4 /FT /Tx \
+         /Ff 33554432 /T (stale) /V (typed over) /RV (<body><b>bold</b></body>) \
+         /DA (/Helv 12 Tf 0 g) >>\nendobj\n";
+    Document::open(pdf_syntax::FileBytes::from(assembled(source))).expect("the fixture parses")
+}
+
+/// A field's rich text value travels in both forms-data formats, and comes back.
+///
+/// Table 249 gives an FDF field the `/RV` of Table 228, "(Optional; PDF 1.5) A rich text string",
+/// and XFDF 3.0's *The value and value-richtext elements in fields* (page 31) maps
+/// `<value-richtext>` onto it; the importers read both, so the assertion is a round trip. A `/RV`
+/// whose characters are not the value's (Table 231 bit 26: the rich text string is the value's
+/// text) is not sent, and that is said.
+#[test]
+fn a_rich_text_field_exports_its_rv() {
+    let document = rich_text_form();
+    let view = ViewState::of(&document);
+    let rich_of = |fields: &[pdf_model::forms_data::FdfField], name: &str| {
+        fields
+            .iter()
+            .find(|field| field.name == name)
+            .and_then(|field| field.rich_value.clone())
+    };
+
+    let fdf = compose(&document, &view, &action(0, ""), None).expect("the composition succeeds");
+    let read = fdf_data(&fdf);
+    assert_eq!(
+        rich_of(&read.fields, "rich").as_deref(),
+        Some("<?xml version=\"1.0\"?><body><b>bold</b></body>"),
+        "FDF carries the string itself"
+    );
+    assert_eq!(rich_of(&read.fields, "stale"), None);
+    assert!(
+        fdf.owed
+            .iter()
+            .any(|line| line.contains("field stale") && line.contains("/RV")),
+        "{:?}",
+        fdf.owed
+    );
+
+    let xfdf = compose(&document, &view, &action(32, ""), None).expect("the composition succeeds");
+    let written = body(&xfdf);
+    assert!(
+        written.contains(
+            "<value>bold</value>\n      <value-richtext><body><b>bold</b></body></value-richtext>"
+        ),
+        "the value and its markup, the declaration left out: {written}"
+    );
+    let read = pdf_model::xfdf::read(&xfdf.body).expect("what this program wrote is XFDF");
+    assert_eq!(
+        rich_of(&read.fields, "rich").as_deref(),
+        Some("<body><b>bold</b></body>")
+    );
+    assert_eq!(rich_of(&read.fields, "stale"), None);
+}
