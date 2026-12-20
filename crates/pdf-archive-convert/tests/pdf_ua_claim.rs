@@ -11,11 +11,11 @@
               prints each operation's verdict"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use pdf_archive::{Flavour, Level, Target};
-use pdf_archive_convert::{ArchivePlan, Authorisations, Clock, FormAnswers};
+use pdf_archive_convert::{ArchivePlan, Authorisations, Clock, FormAnswers, Rewrite};
 use pdf_model::pdfua::{self, Claim, Settlement, Unshown};
 use pdf_model::xmp::Xmp;
 use pdf_syntax::Document;
@@ -94,6 +94,39 @@ fn run(bytes: &[u8], plan: &ArchivePlan, second: bool) -> Result<(Report, Output
     )?
     .report;
     Ok((report, sinks.into_outputs()))
+}
+
+/// [`run`], with the rewrites the conversion made by the stable words its report names them with,
+/// so that the corpus walk can say which inputs kept the claim across which rewrites.
+fn run_naming_rewrites(
+    bytes: &[u8],
+    plan: &ArchivePlan,
+    second: bool,
+) -> Result<shared::Ran, Refusal> {
+    let mut sources = vec![Source::new(bytes.to_vec())];
+    if second {
+        sources.push(Source::new(bytes.to_vec()));
+    }
+    let borrowed: Vec<&Source> = sources.iter().collect();
+    let sinks = MemorySinks::new();
+    let converted = pdf_archive_convert::convert(
+        plan,
+        &borrowed,
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    )?;
+    let rewrites: BTreeSet<Rewrite> = converted
+        .conversion
+        .decided
+        .iter()
+        .filter_map(|decided| decided.decision.rewrite())
+        .collect();
+    Ok((
+        converted.report,
+        sinks.into_outputs(),
+        rewrites.into_iter().map(Rewrite::word).collect(),
+    ))
 }
 
 /// `doc/todo/81` section 3's gate over both parts' fixtures, through the conversion. The archive
@@ -296,5 +329,5 @@ fn an_archive_to_pdf_a_2_takes_a_part_two_claim() {
 #[ignore = "needs the PDF/UA samples tools/places.sh names PDF_UA_SAMPLES, and veraPDF on PATH"]
 fn every_conversion_over_the_pdf_ua_corpus_keeps_the_claim_or_names_the_loss() {
     require_the_sandbox();
-    shared::walk(&operations(), run, false);
+    shared::walk(&operations(), run_naming_rewrites, false);
 }

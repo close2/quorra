@@ -9,7 +9,7 @@ departures, the tool executor, the appended page, the relocation); what a profil
 carried out at the sites that have code behind the answer.
 Companions: `doc/rfc/0007` (the design), `doc/pdf-a-mitigations.md` (the catalogue: 118
 requirements, four answers each, and the 29 whose honest answer is *none*), `doc/profiles/` (the
-six shipped profiles), `doc/todo/62` (the exemption), `doc/questions/A54`–`A60`.
+shipped profiles), `doc/todo/62` (the exemption), `doc/questions/A54`–`A60`.
 Corpus: the archive corpus walk, `cargo test --profile gates -p pdf-archive-convert --test archive_corpus
 -- --ignored --nocapture` under the heavy-walk lock, prints per target how many documents convert
 by default and with everything authorised, and the ten sites that refuse most.
@@ -95,8 +95,9 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   already `Mechanical` (ADR 1007).
 - **Colour** (`graphics/separations-of-one-name-agree`): **built** as a `supply` —
   `winner = "first" | "most-used"` names which of the file's own definitions of an ink the archive
-  keeps, so every byte written is the producer's (ADR 1188). What is left in this family is
-  `no-overprint-mode-one-under-icc-cmyk`'s `discard`.
+  keeps, so every byte written is the producer's (ADR 1188). `no-overprint-mode-one-under-icc-cmyk`'s
+  `discard` is **built** too (ADR 1978): under `DeviceCMYK` marks it is a press's loss and is written 0,
+  under ICC marks a statement. Nothing is left in this family.
 - **External stream data** (`file-structure/no-external-stream-data`): **built** for the bytes a
   caller can resolve — `crates/pdf-archive-convert/src/external.rs`, ADR 1199. The conversion
   names what it needs in `Conversion::external_data`, `quorra-transform archive
@@ -111,8 +112,16 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   it: a `Mechanical` answer the decision table does not settle by itself is
   `census::Kind::Conditional`, which `--remedy-sites` lists and describes.
 - **Graphics state keys** (`graphics/no-transfer-function-*`, `no-halftone-*`,
-  `second-transfer-function-is-default`, `rendering-intent-*`): a key removed from an `ExtGState`
-  or a halftone dictionary, each a `discard`; at 4f the sampled function may be attached.
+  `second-transfer-function-is-default`, `rendering-intent-*`): **built**. A `/TR` that is `Identity`
+  everywhere is removed as a statement (ADR 1952 section 3); a function is the loss
+  `transfer-function`, written into the output's own `xmpMM:History` before it goes (ADR 1964), and a
+  `/TR2` other than `Default` the same (ADR 1978). `HalftoneName` is the loss `halftone-name` (ADR
+  1965), a halftone type other than 1 or 5 and part 4's `HTO` the loss `halftone` (ADR 2034), part
+  2's `HTP` a statement (ADR 2035); the rendering intent rows are the catalogue's. Both lower-bound
+  profiles answer `transfer-function` with `stop`, on the catalogue entry's argument. What is not
+  built is the `preserve` that `keep-everything`, `no-data-loss` and `state-every-loss` give the
+  transfer-function rows at 4f: the function kept as an attachment, which needs a file format for a
+  function the file states only as PDF objects, and reaches no corpus document at that target.
 - **Annotations** (`printable-and-visible`, `appearance-dictionary-holds-only-normal`): **built** as
   two authorised losses (ADR 1234). The `discard` at the flag site removes the annotation — §12.5.3's
   Table 167 offers no fallback and `doc/pdf-a-conversion-limits.md` section 3.7 makes removal the
@@ -133,8 +142,11 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   configuration refuses that answer by name.
 - **Optional content** (two sites): `/AS` removed is **built** (ADR 1234), a part 2 target's loss
   alone because ISO 19005-4 section 6.10 keeps the key and has a processor ignore it. Configuration
-  names are what is left, and the catalogue's entry makes them a `supply` with the converter as the
-  supplier — a different argument, and one no shipped profile answers yet.
+  names are **built** as a `supply` (ADR 1952): the operator's `name-template` labels a
+  configuration stating no name, and `as-if-printed`, `as-shown`, `keep-everything`, `no-data-loss`
+  and `state-every-loss` answer it. Two
+  configurations stating one name stay refused, because renaming either rewrites text the producer
+  wrote; the veraPDF corpus's one witness at this site is that case.
 - **Embedded files** (four): the media-type `supply` and the `derive` were already built, and the
   `discard` is **built** (ADR 1258) — every reference to the file specification goes, the name tree
   and the `/AF` arrays with it, and the report names each file that left. What is left is appending

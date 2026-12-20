@@ -1391,7 +1391,14 @@ fn a_language_the_person_states_keeps_the_claim() {
 #[ignore = "needs the PDF/UA samples tools/places.sh names PDF_UA_SAMPLES, and veraPDF on PATH"]
 fn every_operation_over_the_pdf_ua_corpus_keeps_the_claim_or_names_the_loss() {
     require_the_sandbox();
-    shared::walk(&operations(), run, true);
+    // A seam verb makes no archival rewrite, so it names none.
+    shared::walk(
+        &operations(),
+        |bytes, plan, second| {
+            run(bytes, plan, second).map(|(report, outputs)| (report, outputs, Vec::new()))
+        },
+        true,
+    );
 }
 
 /// A fixture whose page 1 holds a link to page 2, tagged as ISO 14289-1 section 7.18.5 and ISO

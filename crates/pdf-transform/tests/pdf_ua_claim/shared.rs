@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use pdf_model::pdfua::{self, Claim, Settlement};
+use pdf_model::pdfua::{self, Claim, Settlement, Unshown};
 use pdf_model::xmp::Xmp;
 use pdf_syntax::Document;
 use pdf_transform::{Refusal, Report};
@@ -409,20 +409,46 @@ struct Outcomes {
     refused: BTreeMap<String, Vec<String>>,
     /// (c): anything else, each with what it was.
     third: Vec<String>,
+    /// Each input's outcome and its reason, one line per output or refusal, so that a count that
+    /// moves between two walks can be traced to the inputs that moved.
+    inputs: Vec<String>,
+}
+
+/// What one operation run by the walk returned: its report, its outputs, and the rewrites it made
+/// by the stable words its report names them with, where the operation names any (the archive
+/// conversion does; a seam verb makes none of its own).
+pub(crate) type Ran = (Report, Outputs, Vec<&'static str>);
+
+/// A loss by a short name for the walk's per-input lines: an archival rewrite by its stable word,
+/// a part not met by its findings' count, and anything else by its variant's name. The sentence a
+/// person is told is the report's; a census line needs only enough to group inputs by.
+fn reason(unshown: &Unshown) -> String {
+    match unshown {
+        Unshown::ArchivalRewrite { rewrite, .. } => (*rewrite).to_owned(),
+        Unshown::PartNotMet(shortfall) => {
+            format!("part-not-met ({} unmet)", shortfall.unmet().len())
+        }
+        other => format!("{other:?}")
+            .split(['(', ' ', '{'])
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    }
 }
 
 /// What one operation did with one input, before veraPDF reads what was kept.
 enum Seen {
     /// A refusal, which writes no file and so no claim, and what it said.
     Refused(String, String),
-    /// (b): the identification removed, the loss it was named with, and the input.
-    Named(String, String),
-    /// (c), as it was found.
-    Third(String),
+    /// (b): the identification removed and the loss named: the input and output, and each
+    /// reason by [`reason`].
+    Named(String, Vec<String>),
+    /// (c), as it was found, and the input it was found for.
+    Third(String, String),
     /// An output keeping its claim that our reading finds meeting the part: the part, what it was
-    /// made from, and the file it was written to for veraPDF — written as it is judged, so that
-    /// the walk holds no output's bytes past its own operation.
-    Kept(u32, String, PathBuf),
+    /// made from, the file it was written to for veraPDF — written as it is judged, so that the
+    /// walk holds no output's bytes past its own operation — and the rewrites the operation made.
+    Kept(u32, String, PathBuf, Vec<&'static str>),
 }
 
 /// `doc/todo/81` section 4 step 2: the gate over the PDF/UA corpus.
@@ -447,7 +473,7 @@ enum Seen {
 )]
 pub(crate) fn walk<J: Sync>(
     operations: &[(&'static str, J, bool)],
-    run: impl Fn(&[u8], &J, bool) -> Result<(Report, Outputs), Refusal> + Sync,
+    run: impl Fn(&[u8], &J, bool) -> Result<Ran, Refusal> + Sync,
     with_fresh_copy: bool,
 ) {
     let Some(root) = samples() else {
@@ -542,13 +568,16 @@ pub(crate) fn walk<J: Sync>(
                             Seen::Refused(refusal.to_string(), named.clone()),
                         ));
                     }
-                    Ok((report, outputs)) if outputs.is_empty() => {
+                    Ok((report, outputs, _)) if outputs.is_empty() => {
                         seen.push((
                             *operation,
                             if report.refused.is_empty() {
-                                Seen::Third(format!(
-                                    "{operation} of {named}: wrote nothing and refused nothing"
-                                ))
+                                Seen::Third(
+                                    format!(
+                                        "{operation} of {named}: wrote nothing and refused nothing"
+                                    ),
+                                    named.clone(),
+                                )
                             } else {
                                 Seen::Refused(
                                     report
@@ -564,37 +593,34 @@ pub(crate) fn walk<J: Sync>(
                             },
                         ));
                     }
-                    Ok((report, outputs)) => {
+                    Ok((report, outputs, rewrites)) => {
                         for (name, output) in outputs {
-                            let outcome = match judge(operation, &report, &name, &output) {
-                                Ok(_)
-                                    if report.accessibility.iter().any(|settled| {
-                                        settled.output == name
-                                            && matches!(settled.settlement, Settlement::Kept(_))
-                                    }) =>
-                                {
-                                    Seen::Kept(*part, format!("{named} -> {name}"), keep(&output))
-                                }
-                                Ok(_) => Seen::Named(
-                                    report
-                                        .accessibility
-                                        .iter()
-                                        .filter(|settled| settled.output == name)
-                                        .filter_map(|settled| match &settled.settlement {
-                                            Settlement::Removed { because, .. } => Some(
-                                                because
-                                                    .iter()
-                                                    .map(ToString::to_string)
-                                                    .collect::<Vec<_>>()
-                                                    .join("; "),
-                                            ),
-                                            _ => None,
-                                        })
-                                        .collect::<Vec<_>>()
-                                        .join("; "),
+                            let settled = report
+                                .accessibility
+                                .iter()
+                                .find(|settled| settled.output == name)
+                                .map(|settled| &settled.settlement);
+                            let outcome = match (judge(operation, &report, &name, &output), settled)
+                            {
+                                (Ok(_), Some(Settlement::Kept(_))) => Seen::Kept(
+                                    *part,
+                                    format!("{named} -> {name}"),
+                                    keep(&output),
+                                    rewrites.clone(),
+                                ),
+                                (Ok(_), Some(Settlement::Removed { because, .. })) => Seen::Named(
+                                    format!("{named} -> {name}"),
+                                    because.iter().map(reason).collect(),
+                                ),
+                                (Ok(_), settled) => Seen::Third(
+                                    format!(
+                                        "{operation}: {name}: judged named, settled {settled:?}"
+                                    ),
                                     named.clone(),
                                 ),
-                                Err(failure) => Seen::Third(format!("{failure} ({named})")),
+                                (Err(failure), _) => {
+                                    Seen::Third(format!("{failure} ({named})"), named.clone())
+                                }
                             };
                             seen.push((*operation, outcome));
                         }
@@ -611,10 +637,16 @@ pub(crate) fn walk<J: Sync>(
                             .ok()
                             .map(|read| Claim::of(&read).map(|claim| pdfua::check(&read, &claim)));
                         match unmet {
-                            Some(Some(unmet)) if unmet.is_empty() => {
-                                Seen::Kept(*part, format!("{named} -> fresh copy"), keep(&copy))
-                            }
-                            other => Seen::Third(format!("fresh copy of {named}: {other:?}")),
+                            Some(Some(unmet)) if unmet.is_empty() => Seen::Kept(
+                                *part,
+                                format!("{named} -> fresh copy"),
+                                keep(&copy),
+                                Vec::new(),
+                            ),
+                            other => Seen::Third(
+                                format!("fresh copy of {named}: {other:?}"),
+                                named.clone(),
+                            ),
                         }
                     }
                 };
@@ -627,25 +659,48 @@ pub(crate) fn walk<J: Sync>(
     let seen: Vec<(&'static str, Seen)> = seen.into_iter().flatten().collect();
     // Each kept output goes to veraPDF, the second reader (a) asks for.
     let mut census: BTreeMap<&'static str, Outcomes> = BTreeMap::new();
-    let mut awaiting: Vec<(PathBuf, &'static str, u32, String)> = Vec::new();
+    let mut awaiting: Vec<(PathBuf, &'static str, u32, String, Vec<&'static str>)> = Vec::new();
     for (operation, seen) in seen {
         let tally = census.entry(operation).or_default();
         match seen {
-            Seen::Refused(why, input) => tally.refused.entry(why).or_default().push(input),
-            Seen::Named(why, input) => tally.named.entry(why).or_default().push(input),
-            Seen::Third(what) => tally.third.push(what),
-            Seen::Kept(part, described, file) => awaiting.push((file, operation, part, described)),
+            Seen::Refused(why, input) => {
+                tally.inputs.push(format!("{input}: refused: {why}"));
+                tally.refused.entry(why).or_default().push(input);
+            }
+            Seen::Named(described, because) => {
+                let loss = because.join("; ");
+                tally.inputs.push(format!("{described}: removed: {loss}"));
+                tally.named.entry(loss).or_default().push(described);
+            }
+            Seen::Third(what, input) => {
+                tally.inputs.push(format!("{input}: (c)"));
+                tally.third.push(what);
+            }
+            Seen::Kept(part, described, file, rewrites) => {
+                awaiting.push((file, operation, part, described, rewrites));
+            }
         }
     }
     for part in [1, 2] {
         let files: Vec<PathBuf> = awaiting
             .iter()
-            .filter(|(.., of, _)| *of == part)
+            .filter(|(_, _, of, ..)| *of == part)
             .map(|(file, ..)| file.clone())
             .collect();
         let read = verapdf(flavour(part), &files).expect("veraPDF answered for the inputs");
-        for (file, operation, _, described) in awaiting.iter().filter(|(.., of, _)| *of == part) {
+        for (file, operation, _, described, rewrites) in
+            awaiting.iter().filter(|(_, _, of, ..)| *of == part)
+        {
             let tally = census.entry(operation).or_default();
+            let verdict = match read.get(file).map(Vec::as_slice) {
+                Some([]) => "kept",
+                _ => "(c)",
+            };
+            tally.inputs.push(if rewrites.is_empty() {
+                format!("{described}: {verdict}")
+            } else {
+                format!("{described}: {verdict}, rewrites {}", rewrites.join(", "))
+            });
             match read.get(file).map(Vec::as_slice) {
                 Some([]) => tally.kept += 1,
                 Some(failed) => tally.third.push(format!(
@@ -702,6 +757,14 @@ pub(crate) fn walk<J: Sync>(
             );
         }
         failures.extend(tally.third.iter().cloned());
+    }
+    // Each input's outcome by operation, after the counts, so that the counts read first and a
+    // count that moved can be traced to the inputs that moved.
+    for (operation, tally) in &mut census {
+        tally.inputs.sort();
+        for line in &tally.inputs {
+            println!("pdf-ua-corpus: {operation}: {line}");
+        }
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
