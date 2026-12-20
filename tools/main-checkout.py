@@ -9,7 +9,7 @@ update, an owner's answer no commit holds yet (printed first, and alone under `-
 `tools/batch.sh check` repeats), a fuzz artefact whose defect is fixed, a corpus a campaign found stale, a local edit that
 will stop the fast-forward, an uncommitted question whose `§` the main checkout's own conformance
 run fails on, a patch a dependency's fork has not taken, an upstream report not yet filed, a build
-directory over the hundred-gigabyte rule, an `sccache` cache at its ceiling, the agent's cgroup
+directory over the hundred-gigabyte rule, an `mbx` cache at its budget, the agent's cgroup
 with no task or memory limit that would have held trap 116's incident. This prints one line per
 kind, with its count, and then **the owner's list**: every one of those that has something to do, once,
 numbered in the order a person would do them, each with its command or its file — the counts say what
@@ -408,7 +408,7 @@ def reports(directory):
 
 
 def kib(text):
-    """A size written the way sccache's configuration writes one (`50G`, `512M`), in KiB."""
+    """A size written the way mbx's configuration writes one (`30GiB`, `512M`), in KiB."""
     found = re.fullmatch(r"\s*(\d+)\s*([KMGT]?)i?B?\s*", text or "", re.I)
     if not found:
         return None
@@ -430,14 +430,15 @@ def du_kib(path):
 
 
 def disk(main, owed):
-    """The main checkout's build directory against the hundred-gigabyte rule, and `sccache`'s
-    cache against its ceiling (`doc/environment.md`'s build-directory entry, ADR 1500).
+    """The main checkout's build directory against the hundred-gigabyte rule, and `mbx`'s
+    cache against its budget (`doc/environment.md`'s build-directory entry, ADR 1500, ADR 8990).
 
     The build directory is the one the main checkout's configuration names, else this user's,
     else `target/`; the rule is `MAIN_CHECKOUT_BUILD_RULE_KIB` or a hundred gigabytes. The cache is
-    `SCCACHE_DIR` or the default, its ceiling `SCCACHE_CACHE_SIZE`, the configuration's `size`, or
-    sccache's default of ten gigabytes; a cache within a twentieth of its ceiling is evicting by
-    age, which costs the warm builds their oldest entries and nothing else."""
+    `MBX_CACHE_DIR` or the default `~/.cache/mbx`, its budget `MBX_GC_MAX_TOTAL_SIZE` or the
+    configuration's `gc.max_total_size`; with neither set `mbx` sizes it as a share of the disk, which
+    is not derived here, so no budget is read and no item is owed. A cache within a twentieth of its
+    budget is evicting by age, which costs the warm builds their oldest entries and nothing else."""
     built = None
     for config in (os.path.join(main, ".cargo/config.toml"),
                    os.path.expanduser("~/.cargo/config.toml")):
@@ -457,22 +458,24 @@ def disk(main, owed):
     if size is not None and size > rule:
         owe(owed, PRUNE, f"prune the main checkout's build directory, with no round running: "
             f"`rm -rf {built}/debug {built}/gates`")
-    cache = os.environ.get("SCCACHE_DIR") or os.path.expanduser("~/.cache/sccache")
-    ceiling = kib(os.environ.get("SCCACHE_CACHE_SIZE"))
-    conf = os.environ.get("SCCACHE_CONF") or os.path.expanduser("~/.config/sccache/config")
+    cache = os.environ.get("MBX_CACHE_DIR") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "mbx")
+    ceiling = kib(os.environ.get("MBX_GC_MAX_TOTAL_SIZE"))
+    conf = os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "mbx/config.toml")
     if ceiling is None:
         try:
             with open(conf, "rb") as handle:
-                ceiling = kib(tomllib.load(handle).get("cache", {}).get("disk", {}).get("size"))
+                ceiling = kib(tomllib.load(handle).get("gc", {}).get("max_total_size"))
         except (OSError, tomllib.TOMLDecodeError):
             ceiling = None
-    ceiling = ceiling or 10 * 1024 * 1024
     held = du_kib(cache) if os.path.isdir(cache) else None
-    lines.append(f"sccache: {cache}, " + (f"{sized(held)} of a {sized(ceiling)} ceiling"
-                                          if held is not None else "no cache on this disk"))
-    if held is not None and held * 20 >= ceiling * 19:
-        owe(owed, CEILING, f"decide sccache's ceiling: the cache is at it and evicting by age; "
-            f"raise `size` under `[cache.disk]` in {conf}, or leave it to evict")
+    lines.append(f"mbx: {cache}, " + ((f"{sized(held)} of a {sized(ceiling)} budget"
+                                       if ceiling else f"{sized(held)}, no budget set")
+                                      if held is not None else "no cache on this disk"))
+    if held is not None and ceiling and held * 20 >= ceiling * 19:
+        owe(owed, CEILING, f"decide mbx's budget: the cache is at it and evicting by age; "
+            f"raise it with `mbx settings set gc.max_total_size <size>` (read from {conf}), or leave it to evict")
     return lines
 
 

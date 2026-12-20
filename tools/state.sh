@@ -1369,7 +1369,7 @@ gate_names() {
 # fuzz artefacts the tree has read (it names them) and which it has not, the targets with no seeds
 # there, every `§` after another standard's name in an
 # uncommitted instruction document there, which the main checkout's own `cargo test -p conformance`
-# fails on and no worktree's run can see (ADR 1452), and the build directory and `sccache`'s cache
+# fails on and no worktree's run can see (ADR 1452), and the build directory and `mbx`'s cache
 # against their rules, the agent's cgroup against the task and memory limits that would have held
 # trap 116's incident (ADR 1612); and last the owner's list, each thing found to do once, numbered in the order
 # a person does it, with its command or its files (ADR 1601). `doc/environment.md`'s *After a merge*
@@ -1918,15 +1918,15 @@ section_binaries() {
 
 # The disk the builds fill, read-only (ADR 1500): the round's own build directory and the root it
 # sits in, every directory under that root with its profiles, the main checkout's directory beside
-# the worktree's, `sccache`'s cache against its ceiling, the free space where the builds and the
+# the worktree's, `mbx`'s cache against its budget, the free space where the builds and the
 # checkout live, and `scratchpad/`. `doc/environment.md`'s build-directory entry says what to prune
 # when, written as the commands; this section prunes nothing.
 section_disk() {
-    heading "the disk: build directories, sccache, free space, scratchpad" "du -sh; df -h"
+    heading "the disk: build directories, mbx, free space, scratchpad" "du -sh; df -h"
     # Asked for rather than written down: a worktree round has a `target-dir` of its own, and the
     # literal path this used to carry reported the *main* tree's directory from inside every one of
     # them (trap 15). `tools/round.sh` has derived it all along.
-    local built root main main_built dir profile wrapper cache ceiling
+    local built root main main_built dir profile cache ceiling
     built=$(cargo metadata --no-deps --format-version 1 2>/dev/null |
             grep -oE '"target_directory":"[^"]+"' | head -1 | cut -d'"' -f4)
     [ -n "$built" ] || built=target
@@ -1969,17 +1969,18 @@ section_disk() {
             done
         done
     fi
-    # `sccache` evicts by age once its cache reaches the ceiling, so a full cache is a cache that is
-    # forgetting (ADR 1463). Read off the disk rather than out of `sccache --show-stats`, which
-    # starts a server when none is running: the cache directory is `SCCACHE_DIR` or the default,
-    # the ceiling is `SCCACHE_CACHE_SIZE` or the configuration file's `size`, or sccache's default.
-    wrapper=$(sed -nE 's/^ *rustc-wrapper *= *"([^"]+)".*/\1/p' "$HOME/.cargo/config.toml" 2>/dev/null | head -1)
-    if [ -n "$wrapper" ]; then
-        cache=${SCCACHE_DIR:-$HOME/.cache/sccache}
-        ceiling=${SCCACHE_CACHE_SIZE:-$(sed -nE 's/^ *size *= *"([^"]+)".*/\1/p' \
-            "${SCCACHE_CONF:-$HOME/.config/sccache/config}" 2>/dev/null | head -1)}
-        printf '\nsccache (%s): %s in %s, ceiling %s\n' "$wrapper" \
-            "$(du -sh "$cache" 2>/dev/null | cut -f1)" "$cache" "${ceiling:-10G, the default}"
+    # `mbx` evicts by age once `~/.cache/mbx` reaches its budget, so a full cache is a cache that is
+    # forgetting (ADR 1463, ADR 8990). Read off the disk rather than out of `mbx cache stats`: the
+    # directory is `MBX_CACHE_DIR` or the default, the budget is `MBX_GC_MAX_TOTAL_SIZE` or the
+    # configuration file's `gc.max_total_size`, and `mbx`'s default when neither is set is a share of
+    # the disk, which a shell script does not derive. Printed where `mbx` is installed or its
+    # directory exists.
+    cache=${MBX_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/mbx}
+    if command -v mbx >/dev/null 2>&1 || [ -d "$cache" ]; then
+        ceiling=${MBX_GC_MAX_TOTAL_SIZE:-$(sed -nE 's/^ *max_total_size *= *"([^"]+)".*/\1/p' \
+            "${XDG_CONFIG_HOME:-$HOME/.config}/mbx/config.toml" 2>/dev/null | head -1)}
+        printf '\nmbx: %s in %s, budget %s\n' "$(du -sh "$cache" 2>/dev/null | cut -f1)" \
+            "$cache" "${ceiling:-a share of the cache disk, the default}"
     fi
     printf '\nfree space (one line each, so two paths on one filesystem read as such):\n'
     for dir in "$HOME" "${main:-$root_of_tree}"; do

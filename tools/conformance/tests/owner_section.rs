@@ -309,7 +309,7 @@ fn the_owners_answers_come_first_and_the_merge_check_repeats_them() {
 /// A throwaway main checkout that owes one of each thing the owner's list carries but the
 /// fast-forward's and the artefacts': a `§` in an uncommitted question, an answer no commit holds,
 /// a question still open, an upstream report not filed, a patch owed to a pinned fork, an unseeded
-/// fuzz target, a build directory over a rule of zero, an `sccache` cache over a ceiling of one
+/// fuzz target, a build directory over a rule of zero, an `mbx` cache over a budget of one
 /// kibibyte, and an agent whose processes sit in two scopes, one with no limit on its path and one
 /// under a slice that bounds it — beside a stranger's process, which is not the agent's.
 fn planted_main_checkout(base: &Path) -> Vec<(PathBuf, String)> {
@@ -372,7 +372,7 @@ fn planted_main_checkout(base: &Path) -> Vec<(PathBuf, String)> {
             ),
         ),
         (base.join("built/debug/artefact"), "built\n".to_owned()),
-        (base.join("sccache/entry"), "cached\n".to_owned()),
+        (base.join("mbx/entry"), "cached\n".to_owned()),
         (
             base.join("fuzz/Cargo.toml"),
             "[package]\nname = \"fuzz\"\n\n[[bin]]\nname = \"unseeded_target\"\n".to_owned(),
@@ -473,8 +473,8 @@ fn the_owners_list_is_one_numbered_list_in_order_with_nothing_twice() {
         .env("MAIN_CHECKOUT", &base)
         .env("SECTION_SIGNS_BIN", env!("CARGO_BIN_EXE_section_signs"))
         .env("MAIN_CHECKOUT_BUILD_RULE_KIB", "0")
-        .env("SCCACHE_DIR", base.join("sccache"))
-        .env("SCCACHE_CACHE_SIZE", "1K")
+        .env("MBX_CACHE_DIR", base.join("mbx"))
+        .env("MBX_GC_MAX_TOTAL_SIZE", "1KiB")
         .env("MAIN_CHECKOUT_AGENT_USER", "4242")
         .env("MAIN_CHECKOUT_PROC", base.join("host/proc"))
         .env("MAIN_CHECKOUT_CGROUP_ROOT", base.join("host/cgroup"))

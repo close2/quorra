@@ -68,7 +68,7 @@ open_one() {
     git -C "$root" worktree add -q -b "round-$n" "$wt" HEAD
 
     # Its own target-dir, in a per-worktree config rather than an exported CARGO_TARGET_DIR, which
-    # sccache cannot see. Keeps four rounds off one build lock.
+    # every tree of the shell would share (trap 75). Keeps four rounds off one build lock.
     mkdir -p "$wt/.cargo"
     printf '[build]\ntarget-dir = "%s/pdfv-r%s"\n' "$builds" "$n" > "$wt/.cargo/config.toml"
 

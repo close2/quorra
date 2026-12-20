@@ -1,5 +1,9 @@
 # ADR 0344 — The variable that emptied the compiler cache
 
+> **Amended by ADR 8990.** The compiler cache is `mbx` since 2026-12-20, which does not fold every
+> `CARGO_*` variable into its key; the rule below about the target directory stands for another reason
+> (trap 75), and the measurement is `sccache`'s.
+
 Status: accepted
 Date: 2026-08-14
 Supersedes nothing. Amends `doc/environment.md`'s `sccache` note, which said the cache was

@@ -393,11 +393,13 @@ else
     pass "$main_checkout/target/ holds main's own commit"
 fi
 
-# 4. sccache folds every CARGO_* variable into its Rust cache key, so an *exported*
-#    CARGO_TARGET_DIR gives this round a cache nothing will ever read again. --target-dir on the
-#    command line is the same isolation and is invisible to the key. ADR 0344.
+# 4. An *exported* CARGO_TARGET_DIR names one build directory for every tree this shell builds in,
+#    and a gate built there reads the first tree's CARGO_MANIFEST_DIR (trap 75). It no longer costs
+#    the compiler cache anything: mbx keys a compilation on what it read, not on every CARGO_*
+#    variable (ADR 8990, which amends ADR 0344). --target-dir or a .cargo/config.toml names a
+#    directory for one tree only.
 if [ -n "${CARGO_TARGET_DIR-}" ]; then
-    fail "CARGO_TARGET_DIR is exported — use --target-dir instead, or sccache hits nothing (ADR 0344)"
+    fail "CARGO_TARGET_DIR is exported — use --target-dir or the tree's .cargo/config.toml instead, so each tree builds in its own directory (trap 75, ADR 8990)"
 else
     pass "CARGO_TARGET_DIR is not exported"
 fi

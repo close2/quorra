@@ -292,7 +292,7 @@ both are read off the machine with the commands below rather than remembered: `c
   `.cargo/config.toml` says (`tools/state.sh disk` prints it), so a worktree never fights it over
   `target/`. Do not "fix" this. `pdfref` needs `--work-dir` for the same reason. A worktree that
   wants a build directory of its own names it with `--target-dir` or its own `.cargo/config.toml`,
-  **never** an exported `CARGO_TARGET_DIR` (the `sccache` entry below); `tools/worktree.sh` makes
+  **never** an exported `CARGO_TARGET_DIR` (the build-cache entry below); `tools/worktree.sh` makes
   each under `$PDF_VIEWER_BUILDS`. A batch's worktree builds in `$BATCH_TARGET_DIR` (ADR 1440), and
   `tools/batch.sh open` starts
   `cargo build --workspace --all-targets` there detached, logging to `scratchpad/open/build.log`,
@@ -305,8 +305,8 @@ both are read off the machine with the commands below rather than remembered: `c
   and buys tenths of a second a run (ADR 1463).
 - **What fills the disk, and what to prune when.** `tools/state.sh disk` prints it and prunes
   nothing: this tree's build directory, the main checkout's, every directory under
-  `$PDF_VIEWER_BUILDS` with its profiles and the day it was last written, `sccache`'s cache
-  against its ceiling, the free space where the builds and the main checkout live, and `scratchpad/`
+  `$PDF_VIEWER_BUILDS` with its profiles and the day it was last written, `mbx`'s cache
+  against its budget, the free space where the builds and the main checkout live, and `scratchpad/`
   (ADR 1500). Nearly all of it is `debug`: superseded artefacts stable Cargo has no command to
   collect (`cargo clean --gc` is nightly-only). The pruning is the orchestrator's call, made from
   the main checkout with no round running, each a profile directory by name and never `tmp/`
@@ -317,7 +317,7 @@ both are read off the machine with the commands below rather than remembered: `c
 
   ```sh
   # At a batch boundary — after `close`, before the next `open` — when the batch directory's
-  # `debug` passes 100 GB. Costs the next `open`'s warm build, which sccache mostly pays.
+  # `debug` passes 100 GB. Costs the next `open`'s warm build, which the build cache mostly pays.
   . tools/places.sh   # the names below, each the environment's where it is set
   rm -rf "$BATCH_TARGET_DIR/debug"
   # When the main checkout's directory passes 100 GB: its `debug` and `gates` profiles, which only
@@ -329,8 +329,9 @@ both are read off the machine with the commands below rather than remembered: `c
   rm -rf "$PDF_VIEWER_BUILDS/<that directory>"
   ```
 
-  `sccache`'s cache is never pruned by hand: at its ceiling it evicts by age, so a full cache
-  costs the oldest entries and nothing else. The free-space figure decides whether any of this is
+  `mbx`'s cache is never pruned by hand: `mbx gc` runs by itself and, at the budget, evicts the
+  least recently used objects, so a full cache costs the oldest entries and nothing else. It does
+  not touch the directories above, which are plain target directories (the build-cache entry below). The free-space figure decides whether any of this is
   urgent rather than hygiene; every path above is on the one filesystem.
 - **A build script's `env!("CARGO_MANIFEST_DIR")` is baked at *its* compile time, and the shared
   build directory outlives a checkout.** A binary compiled from a checkout that no longer exists
@@ -338,29 +339,41 @@ both are read off the machine with the commands below rather than remembered: `c
   It is not the tree: `touch` the build script's source and rebuild. Which scripts bake it is
   derived, not listed — `tools/round.sh` reads every tracked `build.rs` for the macro and asks the
   newest compiled binary of each (ADR 0752, trap 25).
-- **`sccache` is the `rustc-wrapper`, and `export CARGO_TARGET_DIR=…` is what makes it useless.**
-  It is set in the agent user's `~/.cargo/config.toml` (`build.rustc-wrapper = "sccache"`, the
-  system package's `/usr/bin/sccache`, ADR 0264). **Its Rust cache key includes every environment variable whose
-  name begins with `CARGO_`**, so an exported `CARGO_TARGET_DIR` gives a round a private cache
-  namespace nothing will read again; the same build with the directory named on the command line
-  instead moves the hit rate from nothing to most of it (ADR 0344 has the A/B and the four reasons
-  the rest is uncacheable in principle). **Name the target directory on the command line or in a
-  `.cargo/config.toml`, never in the environment.**
+- **`mbx` is the build cache, and a target directory is named on the command line or in a
+  `.cargo/config.toml`, not in the environment.** `mbx` (`jdx/mr-boxington`, `~/.local/bin/mbx`,
+  ADR 8990) caches compilations in `~/.cache/mbx`, shared by every checkout. Its Cargo shim
+  (`~/.local/share/mbx/bin/cargo`, made by `mbx setup`) is first on `PATH` in the agent user's
+  `~/.bashrc`, so every plain `cargo` runs through it; `~/.cargo/config.toml` sets no
+  `rustc-wrapper`, because `mbx` defers to one that is configured. A shell that did not read
+  `~/.bashrc` resolves `cargo` to `~/.cargo/bin/cargo` and builds with no cache at all, so
+  `command -v cargo` is the first check of a build that was slow for no reason, and `mbx doctor`
+  says "Cargo shim is current but not active" about it.
 
-  `sccache --show-stats` is the instrument and its *categories* are the answer, not its headline
-  rate — and its last two lines first: a `Cache size` at its `Max cache size` is a cache evicting
-  by age, so a miss there says the entry was pushed out, not that it could never hit (ADR 1463):
-  `Cache hits (Rust)` against `Cache misses (Rust)`, and `Non-cacheable reasons` underneath —
-  `crate-type` is every binary and every test harness, `multiple input files` is every
-  workspace-member `clippy` check. `sccache --zero-stats` only against a server of your own
-  (`SCCACHE_DIR=… SCCACHE_SERVER_PORT=… sccache --start-server`): the default one is shared with
-  every round, and zeroing it destroys their measurement as well as yours.
+  **The budget is one number for the whole directory**: `gc.max_total_size = "30GiB"` in
+  `~/.config/mbx/config.toml` (`mbx settings ls gc` lists every limit). It covers the action store,
+  the managed targets and the learned incremental state; `mbx gc` runs hourly by itself
+  (`gc.auto`) and `mbx gc --dry-run` previews it. `tools/state.sh disk` and `tools/main-checkout.py`
+  print `~/.cache/mbx` against it.
 
-  **It must not be allowed to make a measurement**: a round timing a build says which wrapper was
+  **Which target directory a round names does not decide whether the cache hits.** `mbx` keys a
+  compilation on what it read, not on every `CARGO_*` variable, so a probe built through
+  `--target-dir` and then twice into an exported `CARGO_TARGET_DIR` restored every unit each time.
+  The rule stays for trap 75's reason: one exported variable is one directory for every tree the
+  shell builds in, and a gate built in it reads the first tree's manifest directory. A directory
+  named any way is a plain one to `mbx`: it removes its unused units and never the directory, so
+  the pruning above stands.
+
+  `mbx`'s instruments are its summary line after every build (`mbx[cache]: N hits, M misses, K
+  not looked up`), `mbx explain --last`, which names each bypass or miss by cause, and
+  `mbx cache stats`. Every link of a binary or a test harness is a bypass while the linker is
+  `clang` with `-fuse-ld=mold`, which `mbx` cannot describe; `MBX_LINKER` would make them cacheable
+  and is not set (ADR 8990). `mbx cache dir` names the store.
+
+  **It must not be allowed to make a measurement**: a round timing a build says which cache was
   in place; the program's own timings are unaffected. **Nor must a hypothesis about it**: session
-  614 blamed it for a slow Miri run, and was wrong twice — `cargo-miri` sets `RUSTC_WRAPPER` to
-  itself, so this wrapper is never in front of the interpreter, and the hour was the *runner*: two
-  tests whose inputs are large, an LZW bomb decoding to 7 MB and 1.8 million number lexes, under an
+  614 blamed `sccache`, the cache then, for a slow Miri run, and was wrong twice — `cargo-miri` sets
+  `RUSTC_WRAPPER` to itself, so a wrapper is never in front of the interpreter, and the hour was
+  the *runner*: two tests whose inputs are large, an LZW bomb decoding to 7 MB and 1.8 million number lexes, under an
   interpreter four orders of magnitude slower than the processor (ADR 0463). Both now say what they
   do under Miri. **The instrument that answered it was CI's own log** — `gh run view --job …
   --log`, whose per-test timestamps attribute the hour without running anything here.
@@ -388,7 +401,7 @@ both are read off the machine with the commands below rather than remembered: `c
 ### The server VM: repository, GPU, processor and memory, storage
 
 Development moved from the owner's notebook to this VM on 2026-11-03, and `doc/environment.md`
-describes this VM: the agent user, the display, the walks, the locks, `sccache` and measuring. This
+describes this VM: the agent user, the display, the walks, the locks, the build cache and measuring. This
 section is the short form of its machine facts; where the two disagree about the machine, **this
 section is the machine**, and the disagreement is a defect in that file.
 
@@ -441,8 +454,8 @@ section is the machine**, and the disagreement is a defect in that file.
 - **Storage — hot builds on the fast disk, everything large and cold under `~/scratch`.** Both disks
   carry a per-user quota (`quota -s` is the check; `df` shows the whole filesystem). `/` is NVMe, and
   this user's share of it (350 GiB hard) holds the checkout, the worktrees and the build directories
-  (`tools/places.sh`'s `PDF_VIEWER_FAST`, default `~/fast`), and `sccache` (`~/.cache/sccache`, 50 GiB
-  cap): a build is many small random writes, which the slow disk serves worst. `~/scratch`
+  (`tools/places.sh`'s `PDF_VIEWER_FAST`, default `~/fast`), and the build cache (`~/.cache/mbx`, a 30 GiB
+  budget): a build is many small random writes, which the slow disk serves worst. `~/scratch`
   (`/scratch/quorra`, a single rotating SMR disk, 1.2 TiB hard) holds corpora and the corpus cache, fuzz
   corpora, census and conversion outputs, logs, arms exports, the orchestration's files
   (`~/scratch/agent`) and `~/scratch/handover`. A build directory past 100 GiB is pruned between rounds.
@@ -564,10 +577,10 @@ cargo test -p conformance --test documents
 #   directory against the build-directory entry's rule above; over it, the list's "prune" item is
 #   the `rm` of its `debug` and `gates` profiles, run with no round running.
 
-# `sccache: <cache>, N GiB of a C GiB ceiling` — at its ceiling the cache evicts by age, which
+# `mbx: <cache>, N GiB of a C GiB budget` — at its budget the cache evicts by age, which
 #   costs the warm builds their oldest entries and nothing else, so it is never pruned by hand; the
-#   list's "decide sccache's ceiling" item is the owner's choice between raising `size` under
-#   `[cache.disk]` and leaving it to evict.
+#   list's "decide mbx's budget" item is the owner's choice between raising `gc.max_total_size`
+#   (`mbx settings set gc.max_total_size <size>`) and leaving it to evict.
 
 # `agent's cgroup: N scope(s) hold the agent user's processes, M with a limit above 16384 tasks or 40 GiB`
 #   — the agent runs in a session scope under its own user slice, which no rlimit of this tree
