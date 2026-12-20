@@ -129,6 +129,9 @@ fn entry_points(query: &Query<'_>) -> &'static [&'static str] {
             "quorra_structure_character",
             "quorra_structure_style",
             "quorra_structure_layout",
+            // §14.9.2.3's changes of language inside a name and a line (ADR 8950).
+            "quorra_structure_language_run",
+            "quorra_structure_line_language_run",
         ],
         Query::Reports => &[
             "quorra_reported_pages",

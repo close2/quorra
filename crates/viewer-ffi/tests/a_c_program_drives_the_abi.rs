@@ -351,6 +351,17 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
         !said.contains("layout past the last node ANSWERED"),
         "a node past the last answered a layout:\n{said}"
     );
+    // `quorra_structure_language_run` (ADR 8950) reached from C, refused past the last node.
+    if said.contains("page(s) of structure") {
+        assert!(
+            said.contains("language run past the last node refused"),
+            "no page of structure was read for its name languages:\n{said}"
+        );
+    }
+    assert!(
+        !said.contains("language run past the last node ANSWERED"),
+        "a node past the last answered a language run:\n{said}"
+    );
 }
 
 /// The numbers the C program printed, checked here rather than in the C.

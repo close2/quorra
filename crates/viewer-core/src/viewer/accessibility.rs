@@ -124,10 +124,13 @@ impl Viewer {
                 .map(|rect| display_box(&on_screen.object, rect))
                 .collect()
         });
+        // The catalog's `/Lang`, which §14.9.2.3 makes "the default natural language for all text
+        // in the document": what each line's languages are told against (ADR 8950).
+        let language = pdf_model::structure::document_language(&open.document);
         if beads.is_empty() {
             let ranges: Vec<(usize, usize)> =
                 glyphs.iter().map(|&(start, end, _)| (start, end)).collect();
-            let lines = self.device_lines(open, page, &ranges);
+            let lines = self.device_lines(open, page, &ranges, language.as_deref());
             return (!lines.is_empty()).then_some(crate::DrawnText {
                 order: crate::DrawnOrder::PageContent,
                 lines,
@@ -143,7 +146,7 @@ impl Viewer {
                     ranges.push((glyph.0, glyph.1));
                 }
             }
-            lines.extend(self.device_lines(open, page, &ranges));
+            lines.extend(self.device_lines(open, page, &ranges, language.as_deref()));
         }
         let rest: Vec<(usize, usize)> = glyphs
             .iter()
@@ -151,7 +154,7 @@ impl Viewer {
             .filter(|(_, used)| !**used)
             .map(|(glyph, _)| (glyph.0, glyph.1))
             .collect();
-        lines.extend(self.device_lines(open, page, &rest));
+        lines.extend(self.device_lines(open, page, &rest, language.as_deref()));
         (!lines.is_empty()).then_some(crate::DrawnText {
             order: crate::DrawnOrder::ArticleThreads,
             lines,
@@ -343,7 +346,7 @@ impl Viewer {
                     parent,
                     &page,
                     |start, end| self.device_quads(open, index, (start, end)),
-                    |ranges| self.device_lines(open, index, ranges),
+                    |ranges, own| self.device_lines(open, index, ranges, own),
                     |rect| self.device_rect(open, index, rect),
                     |rect| self.device_marks(open, index, rect),
                 )

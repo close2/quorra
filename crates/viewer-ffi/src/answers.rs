@@ -742,6 +742,49 @@ impl Structure {
             .ok_or(Status::OutOfRange)
     }
 
+    /// One run of the languages inside the node's name: the byte of the name it starts at, and its
+    /// BCP 47 tag, `""` for §14.9.2.2's unknown language.
+    ///
+    /// None at all where the whole name is in the node's own language, which is the ordinary case;
+    /// otherwise the first starts at 0 (`viewer_core::AccessibilityNode::name_languages`, ADR 8950).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such page, node or run.
+    pub fn name_language_run(
+        &self,
+        entry: usize,
+        index: usize,
+        run: usize,
+    ) -> Result<(usize, &str), Status> {
+        self.node(entry, index)?
+            .name_languages
+            .get(run)
+            .map(|(start, tag)| (*start, tag.as_str()))
+            .ok_or(Status::OutOfRange)
+    }
+
+    /// One run of the languages inside one line of the node's own text, in
+    /// [`Self::name_language_run`]'s shape: the byte of the line's text it starts at, and its tag.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such page, node, line or run.
+    pub fn line_language_run(
+        &self,
+        entry: usize,
+        index: usize,
+        line: usize,
+        run: usize,
+    ) -> Result<(usize, &str), Status> {
+        self.node(entry, index)?
+            .lines
+            .get(line)
+            .and_then(|line| line.languages.get(run))
+            .map(|(start, tag)| (*start, tag.as_str()))
+            .ok_or(Status::OutOfRange)
+    }
+
     /// One character code's share of a line: how many bytes of the line's text it produced, and
     /// where its glyph is.
     ///

@@ -31,6 +31,7 @@ fn element(parent: Option<usize>, role: &str, name: &str) -> AccessibilityNode {
         titled: false,
         substituted: false,
         language: None,
+        name_languages: Vec::new(),
         quads: Vec::new(),
         header_scope: None,
         cell: None,
@@ -877,6 +878,7 @@ fn typed(text: &str, origin: (f32, f32), width: f32) -> AccessibilityNode {
         lines: vec![TextLine {
             text: text.to_owned(),
             characters,
+            languages: Vec::new(),
         }],
         ..element(None, "P", text)
     }
@@ -912,6 +914,46 @@ fn a_paragraphs_own_text_reaches_the_platform_as_a_run() {
     assert_eq!(run.character_widths().map(<[f32]>::len), Some(9));
     // "two" begins at character 0 and "words" at 4, the space belonging to the word before it.
     assert_eq!(run.word_starts(), [0, 4]);
+}
+
+/// A change of language inside a line reaches the platform as a run of its own in that language
+/// (ISO 32000-2 §14.9.2.3, ADR 8950).
+///
+/// `accesskit_atspi_common` publishes a run's language as AT-SPI's `language` text attribute, so
+/// the French word is a run stating `fr-FR` and the English around it states nothing and inherits
+/// the paragraph's. Before, the line was one run and no node carried `fr-FR`.
+#[test]
+fn a_change_of_language_inside_a_line_is_a_run_in_that_language() {
+    let mut paragraph = typed("good bonjour day", (0.0, 0.0), 5.0);
+    paragraph.language = Some("en-GB".to_owned());
+    if let Some(line) = paragraph.lines.first_mut() {
+        line.languages = vec![
+            (0, "en-GB".to_owned()),
+            (5, "fr-FR".to_owned()),
+            (13, "en-GB".to_owned()),
+        ];
+    }
+    let update = built(view(&[paragraph], &[]));
+    let element = node(&update, NodeId(16));
+    assert_eq!(element.language(), Some("en-GB"));
+    let runs: Vec<(Option<&str>, Option<&str>)> = element
+        .children()
+        .iter()
+        .map(|id| node(&update, *id))
+        .map(|run| (run.value(), run.language()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (Some("good "), Some("en-GB")),
+            (Some("bonjour "), Some("fr-FR")),
+            (Some("day"), Some("en-GB")),
+        ]
+    );
+    // A line wholly in its element's language stays one run and states none of its own.
+    let plain = built(view(&[typed("one language", (0.0, 0.0), 5.0)], &[]));
+    let run = node(&plain, NodeId(2_000_000));
+    assert_eq!((run.value(), run.language()), (Some("one language"), None));
 }
 
 /// Table 380's decoration and position reach the platform on the element's own runs, and only
@@ -1507,6 +1549,7 @@ fn a_fields_characters_carry_their_places() {
                     bounds: *bounds,
                 })
                 .collect(),
+            languages: Vec::new(),
         }],
         ..filled(Control::Text(TextControl::default()), "123", false)
     };
@@ -1653,6 +1696,7 @@ fn a_fields_run_takes_no_identifier_a_lines_run_took() {
                 bounds: [10.0, 0.0, 20.0, 10.0],
             },
         ],
+        languages: Vec::new(),
     }];
     let nodes = [paragraph];
     let widgets = [filled(Control::Text(TextControl::default()), "1", false)];
@@ -1754,6 +1798,7 @@ fn drawn_line(text: &str, y: f32) -> TextLine {
     TextLine {
         text: text.to_owned(),
         characters,
+        languages: Vec::new(),
     }
 }
 

@@ -2132,6 +2132,19 @@ int32_t quorra_structure_style(const quorra_structure *structure, size_t entry, 
  * quorra_structure_style's (ADRs 3191, 3278). */
 int32_t quorra_structure_layout(const quorra_structure *structure, size_t entry, size_t node,
                               uint32_t *alignment, float *background, bool *has_background);
+/* One run of the languages inside a node's name (ISO 32000-2 §14.9.2.3: a marked-content sequence
+ * inside the element may state its own): the byte of the name it starts at into `start` (may be
+ * NULL) and its BCP 47 tag in the two-call idiom, "" for the unknown language. QUORRA_OUT_OF_RANGE
+ * past the last run, and at the first where the whole name is in QUORRA_ELEMENT_LANGUAGE's language;
+ * otherwise the first run starts at 0. New functions, so QUORRA_ABI_VERSION did not move (ADR 8950). */
+int32_t quorra_structure_language_run(const quorra_structure *structure, size_t entry, size_t node,
+                                    size_t run, size_t *start, char *out, size_t cap,
+                                    size_t *needed);
+/* The same runs over one line of quorra_structure_line, `start` a byte of the line's text: set each
+ * as the language of the characters it covers, which is what a speech synthesiser reads. */
+int32_t quorra_structure_line_language_run(const quorra_structure *structure, size_t entry,
+                                         size_t node, size_t line, size_t run, size_t *start,
+                                         char *out, size_t cap, size_t *needed);
 
 /* §12.3.5's portable collection, where the catalogue states one — QUORRA_NO_ANSWER otherwise, which
  * is every document in this project's corpora. The clause is a `shall` on a viewer: "[i]f this

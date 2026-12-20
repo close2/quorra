@@ -534,6 +534,7 @@ impl Viewer {
         open: &Open,
         page: usize,
         ranges: &[(usize, usize)],
+        own: Option<&str>,
     ) -> Vec<crate::accessibility::TextLine> {
         let Some(readback) = open.readback(page) else {
             return Vec::new();
@@ -556,6 +557,9 @@ impl Viewer {
                     Vec::with_capacity(line.len());
                 let mut written = 0usize;
                 let mut spoken: Option<std::ops::Range<usize>> = None;
+                // Where each character code starts in `text` and the language §14.9.2.3 puts it
+                // in: the innermost sequence stating one, else the element's (ADR 8950).
+                let mut starts: Vec<(usize, Option<&str>)> = Vec::new();
                 for (span, quad) in line {
                     // A span that is not on a character boundary of the readback names no slice,
                     // and a character of no bytes is a caret position that cannot be left. Both
@@ -609,6 +613,10 @@ impl Viewer {
                         text.push_str(&between);
                         previous.bytes = previous.bytes.saturating_add(between.len());
                     }
+                    starts.push((
+                        text.len(),
+                        crate::accessibility::language_at(&readback.described, span.start, own),
+                    ));
                     text.push_str(slice);
                     characters.push(crate::accessibility::Character {
                         bytes: slice.len(),
@@ -617,8 +625,12 @@ impl Viewer {
                     written = span.end;
                     spoken = Some(span);
                 }
-                (!characters.is_empty())
-                    .then_some(crate::accessibility::TextLine { text, characters })
+                let languages = crate::accessibility::language_changes(starts, own);
+                (!characters.is_empty()).then_some(crate::accessibility::TextLine {
+                    text,
+                    characters,
+                    languages,
+                })
             })
             .collect()
     }

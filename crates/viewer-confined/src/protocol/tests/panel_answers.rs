@@ -752,6 +752,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: Some("en-GB".to_owned()),
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -791,6 +792,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -829,6 +831,7 @@ fn every_panel_answer_round_trips() {
             substituted: true,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: vec![[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]],
             header_scope: None,
             cell: None,
@@ -871,6 +874,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: Some(pdf_model::structure::HeaderScope::Row),
             // §14.8.5.4.5's grid place, which is what a host equalises a row's cells by: a
@@ -924,6 +928,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -965,6 +970,10 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            // §14.9.2.3's change of language inside the name, away from the default so that the
+            // round trip is seen to carry it, with the empty tag for the unknown language before
+            // it (ADR 8950).
+            name_languages: vec![(0, String::new()), (1, "fr-FR".to_owned())],
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -1000,6 +1009,7 @@ fn every_panel_answer_round_trips() {
                         bounds: [4.0, 0.0, 20.0, 10.0],
                     },
                 ],
+                languages: vec![(0, String::new()), (1, "fr-FR".to_owned())],
             }],
             // A cell whose only place is what its content drew, which is the population
             // §14.8.3.3's content rectangle exists for and the one this field carries.
@@ -1022,6 +1032,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -1058,6 +1069,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -1098,6 +1110,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -1148,6 +1161,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -1172,6 +1186,7 @@ fn every_panel_answer_round_trips() {
                     bytes: 1,
                     bounds: [14.0, 31.0, 20.0, 41.0],
                 }],
+                languages: Vec::new(),
             }],
             annotation: Some(ObjectId::new(9, 0)),
             annotation_place: None,
@@ -1199,6 +1214,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -1235,6 +1251,7 @@ fn every_panel_answer_round_trips() {
             substituted: false,
             titled: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -1549,6 +1566,92 @@ fn a_populated_form() -> Vec<viewer_core::FormField> {
 }
 
 /// Encodes an answer and reads it back, failing loudly rather than returning a `Result`.
+/// A language run a host could not slice its text by is refused where the confined side's word is
+/// read (ADR 8950): an offset inside a character, one that does not rise, and a first run that
+/// does not start the text would each put a host's slice in the wrong place or in the middle of a
+/// code point.
+#[test]
+fn a_language_run_a_host_could_not_slice_by_is_refused() {
+    use viewer_core::{AccessibilityNode, Character, TextLine};
+    let line = |languages: Vec<(usize, String)>| TextLine {
+        text: "né".to_owned(),
+        characters: vec![
+            Character {
+                bytes: 1,
+                bounds: [0.0, 0.0, 4.0, 10.0],
+            },
+            Character {
+                bytes: 2,
+                bounds: [4.0, 0.0, 8.0, 10.0],
+            },
+        ],
+        languages,
+    };
+    let page = |name_languages: Vec<(usize, String)>, lines: Vec<TextLine>| {
+        vec![viewer_core::PageStructure {
+            page: 0,
+            nodes: vec![AccessibilityNode {
+                parent: None,
+                role: "TD".to_owned(),
+                standard: Ok(pdf_model::structure::StandardType::TableData),
+                name: "né".to_owned(),
+                substituted: false,
+                titled: false,
+                language: None,
+                name_languages,
+                quads: Vec::new(),
+                header_scope: None,
+                cell: None,
+                summary: None,
+                short: None,
+                bounds: None,
+                allocation: None,
+                artifact: None,
+                print_field: None,
+                control: None,
+                field_flags: viewer_core::FieldFlags::default(),
+                value: None,
+                value_lines: Vec::new(),
+                annotation: None,
+                annotation_place: None,
+                headers: Vec::new(),
+                continues_a_list: false,
+                continued_from: None,
+                interleaving: Vec::new(),
+                lines,
+                drawn: Some([0.0, 0.0, 20.0, 10.0]),
+                enclosed_a_refusal: false,
+                decoration: pdf_model::structure::TextDecoration::None,
+                decoration_colour: None,
+                position: pdf_model::structure::TextPosition::Normal,
+                alignment: None,
+                background: None,
+            }],
+            widgets: Vec::new(),
+            tagging: viewer_core::Tagging::Reached,
+            drawn: None,
+        }]
+    };
+    let reads = |pages: Vec<viewer_core::PageStructure>| {
+        let encoded = encode_answer(&Answer::Accessibility(pages), &Marks::default())
+            .expect("this answer crosses");
+        decode_answer(&encoded).is_ok()
+    };
+    let french = |at: usize| (at, "fr".to_owned());
+    // Positive control: runs on character boundaries, rising from 0, cross.
+    assert!(reads(page(
+        vec![french(0), (1, String::new())],
+        vec![line(vec![french(0), (1, String::new())])]
+    )));
+    for bad in [vec![french(2)], vec![french(1)], vec![french(0), french(0)]] {
+        assert!(!reads(page(bad.clone(), Vec::new())), "name runs {bad:?}");
+        assert!(
+            !reads(page(Vec::new(), vec![line(bad.clone())])),
+            "line runs {bad:?}"
+        );
+    }
+}
+
 fn round_trip(answer: &Answer<'_>) -> Reply {
     let encoded = encode_answer(answer, &Marks::default()).expect("this answer crosses");
     decode_answer(&encoded).expect("what was written reads back")

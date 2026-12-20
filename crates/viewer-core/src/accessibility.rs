@@ -227,6 +227,25 @@ pub struct AccessibilityNode {
     pub substituted: bool,
     /// §14.9.2's language, where the element or an enclosing one states one.
     pub language: Option<String>,
+    /// The languages inside [`Self::name`] where they are not all [`Self::language`]: each a byte
+    /// offset into the name and the BCP 47 tag that governs from there to the next, the first at
+    /// offset 0. Empty — the ordinary case — where the whole name is in [`Self::language`].
+    ///
+    /// ISO 32000-2 §14.9.2.3 lets a marked-content sequence inside the element state a language of
+    /// its own, and the innermost statement wins:
+    ///
+    /// > A language identifier attached to a marked-content sequence with the Span tag specifies
+    /// > the language for all text in the sequence except for nested marked-content that is
+    /// > contained in the structure hierarchy (in which case the structure element's language
+    /// > applies) and except where overridden by language specifications for other nested
+    /// > marked-content.
+    ///
+    /// so a `P` in English holding `/Span <</Lang (fr-FR)>> BDC (bonjour) Tj EMC` is spoken in two
+    /// languages, and a name carrying only the element's would have a voice pronounce the French as
+    /// English. The empty tag is §14.9.2.2's "empty text string, to indicate that the language is
+    /// unknown": a run that follows a stated one where no enclosing language is known. The shape is
+    /// the one outline titles carry their §7.9.2.2.2 escapes in (ADR 8950).
+    pub name_languages: Vec<(usize, String)>,
     /// Where the element is, in device pixels of the viewport, as quadrilaterals.
     ///
     /// The same shapes and the same space [`crate::Query::Selection`] answers in, so a host that
@@ -785,6 +804,7 @@ impl AccessibilityNode {
             titled: false,
             substituted: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,
@@ -828,6 +848,10 @@ pub struct DrawnText {
     /// a marked artifact says so of itself whether or not the document is tagged. An artifact only
     /// by absence from the structure is not: on a page no structure reaches that is every glyph,
     /// and the sentence before the text names it as content the producer left out (ADR 4464).
+    ///
+    /// With no element around them, each line's [`TextLine::languages`] is told against the
+    /// catalog's `/Lang`, which §14.9.2.3 makes "the default natural language for all text in the
+    /// document" (ADR 8950).
     pub lines: Vec<TextLine>,
 }
 
@@ -865,6 +889,15 @@ pub struct TextLine {
     /// One entry per character code the page drew, in the order it drew them — and one for a
     /// §14.9.4 `/ActualText` section, whose replacement stands for all of its codes (ADR 2086).
     pub characters: Vec<Character>,
+    /// The languages of [`Self::text`] where they are not all its node's
+    /// [`AccessibilityNode::language`], in [`AccessibilityNode::name_languages`]' shape: a byte
+    /// offset into the text and the tag that governs from there, the first at offset 0, `""` for
+    /// §14.9.2.2's unknown language. Empty where the whole line is in its node's language.
+    ///
+    /// Beside the characters rather than on each one because a change of language is rare and a
+    /// line is usually one run; the offsets fall on character boundaries because each run starts
+    /// where a character code's bytes start (ADR 8950).
+    pub languages: Vec<(usize, String)>,
 }
 
 /// One character code's share of a line: how much of the text it produced, and where it is.
@@ -1342,13 +1375,20 @@ pub(crate) fn withhold_hidden(
 /// bytes, and each substitution is rebased onto what is left. One lying wholly inside a hidden
 /// section is left with nothing and is dropped; one enclosing a hidden section keeps the shown
 /// text on either side, and is still spoken once.
+///
+/// **Each run keeps its language** (ISO 32000-2 §14.9.2.3, ADR 8950): `language` is the element's
+/// own, which [`pdf_model::accessibility::speech`] takes as the language around the slice, and the
+/// second half of the answer is where the spoken text leaves it, in
+/// [`AccessibilityNode::name_languages`]' shape.
 fn spoken(
     text: &str,
     described: &[Described],
     hidden: &crate::select::Hidden,
     spans: &[(usize, usize)],
-) -> String {
+    language: Option<&str>,
+) -> (String, Vec<(usize, String)>) {
     let mut out = String::new();
+    let mut starts: Vec<(usize, Option<String>)> = Vec::new();
     for (start, end) in spans {
         if text.get(*start..*end).is_none() {
             continue;
@@ -1375,11 +1415,61 @@ fn spoken(
                 phrase_languages: item.phrase_languages.clone(),
             })
             .collect();
-        for run in pdf_model::accessibility::speech(&slice, &within, None) {
+        for run in pdf_model::accessibility::speech(&slice, &within, language) {
+            starts.push((out.len(), run.language));
             out.push_str(&run.text);
         }
     }
-    out
+    let changes = language_changes(
+        starts.iter().map(|(offset, tag)| (*offset, tag.as_deref())),
+        language,
+    );
+    (out, changes)
+}
+
+/// The language the innermost marked-content sequence enclosing the page text's byte `at` states,
+/// or `own`, the element's, where no sequence around it states one.
+///
+/// ISO 32000-2 §14.9.2.3 puts a nested sequence's statement over everything around it, and
+/// [`Described::language`] has already resolved each sequence's own; the sequences nest as their
+/// `BDC` and `EMC` do, so the innermost is the one starting last. `None` is §14.9.2.2's unknown
+/// language: a sequence stating the empty identifier shadows the element's as any other
+/// statement would.
+pub(crate) fn language_at<'a>(
+    described: &'a [Described],
+    at: usize,
+    own: Option<&'a str>,
+) -> Option<&'a str> {
+    described
+        .iter()
+        .filter(|item| item.range.contains(&at))
+        .filter_map(|item| Some((item.range.clone(), item.language.as_deref()?)))
+        .max_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)))
+        .map_or(own, |(_, tag)| Some(tag).filter(|tag| !tag.is_empty()))
+}
+
+/// Where a text's languages leave `own`, as `(offset, tag)` runs.
+///
+/// `starts` is each run's first byte and its language, in order, `None` for §14.9.2.2's unknown
+/// language. The answer merges neighbours in one language, writes the unknown language as the
+/// empty tag §14.9.2.2 gives it, and is **empty where every run is in `own`**, so the ordinary
+/// text in one language costs nothing to carry; otherwise it starts at offset 0 (ADR 8950).
+pub(crate) fn language_changes<'a>(
+    starts: impl IntoIterator<Item = (usize, Option<&'a str>)>,
+    own: Option<&str>,
+) -> Vec<(usize, String)> {
+    let mut runs: Vec<(usize, String)> = Vec::new();
+    let mut departs = false;
+    for (offset, tag) in starts {
+        let tag = tag.unwrap_or_default();
+        departs |= tag != own.unwrap_or_default();
+        if runs.last().is_some_and(|(_, last)| last == tag) {
+            continue;
+        }
+        let offset = if runs.is_empty() { 0 } else { offset };
+        runs.push((offset, tag.to_owned()));
+    }
+    if departs { runs } else { Vec::new() }
 }
 
 /// One element and everything below it, appended to `out` parent-first.
@@ -2058,49 +2148,79 @@ fn named_by_what_it_references(
         })
 }
 
+/// The element's name, the languages inside it, and whether it is the element's `/T`.
+///
+/// The element's own `/Alt` or `/E` where it states one; else its own content items, not its
+/// descendants', as [`spoken`] says them (see `AccessibilityNode::name`).
+///
+/// **An element with no text of its own is called by its title**, and a `Form` element with
+/// none by its field (ADR 1405, ADR 1394). The element's `/T` first, because Table 355 makes it
+/// "a text string representing it in human-readable form" and it is stated on the element
+/// itself; then the field, because §14.9.3 makes `/TU` the name "used in place of the actual
+/// field name when an interactive PDF processor identifies the field in a user-interface", and
+/// a node on this bus is such a place. Then the annotation's `/Contents`, because §14.9.3
+/// makes it the annotation's description: "For annotation types that normally display text,
+/// the Contents entry of the annotation dictionary shall be used as the source for an
+/// alternate description. For annotation types that do not display text, a Contents entry may
+/// be included to specify an alternate description." It comes after the field, whose name
+/// §14.9.3 makes what an interface identifies a field by, and is read for every subtype
+/// because the second sentence lets any annotation state one. None of these replaces
+/// anything below the element: a title names a section and its children still say what is in
+/// it.
+///
+/// A name taken from elsewhere is in the element's language: the runs were the spoken text's.
+fn named(
+    phrase: Option<String>,
+    title: Option<String>,
+    objects: &[ObjectId],
+    own: &[(usize, usize)],
+    page: &Readback<'_>,
+    language: Option<&str>,
+) -> (String, Vec<(usize, String)>, bool) {
+    let substituted = phrase.is_some();
+    let (name, languages) = match phrase {
+        Some(phrase) => (phrase, Vec::new()),
+        None => spoken(page.text, page.described, page.hidden, own, language),
+    };
+    let unnamed = name.trim().is_empty() && !substituted;
+    let titled = unnamed && title.is_some();
+    if unnamed && let Some(other) = named_by_what_it_references(title, objects, page) {
+        return (other, Vec::new(), titled);
+    }
+    (name, languages, titled)
+}
+
 /// Turns a gathered element into what crosses the boundary.
 pub(crate) fn finish(
     gathered: Gathered,
     parent: Option<usize>,
     page: &Readback<'_>,
     quads: impl Fn(usize, usize) -> Vec<[f32; 8]>,
-    lines: impl Fn(&[(usize, usize)]) -> Vec<TextLine>,
+    lines: impl Fn(&[(usize, usize)], Option<&str>) -> Vec<TextLine>,
     place: impl Fn([f32; 4]) -> Option<[f32; 4]>,
     mark: impl Fn([f32; 4]) -> Option<[f32; 4]>,
 ) -> AccessibilityNode {
     let substituted = gathered.phrase.is_some();
     let own = ranges(page, &gathered.own);
-    let name = gathered.phrase.unwrap_or_else(|| {
-        // The element's own content items, not its descendants': see `AccessibilityNode::name`.
-        spoken(page.text, page.described, page.hidden, &own)
-    });
-    // **An element with no text of its own is called by its title**, and a `Form` element with
-    // none by its field (ADR 1405, ADR 1394). The element's `/T` first, because Table 355 makes it
-    // "a text string representing it in human-readable form" and it is stated on the element
-    // itself; then the field, because §14.9.3 makes `/TU` the name "used in place of the actual
-    // field name when an interactive PDF processor identifies the field in a user-interface", and
-    // a node on this bus is such a place. Then the annotation's `/Contents`, because §14.9.3
-    // makes it the annotation's description: "For annotation types that normally display text,
-    // the Contents entry of the annotation dictionary shall be used as the source for an
-    // alternate description. For annotation types that do not display text, a Contents entry may
-    // be included to specify an alternate description." It comes after the field, whose name
-    // §14.9.3 makes what an interface identifies a field by, and is read for every subtype
-    // because the second sentence lets any annotation state one. None of these replaces
-    // anything below the element: a title names a section and its children still say what is in
-    // it.
-    let unnamed = name.trim().is_empty() && !substituted;
-    let titled = unnamed && gathered.title.is_some();
-    let name = if unnamed {
-        named_by_what_it_references(gathered.title, &gathered.objects, page).unwrap_or(name)
-    } else {
-        name
-    };
+    let language = referenced_language(&gathered.objects, page.languages)
+        .or(gathered.language)
+        .filter(|tag| !tag.is_empty());
+    let (name, name_languages, titled) = named(
+        gathered.phrase,
+        gathered.title,
+        &gathered.objects,
+        &own,
+        page,
+        language.as_deref(),
+    );
     // Nothing to move a caret through where the element has said what to say instead of its
     // content: see `AccessibilityNode::lines`.
     let (caret, interleaving) = if substituted {
         (Vec::new(), Vec::new())
     } else {
-        interleaved_lines(page, &gathered.own, &gathered.children_after, &lines)
+        interleaved_lines(page, &gathered.own, &gathered.children_after, &|ranges| {
+            lines(ranges, language.as_deref())
+        })
     };
     let mut all = Vec::new();
     for (start, end) in ranges(page, &gathered.items) {
@@ -2129,9 +2249,8 @@ pub(crate) fn finish(
         name,
         titled,
         substituted,
-        language: referenced_language(&gathered.objects, page.languages)
-            .or(gathered.language)
-            .filter(|tag| !tag.is_empty()),
+        language,
+        name_languages,
         quads: all,
         header_scope: gathered.header_scope,
         cell: gathered.cell,
@@ -2262,6 +2381,9 @@ pub(crate) fn value_lines(
                 TextLine {
                     text: shown.to_owned(),
                     characters: vec![character],
+                    // A field's value is one text string, in the language of its element or
+                    // widget: nothing in §12.7.4.3's layout states a change inside it.
+                    languages: Vec::new(),
                 },
             )),
         }
@@ -2553,6 +2675,7 @@ mod tests {
             titled: false,
             substituted: false,
             language: None,
+            name_languages: Vec::new(),
             quads: Vec::new(),
             header_scope: None,
             cell: None,

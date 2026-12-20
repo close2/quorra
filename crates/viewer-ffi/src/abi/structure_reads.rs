@@ -484,3 +484,70 @@ pub unsafe extern "C" fn quorra_structure_layout(
     }
     Status::Ok.code()
 }
+
+/// One run of the languages inside a node's name: the byte of the name it starts at into `start`
+/// (which may be null), and its BCP 47 tag in this ABI's string convention, `""` for §14.9.2.2's
+/// unknown language.
+///
+/// [`Status::OutOfRange`] past the last run, and at the first where the whole name is in the
+/// language `QUORRA_ELEMENT_LANGUAGE` answers (ISO 32000-2 §14.9.2.3, ADR 8950).
+///
+/// # Safety
+///
+/// See the module documentation. `out` is writable for `cap` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_structure_language_run(
+    structure: *const Structure,
+    entry: usize,
+    node: usize,
+    run: usize,
+    start: *mut usize,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(structure) = structure.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match structure.name_language_run(entry, node, run) {
+        Ok((from, language)) => {
+            if let Some(start) = start.as_mut() {
+                *start = from;
+            }
+            copy_out(language, out, cap, needed)
+        }
+        Err(status) => status.code(),
+    }
+}
+
+/// One run of the languages inside one line of a node's own text, as
+/// [`quorra_structure_language_run`] reads the name's: `start` is a byte of the line's text.
+///
+/// # Safety
+///
+/// See the module documentation. `out` is writable for `cap` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_structure_line_language_run(
+    structure: *const Structure,
+    entry: usize,
+    node: usize,
+    line: usize,
+    run: usize,
+    start: *mut usize,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(structure) = structure.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match structure.line_language_run(entry, node, line, run) {
+        Ok((from, language)) => {
+            if let Some(start) = start.as_mut() {
+                *start = from;
+            }
+            copy_out(language, out, cap, needed)
+        }
+        Err(status) => status.code(),
+    }
+}

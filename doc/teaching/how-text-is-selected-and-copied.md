@@ -451,7 +451,10 @@ falls into a run per syllable, which a highlight does not show and a caret movin
 "lines" does. `crates/viewer-core/src/viewer/geometry.rs::device_lines` hands those lines to the
 accessibility tree, for a screen reader's text interface, and speaks the `/ActualText` section once:
 the `k` and the `-` are one character `c` whose box covers both glyphs, so the paragraph's first
-line is `Der Druc` (ADR 2086). A screen reader reads what the screen shows, as a pointer does:
+line is `Der Druc` (ADR 2086). Each line also says where its language leaves its element's — for
+each code, the innermost marked-content sequence stating a `/Lang` around it, §14.9.2.3 — and the
+element's name carries the same runs, so a voice reading a French word inside an English paragraph
+is told to read it as French (`accessibility.rs::language_at`, ADR 8950). A screen reader reads what the screen shows, as a pointer does:
 `lines_for` leaves out a code `reachable` refuses, `device_lines` writes the space between two shown
 glyphs from the readback less `Hidden`'s bytes, and the tree's element names leave those bytes out
 too (`crates/viewer-core/src/accessibility.rs::spoken`). A section on a layer that is off is
@@ -494,8 +497,8 @@ flowchart TD
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
 `crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
-ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429
-and ADR 8430. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
+ADR 8430 and ADR 8950. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

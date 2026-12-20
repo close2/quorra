@@ -951,11 +951,17 @@ fn line_runs(
     for line in lines {
         let direction = direction(line);
         let mut on_line: Vec<NodeId> = Vec::new();
-        for characters in chunked(line) {
+        for (language, characters) in chunked(line) {
             let Some(bounds) = surrounding(&characters) else {
                 continue;
             };
             let mut run = Node::new(Role::TextRun);
+            // §14.9.2.3's language where the line leaves its element's: `accesskit_atspi_common`
+            // publishes a run's as AT-SPI's `language` text attribute, which is what a speech
+            // synthesiser reads, and a run that states none inherits the element's (ADR 8950).
+            if let Some(language) = language {
+                run.set_language(language);
+            }
             let mut value = String::new();
             let mut lengths: Vec<u8> = Vec::with_capacity(characters.len());
             let mut positions: Vec<f32> = Vec::with_capacity(characters.len());
@@ -985,17 +991,30 @@ fn line_runs(
     ids
 }
 
-/// A line's characters as text and place, in runs of at most [`MAX_RUN`].
+/// One character of a run: its text, that text's length in bytes, and its box.
+type Placed<'a> = (&'a str, u8, [f32; 4]);
+
+/// A line's characters as text and place, in runs of at most [`MAX_RUN`], each in one language.
+///
+/// A run is cut where [`viewer_core::TextLine::languages`] says the language changes, because a
+/// platform states a language per run and not per character; the language crosses beside the run,
+/// `None` where the line is wholly in its element's language (ADR 8950).
 ///
 /// A character whose readback does not fit a `u8` is left out with its text: AccessKit's character
 /// lengths are bytes in a `u8` and their sum must equal the run's value, so carrying such a
 /// character with a truncated length would break the invariant the whole interface is indexed by.
 /// It takes a `/ToUnicode` mapping one code to more than 255 bytes, which no document does and
 /// which a hostile one may.
-fn chunked(line: &viewer_core::TextLine) -> Vec<Vec<(&str, u8, [f32; 4])>> {
-    let mut chunks: Vec<Vec<(&str, u8, [f32; 4])>> = Vec::new();
+fn chunked(line: &viewer_core::TextLine) -> Vec<(Option<&str>, Vec<Placed<'_>>)> {
+    let mut chunks: Vec<(Option<&str>, Vec<Placed<'_>>)> = Vec::new();
     let mut at = 0usize;
     for character in &line.characters {
+        let language = line
+            .languages
+            .iter()
+            .take_while(|(start, _)| *start <= at)
+            .last()
+            .map(|(_, tag)| tag.as_str());
         let text = line.text.get(at..at.saturating_add(character.bytes));
         at = at.saturating_add(character.bytes);
         let Some((text, length)) = text
@@ -1005,8 +1024,10 @@ fn chunked(line: &viewer_core::TextLine) -> Vec<Vec<(&str, u8, [f32; 4])>> {
             continue;
         };
         match chunks.last_mut() {
-            Some(chunk) if chunk.len() < MAX_RUN => chunk.push((text, length, character.bounds)),
-            _ => chunks.push(vec![(text, length, character.bounds)]),
+            Some((said, chunk)) if chunk.len() < MAX_RUN && *said == language => {
+                chunk.push((text, length, character.bounds));
+            }
+            _ => chunks.push((language, vec![(text, length, character.bounds)])),
         }
     }
     chunks

@@ -488,6 +488,31 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_structure_language_run(
+        nint structure,
+        nuint entry,
+        nuint node,
+        nuint run,
+        nuint* start,
+        byte* @out,
+        nuint cap,
+        nuint* needed);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_structure_line_language_run(
+        nint structure,
+        nuint entry,
+        nuint node,
+        nuint line,
+        nuint run,
+        nuint* start,
+        byte* @out,
+        nuint cap,
+        nuint* needed);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_collection_read(nint viewer, nint* collection);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

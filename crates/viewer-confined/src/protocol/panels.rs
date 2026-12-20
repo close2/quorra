@@ -2007,6 +2007,7 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
             titled,
             substituted,
             language,
+            name_languages,
             quads,
             header_scope,
             cell,
@@ -2044,6 +2045,9 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
             .bool(*substituted)
             .option_str(language.as_deref())
             .u8(scope_kind(*header_scope));
+        // §14.9.2.3's changes of language inside the name, which only this side read from the
+        // marked-content sequences (ADR 8950).
+        encode_languages(writer, name_languages);
         // §14.8.5.4.5's operand: where the cell sits in its table's grid. A host cannot derive
         // any of the three — the column is a fact about the whole grid, Table 384's spans are in
         // §14.7.6's attribute objects, and Table 378's writing mode is inherited down the tree.
@@ -2173,7 +2177,34 @@ fn encode_lines(writer: &mut Writer, lines: &[TextLine]) {
         for character in &line.characters {
             writer.usize(character.bytes).numbers(&character.bounds);
         }
+        encode_languages(writer, &line.languages);
     }
+}
+
+/// Reads a text's language runs, as [`viewer_core::AccessibilityNode::name_languages`] states
+/// them, and refuses runs a host could not slice the text by.
+///
+/// Every offset must fall on a character boundary of `text` and the offsets must rise, the first
+/// at 0: a host turns each into a slice of the string, and a confined side that sent one inside a
+/// character would put that slice in the middle of a code point.
+fn read_language_runs(
+    reader: &mut Reader<'_>,
+    text: &str,
+    what: &'static str,
+) -> Result<Vec<(usize, String)>, ProtocolError> {
+    let runs = decode_languages(reader, what)?;
+    let mut previous: Option<usize> = None;
+    for (offset, _) in &runs {
+        let rises = previous.map_or(*offset == 0, |before| *offset > before);
+        if !rises || !text.is_char_boundary(*offset) {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::try_from(*offset).unwrap_or(u32::MAX),
+            });
+        }
+        previous = Some(*offset);
+    }
+    Ok(runs)
 }
 
 /// Reads §14.7's structure for one page.
@@ -2201,15 +2232,22 @@ pub(super) fn decode_accessibility(
         at = at.saturating_add(1);
         let role = reader.string("a node's role")?;
         let standard = read_standard(reader, &role)?;
+        let name = reader.string("a node's name")?;
+        let titled = reader.bool("a node's title flag")?;
+        let substituted = reader.bool("a node's substitution flag")?;
+        let language = reader.option_string("a node's language")?;
+        let header_scope = read_scope(reader)?;
+        let name_languages = read_language_runs(reader, &name, "a node's name languages")?;
         Ok(AccessibilityNode {
             parent,
             role,
             standard,
-            name: reader.string("a node's name")?,
-            titled: reader.bool("a node's title flag")?,
-            substituted: reader.bool("a node's substitution flag")?,
-            language: reader.option_string("a node's language")?,
-            header_scope: read_scope(reader)?,
+            name,
+            titled,
+            substituted,
+            language,
+            name_languages,
+            header_scope,
             cell: decode_cell(reader)?,
             summary: reader.option_string("a table's summary")?,
             short: reader.option_string("a header's short form")?,
@@ -2294,7 +2332,12 @@ fn read_lines(reader: &mut Reader<'_>) -> Result<Vec<TextLine>, ProtocolError> {
                 value: u32::try_from(stated.unwrap_or(usize::MAX)).unwrap_or(u32::MAX),
             });
         }
-        Ok(TextLine { text, characters })
+        let languages = read_language_runs(reader, &text, "a line's languages")?;
+        Ok(TextLine {
+            text,
+            characters,
+            languages,
+        })
     })
 }
 

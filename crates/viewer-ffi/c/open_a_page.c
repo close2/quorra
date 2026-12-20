@@ -462,6 +462,22 @@ static void exercise_the_other_half(quorra_viewer *viewer)
                            QUORRA_OUT_OF_RANGE
                        ? "refused"
                        : "ANSWERED");
+            /* §14.9.2.3's changes of language inside each name, which a speech synthesiser is
+             * told run by run; here counted, and a node past the last refused by name. */
+            size_t multilingual = 0;
+            for (size_t node = 0; node < nodes; ++node) {
+                size_t start = 0;
+                size_t said = 0;
+                int32_t first =
+                    quorra_structure_language_run(structure, entry, node, 0, &start, NULL, 0, &said);
+                multilingual += first == QUORRA_BUFFER_TOO_SMALL || first == QUORRA_OK;
+            }
+            printf(", %zu name(s) in more than one language, language run past the last node %s",
+                   multilingual,
+                   quorra_structure_language_run(structure, entry, nodes, 0, NULL, NULL, 0, NULL) ==
+                           QUORRA_OUT_OF_RANGE
+                       ? "refused"
+                       : "ANSWERED");
             printf("\n");
         }
         quorra_structure_free(structure);
