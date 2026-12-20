@@ -178,6 +178,9 @@ pub struct Host {
     printed: Option<PrintedPage>,
     /// The page of the print job drawing on a thread of its own, until it is over (ADR 4127).
     sheet: Option<printing::Sheet>,
+    /// A print job on the press's route, from the dialogue's close until the printer has answered
+    /// (ADR 8958).
+    press_print: Option<viewer_host::print_route::PressPrint>,
     /// `CLAUDE.md`'s *ask* level: what the standing question is about, and what it says.
     ///
     /// One at a time, which is `viewer_core::Command::Answer`'s own rule — a second question
@@ -433,6 +436,7 @@ impl Host {
             panel_shown: true,
             print: None,
             archive_choice: None,
+            press_print: None,
             printed: None,
             sheet: None,
             question: None,
@@ -597,8 +601,17 @@ impl NativeWindow for Host {
         self.list_opens(field);
     }
 
-    fn print(&mut self, pages: usize, fidelity: viewer_core::Fidelity, scaling_held: bool) {
-        self.showing_what_would_print(pages, fidelity, scaling_held);
+    fn print(
+        &mut self,
+        pages: usize,
+        grant: viewer_host::print_submission::PrintGrant,
+        scaling_held: bool,
+    ) {
+        self.showing_what_would_print(pages, grant.fidelity(), scaling_held);
+        // The grant itself, which a submission over IPP is made under (ADR 8958).
+        if let Some(job) = self.print.as_mut() {
+            job.granted(grant);
+        }
     }
 
     /// A flag for the C++ side, which owns the clipboard, because Rust never calls a Qt object.

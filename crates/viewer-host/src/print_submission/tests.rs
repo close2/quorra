@@ -16,15 +16,15 @@ use std::net::TcpListener;
 use super::{Accepts, PrintGrant, Printer, SubmissionError};
 
 /// RFC 8011 section 5.4.15's operation codes this module sends.
-const PRINT_JOB: u16 = 0x0002;
+pub(crate) const PRINT_JOB: u16 = 0x0002;
 const GET_PRINTER_ATTRIBUTES: u16 = 0x000B;
 
 /// One request the endpoint read: its operation, its attributes by name, and its document.
 #[derive(Debug)]
-struct Received {
-    operation: u16,
-    attributes: Vec<(String, Vec<u8>)>,
-    document: Vec<u8>,
+pub(crate) struct Received {
+    pub(crate) operation: u16,
+    pub(crate) attributes: Vec<(String, Vec<u8>)>,
+    pub(crate) document: Vec<u8>,
 }
 
 /// Reads one HTTP request's body, whether its length is stated or it is chunked (RFC 9112
@@ -104,7 +104,7 @@ fn decoded(body: &[u8]) -> Received {
 }
 
 /// One RFC 8010 attribute: value tag, name, value.
-fn attribute(out: &mut Vec<u8>, tag: u8, name: &str, value: &[u8]) {
+pub(crate) fn attribute(out: &mut Vec<u8>, tag: u8, name: &str, value: &[u8]) {
     out.push(tag);
     out.extend_from_slice(&u16::try_from(name.len()).expect("short").to_be_bytes());
     out.extend_from_slice(name.as_bytes());
@@ -114,7 +114,7 @@ fn attribute(out: &mut Vec<u8>, tag: u8, name: &str, value: &[u8]) {
 
 /// An IPP/1.1 response with `status`, echoing `request`'s id, and `extra` after the operation
 /// attributes section 4.1.4 of RFC 8011 requires of every response.
-fn response(request: &[u8], status: u16, extra: &[u8]) -> Vec<u8> {
+pub(crate) fn response(request: &[u8], status: u16, extra: &[u8]) -> Vec<u8> {
     let mut out = vec![0x01, 0x01];
     out.extend_from_slice(&status.to_be_bytes());
     out.extend_from_slice(&request[4..8]);
@@ -128,7 +128,7 @@ fn response(request: &[u8], status: u16, extra: &[u8]) -> Vec<u8> {
 
 /// Stands up an endpoint that answers `answers` requests in turn, each with the response the
 /// closure makes of the request's body, and hands back what it received.
-fn endpoint(
+pub(crate) fn endpoint(
     answers: usize,
     answer: impl Fn(&[u8]) -> Vec<u8> + Send + 'static,
 ) -> (String, std::thread::JoinHandle<Vec<Received>>) {
@@ -167,7 +167,7 @@ fn endpoint(
 }
 
 /// A grant, as `Event::Printing` makes it.
-fn grant() -> PrintGrant {
+pub(crate) fn grant() -> PrintGrant {
     PrintGrant::of(&viewer_core::Event::Printing {
         document: viewer_core::DocumentId(1),
         pages: 1,
@@ -178,7 +178,7 @@ fn grant() -> PrintGrant {
 }
 
 /// What a printer that takes PDF in colour answers.
-fn pdf_in_colour() -> Accepts {
+pub(crate) fn pdf_in_colour() -> Accepts {
     Accepts {
         formats: vec!["application/pdf".to_owned()],
         colour: Some(true),
@@ -496,4 +496,57 @@ fn an_address_ipp_cannot_carry_is_refused_by_name() {
         refused.to_string().contains("printer-uri") && refused.to_string().contains("1024"),
         "{refused}"
     );
+}
+
+/// What a dialogue chose goes on the wire as RFC 8011 section 5.2's Job Template attributes —
+/// `copies` as an integer, `sides` as its keyword — and a template that chose nothing, or one
+/// copy, states neither, so the printer's own default stands.
+#[test]
+fn a_job_template_carries_copies_and_sides_only_where_chosen() {
+    let (address, served) = endpoint(2, |request| response(request, 0x0000, &[]));
+    let printer = Printer::at(&address).expect("an ipp address");
+    let chosen = super::JobTemplate {
+        copies: std::num::NonZeroU16::new(3),
+        sides: Some(super::Sides::TwoSidedLongEdge),
+    };
+    printer
+        .submit_with(
+            grant(),
+            &pdf_in_colour(),
+            b"%PDF-1.7\n".to_vec(),
+            "copies",
+            chosen,
+        )
+        .expect("the job is taken");
+    let one = super::JobTemplate {
+        copies: std::num::NonZeroU16::new(1),
+        sides: None,
+    };
+    printer
+        .submit_with(
+            grant(),
+            &pdf_in_colour(),
+            b"%PDF-1.7\n".to_vec(),
+            "one",
+            one,
+        )
+        .expect("the job is taken");
+    let received = served.join().expect("the endpoint");
+    let value = |request: &Received, name: &str| {
+        request
+            .attributes
+            .iter()
+            .find(|(named, _)| named == name)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        value(&received[0], "copies"),
+        Some(3_i32.to_be_bytes().to_vec())
+    );
+    assert_eq!(
+        value(&received[0], "sides"),
+        Some(b"two-sided-long-edge".to_vec())
+    );
+    assert_eq!(value(&received[1], "copies"), None);
+    assert_eq!(value(&received[1], "sides"), None);
 }

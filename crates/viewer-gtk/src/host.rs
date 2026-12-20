@@ -472,6 +472,9 @@ pub struct Host {
     /// The page of a print job drawing on a thread of its own while GTK's print operation waits
     /// for it, until it is painted (review 2392-Q04, ADR 4127).
     print_sheet: Option<viewer_host::printing::PrintingPage>,
+    /// A print job on the press's route, from the dialogue's close until the printer has answered
+    /// (ADR 8958).
+    press_print: Option<viewer_host::print_route::PressPrint>,
     /// The dialogue a script's question stands on, while it is up: which document asked, the
     /// window, and whether it has been answered — what [`viewer_core::Event::ScriptQuestionWithdrawn`] takes
     /// down, marked answered first so that closing it does not answer the script twice (ADR 1643).
@@ -655,6 +658,7 @@ impl Host {
                 shown: pictures::HeldUp::default(),
                 drawing_armed: None,
                 print_sheet: None,
+                press_print: None,
                 script_dialogue: None,
                 ui,
                 chrome,
@@ -844,8 +848,13 @@ impl NativeWindow for Host {
         glib::idle_add_local_once(move || gtk4::prelude::PopoverExt::popup(&popover));
     }
 
-    fn print(&mut self, pages: usize, fidelity: viewer_core::Fidelity, scaling_held: bool) {
-        self.open_the_print_dialogue(pages, fidelity, scaling_held);
+    fn print(
+        &mut self,
+        pages: usize,
+        grant: viewer_host::print_submission::PrintGrant,
+        scaling_held: bool,
+    ) {
+        self.open_the_print_dialogue(pages, grant, scaling_held);
     }
 
     fn to_clipboard(&mut self, text: String) {

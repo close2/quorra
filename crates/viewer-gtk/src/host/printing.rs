@@ -39,6 +39,27 @@ pub(crate) trait PrintingWindow {
     /// The job is over, however it ended: §8.11.4.5's groups revert and the inputs are let go.
     /// Answers the sentence a job held after `begin-print` was refused with, where one was.
     fn end(&self) -> Option<String>;
+    /// The core's grant, where this window can spool a page over IPP itself: `None` where its
+    /// viewer is behind the confined worker's pipe, whose spool writer is not built
+    /// (`doc/todo/76` row 9), so its dialogue offers no press route (ADR 8958).
+    fn press_grant(&self) -> Option<viewer_host::print_submission::PrintGrant>;
+    /// Runs the press's route for the job the dialogue settled on ([`PressChosen`]): each page
+    /// drawn, spooled and sent, and the job ended once it is over.
+    fn press(&self, chosen: PressChosen);
+}
+
+/// The job a dialogue sent down the press's route: the queue's answer, and what the person chose
+/// that the job carries (ADR 8958).
+#[derive(Debug)]
+pub(crate) struct PressChosen {
+    /// The queue, and what it said it takes.
+    pub(crate) route: viewer_host::print_route::PressRoute,
+    /// The pages, zero-based, in the order they print.
+    pub(crate) pages: Vec<usize>,
+    /// The printer's resolution, where the settings state one.
+    pub(crate) dpi: Option<f32>,
+    /// The copies and sides the dialogue chose.
+    pub(crate) template: viewer_host::print_submission::JobTemplate,
 }
 
 /// One sheet of a running job: the operation, the context its page is drawn into, and §7.6.4.2's
@@ -254,6 +275,15 @@ pub(crate) fn run_the_print_dialogue(
             ),
             Rc::new(move |note: &str| said.say(note)),
         );
+        // The press's route, offered where this window spools and the chosen queue takes PDF in
+        // colour (ADR 8958): its box joins the tab built above, and the queue is asked each time
+        // the dialogue's printer changes.
+        let offer = side
+            .press_grant()
+            .map(|grant| Rc::new(PressOffer::new(grant, held.is_some())));
+        if let Some(offer) = &offer {
+            PressOffer::watch(offer, &operation);
+        }
         let sized = Rc::clone(&side);
         let by_size = Rc::clone(&by_page_size);
         operation.connect_request_page_setup(move |_, _, page, setup| {
@@ -261,39 +291,17 @@ pub(crate) fn run_the_print_dialogue(
                 choose_the_paper_by_page(&*sized, page, setup);
             }
         });
-        let begin = Rc::clone(&side);
         // The sentence a job stopped for a reason ends on, in place of "printing cancelled": the
         // reason is the thing the person is owed (ADRs 4797, 8269).
         let ending: Ending = Rc::default();
-        let holding = Rc::clone(&ending);
-        operation.connect_begin_print(move |operation, context| {
-            // Table 22 bit 12's other half, and the one a resolution cannot answer: a job written
-            // to a file is a document a faithful copy could be generated from whatever it was
-            // drawn at. `output-uri` is what GTK's file backend puts in the settings, so a
-            // destination that names one is the destination the bit withholds — refused by name,
-            // with the job stopped before a page is drawn (ADR 1203).
-            if writes_a_file(operation)
-                && let Some(note) = refused(fidelity)
-            {
-                begin.say(note);
-                holding.replace(Some(note.to_owned()));
-                operation.cancel();
-                return;
-            }
-            // The paper the person actually chose, which is the one §12.5.6.22 places a watermark
-            // against. It reaches the viewer before a page is drawn, and it asks nothing: bit 3
-            // was answered before this dialogue existed.
-            begin.send(Command::Print(Printing::Paper(sheet_of_context(
-                context, fidelity,
-            ))));
-            // ADR 4337 point 5, after the dialogue and before the first page is drawn: GTK spools
-            // nothing until `draw-page` has run, so a job cancelled here leaves nothing in a
-            // queue (ADR 4797).
-            if let Some(refused) = begin.begin(pages_to_print(operation, page_count)) {
-                holding.replace(Some(refused));
-                operation.cancel();
-            }
-        });
+        let pressed = connect_the_beginning(
+            &operation,
+            Rc::clone(&side),
+            fidelity,
+            page_count,
+            Rc::clone(&ending),
+            offer,
+        );
         let draw = Rc::clone(&side);
         let stopping = Rc::clone(&ending);
         let last_sheet: Rc<std::cell::Cell<Option<viewer_core::Sheet>>> = Rc::default();
@@ -332,12 +340,76 @@ pub(crate) fn run_the_print_dialogue(
         // operation; then all groups shall revert to their prior states". `run` returns when the
         // job is over, however it ended, which is the duration the clause names.
         let outcome = operation.run(gtk4::PrintOperationAction::PrintDialog, Some(&window));
+        if let Some(chosen) = pressed.take() {
+            side.press(chosen);
+            return;
+        }
         let refused_later = side.end();
         side.say(&the_job_ends_on(
             outcome.map_err(|error| error.to_string()),
             ending.take().or(refused_later),
         ));
     });
+}
+
+/// `begin-print` for [`run_the_print_dialogue`]: Table 22 bit 12's refused file, the chosen paper
+/// sent, the job's losses held, and — where the dialogue left the press's box chosen — GTK stopped
+/// before its first page, the job handed on in the cell this answers (ADR 8958). `ending` holds the
+/// sentence a job stopped for a reason ends on.
+fn connect_the_beginning(
+    operation: &gtk4::PrintOperation,
+    begin: Rc<dyn PrintingWindow>,
+    fidelity: viewer_core::Fidelity,
+    page_count: usize,
+    holding: Ending,
+    pressing: Option<Rc<PressOffer>>,
+) -> Rc<RefCell<Option<PressChosen>>> {
+    let pressed: Rc<RefCell<Option<PressChosen>>> = Rc::default();
+    let press_chosen = Rc::clone(&pressed);
+    operation.connect_begin_print(move |operation, context| {
+        // Table 22 bit 12's other half, and the one a resolution cannot answer: a job written
+        // to a file is a document a faithful copy could be generated from whatever it was
+        // drawn at. `output-uri` is what GTK's file backend puts in the settings, so a
+        // destination that names one is the destination the bit withholds — refused by name,
+        // with the job stopped before a page is drawn (ADR 1203).
+        if writes_a_file(operation)
+            && let Some(note) = refused(fidelity)
+        {
+            begin.say(note);
+            holding.replace(Some(note.to_owned()));
+            operation.cancel();
+            return;
+        }
+        // The paper the person actually chose, which is the one §12.5.6.22 places a watermark
+        // against. It reaches the viewer before a page is drawn, and it asks nothing: bit 3
+        // was answered before this dialogue existed.
+        begin.send(Command::Print(Printing::Paper(sheet_of_context(
+            context, fidelity,
+        ))));
+        // ADR 4337 point 5, after the dialogue and before the first page is drawn: GTK spools
+        // nothing until `draw-page` has run, so a job cancelled here leaves nothing in a
+        // queue (ADR 4797).
+        if let Some(refused) = begin.begin(pages_to_print(operation, page_count)) {
+            holding.replace(Some(refused));
+            operation.cancel();
+            return;
+        }
+        // The press's route, chosen: GTK is stopped before its first page, so nothing of the
+        // toolkit's job reaches a queue, and the job continues on the press's route once
+        // `run` returns (ADR 8958).
+        if let Some(route) = pressing.as_ref().and_then(|offer| offer.chosen())
+            && let Some(settings) = operation.print_settings()
+        {
+            match press_job_of(route, &settings, page_count) {
+                Ok(chosen) => {
+                    press_chosen.replace(Some(chosen));
+                    operation.cancel();
+                }
+                Err(why) => begin.say(why),
+            }
+        }
+    });
+    pressed
 }
 
 /// The sentence a job ends on once `run` answered `outcome`, where `stopped` is the reason it was
@@ -498,7 +570,10 @@ fn opening_scaling(
 }
 
 /// The in-process window, as the dialogue asks it: its own viewer answers at once.
-struct InProcess(std::rc::Weak<RefCell<Host>>);
+struct InProcess(
+    std::rc::Weak<RefCell<Host>>,
+    viewer_host::print_submission::PrintGrant,
+);
 
 impl PrintingWindow for InProcess {
     fn say(&self, note: &str) {
@@ -548,6 +623,15 @@ impl PrintingWindow for InProcess {
         with(&self.0, Host::end_the_print_job);
         None
     }
+
+    fn press_grant(&self) -> Option<viewer_host::print_submission::PrintGrant> {
+        Some(self.1)
+    }
+
+    fn press(&self, chosen: PressChosen) {
+        let grant = self.1;
+        with(&self.0, |host| host.start_the_press_print(grant, chosen));
+    }
 }
 
 impl Host {
@@ -576,9 +660,10 @@ impl Host {
     pub(super) fn open_the_print_dialogue(
         &mut self,
         pages: usize,
-        fidelity: viewer_core::Fidelity,
+        grant: viewer_host::print_submission::PrintGrant,
         scaling_held: bool,
     ) {
+        let fidelity = grant.fidelity();
         let Ok(pages) = i32::try_from(pages) else {
             self.say(TOO_MANY_PAGES);
             self.end_the_print_job();
@@ -601,7 +686,7 @@ impl Host {
             fidelity,
             defaults,
             scaling_held,
-            Rc::new(InProcess(self.me())),
+            Rc::new(InProcess(self.me(), grant)),
         );
     }
 
@@ -719,11 +804,86 @@ impl Host {
     /// Escape while a page draws for the printer: the draw stops at its next command, and the job
     /// ends at that page (ADR 4127). Answers whether a page was drawing.
     pub(super) fn stop_the_printing(&mut self) -> bool {
+        if let Some(print) = self.press_print.as_mut() {
+            print.stop();
+            return true;
+        }
         let Some(drawing) = self.print_sheet.as_ref() else {
             return false;
         };
         drawing.stop();
         true
+    }
+
+    /// The press's route for the job the dialogue settled on (ADR 8958): each page asked under
+    /// print intent on its own sheet, drawn off GTK's thread as a toolkit page is (ADR 4127),
+    /// spooled and sent on the job's own thread, and the job ended once the printer has answered.
+    /// The status line says which page is drawing, and Escape stops the job with nothing sent.
+    pub(super) fn start_the_press_print(
+        &mut self,
+        grant: viewer_host::print_submission::PrintGrant,
+        chosen: PressChosen,
+    ) {
+        let title = self.ui.window.title().map(|title| title.to_string());
+        let queue = chosen.route.queue().to_owned();
+        self.press_print = Some(viewer_host::print_route::PressPrint::start_job(
+            chosen.route,
+            grant,
+            chosen.dpi,
+            chosen.pages,
+            title.unwrap_or_else(|| queue.clone()),
+            chosen.template,
+        ));
+        self.say(&format!(
+            "printing to {queue} in the press's colourants, over IPP"
+        ));
+        let me = self.me();
+        glib::timeout_add_local(viewer_host::printing::POLL, move || {
+            let mut over = true;
+            with(&me, |host| over = host.mind_the_press_print());
+            if over {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    /// The press's job looked at once ([`viewer_host::print_route::PressPrint::wait`]): the next
+    /// page started, or the job ended on its sentence. Answers whether it is over.
+    fn mind_the_press_print(&mut self) -> bool {
+        let Some(print) = self.press_print.as_mut() else {
+            return true;
+        };
+        let (scale, of) = (print.scale(), print.of());
+        match print.wait(std::time::Duration::ZERO) {
+            viewer_host::print_route::Progress::Waiting => false,
+            viewer_host::print_route::Progress::Next(index) => {
+                if let Answer::PrintSize(size) = self.state.viewer.query(Query::PrintSize(index)) {
+                    self.dispatch(Command::Print(Printing::Paper(
+                        viewer_host::print_route::own_size_sheet(size, scale),
+                    )));
+                }
+                let answer = match self.state.viewer.query(Query::PrintPage(index)) {
+                    Answer::PrintPage(printed) => Some(printed),
+                    _ => None,
+                };
+                self.say(&drawing_note(index, i32::try_from(of).unwrap_or(i32::MAX)));
+                if let Some(print) = self.press_print.as_mut() {
+                    print.start(index, answer);
+                }
+                false
+            }
+            viewer_host::print_route::Progress::Over { notes, ending } => {
+                self.press_print = None;
+                for note in &notes {
+                    self.say(note);
+                }
+                self.end_the_print_job();
+                self.say(&ending);
+                true
+            }
+        }
     }
 }
 
@@ -750,21 +910,7 @@ pub(crate) fn pages_to_print(operation: &gtk4::PrintOperation, pages: usize) -> 
     let Some(settings) = operation.print_settings() else {
         return (0..pages).collect();
     };
-    if settings.print_pages() != gtk4::PrintPages::Ranges {
-        return (0..pages).collect();
-    }
-    let mut chosen: Vec<usize> = settings
-        .page_ranges()
-        .iter()
-        .flat_map(|range| {
-            let first = usize::try_from(range.start()).unwrap_or_default();
-            let last = usize::try_from(range.end()).unwrap_or_default();
-            first..=last.min(pages.saturating_sub(1))
-        })
-        .collect();
-    chosen.sort_unstable();
-    chosen.dedup();
-    chosen
+    pages_in_settings(&settings, pages)
 }
 
 /// [`viewer_host::printing::Held::Ask`]'s question, put now and answered before this returns:
@@ -979,6 +1125,241 @@ fn the_paper_tab(
         }
     });
     (by_page_size, chosen_scaling)
+}
+
+/// The press's route as the dialogue offers it: one box on the paper tab, sensitive only while
+/// the chosen printer is a CUPS queue that takes PDF in colour (ADR 8958).
+///
+/// **The queue is asked off GTK's thread.** CUPS answers on the loopback address in milliseconds
+/// and a machine without it refuses at once, but a print system that has hung would hold the
+/// dialogue for the whole of an IPP exchange's minute. So each printer the dialogue moves to is
+/// asked on a thread of its own, the box insensitive until the answer comes, and an answer for a
+/// printer the person has since moved away from is dropped.
+struct PressOffer {
+    /// The core's grant, which every exchange with a printer is made under.
+    grant: viewer_host::print_submission::PrintGrant,
+    /// Whether §12.2's `/Enforce` holds the tab's scaling, which the box then never frees.
+    held: bool,
+    /// The box, once the tab holds it.
+    check: RefCell<Option<gtk4::CheckButton>>,
+    /// The printer last asked about, by the name the dialogue gave it.
+    asked: RefCell<Option<String>>,
+    /// That printer's answer, once it came.
+    route: RefCell<Option<viewer_host::print_route::Route>>,
+}
+
+/// The name the press's box carries on the tab, which [`PressOffer`] finds it by.
+const PRESS_BOX: &str = "press-route";
+
+impl PressOffer {
+    /// An offer under `grant`, with no printer asked yet, on a tab whose scaling `held` locks.
+    fn new(grant: viewer_host::print_submission::PrintGrant, held: bool) -> Self {
+        Self {
+            grant,
+            held,
+            check: RefCell::new(None),
+            asked: RefCell::new(None),
+            route: RefCell::new(None),
+        }
+    }
+
+    /// `update-custom-widget`, which GTK emits with the tab whenever the dialogue's printer
+    /// changes: the box joins the tab the first time, and the printer now chosen is asked.
+    fn watch(offer: &Rc<Self>, operation: &gtk4::PrintOperation) {
+        let offer = Rc::clone(offer);
+        operation.connect_update_custom_widget(move |_, tab, _, settings| {
+            offer.place(tab);
+            offer.consider(settings.printer().map(|name| name.to_string()));
+        });
+    }
+
+    /// Adds the box to `tab` where it is not there yet.
+    fn place(&self, tab: &gtk4::Widget) {
+        if self.check.borrow().is_some() {
+            return;
+        }
+        let Some(tab) = tab.downcast_ref::<gtk4::Box>() else {
+            return;
+        };
+        let check = gtk4::CheckButton::with_label(viewer_host::print_route::OFFER);
+        check.set_widget_name(PRESS_BOX);
+        check.set_sensitive(false);
+        // Chosen, each page goes at its own size, so the tab's scaling says nothing meanwhile.
+        let held = self.held;
+        let scaled = tab.clone().upcast::<gtk4::Widget>();
+        check.connect_toggled(move |check| {
+            if let Some(modes) = the_scaling_box(&scaled) {
+                modes.set_sensitive(!check.is_active() && !held);
+            }
+        });
+        tab.append(&check);
+        self.check.replace(Some(check));
+    }
+
+    /// The printer the dialogue now names: asked about, unless it is the one asked last.
+    fn consider(self: &Rc<Self>, printer: Option<String>) {
+        if *self.asked.borrow() == printer {
+            return;
+        }
+        self.asked.replace(printer.clone());
+        self.route.replace(None);
+        self.show(None);
+        let Some(name) = printer else {
+            return;
+        };
+        let (answering, answer) = std::sync::mpsc::channel();
+        let grant = self.grant;
+        let queue = name.clone();
+        let spawned = std::thread::Builder::new()
+            .name("print-queue".to_owned())
+            .spawn(move || {
+                // A dialogue that has closed has nobody to tell.
+                let _ = answering.send(viewer_host::print_route::Route::ask(grant, &queue));
+            });
+        if let Err(error) = spawned {
+            self.answered(
+                &name,
+                viewer_host::print_route::Route::Toolkit {
+                    why: format!("no thread could be started to ask {name}: {error}"),
+                },
+            );
+            return;
+        }
+        let me = Rc::downgrade(self);
+        glib::timeout_add_local(viewer_host::printing::POLL, move || {
+            match answer.try_recv() {
+                Ok(route) => {
+                    if let Some(offer) = me.upgrade() {
+                        offer.answered(&name, route);
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            }
+        });
+    }
+
+    /// `name`'s answer: kept and shown where `name` is still the printer chosen.
+    fn answered(&self, name: &str, route: viewer_host::print_route::Route) {
+        if self.asked.borrow().as_deref() != Some(name) {
+            return;
+        }
+        self.show(Some(&route));
+        self.route.replace(Some(route));
+    }
+
+    /// The box as `route` leaves it: sensitive and chosen where the queue takes PDF in colour —
+    /// the press's route is that printer's default — and otherwise insensitive, with the reason
+    /// as its tooltip.
+    fn show(&self, route: Option<&viewer_host::print_route::Route>) {
+        let Some(check) = self.check.borrow().clone() else {
+            return;
+        };
+        let (press, why) = match route {
+            Some(viewer_host::print_route::Route::Press(_)) => (true, None),
+            Some(viewer_host::print_route::Route::Toolkit { why }) => (false, Some(why.as_str())),
+            None => (false, None),
+        };
+        check.set_sensitive(press);
+        check.set_active(press);
+        check.set_tooltip_text(why);
+    }
+
+    /// The route the person left chosen when the dialogue closed, where it is the press's.
+    fn chosen(&self) -> Option<viewer_host::print_route::PressRoute> {
+        let active = self
+            .check
+            .borrow()
+            .as_ref()
+            .is_some_and(|check| check.is_active() && check.is_sensitive());
+        if !active {
+            return None;
+        }
+        self.route
+            .borrow()
+            .as_ref()
+            .and_then(viewer_host::print_route::Route::press)
+            .cloned()
+    }
+}
+
+/// The press's job the dialogue's `settings` describe for a document of `page_count` pages, or
+/// the sentence that says which of its choices the press's route cannot carry.
+///
+/// What it carries: every page or the page ranges, the order, the copies and the sides (RFC 8011 section 5.2's
+/// `copies` and `sides`). What it cannot carry is refused rather than dropped, so the job goes the
+/// toolkit's way instead of printing other paper than the dialogue showed: the current page or
+/// a selection, even or odd pages alone, several pages a sheet, a scale, and uncollated copies (ADR 8958).
+pub(crate) fn press_job_of(
+    route: viewer_host::print_route::PressRoute,
+    settings: &gtk4::PrintSettings,
+    page_count: usize,
+) -> Result<PressChosen, &'static str> {
+    if !matches!(
+        settings.print_pages(),
+        gtk4::PrintPages::All | gtk4::PrintPages::Ranges
+    ) {
+        return Err(viewer_host::print_route::NOT_CURRENT);
+    }
+    if settings.page_set() != gtk4::PageSet::All {
+        return Err(viewer_host::print_route::NOT_EVEN_ODD);
+    }
+    if settings.number_up() > 1 {
+        return Err(viewer_host::print_route::NOT_N_UP);
+    }
+    if (settings.scale() - 100.0).abs() > f64::EPSILON {
+        return Err(viewer_host::print_route::NOT_SCALED);
+    }
+    let copies = u16::try_from(settings.n_copies().max(1)).unwrap_or(u16::MAX);
+    if copies > 1 && !settings.is_collate() {
+        return Err(viewer_host::print_route::NOT_UNCOLLATED);
+    }
+    let mut pages = pages_in_settings(settings, page_count);
+    if settings.is_reverse() {
+        pages.reverse();
+    }
+    let sides = match settings.duplex() {
+        gtk4::PrintDuplex::Simplex => viewer_host::print_submission::Sides::OneSided,
+        // GTK's horizontal duplex turns the sheet about its long edge, as its CUPS backend sends it.
+        gtk4::PrintDuplex::Horizontal => viewer_host::print_submission::Sides::TwoSidedLongEdge,
+        _ => viewer_host::print_submission::Sides::TwoSidedShortEdge,
+    };
+    let dpi = settings.resolution();
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a printer's resolution in dots per inch is a few thousand at most"
+    )]
+    let dpi = (dpi > 0).then_some(dpi as f32);
+    Ok(PressChosen {
+        route,
+        pages,
+        dpi,
+        template: viewer_host::print_submission::JobTemplate {
+            copies: std::num::NonZeroU16::new(copies),
+            sides: Some(sides),
+        },
+    })
+}
+
+/// The pages, zero-based, `settings` print: its ranges where it chose ranges, otherwise every
+/// page.
+fn pages_in_settings(settings: &gtk4::PrintSettings, pages: usize) -> Vec<usize> {
+    if settings.print_pages() != gtk4::PrintPages::Ranges {
+        return (0..pages).collect();
+    }
+    let mut chosen: Vec<usize> = settings
+        .page_ranges()
+        .iter()
+        .flat_map(|range| {
+            let first = usize::try_from(range.start()).unwrap_or_default();
+            let last = usize::try_from(range.end()).unwrap_or_default();
+            first..=last.min(pages.saturating_sub(1))
+        })
+        .collect();
+    chosen.sort_unstable();
+    chosen.dedup();
+    chosen
 }
 
 /// The scalings [`the_paper_tab`] offers, in the order Qt's dialogue lists them.

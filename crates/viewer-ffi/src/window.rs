@@ -1412,7 +1412,13 @@ impl NativeWindow for Window {
     /// [`viewer_host::printing::hold`], the one every print route takes (ADR 4797), at the level
     /// the restrictions menu and `QUORRA_POLICY_PRINT_LOSSES` set. An *ask* is owed as a question
     /// and the record waits for [`Window::answer`]; a refusal, or a "Do not", ends the print here.
-    fn print(&mut self, pages: usize, fidelity: viewer_core::Fidelity, scaling_held: bool) {
+    fn print(
+        &mut self,
+        pages: usize,
+        grant: viewer_host::print_submission::PrintGrant,
+        scaling_held: bool,
+    ) {
+        let fidelity = grant.fidelity();
         match viewer_host::printing::hold(
             &self.state.viewer,
             0..pages,

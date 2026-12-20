@@ -2552,6 +2552,21 @@ void MainWindow::runThePrintDialogue()
     auto* trayByPageSize = new QCheckBox(text(job.tray_label), options);
     trayByPageSize->setChecked(job.tray_by_page_size);
     form->addRow(trayByPageSize);
+    // The press's route (ADR 8958): checked, a printer that is a CUPS queue taking PDF in colour is
+    // sent each page in its output intent's colourants over IPP rather than through this QPrinter,
+    // each at its own size, so the two combos above say nothing while it is checked. Any other
+    // printer is told why and printed as before. Qt's dialogue says nothing as its printer
+    // changes, so the queue is asked once the dialogue has closed. The words are viewer_host's.
+    auto* press = new QCheckBox(text(job.press_label), options);
+    const bool scalingHeld = job.scaling_held;
+    const auto pressChecked = [scaling, perSheet, scalingHeld](bool checked) {
+        scaling->setEnabled(!checked && !scalingHeld);
+        perSheet->setEnabled(!checked);
+    };
+    connect(press, &QCheckBox::toggled, options, pressChecked);
+    press->setChecked(true);
+    pressChecked(true);
+    form->addRow(press);
     options->setWindowTitle(QStringLiteral("Page"));
     dialog.setOptionTabs({options});
 
@@ -2641,6 +2656,66 @@ void MainWindow::runThePrintDialogue()
         host_->print_finish();
         applyUpdates();
         return;
+    }
+
+    // The press's route, where its box was left checked and the job goes to a print queue rather
+    // than a file: the Rust side asks the queue, and where it takes PDF in colour draws, spools and
+    // sends each page off this thread while this loop turns, the reader's Cancel sending nothing.
+    // Where it does not, the window has said why and the job goes on below (ADR 8958).
+    if (press->isChecked() && printer.outputFormat() == QPrinter::NativeFormat &&
+        printer.outputFileName().isEmpty()) {
+        rust::Vec<std::size_t> pressed;
+        for (int page = first; page <= last; ++page) {
+            if (chosenPage(page)) {
+                pressed.push_back(static_cast<std::size_t>(page - 1));
+            }
+        }
+        if (printer.pageOrder() == QPrinter::LastPageFirst) {
+            std::reverse(pressed.begin(), pressed.end());
+        }
+        int sides = -1;
+        switch (printer.duplex()) {
+        case QPrinter::DuplexNone:
+            sides = 0;
+            break;
+        case QPrinter::DuplexLongSide:
+            sides = 1;
+            break;
+        case QPrinter::DuplexShortSide:
+            sides = 2;
+            break;
+        default:
+            break;
+        }
+        const QByteArray queue = printer.printerName().toUtf8();
+        if (host_->print_press_start(
+                rust::Str(queue.constData(), static_cast<std::size_t>(queue.size())),
+                std::move(pressed), resolution, printer.copyCount(), sides,
+                printer.collateCopies())) {
+            QProgressDialog progress(QStringLiteral("Printing in the press's colourants"),
+                                     QStringLiteral("Cancel"), 0, 0, this);
+            progress.setWindowModality(Qt::WindowModal);
+            progress.setMinimumDuration(kPrintProgressAfter);
+            progress.setAutoClose(false);
+            progress.setAutoReset(false);
+            bool cancelled = false;
+            for (;;) {
+                const std::int64_t at = host_->print_press_wait(kPrintPoll);
+                if (at < 0) {
+                    break;
+                }
+                if (at != std::numeric_limits<std::int64_t>::max()) {
+                    progress.setLabelText(QStringLiteral("Drawing page %1 to print").arg(at + 1));
+                }
+                QCoreApplication::processEvents(QEventLoop::AllEvents, kPrintPoll);
+                if (progress.wasCanceled() && !cancelled) {
+                    cancelled = true;
+                    host_->print_press_stop();
+                }
+            }
+            applyUpdates();
+            return;
+        }
     }
 
     // ISO 32000-2 §12.2's /PickTrayByPDFSize, checked: the printer's page layout becomes this

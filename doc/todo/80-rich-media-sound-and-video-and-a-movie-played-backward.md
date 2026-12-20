@@ -1,6 +1,6 @@
 # 80 — Rich media's `Sound` and `Video` configurations, and a movie played backward
 
-Status: section 1's steps 1 to 5 **built** (ADRs 3854, 3855, 3865 to 3867, 3881, 3882, 3889);
+Status: **done** — section 1's steps 1 to 5 **built** (ADRs 3854, 3855, 3865 to 3867, 3881, 3882, 3889);
 section 2 **built** (ADRs 3818, 3837, 3841 to 3843, 3853; review 2278 D01), and the 13.4 row
 `implemented`. The rich media rows take the states ADRs 3883 and 3889 give them: 13.7, 13.7.2,
 13.7.2.3 and 13.7.2.3.5 `implemented`.

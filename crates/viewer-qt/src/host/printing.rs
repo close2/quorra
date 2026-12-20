@@ -16,6 +16,9 @@ pub(super) struct PrintJob {
     page: (f32, f32),
     /// §7.6.4.2's Table 22 bit 12, as the core answered it.
     fidelity: viewer_core::Fidelity,
+    /// The core's grant, which a submission over IPP is made under (ADR 8958): `None` until
+    /// [`Self::granted`] hands it over.
+    grant: Option<viewer_host::print_submission::PrintGrant>,
     /// §12.2's Table 147, as the dialogue's opening state.
     defaults: viewer_host::PrintDefaults,
     /// Whether §12.2's `/Enforce` holds the dialogue's scaling to the document's (ADR 2840).
@@ -42,6 +45,13 @@ pub(super) struct PrintJob {
     held_back: Option<String>,
     /// Whether the job's losses stopped it before any page was drawn.
     refused: bool,
+}
+
+impl PrintJob {
+    /// The core's grant of this job, which the press's route is submitted under.
+    pub(super) fn granted(&mut self, grant: viewer_host::print_submission::PrintGrant) {
+        self.grant = Some(grant);
+    }
 }
 
 /// The paper and the arrangement a person chose in the print dialogue.
@@ -107,6 +117,7 @@ impl Host {
             pages,
             page,
             fidelity,
+            grant: None,
             defaults,
             scaling_held,
             paper_by_page: None,
@@ -167,6 +178,7 @@ impl Host {
                 == pdf_model::viewer_preferences::PrintScaling::NoScaling,
             tray_by_page_size: job.defaults.tray_by_page_size(),
             tray_label: viewer_host::printing::TRAY_BY_PAGE_SIZE.to_owned(),
+            press_label: viewer_host::print_route::OFFER.to_owned(),
         }
     }
 
@@ -529,6 +541,119 @@ impl Host {
     }
 }
 
+impl Host {
+    /// The press's route for the job the dialogue settled on, where the person left its box
+    /// checked (ADR 8958): `queue` is asked what it takes, and where it takes PDF in colour the job
+    /// goes that way — `pages`, zero-based and in the order they print, each at its own size, with
+    /// the dialogue's copies and sides. Uncollated copies are not a thing the route sends, so a job
+    /// that asks for them goes through the `QPrinter`, and says so. Answers whether it did; where it did not, the window has
+    /// said why and the job goes on through the `QPrinter`.
+    ///
+    /// Asked here, on the window's thread, once the dialogue has closed: Qt's dialogue says
+    /// nothing as its printer changes, so there is no earlier moment to ask, and a print system on
+    /// this machine answers in milliseconds.
+    pub(crate) fn print_press_start(
+        &mut self,
+        queue: &str,
+        pages: Vec<usize>,
+        dpi: f32,
+        copies: i32,
+        duplex: i32,
+        collate: bool,
+    ) -> bool {
+        let Some(grant) = self.print.as_ref().and_then(|job| job.grant) else {
+            return false;
+        };
+        if copies > 1 && !collate {
+            self.say(viewer_host::print_route::NOT_UNCOLLATED);
+            return false;
+        }
+        let route = match viewer_host::print_route::Route::ask(grant, queue) {
+            viewer_host::print_route::Route::Press(route) => route,
+            viewer_host::print_route::Route::Toolkit { why } => {
+                self.say(&why);
+                return false;
+            }
+        };
+        let sides = match duplex {
+            0 => Some(viewer_host::print_submission::Sides::OneSided),
+            1 => Some(viewer_host::print_submission::Sides::TwoSidedLongEdge),
+            2 => Some(viewer_host::print_submission::Sides::TwoSidedShortEdge),
+            _ => None,
+        };
+        let template = viewer_host::print_submission::JobTemplate {
+            copies: u16::try_from(copies.max(1))
+                .ok()
+                .and_then(std::num::NonZeroU16::new),
+            sides,
+        };
+        // The name the job goes into the queue under: the window's title, which names the
+        // document as the person sees it.
+        let title = self.title();
+        self.say(&format!(
+            "printing to {queue} in the press's colourants, over IPP"
+        ));
+        self.press_print = Some(viewer_host::print_route::PressPrint::start_job(
+            route,
+            grant,
+            (dpi > 0.0).then_some(dpi),
+            pages,
+            title,
+            template,
+        ));
+        true
+    }
+
+    /// Waits at most `millis` for the press's job and does what it asks next: the next page's
+    /// sheet stated and its drawing started, or, once the printer has answered, every sentence the
+    /// pages left, the job ended (§8.11.4.5's revert) and its last word said. Answers the page,
+    /// zero-based, now drawing, or `-1` once the job is over.
+    pub(crate) fn print_press_wait(&mut self, millis: u32) -> i64 {
+        let Some(print) = self.press_print.as_mut() else {
+            return -1;
+        };
+        let (scale, within) = (
+            print.scale(),
+            std::time::Duration::from_millis(u64::from(millis)),
+        );
+        match print.wait(within) {
+            viewer_host::print_route::Progress::Waiting => i64::MAX,
+            viewer_host::print_route::Progress::Next(index) => {
+                if let Answer::PrintSize(size) = self.state.viewer.query(Query::PrintSize(index)) {
+                    self.dispatch(Command::Print(Printing::Paper(
+                        viewer_host::print_route::own_size_sheet(size, scale),
+                    )));
+                }
+                let answer = match self.state.viewer.query(Query::PrintPage(index)) {
+                    Answer::PrintPage(printed) => Some(printed),
+                    _ => None,
+                };
+                if let Some(print) = self.press_print.as_mut() {
+                    print.start(index, answer);
+                }
+                i64::try_from(index).unwrap_or(i64::MAX)
+            }
+            viewer_host::print_route::Progress::Over { notes, ending } => {
+                self.press_print = None;
+                for note in &notes {
+                    self.say(note);
+                }
+                self.print_finish();
+                self.say(&ending);
+                -1
+            }
+        }
+    }
+
+    /// The reader's cancel on the press's route: the page drawing stops and nothing is sent; the
+    /// job ends once [`Self::print_press_wait`] reads it.
+    pub(crate) fn print_press_stop(&mut self) {
+        if let Some(print) = self.press_print.as_mut() {
+            print.stop();
+        }
+    }
+}
+
 /// A job that is not running, which is what a window gets if it asks at any other moment.
 fn empty_print_job() -> QtPrintJob {
     QtPrintJob {
@@ -544,6 +669,7 @@ fn empty_print_job() -> QtPrintJob {
         page_ranges: Vec::new(),
         tray_by_page_size: false,
         tray_label: viewer_host::printing::TRAY_BY_PAGE_SIZE.to_owned(),
+        press_label: viewer_host::print_route::OFFER.to_owned(),
         no_scaling: false,
     }
 }

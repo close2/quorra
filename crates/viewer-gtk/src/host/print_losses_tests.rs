@@ -196,3 +196,70 @@ fn the_level_picked_in_the_restrictions_menu_is_the_one_the_job_is_held_at() {
     };
     assert!(said.contains("object 4"), "{said}");
 }
+
+/// The press's route takes the dialogue's ranges, order, copies and sides, and sends back the
+/// toolkit's way, by name, every choice it cannot carry (ADR 8958). Driven by settings a test
+/// states, since GTK's operation runs only where it found a printer.
+#[gtk4::test]
+fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest() {
+    use super::printing::press_job_of;
+    use viewer_host::print_route::{
+        NOT_CURRENT, NOT_EVEN_ODD, NOT_N_UP, NOT_SCALED, NOT_UNCOLLATED, Route,
+    };
+    use viewer_host::print_submission::{Accepts, Printer, Sides};
+    let route = Route::of(
+        "queue",
+        Printer::at("ipp://127.0.0.1:9/printers/queue").expect("an ipp address"),
+        Ok(Accepts {
+            formats: vec!["application/pdf".to_owned()],
+            colour: Some(true),
+        }),
+    )
+    .press()
+    .cloned()
+    .expect("the press's route");
+    let settings = gtk4::PrintSettings::new();
+    settings.set_print_pages(gtk4::PrintPages::Ranges);
+    settings.set_page_ranges(&[gtk4::PageRange::new(1, 2)]);
+    settings.set_reverse(true);
+    settings.set_n_copies(2);
+    settings.set_collate(true);
+    settings.set_duplex(gtk4::PrintDuplex::Horizontal);
+    settings.set_resolution(600);
+    let chosen = press_job_of(route.clone(), &settings, 4).expect("carried");
+    assert_eq!(chosen.pages, vec![2, 1]);
+    assert_eq!(chosen.dpi, Some(600.0));
+    assert_eq!(
+        chosen.template.copies.map(std::num::NonZeroU16::get),
+        Some(2)
+    );
+    assert_eq!(chosen.template.sides, Some(Sides::TwoSidedLongEdge));
+    let refused = |change: &dyn Fn(&gtk4::PrintSettings)| {
+        let settings = gtk4::PrintSettings::new();
+        change(&settings);
+        press_job_of(route.clone(), &settings, 4).err()
+    };
+    assert_eq!(
+        refused(&|settings| settings.set_print_pages(gtk4::PrintPages::Current)),
+        Some(NOT_CURRENT)
+    );
+    assert_eq!(
+        refused(&|settings| settings.set_page_set(gtk4::PageSet::Even)),
+        Some(NOT_EVEN_ODD)
+    );
+    assert_eq!(
+        refused(&|settings| settings.set_number_up(2)),
+        Some(NOT_N_UP)
+    );
+    assert_eq!(
+        refused(&|settings| settings.set_scale(50.0)),
+        Some(NOT_SCALED)
+    );
+    assert_eq!(
+        refused(&|settings| {
+            settings.set_n_copies(3);
+            settings.set_collate(false);
+        }),
+        Some(NOT_UNCOLLATED)
+    );
+}

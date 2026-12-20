@@ -272,13 +272,130 @@ pub struct Spooled {
     pub notes: Vec<String>,
 }
 
+/// A granted print being spooled one drawn page at a time: the container and what the job is owed.
+///
+/// [`spool_granted`] drives one from a viewer in this thread; a window drives one from the pages
+/// its print job draws off the toolkit's thread (`crate::print_route::PressJob`). Both add a page
+/// the one way, so the same page leaves the same sentences and the same samples whichever drove it.
+#[derive(Debug)]
+pub struct SpoolingJob {
+    /// The container so far.
+    spool: Spool,
+    /// What a person is owed about the job, in the order it arose.
+    notes: Vec<String>,
+    /// Pages in a press's colourants.
+    in_press: usize,
+    /// Pages in `DeviceRGB`.
+    in_rgb: usize,
+    /// Each press a page went in, named once for the job.
+    presses_named: Vec<String>,
+    /// The pixels a point every page was drawn at.
+    scale: f32,
+    /// The printer's answer: whether a page drawn through a press goes in its colourants.
+    press_cmyk: bool,
+    /// The transform and compensation a press conversion is made under.
+    rendering: Rendering,
+}
+
+impl SpoolingJob {
+    /// An empty job whose pages are drawn at `scale` pixels a point. `press_cmyk` is the printer's
+    /// answer ([`crate::print_submission::Accepts::press_cmyk`]).
+    #[must_use]
+    pub fn new(scale: f32, press_cmyk: bool, rendering: Rendering) -> Self {
+        Self {
+            spool: Spool::new(),
+            notes: Vec::new(),
+            in_press: 0,
+            in_rgb: 0,
+            presses_named: Vec::new(),
+            scale,
+            press_cmyk,
+            rendering,
+        }
+    }
+
+    /// The core handed over no page for `index`, zero-based: left out, and said.
+    pub fn not_given(&mut self, index: usize) {
+        self.notes.push(crate::printing::not_to_print(index));
+    }
+
+    /// One page once its draw is over: its sentences kept, and its raster, where it has one, added
+    /// in `press`'s colourants where the printer takes them and the press converts, otherwise in
+    /// the screen's RGB.
+    ///
+    /// A page whose press has no `B2A` goes in RGB and says so: the conversion Table 401 names is
+    /// that table, and nothing stands in for it.
+    pub fn add_sheet(&mut self, sheet: crate::printing::PrintedSheet, press: Option<&PrintPress>) {
+        let number = sheet.page.saturating_add(1);
+        self.notes.extend(sheet.reports);
+        let Some(raster) = sheet.raster else {
+            return;
+        };
+        let (width, height) = (
+            raster_points(raster.width, self.scale),
+            raster_points(raster.height, self.scale),
+        );
+        let press = press.filter(|_| self.press_cmyk);
+        let rendering = self.rendering;
+        let added = match self.spool.add_page(
+            &raster,
+            width,
+            height,
+            press.map(|press| (press, rendering)),
+        ) {
+            Err(SpoolError::Press(refusal)) => {
+                self.notes.push(format!(
+                    "page {number} prints as the screen shows it, not through its output intent: {refusal}"
+                ));
+                self.spool.add_page(&raster, width, height, None)
+            }
+            other => other,
+        };
+        match added {
+            Ok(Colourants::PressCmyk) => {
+                self.in_press = self.in_press.saturating_add(1);
+                let named = press
+                    .and_then(|press| press.intent.condition.clone())
+                    .unwrap_or_else(|| "its output intent's press".to_owned());
+                if !self.presses_named.contains(&named) {
+                    self.notes.push(format!(
+                        "printing in the colourants of {named}, through the output intent's \
+                         \"from CIE\" table (ISO 32000-2 §14.11.5)"
+                    ));
+                    self.presses_named.push(named);
+                }
+            }
+            Ok(Colourants::Rgb) => self.in_rgb = self.in_rgb.saturating_add(1),
+            Err(error) => self
+                .notes
+                .push(format!("page {number} did not print: {error}")),
+        }
+    }
+
+    /// How many pages the job holds.
+    #[must_use]
+    pub fn page_count(&self) -> usize {
+        self.spool.page_count()
+    }
+
+    /// The job, finished.
+    #[must_use]
+    pub fn finish(self) -> Spooled {
+        Spooled {
+            bytes: self.spool.finish(),
+            in_press: self.in_press,
+            in_rgb: self.in_rgb,
+            notes: self.notes,
+        }
+    }
+}
+
 /// Spools the pages of a print the core has granted, each drawn at the scale the grant's sheet
-/// stated and added as [`Spool::add_page`] adds it.
+/// stated and added as [`SpoolingJob::add_sheet`] adds it.
 ///
 /// `press_cmyk` is the printer's answer ([`crate::print_submission::Accepts::press_cmyk`]): where
 /// it is true a page drawn through a press is converted into it, and every other page goes as the
-/// screen draws it. A page whose press has no `B2A` goes in RGB too, and says so — the conversion
-/// Table 401 names is that table, and nothing stands in for it.
+/// screen draws it.
 ///
 /// A page the core will not hand over, or that will not draw, is left out and said: the same
 /// sentences a toolkit's print says (trap 5).
@@ -290,76 +407,19 @@ pub fn spool_granted(
     press_cmyk: bool,
     rendering: Rendering,
 ) -> Spooled {
-    use pdf_render::Rasterizer as _;
-
-    let mut spool = Spool::new();
-    let mut notes = Vec::new();
-    let (mut in_press, mut in_rgb) = (0_usize, 0_usize);
-    let mut presses_named: Vec<String> = Vec::new();
+    let mut job = SpoolingJob::new(scale, press_cmyk, rendering);
     for index in pages {
-        let number = index.saturating_add(1);
         let viewer_core::Answer::PrintPage(printed) =
             viewer.query(viewer_core::Query::PrintPage(index))
         else {
-            notes.push(crate::printing::not_to_print(index));
+            job.not_given(index);
             continue;
         };
-        notes.extend(printed.reports.iter().cloned());
-        let Some(target) = printed.target else {
-            continue;
-        };
-        let drawn = render_cpu::CpuRasterizer::new().rasterize(&printed.list, target);
-        notes.extend(printed.faults_after_drawing());
-        let raster = match drawn {
-            Ok(raster) => raster,
-            Err(refusal) => {
-                notes.push(format!("page {number} did not print: {refusal}"));
-                continue;
-            }
-        };
-        let (width, height) = (
-            raster_points(raster.width, scale),
-            raster_points(raster.height, scale),
-        );
-        let press = printed.press.as_ref().filter(|_| press_cmyk);
-        let added = match spool.add_page(
-            &raster,
-            width,
-            height,
-            press.map(|press| (press, rendering)),
-        ) {
-            Err(SpoolError::Press(refusal)) => {
-                notes.push(format!(
-                    "page {number} prints as the screen shows it, not through its output intent: {refusal}"
-                ));
-                spool.add_page(&raster, width, height, None)
-            }
-            other => other,
-        };
-        match added {
-            Ok(Colourants::PressCmyk) => {
-                in_press = in_press.saturating_add(1);
-                let named = press
-                    .and_then(|press| press.intent.condition.clone())
-                    .unwrap_or_else(|| "its output intent's press".to_owned());
-                if !presses_named.contains(&named) {
-                    notes.push(format!(
-                        "printing in the colourants of {named}, through the output intent's \
-                         \"from CIE\" table (ISO 32000-2 §14.11.5)"
-                    ));
-                    presses_named.push(named);
-                }
-            }
-            Ok(Colourants::Rgb) => in_rgb = in_rgb.saturating_add(1),
-            Err(error) => notes.push(format!("page {number} did not print: {error}")),
-        }
+        let press = printed.press.clone();
+        let sheet = crate::printing::PrintingPage::start(printed).finish();
+        job.add_sheet(sheet, press.as_ref());
     }
-    Spooled {
-        bytes: spool.finish(),
-        in_press,
-        in_rgb,
-        notes,
-    }
+    job.finish()
 }
 
 /// A raster's extent in points at `scale` pixels a point.

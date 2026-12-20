@@ -268,6 +268,23 @@ impl PrintingWindow for ConfinedPrinting {
         };
         window.end_the_print_job()
     }
+
+    /// The worker's viewer is behind the pipe, and the spool writer that would draw its pages here
+    /// is not built (`doc/todo/76` row 9), so this window's dialogue offers no press route.
+    fn press_grant(&self) -> Option<viewer_host::print_submission::PrintGrant> {
+        None
+    }
+
+    /// Never reached, since [`Self::press_grant`] offers no route; ended and said were it ever.
+    fn press(&self, chosen: crate::host::printing::PressChosen) {
+        self.say(&format!(
+            "this window cannot spool for {}, so nothing was sent",
+            chosen.route.queue()
+        ));
+        if let Some(refused) = self.end() {
+            self.say(&refused);
+        }
+    }
 }
 
 impl ConfinedWindow {

@@ -700,6 +700,8 @@ pub mod ffi {
         tray_by_page_size: bool,
         /// That box's words, `viewer_host::printing::TRAY_BY_PAGE_SIZE`, which every window shows.
         tray_label: String,
+        /// The press's route's box, `viewer_host::print_route::OFFER` (ADR 8958).
+        press_label: String,
     }
 
     /// The paper one page goes on where the dialogue's tray box is checked — §12.2, Table 147's
@@ -1054,6 +1056,24 @@ pub mod ffi {
         /// The end of the operation — §8.11.4.5's revert — and, where pages were drawn, the job's
         /// last word, naming each that did not print. Harmless where none is running.
         fn print_finish(self: &mut Host);
+        /// The press's route, where the dialogue's box was left checked: `queue` asked what it
+        /// takes, and the job sent that way where it takes PDF in colour — `pages` zero-based, in
+        /// order, at `dpi`, with `copies`, `duplex` (0 simplex, 1 long edge, 2 short edge, else
+        /// the printer's own) and `collate`. `false` where it was not, the reason said (ADR 8958).
+        fn print_press_start(
+            self: &mut Host,
+            queue: &str,
+            pages: Vec<usize>,
+            dpi: f32,
+            copies: i32,
+            duplex: i32,
+            collate: bool,
+        ) -> bool;
+        /// Waits at most `millis` for the press's job: the page now drawing, zero-based, `i64::MAX`
+        /// while nothing changed, or `-1` once the job is over and said.
+        fn print_press_wait(self: &mut Host, millis: u32) -> i64;
+        /// The reader's cancel on the press's route: nothing is sent.
+        fn print_press_stop(self: &mut Host);
 
         /// The archive dialogue's title (ADR 1966).
         fn archive_title(self: &Host) -> String;

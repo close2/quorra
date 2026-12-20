@@ -32,7 +32,7 @@ use std::io::Read as _;
 
 use ipp::prelude::{IppOperationBuilder, IppPayload, Uri};
 use ipp::request::IppRequestResponse;
-use ipp::value::{IPP_NAME_LENGTH, IPP_STRING_MAX_LENGTH};
+use ipp::value::{IPP_NAME_LENGTH, IPP_STRING_MAX_LENGTH, IppKeywordLiteral, IppNameLiteral};
 
 /// How long one IPP exchange may take before the job is said to have failed.
 ///
@@ -72,6 +72,12 @@ impl PrintGrant {
             }),
             _ => None,
         }
+    }
+
+    /// What Table 22's bit 12 leaves of the job.
+    #[must_use]
+    pub fn fidelity(self) -> viewer_core::Fidelity {
+        self.fidelity
     }
 
     /// The scale a spooled page is drawn at for a printer that reports `dpi`: the clamp bit 12
@@ -149,6 +155,59 @@ impl Accepts {
     #[must_use]
     pub fn pdf(&self) -> bool {
         self.formats.iter().any(|format| format == PDF)
+    }
+}
+
+/// What a person chose in a print dialogue that a job carries to the printer: RFC 8011 section
+/// 5.2's Job Template attributes, each only where it was chosen, so that a printer's own default
+/// stands wherever the dialogue said nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct JobTemplate {
+    /// Section 5.2.5's `copies`, "the number of copies to be printed", where more than one.
+    pub copies: Option<std::num::NonZeroU16>,
+    /// Section 5.2.8's `sides`.
+    pub sides: Option<Sides>,
+}
+
+/// RFC 8011 section 5.2.8's `sides`: how pages are placed on the sides of a sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sides {
+    /// `one-sided`.
+    OneSided,
+    /// `two-sided-long-edge`: turned about the sheet's long edge.
+    TwoSidedLongEdge,
+    /// `two-sided-short-edge`: turned about the sheet's short edge.
+    TwoSidedShortEdge,
+}
+
+impl JobTemplate {
+    /// The attributes a Print-Job carries for this template.
+    fn attributes(self) -> Vec<ipp::attribute::IppAttribute> {
+        // Constants, so that `const_new`'s length check is the compiler's and not a run's.
+        const COPIES: IppNameLiteral = IppNameLiteral::const_new("copies");
+        const SIDES: IppNameLiteral = IppNameLiteral::const_new("sides");
+        const ONE_SIDED: IppKeywordLiteral = IppKeywordLiteral::const_new("one-sided");
+        const LONG_EDGE: IppKeywordLiteral = IppKeywordLiteral::const_new("two-sided-long-edge");
+        const SHORT_EDGE: IppKeywordLiteral = IppKeywordLiteral::const_new("two-sided-short-edge");
+        let mut attributes = Vec::new();
+        if let Some(copies) = self.copies.filter(|copies| copies.get() > 1) {
+            attributes.push(ipp::attribute::IppAttribute::new(
+                COPIES,
+                ipp::value::IppValue::Integer(i32::from(copies.get())),
+            ));
+        }
+        if let Some(sides) = self.sides {
+            let keyword = match sides {
+                Sides::OneSided => ONE_SIDED,
+                Sides::TwoSidedLongEdge => LONG_EDGE,
+                Sides::TwoSidedShortEdge => SHORT_EDGE,
+            };
+            attributes.push(ipp::attribute::IppAttribute::new(
+                SIDES,
+                ipp::value::IppValue::Keyword(keyword.into()),
+            ));
+        }
+        attributes
     }
 }
 
@@ -245,10 +304,27 @@ impl Printer {
     /// [`SubmissionError::Refused`] where it answers with an error status.
     pub fn submit(
         &self,
+        grant: PrintGrant,
+        accepts: &Accepts,
+        spool: Vec<u8>,
+        title: &str,
+    ) -> Result<Option<i32>, SubmissionError> {
+        self.submit_with(grant, accepts, spool, title, JobTemplate::default())
+    }
+
+    /// [`Self::submit`], carrying what a person chose in a print dialogue as `template`'s Job
+    /// Template attributes (RFC 8011 section 5.2).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::submit`].
+    pub fn submit_with(
+        &self,
         _grant: PrintGrant,
         accepts: &Accepts,
         spool: Vec<u8>,
         title: &str,
+        template: JobTemplate,
     ) -> Result<Option<i32>, SubmissionError> {
         if !accepts.pdf() {
             return Err(SubmissionError::NoPdf(accepts.formats.clone()));
@@ -257,6 +333,7 @@ impl Printer {
         let operation = IppOperationBuilder::print_job(self.uri.clone(), payload)
             .job_title(job_name(title))
             .document_format(PDF)
+            .attributes(template.attributes())
             .build()
             .map_err(|error| SubmissionError::Exchange(error.to_string()))?;
         let response = self.send(operation)?;
@@ -362,4 +439,4 @@ fn http_address(uri: &Uri) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
