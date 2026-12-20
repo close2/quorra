@@ -403,8 +403,8 @@ fn verapdf(flavour: &str, files: &[PathBuf]) -> Option<BTreeMap<PathBuf, Vec<Str
 struct Outcomes {
     /// (a): the claim kept, and both readers find the part met.
     kept: usize,
-    /// (b): the claim removed, and the loss named.
-    named: usize,
+    /// (b): the claim removed, and the loss named: each loss, with the inputs it was named for.
+    named: BTreeMap<String, Vec<String>>,
     /// No file written: each reason given, with the inputs it was given for.
     refused: BTreeMap<String, Vec<String>>,
     /// (c): anything else, each with what it was.
@@ -415,8 +415,8 @@ struct Outcomes {
 enum Seen {
     /// A refusal, which writes no file and so no claim, and what it said.
     Refused(String, String),
-    /// (b): the identification removed and the loss named.
-    Named,
+    /// (b): the identification removed, the loss it was named with, and the input.
+    Named(String, String),
     /// (c), as it was found.
     Third(String),
     /// An output keeping its claim that our reading finds meeting the part: the part, what it was
@@ -575,7 +575,25 @@ pub(crate) fn walk<J: Sync>(
                                 {
                                     Seen::Kept(*part, format!("{named} -> {name}"), keep(&output))
                                 }
-                                Ok(_) => Seen::Named,
+                                Ok(_) => Seen::Named(
+                                    report
+                                        .accessibility
+                                        .iter()
+                                        .filter(|settled| settled.output == name)
+                                        .filter_map(|settled| match &settled.settlement {
+                                            Settlement::Removed { because, .. } => Some(
+                                                because
+                                                    .iter()
+                                                    .map(ToString::to_string)
+                                                    .collect::<Vec<_>>()
+                                                    .join("; "),
+                                            ),
+                                            _ => None,
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("; "),
+                                    named.clone(),
+                                ),
                                 Err(failure) => Seen::Third(format!("{failure} ({named})")),
                             };
                             seen.push((*operation, outcome));
@@ -614,7 +632,7 @@ pub(crate) fn walk<J: Sync>(
         let tally = census.entry(operation).or_default();
         match seen {
             Seen::Refused(why, input) => tally.refused.entry(why).or_default().push(input),
-            Seen::Named => tally.named += 1,
+            Seen::Named(why, input) => tally.named.entry(why).or_default().push(input),
             Seen::Third(what) => tally.third.push(what),
             Seen::Kept(part, described, file) => awaiting.push((file, operation, part, described)),
         }
@@ -667,12 +685,15 @@ pub(crate) fn walk<J: Sync>(
         println!(
             "pdf-ua-corpus: {operation}: (a) {} (b) {} refused {} (c) {}",
             tally.kept,
-            tally.named,
+            tally.named.values().map(Vec::len).sum::<usize>(),
             tally.refused.values().map(Vec::len).sum::<usize>(),
             tally.third.len()
         );
-        // Each reason with its count and one input it was given for, so that a refusal that is
-        // ours rather than the input's can be told from the input's own.
+        // Each reason with its count and one input it was given for, so that a refusal or a loss
+        // that is ours rather than the input's can be told from the input's own.
+        for (loss, given) in &tally.named {
+            println!("  lost {} times, first {}: {loss}", given.len(), given[0]);
+        }
         for (reason, given) in &tally.refused {
             println!(
                 "  refused {} times, first {}: {reason}",

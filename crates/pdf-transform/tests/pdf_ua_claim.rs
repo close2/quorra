@@ -1393,3 +1393,121 @@ fn every_operation_over_the_pdf_ua_corpus_keeps_the_claim_or_names_the_loss() {
     require_the_sandbox();
     shared::walk(&operations(), run, true);
 }
+
+/// A fixture whose page 1 holds a link to page 2, tagged as ISO 14289-1 section 7.18.5 and ISO
+/// 14289-2 section 8.9.4.2 ask: a `Link` element holding the annotation's object reference, the
+/// annotation's `/StructParent` its parent tree key, and a `/Contents`. Part 2's link goes by a
+/// go-to action whose `/SD` names page 2's element, because section 8.8 makes "[a]ll destinations
+/// … whose target lies within the same document" structure destinations; part 1's states a
+/// `/Dest`, which Table 176 permits where no `/A` is present.
+fn linked(part: Part) -> Vec<u8> {
+    let text = String::from_utf8(fixture(part, "", "en", "P")).expect("the fixture is text");
+    let (destination, namespace) = match part {
+        Part::One => ("/Dest [4 0 R /Fit]", ""),
+        Part::Two => (
+            "/A << /S /GoTo /D [4 0 R /Fit] /SD [13 0 R /Fit] >>",
+            "/NS 15 0 R ",
+        ),
+    };
+    let text = text
+        .replacen(
+            "/Contents 9 0 R /StructParents 0 /Tabs /S >>",
+            "/Contents 9 0 R /StructParents 0 /Tabs /S /Annots [16 0 R] >>",
+            1,
+        )
+        .replacen("/ParentTreeNextKey 2", "/ParentTreeNextKey 3", 1)
+        .replacen("/K [8 0 R 13 0 R]", "/K [8 0 R 17 0 R 13 0 R]", 1)
+        .replacen("1 [13 0 R]] >>", "1 [13 0 R] 2 17 0 R] >>", 1)
+        .replacen(
+            "xref\n",
+            &format!(
+                "16 0 obj\n<< /Type /Annot /Subtype /Link /Rect [20 20 80 40] /Contents (Page two) \
+                 /StructParent 2 /P 3 0 R {destination} >>\nendobj\n17 0 obj\n<< /Type /StructElem \
+                 /S /Link {namespace}/P 7 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 16 0 R >> >>\nendobj\n\
+                 xref\n"
+            ),
+            1,
+        );
+    with_offsets(&text)
+}
+
+/// The destination entries — Table 176's `/Dest` and `/A` — of the first annotation on the
+/// output's first page.
+fn link_entries(output: &Document) -> (bool, bool) {
+    let page = Pages::new(output).get(0).expect("a first page");
+    let annots = output.get_key(&page.dict, "Annots");
+    let first = annots
+        .as_array()
+        .and_then(|annots| annots.first().cloned())
+        .expect("the link crossed");
+    let link = output.resolve(&first);
+    let link = link.as_dict().expect("an annotation dictionary");
+    (link.get("Dest").is_some(), link.get("A").is_some())
+}
+
+/// RFC 0002 section 6.1 has a destination pointing out of the output "dropped with a warning", and
+/// Table 149 states no destination whose page is null, so a link whose page a rewriting verb did
+/// not carry crosses without its `/Dest` or `/A` — which Table 176 makes optional — rather than
+/// naming §7.3.10's null; ISO 14289-2 section 8.8 reads such a null as a destination that is no
+/// structure destination, so the null took the claim with it. Each output keeps the claim and
+/// meets the part, and says what it dropped; a link whose page the output holds keeps its entry.
+#[test]
+fn a_link_whose_page_stays_behind_loses_its_destination_and_keeps_the_claim() {
+    let pages_delete = Plan::Pages(PagesPlan {
+        source: 0,
+        edits: vec![pdf_transform::pages::Edit::Delete(pages("2"))],
+        names: "out.pdf".parse().expect("a pattern"),
+    });
+    let first_page = Plan::Merge(MergePlan {
+        inputs: vec![Input {
+            source: 0,
+            pages: pages("1"),
+        }],
+        collate: false,
+        information: Vec::new(),
+        names: "out.pdf".parse().expect("a pattern"),
+    });
+    for part in [Part::One, Part::Two] {
+        let input = linked(part);
+        let read = Document::open(input.clone()).expect("it opens");
+        let claim = Claim::of(&read).expect("a claim");
+        assert_eq!(
+            pdfua::check(&read, &claim),
+            Vec::new(),
+            "the input meets it"
+        );
+        for (name, plan) in [
+            ("split", operation("split")),
+            ("merge of page 1", first_page.clone()),
+            ("pages --delete 2", pages_delete.clone()),
+        ] {
+            let (report, mut outputs) = run(&input, &plan, false).expect("it runs");
+            outputs.sort_by(|(a, _), (b, _)| a.cmp(b));
+            let (output_name, bytes) = outputs.first().expect("an output");
+            let output = Document::open(bytes.clone()).expect("it opens");
+            let kept = Claim::of(&output).expect("the claim is kept");
+            assert_eq!(pdfua::check(&output, &kept), Vec::new(), "{name}");
+            assert!(
+                matches!(settlement_of(&report, output_name), Settlement::Kept(_)),
+                "{name}"
+            );
+            assert_eq!(link_entries(&output), (false, false), "{name}");
+            assert!(
+                report
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.detail.contains("without its /Dest or /A")),
+                "{name}: {:?}",
+                report.warnings
+            );
+        }
+        // The whole document merged: the page is held, and the link keeps its entry.
+        let (_, outputs) = run(&input, &operation("merge"), true).expect("it merges");
+        let output = Document::open(outputs[0].1.clone()).expect("it opens");
+        let expected = match part {
+            Part::One => (true, false),
+            Part::Two => (false, true),
+        };
+        assert_eq!(link_entries(&output), expected);
+    }
+}

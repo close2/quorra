@@ -164,6 +164,8 @@
 //! An item whose destination names a page the merge did not carry keeps §7.3.10's null and is
 //! counted with every other dropped reference; it is not deleted, because deleting it would
 //! rebuild a chain the source stated.
+//! An annotation's destination is not in a chain: one naming a page the merge did not carry
+//! crosses without its `/Dest` or `/A` (`annotation_destination_page`, ADR 8918).
 //!
 //! **An `/Outlines` with no item is not carried and nothing is lost.** Table 150 makes `/First`
 //! and `/Last` "( Required if there are any open or closed outline entries )", so a dictionary
@@ -232,6 +234,7 @@ use std::sync::Arc;
 
 use pdf_model::Pages;
 use pdf_model::attachment::filing;
+use pdf_model::destination::Destination;
 use pdf_model::page_label::PageLabels;
 use pdf_model::pdfua::{self, Claim, Settlement, Unshown};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
@@ -430,6 +433,12 @@ struct Merge<'a> {
     assembly: Assembly<'a>,
     /// Every page object each document has, so that the walk knows where to stop.
     all_pages: Vec<BTreeSet<ObjectId>>,
+    /// Per document, each page's zero-based index by object, and the objects by index, so that
+    /// an annotation's destination can be placed ([`annotation_destination_page`]).
+    indices: Vec<(BTreeMap<ObjectId, usize>, Vec<ObjectId>)>,
+    /// The annotations whose destination names a page the output does not hold, which cross
+    /// without it ([`annotation_destination_page`]).
+    cut_links: BTreeSet<(usize, ObjectId)>,
     /// Per document, the destination keys this merge renamed: the old bytes to the new.
     renames: Vec<BTreeMap<Vec<u8>, Vec<u8>>>,
     /// Per document, the signature fields whose `/V` does not cross (§12.8.1).
@@ -495,6 +504,9 @@ impl Merge<'_> {
             self.dropped = self.dropped.saturating_add(1);
             return None;
         }
+        if self.goes_outside(from, id) {
+            self.cut_links.insert((from, id));
+        }
         if self.changes(from, id) {
             let placed = self.assembly.replace(from, id).ok()?;
             self.to_rebuild.push_back((from, id, placed));
@@ -516,6 +528,9 @@ impl Merge<'_> {
         let Some(document) = self.documents.get(from) else {
             return false;
         };
+        if self.cut_links.contains(&(from, id)) {
+            return true;
+        }
         let value = document.get(id);
         // §14.7.5.4's third home. Table 359 puts `/StructParent` on "the stream dictionary of a
         // form or image XObject, or in an annotation dictionary", and its value "shall be the
@@ -549,6 +564,19 @@ impl Merge<'_> {
         self.renames
             .get(from)
             .is_some_and(|renames| !renames.is_empty() && states_a_destination(&value, renames, 0))
+    }
+
+    /// Whether this object is an annotation whose destination names a page of its document the
+    /// output does not hold ([`annotation_destination_page`]).
+    fn goes_outside(&self, from: usize, id: ObjectId) -> bool {
+        let (Some(document), Some((indices, pages))) =
+            (self.documents.get(from), self.indices.get(from))
+        else {
+            return false;
+        };
+        annotation_destination_page(document, id, indices)
+            .and_then(|index| pages.get(index))
+            .is_some_and(|page| self.assembly.copied(from, *page).is_none())
     }
 
     /// Whether this widget crosses with an appearance the merge constructed ([`appearances`]).
@@ -761,6 +789,9 @@ impl Merge<'_> {
                 if let Some(kids) = self.forms.get(from).and_then(|form| form.kids_of(id)) {
                     out.insert(Name::new(&b"Kids"[..]), Object::Array(kids.to_vec().into()));
                 }
+                if self.cut_links.contains(&(from, id)) {
+                    remove_destination(&mut out);
+                }
                 self.restate_structure_key(from, &mut out);
                 // The stored streams are not reached at all where one is constructed instead.
                 if self.constructs(from, id) {
@@ -870,6 +901,80 @@ impl Host for Merge<'_> {
 
     fn block_object(&mut self, at: usize, id: ObjectId) {
         self.blocked.insert((at, id));
+    }
+}
+
+/// The zero-based index of the page an annotation's destination names, where it names one of
+/// this document's pages: Table 176's `/Dest`, or the destination of a go-to action in its `/A`
+/// (§12.6.4.2, `/SD` before `/D`). `None` for an object that is no annotation — Table 166 makes
+/// `/Rect` and `/Subtype` its required entries — and for a destination this reader cannot place:
+/// a remote page number, a name nothing defines.
+///
+/// A rewriting verb whose output does not hold that page removes the entry rather than let
+/// §7.3.10 write the page as null, because Table 149 states no destination whose page is null:
+/// RFC 0002 section 6.1 asks for a destination pointing out of the output to be "dropped with a
+/// warning", Table 176 makes `/A` and `/Dest` alike optional, and ISO 14289-2 section 8.8 reads
+/// every destination of the document as a structure destination, which a null one is not, so a
+/// link left naming null would take a PDF/UA claim with it.
+pub(crate) fn annotation_destination_page(
+    document: &Document,
+    id: ObjectId,
+    indices: &BTreeMap<ObjectId, usize>,
+) -> Option<usize> {
+    // Asking for `/Rect` first keeps the dictionary of every other object a walk reaches uncopied.
+    document.get_key_of(id, "Rect")?;
+    let object = document.get(id);
+    let annotation = object.as_dict()?;
+    annotation.get("Subtype")?;
+    let destination = if let Some(dest) = annotation.get("Dest") {
+        Destination::read(document, dest)
+    } else {
+        let action = document.get_key(annotation, "A");
+        let action = action.as_dict()?;
+        let go_to = document
+            .get_key(action, "S")
+            .as_name()
+            .is_some_and(|kind| kind.as_bytes() == b"GoTo");
+        if !go_to {
+            return None;
+        }
+        Destination::of_go_to(document, action)
+    };
+    destination?.page_index_with(document, indices)
+}
+
+/// Each document's pages by object with their zero-based index and the objects by index, and
+/// the set of its page objects ([`Merge::all_pages`]).
+type PageIndices = (
+    Vec<(BTreeMap<ObjectId, usize>, Vec<ObjectId>)>,
+    Vec<BTreeSet<ObjectId>>,
+);
+
+/// [`PageIndices`] for every document, from one walk of each page tree.
+fn page_indices(documents: &[Document]) -> PageIndices {
+    documents
+        .iter()
+        .map(|document| {
+            let indices = Pages::new(document).indices();
+            let mut pages: Vec<(usize, ObjectId)> =
+                indices.iter().map(|(id, index)| (*index, *id)).collect();
+            pages.sort_unstable();
+            let all: BTreeSet<ObjectId> = indices.keys().copied().collect();
+            (
+                (indices, pages.into_iter().map(|(_, id)| id).collect()),
+                all,
+            )
+        })
+        .unzip()
+}
+
+/// Removes the one destination entry an annotation [`annotation_destination_page`] read states:
+/// Table 176 permits `/Dest` only where no `/A` is present.
+pub(crate) fn remove_destination(annotation: &mut Dictionary) {
+    if annotation.get("Dest").is_some() {
+        annotation.remove("Dest");
+    } else {
+        annotation.remove("A");
     }
 }
 
@@ -1325,10 +1430,7 @@ fn assemble<'a>(
 
     let contributing = contributing(order);
 
-    let all_pages: Vec<BTreeSet<ObjectId>> = documents
-        .iter()
-        .map(|document| Pages::new(document).indices().into_keys().collect())
-        .collect();
+    let (indices, all_pages) = page_indices(documents);
     let (renames, reported) = plan_destination_renames(documents, &contributing);
     let unsigned = plan_unsigned(documents);
 
@@ -1340,6 +1442,8 @@ fn assemble<'a>(
         output,
         assembly,
         all_pages,
+        indices,
+        cut_links: BTreeSet::new(),
         renames,
         unsigned,
         redirect: BTreeMap::new(),
@@ -1837,6 +1941,17 @@ fn report_losses(
                 detail: Protect::lost("the merged document"),
             });
         }
+    }
+    if !merge.cut_links.is_empty() {
+        warnings.push(Warning {
+            source: scope.contributing.first().map_or(0, |at| scope.source(*at)),
+            page: None,
+            detail: format!(
+                "{} annotation(s) went to a page the merge does not hold, and each crosses \
+                 without its /Dest or /A (Table 176 makes both optional)",
+                merge.cut_links.len()
+            ),
+        });
     }
     if merge.dropped > 0 {
         warnings.push(Warning {

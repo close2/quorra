@@ -38,6 +38,8 @@
 //! reference to an undefined object … shall be treated as a reference to the null object" — and
 //! is counted and warned about, because RFC 0002 section 6.1 requires that destinations pointing out of
 //! the piece are "dropped with a warning (exit 3), not silently".
+//! An annotation whose `/Dest` or go-to `/A` names such a page crosses without the entry instead,
+//! since Table 149 states no destination whose page is null (`Piece::goes_outside`, ADR 8918).
 //!
 //! Without that stop a split would copy the whole document into every piece, since a page's
 //! `/Parent` reaches the tree and the tree reaches every other page.
@@ -276,6 +278,14 @@ struct Piece<'a> {
     to_rebuild: VecDeque<(ObjectId, ObjectId)>,
     /// How many references named a page outside the piece and became null.
     dropped: u64,
+    /// Every page of the document by object, with its zero-based index, so that a destination
+    /// can be placed ([`Destination::page_index_with`]).
+    indices: &'a BTreeMap<ObjectId, usize>,
+    /// This piece's pages, as zero-based indices into the source.
+    held: &'a [usize],
+    /// The annotations whose destination names a page outside the piece, which cross without it
+    /// ([`Piece::goes_outside`]).
+    cut_links: BTreeSet<ObjectId>,
     /// Source objects the walk refuses outright: §14.7's elements that reach no kept page.
     blocked: BTreeSet<ObjectId>,
     /// Whether the document states a §14.7 structure tree this piece is carrying.
@@ -309,6 +319,9 @@ impl Piece<'_> {
         if let Some(already) = self.assembly.copied(0, id) {
             return Some(already);
         }
+        if self.goes_outside(id) {
+            self.cut_links.insert(id);
+        }
         // §14.7.5.4's third home. Table 359 puts `/StructParent` on "the stream dictionary of a
         // form or image XObject, or in an annotation dictionary", and its value is the key of
         // "this object's entry in the structural parent tree" — the *piece's* tree, so the
@@ -317,6 +330,7 @@ impl Piece<'_> {
         // A signed field crosses rebuilt for the same reason: without its `/V` (§12.8.1). And a
         // field crosses rebuilt where some of its `/Kids` stay behind (ADR 4023).
         if self.unsigned.contains(&id)
+            || self.cut_links.contains(&id)
             || self.form.kids_of(id).is_some()
             || (self.tagged && structure::states_a_key(&self.document.get(id)))
         {
@@ -345,6 +359,9 @@ impl Piece<'_> {
                 if let Some(kids) = self.form.kids_of(id) {
                     out.insert(Name::new(&b"Kids"[..]), Object::Array(kids.to_vec().into()));
                 }
+                if self.cut_links.contains(&id) {
+                    crate::merge::remove_destination(&mut out);
+                }
                 self.restate_structure_key(&mut out);
                 self.carry(&Object::Dictionary(out), 0)
             }
@@ -364,6 +381,15 @@ impl Piece<'_> {
             }
             other => self.carry(&other, 0),
         }
+    }
+
+    /// Whether an object is an annotation whose destination names a page this piece does not
+    /// hold, which crosses without the entry — the answer an outline item whose destination
+    /// leaves the piece gets too ([`build_outline_item`]), and
+    /// [`crate::merge::annotation_destination_page`] says why.
+    fn goes_outside(&self, id: ObjectId) -> bool {
+        crate::merge::annotation_destination_page(self.document, id, self.indices)
+            .is_some_and(|index| !self.held.contains(&index))
     }
 
     /// §14.7.5.4's key for one object, restated in the piece's own parent tree.
@@ -935,6 +961,9 @@ fn assemble<'a>(
         pending: VecDeque::new(),
         to_rebuild: VecDeque::new(),
         dropped: 0,
+        indices: job.indices,
+        held: job.piece,
+        cut_links: BTreeSet::new(),
         blocked: BTreeSet::new(),
         tagged: structure::states_a_tree(Some(job.document)),
         structure: None,
@@ -1099,6 +1128,17 @@ fn report_losses(piece: &Piece<'_>, job: &Job<'_>, name: &str, warnings: &mut Ve
             source: job.plan.source,
             page: None,
             detail: format!("{name}: {line}"),
+        });
+    }
+    if !piece.cut_links.is_empty() {
+        warnings.push(Warning {
+            source: job.plan.source,
+            page: None,
+            detail: format!(
+                "{name}: {} annotation(s) went to a page outside the piece, and each crosses \
+                 without its /Dest or /A (Table 176 makes both optional)",
+                piece.cut_links.len()
+            ),
         });
     }
     if piece.dropped > 0 {
