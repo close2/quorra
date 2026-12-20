@@ -178,6 +178,8 @@ impl ApplicationHandler for App {
         self.take_the_answers();
         // And so does the thread reading what page one did not need (ADR 1543).
         self.take_the_preparation();
+        // And the print panel's threads, with a queue list or a queue's answer (ADR 8998).
+        self.look_at_the_printing();
         // A wake from another thread means somebody has news for the next tick — the
         // accessibility bridge's request, or the render thread's sharp picture (ADR 0699)
         // — and a loop at rest would otherwise sit on it until the next input.
@@ -204,7 +206,21 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let next_picture = self.show_the_pictures();
         self.keep_the_media_window(event_loop);
+        // The print panel and its job, looked at without waiting; a job's threads wake nobody,
+        // so while one runs the loop comes round at the job's poll (ADR 8998).
+        let printing = self.look_at_the_printing();
         self.come_to_rest(event_loop);
+        if let Some(due) = printing
+            .then(|| std::time::Instant::now().checked_add(viewer_host::printing::POLL))
+            .flatten()
+        {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         if let Some(due) = next_picture {
             let flow = match event_loop.control_flow() {
                 ControlFlow::Poll => ControlFlow::Poll,
@@ -362,7 +378,7 @@ impl ApplicationHandler for App {
                 // press that reached the page behind a question about a form could press the
                 // button that asked it. The menu answers a press on one of its levels; the
                 // question is answered by its two keys.
-                if self.question.shown {
+                if self.question.shown || self.print_panel.is_some() {
                     return;
                 }
                 if self.menu.shown {
@@ -655,8 +671,8 @@ impl App {
         // keyboard, because RFC 0008 section 6.3's *ask* is put at the first script, which a commit
         // runs as the focus moves on to the next field. The typing resumes once the card is
         // answered (ADR 1616).
-        if self.question.shown {
-            self.question_key(key);
+        // And so does the print panel, for the archive card's reason (ADR 8998).
+        if self.question_or_print_key(key) {
             return;
         }
         // **A field being typed into takes every key, Escape included** (ADR 0201), so it is

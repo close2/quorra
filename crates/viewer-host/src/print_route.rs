@@ -43,6 +43,10 @@ use crate::spool::SpoolingJob;
 /// where CUPS listens by default and the address its own clients use for a local queue.
 const LOCAL_CUPS: &str = "ipp://localhost:631/printers/";
 
+/// Where this machine's CUPS answers the operations about the whole print system, such as
+/// CUPS-Get-Printers: the same port's root.
+const LOCAL_CUPS_SERVER: &str = "ipp://localhost:631/";
+
 /// The words a toolkit's print dialogue offers the press's route under, which both windows use.
 pub const OFFER: &str = "Print in the document's output intent: send this printer a PDF in its \
                          press's colourants (ISO 32000-2 §14.11.5), each page at its own size";
@@ -109,35 +113,35 @@ impl Route {
                 Self::of(queue, printer, answer)
             }
             Err(refused) => Self::Toolkit {
-                why: format!("{queue:?} is not a CUPS queue this program can ask: {refused}"),
+                why: not_a_queue(queue, &refused),
             },
         }
+    }
+
+    /// [`Self::ask`] for a window with no path of its own to fall back on: the press's route, or
+    /// the reason it is not this queue's, with no consequence appended — the window that asked
+    /// says what follows (ADR 8998).
+    ///
+    /// # Errors
+    ///
+    /// The reason, naming the queue, wherever [`Self::ask`] would keep the toolkit's path.
+    pub fn ask_press(grant: PrintGrant, queue: &str) -> Result<PressRoute, String> {
+        let printer = cups_queue(queue).map_err(|refused| not_a_queue(queue, &refused))?;
+        let answer = printer.accepts(grant);
+        press_or_reason(queue, printer, answer)
     }
 
     /// The route `printer`'s `answer` decides: the press's where it takes PDF in colour, the
     /// toolkit's otherwise, with the reason.
     #[must_use]
     pub fn of(queue: &str, printer: Printer, answer: Result<Accepts, SubmissionError>) -> Self {
-        let toolkit = |why: String| Self::Toolkit { why };
-        match answer {
-            Ok(accepts) if accepts.press_cmyk() => Self::Press(PressRoute {
-                queue: queue.to_owned(),
-                printer,
-                accepts,
-            }),
-            Ok(accepts) if !accepts.pdf() => toolkit(format!(
-                "{queue} takes no PDF (it takes {:?}), so it prints through the dialogue, as the \
-                 screen shows the page",
-                accepts.formats
-            )),
-            Ok(_) => toolkit(format!(
-                "{queue} says it prints no colour, so it prints through the dialogue, as the \
-                 screen shows the page"
-            )),
-            Err(error) => toolkit(format!(
-                "{queue} did not answer as a CUPS queue on this machine ({error}), so it prints \
-                 through the dialogue, as the screen shows the page"
-            )),
+        match press_or_reason(queue, printer, answer) {
+            Ok(route) => Self::Press(route),
+            Err(reason) => Self::Toolkit {
+                why: format!(
+                    "{reason}, so it prints through the dialogue, as the screen shows the page"
+                ),
+            },
         }
     }
 
@@ -151,6 +155,35 @@ impl Route {
     }
 }
 
+/// The press's route where `answer` takes PDF in colour, and otherwise the reason it does not,
+/// naming the queue: the one reading [`Route::of`] and [`Route::ask_press`] share.
+fn press_or_reason(
+    queue: &str,
+    printer: Printer,
+    answer: Result<Accepts, SubmissionError>,
+) -> Result<PressRoute, String> {
+    match answer {
+        Ok(accepts) if accepts.press_cmyk() => Ok(PressRoute {
+            queue: queue.to_owned(),
+            printer,
+            accepts,
+        }),
+        Ok(accepts) if !accepts.pdf() => Err(format!(
+            "{queue} takes no PDF (it takes {:?})",
+            accepts.formats
+        )),
+        Ok(_) => Err(format!("{queue} says it prints no colour")),
+        Err(error) => Err(format!(
+            "{queue} did not answer as a CUPS queue on this machine ({error})"
+        )),
+    }
+}
+
+/// Why a name that is no queue's address was not asked.
+fn not_a_queue(queue: &str, refused: &SubmissionError) -> String {
+    format!("{queue:?} is not a CUPS queue this program can ask: {refused}")
+}
+
 /// The CUPS queue `queue` on this machine, at `ipp://localhost:631/printers/<queue>`.
 ///
 /// The name is written as RFC 3986 section 3.3 path segment: every byte outside section 2.3's
@@ -161,10 +194,16 @@ impl Route {
 ///
 /// [`SubmissionError::Address`] for an empty name, and whatever [`Printer::at`] refuses.
 pub fn cups_queue(queue: &str) -> Result<Printer, SubmissionError> {
+    queue_at(LOCAL_CUPS, queue)
+}
+
+/// The queue `queue` of the print system whose queues are at `queues` followed by a name: the
+/// encoding [`cups_queue`] states, against any such address.
+fn queue_at(queues: &str, queue: &str) -> Result<Printer, SubmissionError> {
     if queue.is_empty() {
         return Err(SubmissionError::Address(queue.to_owned()));
     }
-    let mut address = String::from(LOCAL_CUPS);
+    let mut address = String::from(queues);
     for byte in queue.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             address.push(char::from(byte));
@@ -550,6 +589,8 @@ impl PressPrint {
         self.job.stop();
     }
 }
+
+pub mod panel;
 
 #[cfg(test)]
 mod tests;

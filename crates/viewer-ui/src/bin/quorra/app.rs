@@ -723,13 +723,18 @@ pub(crate) struct App {
     pub(crate) arranging: viewer_host::Annotating,
     /// Whether §8.11.4.5's print operation is running, which is what this window shows while it is.
     ///
-    /// **This host prints by showing, and RFC 0004 names what it would take not to.** There is no
-    /// toolkit here and therefore no toolkit print dialogue; the RFC's recommendation for this
-    /// window is a panel of its own and a job submitted over IPP, which is a dependency ADR 1180
-    /// prices and defers. What this window can do meanwhile is the RFC's own preview — Table 167's
-    /// bit 3 applied to the annotations, §8.11.4.5's `Print` event to the layers, §12.5.6.22's
-    /// watermarks against the sheet — and the same key ends it.
+    /// **This host shows what would print, and prints from a panel of its own.** There is no
+    /// toolkit here and therefore no toolkit print dialogue. While the operation stands the window
+    /// is RFC 0004's preview — Table 167's bit 3 applied to the annotations, §8.11.4.5's `Print`
+    /// event to the layers, §12.5.6.22's watermarks against the sheet — and the same key ends it;
+    /// over it, [`Self::print_panel`] offers this machine's CUPS queues (ADR 8998).
     pub(crate) printing: bool,
+    /// RFC 0009 section 2.12's panel, from the grant until it is closed or its job ends: the
+    /// queues listed, one chosen, the press's route asked of it (ADR 8998).
+    pub(crate) print_panel: Option<viewer_host::print_route::panel::Panel>,
+    /// The panel's job on the press's route, from the reader's go-ahead until the printer has
+    /// answered: each page drawn off this loop, spooled and sent on the job's own thread (ADR 8958).
+    pub(crate) press_print: Option<viewer_host::print_route::PressPrint>,
     /// Whether §10.8.3's separation simulation is on, which is this reader's preference.
     ///
     /// Held here rather than asked of the core for `printing`'s reason turned round: the core
@@ -1048,6 +1053,8 @@ impl App {
             drawing: None,
             arranging: viewer_host::Annotating::default(),
             printing: false,
+            print_panel: None,
+            press_print: None,
             separations,
             guidelines: false,
             pages: viewer_host::Miniatures::new(),

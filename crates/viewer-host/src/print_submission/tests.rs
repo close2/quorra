@@ -17,7 +17,9 @@ use super::{Accepts, PrintGrant, Printer, SubmissionError};
 
 /// RFC 8011 section 5.4.15's operation codes this module sends.
 pub(crate) const PRINT_JOB: u16 = 0x0002;
-const GET_PRINTER_ATTRIBUTES: u16 = 0x000B;
+pub(crate) const GET_PRINTER_ATTRIBUTES: u16 = 0x000B;
+/// CUPS-Get-Printers, CUPS Implementation of IPP section 4.2.4.
+pub(crate) const CUPS_GET_PRINTERS: u16 = 0x4002;
 
 /// One request the endpoint read: its operation, its attributes by name, and its document.
 #[derive(Debug)]
@@ -132,6 +134,15 @@ pub(crate) fn endpoint(
     answers: usize,
     answer: impl Fn(&[u8]) -> Vec<u8> + Send + 'static,
 ) -> (String, std::thread::JoinHandle<Vec<Received>>) {
+    endpoint_at(vec!["/printers/test"; answers], answer)
+}
+
+/// [`endpoint`], answering one request at each of `paths` in turn: a print system's root and its
+/// queues alike.
+pub(crate) fn endpoint_at(
+    paths: Vec<&'static str>,
+    answer: impl Fn(&[u8]) -> Vec<u8> + Send + 'static,
+) -> (String, std::thread::JoinHandle<Vec<Received>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let address = format!(
         "ipp://127.0.0.1:{}/printers/test",
@@ -139,13 +150,13 @@ pub(crate) fn endpoint(
     );
     let handle = std::thread::spawn(move || {
         let mut received = Vec::new();
-        for _ in 0..answers {
+        for path in paths {
             let (stream, _) = listener.accept().expect("a connection");
             let mut reader = BufReader::new(stream);
             let mut request_line = String::new();
             reader.read_line(&mut request_line).expect("a request line");
             assert!(
-                request_line.starts_with("POST /printers/test"),
+                request_line.starts_with(&format!("POST {path} ")),
                 "{request_line}"
             );
             let body = http_body(&mut reader);

@@ -194,8 +194,8 @@ There are two shapes of window, and the difference is who draws the field.
   the field (`crates/viewer-ui/src/bin/quorra/typing/aiming.rs::aim_at_field`, through `Query::FieldAt`),
   and the caret and the selection are asked of the core (`Query::Caret`, `Query::FieldSelection`)
   so that they sit on the glyphs stage 5 lays out. `crates/viewer-ui/src/bin/quorra/window.rs`'s
-  `pressed` offers every key to a script's question while one is up, then to the field being typed
-  into, and, past the window's own surfaces, to
+  `pressed` offers every key to a script's question while one is up, then to the print panel while
+  it is up (ADR 8998), then to the field being typed into, and, past the window's own surfaces, to
   `crates/viewer-host/src/keys.rs::decide`, which asks the page's push-button and then the key table
   for all four hosts (ADR 2092). The confined window does the same over its boundary
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713).

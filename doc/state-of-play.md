@@ -486,8 +486,10 @@ processor backend drew — the same backend the oracle certifies — into the to
 `quorra-gtk --confined` runs the same GTK dialogue over its worker, the page sizes and Table 147
 crossing with the grant, the job held over the losses its courier counts at the first deferred page,
 and each page's marks drawn on this side (ADR 5261); the
-winit host has no toolkit dialogue at all and shows what would print, saying so (ADRs 1179, 1180,
-1203). The resolution is the printer's, clamped to 150–600 dots per inch with 300 where none is
+winit host has no toolkit dialogue: it shows what would print and opens a card of its own over it,
+listing this machine's CUPS queues and sending the press's spool to one that takes PDF in colour,
+with Table 147's range, copies and duplex, and nothing to one that does not (ADRs 1179, 1180, 1203,
+8998). The resolution is the printer's, clamped to 150–600 dots per inch with 300 where none is
 reported, and §12.2's half of Table 147 — scaling, duplex, tray, page range, copies — is what a
 dialogue opens on, the tray box putting each page on paper of its own size where it is checked (ADR
 2919); where the reader's level obeys `/Enforce`, the Qt and GTK dialogues lock their

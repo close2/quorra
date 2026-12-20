@@ -1249,3 +1249,51 @@ fn a_refused_update_offers_the_fresh_copy_on_the_card_and_its_yes_writes_it() {
     let _ = std::fs::remove_file(&copy);
     let _ = std::fs::remove_file(&path);
 }
+
+/// The core's grant of a print opens the print panel over RFC 0004's preview, whatever this
+/// machine's CUPS answers; the panel takes every key while it is up — the arrow that would turn
+/// the page moves its choice instead — and Escape takes it down with the preview left standing
+/// until the print key ends it (ADR 8998). Nothing is sent: no queue is chosen.
+#[test]
+fn the_grant_opens_the_print_panel_which_takes_the_keys_until_escape() {
+    let document = temporary("print-panel.pdf");
+    std::fs::write(
+        &document,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ]),
+    )
+    .expect("write the document");
+    let mut app = window_on(&document, viewer_host::ReaderWords::default());
+    let page = |app: &App| match app.viewer.query(Query::CurrentPage) {
+        Answer::Page { index, .. } => index,
+        _ => usize::MAX,
+    };
+    app.dispatch(Command::Print(viewer_core::Printing::Start(
+        viewer_host::printing::unknown_sheet(None),
+    )));
+    let _ = std::fs::remove_file(&document);
+    assert!(app.printing, "the grant stands");
+    let panel = app.print_panel.as_ref().expect("the grant opens the panel");
+    assert!(
+        panel
+            .lines()
+            .iter()
+            .any(|line| line.text.starts_with("every page (2)")),
+        "the job is the document's: {:?}",
+        panel.lines()
+    );
+    app.pressed(&Key::Named(NamedKey::ArrowDown));
+    assert_eq!(page(&app), 0, "the arrow is the panel's, not the page's");
+    app.pressed(&Key::Named(NamedKey::Escape));
+    assert!(app.print_panel.is_none(), "Escape takes the panel down");
+    assert!(app.press_print.is_none(), "and nothing was sent");
+    assert!(
+        app.printing,
+        "the preview stands until the print key ends it"
+    );
+    app.dispatch(Command::Print(viewer_core::Printing::Finish));
+}

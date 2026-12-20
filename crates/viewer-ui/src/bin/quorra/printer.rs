@@ -1,0 +1,235 @@
+//! RFC 0009 section 2.12's print panel in this window: the core's grant opens it, the queues are
+//! listed and asked off this loop, and the press's job is drawn, spooled and sent while the loop
+//! keeps drawing frames (ADR 8998).
+//!
+//! The panel's states and every sentence it says are `viewer_host::print_route::panel`'s; the
+//! job is `viewer_host::print_route::PressPrint`, the one GTK and Qt run (ADR 8958). What is this
+//! window's is the loop: each look takes an answer that has arrived and never waits for one that
+//! has not, so a queue that is slow to answer, or a page that is slow to draw, costs no frame.
+
+use std::sync::{Arc, Mutex};
+
+use viewer_core::{Answer, Command, Printing, Query};
+use viewer_host::print_route::panel::{Enter, Escape, Look, Panel, PanelJob};
+use viewer_host::print_route::{PressPrint, PressRoute, Progress, own_size_sheet};
+use winit::keyboard::{Key, NamedKey};
+
+use crate::app::App;
+
+impl App {
+    /// The core's grant: the panel opened on the document's own print preferences, and this
+    /// machine's CUPS asked for its queues on a thread that wakes this loop.
+    pub(crate) fn open_the_print_panel(
+        &mut self,
+        grant: viewer_host::print_submission::PrintGrant,
+        document: viewer_core::DocumentId,
+        pages: usize,
+    ) {
+        let preferences = match self.viewer.query(Query::Preferences) {
+            Answer::Preferences(preferences) => preferences,
+            _ => pdf_model::viewer_preferences::ViewerPreferences::default(),
+        };
+        let job = PanelJob::of(
+            &viewer_host::printing::Defaults::of(&preferences),
+            pages,
+            &self.documents.label_of(document),
+        );
+        self.print_panel = Some(Panel::open(grant, job, self.print_waker()));
+        self.redraw();
+    }
+
+    /// What a panel's thread calls when its answer is in: this loop, woken. A window with no
+    /// proxy is looked at each turn of its loop instead ([`Self::look_at_the_printing`]).
+    fn print_waker(&self) -> viewer_host::print_route::panel::Wake {
+        match self.waker.clone() {
+            Some(proxy) => {
+                // Held behind a lock so the wake is `Sync` whatever the platform's proxy is.
+                let proxy = Mutex::new(proxy);
+                Arc::new(move || {
+                    if let Ok(proxy) = proxy.lock() {
+                        // A loop that has exited has nobody to wake.
+                        let _ = proxy.send_event(());
+                    }
+                })
+            }
+            None => Arc::new(|| {}),
+        }
+    }
+
+    /// The panel and its job looked at once: an answer taken where one has arrived, the next page
+    /// started, the job ended on its sentence. Answers whether a page of the job is still to
+    /// come, so that the loop comes round again at [`viewer_host::printing::POLL`] — the job's
+    /// threads wake nobody.
+    pub(crate) fn look_at_the_printing(&mut self) -> bool {
+        if let Some(panel) = self.print_panel.as_mut() {
+            match panel.look() {
+                Look::Same => {}
+                Look::Changed => {
+                    if let Some(said) = panel.said() {
+                        println!("note: {said}");
+                    }
+                    self.redraw();
+                }
+                Look::Press(route) => self.hold_the_press_job(route),
+            }
+        }
+        self.mind_the_press_print()
+    }
+
+    /// ADR 4337 point 5 for the panel's job: its pages' losses counted and the reader's
+    /// `--print-losses=` applied by the one decision every print route asks, before anything is
+    /// drawn for the printer (ADR 4797).
+    fn hold_the_press_job(&mut self, route: PressRoute) {
+        let Some(panel) = self.print_panel.as_mut() else {
+            return;
+        };
+        let held = viewer_host::printing::hold(
+            &self.viewer,
+            panel.pages().to_vec(),
+            self.restrictions.print_losses(),
+        );
+        let start = panel.held(route, held);
+        if let Some(said) = panel.said() {
+            println!("note: {said}");
+        }
+        if let Some(route) = start {
+            self.start_the_press_print(route);
+        }
+        self.redraw();
+    }
+
+    /// The press's job on `route`: the panel's pages, each on its own sheet at the job's scale.
+    fn start_the_press_print(&mut self, route: PressRoute) {
+        let Some(panel) = self.print_panel.as_ref() else {
+            return;
+        };
+        let (grant, pages, template) = (panel.grant(), panel.pages().to_vec(), panel.template());
+        let title = panel.title().to_owned();
+        let queue = route.queue().to_owned();
+        println!("note: printing to {queue} in the press's colourants, over IPP");
+        self.press_print = Some(PressPrint::start_job(
+            route, grant, None, pages, title, template,
+        ));
+    }
+
+    /// The press's job looked at once ([`PressPrint::wait`], never waiting): the next page
+    /// started, or the job ended — its notes and its sentence said, the print operation ended and
+    /// the panel taken down. Answers whether the job is still running.
+    fn mind_the_press_print(&mut self) -> bool {
+        let Some(print) = self.press_print.as_mut() else {
+            return false;
+        };
+        let (scale, of) = (print.scale(), print.of());
+        match print.wait(std::time::Duration::ZERO) {
+            Progress::Waiting => true,
+            Progress::Next(index) => {
+                if let Answer::PrintSize(size) = self.viewer.query(Query::PrintSize(index)) {
+                    self.dispatch(Command::Print(Printing::Paper(own_size_sheet(size, scale))));
+                }
+                let answer = match self.viewer.query(Query::PrintPage(index)) {
+                    Answer::PrintPage(printed) => Some(printed),
+                    _ => None,
+                };
+                if let Some(panel) = self.print_panel.as_mut() {
+                    panel.drawing(index, of);
+                }
+                if let Some(print) = self.press_print.as_mut() {
+                    print.start(index, answer);
+                }
+                self.redraw();
+                true
+            }
+            Progress::Over { notes, ending } => {
+                self.press_print = None;
+                self.print_panel = None;
+                for note in &notes {
+                    println!("note: {note}");
+                }
+                self.dispatch(Command::Print(Printing::Finish));
+                self.printing = false;
+                println!("note: {ending}");
+                self.redraw();
+                false
+            }
+        }
+    }
+
+    /// A key taken by `CLAUDE.md`'s question, or else by the print panel, ahead of a field being
+    /// typed into: the question because the core holds something until it is answered (ADR 1145),
+    /// the panel because the grant that opened it came after the typing. Answers whether either
+    /// took it.
+    pub(crate) fn question_or_print_key(&mut self, key: &Key<&str>) -> bool {
+        if self.question.shown {
+            self.question_key(key);
+        } else if self.print_panel.is_some() {
+            self.print_key(key);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// A key while the panel is up, which is modal for the archive card's reason: the arrows that
+    /// move between queues are the arrows that move between pages.
+    pub(crate) fn print_key(&mut self, key: &Key<&str>) {
+        let Some(panel) = self.print_panel.as_mut() else {
+            return;
+        };
+        let changed = match key {
+            Key::Named(NamedKey::ArrowUp) => panel.move_by(-1),
+            Key::Named(NamedKey::ArrowDown) => panel.move_by(1),
+            Key::Named(NamedKey::Enter) => match panel.enter() {
+                Enter::Nothing => false,
+                Enter::Asked => {
+                    if let Some(said) = panel.said() {
+                        println!("note: {said}");
+                    }
+                    true
+                }
+                Enter::Print(route) => {
+                    self.start_the_press_print(route);
+                    true
+                }
+            },
+            Key::Named(NamedKey::Escape) => match panel.escape() {
+                Escape::Close => {
+                    self.print_panel = None;
+                    println!(
+                        "note: the print panel is closed; the window shows what would print until \
+                         the print key ends it"
+                    );
+                    true
+                }
+                Escape::Declined(said) => {
+                    println!("note: {said}");
+                    true
+                }
+                Escape::StopJob => {
+                    if let Some(print) = self.press_print.as_mut() {
+                        print.stop();
+                    }
+                    true
+                }
+            },
+            // A key with no meaning here. Taken anyway, because the card is modal.
+            _ => false,
+        };
+        if changed {
+            self.redraw();
+        }
+    }
+
+    /// The panel's card, where it is up.
+    pub(crate) fn print_list(&self, width: u32, height: u32) -> Option<pdf_render::DisplayList> {
+        let panel = self.print_panel.as_ref()?;
+        let chrome = self.chrome.as_ref()?;
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        Some(viewer_ui::chrome::print_card(
+            chrome,
+            &panel.lines(),
+            width,
+            height,
+            scale,
+        ))
+    }
+}

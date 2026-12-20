@@ -108,6 +108,8 @@ mod overlays;
 mod pictures;
 #[path = "quorra/presentation.rs"]
 mod presentation;
+#[path = "quorra/printer.rs"]
+mod printer;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
 #[path = "quorra/surface.rs"]

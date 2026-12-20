@@ -212,6 +212,17 @@ impl JobTemplate {
 }
 
 /// The MIME type the spool container is.
+/// One queue of a print system, as [`Printer::queues`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Queue {
+    /// `printer-name`: the name a job is sent to, which [`crate::print_route::cups_queue`] makes
+    /// an address of.
+    pub name: String,
+    /// `printer-info`: the description the system shows a person, where it states one other
+    /// than the name.
+    pub info: Option<String>,
+}
+
 const PDF: &str = "application/pdf";
 
 /// A printer, named by the host.
@@ -285,6 +296,62 @@ impl Printer {
             }
         }
         Ok(accepts)
+    }
+
+    /// CUPS-Get-Printers, asked of the print system at this address: every queue it has, by the
+    /// name a job is sent to and the description it shows a person (CUPS Implementation of IPP,
+    /// section 4.2.4; ADR 8998).
+    ///
+    /// Asks for `printer-name` and `printer-info` alone, so the answer stays far inside the answer
+    /// limit (`ANSWER_LIMIT`) for any number of queues a machine has. CUPS answers a system with
+    /// no queue with `client-error-not-found`, which is read as the empty list it means rather
+    /// than as a refusal. The order is the system's own.
+    ///
+    /// # Errors
+    ///
+    /// [`SubmissionError::Exchange`] where the print system cannot be reached, and
+    /// [`SubmissionError::Refused`] where it answers with any other error status.
+    pub fn queues(&self, _grant: PrintGrant) -> Result<Vec<Queue>, SubmissionError> {
+        use ipp::attribute::{IppAttribute, IppAttributeName};
+        use ipp::model::{DelimiterTag, IppVersion, Operation, StatusCode};
+        use ipp::value::IppValue;
+        // Constants, for `JobTemplate::attributes`' reason.
+        const NAME: IppKeywordLiteral = IppKeywordLiteral::const_new("printer-name");
+        const INFO: IppKeywordLiteral = IppKeywordLiteral::const_new("printer-info");
+
+        let mut operation =
+            IppRequestResponse::new(IppVersion::v1_1(), Operation::CupsGetPrinters, None)
+                .map_err(|error| SubmissionError::Exchange(error.to_string()))?;
+        operation.attributes_mut().add(
+            DelimiterTag::OperationAttributes,
+            IppAttribute::new(
+                IppAttributeName::REQUESTED_ATTRIBUTES,
+                IppValue::Array(vec![
+                    IppValue::Keyword(NAME.into()),
+                    IppValue::Keyword(INFO.into()),
+                ]),
+            ),
+        );
+        let response = self.send(operation)?;
+        let status = response.header().status_code();
+        if status == StatusCode::ClientErrorNotFound {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            return Err(SubmissionError::Refused(status.to_string()));
+        }
+        Ok(response
+            .attributes()
+            .groups_of(DelimiterTag::PrinterAttributes)
+            .filter_map(|group| {
+                let name = group.get("printer-name")?.value().to_string();
+                let info = group
+                    .get("printer-info")
+                    .map(|info| info.value().to_string())
+                    .filter(|info| !info.is_empty() && *info != name);
+                (!name.is_empty()).then_some(Queue { name, info })
+            })
+            .collect())
     }
 
     /// RFC 8011 section 4.2.1's Print-Job: the spool, as `application/pdf`, under `title`, to a

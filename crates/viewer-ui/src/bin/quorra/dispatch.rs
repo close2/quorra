@@ -885,6 +885,8 @@ answer in full — splitting the match would put the question of which events th
 answers in two places"
     )]
     fn react(&mut self, event: Event, queue: &mut VecDeque<Command>) {
+        // Taken from the event itself, the one way a grant is had (ADR 8958).
+        let print_grant = viewer_host::print_submission::PrintGrant::of(&event);
         match event {
             // **Neither of these leaves the process**, on ADR 0545's argument: a window that exits
             // has told a person who launched it from a desktop nothing at all, and the two native
@@ -1147,13 +1149,15 @@ answers in two places"
             // edit that went ahead. *Ask* is the question this window puts, on a card of its own
             // (ADR 1145).
             Event::Warned { notes, .. } => println!("note: {}", viewer_host::warned(&notes)),
-            // The grant. What this window then does is show it: §12.5.3's bit 3, §8.11.4.5's
-            // `Print` event and §12.5.6.22's sheet are already in force on every page it draws,
-            // which is RFC 0004 §6's preview. The spool is ADR 1180's deferral and is named here
-            // rather than left as a key that appears to do nothing.
             Event::ListOpens { field, .. } => self.list_opens(field, queue),
+            // The grant. The window shows it — §12.5.3's bit 3, §8.11.4.5's `Print` event and
+            // §12.5.6.22's sheet are already in force on every page it draws, which is RFC 0004
+            // §6's preview — and opens its print panel over it (ADR 8998).
             Event::Printing {
-                pages, fidelity, ..
+                document,
+                pages,
+                fidelity,
+                ..
             } => {
                 self.printing = true;
                 // §7.6.4.2's Table 22 bit 12, said in the window that shows what would print for
@@ -1164,9 +1168,12 @@ answers in two places"
                     println!("note: {note}");
                 }
                 println!(
-                    "note: showing what would print, over {pages} page(s) — this window has no \
-                     printer of its own yet (ADR 1180); press the key again to stop"
+                    "note: showing what would print, over {pages} page(s); press the key again to \
+                     stop"
                 );
+                if let Some(grant) = print_grant {
+                    self.open_the_print_panel(grant, document, pages);
+                }
             }
             // Table 22's bit 11 granted: the conversion runs on a thread of its own, which wakes
             // this loop when its report is in (ADR 1954).
@@ -1794,6 +1801,10 @@ impl App {
             Some(viewer_host::video::HELD)
         } else if matches!(self.sounding, Some(viewer_host::sound::Heard::Holding(_))) {
             Some(viewer_host::sound::HELD)
+        } else if self.press_print.is_some() {
+            // The job asks each page of the document in front under print intent, so nothing may
+            // turn the page or move the focus until it ends (ADR 4351's reason, ADR 8998).
+            Some(viewer_host::printing::HELD)
         } else {
             None
         }
