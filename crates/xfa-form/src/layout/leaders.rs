@@ -128,7 +128,8 @@ fn targets(template: &Template, at: usize) -> impl Iterator<Item = &str> {
 
 /// The subform the leader or trailer `target` names for the object `scope` that asserts it: by `#`
 /// and an XML ID, or by a SOM expression evaluated in that object's context, the object that uses
-/// it (pages 322 and 360, ADRs 8254 and 8261). `Ok(None)` where it names nothing.
+/// it (pages 322 and 360, ADRs 8254 and 8261). `Ok(None)` where it names nothing, text that is
+/// no SOM expression among it (page 323).
 ///
 /// # Errors
 ///
@@ -145,7 +146,9 @@ fn named(scope: Scope<'_>, target: &str) -> Result<Option<usize>, Named> {
             Some(class) => Err(Named::Class(class)),
         },
         Ok(SomNode::Draw(_) | SomNode::ContentArea(_)) => Err(Named::Other),
-        Err(Unresolved::Nothing) => Ok(None),
+        // Text that is no expression of chapter 3's grammar names no subform: page 323's
+        // "Invalid Leader/Trailer Target", warned of and not laid down (ADR 9070).
+        Err(Unresolved::Nothing | Unresolved::Declined(Construct::NotSom)) => Ok(None),
         Err(Unresolved::Declined(construct)) => Err(Named::Declined(construct)),
     }
 }
@@ -230,8 +233,8 @@ impl<'a> Run<'a> {
             Ok(None) => {
                 self.note(
                     form,
-                    "names a leader or trailer that does not exist, of which page 323 asks a \
-                     warning; it is not laid down",
+                    "names a leader or trailer that does not exist, or by text that is no SOM \
+                     expression, of which page 323 asks a warning; it is not laid down",
                     true,
                 );
                 None

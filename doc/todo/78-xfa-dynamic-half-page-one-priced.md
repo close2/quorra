@@ -238,7 +238,9 @@ not fit.
 a broken line holding a character of another class declined by name) at a fixed width, a `maxW`, a
 caption's `reserve` and a `multiLine` field's width (pages 58, 278, 644, 866), a word wider than the
 line broken between characters; `hAlign` by units with `justify` and `justifyAll` (pages 59–60),
-`textIndent` (58), `lineHeight` and the space between paragraphs (61). `radix` and tab stops are
+`textIndent` (58), `lineHeight` and the space between paragraphs (61). A plain-text tab advances
+to the next of the `para`'s `tabStops` and `tabDefault`'s stops (pages 61–64; ADR 7926, laid out as
+rich text's tabs, ADR 7869), and lines break at every UAX #14 opportunity (ADR 7925). `radix` is
 declined by name.
 
 **Built (ADR 7605)**, flowed layout within one content area: `tb` stacks members at the left edge and
@@ -261,7 +263,11 @@ a page area, an odd or an even page, by `#` target and `startNew`, a filler page
 from the first break (269–270, 296, 305, 360–362); `keep`'s `intact`, `next` and `previous` (291–292,
 311–314). A break in a tiled or positioned container is taken at the member's top or the bottom of
 its line, a tiled member that breaks beginning a new line (ADR 8934); one whose cut another member of
-such a container spans, one in a table's row, a SOM target and a scripted break are declined by name.
+such a container spans, one in a table's row and a scripted break are declined by name. A target is
+named by `#` and an XML ID or by a SOM expression evaluated from the object being laid down (pages
+360–361, ADRs 8253 and 8261); a target naming nothing of its type, or text that is no SOM expression,
+is warned of and the next content area or page taken (pages 361 and 366, ADR 9070); a construction of
+chapter 3 the resolver does not follow (`..`, `[*]`, predicates, another DOM) is declined by name.
 
 **Built (ADR 7637)**, leaders, trailers and nested page sets: the layout's own instances of the
 subforms a `#` target names, a `proto`'s among them (pages 322 and 339); a break's leader before the
@@ -269,8 +275,11 @@ break and trailer after it (314–316); bookends as a subform's first and last c
 overflow leaders and trailers at each cut, the trailer's space reserved first (318–320), lists spent
 to each `occur` maximum per asserting subform, inherited and stopped by an empty assertion (320–325);
 an ordered page set nested in an ordered one by its occurrences, a qualified one entered by a break
-that terminates the set left (309–311). A SOM leader, a subform set as leader, an overflow target and
-a qualified set in an ordered one are declined by name; a missing leader is warned (323).
+that terminates the set left (309–311). A leader or trailer named by a SOM expression is resolved
+as a break target is (page 322, ADR 8254), and an overflow's target taken (pages 366 and 791, ADR
+8230). A subform set as leader and a qualified set in an ordered one are declined by name; a missing
+leader, one that is no subform, and one named by text that is no SOM expression are warned (323, ADR
+9070).
 
 **Built (ADR 7669)**, tables, orphans and widows: a `table`'s rows aligned into columns of
 `columnWidths` or the widest cell, a row as tall as its tallest cell, `colSpan` with `-1`, `rl-row`,
@@ -396,13 +405,12 @@ and a signature widget is held back only by a signed signature that ISO 32000-2 
 Still declined by name: a stretch, an open list whose value is rich text, auto-hyphenation, a comb's rich or
 right-to-left value, a visible signed signature's appearance.
 
-**The next slices, in order** — the order section 5's census printed on 2026-12-17, most documents held
-back first:
-1. Images in TIFF and GIF, the census's image rows, then SOM-named break
-   targets and leaders (pages 322, 360) and tab stops (page 61).
-2. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
+**The next slices, in order** — section 5's census ranks what holds pages back, most documents first;
+images, layout targets and tab stops hold back none (an external `href`, never fetched, is the only
+image row):
+1. **Wiring the switch**: the read and merge beside the device's bring-up, sharing the open's
    document, the `xfa_filled_imm1344e` band retaken (ADR 4294; ADR 4120's plan).
-3. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
+2. **Scripts through data** (A1607): the SOM interface that changes data and relayouts, where
    `pdf_model::xfa::calculate` and `validate` decide their crate.
 
 ## 5. The order, and the first requirement

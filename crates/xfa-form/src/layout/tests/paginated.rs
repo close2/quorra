@@ -566,7 +566,8 @@ fn a_cut_object_s_pieces_say_where_they_were_cut() {
 }
 
 /// What pagination does not place yet is said by name: a break target named by a SOM expression
-/// of a construction layout does not resolve (page 360), a break decided by a script (page 363)
+/// of a construction layout does not resolve (page 360, `..` of page 103), a break decided by a
+/// script (page 363)
 /// and a leader named by such an expression (page 322); a leader that does not exist is warned of
 /// (page 323).
 #[test]
@@ -577,7 +578,7 @@ fn what_pagination_does_not_place_is_declined_by_name() {
         subform(
             "S",
             "",
-            "<breakBefore targetType=\"pageArea\" target=\"som(X)\"/>",
+            "<breakBefore targetType=\"pageArea\" target=\"R..X\"/>",
         ),
         subform(
             "T",
@@ -597,7 +598,7 @@ fn what_pagination_does_not_place_is_declined_by_name() {
         assert!(declined.contains(&name), "{name}: {declined:?}");
     }
     let said = |what: &str| layout.declined.iter().any(|r| r.what.contains(what));
-    assert!(said("page 227") && said("page 91"), "{:?}", layout.declined);
+    assert!(said("page 103") && said("page 91"), "{:?}", layout.declined);
     let warned: Vec<&str> = layout.warned.iter().map(|r| r.object.as_str()).collect();
     assert!(warned.contains(&"U"), "{warned:?}");
 }
@@ -641,7 +642,13 @@ fn example_9_28_an_overflow_target_is_the_next_layout_container() {
         assert!(near(rest.extent.h, 40.0), "{:?}", rest.extent);
         assert!(layout.declined.is_empty() && layout.warned.is_empty());
     }
-    for (target, said) in [("#nothing", false), ("nothing", false), ("E.F[*]", true)] {
+    let targets = [
+        ("#nothing", false),
+        ("nothing", false),
+        ("som(E.F)", false),
+        ("E.F[*]", true),
+    ];
+    for (target, said) in targets {
         let (template, layout) = laid(target);
         assert_eq!(page_areas(&template, &layout), ["B"], "{target}");
         let rest = &on(&template, &layout, 0, "Y")[1];
@@ -657,6 +664,72 @@ fn example_9_28_an_overflow_target_is_the_next_layout_container() {
             "{target}"
         );
     }
+}
+
+/// Pages 361 and 323: a break target or a leader that names no object of its type is a template
+/// error, of which "\[i]t is recommended that in such a case the layout processor emit a warning
+/// and go to the next available pageArea or contentArea", and a leader "not valid" is warned of
+/// and not laid down. Text that is no SOM expression, page 227's `som(...)` among it, names
+/// nothing: it is warned of and the layout goes on, where a construction of chapter 3 this layout
+/// does not resolve is declined (ADR 9070).
+#[test]
+fn a_target_that_is_no_som_expression_is_warned_of_and_passed() {
+    let set = format!(
+        "<pageSet>{}{}</pageSet>",
+        area("X", "", &content("10in")),
+        area("Y", "", &content("10in"))
+    );
+    let laid = |target: &str| {
+        let body = [
+            subform("A", "", &block("A1", "1in")),
+            subform(
+                "S",
+                "",
+                &format!(
+                    "<breakBefore targetType=\"pageArea\" target=\"{target}\" \
+                     leader=\"{target}\"/>{}",
+                    block("S1", "1in")
+                ),
+            ),
+        ]
+        .concat();
+        paged(&set, &body)
+    };
+    for target in ["som(Y)", "som(#pageArea)", "Y Y"] {
+        let (template, layout) = laid(target);
+        assert!(
+            layout.declined.is_empty(),
+            "{target}: {:?}",
+            layout.declined
+        );
+        // The next available page area: a new page of X, the one the content was on.
+        assert_eq!(page_areas(&template, &layout), ["X", "X"], "{target}");
+        assert!(
+            near(one(&template, &layout, 1, "S1").extent.y, 0.0),
+            "{target}"
+        );
+        let warned = |page: &str| {
+            layout
+                .warned
+                .iter()
+                .any(|remark| remark.what.contains(page))
+        };
+        assert!(
+            warned("page 361") && warned("page 323"),
+            "{target}: {:?}",
+            layout.warned
+        );
+    }
+    let (template, layout) = laid("R..Y");
+    assert_eq!(page_areas(&template, &layout), ["X", "X"]);
+    assert!(
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.what.contains("page 103") && remark.what.contains("page 360")),
+        "{:?}",
+        layout.declined
+    );
 }
 
 /// A subform named `name` of `layout`, `attributes` and the properties and members `inside`.

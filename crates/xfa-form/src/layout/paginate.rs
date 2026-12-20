@@ -44,8 +44,8 @@ use super::{Cut, Flow, LayoutError, Node, Page, Rect, Remark, Run, Scope, Source
 use crate::merge::FormDom;
 use crate::som_declined;
 use crate::template::{
-    Blank, Break, BreakTo, Class, Fixed, Keeping, Member, PagePosition, Pagination, Parity,
-    Presence, SomNode, Template, Unresolved,
+    Blank, Break, BreakTo, Class, Construct, Fixed, Keeping, Member, PagePosition, Pagination,
+    Parity, Presence, SomNode, Template, Unresolved,
 };
 
 /// How close two heights are to be one, in points: far below anything a page shows, and far
@@ -537,7 +537,7 @@ impl Pager {
     /// target has no type, page 366): by `#` and an XML ID, or by a SOM expression evaluated in
     /// that object's context (page 360, ADR 8253). What it names otherwise is said: a SOM
     /// construction this layout does not follow is declined, a target naming nothing of the
-    /// type is warned of.
+    /// type, or text that is no SOM expression, is warned of (pages 361 and 366, ADR 9070).
     fn locate(
         &self,
         target: &str,
@@ -572,7 +572,11 @@ impl Pager {
                             .map(|content| (at, Some(content)))
                     })
                 }
-                Ok(_) | Err(Unresolved::Nothing) => None,
+                // Text that is no expression of chapter 3's grammar resolves to no area at all,
+                // which is the template error pages 361 and 366 name: "It is recommended that in
+                // such a case the layout processor emit a warning and go to the next available
+                // pageArea or contentArea" (ADR 9070).
+                Ok(_) | Err(Unresolved::Nothing | Unresolved::Declined(Construct::NotSom)) => None,
                 Err(Unresolved::Declined(construct)) => {
                     return Err(Said::Declined(if to.is_some() {
                         som_declined!(
@@ -593,11 +597,11 @@ impl Pager {
             }
         };
         found.ok_or(Said::Warned(if to.is_some() {
-            "names a break target that is no page area or content area of its type (page 361); \
-             the next content area or page is taken"
+            "names a break target that is no page area or content area of its type, or is no SOM \
+             expression (page 361); the next content area or page is taken"
         } else {
-            "names an overflow target that is no page area or content area (pages 366 and 791); \
-             the next content area is taken"
+            "names an overflow target that is no page area or content area, or is no SOM \
+             expression (pages 366 and 791); the next content area is taken"
         }))
     }
 
