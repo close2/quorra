@@ -660,8 +660,10 @@ become an ask and the page's text on the boundary is a reading, not a copy
    (`crates/viewer-ffi/src/events.rs::copied`, which calls `copied`), and its own program owns the
    clipboard — the .NET interop declares it in `hosts/windows/Quorra.Interop/Native.Commands.cs`.
    `quorra_selection_copy_text` (`crates/viewer-ffi/src/session/editing.rs::copy_text`) reads the same
-   string back in C's two-call idiom: the session keeps what the last granted `Command::Copy`
-   released and answers nothing before one, after a refusal or while a question is unanswered
+   string back in C's two-call idiom, a U+0000 in it written as U+001A so that the C string is the
+   whole text (`crates/viewer-ffi/src/abi/shared.rs::copy_out`, ADR 9030): the session keeps what
+   the last granted `Command::Copy` released and answers nothing before one, after a refusal or
+   while a question is unanswered
    (ADR 2087). GTK's confined window copies as its other window does, with the same
    `crates/viewer-host/src/copying.rs::copy_command` and the same `copied`
    (`crates/viewer-gtk/src/confined.rs`, ADR 5069); `quorra-confined`'s has no copy gesture
@@ -700,8 +702,9 @@ flowchart TD
 `crates/viewer-ffi/src/events.rs`, `crates/viewer-ffi/src/session/editing.rs`,
 `crates/viewer-core/src/viewer/answers.rs`, `crates/viewer-core/src/open.rs`,
 `crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/events.rs`,
-`crates/viewer-ffi/include/quorra.h`, `hosts/windows/Quorra.Interop/Native.Commands.cs`, `CLAUDE.md`,
-ADR 0519, ADR 1144, ADR 1971, ADR 2087, ADR 2844, ADR 5069 and ADR 8416.
+`crates/viewer-ffi/include/quorra.h`, `crates/viewer-ffi/src/abi/shared.rs`,
+`hosts/windows/Quorra.Interop/Native.Commands.cs`, `CLAUDE.md`, ADR 0519, ADR 1144, ADR 1971,
+ADR 2087, ADR 2844, ADR 5069, ADR 8416 and ADR 9030.
 Redraw it when the copy stops being a command, when `Query::Text` starts asking a level, when the order is chosen anywhere but
 `copying.rs`, when a host gains or loses a clipboard — `quorra-confined`'s window, or the .NET host
 of RFC 0010 — or when the soft hyphen's division stops being undone at the copy.

@@ -130,6 +130,69 @@ fn a_tile_grid_past_the_tile_index_is_refused_by_name() {
     assert_refused_by_name(refused, "tiles", before);
 }
 
+/// One ISO/IEC 15444-1 I.4 box: `LBox`, `TBox` and `content`.
+fn jp2_box(kind: [u8; 4], content: &[u8]) -> Vec<u8> {
+    let length =
+        u32::try_from(content.len().saturating_add(8)).unwrap_or_else(|_| panic!("a short box"));
+    let mut out = length.to_be_bytes().to_vec();
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(content);
+    out
+}
+
+/// A JP2 file whose header states sRGB through a three-column palette (I.5.3.4's `pclr`) over a
+/// 2048 × 2048 codestream whose `SIZ` states 64 components (review 2313's S08, ADR 9031).
+///
+/// The palette's three columns are what the colour space counts, 2^22 × 3 samples, inside the
+/// budget; the codec decodes every component `SIZ` states before it resolves a palette, 2^22 × 64,
+/// four times past it. A palette also turns off the codec's reduced-resolution decode, so no level
+/// fits and the refusal is the answer. The codec checks a component count against the colour
+/// space only where no palette is stated, which is why the palette is the case to price.
+#[test]
+fn a_codestream_of_more_components_than_its_palette_is_priced_by_its_components() {
+    const COMPONENTS: u16 = 64;
+    let mut codestream = vec![0xFF, 0x4F, 0xFF, 0x51];
+    // A.5.1: Lsiz, Rsiz, the eight 32-bit fields, Csiz, then each component's Ssiz, XRsiz, YRsiz.
+    codestream.extend_from_slice(&(38 + 3 * COMPONENTS).to_be_bytes());
+    codestream.extend_from_slice(&0_u16.to_be_bytes());
+    for field in [2048_u32, 2048, 0, 0, 2048, 2048, 0, 0] {
+        codestream.extend_from_slice(&field.to_be_bytes());
+    }
+    codestream.extend_from_slice(&COMPONENTS.to_be_bytes());
+    for _ in 0..COMPONENTS {
+        codestream.extend_from_slice(&[7, 1, 1]);
+    }
+    // A.6.1's COD: no precincts, layer progression, one layer, no component transform, no
+    // decomposition level, 64 × 64 code-blocks, the 5-3 filter.
+    codestream.extend_from_slice(&[0xFF, 0x52, 0, 12, 0, 0, 0, 1, 0, 0, 4, 4, 0, 1]);
+    // A.6.4's QCD: no quantisation, two guard bits, one sub-band's exponent.
+    codestream.extend_from_slice(&[0xFF, 0x5C, 0, 4, 0x40, 8 << 3]);
+    // A.4.2's SOT for the one tile, A.4.3's SOD, and EOC: no coded data.
+    codestream.extend_from_slice(&[0xFF, 0x90, 0, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0xFF, 0x93]);
+    codestream.extend_from_slice(&[0xFF, 0xD9]);
+
+    // I.5.3.1's ihdr, I.5.3.3's colr (enumerated sRGB, 16), I.5.3.4's pclr of one entry in three
+    // eight-bit columns.
+    let mut ihdr = 2048_u32.to_be_bytes().to_vec();
+    ihdr.extend_from_slice(&2048_u32.to_be_bytes());
+    ihdr.extend_from_slice(&COMPONENTS.to_be_bytes());
+    ihdr.extend_from_slice(&[7, 7, 0, 0]);
+    let mut header = jp2_box(*b"ihdr", &ihdr);
+    header.extend(jp2_box(*b"colr", &[1, 0, 0, 0, 0, 0, 16]));
+    header.extend(jp2_box(*b"pclr", &[0, 1, 3, 7, 7, 7, 0, 0, 0]));
+    let mut data = jp2_box(*b"jP  ", &[0x0D, 0x0A, 0x87, 0x0A]);
+    data.extend(jp2_box(*b"ftyp", b"jp2 \0\0\0\0jp2 "));
+    data.extend(jp2_box(*b"jp2h", &header));
+    data.extend(jp2_box(*b"jp2c", &codestream));
+
+    let before = peak();
+    let refused = pdf_sandbox::decode_here(&Request::Jpx {
+        data: &data,
+        indices: false,
+    });
+    assert_refused_by_name(refused, "in 64 channels", before);
+}
+
 /// A progressive frame of 16 384 × 16 384 pixels in four components with one empty DC scan: the
 /// decoder keeps one plane of coefficients a component, two bytes each, beside the raster.
 #[test]

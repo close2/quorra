@@ -1,12 +1,50 @@
-//! PDF lexer, object parser and cross-reference resolution.
+//! PDF syntax in both directions: clause 7's lexer, object parser, cross-reference resolution,
+//! filters and decryption on the way in, and clause 7's writers on the way out.
 //!
 //! This is the crate that touches untrusted bytes first, and is consequently the most
-//! security-sensitive code in the project. It turns a byte slice into an object graph and
-//! nothing more: a page tree is a dictionary here, not a page. Meaning belongs to
-//! `pdf-model`.
-//!
-//! Keeping that split sharp is what makes the fuzzing surface a pure
+//! security-sensitive code in the project. Its reading half turns a byte slice into an object
+//! graph and nothing more: a page tree is a dictionary here, not a page. Meaning belongs to
+//! `pdf-model`. Keeping that split sharp is what makes the fuzzing surface a pure
 //! bytes-to-object-graph function with no higher-level state to configure.
+//!
+//! # And the writers
+//!
+//! The crate also holds the tree's only writing of PDF syntax, because a writer has to agree with
+//! the reader byte for byte about every token it emits: [`write`](mod@write) is §7.5.6's
+//! incremental update, which appends and never rewrites; [`serialize`](mod@serialize) is a
+//! whole-file serializer, encryption included, that derives a new document from documents that
+//! exist and emits structure, never a page's content; and [`linearize`](mod@linearize) is that
+//! serializer's assembly in Annex F's linearised order. None of the three reads a page's meaning
+//! either: what they are given to write is objects.
+//!
+//! # Where things are
+//!
+//! - `crypt.rs` is §7.6's standard security handler, every algorithm against its own subclause;
+//!   `crypt/public_key.rs` is §7.6.5's public-key handler over `pdf-pki`, opened with a
+//!   certificate and private key a host hands in and never one read from a path (ADR 2802), with
+//!   a key of its own for a crypt filter Table 27 gives its own recipients (ADR 2810).
+//! - `document.rs` is the root of `document/`, one module per concern of [`Document`] (ADR 2096).
+//!   Its `encryption` module decides *what* is decrypted, because that is where an object's
+//!   identity is known (ADR 0031), and `Document::encrypt_for_update` beside `decrypt_object` is
+//!   §7.6.2 in the other direction, so an encrypted document can be saved.
+//! - `xref.rs` is §7.5 whole, and the thing to know is that an entry is an `Option<Location>`: a
+//!   free entry and an unknown entry type both *record* that the number names nothing, because
+//!   §7.5.6 makes a deletion the most recent copy of an object (ADR 0100).
+//! - A `stream` keyword a producer padded with spaces before its end of line, which §7.3.8.1 does
+//!   not allow, is read with the spaces skipped unless a `/Length` fits only with them as data,
+//!   and `Document::padded_stream_keywords` says so (ADR 1365).
+//! - `tree.rs` is §7.9.6's name trees and §7.9.7's number trees in one module, because the second
+//!   clause defines itself as the first with integer keys (ADR 0053).
+//! - `text_string.rs` is §7.9.2.2 and Annex D's Table D.3, which is *not* ISO Latin 1; `date.rs`
+//!   is §7.9.4, beside it because NOTE 1 makes a date a text string that happens to spell one
+//!   (ADR 0092).
+//! - `write.rs` appends and never rewrites (ADRs 0121, 0129); `serialize.rs` emits §7.5's
+//!   structure and never a page's content (ADR 0817); `linearize.rs` computes Annex F's hint
+//!   tables to a fixed point before a byte is written, packs object streams part by part and
+//!   applies encryption under the final numbers, and `linearize::state` says whether a file this
+//!   tree opens is still linearised (ADRs 1293, 1309).
+//! - `filter.rs` is §7.4's ten filters — four decoded here, one a pass-through for §7.6.6, four
+//!   image codecs deliberately `None` so a *content* stream naming one is visibly unsupported.
 //!
 //! # Malformed files are the normal case
 //!

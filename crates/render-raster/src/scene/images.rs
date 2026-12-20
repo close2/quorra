@@ -134,6 +134,13 @@ impl Encoder<'_> {
         )
     }
 
+    /// The device's copy of `image`, uploaded once and recalled after.
+    ///
+    /// What the cache saves is an upload of every sample on every frame the image is drawn in: a
+    /// zoom, a scroll or a repaint of a page holding a scanned image, tens of megabytes of
+    /// samples, re-uploads nothing, where without the cache each frame would copy all of it across
+    /// the bus again. That is the argument of `cache.rs`'s module comment (ADR 0297), which also
+    /// says how an entry leaves.
     fn cached_image(&mut self, image: &Image) -> Result<raster_scene::ImageId, QuorraRasterError> {
         // The grid and the layout are the key's as much as the samples are (ADR 4401, ADR
         // 6549): `spec` uploads all three.

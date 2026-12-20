@@ -100,6 +100,10 @@ enum Event {
     },
     /// The producer is done: how many segments, or `None` where the stream passed its bound.
     Produced(Option<usize>),
+    /// A task on the pool is unwinding from a panic, so the event it owed will never come: the
+    /// calling thread stops waiting, returns from the scope, and the scope carries the panic on
+    /// (review 2317's C06, ADR 9033).
+    Panicked,
 }
 
 /// What composing one segment's effect found.
@@ -343,6 +347,25 @@ struct Shared<'s, 'i> {
     /// The pieces the producer may make at most, which sizes each one's share of the list's
     /// bound; set before the first piece starts.
     planned: std::sync::OnceLock<usize>,
+    /// The task this module's tests make panic, taken from the calling thread's
+    /// [`tests::FAULT`].
+    #[cfg(test)]
+    fault: Option<tests::Fault>,
+}
+
+/// Held by every task spawned on the pool for the length of its work. The channel's sender is a
+/// field of [`Shared`], which outlives the scope, so it never disconnects: a task that panics
+/// sends nothing, and the calling thread, waiting in [`hear`] for that task's event, would wait
+/// for ever — rayon carries a task's panic on only once the scope's body has returned. Dropped
+/// while unwinding, this sends [`Event::Panicked`] in the event's place.
+struct Unwinding<'a, 's, 'i>(&'a Shared<'s, 'i>);
+
+impl Drop for Unwinding<'_, '_, '_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.send(Event::Panicked);
+        }
+    }
 }
 
 impl Shared<'_, '_> {
@@ -360,7 +383,12 @@ impl Shared<'_, '_> {
     /// Starts the pieces composing made ready.
     fn start<'scope>(&'scope self, scope: &rayon::Scope<'scope>, ready: Vec<Ready>) {
         for piece in ready {
-            scope.spawn(move |_| self.run(&piece));
+            scope.spawn(move |_| {
+                let _unwinding = Unwinding(self);
+                #[cfg(test)]
+                tests::panic_if(self.fault, tests::Fault::Piece);
+                self.run(&piece);
+            });
         }
     }
 
@@ -449,7 +477,12 @@ impl Shared<'_, '_> {
         };
         drop(let_go);
         self.start(scope, ready);
-        scope.spawn(move |scope| self.lex(scope, index, from, &bytes));
+        scope.spawn(move |scope| {
+            let _unwinding = Unwinding(self);
+            #[cfg(test)]
+            tests::panic_if(self.fault, tests::Fault::Lex);
+            self.lex(scope, index, from, &bytes);
+        });
     }
 }
 
@@ -662,6 +695,10 @@ fn hear(heard: &mpsc::Receiver<Event>) -> Result<Event, mpsc::RecvError> {
     }
 }
 
+/// Why a read a task on the pool panicked in was given up. Never seen by a reader: the scope
+/// carries the panic on as the calling thread returns from it.
+const PANICKED: Declined = Declined("a task on the pool panicked");
+
 /// What the calling thread learned, in order.
 #[derive(Default)]
 struct Joining {
@@ -672,6 +709,8 @@ struct Joining {
     ended: bool,
     count: Option<usize>,
     failed: Option<Refusal>,
+    /// Whether a task on the pool panicked: the read is over, whatever else was heard.
+    panicked: bool,
 }
 
 impl Joining {
@@ -696,6 +735,12 @@ impl Joining {
                 self.ended = true;
                 self.count = count;
             }
+            // Nothing more is waited for: the panic is the scope's to carry on once the calling
+            // thread returns from it.
+            Event::Panicked => {
+                self.ended = true;
+                self.panicked = true;
+            }
         }
     }
 
@@ -713,6 +758,9 @@ impl Joining {
                 Ok(event) => self.take(event),
                 Err(_) => break,
             }
+        }
+        if self.panicked {
+            return Settled::Gave(Refusal::Joining(PANICKED));
         }
         if self.ended && self.count.is_none() {
             return Settled::PastBound;
@@ -744,6 +792,8 @@ pub(super) fn read<'r>(
         events,
         abandoned: AtomicBool::new(false),
         planned: std::sync::OnceLock::new(),
+        #[cfg(test)]
+        fault: tests::FAULT.with(std::cell::Cell::get),
     };
     let readings = interpreter.readings;
     let settled = rayon::in_place_scope(|scope| {
@@ -754,6 +804,9 @@ pub(super) fn read<'r>(
             asked,
         };
         scope.spawn(move |scope| {
+            let _unwinding = Unwinding(shared);
+            #[cfg(test)]
+            tests::panic_if(shared.fault, tests::Fault::Producer);
             let produced = inflating.produce(shared, scope);
             shared.send(Event::Produced(produced));
         });
@@ -827,6 +880,7 @@ impl Interpreter<'_> {
                     last,
                 }) => break (bytes, planned, estimated, last),
                 Ok(Event::Produced(None)) => return Settled::PastBound,
+                Ok(Event::Panicked) => return Settled::Gave(Refusal::Joining(PANICKED)),
                 Ok(event) => joining.take(event),
                 Err(_) => return Settled::Gave(Refusal::Joining(Declined("a piece did not run"))),
             }
@@ -847,7 +901,7 @@ impl Interpreter<'_> {
 
         let mut next = 1;
         loop {
-            if joining.failed.is_some() {
+            if joining.failed.is_some() || joining.panicked {
                 return joining.give(shared, heard, Declined("a segment was refused"));
             }
             // A text object ends the cuts at its segment, and in the first one there is no cut
@@ -962,4 +1016,138 @@ fn run_tail(shared: &Shared<'_, '_>, text: usize, planned: usize) -> Result<Piec
     };
     let of = from.saturating_add(bytes.len());
     run_piece(shared.inputs, &bytes, from, of, &spine, planned, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fmt::Write as _;
+    use std::time::Duration;
+
+    use pdf_syntax::Document;
+
+    use crate::Pages;
+    use crate::content::divide::{Division, Reading, last_pipeline_decline, last_reading};
+    use crate::content::interpret;
+
+    /// Which task on the pool a test makes panic.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Fault {
+        /// The producer, before it inflates a byte.
+        Producer,
+        /// Every segment's lex, before it lexes.
+        Lex,
+        /// Every later piece, before it reads.
+        Piece,
+    }
+
+    thread_local! {
+        /// The task a read begun on this thread makes panic: per thread, so that no other test's
+        /// read is touched (ADR 7885).
+        pub(super) static FAULT: Cell<Option<Fault>> = const { Cell::new(None) };
+    }
+
+    /// Panics where `fault` names `here`.
+    pub(super) fn panic_if(fault: Option<Fault>, here: Fault) {
+        if fault == Some(here) {
+            std::panic::panic_any(format!("a defect injected into the {here:?}"));
+        }
+    }
+
+    /// A one-page document whose content stream is `content`, unfiltered.
+    fn page_of(content: &str) -> Vec<u8> {
+        let body = format!(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> \
+             /Contents 4 0 R >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n",
+            content.len().saturating_add(1)
+        );
+        let mut out = String::from("%PDF-1.7\n");
+        let mut offsets = Vec::new();
+        for object in body.split_inclusive("endobj\n") {
+            offsets.push(out.len());
+            out.push_str(object);
+        }
+        let xref_at = out.len();
+        let _ = write!(out, "xref\n0 5\n0000000000 65535 f \n");
+        for offset in &offsets {
+            let _ = writeln!(out, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            out,
+            "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+        );
+        out.into_bytes()
+    }
+
+    /// Two mebibytes of filled squares, each inside its own `q … Q`, so the producer finds a cut
+    /// near every target.
+    fn two_mebibytes() -> String {
+        let mut content = String::new();
+        let mut index = 0_usize;
+        while content.len() < 2 << 20 {
+            let (x, y) = (index.wrapping_mul(7) % 190, index.wrapping_mul(13) % 190);
+            let _ = writeln!(
+                content,
+                "q 0.2 0.4 0.6 rg 1 0 0 1 {x} {y} cm 0 0 6 4 re f Q"
+            );
+            index = index.wrapping_add(1);
+        }
+        content
+    }
+
+    /// Page one of `bytes` read with the inflate pipelined into four pieces, on a thread of its
+    /// own with `fault` in force there: `Some(true)` where the read panicked, `Some(false)` where
+    /// it returned, `None` where it did neither within thirty seconds — a wait on an event the
+    /// panicking task never sent. The pipeline's own reading of the page is also answered.
+    fn read_with(bytes: Vec<u8>, fault: Option<Fault>) -> Option<(bool, Option<Reading>)> {
+        let (answer, answered) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            FAULT.with(|slot| slot.set(fault));
+            let outcome = std::panic::catch_unwind(|| {
+                let document = Document::open(bytes).expect("the fixture opens");
+                let page = Pages::new(&document).get(0).expect("page one");
+                let division = Division {
+                    from: 0,
+                    pieces: Some(4),
+                    pipelined: true,
+                };
+                let _ = division.during(|| interpret(&document, &page));
+                assert_eq!(last_pipeline_decline(), None, "the pipeline read the page");
+                last_reading()
+            });
+            let _ = answer.send(match outcome {
+                Ok(reading) => (false, reading),
+                Err(_) => (true, None),
+            });
+        });
+        answered.recv_timeout(Duration::from_secs(30)).ok()
+    }
+
+    /// The fixture reads through the pipeline, in pieces, when nothing panics: the control for
+    /// the three below.
+    #[test]
+    fn the_fixture_is_read_by_the_pipeline_in_pieces() {
+        assert_eq!(
+            read_with(page_of(&two_mebibytes()), None),
+            Some((false, Some(Reading::Divided)))
+        );
+    }
+
+    /// A panic in the producer, in a segment's lex or in a later piece ends the calling thread's
+    /// wait and is carried on as a panic, rather than leaving it waiting on an event the task
+    /// never sent (review 2317's C06, ADR 9033).
+    #[test]
+    fn a_task_that_panics_ends_the_read_and_carries_the_panic() {
+        let bytes = page_of(&two_mebibytes());
+        for fault in [Fault::Producer, Fault::Lex, Fault::Piece] {
+            assert_eq!(
+                read_with(bytes.clone(), Some(fault)),
+                Some((true, None)),
+                "a panic in the {fault:?} returned as a panic"
+            );
+        }
+    }
 }

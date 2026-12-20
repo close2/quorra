@@ -126,6 +126,24 @@ pub(super) unsafe fn copy_floats(
     Status::Ok.code()
 }
 
+/// What a U+0000 inside document text is written as when it crosses to C: U+001A SUBSTITUTE,
+/// the control character Unicode keeps for a character that cannot be represented.
+///
+/// The header promises NUL-terminated strings, so a U+0000 copied verbatim would end the string a
+/// C host reads at that point while `needed` counted the rest. One byte for one byte, so `needed`
+/// and every byte offset the header hands out into the same text — a search hit, a readback span
+/// — stay true; U+FFFD would have cost three bytes and moved them (ADR 9030).
+const SUBSTITUTE: u8 = 0x1A;
+
+/// Replaces each zero byte of UTF-8 text already in a caller's buffer with [`SUBSTITUTE`]. In
+/// UTF-8 a zero byte is only ever U+0000 itself, never part of another character's encoding, so
+/// the bytes stay UTF-8.
+fn substitute_nul(text: &mut [u8]) {
+    for byte in text.iter_mut().filter(|byte| **byte == 0) {
+        *byte = SUBSTITUTE;
+    }
+}
+
 /// Writes §12.7.4.2's fully qualified name and its terminating NUL into a caller's buffer, as
 /// [`copy_out`] writes a string, each partial name copied from the field tree's link straight into
 /// the buffer.
@@ -162,6 +180,7 @@ pub(super) unsafe fn copy_name_out(
                 return Status::BufferTooSmall.code();
             };
             place.copy_from_slice(piece);
+            substitute_nul(place);
             at = end;
         }
     }
@@ -177,6 +196,10 @@ pub(super) unsafe fn copy_name_out(
 /// spells it the same way. `needed` counts the NUL, so a caller that allocates exactly that many
 /// bytes succeeds on the second call. **Nothing is written unless the whole string fits**, which
 /// is what keeps a truncated title from looking like a short one.
+///
+/// A U+0000 inside the text — which a UTF-16BE or UTF-8 text string, or a `/ToUnicode` entry,
+/// can carry — is written as [`SUBSTITUTE`], so the C string a host reads with `strlen` is the
+/// whole text and `needed` stays its length plus one (review 2313's S10, ADR 9030).
 ///
 /// # Safety
 ///
@@ -201,6 +224,7 @@ pub(super) unsafe fn copy_out(
         return Status::BufferTooSmall.code();
     };
     body.copy_from_slice(text.as_bytes());
+    substitute_nul(body);
     if let Some(last) = room.last_mut() {
         *last = 0;
     }

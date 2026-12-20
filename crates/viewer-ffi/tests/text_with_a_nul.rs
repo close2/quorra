@@ -1,0 +1,110 @@
+//! A document's text that holds U+0000 reaches a C caller whole: `strlen` and `needed` agree
+//! (review 2313's S10, ADR 9030).
+//!
+//! The header promises NUL-terminated strings, and a C host reads one with `strlen`. A title
+//! `a`, U+0000, `b` copied verbatim would show that host `a` while the viewer holds `a\0b`; the copy
+//! writes U+001A SUBSTITUTE in the NUL's place, one byte for one, so the host is shown that a
+//! character stood there and every byte offset the header hands out elsewhere still holds.
+
+#![expect(
+    clippy::expect_used,
+    reason = "test code: a fixture that cannot be built is a test fault to say loudly"
+)]
+
+use std::ffi::{CStr, c_char};
+use std::fmt::Write as _;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use viewer_ffi::{Status, Window};
+
+/// A one-page document whose `/Info` title is `a`, U+0000, `b` as a UTF-16BE text string and whose
+/// catalog asks, by §12.2's `/DisplayDocTitle`, for that title in the title bar. UTF-16BE, because
+/// Table D.2's `PDFDocEncoding` leaves the byte 0 undefined and `pdf-syntax` already reads it as
+/// U+FFFD; a UTF-16BE (or UTF-8) string carries U+0000 as a character.
+fn document(path: &Path) {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /DisplayDocTitle true >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Resources << >> >>",
+        "<< /Title <FEFF006100000062> >>",
+    ];
+    let mut pdf = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (number, object) in (1_usize..).zip(objects) {
+        offsets.push(pdf.len());
+        writeln!(pdf, "{number} 0 obj\n{object}\nendobj").expect("string write");
+    }
+    let start = pdf.len();
+    pdf.push_str("xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets {
+        writeln!(pdf, "{offset:010} 00000 n ").expect("string write");
+    }
+    write!(
+        pdf,
+        "trailer\n<< /Size 5 /Root 1 0 R /Info 4 0 R >>\nstartxref\n{start}\n%%EOF\n"
+    )
+    .expect("string write");
+    std::fs::write(path, pdf).expect("fixture written");
+}
+
+/// The title bar's text through the C entry point, in the two-call idiom: the bytes written and
+/// the `needed` the first call answered.
+fn title_through_the_abi(window: &Window) -> (Vec<u8>, usize) {
+    let mut needed = 0_usize;
+    // SAFETY: `window` is a live handle; a null `out` with a zero `cap` is the sizing call.
+    let sized = unsafe {
+        viewer_ffi::abi::quorra_window_title(window, core::ptr::null_mut(), 0, &raw mut needed)
+    };
+    assert_eq!(sized, Status::BufferTooSmall.code(), "the sizing call");
+    let mut room = vec![0x7F_u8; needed];
+    let mut again = 0_usize;
+    // SAFETY: `room` is writable for `needed` bytes, the `cap` passed.
+    let copied = unsafe {
+        viewer_ffi::abi::quorra_window_title(
+            window,
+            room.as_mut_ptr().cast::<c_char>(),
+            room.len(),
+            &raw mut again,
+        )
+    };
+    assert_eq!(copied, Status::Ok.code(), "the copying call");
+    assert_eq!(again, needed, "both calls answer one length");
+    (room, needed)
+}
+
+#[test]
+fn a_title_holding_a_nul_reaches_c_whole_with_strlen_and_needed_agreeing() {
+    let directory = std::env::temp_dir().join(format!("quorra-nul-title-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("fixture directory");
+    let path = directory.join("titled.pdf");
+    document(&path);
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(80, 80, 1.0).expect("resize");
+    let until = Instant::now()
+        .checked_add(Duration::from_secs(10))
+        .expect("bounded deadline");
+    while !window.title().starts_with('a') && Instant::now() < until {
+        window.tick();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        window.title().starts_with('a'),
+        "the document's own title is shown: {:?}",
+        window.title()
+    );
+    let (room, needed) = title_through_the_abi(&window);
+    let text = CStr::from_bytes_until_nul(&room).expect("a terminated string");
+    assert_eq!(
+        text.to_bytes().len().checked_add(1),
+        Some(needed),
+        "strlen + 1 is needed: the C string is the whole title"
+    );
+    assert!(
+        text.to_bytes().starts_with(b"a\x1Ab"),
+        "the NUL is written as U+001A SUBSTITUTE, one byte for one: {text:?}"
+    );
+    drop(window);
+    std::fs::remove_dir_all(directory).expect("remove fixtures");
+}

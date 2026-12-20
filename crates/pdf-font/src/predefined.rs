@@ -373,6 +373,12 @@ fn inflate(name: &str) -> Option<Vec<u8>> {
 }
 
 /// The memo, built on first use.
+///
+/// What it saves, measured on a release build of this crate under the shared machine's load
+/// (three runs, a recall the mean of a hundred): `UniJIS-UCS2-H` and `UniGB-UCS2-H` take 6 to
+/// 12 ms to inflate and parse and 14 to 51 µs to recall as a clone; a small program such as
+/// `90ms-RKSJ-H` 0.26 to 0.41 ms against about 1 µs. Every font naming one of these `CMap`s in a
+/// document, and every document after it in the process, pays the recall rather than the parse.
 fn cache() -> &'static Mutex<HashMap<String, Option<CMap>>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<CMap>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -383,6 +389,11 @@ fn cache() -> &'static Mutex<HashMap<String, Option<CMap>>> {
 ///
 /// Keyed by the published file name rather than by a registry-and-ordering pair, because
 /// [`unicode_cmap`] reaches the same files by name and the two must share one memo.
+///
+/// What it saves, measured as [`cache`]'s figures were: Adobe-Japan1's table takes 14 to 21 ms to
+/// inflate and parse and 1.4 to 3.5 ms to recall as a clone; Adobe-GB1's 7 to 12 ms against 0.7
+/// to 1.7 ms, Adobe-Korea1's 5 to 10 ms against 0.5 to 0.9 ms. The clone is most of a recall's
+/// cost, and it is what lets each font own its map.
 type Ucs2Cache = Mutex<HashMap<String, Option<crate::tounicode::ToUnicode>>>;
 fn ucs2_cache() -> &'static Ucs2Cache {
     static CACHE: OnceLock<Ucs2Cache> = OnceLock::new();

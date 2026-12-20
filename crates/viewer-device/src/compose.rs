@@ -287,7 +287,40 @@ pub fn compose_pages_watched(
     pages: &[(&DisplayList, TargetSpec)],
     interrupt: Option<&Interrupt>,
     looks: Looks,
+    shown: impl FnMut(&Assembly),
+) -> Result<Composed, ComposeError> {
+    watched_drawing(pages, interrupt, looks, shown, compose_pages_showing)
+}
+
+/// The drawing a [`compose_pages_watched`] runs, as a parameter: `compose_pages_showing` in the
+/// product, and a drawing that panics in this module's test.
+type Drawing = fn(
+    (&DisplayList, TargetSpec),
+    &[(&DisplayList, TargetSpec)],
+    Option<&Interrupt>,
+    Option<&Sink>,
+) -> Result<Composed, PageRefused>;
+
+/// Sends the watcher the draw's end when the drawing thread lets go of it — on its return, and
+/// on an unwind as well, so that a panic in the drawing ends the watcher's loop and reaches the
+/// join that carries it on, rather than leaving the loop to time out on a sender this frame keeps
+/// alive (review 2317's C05, ADR 9032).
+struct Ended(std::sync::mpsc::Sender<Option<Seen>>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        // A watcher that has stopped reading has nothing left to be told.
+        let _ = self.0.send(None);
+    }
+}
+
+/// [`compose_pages_watched`] over any [`Drawing`].
+fn watched_drawing(
+    pages: &[(&DisplayList, TargetSpec)],
+    interrupt: Option<&Interrupt>,
+    looks: Looks,
     mut shown: impl FnMut(&Assembly),
+    draw: Drawing,
 ) -> Result<Composed, ComposeError> {
     use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::Instant;
@@ -298,7 +331,7 @@ pub fn compose_pages_watched(
     // `None` is the draw saying it has ended, so that the end is noticed when it happens rather
     // than at the next look.
     let (sender, news) = channel::<Option<Seen>>();
-    let ended = sender.clone();
+    let ended = Ended(sender.clone());
     let glance = render_cpu::Glance::new();
     let to: Arc<dyn Fn(Seen) + Send + Sync> = Arc::new(move |seen| {
         // A send that fails is a watcher that has stopped reading, which is a draw that has
@@ -312,10 +345,10 @@ pub fn compose_pages_watched(
     };
     let began = Instant::now();
     std::thread::scope(|scope| {
-        let drawing = scope.spawn(|| {
-            let drawn = compose_pages_showing((list, target), rest, interrupt, Some(&sink));
-            let _ = ended.send(None);
-            drawn
+        let showing = &sink;
+        let drawing = scope.spawn(move || {
+            let _ended = ended;
+            draw((list, target), rest, interrupt, Some(showing))
         });
         let mut assembly = Assembly::new(target.width, target.height, pages.len());
         let mut next_look = began.checked_add(looks.after);
@@ -827,6 +860,41 @@ mod tests {
         assert!(
             looks > 0,
             "a draw of forty thousand commands was never looked at"
+        );
+    }
+
+    /// A drawing that panics ends the watcher's loop and is carried on as a panic, at once (review
+    /// 2317's C05, ADR 9032). The looks are an hour apart, so a loop that waited on its timeout
+    /// rather than on the drawing's end would outlast the thirty seconds this waits by far.
+    #[test]
+    fn a_drawing_that_panics_ends_the_watch_and_carries_the_panic() {
+        let list = left_half(4, 4, Color::rgb(0.2, 0.4, 0.6));
+        let target = TargetSpec {
+            width: 4,
+            height: 4,
+            transform: pdf_render::Transform::IDENTITY,
+        };
+        let (answer, answered) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let pages = [(&list, target)];
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::watched_drawing(
+                    &pages,
+                    None,
+                    super::Looks {
+                        after: std::time::Duration::from_secs(3600),
+                        every: std::time::Duration::from_secs(3600),
+                    },
+                    |_| {},
+                    |_, _, _, _| std::panic::panic_any("a defect in the drawing"),
+                )
+            }));
+            let _ = answer.send(outcome.is_err());
+        });
+        assert_eq!(
+            answered.recv_timeout(std::time::Duration::from_secs(30)),
+            Ok(true),
+            "the watch returned, re-raising the drawing's panic"
         );
     }
 

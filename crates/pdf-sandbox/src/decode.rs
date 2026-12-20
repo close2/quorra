@@ -590,6 +590,20 @@ fn jpx_tiles_within_the_index(data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The number of components `data`'s codestream states: ISO/IEC 15444-1 A.5.1's `Csiz`, the
+/// sixteen bits after `SIZ`'s eight 32-bit fields; `None` where the header cannot be read, which
+/// leaves the codec to refuse it.
+fn jpx_codestream_components(data: &[u8]) -> Option<u64> {
+    /// A.5.1: `SOC`, `SIZ`'s marker, `Lsiz`, `Rsiz`, eight 32-bit fields, then `Csiz`.
+    const CSIZ_AT: usize = 40;
+    let codestream = jpx_codestream(data)?;
+    if codestream.get(..4) != Some(&[0xFF, 0x4F, 0xFF, 0x51]) {
+        return None;
+    }
+    let csiz = codestream.get(CSIZ_AT..CSIZ_AT.checked_add(2)?)?;
+    Some(u64::from(u16::from_be_bytes(csiz.try_into().ok()?)))
+}
+
 /// `data`'s codestream: the whole of it where it begins with `SOC`, and otherwise the contents of
 /// the first top-level contiguous codestream box of ISO/IEC 15444-1 I.5.4 (`jp2c`), walking I.4's
 /// boxes by their lengths; `None` where neither is found.
@@ -1364,9 +1378,13 @@ fn jpx_within_budget(
     let mut image = Image::new(data, &settings).map_err(|error| format!("JPX: {error}"))?;
     let stated = (image.width(), image.height());
     // Checked before decoding rather than after: the whole point is to answer without
-    // having allocated what the answer is about.
+    // having allocated what the answer is about. The codec decodes every component `SIZ` states
+    // before a palette is resolved, and checks that count against the colour space only where no
+    // palette is stated, so a palette over more components than its columns is priced by the
+    // components (review 2313's S08, ADR 9031).
     let declared_channels = u64::from(image.color_space().num_channels())
         .saturating_add(u64::from(image.has_alpha()))
+        .max(jpx_codestream_components(data).unwrap_or(0))
         .max(1);
     let count = |width: u32, height: u32| {
         u64::from(width)

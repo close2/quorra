@@ -15,6 +15,12 @@
  * to another thread and rasterised there — which is what the render round trip is for — and a
  * `quorra_viewer *` may not be shared.
  *
+ * TEXT. Every string this library writes is UTF-8 and NUL-terminated, in the two-call idiom:
+ * `needed` is its length in bytes plus one for the NUL, so `strlen(out) + 1 == needed`. A U+0000
+ * inside a document's own text (a UTF-16BE title, a mapped glyph) is written as U+001A
+ * SUBSTITUTE, the byte 0x1A, one byte for one: the string you read is the whole text, and every
+ * byte offset this header hands out into the same text still holds (ADR 9030).
+ *
  * MEMORY. Every handle this library returns is owned by the caller and is released with its own
  * `_free`, except where a function is documented as consuming it. Nothing hands out a pointer into
  * the viewer's own memory: pixels are copied into a buffer the caller owns.
