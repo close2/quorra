@@ -2356,6 +2356,7 @@ fn standard_kind(standard: &Result<StandardType, Nonstandard>) -> u8 {
         Err(Nonstandard::Undefined) => 2,
         Err(Nonstandard::Foreign) => 3,
         Err(Nonstandard::Circular) => 4,
+        Err(Nonstandard::MathMl) => 5,
     }
 }
 
@@ -2376,6 +2377,7 @@ fn read_standard(
         2 => Err(Nonstandard::Undefined),
         3 => Err(Nonstandard::Foreign),
         4 => Err(Nonstandard::Circular),
+        5 => Err(Nonstandard::MathMl),
         value => return Err(unrecognised("a node's standard type", value)),
     })
 }

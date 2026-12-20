@@ -274,7 +274,12 @@ impl Tree {
     }
 
     /// The element's type after its role map, with what §14.8.4's vocabulary makes of it — the
-    /// standard type, or which of four reasons there is none.
+    /// standard type, or which of five reasons there is none.
+    ///
+    /// A name that ends in §14.8.6.3's `MathML` namespace answers [`Nonstandard::MathMl`], not
+    /// [`Nonstandard::Foreign`]: the clause exempts that namespace from role mapping, so the
+    /// element is in a vocabulary the standard permits rather than in one its document failed
+    /// to map (ADR 8926).
     ///
     /// [`Self::role`] and [`Self::standard_role`] in one walk, and the one answer a consumer
     /// that hands the element on should carry: the name is what the document wrote or what its
@@ -297,15 +302,15 @@ impl Tree {
         let standard = match standard_in(document, &end.name, end.namespace.as_ref()) {
             Some(kind) => Ok(kind),
             None if end.circular => Err(Nonstandard::Circular),
-            None => match &end.namespace {
-                Some(space)
-                    if Namespace::read(document, space)
-                        .and_then(|space| space.standard())
-                        .is_none() =>
-                {
-                    Err(Nonstandard::Foreign)
-                }
-                _ => Err(Nonstandard::Undefined),
+            None => match end
+                .namespace
+                .as_ref()
+                .map(|space| Namespace::read(document, space))
+            {
+                Some(Some(space)) if space.name == MATHML_NAMESPACE => Err(Nonstandard::MathMl),
+                Some(Some(space)) if space.is_standard() => Err(Nonstandard::Undefined),
+                Some(_) => Err(Nonstandard::Foreign),
+                None => Err(Nonstandard::Undefined),
             },
         };
         MappedRole {

@@ -1245,12 +1245,16 @@ fn flows_to(built: &mut Node, band: Band, next: Option<&Vec<usize>>, published: 
 /// it made: a name its namespace does not define is §14.8.4.1's requirement unmet, a foreign
 /// namespace's name is that vocabulary's word whatever §14.8.4 calls the same string, a role map
 /// that came back on itself stopped where §14.7.3's NOTE 2 stops, and an element with no type
-/// broke Table 355 (ADR 2028).
+/// broke Table 355 (ADR 2028). The fifth is no defect: a `MathML` element is in the one
+/// namespace §14.8.6.3 lets an element end in unmapped, and is named as `MathML`'s (ADR 8926).
 fn unmapped(name: &str, reason: Nonstandard) -> String {
     match reason {
         Nonstandard::Undefined => format!(
             "structure type {name}, which ISO 32000-2 §14.8.4 does not define and this \
              document's role map does not map"
+        ),
+        Nonstandard::MathMl => format!(
+            "MathML element {name} (ISO 32000-2 §14.8.6.3, a namespace that needs no role map)"
         ),
         Nonstandard::Foreign => format!(
             "structure type {name} in a namespace that is not a standard structure namespace \

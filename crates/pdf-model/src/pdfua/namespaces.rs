@@ -24,8 +24,7 @@
 //! permits circular chains explicitly, so a circle is read by where it ends and by nothing else.
 
 use crate::structure::{
-    Child, DEFAULT_STANDARD_NAMESPACE, MATHML_NAMESPACE, Nonstandard, RoleStep, StandardNamespace,
-    StandardType, Tree,
+    Child, DEFAULT_STANDARD_NAMESPACE, Nonstandard, RoleStep, StandardNamespace, StandardType, Tree,
 };
 use pdf_syntax::Document;
 
@@ -54,11 +53,8 @@ pub(super) fn namespaces(document: &Document, unmet: &mut Vec<Unmet>) {
         };
         let steps = tree.role_steps(document, &element);
         let mapped = tree.mapped_role(document, &element);
-        let end_in_mathml = steps
-            .last()
-            .is_some_and(|step| step.namespace.as_deref() == Some(MATHML_NAMESPACE));
         let breach = match mapped.standard {
-            Err(Nonstandard::Foreign) if end_in_mathml => None,
+            Err(Nonstandard::MathMl) => None,
             Err(_) => Some(NO_NAMESPACE),
             Ok(_) if unstated_past_pdf_1_7(&steps) => Some(NOT_PDF_1_7),
             Ok(_) if mapped_within_a_namespace(&steps) => Some(SAME_NAMESPACE),

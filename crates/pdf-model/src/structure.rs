@@ -2011,9 +2011,11 @@ pub struct RoleStep {
 
 /// Why an element's type, after its role map, is not one of §14.8.4's standard types.
 ///
-/// Four answers rather than one because a person told "this is not a standard type" is owed the
+/// Five answers rather than one because a person told "this is not a standard type" is owed the
 /// reason, and the reasons are statements about different things: the element, the namespace's
-/// vocabulary, the namespace, and the role map (ADR 2028).
+/// vocabulary, the namespace, and the role map (ADR 2028). Four of them are defects in the
+/// document; [`Self::MathMl`] is not, because §14.8.6.3 names its namespace as one an element may
+/// end in without a role map (ADR 8926).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nonstandard {
     /// The element states no `/S`, which Table 355 makes required.
@@ -2024,6 +2026,17 @@ pub enum Nonstandard {
     /// a Standard Structure Type, or a role map providing a mapping from the non-standard type to
     /// a Standard Structure Type".
     Undefined,
+    /// The name ends in §14.8.6.3's `MathML` namespace ([`MATHML_NAMESPACE`]), which is not a
+    /// standard structure namespace and does not need to be mapped into one:
+    ///
+    /// > Namespaces identified in this subclause do not require a `RoleMapNS` entry in their
+    /// > respective namespace dictionary.
+    ///
+    /// So the element is in a vocabulary the standard permits, and the name is `MathML`'s word — `math`, `mi`,
+    /// `mo` — read by `MathML`'s definition rather than by §14.8.4's. Kept apart from
+    /// [`Self::Foreign`] because a foreign namespace left unmapped is a defect under §14.8.6.2,
+    /// and this is not (ADR 8926).
+    MathMl,
     /// The name ends in a namespace that is not one of §14.8.6.1's two, so whatever it is called
     /// it is not §14.8.4's type — a foreign vocabulary's `Table` is a homonym. A namespace
     /// dictionary stating no `/NS` of its own is this too: Table 356 makes the entry required, and

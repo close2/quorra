@@ -743,7 +743,7 @@ fn every_panel_answer_round_trips() {
     assert_eq!(read, popups);
 
     // §14.7.
-    let nodes = vec![
+    let mut nodes = vec![
         AccessibilityNode {
             parent: None,
             role: "Document".to_owned(),
@@ -1283,6 +1283,14 @@ fn every_panel_answer_round_trips() {
             background: Some([0.0, 0.75, 0.125]),
         },
     ];
+    // And §14.8.6.3's namespace, which is no defect and must not arrive as a foreign one's
+    // (ADR 8926).
+    let mathml = AccessibilityNode {
+        role: "mi".to_owned(),
+        standard: Err(pdf_model::structure::Nonstandard::MathMl),
+        ..nodes.last().cloned().expect("the list above is not empty")
+    };
+    nodes.push(mathml);
     // Two pages, because a column crosses several and a decoder that read one page's list
     // and stopped would pass with one. The second is deliberately **untagged**: an empty
     // list is an answer (§14.7 lets a page state no structure) and a wire that dropped the

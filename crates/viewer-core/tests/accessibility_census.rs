@@ -658,11 +658,12 @@ impl Census {
     /// Counts the page's elements that crossed as no standard type, by name and reason.
     ///
     /// An element stating no `/S` crosses with an empty name and is not counted: Table 355 makes
-    /// the entry required, and an absent type is a different defect from an undefined one.
+    /// the entry required, and an absent type is a different defect from an undefined one. A
+    /// `MathML` element is not counted either: §14.8.6.3 lets it stand unmapped (ADR 8926).
     fn undefined(&mut self, nodes: &[AccessibilityNode]) {
         let mut any = false;
         for (node, reason) in nodes.iter().filter_map(|node| match node.standard {
-            Err(Nonstandard::Unstated) | Ok(_) => None,
+            Err(Nonstandard::Unstated | Nonstandard::MathMl) | Ok(_) => None,
             Err(reason) => Some((node, reason)),
         }) {
             any = true;

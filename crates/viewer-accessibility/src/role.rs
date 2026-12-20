@@ -144,7 +144,10 @@ pub struct Mapping {
     pub level: Option<u32>,
     /// The type the document wrote, where §14.8.4 does not define it, and why it is not one.
     ///
-    /// `Some` is a finding about the *document*: §14.8.4.1 requires "\[a]ll structure elements
+    /// `Some` is a finding about the *document*, with one exception: a `MathML` element other
+    /// than `math` is carried here with [`Nonstandard::MathMl`] so that its description can name
+    /// it as `MathML`'s word, which §14.8.6.3 permits unmapped (ADR 8926). For every other reason
+    /// §14.8.4.1 requires "\[a]ll structure elements
     /// occurring within a tagged PDF document" to have "a type matching one of those defined as a
     /// Standard Structure Type, or a role map providing a mapping from the non-standard type to a
     /// Standard Structure Type", and the role map has already been applied by the time a name
@@ -213,6 +216,19 @@ pub fn map(
 ) -> Mapping {
     let standard = match standard {
         Ok(standard) => standard,
+        // §14.8.6.3's `MathML` namespace needs no role map, and its `math` element is the
+        // formula itself, which the platform has a role for. The other `MathML` elements keep
+        // their name in the description, said to be `MathML`'s rather than unmapped (ADR 8926).
+        Err(Nonstandard::MathMl) if name == pdf_model::structure::MATHML_MATH_TYPE => {
+            return Mapping {
+                role: Role::Math,
+                level: None,
+                unmapped: None,
+                speaks: true,
+                note: None,
+                toggled: None,
+            };
+        }
         Err(reason) => {
             return Mapping {
                 role: Role::Group,

@@ -601,6 +601,40 @@ fn a_homonym_crosses_as_what_the_tree_resolved() {
     );
 }
 
+/// §14.8.6.3's `MathML` namespace needs no role map, so a `Formula > math > mi(x)` tree whose
+/// `math` and `mi` are in it publishes `math` as the platform's math role and puts no sentence
+/// about an unmapped namespace on any of the three nodes; `mi` is named as `MathML`'s word
+/// (ADR 8926).
+#[test]
+fn a_mathml_formula_crosses_as_mathematics_rather_than_as_a_defect() {
+    let nodes = [
+        element(None, "Formula", ""),
+        AccessibilityNode {
+            standard: Err(Nonstandard::MathMl),
+            ..element(Some(0), "math", "")
+        },
+        AccessibilityNode {
+            standard: Err(Nonstandard::MathMl),
+            ..element(Some(1), "mi", "x")
+        },
+    ];
+    let update = built(view(&nodes, &[]));
+    let math = node(&update, NodeId(17));
+    assert_eq!(math.role(), Role::Math);
+    for id in [16, 17, 18] {
+        let described = node(&update, NodeId(id)).description();
+        assert!(
+            !described.is_some_and(|note| note.contains("not a standard structure namespace")),
+            "{id}: {described:?}"
+        );
+    }
+    let identifier = node(&update, NodeId(18)).description();
+    assert!(
+        identifier.is_some_and(|note| note.contains("MathML element mi")),
+        "{identifier:?}"
+    );
+}
+
 /// A cell's header cells reach a person, in the order §14.8.4.8.3 builds them in.
 ///
 /// Table 384's `/Short` says what this is for — "for each table cell the applicable header cells

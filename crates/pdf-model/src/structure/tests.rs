@@ -1028,6 +1028,46 @@ fn a_type_that_is_not_standard_says_why() {
     );
 }
 
+/// §14.8.6.3's namespace is its own answer: a `Formula > math > mi` tree whose `math` and `mi`
+/// state the `MathML` namespace, with no `/RoleMapNS`, is in a vocabulary the clause permits —
+///
+/// > Namespaces identified in this subclause do not require a `RoleMapNS` entry in their
+/// > respective namespace dictionary.
+///
+/// — so neither element is [`Nonstandard::Foreign`], while the same names in an unnamed foreign
+/// namespace still are (ADR 8926).
+#[test]
+fn a_mathml_element_is_mathml_rather_than_foreign() {
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+        "<< /Type /StructTreeRoot /K [5 0 R 9 0 R] /Namespaces [8 0 R 10 0 R] >>",
+        "<< /Type /StructElem /S /Formula /K [6 0 R] >>",
+        "<< /Type /StructElem /S /math /NS 8 0 R /K [7 0 R] >>",
+        "<< /Type /StructElem /S /mi /NS 8 0 R >>",
+        "<< /Type /Namespace /NS (http://www.w3.org/1998/Math/MathML) >>",
+        "<< /Type /StructElem /S /math /NS 10 0 R >>",
+        "<< /Type /Namespace /NS (http://example.invalid/not-mathml) >>",
+    ]);
+    let tree = Tree::of(&doc).expect("a structure tree root");
+    let reading = |number: u32| {
+        let element = doc.get(pdf_syntax::ObjectId::new(number, 0));
+        let element = element.as_dict().expect("a structure element");
+        tree.mapped_role(&doc, element)
+    };
+    assert_eq!(reading(5).standard, Ok(StandardType::Formula));
+    assert_eq!(
+        reading(6),
+        MappedRole {
+            name: "math".to_owned(),
+            standard: Err(Nonstandard::MathMl),
+        }
+    );
+    assert_eq!(reading(7).standard, Err(Nonstandard::MathMl));
+    assert_eq!(reading(9).standard, Err(Nonstandard::Foreign));
+}
+
 /// §14.8.6.1's default, applied to what a name means: an element stating no namespace is in
 /// PDF 1.7's, so its `Note` is that namespace's type — and its `Em`, which the namespace does
 /// not define, is read as the one standard namespace's that does (ADR 2014).
