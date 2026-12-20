@@ -1505,6 +1505,34 @@ const EACH_FILE_ANSWERED: &str = "each embedded file this target does not admit 
      pages appended to the document where this reader can lay it out, and is otherwise removed \
      as the configuration's on-failure says; the report names each file with its own answer";
 
+/// What a `preserve` by page that answered a site says the operator agreed to.
+///
+/// Two sentences rather than one at the annotation sites, and `preserve::PRESERVED_MARKS_AS_A_PAGE`
+/// says why: the remedy keeps the marks and does not keep the annotation, so an operator told the
+/// packet site's sentence would think nothing had gone; and a third where the row's second step
+/// took some annotation's marks as well (ADR 8942).
+fn preserved_warning(rewrite: Rewrite, composed: &preserve::Composed) -> &'static str {
+    match rewrite {
+        Rewrite::ForbiddenAnnotationRemoved if !composed.unkept_marks.is_empty() => {
+            MARKS_KEPT_OR_NAMED
+        }
+        Rewrite::ForbiddenAnnotationRemoved => PRESERVED_MARKS_AS_A_PAGE,
+        Rewrite::EmbeddedFileRemoved => EACH_FILE_ANSWERED,
+        _ => PRESERVED_AS_A_PAGE,
+    }
+}
+
+/// The warning at a forbidden-annotation row whose second step took some annotation's marks.
+///
+/// Not [`PRESERVED_MARKS_AS_A_PAGE`]'s alone, because an annotation the row's `on-failure =
+/// "discard"` removed loses its marks as well, and the report's list of removed annotations names
+/// each with the reason no page carried them (ADR 8942).
+const MARKS_KEPT_OR_NAMED: &str = "each annotation ISO 19005 does not admit is gone with the sound, \
+     movie, rendition or 3D artwork it named; what it drew is kept where ISO 32000-2 \u{a7}12.5.5 \
+     had it — on the producer's own page where nothing forbids it and on an appended page \
+     otherwise — and where no page can carry it, it goes with the annotation as the \
+     configuration's on-failure says; the report names each such annotation with its reason";
+
 /// The decision at a site `derive:<tool>:append` answered, where it answered one.
 ///
 /// `doc/rfc/0014` section 5: the attachment is removed — the table's rewrite for the site — and the
@@ -1652,23 +1680,15 @@ fn configured(
                 }) || composed
                     .attachments
                     .iter()
-                    .any(|outcome| outcome.site == id) =>
+                    .any(|outcome| outcome.site == id)
+                    || (prepare::SUBTYPE_REQUIREMENTS.contains(&id)
+                        && !composed.unkept_marks.is_empty()) =>
             {
                 match decision::rewrite_for(id) {
                     Some(rewrite) => Decision::Configured {
                         kind: RemedyKind::Preserve,
                         rewrite,
-                        // Two sentences rather than one, and `preserve::PRESERVED_MARKS_AS_A_PAGE`
-                        // says why: at the annotation sites the remedy keeps the marks and does
-                        // not keep the annotation, so an operator told the packet site's sentence
-                        // would think nothing had gone.
-                        warns: if rewrite == Rewrite::ForbiddenAnnotationRemoved {
-                            PRESERVED_MARKS_AS_A_PAGE
-                        } else if rewrite == Rewrite::EmbeddedFileRemoved {
-                            EACH_FILE_ANSWERED
-                        } else {
-                            PRESERVED_AS_A_PAGE
-                        },
+                        warns: preserved_warning(rewrite, composed),
                     },
                     None => Decision::Refused(Because::NotBuiltYet(NO_REWRITE_TO_PRESERVE_BESIDE)),
                 }
@@ -2426,6 +2446,17 @@ fn apply_the_decisions(
         conversion
             .removed_annotations
             .clone_from(&forbidden.removed);
+        // Each annotation whose marks the row's second step took says so on its own line (ADR
+        // 8942), since the output holds neither the annotation nor its marks.
+        if let Ok(composed) = &prepared.preserved {
+            for removed in &mut conversion.removed_annotations {
+                removed.marks_not_kept = composed
+                    .unkept_marks
+                    .iter()
+                    .find(|unkept| unkept.at == removed.at)
+                    .map(|unkept| unkept.because);
+            }
+        }
     }
     // The section 6.3.2 removal names its annotations in the same list and for the same reason,
     // each carrying the `/F` its producer wrote so that a reader of the report can see which of

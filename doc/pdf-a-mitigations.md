@@ -2432,11 +2432,19 @@ ISO 19005-2 6.3.1, ISO 19005-4 6.3.1 · **two of the four built** (ADR 1099)
     `xmpMM:History`; a profile takes it with `[profile] tagging-of-preserved-marks = "discard"`
     (`as-shown` does), or with `"append-statement"`, which also lists each annotation on the
     statement page by its object, subtype and page (`state-every-loss` does, ADR 3518);
-    `as-if-printed` discards the annotation and appends no marks. Where the marks are an embedded
+    `as-if-printed`, which does not take the loss, removes such an annotation with its marks by
+    its second step (below). Where the marks are an embedded
     PDF's, converted by its own run before its pages are drawn, the outer report and history name
     that run's losses on the attachment (ADR 3517). Level A keeps the refusal, and so does Level U, which the owner's answer did not name
     (`doc/questions/A1011`, `doc/questions/Q1023`, ADR 3509). An operator who knows the type is the
-    `supply` this site does not have yet;
+    `supply` this site does not have yet. **The outcome is per annotation** (ADR 8942): `on-failure =
+    "discard"`, or `try = ["preserve:append", "discard"]`, removes an annotation whose marks no page
+    can carry — no appearance stream of the producer's, no rectangle §12.5.5 can map onto, no page
+    boxes to state, a tagged document without the loss above — named in the report's line for it
+    and in `xmpMM:History`, and every other annotation's marks are kept; the row then grants
+    `forbidden-annotation` as `discard` does, so section 6.3.3's appearance row for the same
+    annotation is answered by the same removal. `as-if-printed` answers all four rows so, `as-shown`
+    keeps `stop`;
   - `preserve` the **media stream** of a `Screen`, `Movie` or `Sound` annotation by attaching it,
     which 4f and 4e allow for any file type. The sound is then in the archive, as a file, instead of
     being deleted. **Not built**;
@@ -2465,7 +2473,8 @@ ISO 19005-4 6.3.1 · today **built** for `3D` and `RichMedia`, and for `FileAtta
   (`pdf_archive::annotations_outside_the_engineering_flavour`), the artwork leaving with the
   annotation and the sentence naming PDF/A-4e as the target that keeps it. `remedy = "preserve"`,
   `placement = "append"` keeps the poster the producer drew, as at the subtype rows (ADR 1123);
-  `keep-everything` and `as-shown` answer it so, `as-if-printed` with `discard`.
+  `keep-everything` and `as-shown` answer it so, `as-if-printed` too with `on-failure = "discard"`
+  for an annotation whose marks no page can carry (ADR 8942).
 - **Built for `FileAttachment`** (ADR 2067 section 4): at PDF/A-4 and PDF/A-4e the annotation goes
   in the same removal and under the same authorisation, and the file specification its `/FS` names
   is filed in the `/EmbeddedFiles` tree under its own `/UF` or `/F`, so the paperclip goes and the
@@ -2473,7 +2482,7 @@ ISO 19005-4 6.3.1 · today **built** for `3D` and `RichMedia`, and for `FileAtta
   than a choice (`false` is refused by name). The appended page of ADR 1014 is not needed for the
   file: the target holds an embedded file where it is, and only the icon's marks need a page, which
   `preserve` with `placement = "append"` keeps as at the subtype rows (`as-shown`,
-  `keep-everything`). At plain PDF/A-4 the kept file is still held to section 6.9's
+  `keep-everything`, and `as-if-printed` with its per-annotation `discard`, ADR 8942). At plain PDF/A-4 the kept file is still held to section 6.9's
   PDF/A-attachment rule, which is that row's question and was already asked of the input.
 
 - **Mitigation** — `discard` the annotation, **and keep what it pointed at wherever the target

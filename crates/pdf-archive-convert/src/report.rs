@@ -3391,7 +3391,12 @@ fn write_removed(out: &mut String, removed: &[&RemovedAnnotation], cause: &str) 
             }
         );
         let _ = match removed.flags {
-            Some(flags) => writeln!(out, ", whose F was {flags}"),
+            Some(flags) => write!(out, ", whose F was {flags}"),
+            None => Ok(()),
+        };
+        // ADR 8942: the marks a `preserve` row's second step took are named with the reason.
+        let _ = match removed.marks_not_kept {
+            Some(because) => writeln!(out, "; its marks were not kept, because {because}"),
             None => writeln!(out),
         };
     }

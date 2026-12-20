@@ -181,9 +181,10 @@ fn without_the_loss_the_refusal_names_it() {
 }
 
 #[test]
-fn as_shown_and_state_every_loss_take_the_loss_and_as_if_printed_has_no_marks_to_take_it_for() {
-    // `as-if-printed` discards a forbidden annotation (paper never carried an annotation the
-    // standard forbids), so it never appends marks and states no answer for the loss.
+fn as_shown_and_state_every_loss_take_the_loss_and_as_if_printed_discards_the_marks_instead() {
+    // `as-if-printed` keeps a forbidden annotation's marks where a page can carry them, and its
+    // second step takes them with the annotation where none can (ADR 8942): a tagged document's
+    // marks without this loss are such a case, so it states no answer for the loss.
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         let grants = |profile: &str| {
             Contribution::read(named(profile).expect("a shipped profile").text, target)

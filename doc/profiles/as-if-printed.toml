@@ -118,18 +118,32 @@ remedy = "discard"         # a type nobody stated is written application/octet-s
 # the user already accepted losing when they pressed print. Applied here once, per class.
 # ---------------------------------------------------------------------------------------------
 
+# A profile is a lower bound (ADR 1942): where the standard leaves a lossless answer and a lossy
+# one, this file picks the lossless one even inside its bound. The annotation ISO 19005 does not
+# admit has to go, but what it drew need not: its normal appearance is kept where ISO 32000-2
+# 12.5.5 had it, as as-shown keeps it, and an annotation whose marks no page can carry goes with
+# them, named for itself, which is what paper would have allowed anyway (ADR 8942).
+
 [site."annotations/subtype-defined-in-iso-32000-1"]
-remedy = "discard"
+remedy = "preserve"
+placement = "append"
+on-failure = "discard"
 
 [site."annotations/subtype-defined-in-iso-32000-2"]
-remedy = "discard"
+remedy = "preserve"
+placement = "append"
+on-failure = "discard"
 
 [site."annotations/three-dimensional-only-in-engineering-files"]
-remedy = "discard"
+remedy = "preserve"
+placement = "append"
+on-failure = "discard"
 
 [site."annotations/file-attachment-only-in-embedded-file-files"]
-remedy = "discard"
-keep-attachment = true     # the paperclip goes; its file stays in the name tree (ADR 2067)
+remedy = "preserve"
+placement = "append"
+on-failure = "discard"
+keep-attachment = true     # the annotation goes; its file stays in the name tree (ADR 2067)
 
 [site."annotations/printable-and-visible"]
 remedy = "discard"

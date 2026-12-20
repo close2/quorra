@@ -1,0 +1,274 @@
+//! A forbidden annotation whose marks no page can carry takes the row's `on-failure = "discard"`,
+//! one annotation at a time, and every other annotation's marks are still kept (ADR 8942); the
+//! shipped `as-if-printed` profile answers the four rows so.
+//!
+//! ISO 32000-2 §12.5.5 makes the normal appearance the marks a reader draws and fixes where, so an
+//! annotation stating one has marks a page can carry. One whose subtype this reader constructs an
+//! appearance for but whose file states none has no marks of the producer's (`doc/questions/A48`):
+//! keeping it is refused by name, and `discard` is the answer the operator chose for that case.
+
+use super::*;
+use pdf_archive_convert::profiles::named;
+use pdf_archive_convert::{ConfigError, Configuration, RemedyKind};
+
+const ROW_TWO: &str = "annotations/subtype-defined-in-iso-32000-1";
+const ROW_FOUR: &str = "annotations/subtype-defined-in-iso-32000-2";
+
+/// Two `Sound` annotations on one page: object 6 draws the producer's form, object 8; object 7
+/// states no appearance dictionary, so no page has marks of the producer's to carry for it.
+fn one_with_marks_and_one_without(target: Target) -> Vec<u8> {
+    let marks = b"0 0 40 40 re f\n";
+    let base = match target {
+        Target::Two(_) => Conforming::part_two(),
+        Target::Four(_) => Conforming::default(),
+    };
+    Conforming {
+        page: "/Annots [6 0 R 7 0 R]".to_owned(),
+        objects: vec![
+            "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 8 0 R >> >>"
+                .to_owned(),
+            "<< /Type /Annot /Subtype /Sound /Rect [100 30 140 70] /F 4 >>".to_owned(),
+        ],
+        binary_objects: vec![stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length {}",
+                marks.len()
+            ),
+            marks,
+        )],
+        ..base
+    }
+    .build()
+}
+
+/// The plan `text` makes at `target`, with the losses its rows grant, which [`plan_from`] leaves
+/// out: the second step grants the removal's loss for the annotation rows it shares (ADR 8942).
+fn granted_plan(text: &str, target: Target) -> ArchivePlan {
+    let mut plan = plan_from(text, target);
+    plan.authorised = Configuration::read(text, target)
+        .expect("it reads")
+        .authorisations(target);
+    plan
+}
+
+const fn row_for(target: Target) -> &'static str {
+    match target {
+        Target::Two(_) => ROW_TWO,
+        Target::Four(_) => ROW_FOUR,
+    }
+}
+
+/// The report's line for annotation object `number`.
+fn removed(report: &Converted, number: u32) -> pdf_archive_convert::RemovedAnnotation {
+    conversion(report)
+        .removed_annotations
+        .iter()
+        .find(|removed| removed.at.number == number)
+        .unwrap_or_else(|| panic!("object {number} is named among the removed annotations"))
+        .clone()
+}
+
+/// The checks every conversion below owes: the row answered, the file conforming, object 6's
+/// marks kept and object 7 named with the reason its marks went.
+fn assert_kept_and_named(source: &[u8], plan: &ArchivePlan, target: Target, label: &str) {
+    let row = row_for(target);
+    let (report, output) = convert_with_plan(source, plan);
+    let Decision::Configured {
+        kind,
+        rewrite,
+        warns,
+    } = decision(&report, row)
+    else {
+        panic!(
+            "{label}: the row is answered: {:?}\n{}",
+            decision(&report, row),
+            conversion(&report).render()
+        );
+    };
+    assert_eq!(kind, RemedyKind::Preserve, "{label}");
+    assert_eq!(rewrite, Rewrite::ForbiddenAnnotationRemoved, "{label}");
+    assert!(
+        warns.contains("no page can carry it"),
+        "{label}: the warning says some marks went: {warns}"
+    );
+    let output = output.unwrap_or_else(|| {
+        panic!(
+            "{label}: the document converts\n{}",
+            conversion(&report).render()
+        )
+    });
+    assert_eq!(
+        holds(&output, target).verdict(),
+        Verdict::Conforms,
+        "{label}"
+    );
+    // Object 6's marks went back onto the producer's page (`doc/adr/1123`): no page is appended
+    // and the report names them as preserved.
+    let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+    assert_eq!(
+        pdf_model::Pages::new(&held).len(),
+        1,
+        "{label}: no page appended"
+    );
+    let preserved = &conversion(&report).preserved;
+    assert_eq!(preserved.len(), 1, "{label}: {preserved:?}");
+    assert!(
+        preserved[0].subject.contains("object 6 0"),
+        "{label}: {}",
+        preserved[0].subject
+    );
+    assert_eq!(removed(&report, 6).marks_not_kept, None, "{label}");
+    let because = removed(&report, 7)
+        .marks_not_kept
+        .unwrap_or_else(|| panic!("{label}: object 7 is named with why its marks went"));
+    assert!(
+        because.contains("states no normal appearance stream"),
+        "{label}: the reason is the refusal the step replaced: {because}"
+    );
+    assert!(
+        conversion(&report)
+            .render()
+            .contains("its marks were not kept, because"),
+        "{label}: the text report says so on the annotation's line"
+    );
+}
+
+#[test]
+fn an_annotation_no_page_can_carry_goes_with_its_marks_and_the_other_keeps_its_own() {
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let row = row_for(target);
+        let plan = granted_plan(
+            &format!(
+                "[site.\"{row}\"]\nremedy = \"preserve\"\nplacement = \"append\"\non-failure = \
+                 \"discard\"\n"
+            ),
+            target,
+        );
+        assert_kept_and_named(
+            &one_with_marks_and_one_without(target),
+            &plan,
+            target,
+            &format!("on-failure at {target}"),
+        );
+        // `try`'s two-step form is the same row.
+        let plan = granted_plan(
+            &format!("[site.\"{row}\"]\ntry = [\"preserve:append\", \"discard\"]\n"),
+            target,
+        );
+        assert_kept_and_named(
+            &one_with_marks_and_one_without(target),
+            &plan,
+            target,
+            &format!("try at {target}"),
+        );
+    }
+}
+
+#[test]
+fn without_the_second_step_the_annotation_no_page_can_carry_still_refuses() {
+    // `stop`, which a row saying nothing states, is unchanged: the step is the operator's choice.
+    let target = Target::Four(Flavour::Plain);
+    let plan = plan_from(
+        &format!("[site.\"{ROW_FOUR}\"]\nremedy = \"preserve\"\nplacement = \"append\"\n"),
+        target,
+    );
+    let (report, output) = convert_with_plan(&one_with_marks_and_one_without(target), &plan);
+    assert!(output.is_none(), "nothing is written");
+    let Decision::Refused(because) = decision(&report, ROW_FOUR) else {
+        panic!("the row is refused: {:?}", decision(&report, ROW_FOUR));
+    };
+    assert!(
+        because
+            .sentence()
+            .contains("states no normal appearance stream"),
+        "{}",
+        because.sentence()
+    );
+}
+
+#[test]
+fn as_if_printed_keeps_the_marks_a_page_can_carry_and_names_the_rest() {
+    // ADR 1942's rule, a profile is a lower bound and picks the lossless answer inside it: the
+    // annotation goes, what it drew stays, and only marks no page can carry go with it.
+    let text = named("as-if-printed").expect("a shipped profile").text;
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        assert_kept_and_named(
+            &one_with_marks_and_one_without(target),
+            &granted_plan(text, target),
+            target,
+            &format!("as-if-printed at {target}"),
+        );
+    }
+}
+
+#[test]
+fn as_if_printed_takes_every_mark_of_a_tagged_document_with_its_annotation() {
+    // A tagged document's marks stand outside its tree only behind `tagging-of-preserved-marks`
+    // (`doc/questions/A1011`), which `as-if-printed` does not take; so no page carries them, and
+    // the row's second step takes them with the annotation instead of refusing the document.
+    let marks = b"0 0 40 40 re f\n";
+    let target = Target::Two(Level::B);
+    let source = Conforming {
+        catalog: "/MarkInfo << /Marked true >> /StructTreeRoot 8 0 R".to_owned(),
+        page: "/Annots [6 0 R]".to_owned(),
+        objects: vec![
+            "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 7 0 R >> >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length {}",
+                    marks.len()
+                ),
+                marks,
+            ),
+            b"<< /Type /StructTreeRoot /K [9 0 R] >>".to_vec(),
+            b"<< /Type /StructElem /S /Document /P 8 0 R >>".to_vec(),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    let plan = granted_plan(named("as-if-printed").expect("shipped").text, target);
+    let (report, output) = convert_with_plan(&source, &plan);
+    assert!(
+        matches!(
+            decision(&report, ROW_TWO),
+            Decision::Configured {
+                rewrite: Rewrite::ForbiddenAnnotationRemoved,
+                ..
+            }
+        ),
+        "{:?}\n{}",
+        decision(&report, ROW_TWO),
+        conversion(&report).render()
+    );
+    let output = output.expect("the document converts");
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert!(
+        conversion(&report).preserved.is_empty(),
+        "no marks are kept"
+    );
+    let because = removed(&report, 6)
+        .marks_not_kept
+        .expect("the annotation is named with why its marks went");
+    assert!(
+        because.contains("structure type"),
+        "the reason is the tagged document's: {because}"
+    );
+}
+
+#[test]
+fn append_statement_after_the_marks_is_still_refused_by_name() {
+    // The statement page lists no marks it did not keep, so only `discard` follows the keeping
+    // step at these rows (ADR 8942).
+    let error = Configuration::read(
+        &format!("[site.\"{ROW_FOUR}\"]\ntry = [\"preserve:append\", \"append-statement\"]\n"),
+        Target::Four(Flavour::Plain),
+    )
+    .expect_err("the step is not carried out");
+    assert!(
+        matches!(error, ConfigError::NotBuiltThatWay { .. }),
+        "{error:?}"
+    );
+}

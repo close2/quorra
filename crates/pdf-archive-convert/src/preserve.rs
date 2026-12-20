@@ -279,6 +279,22 @@ pub(super) struct Composed {
     /// Each C0 control character a packet row's second step left off the page keeping the packet,
     /// listed on [`Self::statement`] where that step is `append-statement` (`doc/adr/2682`).
     pub(super) omitted_characters: Vec<super::prepare::OmittedCharacter>,
+    /// Each forbidden annotation whose marks a subtype row's second step took because no page
+    /// could carry them, named with the sentence saying why (ADR 8942).
+    pub(super) unkept_marks: Vec<UnkeptMarks>,
+}
+
+/// One forbidden annotation whose normal appearance no page could carry, which the row's
+/// `on-failure = "discard"` removed with the annotation rather than refusing the conversion.
+///
+/// ADR 8942, the embedded-file rows' per-object outcome (`doc/adr/2536`) at the annotation rows:
+/// the report names the annotation and the sentence of the condition that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct UnkeptMarks {
+    /// The annotation object.
+    pub(super) at: ObjectId,
+    /// Why no page carries its marks: the sentence the step would otherwise have refused with.
+    pub(super) because: &'static str,
 }
 
 /// The two entries a relocation writes onto the producer's own page.
@@ -407,6 +423,7 @@ pub(super) fn compose(
         removed_packets: Vec::new(),
         removed_information: Vec::new(),
         omitted_characters: Vec::new(),
+        unkept_marks: Vec::new(),
         statement: None,
     };
     let first = tree.len();

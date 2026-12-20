@@ -219,7 +219,7 @@ pub(super) fn the_preserved_pages(
                     return Ok(None);
                 }
                 let removals = forbidden.map_err(Clone::clone)?;
-                let Ok(marks) = marks_of(document, removals) else {
+                let Ok((marks, _)) = marks_of(document, removals, false) else {
                     return Ok(None);
                 };
                 // A refused relocation leaves the numbers it took unused rather than numbering
@@ -230,16 +230,35 @@ pub(super) fn the_preserved_pages(
                     spare.next = before;
                     return Ok(None);
                 }
-                return Ok(Some((site, relocated, Vec::new())));
+                return Ok(Some((site, relocated, Vec::new(), Vec::new())));
             }
-            if tagged && !outside_the_tree {
-                return Err(Because::NotBuiltYet(tagged::MARKS_IN_A_TAGGED_DOCUMENT));
-            }
+            // **The marks no page can carry take the row's second step** (ADR 8942), the
+            // embedded-file rows' mechanism (`doc/adr/2536`): with `discard` each such annotation
+            // goes with its marks and is named for itself, and every other annotation's marks are
+            // still kept.
+            let discard = plan.preservations.iter().any(|preservation| {
+                preservation.site == site
+                    && preservation.no_page_carries == super::super::RemedyKind::Discard
+            });
             // The removal is what makes the file conform and the marks are what a preserve keeps,
             // so a document whose annotations cannot be removed gets neither — the packet site's
             // own construction, for its reason.
+            if tagged && !outside_the_tree {
+                if !discard {
+                    return Err(Because::NotBuiltYet(tagged::MARKS_IN_A_TAGGED_DOCUMENT));
+                }
+                // No page this level admits carries marks outside the structure tree, so the
+                // refusal is every annotation's own reason rather than the conversion's.
+                let removals = forbidden.map_err(Clone::clone)?;
+                let (marks, mut unkept) = marks_of(document, removals, true)?;
+                unkept.extend(marks.iter().map(|(removed, _)| preserve::UnkeptMarks {
+                    at: removed.at,
+                    because: tagged::MARKS_IN_A_TAGGED_DOCUMENT,
+                }));
+                return Ok(Some((site, all_appended(&[], ""), Vec::new(), unkept)));
+            }
             let removals = forbidden.map_err(Clone::clone)?;
-            let marks = marks_of(document, removals)?;
+            let (marks, unkept) = marks_of(document, removals, discard)?;
             if tagged {
                 // Stated only where the profile asked for this loss on the statement page
                 // (`doc/adr/3518`); the report and `xmpMM:History` name it either way.
@@ -255,16 +274,23 @@ pub(super) fn the_preserved_pages(
                     site,
                     all_appended(&marks, TAGGED_PRODUCER_PAGE),
                     stated,
+                    unkept,
                 )));
             }
             relocate_marks(document, site, removals, &marks, spare)
-                .map(|relocated| Some((site, relocated, Vec::new())))
+                .map(|relocated| Some((site, relocated, Vec::new(), unkept)))
         })
         .transpose()?
         .flatten();
-    let (annotation_site, marks_stated) = match annotation_site {
-        Some((site, relocated, stated)) => (Some((site, relocated)), stated),
-        None => (None, Vec::new()),
+    // A row whose second step took every annotation's marks has nothing to relocate or append:
+    // what it did is the list of annotations it named, as an embedded-file row whose every file
+    // took `discard` composes nothing.
+    let (annotation_site, marks_stated, unkept_marks) = match annotation_site {
+        Some((_, relocated, stated, unkept)) if relocated.is_empty() && !unkept.is_empty() => {
+            (None, stated, unkept)
+        }
+        Some((site, relocated, stated, unkept)) => (Some((site, relocated)), stated, unkept),
+        None => (None, Vec::new(), Vec::new()),
     };
     // ISO 19005-2 section 6.8 and ISO 19005-4 section 6.9: the files the removal takes out, each
     // laid out as pages where this reader can lay it out and answered by the row's `on-failure`
@@ -360,7 +386,7 @@ pub(super) fn the_preserved_pages(
         // the outcome per file is the whole of what the preservation did. And every packet a
         // packet row replaces held no bytes to lay out: the replacement is the remedy, reported
         // per stream, and no page is owed (`doc/adr/2676`).
-        if !attachments.removed.is_empty() || replaced_site.is_some() {
+        if !attachments.removed.is_empty() || replaced_site.is_some() || !unkept_marks.is_empty() {
             let mut composed = Composed {
                 written: Vec::new(),
                 pages: Vec::new(),
@@ -374,6 +400,7 @@ pub(super) fn the_preserved_pages(
                 removed_packets,
                 removed_information: information.to_vec(),
                 omitted_characters,
+                unkept_marks,
             };
             link_the_annotations(&mut composed, embedded);
             return Ok(composed);
@@ -648,6 +675,7 @@ pub(super) fn the_preserved_pages(
                     removed_packets,
                     removed_information: information.to_vec(),
                     omitted_characters,
+                    unkept_marks,
                 };
                 link_the_annotations(&mut composed, embedded);
                 return Ok(composed);
@@ -753,6 +781,7 @@ pub(super) fn the_preserved_pages(
         }
     }
     composed.removed_packets = removed_packets;
+    composed.unkept_marks = unkept_marks;
     composed.omitted_characters = omitted_characters;
     composed.removed_information = information
         .iter()
@@ -1632,6 +1661,13 @@ struct RelocationPlan {
     fallback: Vec<(preserve::Marks, String, &'static str)>,
 }
 
+impl RelocationPlan {
+    /// Whether the plan keeps no marks at all, on the producer's page or on an appended one.
+    fn is_empty(&self) -> bool {
+        self.relocations.is_empty() && self.rows.is_empty() && self.fallback.is_empty()
+    }
+}
+
 /// Every mark on an appended page, each declining the producer's page for one reason.
 fn all_appended(
     marks: &[(&RemovedAnnotation, preserve::Marks)],
@@ -1969,56 +2005,84 @@ fn poster_from_the_movie(document: &Document, annotation: &pdf_syntax::object::D
 }
 
 /// Each removed annotation's normal appearance, with §12.5.5's matrix and its page's geometry.
+///
+/// Where `discard` holds — the row's `on-failure = "discard"` (ADR 8942) — an annotation whose
+/// marks no page can carry is handed to that step with the sentence naming why, and the others'
+/// marks are still returned; otherwise the first such annotation refuses the conversion with it.
 fn marks_of<'a>(
     document: &Document,
     removals: &'a ForbiddenAnnotations,
-) -> Result<Vec<(&'a RemovedAnnotation, preserve::Marks)>, Because> {
+    discard: bool,
+) -> Result<MarksAndUnkept<'a>, Because> {
     let tree = pdf_model::Pages::new(document);
     let mut out = Vec::new();
+    let mut unkept = Vec::new();
     for removed in &removals.removed {
         if drew_nothing(document, removed) {
             continue;
         }
-        let appearance = removed
-            .appearance
-            .ok_or(Because::NotBuiltYet(NO_APPEARANCE_TO_PRESERVE))?;
-        let annotation = document
-            .get(removed.at)
-            .as_dict()
-            .cloned()
-            .ok_or(Because::NotBuiltYet(NO_APPEARANCE_TO_PRESERVE))?;
-        let stream = document
-            .get(appearance)
-            .as_stream()
-            .map(|stream| stream.dict.clone())
-            .ok_or(Because::NotBuiltYet(NO_APPEARANCE_TO_PRESERVE))?;
-        let placement = pdf_model::appearance::placement(document, &annotation, &stream)
-            .ok_or(Because::NotBuiltYet(NO_PLACEMENT))?;
-        let page = tree
-            .get(removed.page)
-            .ok_or(Because::NotBuiltYet(NO_PAGE_FOR_THE_MARKS))?;
-        if page.substituted_media_box.is_some() {
-            return Err(Because::NotBuiltYet(NO_PAGE_FOR_THE_MARKS));
+        match marks_of_one(document, &tree, removed) {
+            Ok(marks) => out.push((removed, marks)),
+            Err(Because::NotBuiltYet(because)) if discard => {
+                unkept.push(preserve::UnkeptMarks {
+                    at: removed.at,
+                    because,
+                });
+            }
+            Err(because) => return Err(because),
         }
-        out.push((
-            removed,
-            preserve::Marks {
-                appearance,
-                placement: [
-                    placement.a,
-                    placement.b,
-                    placement.c,
-                    placement.d,
-                    placement.e,
-                    placement.f,
-                ],
-                media_box: page.media_box,
-                crop_box: page.crop_box,
-                rotate: i64::from(page.rotate),
-            },
-        ));
     }
-    Ok(out)
+    Ok((out, unkept))
+}
+
+/// What [`marks_of`] answers: the marks a page will carry, and the annotations whose marks the
+/// row's second step took.
+type MarksAndUnkept<'a> = (
+    Vec<(&'a RemovedAnnotation, preserve::Marks)>,
+    Vec<preserve::UnkeptMarks>,
+);
+
+/// One removed annotation's normal appearance, or the sentence naming why no page can carry it.
+fn marks_of_one(
+    document: &Document,
+    tree: &pdf_model::Pages<'_>,
+    removed: &RemovedAnnotation,
+) -> Result<preserve::Marks, Because> {
+    let appearance = removed
+        .appearance
+        .ok_or(Because::NotBuiltYet(NO_APPEARANCE_TO_PRESERVE))?;
+    let annotation = document
+        .get(removed.at)
+        .as_dict()
+        .cloned()
+        .ok_or(Because::NotBuiltYet(NO_APPEARANCE_TO_PRESERVE))?;
+    let stream = document
+        .get(appearance)
+        .as_stream()
+        .map(|stream| stream.dict.clone())
+        .ok_or(Because::NotBuiltYet(NO_APPEARANCE_TO_PRESERVE))?;
+    let placement = pdf_model::appearance::placement(document, &annotation, &stream)
+        .ok_or(Because::NotBuiltYet(NO_PLACEMENT))?;
+    let page = tree
+        .get(removed.page)
+        .ok_or(Because::NotBuiltYet(NO_PAGE_FOR_THE_MARKS))?;
+    if page.substituted_media_box.is_some() {
+        return Err(Because::NotBuiltYet(NO_PAGE_FOR_THE_MARKS));
+    }
+    Ok(preserve::Marks {
+        appearance,
+        placement: [
+            placement.a,
+            placement.b,
+            placement.c,
+            placement.d,
+            placement.e,
+            placement.f,
+        ],
+        media_box: page.media_box,
+        crop_box: page.crop_box,
+        rotate: i64::from(page.rotate),
+    })
 }
 
 /// The `parameters` field of the removal's recorded action: what went, by name.

@@ -26,8 +26,9 @@
 //! carried out is the executor's own list — the keeping steps whose outcome is reported per
 //! object, [`super::keeps_per_object`]: the embedded-file rows' `preserve:append`
 //! (`doc/adr/2536`), the packet rows' `preserve` with `original = "page"` (`doc/adr/2678`) and
-//! the document-information rows' `preserve` with `unmapped = "carry"` (`doc/adr/2681`) — and a
-//! second step anywhere else,
+//! the document-information rows' `preserve` with `unmapped = "carry"` (`doc/adr/2681`), and
+//! `discard` alone after the forbidden-annotation rows' `preserve:append`, whose outcome is one
+//! per annotation (ADR 8942) — and a second step anywhere else,
 //! or a keeping step in second place, is refused by name rather than read and not done. A step
 //! after one that never hands an object on (`stop`, `discard`, `append-statement`, `supply`) is
 //! an error, because it would never be taken: `stop` is implicit at the end of every list.
@@ -149,8 +150,10 @@ const SECOND_STEP_UNBUILT: &str = "this version carries out a second step only a
      whose outcome is one per replaced packet (doc/adr/2678), and after preserve with unmapped = \
      \"carry\" at the two document-information rows, whose outcome is one per entry \
      (doc/adr/2681), and only where that step is stop, \
-     discard or append-statement; and after append-statement at the three halftone rows \
-     (doc/adr/2562); anywhere else the list holds one step and the implicit stop";
+     discard or append-statement; and after preserve:append at the four forbidden-annotation \
+     rows, whose outcome is one per annotation, where that step is discard (ADR 8942); and after \
+     append-statement at the three halftone rows (doc/adr/2562); anywhere else the list holds one \
+     step and the implicit stop";
 
 /// One step of a site's list this target does not admit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,6 +368,7 @@ fn resolved(row: &Row, tools: &BTreeMap<String, Tool>, target: Target) -> Result
             });
         }
         let carried = super::keeps_per_object(&resolved)
+            || (super::keeps_marks_per_annotation(&resolved) && *second == Step::Discard)
             || (first == Step::AppendStatement && statement_hands_on(&row.site));
         if second.hands_on() || (!carried && *second != Step::Stop) {
             return Err(ConfigError::NotBuiltThatWay {

@@ -199,8 +199,16 @@ profiles answer it with `preserve` (ADR 1942).
   once-only same-page membership and no extra relationships (ADRs 2218–2219);
   other linked structures remain refused. Missing F keeps the independent
   flags-entry-present policy.
-- **"As close as possible" at the forbidden subtypes.** `as-if-printed` discards them; the owner's
-  rule prefers `preserve` (ADR 1123) with `discard` as the one `on-failure` alternative.
+- **`as-if-printed` keeps what a forbidden annotation drew** (ADR 8942). Its four rows (the two
+  subtype rows, 3D, file attachment) answer `preserve`, `placement = "append"`, `on-failure =
+  "discard"`: the annotation goes, its normal appearance stays where §12.5.5 had it, and an
+  annotation whose marks no page can carry (no producer's appearance stream, no rectangle, no page
+  boxes, a tagged document without `tagging-of-preserved-marks`) goes with them, named on its line
+  of the report and in `xmpMM:History`. The row grants `forbidden-annotation`, so section 6.3.3's
+  appearance row for the same annotation is answered by the same removal. No verdict moved over
+  pdf.js, `doc/corpora` or the veraPDF corpus. `as-shown` keeps `stop` there. Left: whether
+  `as-if-printed` takes `tagging-of-preserved-marks` at 2b and part 4, so a tagged document's marks
+  stand outside its tree on an appended page rather than going.
 - **A font this machine draws from a face of its own** (ADR 0270), the reading (ADR 2162). The file
   carries no face and §9.5's NOTE 5 leaves the face of such a font to the processor, so embedding
   the shipped face loses nothing the file states. What it loses is what this viewer's window

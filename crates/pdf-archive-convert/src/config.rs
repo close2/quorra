@@ -1333,6 +1333,21 @@ fn keeps_per_object(row: &Row) -> bool {
             && row.unmapped == Unmapped::Carry)
 }
 
+/// Whether `row` keeps forbidden annotations' marks on the page they were on, or on an appended
+/// page, one annotation at a time, so that `discard` may take the marks of one no page can carry.
+///
+/// ISO 19005-2 and ISO 19005-4 section 6.3.1's subtype rows, ISO 19005-4's 3D row and its file
+/// attachment row: one removal takes the annotations all four report, and each annotation's marks
+/// are composed for themselves (`doc/adr/1123`), so the outcome is per annotation as an embedded
+/// file's is (`doc/adr/2536`). Only `discard` follows: the statement page lists no marks it did
+/// not keep, so `append-statement` after this step stays refused by [`keeps_per_object`]'s
+/// absence (ADR 8942).
+fn keeps_marks_per_annotation(row: &Row) -> bool {
+    row.remedy == Kind::Preserve
+        && row.placement == Some(Placement::Append)
+        && super::prepare::SUBTYPE_REQUIREMENTS.contains(&row.site.as_str())
+}
+
 /// Why a `preserve` row states no mechanism.
 const PRESERVE_WITHOUT_PLACEMENT: &str = "preserve has two mechanisms and neither is a fallback \
      for the other (doc/rfc/0007 section 4.6.1): `placement = \"append\"` lays the content out on \
@@ -1400,11 +1415,15 @@ const ONLY_STOP_ON_FAILURE: &str = "the only on-failure this version carries out
      tool fails does not fall back to it in this version";
 
 /// Why `on-failure` at a `preserve` by appended page takes only `stop` this version.
+///
+/// The rows whose outcome is per object — the embedded-file rows and the forbidden-annotation
+/// rows — also take `discard`, for the one object no page can carry; this is the sentence for a
+/// row whose preservation is one composition.
 const ONLY_STOP_WHEN_A_PAGE_CANNOT_BE_COMPOSED: &str = "the only on-failure this version carries \
-     out is `stop`: a preservation this converter cannot compose leaves the requirement refused \
-     with the composition's own reason, which says what stopped it. Falling back to `discard` \
-     would quietly lose the very content the remedy was named to keep, which is the one outcome \
-     an operator choosing `preserve` has ruled out";
+     out at this row is `stop`: a preservation this converter cannot compose leaves the \
+     requirement refused with the composition's own reason, which says what stopped it. Falling \
+     back to `discard` would quietly lose the very content the remedy was named to keep, which is \
+     the one outcome an operator choosing `preserve` has ruled out";
 
 /// Why `unlisted` at a built `supply` site takes only `stop` this version.
 const ONLY_STOP_UNLISTED: &str = "the only unlisted this version carries out is `stop`: an \
@@ -1884,9 +1903,14 @@ impl Configuration {
         let losses = loss_sites();
         let mut authorised = Authorisations::default();
         for row in &self.sites {
-            if row.remedy == Kind::Discard
-                && let Some(answered) = losses.get(row.site.as_str())
-            {
+            // A forbidden-annotation row whose second step is `discard` grants the removal's loss
+            // as a `discard` row does (ADR 8942): that step takes the annotation itself where no
+            // page carries its marks, and every other annotation row the same annotation fails —
+            // section 6.3.3's appearance dictionary, for one stating none — is answered by the
+            // same removal. Its own site is still answered by the `preserve` first.
+            let discards = row.remedy == Kind::Discard
+                || (keeps_marks_per_annotation(row) && row.on_failure == Kind::Discard);
+            if discards && let Some(answered) = losses.get(row.site.as_str()) {
                 let binds = requirement_binds(&row.site, target);
                 for loss in answered.iter() {
                     if binds || ASKED_AT_EVERY_TARGET.contains(&loss) {
@@ -2190,7 +2214,8 @@ impl Configuration {
                     || (PRESERVABLE_XFA.contains(&row.site.as_str())
                         && row.keep_xfa == Some(Placement::Attach)),
                 discard_undeterminable: row.undeterminable == Kind::Discard,
-                no_page_carries: if (keeps_per_object(row) && row.on_failure == Kind::Discard)
+                no_page_carries: if ((keeps_per_object(row) || keeps_marks_per_annotation(row))
+                    && row.on_failure == Kind::Discard)
                     || (statement_hands_on(&row.site)
                         && row.states_the_loss
                         && row.on_failure == Kind::Discard)
@@ -2365,12 +2390,15 @@ fn check_rows(
         // **The embedded-file rows take `discard` as well**, because their outcome is per object
         // (`doc/adr/2536`): the alternative is taken for the one attachment no page can carry and
         // named for it, never for the site, so what the operator chose to keep is kept wherever
-        // it can be.
+        // it can be. The four forbidden-annotation rows take it the same way, per annotation:
+        // the marks no page can carry go with the annotation, named for it, and every other
+        // annotation's marks are kept (ADR 8942).
         if row.remedy == Kind::Preserve
             && row.placement == Some(Placement::Append)
             && PRESERVABLE_BY_PAGE.contains(&row.site.as_str())
             && row.on_failure != Kind::Stop
-            && !(row.on_failure == Kind::Discard && DERIVABLE.contains(&row.site.as_str()))
+            && !(row.on_failure == Kind::Discard
+                && (keeps_per_object(row) || keeps_marks_per_annotation(row)))
         {
             return Err(ConfigError::NotBuiltThatWay {
                 line: row.line,

@@ -2605,7 +2605,20 @@ impl Prepared {
                 .map(RemovedInformation::sentence)
                 .collect::<Vec<_>>();
             let entries = (!entries.is_empty()).then(|| entries.join("; "));
-            let parts: Vec<String> = [kept, removed, omitted, entries, stated]
+            // And each annotation whose marks a subtype row's second step took (ADR 8942).
+            let unkept = composed
+                .unkept_marks
+                .iter()
+                .map(|unkept| {
+                    format!(
+                        "the marks of the annotation object {} {}, which no page could carry, \
+                         removed with it",
+                        unkept.at.number, unkept.at.generation
+                    )
+                })
+                .collect::<Vec<_>>();
+            let unkept = (!unkept.is_empty()).then(|| unkept.join("; "));
+            let parts: Vec<String> = [kept, removed, omitted, entries, unkept, stated]
                 .into_iter()
                 .flatten()
                 .collect();
@@ -4215,6 +4228,12 @@ pub struct RemovedAnnotation {
     /// what lets a reader see whether the annotation was hidden, kept off paper or kept off the
     /// screen. `None` where the removal was about the subtype rather than the flags.
     pub flags: Option<i64>,
+    /// Why no page carries the marks a `preserve` row was asked to keep, where the row's
+    /// `on-failure = "discard"` took them with the annotation (ADR 8942).
+    ///
+    /// `None` for an annotation whose marks were kept, one that drew nothing, and every removal no
+    /// such row answered.
+    pub marks_not_kept: Option<&'static str>,
 }
 
 impl RemovedAnnotation {
@@ -4234,6 +4253,10 @@ impl RemovedAnnotation {
             .chain(
                 self.flags
                     .map(|flags| ("flags".to_owned(), Value::Integer(flags))),
+            )
+            .chain(
+                self.marks_not_kept
+                    .map(|because| ("marks_not_kept".to_owned(), Value::text(because.to_owned()))),
             )
             .collect(),
         )

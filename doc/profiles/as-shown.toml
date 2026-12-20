@@ -13,7 +13,8 @@
 #     what paper lost and the window showed, so as-if-printed may remove it and this profile may
 #     not. A hidden or NoView annotation is what both lost.
 #   - An annotation of a subtype ISO 19005 does not admit draws its normal appearance in the
-#     window; this profile keeps those marks (preserve, ADR 1123) where as-if-printed discards.
+#     window; both profiles keep those marks (preserve, ADR 1123), and where no page can carry
+#     them this profile stops where as-if-printed discards them with the annotation (ADR 8942).
 #
 # Attachments, actions, scripts, metadata and the rollover and down appearances are not drawn on
 # a page at rest, so the two profiles answer them alike.

@@ -140,6 +140,7 @@ pub(super) fn prove(
                 page,
                 subtype: "Popup".to_owned(),
                 appearance: None,
+                marks_not_kept: None,
                 flags: document.get(popup).as_dict().and_then(|dict| {
                     match document.get_key(dict, "F") {
                         Object::Integer(flags) => Some(flags),

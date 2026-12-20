@@ -174,7 +174,9 @@ converter asks, so its answer can be written down in advance**, in a file. That 
 3. **The rows become the plan's inputs.**
    `crates/pdf-archive-convert/src/profiles.rs::Contribution` splits the configuration into what a
    conversion consumes: `authorised` (a `discard` at a site the decision table answers with a
-   loss *is* `--authorise <that loss>`, read off the same table by `config.rs::loss_sites`), the departures,
+   loss *is* `--authorise <that loss>`, read off the same table by `config.rs::loss_sites`, and so
+   is a forbidden-annotation row's second step `discard`, which takes the annotation itself where
+   no page carries its marks, ADR 8942), the departures,
    the form answers, the per-object `annotation_flags` answers, the `derive`, `supply` and
    `preserve` rows, the `resolutions` (the `preserve` rows that fetch what a stream keeps outside
    the file), the tools they declare, the `press` the profile names by path, and `unbuilt` — the
@@ -543,7 +545,9 @@ The remedies come in five shapes, and they differ by what happens to the documen
    not come from the file. `crates/pdf-archive-convert/src/preserve.rs::compose` builds it. Three
    relatives: a producer's appearance put back on its own page where §12.5.5 draws it
    (`crates/pdf-archive-convert/src/preserve.rs`, `crates/pdf-archive-convert/src/rewrite/annotations.rs`,
-   ADR 1123), an annotation kept where it is with the flags the target asks for
+   ADR 1123; an annotation whose marks no page can carry goes with them where the row's second
+   step is `discard`, named on its line of the report, ADR 8942), an annotation kept where it is
+   with the flags the target asks for
    (`crates/pdf-archive-convert/src/in_place.rs`, ADR 1285), and a page *photographed*
    as the window draws it where no face can carry its text, where the fence keeps a fault of its
    content stream, or where a `DeviceCMYK` mark under overprint mode 1 is blended in four components

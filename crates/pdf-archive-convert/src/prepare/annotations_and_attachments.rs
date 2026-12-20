@@ -619,6 +619,7 @@ pub(super) fn prepare_forbidden_annotations(
                 .unwrap_or_else(|| "an annotation stating no subtype".to_owned()),
             appearance: forbidden.normal_appearance,
             flags: None,
+            marks_not_kept: None,
         });
     }
     let drew_nothing = !removed.is_empty()
@@ -706,6 +707,7 @@ pub(super) fn prepare_hidden_annotations(
                 .unwrap_or_else(|| "an annotation stating no subtype".to_owned()),
             appearance: hidden.normal_appearance,
             flags: Some(hidden.flags),
+            marks_not_kept: None,
         });
     }
     let failing: BTreeSet<ObjectId> = rows.iter().map(|row| row.at).collect();
