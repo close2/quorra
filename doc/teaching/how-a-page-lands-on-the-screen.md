@@ -548,7 +548,8 @@ composited onto the page once, isolated or not, knockout or not. The page itself
 
 The interpreter does not composite; it records the group as a `Command::Group` holding its own
 list with its alpha, clip, blend mode and soft mask, whether it is isolated and whether it is
-knockout, and — where it blends in a colour space other than the device's — that space
+knockout, whether its elements' alpha is also their shape (`alpha_is_shape`, an equality that
+lets a backend composite without a second channel and that a backend may always ignore), and — where it blends in a colour space other than the device's — that space
 (`blending`). An element whose shape is not its coverage arrives as a `Command::Shaped`. Each rasteriser
 runs the same arithmetic in its own way:
 
