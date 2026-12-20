@@ -270,6 +270,32 @@ fn has_opener(text: &str) -> bool {
     })
 }
 
+/// The byte offset of the first `}` in `text` outside single quotes. Page 1157: "Brace characters
+/// may be included as literals in picture clauses by enclosing them in quotation marks", so a
+/// quoted brace inside a clause's body is the body's, not its close.
+fn unquoted_close(text: &str) -> Option<usize> {
+    let mut quoted = false;
+    text.char_indices().find_map(|(at, c)| {
+        if c == '\'' {
+            quoted = !quoted;
+        }
+        (c == '}' && !quoted).then_some(at)
+    })
+}
+
+/// Whether `c` is page 1152's whitespace: "any \[UNICODE\] character classified as a break
+/// space", the characters `*`, `+` and a literal space accept. Unicode's space separators
+/// (general category Zs) less the three that forbid a line break (U+00A0, U+2007, U+202F, which
+/// UAX #14 classes GL). A tab or a line feed is a control character, not a space, so it is not one;
+/// the standard names no Unicode version's property, and this list is Unicode 15's Zs, which no
+/// version since has changed.
+const fn is_break_space(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200A}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
 /// An alternative read into its pieces: one bare clause, or clauses with literals between.
 #[expect(
     clippy::arithmetic_side_effects,
@@ -302,8 +328,7 @@ fn clauses(
             continue;
         }
         if let Some((category, subcategory, named, used)) = opener(rest) {
-            let close = rest[used..]
-                .find('}')
+            let close = unquoted_close(&rest[used..])
                 .ok_or("its picture clause opens a brace it does not close")?;
             // not a repair: a category that names no locale of its own is read in the clause's
             //   ambient one, which is how XFA 3.3's picture grammar scopes a locale.
@@ -344,7 +369,7 @@ fn clauses(
             rest = &rest[used + close + 1..];
             continue;
         }
-        if c.is_whitespace() || matches!(c, ',' | '-' | ':' | '/' | '.') {
+        if is_break_space(c) || matches!(c, ',' | '-' | ':' | '/' | '.') {
             literal.push(c);
             rest = &rest[c.len_utf8()..];
             continue;
@@ -605,6 +630,7 @@ fn tokens(
     let chars: Vec<char> = body.chars().collect();
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let mut after_one_letter = false;
     let mut at = 0;
     while let Some(&c) = chars.get(at) {
         let run = chars[at..].iter().take_while(|&&d| d == c).count();
@@ -635,8 +661,26 @@ fn tokens(
                 token
             }
         };
+        // Page 1171's EXAMPLE 26.16: "Date picture clauses with adjacent one letter picture
+        // symbols are ambiguous", `YYMD` reading "99121" as either of two dates. Its heading
+        // calls them unacceptably ambiguous rather than saying a processor shall refuse them;
+        // this reader refuses one for parsing, as it refuses the repeated kinds beside it, rather
+        // than choosing a date the picture does not determine (ADR 9015).
+        let one_letter = category == Category::Date
+            && used == 1
+            && matches!(token, Token::Digits(..) | Token::Name(..));
+        if one_letter && after_one_letter && purpose == Purpose::Parse {
+            return Err(format!(
+                "its date picture puts two one-letter symbols side by side, which XFA 3.3 page \
+                 1171 calls unacceptably ambiguous ({body:?})"
+            ));
+        }
+        after_one_letter = one_letter;
         out.push(token);
         at += used;
+    }
+    if category == Category::Num {
+        acceptable_number(&out)?;
     }
     if category == Category::Time && purpose == Purpose::Parse {
         let meridiem = seen.contains(&Field::Meridiem.kind());
@@ -683,6 +727,68 @@ fn tokens(
         ));
     }
     Ok(out)
+}
+
+/// Page 1181's *Requirements for Acceptable Number Picture Clauses*, for output and input alike:
+/// "When the parentheses picture symbols are used in a numeric picture clause, they must be
+/// paired, left with right, and must enclose all occurrences of 9, z, and Z picture symbols";
+/// "When the 8 picture symbol is used in a numeric picture clause, it must not be intermixed to
+/// the right of the . picture symbol with either 9 or Z picture symbols"; and "When the % picture
+/// symbol is used in a numeric picture clause, it must follow all occurrences of the 9, z, and Z
+/// picture symbols". The `E` rule beside them needs no check: this reader refuses `E` itself.
+fn acceptable_number(tokens: &[Token]) -> Result<(), String> {
+    // `9`, `z` and `Z`: every digit symbol but `8`, the one that expands.
+    let place = |t: &Token| matches!(t, Token::NumDigit { expands: false, .. });
+    let unacceptable = |rule: &str| {
+        Err(format!(
+            "its numeric picture {rule}, which XFA 3.3 page 1181 makes unacceptable"
+        ))
+    };
+    let opens: Vec<usize> = (0..tokens.len())
+        .filter(|&at| matches!(tokens.get(at), Some(Token::Bracket(true))))
+        .collect();
+    let closes: Vec<usize> = (0..tokens.len())
+        .filter(|&at| matches!(tokens.get(at), Some(Token::Bracket(false))))
+        .collect();
+    // One pair: the parentheses are one negative's marks (page 1178), so a second pair is no
+    // pairing this reader can enclose the digits with.
+    match (opens.as_slice(), closes.as_slice()) {
+        ([], []) => {}
+        ([open], [close]) if open < close => {
+            let outside = tokens
+                .iter()
+                .enumerate()
+                .any(|(at, t)| place(t) && (at < *open || at > *close));
+            if outside {
+                return unacceptable("leaves a 9, z or Z outside its parentheses");
+            }
+        }
+        _ => return unacceptable("does not pair its parentheses left with right"),
+    }
+    if let Some(percent) = tokens
+        .iter()
+        .position(|t| matches!(t, Token::Symbol(_, true)))
+        && tokens
+            .get(percent..)
+            .is_some_and(|after| after.iter().any(place))
+    {
+        return unacceptable("puts a 9, z or Z after its %");
+    }
+    if let Some(radix) = tokens.iter().position(|t| matches!(t, Token::Radix(..)))
+        && let Some(fraction) = tokens.get(radix..)
+        && fraction
+            .iter()
+            .any(|t| matches!(t, Token::NumDigit { expands: true, .. }))
+        && fraction.iter().any(|t| {
+            matches!(
+                t,
+                Token::NumDigit { required: true, .. } | Token::NumDigit { space: true, .. }
+            )
+        })
+    {
+        return unacceptable("mixes an 8 with a 9 or a Z right of its radix");
+    }
+    Ok(())
 }
 
 fn unread(c: char, category: Category) -> String {
@@ -784,6 +890,12 @@ fn num_symbol(chars: &[char], locale: &str, locales: &LocaleSet) -> Result<(Toke
             },
             1,
         ),
+        // Page 1177 gives `Z`'s input parsing as "a single digit or a space" where `z`'s is "a
+        // single digit or nothing", and page 1179 says the two symbols' differences "do not affect
+        // the parsing of input, only the formatting of output". The text contradicts itself, so
+        // this is a choice (ADR 9014): `Z` reads a digit, a space or nothing, each sentence's
+        // reading accepted, so that `Z` and `z` read alike wherever page 1179 asks and a space
+        // `Z` formatted reads back as page 1177 asks.
         ('Z', _) => (
             Token::NumDigit {
                 required: false,
@@ -1015,7 +1127,7 @@ impl Walker<'_> {
             Token::Spaces(min) => {
                 let available = self.input[at..]
                     .iter()
-                    .take_while(|c| c.is_whitespace())
+                    .take_while(|&&c| is_break_space(c))
                     .count();
                 for n in *min..=available {
                     options.push((n, keep()));
@@ -1281,8 +1393,14 @@ fn date(read: &Read) -> Option<Date> {
         read.field(Field::Day),
         read.field(Field::DayOfYear),
     ) {
-        (_, None, Some(ordinal)) => {
+        // Page 1171's EXAMPLE 26.18 names `JJJ` with `DD` as two symbols for one kind of data;
+        // a month stated beside a day of the year is not refused, as page 1171 does not name
+        // it, but it must be the ordinal's own month, as a stated weekday must be its date's.
+        (stated, None, Some(ordinal)) => {
             let (month, day) = canonical::from_day_of_year(year, ordinal)?;
+            if stated.is_some_and(|stated| stated != u16::from(month)) {
+                return None;
+            }
             (Some(month), Some(day))
         }
         (Some(month), day, None) => (
@@ -1881,5 +1999,107 @@ mod tests {
         };
         assert_eq!(read("$1,234.50").as_deref(), Some("1234.50"));
         assert_eq!(read("($1,234.50)").as_deref(), Some("-1234.50"));
+    }
+
+    /// Page 1157: "Brace characters may be included as literals in picture clauses by enclosing
+    /// them in quotation marks", so a quoted `}` inside a clause's braces is a literal of the
+    /// clause and the clause closes at the brace after it.
+    #[test]
+    fn a_quoted_brace_is_a_literal_inside_a_clause() {
+        assert_eq!(
+            parsed("text{'}'999}", "en_US", "}123").as_deref(),
+            Some("123")
+        );
+        assert_eq!(
+            parsed("num{'{'99'}'}", "en_US", "{42}").as_deref(),
+            Some("42")
+        );
+    }
+
+    /// Page 1177 reads `Z` as "a single digit or a space"; page 1179 says `Z` and `z` differ
+    /// only in output. Both readings are kept (ADR 9014): `ZZ9` reads a value padded with spaces
+    /// as page 1177 prints it, and one without them as page 1179 has `zz9` read it.
+    #[test]
+    fn capital_z_reads_a_space_and_reads_as_lowercase_z_does() {
+        assert_eq!(parsed("ZZ9", "en_US", "  5").as_deref(), Some("5"));
+        assert_eq!(
+            parsed("ZZ9", "en_US", "5").as_deref(),
+            parsed("zz9", "en_US", "5").as_deref()
+        );
+        assert_eq!(parsed("zz9", "en_US", "  5"), None);
+    }
+
+    /// Page 1152's footnote: whitespace is "any \[UNICODE\] character classified as a break
+    /// space". A no-break space (U+00A0), a figure space (U+2007) and a tab are not; an en quad
+    /// (U+2000) and an ideographic space (U+3000) are.
+    #[test]
+    fn a_no_break_space_is_not_picture_whitespace() {
+        for input in ["1\u{a0}2", "1\u{2007}2", "1\t2"] {
+            assert_eq!(parsed("text{9+9}", "en_US", input), None, "{input:?}");
+        }
+        for input in ["1 2", "1\u{2000}2", "1\u{3000}2"] {
+            assert_eq!(
+                parsed("text{9+9}", "en_US", input).as_deref(),
+                Some("12"),
+                "{input:?}"
+            );
+        }
+    }
+
+    /// Page 1181's three requirements on an acceptable number picture: parentheses paired and
+    /// around every `9`, `z` and `Z`; `%` after every one of them; no `8` beside a `9` or a `Z`
+    /// right of the radix. Each picture that breaks one is refused, for output and input alike,
+    /// and the picture that keeps them all is read.
+    #[test]
+    fn page_1181s_unacceptable_numeric_pictures_are_refused() {
+        let set = locales();
+        for picture in [
+            "%zz9", "(zz9", "zz9)", ")zz9(", "9(zz9)", "zz9.89", "zz9.8Z", "(z9)(9)",
+        ] {
+            let parse = canonicalize(picture, None, "en_US", &set, "1")
+                .expect_err("page 1181 makes it unacceptable");
+            assert!(parse.contains("page 1181"), "{picture}: {parse}");
+            let write = format(picture, None, "en_US", &set, "1")
+                .expect_err("page 1181 makes it unacceptable");
+            assert!(write.contains("page 1181"), "{picture}: {write}");
+        }
+        assert_eq!(
+            parsed("(zz9.88)", "en_US", "(12.5)").as_deref(),
+            Some("-12.5")
+        );
+        assert_eq!(parsed("zz9%", "en_US", "12%").as_deref(), Some("0.12"));
+        assert_eq!(parsed("zz9.88z", "en_US", "12.5").as_deref(), Some("12.5"));
+    }
+
+    /// Page 1171's EXAMPLE 26.16: `YYMD` is unacceptably ambiguous, "99121" reading as either of
+    /// two dates, so it is refused for parsing (ADR 9015); for output, where page 1171 accepts
+    /// conflicting symbols, it still writes.
+    #[test]
+    fn example_26_16_is_refused_as_ambiguous() {
+        let set = locales();
+        let error = canonicalize("YYMD", None, "en_US", &set, "99121")
+            .expect_err("adjacent one-letter symbols");
+        assert!(error.contains("page 1171"), "{error}");
+        assert_eq!(
+            format("date{YYMD}", None, "en_US", &set, "1999-12-01")
+                .expect("written")
+                .as_deref(),
+            Some("99121")
+        );
+        assert_eq!(
+            parsed("YY-M-D", "en_US", "99-12-1").as_deref(),
+            Some("1999-12-01")
+        );
+    }
+
+    /// A month stated beside a day of the year must be that day's month, as a stated weekday must
+    /// be its date's: day 32 of 1999 is February 1.
+    #[test]
+    fn a_month_beside_a_day_of_the_year_must_agree_with_it() {
+        assert_eq!(
+            parsed("YYYY-MM-JJJ", "en_US", "1999-02-032").as_deref(),
+            Some("1999-02-01")
+        );
+        assert_eq!(parsed("YYYY-MM-JJJ", "en_US", "1999-12-032"), None);
     }
 }

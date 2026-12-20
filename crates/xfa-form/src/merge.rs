@@ -1577,6 +1577,11 @@ impl<'t, 'd> Merge<'t, 'd> {
     /// A choice set's member: the first in data order whose name has an unbound data group in
     /// scope; in an empty merge the first member (page 349). With data and no match, none.
     ///
+    /// A member is matched by a group of its own name in the nearest bound scope. Page 189 keeps
+    /// a group below another group from matching it, and a member that would match only through
+    /// its contents, a nameless one or one the data has no group for, is not sought here: the
+    /// set then copies no member.
+    ///
     /// Each member's first free group is [`Data::unconsumed`]'s, so a choice set repeated over
     /// a list of records searches by cursor rather than rescanning the scope (ADR 8840).
     fn chosen(&mut self, node: usize, members: &[usize]) -> Option<usize> {
@@ -3004,6 +3009,20 @@ mod tests {
             outline,
             "pizza[0] (Record)\n  topping[0]\n    olives[0] (Direct)\n"
         );
+    }
+
+    /// Page 349 chooses "the first matching one encountered in the Data DOM, when descending it
+    /// in data order", and what matches is the binding rules' to say: page 189 has "descendants
+    /// of the data group are never bound to form nodes which are not descendants of the
+    /// subform". A member's group below another group, `pizza/w/olives`, is no member's match,
+    /// so with nothing else to match the set copies no member.
+    #[test]
+    fn a_choice_member_is_not_matched_by_a_group_below_another_group() {
+        let (_, outline) = merged(
+            &PIZZA.replace("REL", "choice"),
+            Some("<pizza><w><olives><a>1</a></olives></w></pizza>"),
+        );
+        assert_eq!(outline, "pizza[0] (Record)\n  topping[0]\n");
     }
 
     /// Page 349: an unordered set copies the members that match data groups first, in data

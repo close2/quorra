@@ -20034,12 +20034,16 @@ fn composite_fonts_sharing_a_descriptor_refuse_incompatible_programs() {
     }
 }
 
+#[path = "archive/descriptor_sets_removed.rs"]
+mod descriptor_sets_removed;
 #[path = "archive/finer_remedies.rs"]
 mod finer_remedies;
 #[path = "archive/font_names.rs"]
 mod font_names;
 #[path = "archive/font_notices.rs"]
 mod font_notices;
+#[path = "archive/optional_content_actions_discarded.rs"]
+mod optional_content_actions_discarded;
 
 #[path = "archive/annotation_flags.rs"]
 mod annotation_flags;

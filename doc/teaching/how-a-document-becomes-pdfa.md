@@ -155,7 +155,10 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    one sentence, and its `default` may only be `stop` — a default of anything else would authorise
    a loss at every site at once. A loss no one site takes, such as `unmapped-structure-type` or
    `associated-file-relationship`, which a PDF 2.0 source written at part 2 pays under its new
-   header, is a key of that table too. Each `[site."<requirement>"]` table is one row:
+   header, is a key of that table too, and so is `or-else-to`, the target to try where the one
+   asked for refuses: `Configuration::fallback`, which the command line reads as it reads its own
+   `--or-else-to` flag, the flag outranking it, while the plan still names one target (ADR 9016).
+   Each `[site."<requirement>"]` table is one row:
    `site_identifier` holds the name to a requirement `pdf_archive`'s tables define, `site_remedy`
    to the words of `crates/pdf-archive-convert/src/config.rs::Kind` (`stop`, `discard`,
    `preserve`, `derive`, `supply`) or to `append-statement`, a step word of
@@ -230,7 +233,7 @@ flowchart TD
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/viewer-host/src/archiving.rs`,
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
-`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942 and ADR 1954. Redraw it when a row carries out more than two steps per
+`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954 and ADR 9016. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, or when the library starts reading the file itself.
 
@@ -742,8 +745,9 @@ configuration whose requests never settle is a defect here rather than the opera
 The exit statuses are `crates/pdf-transform/src/lib.rs::Exit`'s: 0 written, 1 a usage error, 2 an
 error, 3 written with warnings, 4 refused with nothing written, 5 refused with some output written,
 6 could not run. So `convert` never starts a process, and a pass handed a full set of
-recorded results is a pure function of its inputs. `--or-else-to` is the same caller asking for a
-second target only where the first refused. The binary itself runs the program confined, in
+recorded results is a pure function of its inputs. `--or-else-to`, or a profile's `[profile]
+or-else-to` where the flag is absent (ADR 9016), is the same caller asking for a second target only
+where the first refused. The binary itself runs the program confined, in
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, with the plan crossing as its command
 line (ADR 2140).
 A run that ends at 2 because its source did not open still answers

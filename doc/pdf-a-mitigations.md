@@ -2086,7 +2086,7 @@ ISO 19005-2 6.2.11.4.1 and 6.2.11.8, ISO 19005-4 6.2.10.4.1 and 6.2.10.9 · all 
 
 #### `fonts/charset-lists-every-glyph-in-the-program`
 #### `fonts/cidset-lists-every-cid-in-the-program`
-ISO 19005-2 6.2.11.4.2 · PDF/A-2b, 2u, 2a · **built in session 957** (`Mechanical`, by removal)
+ISO 19005-2 6.2.11.4.2 · PDF/A-2b, 2u, 2a · **built** (`Mechanical`, by removal; `crates/pdf-archive-convert/tests/archive/descriptor_sets_removed.rs`)
 
 - **Mitigation** — two lossless routes and the choice between them is the only open part.
   **Recompute** the set from the embedded program, which `pdf_font` already reads; or **remove** the
@@ -2826,7 +2826,7 @@ ISO 19005-2 6.5.1, 6.5.2 · **built** (`discard`, ADR 1175)
 
 #### `actions/no-optional-content-or-view-action` (PDF/A-2)
 #### `actions/optional-content-or-view-action-only-in-engineering-files` (PDF/A-4, 4f)
-ISO 19005-2 6.5.1, ISO 19005-4 6.6.1 · **built** (`discard`, ADR 1175)
+ISO 19005-2 6.5.1, ISO 19005-4 6.6.1 · **built** (`discard`, ADR 1175; `crates/pdf-archive-convert/tests/archive/optional_content_actions_discarded.rs`)
 
 - **Mitigation** — `discard`. A `SetOCGState` action changes which layers are visible; removing it
   freezes the document in whatever the default configuration says, which is what both parts require
@@ -3318,7 +3318,7 @@ ISO 19005-2 6.8, ISO 19005-4 6.9 · today **`derive` built, `discard` built** (A
   `/AFRelationship`.
 
 #### `embedded-files/associated-file-media-type`
-ISO 19005-4 6.9 · PDF/A-4, 4f, 4e · today `mechanical` where a stream states no type (ADR 3357)
+ISO 19005-4 6.9 · PDF/A-4, 4f, 4e · **built** (`supply`, ADR 1019; `mechanical` where a stream states no type, ADR 3357)
 
 - **Default** — ISO 32000-2 §14.13.2 names the value for a type the writer does not know,
   `application/octet-stream`, and this converter does not read an attachment to learn its type, so

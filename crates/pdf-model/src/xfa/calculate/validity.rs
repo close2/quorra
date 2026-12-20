@@ -17,7 +17,7 @@
 //! keeps what the last run of each test said of each container, and the activation that ran the
 //! tests records their verdicts here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use xfa_form::template::{Class, Template};
 
@@ -61,9 +61,31 @@ pub struct Validity {
     /// fired, those valid absent; `None` until the merge initializes the objects (page 396), so
     /// that no change is announced before the first state is.
     announced: Option<BTreeMap<usize, Failing>>,
+    /// The subforms and exclusion groups holding a container whose content changed since the
+    /// focus last left them, whose script test page 382 runs "upon exit from the field or
+    /// subform, provided the user has entered a value into the field or into some field
+    /// contained by the subform".
+    awaiting_exit: BTreeSet<usize>,
 }
 
 impl Validity {
+    /// Records that the subform or exclusion group `node` holds content that changed, so that its
+    /// script test runs when the focus next leaves it (page 382).
+    pub(super) fn await_exit(&mut self, node: usize) {
+        self.awaiting_exit.insert(node);
+    }
+
+    /// Whether `node`'s script test was awaiting the focus leaving it; the focus leaving answers
+    /// it, so it awaits no longer.
+    pub(super) fn take_exit(&mut self, node: usize) -> bool {
+        self.awaiting_exit.remove(&node)
+    }
+
+    /// Forgets every test awaiting an exit: a merge tests every container (page 382).
+    pub(super) fn clear_awaiting(&mut self) {
+        self.awaiting_exit.clear();
+    }
+
     /// Records that `test` failed or passed on the container `node`.
     pub(super) fn record(&mut self, node: usize, test: Test, failed: bool) {
         let entry = self.own.entry(node).or_default();

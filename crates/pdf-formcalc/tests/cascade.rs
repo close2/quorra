@@ -2170,9 +2170,10 @@ fn an_empty_field_is_not_put_to_its_script_test() {
     assert_eq!(invalid(&merge(&template, &[("Amount", "x")])).len(), 1);
 }
 
-/// Page 382: on a person's entry the tests run are the field's, a subform's where a value was
-/// entered into a field it contains (`Inner`), and the others the processor infers the change may
-/// affect by dependency tracking — here `Check`, whose script reads `A`. `B`'s test and the subform
+/// Page 382: on a person's entry the tests run are the field's and the others the processor infers
+/// the change may affect by dependency tracking — here `Check`, whose script reads `A`. The subform
+/// `Inner`, which holds `A`, is tested "upon exit from the field or subform", so not at the entry
+/// (`page_405s_rule_1_tests_a_subform_as_the_focus_leaves_it`); `B`'s test and the subform
 /// `Other`'s, which the entry reaches neither way, are not answered.
 #[test]
 fn an_entry_answers_the_script_tests_it_reaches_and_no_others() {
@@ -2200,7 +2201,7 @@ fn an_entry_answers_the_script_tests_it_reaches_and_no_others() {
     answered.sort();
     assert_eq!(
         answered,
-        ["Inner".to_owned(), name("Check"), name("Inner.A")],
+        [name("Check"), name("Inner.A")],
         "{:?}",
         activation.report
     );
@@ -2871,6 +2872,71 @@ fn the_script_tests_run_before_the_activities_the_config_lists() {
         let after = act(&template, &values, config.as_deref(), Stimulus::PostSave);
         assert!(invalid(&after).is_empty(), "no post-event validates");
     }
+}
+
+/// Page 382 tests a subform "upon exit from the field or subform, provided the user has entered a
+/// value into the field or into some field contained by the subform", and page 405's Rule 1 puts
+/// that validation before the subform's `exit`, inner objects before outer. `X` holds `A` and
+/// `A2`, and its script test always fails: the entry into `A` answers `A`'s test alone, a move from
+/// `A` to `A2` leaves `X`, which the focus has not left, untested, the move from `A2` out of `X`
+/// answers `X`, and a second move out, with nothing entered since, answers nothing.
+#[test]
+fn page_405s_rule_1_tests_a_subform_as_the_focus_leaves_it() {
+    fn exit<'s>(left: &'s str, reaching: &'s str) -> Stimulus<'s> {
+        Stimulus::Exit {
+            left,
+            reaching: Some(reaching),
+            left_button: None,
+            reaching_button: None,
+            exited_at_selection: false,
+            committed: None,
+        }
+    }
+    let template = [
+        format!(
+            "<subform name=\"X\">{}{}{}</subform>",
+            validate("0", "", None),
+            field("A", &validate("A &lt; 10", "", None)),
+            field("A2", "")
+        ),
+        field("B", ""),
+    ]
+    .concat();
+    let (a, a2, b) = (name("X.A"), name("X.A2"), name("B"));
+    let typed = [a.clone()];
+    let values: &[(&str, &str)] = &[("X.A", "50"), ("X.A2", ""), ("B", "")];
+    let activations = in_turn(
+        &template,
+        &[
+            (
+                values,
+                Stimulus::Entry {
+                    entered: &typed,
+                    before: &[],
+                    typing: &[],
+                },
+            ),
+            (values, exit(&a, &a2)),
+            (values, exit(&a2, &b)),
+            (values, exit(&a2, &b)),
+        ],
+    );
+    let answered: Vec<Vec<String>> = activations
+        .iter()
+        .map(|activation| {
+            invalid(activation)
+                .into_iter()
+                .flatten()
+                .map(|(container, _)| container)
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        answered,
+        [vec![a.clone()], vec![], vec!["X".to_owned()], vec![]],
+        "{:?}",
+        activations.iter().map(|a| &a.report).collect::<Vec<_>>()
+    );
 }
 
 /// An event of `activity` whose script appends `tag` to `Log`.

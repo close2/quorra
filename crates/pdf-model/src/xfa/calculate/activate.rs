@@ -32,7 +32,13 @@
 //!   it reached (pages 390–391); after each, the calculations that depend on what the events
 //!   changed. The pages do not order a container's `enter` against the field's; outermost first
 //!   is the order page 387 reports Adobe's processor dispatching a propagating event in, an `exit`
-//!   innermost first is its mirror, and both are choices (ADR 2566).
+//!   innermost first is its mirror, and both are choices (ADR 2566). Page 405's Rule 1 orders the
+//!   validations among them: "When focus leaves a field, exclusion group, or subform, calculation
+//!   and validation precede the exit event", and "Calculations, validations and exit events for
+//!   nested objects occur in order from inner to outer object". A field's script test runs at the
+//!   entry that changed it, which a host raises before the focus leaves; a subform's or exclusion
+//!   group's waits in the kept [`Validity`] for the focus to leave it, and runs just before its own
+//!   `exit` (page 382; page 406's EXAMPLE 10.17 is the order).
 //! - A mouse button pressed within a field's region, released within it, and a click within it
 //!   ([`Stimulus::MouseDown`], [`Stimulus::MouseUp`], [`Stimulus::Click`]): the field's own
 //!   `mouseDown`, `mouseUp` and `click` events (pages 391–392), and then the calculations that
@@ -530,6 +536,10 @@ pub struct Invalid {
     pub message: Option<String>,
 }
 
+/// A field the keyboard focus is on, by its PDF field name, with the on value of the button it is
+/// on where the field is an exclusion group's ([`Stimulus::Click`]'s rule; ADR 2698).
+type FocusedField<'a> = (&'a str, Option<&'a str>);
+
 /// What an activation did: the edits the scripts made, beside a person's, and what it refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Activation {
@@ -873,6 +883,7 @@ impl Resource {
         let mut session = Session::new(&mut form, runner, limits, &self.template);
         (session.keys, session.origin) = (keys, stimulus.origin());
         let mut typed = Vec::new();
+        let mut exit_tested = Vec::new();
         match stimulus {
             Stimulus::Entry {
                 entered,
@@ -891,14 +902,9 @@ impl Resource {
                 committed,
             } => {
                 session.committed = committed;
-                let mut crossed =
-                    session.crossed((left, left_button), reaching.map(|r| (r, reaching_button)));
-                if exited_at_selection && !self.template.legacy_events() {
-                    let field = session.form.named(left);
-                    crossed.retain(|&node| Some(node) != field);
-                }
-                session.fire("exit", Some(&crossed), &Bound::Own);
-                session.settle(Seeds::Changed);
+                let left = (left, left_button);
+                let reaching = reaching.map(|r| (r, reaching_button));
+                exit_tested = self.exited(&mut session, left, reaching, exited_at_selection, kept);
             }
             Stimulus::Selected { field, committed } => session.selection(field, false, committed),
             Stimulus::Reentered { field } => session.selection(field, true, None),
@@ -950,6 +956,7 @@ impl Resource {
             &mut session,
             stimulus,
             (fields, initial.as_slice(), typed.as_slice()),
+            exit_tested,
             kept,
         );
         if matches!(stimulus, Stimulus::Merge) {
@@ -963,16 +970,53 @@ impl Resource {
         session.finish(&initial, script_tests)
     }
 
+    /// A move of the keyboard focus out of `left` towards `reaching`: for each container it goes
+    /// out of, innermost first, the script test awaiting that exit, then its `exit` events, then
+    /// the calculations they cause (page 405's Rule 1). Answers the tests' failures by container.
+    fn exited(
+        &self,
+        session: &mut Session<'_, '_, '_>,
+        left: FocusedField<'_>,
+        reaching: Option<FocusedField<'_>>,
+        exited_at_selection: bool,
+        kept: &mut Validity,
+    ) -> Vec<(usize, Invalid)> {
+        let mut crossed = session.crossed(left, reaching);
+        if exited_at_selection && !self.template.legacy_events() {
+            let field = session.form.named(left.0);
+            crossed.retain(|&node| Some(node) != field);
+        }
+        let mut exit_tested = Vec::new();
+        for node in crossed {
+            if kept.take_exit(node) {
+                let (failed, verdicts) = session.script_test_of(node);
+                for &(tested, failure) in &verdicts {
+                    kept.record(tested, Test::Script, failure);
+                }
+                exit_tested.extend(failed.into_iter().map(|invalid| (node, invalid)));
+            }
+            session.fire("exit", Some(&[node]), &Bound::Own);
+            session.settle(Seeds::Changed);
+        }
+        exit_tested
+    }
+
     /// The validations once the stimulus's scripts have settled: the script tests — every
     /// container's at a merge and before an activity the form's `config` lists (page 1340, the
     /// whole form being what a save, a submit or a print carries), else those the stimulus
     /// reached — and, before a save, a submit or a print, the null, datatype and format tests,
     /// each verdict recorded in `kept` (ADRs 2706, 7182). Answers the script tests' failures as page 386 groups them.
+    ///
+    /// `exit_tested` are the failures of the script tests a move of the focus ran before each
+    /// container's `exit` (page 405's Rule 1), by container; one the settled form's tests answer
+    /// again is answered by them. Each subform and exclusion group around what changed is left
+    /// awaiting the focus leaving it (page 382).
     fn validated(
         &self,
         session: &mut Session<'_, '_, '_>,
         stimulus: Stimulus<'_>,
         (fields, initial, typed): (&[(String, Change)], &[Scalar], &[usize]),
+        exit_tested: Vec<(usize, Invalid)>,
         kept: &mut Validity,
     ) -> Vec<Vec<Invalid>> {
         if session.ended.is_some() {
@@ -1016,10 +1060,25 @@ impl Resource {
         } else {
             session.script_tests(Some(&changed))
         };
+        if everything {
+            kept.clear_awaiting();
+        } else {
+            for node in self.containers_around(&changed) {
+                kept.await_exit(node);
+            }
+        }
+        let answered_again: BTreeSet<usize> = verdicts.iter().map(|&(node, _)| node).collect();
         for (node, failure) in verdicts {
             kept.record(node, Test::Script, failure);
         }
-        // Page 381's table runs the format test before the script test.
+        // Page 381's table runs the format test before the script test, and a test run before an
+        // `exit` ran before the settled form's.
+        failed.extend(
+            exit_tested
+                .into_iter()
+                .filter(|(node, _)| !answered_again.contains(node))
+                .map(|(_, invalid)| invalid),
+        );
         failed.extend(tested);
         if let Some(occasion) = occasion {
             let values = session.values_now(fields, initial);
@@ -1029,6 +1088,28 @@ impl Resource {
             }
         }
         validate::grouped(&self.config, failed)
+    }
+
+    /// The subforms and exclusion groups around the containers `changed`: page 382 tests each
+    /// "upon exit from the field or subform, provided the user has entered a value into the field
+    /// or into some field contained by the subform".
+    fn containers_around(&self, changed: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut around = BTreeSet::new();
+        for &node in changed {
+            let mut at = self.template.get(node).and_then(|c| c.parent);
+            while let Some(parent) = at {
+                let Some(container) = self.template.get(parent) else {
+                    break;
+                };
+                if matches!(container.class, Class::Subform | Class::ExclGroup)
+                    && !around.insert(parent)
+                {
+                    break;
+                }
+                at = container.parent;
+            }
+        }
+        around
     }
 
     /// Page 388's `docClose`, "at the very end of processing if and only if all validations
@@ -2539,12 +2620,12 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
     /// not disable the test (XFA 3.3 pages 382 and 881), and answers the containers it fails.
     ///
     /// `changed` is `None` for a merge, where every container is tested (page 382's
-    /// initialization). Otherwise a container's failure is answered where it is among `changed`,
-    /// is around one of them — page 382 tests a subform on exit where a value was entered into
-    /// a field it contains — or its script read one of them: the dependency tracking page 382
-    /// asks for and page 396 says the script test is re-evaluated by. What a script read is what
-    /// it resolved while it ran, as a calculation's dependencies are (page 380), so every script
-    /// is run and the ones `changed` does not reach are not answered.
+    /// initialization). Otherwise a container's failure is answered where it is among `changed`
+    /// or its script read one of them: the dependency tracking page 382 asks for and page 396
+    /// says the script test is re-evaluated by. What a script read is what it resolved while it
+    /// ran, as a calculation's dependencies are (page 380), so every script is run and the ones
+    /// `changed` does not reach are not answered. A subform around what changed is tested when
+    /// the focus leaves it ([`Self::script_test_of`]).
     ///
     /// **The test is of a value.** Page 396 applies the script test to no field holding null or
     /// empty content, which the null test answers for. A script is true where its value promotes
@@ -2561,11 +2642,27 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
         &mut self,
         changed: Option<&BTreeSet<usize>>,
     ) -> (Vec<Invalid>, Vec<(usize, bool)>) {
+        self.script_tests_among(changed, None)
+    }
+
+    /// The script test of the one container `node`, answered whatever changed: the test page 382
+    /// runs as the focus leaves a subform or an exclusion group a person entered a value inside.
+    fn script_test_of(&mut self, node: usize) -> (Vec<Invalid>, Vec<(usize, bool)>) {
+        self.script_tests_among(None, Some(node))
+    }
+
+    /// [`Self::script_tests`], over the one container `only` where it names one.
+    fn script_tests_among(
+        &mut self,
+        changed: Option<&BTreeSet<usize>>,
+        only: Option<usize>,
+    ) -> (Vec<Invalid>, Vec<(usize, bool)>) {
         if !self.scripted() || changed.is_some_and(BTreeSet::is_empty) {
             return (Vec::new(), Vec::new());
         }
         let tests: Vec<(usize, Script, Level, Option<String>)> =
             (0..self.template.container_count())
+                .filter(|&node| only.is_none_or(|only| only == node))
                 .filter_map(|node| {
                     let container = self.template.get(node)?;
                     let level = match container.pictures.script_test {
@@ -2580,16 +2677,6 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
                 .collect();
         if tests.is_empty() {
             return (Vec::new(), Vec::new());
-        }
-        let mut around = BTreeSet::new();
-        for &node in changed.into_iter().flatten() {
-            let mut at = self.template.get(node).and_then(|c| c.parent);
-            while let Some(parent) = at {
-                if !around.insert(parent) {
-                    break;
-                }
-                at = self.template.get(parent).and_then(|c| c.parent);
-            }
         }
         let mut scratch = self.form.clone();
         // A validation is no person's action, so no primary event is under it (page 398).
@@ -2638,9 +2725,8 @@ impl<'f, 'a, 'r> Session<'f, 'a, 'r> {
                      do (XFA 3.3 pages 372 and 385), so the assignment is not kept"
                 ));
             }
-            let answered = changed.is_none_or(|changed| {
-                changed.contains(&node) || around.contains(&node) || !read.is_disjoint(changed)
-            });
+            let answered =
+                changed.is_none_or(|changed| changed.contains(&node) || !read.is_disjoint(changed));
             if answered && let Ok(value) = &outcome {
                 verdicts.push((node, !true_value(value)));
             }

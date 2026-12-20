@@ -1475,6 +1475,14 @@ pub struct Configuration {
     /// target. It stands in for the CMYK press this program ships, and only there
     /// (`doc/adr/2705`).
     pub press: Option<String>,
+    /// `[profile] or-else-to` — the target to convert to where this one refuses, which the face
+    /// reads as it reads the verb's `--or-else-to` (ADR 9016, amending ADR 2498's R06b). `None`
+    /// where the file names none, or names the very target it was read for: a second try there
+    /// would refuse the same way, and a profile works with all six targets, so the key is no error
+    /// at its own target. It is the profile's stance that a lower level is acceptable where the one
+    /// asked for refuses, as ISO 19005-2's Level A refused for want of a structure tree, which this
+    /// converter never invents, leaves Level U or B open.
+    pub fallback: Option<Target>,
     /// Every site the file named that answers this target, with the remedy it chose and its keys.
     ///
     /// One row per site: a qualified row wins its site over the unqualified default, whichever
@@ -1759,6 +1767,7 @@ impl Configuration {
         let mut name = None;
         let mut sentence = None;
         let mut press = None;
+        let mut fallback = None;
         let mut losses = ProfileLosses::default();
         let mut sites: Vec<Row> = Vec::new();
         let mut applicable: Vec<(bool, Row)> = Vec::new();
@@ -1778,6 +1787,7 @@ impl Configuration {
                     losses.associated_file_relationship = associated_file_key(tbl)?;
                     check_profile_default(tbl)?;
                     press = press_key(tbl)?.map(|path| (path, tbl.line));
+                    fallback = fallback_key(tbl)?.filter(|second| *second != target);
                 }
                 Some("site") => {
                     let site = site_identifier(tbl, &requirements)?;
@@ -1833,6 +1843,7 @@ impl Configuration {
             name,
             sentence,
             press: press.as_ref().map(|(path, _)| path.clone()),
+            fallback,
             sites,
             tools,
             departures,
@@ -2959,6 +2970,31 @@ fn press_key(tbl: &toml::Table) -> Result<Option<String>, ConfigError> {
         },
     }
 }
+
+/// `[profile] or-else-to`: one of the six targets, spelt as the verb's `--to` spells it
+/// (ADR 9016).
+fn fallback_key(tbl: &toml::Table) -> Result<Option<Target>, ConfigError> {
+    let Some(value) = tbl.get(FALLBACK_KEY) else {
+        return Ok(None);
+    };
+    match value.as_text().and_then(Target::parse) {
+        Some(second) => Ok(Some(second)),
+        None => Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: "profile".to_owned(),
+            key: FALLBACK_KEY.to_owned(),
+            wanted: "one of the targets 2b, 2u, 2a, 4, 4f and 4e, as a string",
+            found: if value.as_text().is_some() {
+                "a string naming no target"
+            } else {
+                value.kind()
+            },
+        }),
+    }
+}
+
+/// The `[profile]` key naming the target to try where the one asked for refuses (ADR 9016).
+const FALLBACK_KEY: &str = "or-else-to";
 
 /// The `[profile]` key naming the loss `unmapped-structure-type` (ADR 4815, ADR 4919).
 const UNMAPPED_STRUCTURE_KEY: &str = "unmapped-structure-type";
@@ -4588,5 +4624,23 @@ reason = \"we accept it\"
             matches!(error, ConfigError::UnsupportedDeparture { .. }),
             "{error}"
         );
+    }
+
+    /// `[profile] or-else-to` names a second target the face tries where the first refuses
+    /// (ADR 9016): read at another target it is that target, read at its own it is none, and a
+    /// word naming no target is refused with the key named.
+    #[test]
+    fn or_else_to_names_a_second_target_except_its_own() {
+        let text = "[profile]\ndefault = \"stop\"\nor-else-to = \"2u\"\n";
+        let level_a = Configuration::read(text, Target::Two(Level::A)).expect("reads");
+        assert_eq!(level_a.fallback, Some(Target::Two(Level::U)));
+        let level_u = Configuration::read(text, Target::Two(Level::U)).expect("reads");
+        assert_eq!(level_u.fallback, None);
+        let error = Configuration::read("[profile]\nor-else-to = \"3b\"\n", Target::Two(Level::A))
+            .expect_err("no such target");
+        assert!(error.to_string().contains("or-else-to"), "{error}");
+        let none = Configuration::read("[profile]\ndefault = \"stop\"\n", Target::Two(Level::A))
+            .expect("reads");
+        assert_eq!(none.fallback, None);
     }
 }

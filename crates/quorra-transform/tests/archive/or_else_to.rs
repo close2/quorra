@@ -208,3 +208,95 @@ fn the_flag_belongs_to_archive() {
     assert_eq!(status, 1, "{stderr}");
     assert!(stderr.contains("belongs to archive"), "{stderr}");
 }
+
+/// `[profile] or-else-to` (ADR 9016): a configuration states the fallback the flag states, so a
+/// profile can say that a lower level is acceptable where Level A refuses for want of a structure
+/// tree this converter will not invent.
+#[test]
+fn a_profile_s_or_else_to_writes_the_second_target_as_the_flag_does() {
+    let dir = scratch();
+    std::fs::write(dir.join("in.pdf"), an_untagged_page()).expect("writable");
+    std::fs::write(
+        dir.join("level-u.toml"),
+        "[profile]\nname = \"level-u-will-do\"\ndefault = \"stop\"\nor-else-to = \"2u\"\n",
+    )
+    .expect("writable");
+    let (status, _, stderr) = run(
+        &dir,
+        &[
+            "archive",
+            "in.pdf",
+            "--to",
+            "2a",
+            "--config",
+            "level-u.toml",
+            "-o",
+            "out.pdf",
+        ],
+    );
+    assert_eq!(status, 0, "{stderr}");
+    let written = std::fs::read(dir.join("out.pdf")).expect("the second target is written");
+    assert_eq!(identification(&written), ("2".to_owned(), "U".to_owned()));
+    assert!(
+        stderr.contains("PDF/A-2a was asked for first and refused"),
+        "{stderr}"
+    );
+
+    // The flag outranks the key: the call site states this run's intent.
+    let (status, _, stderr) = run(
+        &dir,
+        &[
+            "archive",
+            "in.pdf",
+            "--to",
+            "2a",
+            "--config",
+            "level-u.toml",
+            "--or-else-to",
+            "2b",
+            "-o",
+            "flagged.pdf",
+        ],
+    );
+    assert_eq!(status, 0, "{stderr}");
+    let written = std::fs::read(dir.join("flagged.pdf")).expect("written");
+    assert_eq!(identification(&written), ("2".to_owned(), "B".to_owned()));
+
+    // At its own target the key asks for no second try, and a document that meets it is written.
+    let (status, _, stderr) = run(
+        &dir,
+        &[
+            "archive",
+            "in.pdf",
+            "--to",
+            "2u",
+            "--config",
+            "level-u.toml",
+            "-o",
+            "own.pdf",
+        ],
+    );
+    assert_eq!(status, 0, "{stderr}");
+    assert!(!stderr.contains("asked for first"), "{stderr}");
+}
+
+/// A key naming no target is refused before any document is read, naming the key.
+#[test]
+fn a_profile_s_or_else_to_naming_no_target_is_refused() {
+    let dir = scratch();
+    std::fs::write(dir.join("in.pdf"), an_untagged_page()).expect("writable");
+    std::fs::write(
+        dir.join("bad.toml"),
+        "[profile]\ndefault = \"stop\"\nor-else-to = \"3b\"\n",
+    )
+    .expect("writable");
+    let (status, _, stderr) = run(
+        &dir,
+        &[
+            "archive", "in.pdf", "--to", "2a", "--config", "bad.toml", "-o", "out.pdf",
+        ],
+    );
+    assert_ne!(status, 0, "{stderr}");
+    assert!(stderr.contains("or-else-to"), "{stderr}");
+    assert!(!dir.join("out.pdf").exists());
+}

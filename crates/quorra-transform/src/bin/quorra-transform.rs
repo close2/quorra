@@ -792,7 +792,7 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         ));
     }
     let mut job = job(io, &arguments, output)?;
-    let or_else = or_else_target(&arguments, &job)?;
+    let or_else = or_else_target(io, &arguments, &job)?;
     let sources = open_inputs(io, &arguments, &job)?;
 
     let mut policy = policy(&arguments)?;
@@ -1481,18 +1481,22 @@ fn archive_target(arguments: &Arguments) -> Result<pdf_archive::Target, Failure>
     })
 }
 
-/// The second target of `archive --to <first> --or-else-to <second>`, where the request names one.
+/// The second target of `archive --to <first> --or-else-to <second>`, where the request names one,
+/// or else the one the configuration's `[profile] or-else-to` names (ADR 9016).
 ///
 /// **One request, two targets, tried in the order given** (ADR 2498): the second is converted to
 /// only where the first wrote no file, so a document that can be the part the person prefers is
 /// never made the other. It is read before any conversion so a misspelt target is a usage error
-/// whatever the first conversion would have done.
+/// whatever the first conversion would have done. The flag outranks the profile's key, the call
+/// site being where an operator's intent for this one run is stated (`doc/rfc/0007` section
+/// 4.7.3), and a profile's key is held to the same rule as the flag: no tool across two targets.
 fn or_else_target(
+    io: &mut dyn World,
     arguments: &Arguments,
     job: &Job,
 ) -> Result<Option<pdf_archive::Target>, Failure> {
     let Some(word) = arguments.value(&["--or-else-to"]) else {
-        return Ok(None);
+        return profile_fallback(io, arguments, job);
     };
     let Job::Archive(archive) = job else {
         return Err(Failure::Usage(
@@ -1514,6 +1518,31 @@ fn or_else_target(
         )));
     }
     Ok(Some(second))
+}
+
+/// The target the configuration's `[profile] or-else-to` names for an archive job, where it
+/// names one other than the job's own (ADR 9016).
+///
+/// The text was read and held to all six targets when the job was built, so reading it again at
+/// the job's target cannot fail on what it says.
+fn profile_fallback(
+    io: &mut dyn World,
+    arguments: &Arguments,
+    job: &Job,
+) -> Result<Option<pdf_archive::Target>, Failure> {
+    let Job::Archive(archive) = job else {
+        return Ok(None);
+    };
+    let Some((label, text)) = configuration_text(io, arguments)? else {
+        return Ok(None);
+    };
+    let second = Configuration::read(&text, archive.target)
+        .map_err(|error| Failure::Configuration(format!("{label}: {error}")))?
+        .fallback;
+    if second.is_some() {
+        refuse_a_tool_across_targets(archive)?;
+    }
+    Ok(second)
 }
 
 /// A usage error where the configuration declares a program for `plan`'s target.
