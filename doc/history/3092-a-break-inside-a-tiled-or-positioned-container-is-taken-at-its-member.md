@@ -33,12 +33,8 @@ ADRs 8934, 8935; ADRs 8936 to 8941 and Q2592 are unused.
 **Gates.** `final.sh` (the same `-p` set as 3087; fuzz; pdf-model's walks; the census), one run, both stamps equal:
 fmt 0, clippy 0, bins 0, Windows lint 0, nextest 0 (10069 of 10069; audit-diff 0 failed, 0 expected), doc 0, conf 0
 (562 of 562, `records` left out), fuzz 0, corpus 0, raster_golden 0, audit_diff 0, census 0 (27 linked, 4 corpus).
-**drawn_while_read 101**: `every_tracked_first_page_read_in_pieces` names `bug1771477.pdf` (no XFA, no form), one
-figure, `resident.rasters`, 4029976 read divided against 4182320 whole; the other test passes. It repeats (3 of 3)
-under `tools/bounded.sh` with this whole diff, and passes with 3087's source, with either crate's half alone, and
-with the whole diff unbounded. The cause is older than the round: two threads that missed `pdf_syntax::Document`'s
-object cache together each stored their own `Arc<Stream>` for the image's number, so the page's two `Do`s found two
-streams and the account charged the raster twice (41 of 300 whole readings of the page, 0 of 300 after). The fix is
-`Document::keep` (ADR 8936), where the first copy stored answers every later load. After it: drawn_while_read under
-`tools/bounded.sh` 0, 0, 0 (both tests); `pdf-syntax` + `pdf-model` fmt 0, clippy 0, `pdf-syntax` doc 0, nextest 0
-(4338 of 4338); conformance 0 (562 of 562) after the two teaching stages it named were re-read and stamped. `final.sh`'s `-p` set now needs `pdf-syntax` and its dependents.
+**drawn_while_read 101**: `bug1771477.pdf`'s `resident.rasters` read 4029976 in pieces against 4182320 whole, 3 of 3
+under `tools/bounded.sh` with the whole diff only. The cause is older: two threads missing `pdf_syntax::Document`'s cache
+together each stored an `Arc<Stream>`, so the raster was charged twice (41 of 300 readings, 0 after `Document::keep`,
+ADR 8936: the first copy stored answers every later load). After it: drawn_while_read 0, 0, 0; `pdf-syntax` + `pdf-model`
+fmt, clippy, doc 0, nextest 0 (4338); conformance 0 (562). `final.sh`'s `-p` set now needs `pdf-syntax` and dependents.
