@@ -7,6 +7,7 @@
     reason = "bounded generated fixture; malformed input and pixel bounds must fail the test"
 )]
 
+use super::pattern_tint_context::BLACK_GENERATED_PAIR;
 use pdf_render::{Rasterizer, TargetSpec};
 use pdf_syntax::Document;
 use std::fmt::Write as _;
@@ -124,10 +125,10 @@ fn fill_stroke_text_and_stencil_restore_sources_context_and_alpha_together() {
             );
         }
         // The first source under Changed has k=.4, BG=.6, UCR=.2:
-        // CMYK(.6,.4,.2,.6), through the device press, is (52,62,79).
+        // CMYK(.6,.4,.2,.6), through the shipped press (ADR 6517), is BLACK_GENERATED_PAIR.
         if source == SOURCE {
             let at = (50 * 480 + 115) * 4;
-            assert_eq!(&actual[at..at + 4], &[51, 58, 74, 255]);
+            assert_eq!(&actual[at..at + 4], &BLACK_GENERATED_PAIR);
         }
     }
 }

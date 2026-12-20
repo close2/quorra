@@ -240,6 +240,11 @@ fn expected_half_overlap(mid: [f64; 3]) -> [u8; 3] {
 const RED: [f64; 3] = [0.45, 0.25, 0.05];
 const BLUE: [f64; 3] = [0.12, 0.25, 0.75];
 const NEUTRAL: [f64; 3] = [0.25, 0.25, 0.25];
+/// What profile A answers at a full tint: [`mid_table`]'s last grid point, a tenth of its white.
+/// A colour converted with no black-point compensation keeps it; with compensation it is the
+/// black the compensation maps to `[0, 0, 0]`. It is `expected`'s input, so the uncompensated
+/// pixel is derived (a grey of about 89) rather than bounded below.
+const DARK: [f64; 3] = [0.964_2 / 10.0, 0.1, 0.824_9 / 10.0];
 fn near(actual: [u8; 3], wanted: [u8; 3]) {
     assert!(
         actual
@@ -405,10 +410,7 @@ fn late_black_point_compensation_and_absolute_intent_use_current_parameters() {
         patch(300)
     ));
     let dark = pixel(&actual, 30, 50);
-    assert!(
-        dark.into_iter().all(|v| v > 60),
-        "uncompensated source must remain above black: {dark:?}"
-    );
+    near(dark, expected(DARK));
     near(pixel(&actual, 130, 50), [0, 0, 0]);
     near(pixel(&actual, 230, 50), dark);
     near(pixel(&actual, 330, 50), [0, 0, 0]);

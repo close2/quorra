@@ -1426,6 +1426,9 @@ mod tests {
 
     /// The rule itself: a rule a twentieth of a pixel thick becomes the whole pixel row it lies
     /// in, at a twentieth of the ink — which is the area it covers there.
+    ///
+    /// Ink proportional to area is this module's choice (ADR 2812), pinned here: §10.7.4's own
+    /// answer for such a rule is a whole painted pixel, and it states no coverage.
     #[test]
     fn a_rule_thinner_than_a_pixel_becomes_its_own_row_at_its_own_coverage() {
         assert_eq!(
@@ -1479,7 +1482,8 @@ mod tests {
     }
 
     /// A shape thin along *both* axes is the same rule twice, and its coverage is the product —
-    /// a quarter-pixel square is a sixteenth of a pixel's ink, which is exactly its area.
+    /// a quarter-pixel square is a sixteenth of a pixel's ink, which is exactly its area. The
+    /// proportion is the choice of ADR 2812, not a clause's value.
     #[test]
     fn a_speck_thin_in_both_axes_takes_the_product_of_its_two_shares() {
         assert_eq!(
@@ -1677,7 +1681,7 @@ mod tests {
 
     /// A mark whose area is a square of the width keeps that area at the substitute: a quarter of
     /// a pixel across is a sixteenth of a pixel of ink, which is what the document's own width
-    /// covers.
+    /// covers. Keeping the area is the module's choice (ADR 2812), not a clause's value.
     #[test]
     fn a_mark_stated_at_the_substitute_keeps_the_area_its_own_width_implies() {
         let mark = super::enlarged_mark(0.25, Transform::IDENTITY).expect("under the quantum");

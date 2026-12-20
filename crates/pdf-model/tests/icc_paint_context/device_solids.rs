@@ -4,14 +4,15 @@
 //!
 //! Expected pixels come from the clauses' own arithmetic: §10.4.2.3's grey of a `DeviceCMYK`
 //! colour, §10.4.2.2's of an sRGB one, §8.6.6.3's lookup scaling, §8.6.5.3's `CalRGB` formula
-//! on a D50 white, and, on the device and out of a `DeviceCMYK` group, ADR 0263's assumed
-//! press, whose process-magenta corner is the colour `0 1 0 0 k` is drawn in. A one-component
+//! on a D50 white, and, on the device and out of a `DeviceCMYK` group, the press of ADR 6517 —
+//! the shipped CMYK profile, a choice because §10.3.2's NOTE names no press — whose
+//! process-magenta corner is the colour `0 1 0 0 k` is drawn in. A one-component
 //! `ICCBased` group takes a device grey in as the component that gives it back (ADR 0790), so
 //! the grey a colour has is what comes out of it. Cold selections inside the same group are a
 //! supplementary consistency check, not the oracle.
 use super::{
-    content_stream, decoded_xyz_to_srgb, fixture_with_supplements, near, patch, pixel,
-    render_bytes, stream,
+    DARK, content_stream, decoded_xyz_to_srgb, expected, fixture_with_supplements, near, patch,
+    pixel, render_bytes, stream,
 };
 
 /// The page's colour spaces: `Indexed` over `DeviceCMYK`, `DeviceGray`, `CalRGB` and a
@@ -25,13 +26,15 @@ const SPACES: &str = "/IK [/Indexed /DeviceCMYK 1 <00000000 00FF0000>] \
 const XOBJECTS: &str = "/GInherit 18 0 R /GCold 19 0 R /KInherit 20 0 R /KCold 21 0 R \
 /IInherit 22 0 R /ICold 23 0 R /GMarks 24 0 R ";
 
-/// `0 1 0 0 k` on the device: ADR 6517's process-magenta corner.
+/// `0 1 0 0 k` on the device: ADR 6517's process-magenta corner, a value of the chosen press and
+/// not of any clause.
 const MAGENTA: [u8; 3] = [230, 0, 126];
 
 /// `0 1 0 0 k` at half alpha over `0 0 1 0 k` in a `DeviceCMYK` group: §11.3.3's basic
 /// compositing formula on each component gives `0 0.5 0.5 0`, which ADR 6517's press
 /// interpolates as the mean of its paper, magenta, yellow and red corners — [255, 255, 255],
-/// [230, 0, 126], [255, 238, 0] and [230, 14, 21].
+/// [230, 0, 126], [255, 238, 0] and [230, 14, 21]. Only the formula is the clause's; the press, and
+/// so the numbers, are ADR 6517's choice.
 const MAGENTA_HALF_OVER_YELLOW: [u8; 3] = [243, 127, 101];
 
 /// §10.4.2.3's grey of `0 1 0 0`: `1 − min(1, 0.59)`, on eight bits.
@@ -204,10 +207,7 @@ fn an_indexed_separation_entry_converts_under_the_intent_and_black_point_at_the_
         "",
     );
     let dark = pixel(&actual, 30, 50);
-    assert!(
-        dark.into_iter().all(|v| v > 60),
-        "uncompensated full tint must remain above black: {dark:?}"
-    );
+    near(dark, expected(DARK));
     near(pixel(&actual, 130, 50), [0, 0, 0]);
     near(pixel(&actual, 230, 50), dark);
 }

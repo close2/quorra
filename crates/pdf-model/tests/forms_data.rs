@@ -2277,7 +2277,9 @@ fn an_fdf_annotation_is_placed_on_the_page_its_ordinal_names() {
 /// except Link, Movie, Widget, PrinterMark, Screen, and TrapNet ".
 ///
 /// A file that wrote one has broken that rule, and placing it anyway would act on a document this
-/// reader knows to be wrong — so it is refused by name.
+/// reader knows to be wrong — so it is refused by name. The table states the exclusion and no
+/// consequence for a file that breaks it: refusing, rather than ignoring or placing the entry, is
+/// this reader's choice, and the test pins that choice, not a requirement.
 #[expect(
     clippy::doc_markdown,
     reason = "a verbatim quotation: Table 246 spells the subtype names without backticks"

@@ -2643,7 +2643,7 @@ fn reaches_process_cmyk(document: &Document, space: &Object, depth: usize) -> bo
 
 #[cfg(test)]
 mod tests {
-    use pdf_syntax::{Dictionary, Document, Name, Object};
+    use pdf_syntax::{Dictionary, Document, Object};
 
     use super::{DeviceFamily, Replacement, Route, SpaceKind, Survey, Walk, classify, device_uses};
     use pdf_model::content::grammar::Spaces;
@@ -3675,12 +3675,44 @@ mod tests {
         assert!(Survey::of(&unused).icc_selections().is_empty());
     }
 
+    /// The names a `cs` operand may be without a resource entry are the three device families and
+    /// `Pattern`, which take no parameters, and the three inline-image abbreviations of ISO 32000-2
+    /// Table 92; every other family is an array that a `ColorSpace` resource has to supply, and so
+    /// is a resource name.
     #[test]
     fn the_family_names_are_the_ones_the_base_standard_lets_a_stream_use_directly() {
-        assert!(super::names_a_family(b"DeviceCMYK"));
-        assert!(super::names_a_family(b"Pattern"));
-        assert!(!super::names_a_family(b"CS0"));
-        let _ = Name::new(b"CS0".to_vec());
+        for direct in [
+            &b"DeviceGray"[..],
+            b"DeviceRGB",
+            b"DeviceCMYK",
+            b"Pattern",
+            b"G",
+            b"RGB",
+            b"CMYK",
+        ] {
+            assert!(
+                super::names_a_family(direct),
+                "{}",
+                String::from_utf8_lossy(direct)
+            );
+        }
+        for resource in [
+            &b"CS0"[..],
+            b"CalGray",
+            b"CalRGB",
+            b"Lab",
+            b"ICCBased",
+            b"Indexed",
+            b"Separation",
+            b"DeviceN",
+            b"devicergb",
+        ] {
+            assert!(
+                !super::names_a_family(resource),
+                "{}",
+                String::from_utf8_lossy(resource)
+            );
+        }
     }
 
     /// The three cases the operator table has to tell apart, and the one that is neither.

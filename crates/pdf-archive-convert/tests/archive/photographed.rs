@@ -5,7 +5,8 @@
 //! not embed is the invalidity the photograph repairs), §9.10.2 (a font with no `/ToUnicode` and a
 //! character collection of `Identity` names no character for its codes, so the page reads back
 //! nothing), §8.3.2.3 (72 units to the inch, so the fixture's 200-unit page at 300 dpi is 833⅓
-//! pixels, which `TargetSpec::for_page` rounds up to 834), §8.9.4 (an image fills the unit square of
+//! pixels, which `TargetSpec::for_page` rounds up to 834 — the rounding is that function's choice,
+//! ADR 0064, the standard stating none), §8.9.4 (an image fills the unit square of
 //! the space `cm` sets up) and §7.7.3.3's `/Rotate`; and from A570's reading: the loss is
 //! `text-as-image`, both shipped profiles carry it, and a page whose text a reader can extract is
 //! never photographed.
@@ -159,7 +160,7 @@ fn a_page_no_reader_can_read_is_photographed_as_it_is_drawn() {
             held.get_key(&image.dict, "Height")
         ),
         (Object::Integer(834), Object::Integer(834)),
-        "200 units at 300 dpi, rounded up to whole pixels"
+        "200 units at 300 dpi is 833⅓ pixels, and `for_page`'s choice of rounding up gives 834"
     );
     assert!(
         held.get_key(&page.resources, "Font").is_null(),

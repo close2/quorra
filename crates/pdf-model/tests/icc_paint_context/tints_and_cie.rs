@@ -7,8 +7,8 @@
 //! grey weights, independently of the interpreter. Cold selections inside the same group are a
 //! supplementary consistency check, not the oracle.
 use super::{
-    BLUE, NEUTRAL, RED, content_stream, decoded_xyz_to_srgb, expected, fixture_with_supplements,
-    near, patch, pixel, render_bytes,
+    BLUE, DARK, NEUTRAL, RED, content_stream, decoded_xyz_to_srgb, expected,
+    fixture_with_supplements, near, patch, pixel, render_bytes,
 };
 
 /// The page's colour spaces. `/S` and `/SB` are one identity tint transform into profiles A
@@ -102,10 +102,7 @@ fn an_initial_tint_follows_late_black_point_compensation() {
             "",
         );
         let dark = pixel(&actual, 30, 50);
-        assert!(
-            dark.into_iter().all(|v| v > 60),
-            "uncompensated full tint must remain above black: {dark:?}"
-        );
+        near(dark, expected(DARK));
         near(pixel(&actual, 130, 50), [0, 0, 0]);
         near(pixel(&actual, 230, 50), dark);
     }

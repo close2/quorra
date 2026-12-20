@@ -167,7 +167,11 @@ mod tests {
     //! Each page is one `TJ` in Helvetica at 20 units, whose `a` and `b` are 556 thousandths wide
     //! and whose space is 278, so — with fewer steps than a font's own threshold is read off (ADR
     //! 1515) — the threshold is 278 × 20 / 1000 × 0.5 = 2.78 text-space units at `20 Tf` and 0.139
-    //! at `1 Tf`. Every expected readback follows from §9.4.4's `tx` and the `Tm` written beside it.
+    //! at `1 Tf`. The steps each readback is measured in follow from §9.4.4's `tx` and the `Tm`
+    //! written beside it; the threshold they are compared with does not. Half a space, an eighth
+    //! of an em for a font that states none, and the lower per-font threshold are choices — the
+    //! standard leaves word boundaries to a heuristic — argued in ADRs 1502 and 1515, and the
+    //! tests below pin those choices.
 
     #![expect(
         clippy::arithmetic_side_effects,

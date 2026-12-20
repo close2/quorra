@@ -406,7 +406,9 @@ mod tests {
 
     #[test]
     fn dimensions_round_up_so_no_content_is_clipped() {
-        // 150 dpi: 595 * 150/72 = 1239.58..., which must become 1240 rather than 1239.
+        // 150 dpi: 595 * 150/72 = 1239.58..., which must become 1240 rather than 1239. The
+        // standard says nothing of a page that is not a whole number of pixels, so rounding up is
+        // `for_page`'s documented choice (ADR 0064), pinned here, not a clause's value.
         let spec = TargetSpec::for_page(&a4(), 150.0 / 72.0, GENEROUS).unwrap();
         assert_eq!(spec.width, 1240);
     }

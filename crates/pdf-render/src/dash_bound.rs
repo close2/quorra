@@ -480,7 +480,9 @@ mod tests {
     }
 
     /// The audit's `[0.00001 0.00001]` along 80 units is four million dashes: past the bound, and
-    /// drawn at half the line, the share butt-capped dashes of equal on and off cover.
+    /// drawn at half the line, the share butt-capped dashes of equal on and off cover. Drawing it
+    /// as that share at all is ADR 3334's choice, pinned here; §8.4.3.6 states the pattern and no
+    /// bound.
     #[test]
     fn a_pattern_past_the_bound_is_its_coverage() {
         let stroke = Stroke {
@@ -686,7 +688,8 @@ mod tests {
     }
 
     /// What the cut keeps as stated: a closed subpath starting on the region, and a curve. Each
-    /// is then counted whole, and a pattern past the bound over it is drawn as its coverage.
+    /// is then counted whole, and a pattern past the bound over it is drawn as its coverage (the
+    /// choice of ADR 3334).
     #[test]
     fn a_closed_subpath_starting_on_the_region_and_a_curve_are_not_cut() {
         let stroke = Stroke {
@@ -712,7 +715,7 @@ mod tests {
     }
 
     /// A pattern past the bound over the region itself is still drawn as its coverage: the bound
-    /// guards what a dasher is asked to build.
+    /// guards what a dasher is asked to build (a choice, ADR 3334, and no clause's).
     #[test]
     fn a_pattern_past_the_bound_on_the_page_is_its_coverage() {
         let stroke = Stroke {

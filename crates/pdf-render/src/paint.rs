@@ -1825,7 +1825,9 @@ mod resampling {
     /// Four samples reduced to one become their mean, not one of them.
     ///
     /// This is the whole of the departure from §10.7.4, at the smallest size it can be
-    /// stated: point sampling would return one of `0`, `10`, `20`, `30`.
+    /// stated: point sampling would return one of `0`, `10`, `20`, `30`. The clause says "[t]here
+    /// shall not be averaging over the pixel area"; the mean is a choice, argued in ADR 0025,
+    /// and this pins that choice, not a requirement.
     #[test]
     fn a_block_of_samples_becomes_their_mean() {
         let source = image(2, 2, |x, y| ((y * 2 + x) * 10) as u8);

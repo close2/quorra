@@ -48,6 +48,15 @@ const GENEROUS: u64 = 1 << 30;
 /// Page side, in PDF units.
 const PAGE: f32 = 100.0;
 
+/// How far, in whole black pixels, the total ink may stray from the area a clause gives.
+///
+/// Every square's edges lie on whole device units (a page of 100 at scale 1, sides of 80 and 40
+/// centred on it), so no pixel is partly covered: each is fully inside or fully outside, its
+/// coverage is exactly 0 or 1, and the sum of `255 - red` over 255 is the area itself. What is
+/// left is `f64` rounding in that sum, so the band is a rounding allowance and not a coverage
+/// tolerance.
+const ALIGNED_EDGE_TOLERANCE: f64 = 1e-6;
+
 /// A square subpath, wound clockwise or anticlockwise about its centre.
 fn square(path: &mut Path, side: f32, clockwise: bool) {
     let low = (PAGE - side) / 2.0;
@@ -117,7 +126,7 @@ fn ink_of(list: &DisplayList) -> f64 {
 fn the_non_zero_rule_fills_a_nested_subpath_wound_the_same_way() {
     let got = ink_of(&scene(FillRule::NonZero, true));
     assert!(
-        (got - 6400.0).abs() < 40.0,
+        (got - 6400.0).abs() < ALIGNED_EDGE_TOLERANCE,
         "the whole outer square is 6400 pixels; got {got:.0}"
     );
 }
@@ -127,7 +136,7 @@ fn the_non_zero_rule_fills_a_nested_subpath_wound_the_same_way() {
 fn the_non_zero_rule_leaves_a_hole_when_the_windings_oppose() {
     let got = ink_of(&scene(FillRule::NonZero, false));
     assert!(
-        (got - 4800.0).abs() < 40.0,
+        (got - 4800.0).abs() < ALIGNED_EDGE_TOLERANCE,
         "6400 less the 1600 of the hole is 4800; got {got:.0}"
     );
 }
@@ -143,7 +152,7 @@ fn the_even_odd_rule_leaves_the_hole_regardless_of_direction() {
     for same_direction in [true, false] {
         let got = ink_of(&scene(FillRule::EvenOdd, same_direction));
         assert!(
-            (got - 4800.0).abs() < 40.0,
+            (got - 4800.0).abs() < ALIGNED_EDGE_TOLERANCE,
             "same_direction={same_direction}: expected the doughnut's 4800, got {got:.0}"
         );
     }

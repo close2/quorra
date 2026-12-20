@@ -519,7 +519,8 @@ fn a_line_break_ends_a_line_and_line_height_spaces_the_lines() {
     let gap = |bands: &[(u32, u32)]| bands[0].0.saturating_sub(bands[1].0);
     assert!(
         (12..=14).contains(&gap(&default)),
-        "13/12 of 12 points: {default:?}"
+        "13/12 of 12 points, the line height the layout chooses (ADR 1634 section 5), no clause's: \
+         {default:?}"
     );
     assert!(
         (35..=37).contains(&gap(&spaced)),

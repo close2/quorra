@@ -62,6 +62,34 @@ fn the_default_pair_is_the_identity_through_eight_bit_inks() {
     );
 }
 
+/// What `0.2 0.4 0.6` comes back as once a black-generation pair of `BG(k) = .6`, `UCR(k) = .2`
+/// stands in front of it, with `k = .4`.
+///
+/// The step from RGB to inks is §10.4.2.4's: the black is `k = .4`, the inks are
+/// `(1 - r - UCR, 1 - g - UCR, 1 - b - UCR, BG)` = `CMYK(.6, .4, .2, .6)`. The step from those
+/// inks to a pixel is **not** the standard's route (§10.4.2.5 would give a different colour):
+/// it is the press this tree ships, `DeviceCMYK`'s sixteen corners being
+/// `GRACoL2006_Coated1v2.icc` evaluated at them (ADR 6517), taken as a choice because §10.3.2's
+/// NOTE names no press. The pixel is therefore a consequence of that choice and moves with it;
+/// [`black_generation_pair_is_the_press_image_of_its_inks`] recomputes it, and every test that
+/// expects it names this constant rather than carrying the bytes.
+pub(crate) const BLACK_GENERATED_PAIR: [u8; 4] = [51, 58, 74, 255];
+
+/// [`BLACK_GENERATED_PAIR`], derived from its inks through the press's cube and the same
+/// eight-bit holding [`DEFAULT_PAIR`]'s derivation states.
+#[test]
+fn black_generation_pair_is_the_press_image_of_its_inks() {
+    let cube = pdf_colour::colour::assumed_press().blending_space();
+    let inks = [0.6_f32, 0.4, 0.2, 0.6];
+    let held = inks.map(|ink| 1.0 - f32::from(level(1.0 - ink)) / 255.0);
+    let [red, green, blue] = cube.convert(held[0], held[1], held[2], held[3]).map(level);
+    assert_eq!(
+        [red, green, blue, 255],
+        BLACK_GENERATED_PAIR,
+        "from the inks {held:?}"
+    );
+}
+
 /// Interprets the generated one-page witness.
 fn interpret(bytes: Vec<u8>) -> pdf_model::Interpretation {
     let document = Document::open(bytes).expect("the fixture is a valid PDF");
@@ -182,7 +210,7 @@ fn selected_pattern_tint_uses_current_black_generation() {
     ));
     // RGB(.2,.4,.6) gives C/M/Y=(.8,.6,.4), k=.4. UCR(k)=.2 and BG(k)=.6,
     // hence device-press CMYK(.6,.4,.2,.6), independently pinned by the solid/image witnesses.
-    assert_eq!(pixel(&pattern, 25, 50), [51, 58, 74, 255]);
+    assert_eq!(pixel(&pattern, 25, 50), BLACK_GENERATED_PAIR);
 }
 
 /// §11.6.7 keeps definition-entry state distinct from the mark binding.
@@ -275,7 +303,7 @@ fn selected_tint_observes_later_pair_and_restores_after_q() {
         "/Fm Do /GS gs 0 0 0 0 k 70 0 30 100 re f",
     ));
     assert_eq!(pixel(&result, 10, 50), DEFAULT_PAIR);
-    assert_eq!(pixel(&result, 30, 50), [51, 58, 74, 255]);
+    assert_eq!(pixel(&result, 30, 50), BLACK_GENERATED_PAIR);
     assert_eq!(pixel(&result, 50, 50), DEFAULT_PAIR);
 }
 
@@ -296,7 +324,7 @@ fn stencil_on_either_side_of_the_cell_uses_the_selected_source() {
             "",
             "/DeviceCMYK",
         ));
-        assert_eq!(pixel(&result, 25, 50), [51, 58, 74, 255]);
+        assert_eq!(pixel(&result, 25, 50), BLACK_GENERATED_PAIR);
     }
 }
 
@@ -312,10 +340,14 @@ fn type3_without_a_tint_binding_keeps_its_own_space_refusal() {
         "0 0 100 100 re f /GS gs 30 0 10 100 re f",
         "/DeviceGray",
     ));
-    let [r, g, b, a] = pixel(&result, 35, 50);
-    assert_eq!(a, 255);
-    assert!(
-        r != g && g != b,
+    // The glyph states no colour of its own (`d1`), so it is painted in the colour in force, the
+    // `0.2 0.4 0.6 rg` the form set, and that colour stays what the document stated: on a page
+    // with no group a `DeviceRGB` colour reaches the device as its own three levels. Admission
+    // to the nested Gray group would have converted it to a grey, `r == g == b`, and a value
+    // that merely differed between channels would pass for refusing it.
+    assert_eq!(
+        pixel(&result, 35, 50),
+        [level(0.2), level(0.4), level(0.6), 255],
         "unbound d1 must not gain source-backed Gray admission"
     );
 }
@@ -332,7 +364,7 @@ fn text_inside_an_uncoloured_cell_keeps_the_source_binding() {
         "0 0 100 100 re f",
         "/DeviceCMYK",
     ));
-    assert_eq!(pixel(&result, 25, 50), [51, 58, 74, 255]);
+    assert_eq!(pixel(&result, 25, 50), BLACK_GENERATED_PAIR);
 }
 
 #[test]
@@ -349,7 +381,7 @@ fn the_mark_alpha_is_applied_once_after_tint_conversion() {
     let patterned = render("/Pat cs .2 .4 .6 /P scn /GB gs /GS gs 0 0 50 100 re f");
     let solid = render(".2 .4 .6 rg /GB gs /GS gs 0 0 50 100 re f");
     assert_eq!(pixel(&patterned, 25, 50), pixel(&solid, 25, 50));
-    assert_ne!(pixel(&patterned, 25, 50), [51, 58, 74, 255]);
+    assert_ne!(pixel(&patterned, 25, 50), BLACK_GENERATED_PAIR);
 }
 
 #[test]
@@ -368,7 +400,7 @@ fn colour_operators_inside_the_cell_cannot_replace_its_tint() {
     };
     let plain = render("0 0 100 100 re f");
     let forbidden = render("1 0 0 rg 0 g /AbsoluteColorimetric ri 0 0 100 100 re f");
-    assert_eq!(pixel(&plain, 25, 50), [51, 58, 74, 255]);
+    assert_eq!(pixel(&plain, 25, 50), BLACK_GENERATED_PAIR);
     assert_eq!(pixel(&forbidden, 25, 50), pixel(&plain, 25, 50));
 }
 
@@ -449,7 +481,7 @@ fn a_pattern_tint_cannot_leave_its_conversion_in_an_ordinary_solid() {
     let cold = render(
         ".2 .4 .6 rg .2 .4 .6 RG 20 0 20 100 re f 10 w 60 0 m 60 100 l S q /GB gs /GS gs 70 0 10 100 re f Q",
     );
-    assert_eq!(pixel(&mixed, 10, 50), [51, 58, 74, 255]);
+    assert_eq!(pixel(&mixed, 10, 50), BLACK_GENERATED_PAIR);
     for x in [30, 60, 75] {
         assert_eq!(
             pixel(&mixed, x, 50),

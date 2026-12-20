@@ -45,14 +45,20 @@ fn drawn_list(list: &DisplayList) -> impl Fn((u32, u32)) -> u8 + use<> {
 }
 
 /// The step's own pixel is grey under the filter: eight of its sixteen samples on each side, so
-/// half-way between black and white, give or take the curvature of the radial's circle.
+/// half-way between black and white.
+///
+/// The band is the arithmetic: the mean of eight samples of 0 and eight of 255 is 127.5, which a
+/// byte holds as 127 or 128 whichever way the rasteriser rounds it. The radial's circle bends
+/// across the pixel, but its step still passes through the pixel's centre and the filter's samples
+/// lie symmetrically about it, so the split stays eight and eight and the same band serves all
+/// three shadings.
 #[test]
 fn a_shading_that_asks_for_anti_aliasing_is_filtered_at_its_step() {
     let red = drawn(true);
     for [edge, black, white] in ANTI_ALIAS_EDGES {
         let value = red(edge);
         assert!(
-            (96..=160).contains(&value),
+            (127..=128).contains(&value),
             "{edge:?} straddles the step and is the mean of both sides under the filter: {value}"
         );
         assert!(
@@ -85,14 +91,15 @@ fn a_shading_that_does_not_ask_keeps_its_hard_step() {
 }
 
 /// The same filter where the shadings paint strokes: the step's pixel inside each stroke is grey and
-/// its neighbours are not, as in the fill (ADR 3074).
+/// its neighbours are not, as in the fill (ADR 3074). The band is the fill's: 127.5 held as 127
+/// or 128.
 #[test]
 fn a_stroke_whose_shading_asks_for_anti_aliasing_is_filtered_at_its_step() {
     let red = drawn_list(&shading_anti_alias_stroked(true));
     for [edge, black, white] in ANTI_ALIAS_EDGES {
         let value = red(edge);
         assert!(
-            (96..=160).contains(&value),
+            (127..=128).contains(&value),
             "{edge:?} straddles the step inside the stroke and is filtered: {value}"
         );
         assert!(red(black) <= 2, "{black:?}: {}", red(black));

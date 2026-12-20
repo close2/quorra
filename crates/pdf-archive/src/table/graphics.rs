@@ -7324,8 +7324,10 @@ mod tests {
     fn a_document_with_nothing_in_it_breaks_no_graphics_rule() {
         let document = Document::empty();
         let exam = Examination::new(&document, Target::Four(Flavour::Plain));
+        let mut visited = 0_usize;
         for requirement in requirements().filter(|row| row.id.starts_with("graphics/")) {
             if let crate::requirement::Check::Implemented(predicate) = requirement.check {
+                visited = visited.saturating_add(1);
                 let mut findings = Findings::default();
                 predicate(&exam, &mut findings);
                 assert!(
@@ -7336,5 +7338,8 @@ mod tests {
                 );
             }
         }
+        // The claim is about every implemented row, so a loop that visited none (an id prefix
+        // that no row carries any more) would pass it without having looked at one.
+        assert!(visited > 0, "no implemented graphics row was examined");
     }
 }

@@ -4021,4 +4021,31 @@ fn a_notes_default_style_is_applied_and_owes_nothing() {
         "a note's default style is applied: {:?}",
         styled.unsupported
     );
+
+    // "Applied" is a claim about the picture: the style's size, not the `/DA`'s, sets the text.
+    // A style stating the `/DA`'s own size changes nothing, and one stating a larger size draws
+    // more ink than the plain note does.
+    let ink = |raster: &pdf_render::Raster| {
+        raster
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] > 0)
+            .count()
+    };
+    let drawn = |extra: &str| render_incomplete(&interpret(pdf_with(&note(extra), "", "")));
+    let plain_raster = drawn("");
+    let same_size = drawn("/DS (font: 10pt Helvetica)");
+    assert_eq!(
+        same_size.data, plain_raster.data,
+        "a style stating the /DA's own face and size owes the picture nothing"
+    );
+    let larger = drawn("/DS (font: 24pt Helvetica)");
+    assert!(
+        ink(&larger) > ink(&plain_raster),
+        "a 24 point /DS sets the note's text larger than the /DA's 10: {} against {}",
+        ink(&larger),
+        ink(&plain_raster)
+    );
 }

@@ -7,7 +7,7 @@
     reason = "generated 100-unit fixture, bounded pixel indices and byte conversion; a malformed fixture must stop the instrument"
 )]
 
-use super::pattern_tint_context::DEFAULT_PAIR;
+use super::pattern_tint_context::{BLACK_GENERATED_PAIR, DEFAULT_PAIR};
 use pdf_render::{Rasterizer, TargetSpec};
 use pdf_syntax::Document;
 use std::fmt::Write as _;
@@ -100,8 +100,8 @@ fn solid_selection_order_matches_image_and_clause_arithmetic() {
         "/GB gs q 50 0 0 100 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /RGB /F /AHx ID 336699> EI Q",
     ] {
         let drawn = paint(mark);
-        // k=.4, BG=.6, UCR=.2 -> CMYK(.6,.4,.2,.6), through the device press.
-        assert_eq!(pixel(&drawn, 25, 50), [51, 58, 74, 255], "{mark}");
+        // k=.4, BG=.6, UCR=.2 -> CMYK(.6,.4,.2,.6), whose press image is BLACK_GENERATED_PAIR.
+        assert_eq!(pixel(&drawn, 25, 50), BLACK_GENERATED_PAIR, "{mark}");
     }
 }
 
@@ -194,7 +194,7 @@ fn repeated_paints_follow_a_later_pair_change() {
     for _ in 0..100 {
         marks.push_str("0 0 50 100 re f ");
     }
-    assert_eq!(pixel(&paint(&marks), 25, 50), [51, 58, 74, 255]);
+    assert_eq!(pixel(&paint(&marks), 25, 50), BLACK_GENERATED_PAIR);
 }
 
 /// §8.9.6.2 supplies the current colour to the same stencil on both uses; its cache key
@@ -211,7 +211,7 @@ fn repeated_stencil_uses_the_current_pair() {
          /GS gs 0 0 0 0 k 90 0 10 100 re f",
     ));
     assert_eq!(pixel(&drawn, 20, 50), DEFAULT_PAIR);
-    assert_eq!(pixel(&drawn, 70, 50), [51, 58, 74, 255]);
+    assert_eq!(pixel(&drawn, 70, 50), BLACK_GENERATED_PAIR);
 }
 
 /// A later non-RGB selection retires source metadata, including the initial colour of cs.

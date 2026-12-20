@@ -332,6 +332,10 @@ mod tests {
     /// The whole number of pixels is the nearest, the smaller of two equally near, and never
     /// fewer than one; the centre moves at most half a pixel, to where both edges are on
     /// boundaries.
+    ///
+    /// The clause's bound of half a pixel is met by either of two equally near widths, so taking
+    /// the smaller (the `1.5` and `2.5` rows) is ADR 3729's choice, pinned here, and not
+    /// something the clause says.
     #[test]
     fn the_fitted_width_and_centre() {
         let widths = [

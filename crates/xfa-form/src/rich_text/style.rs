@@ -1255,7 +1255,8 @@ mod tests {
     }
 
     /// Chapter 27's *Font* table: a family name holding white space is quoted with either mark,
-    /// and the list is a search path (page 1201).
+    /// and the list is a search path (page 1201). The standard faces the three generic names
+    /// stand for are a choice (ADR 1634 section 2); CSS2 section 15.3.1 leaves them open.
     #[test]
     fn a_family_list_is_read_with_either_quotation_mark() {
         assert_eq!(
@@ -1307,7 +1308,9 @@ mod tests {
         assert!(near(character.size.at(7.0), 14.0));
     }
 
-    /// Chapter 27's *Bold* and numeric weights, on CSS2's scale (page 1201).
+    /// Chapter 27's *Bold* and numeric weights, on CSS2's scale (page 1201). Where the scale
+    /// stops being regular is not the chapter's: that a weight above 500 sets the bold face is the
+    /// choice [`Character::bold`] states, so the `600` row pins it and no clause.
     #[test]
     fn weights_are_read_as_keywords_and_hundreds() {
         assert!(styled("font-weight:bold").0.bold());
