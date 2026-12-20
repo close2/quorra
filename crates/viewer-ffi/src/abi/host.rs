@@ -3,7 +3,7 @@
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
 use super::layouts::QUORRA_RESTRICT_INHERIT;
-use super::shared::{caller_array_fits, copy_out, owned_text, script_answer};
+use super::shared::{caller_array_fits, copy_out, owned_text, script_answer, utf8};
 use crate::events::Events;
 use crate::keyboard::{ActKind, KeyKind};
 use crate::kinds::{
@@ -13,7 +13,7 @@ use crate::kinds::{
 use crate::session;
 use crate::session::Session;
 use crate::status::Status;
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{c_char, c_int};
 
 // ---------------------------------------------------------------------------------------------
 // §12.4.4's clock, and the three policy values only a host can supply.
@@ -484,6 +484,8 @@ pub unsafe extern "C" fn quorra_recipient_key(
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move: an entry
 /// point *added* is one an old caller never calls.
 ///
+/// `QUORRA_NOT_UTF8` for a string argument that is not UTF-8, and nothing changes.
+///
 /// # Safety
 ///
 /// See the module documentation. `certificates` and `lengths` are readable for `count` elements,
@@ -533,7 +535,10 @@ pub unsafe extern "C" fn quorra_trust_anchors(
             if given.is_null() {
                 format!("certificate {}", index.saturating_add(1))
             } else {
-                CStr::from_ptr(given).to_string_lossy().into_owned()
+                let Some(given) = utf8(given) else {
+                    return Status::NotUtf8.code();
+                };
+                given
             }
         };
         held.push((name, core::slice::from_raw_parts(pointer, length).to_vec()));
@@ -541,7 +546,10 @@ pub unsafe extern "C" fn quorra_trust_anchors(
     let source = if source.is_null() {
         String::new()
     } else {
-        CStr::from_ptr(source).to_string_lossy().into_owned()
+        let Some(source) = utf8(source) else {
+            return Status::NotUtf8.code();
+        };
+        source
     };
     // The lists this caller supplied through `quorra_trusted_lists` are kept (ADR 2879).
     *events = Box::into_raw(Box::new(viewer.trust_anchors(
@@ -579,6 +587,8 @@ pub unsafe extern "C" fn quorra_trust_anchors(
 /// `QUORRA_OUT_OF_RANGE` before anything is read or reserved.
 ///
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move.
+///
+/// `QUORRA_NOT_UTF8` for a string argument that is not UTF-8, and nothing changes.
 ///
 /// # Safety
 ///
@@ -619,15 +629,18 @@ pub unsafe extern "C" fn quorra_trusted_lists(
         if !caller_array_fits::<u8>(length) {
             return Status::OutOfRange.code();
         }
-        held.push((
-            CStr::from_ptr(name).to_string_lossy().into_owned(),
-            core::slice::from_raw_parts(pointer, length).to_vec(),
-        ));
+        let Some(name) = utf8(name) else {
+            return Status::NotUtf8.code();
+        };
+        held.push((name, core::slice::from_raw_parts(pointer, length).to_vec()));
     }
     let source = if source.is_null() {
         String::new()
     } else {
-        CStr::from_ptr(source).to_string_lossy().into_owned()
+        let Some(source) = utf8(source) else {
+            return Status::NotUtf8.code();
+        };
+        source
     };
     let supplied = if held.is_empty() {
         pdf_signature::trusted_list::Lists::none()
@@ -668,6 +681,8 @@ pub unsafe extern "C" fn quorra_trusted_lists(
 ///
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move: an entry
 /// point *added* is one an old caller never calls.
+///
+/// `QUORRA_NOT_UTF8` for a string argument that is not UTF-8, and nothing changes.
 ///
 /// # Safety
 ///
@@ -713,7 +728,10 @@ pub unsafe extern "C" fn quorra_reference_files(
             if given.is_null() {
                 format!("file {}", index.saturating_add(1))
             } else {
-                CStr::from_ptr(given).to_string_lossy().into_owned()
+                let Some(given) = utf8(given) else {
+                    return Status::NotUtf8.code();
+                };
+                given
             }
         };
         held.push((name, core::slice::from_raw_parts(pointer, length).to_vec()));
@@ -721,7 +739,10 @@ pub unsafe extern "C" fn quorra_reference_files(
     let source = if source.is_null() {
         String::new()
     } else {
-        CStr::from_ptr(source).to_string_lossy().into_owned()
+        let Some(source) = utf8(source) else {
+            return Status::NotUtf8.code();
+        };
+        source
     };
     *events = Box::into_raw(Box::new(viewer.reference_files(
         viewer_core::ReferenceFiles {
@@ -763,6 +784,8 @@ pub unsafe extern "C" fn quorra_reference_files(
 /// **This takes no struct by value**, so [`crate::abi::layouts::QUORRA_ABI_VERSION`] does not move: an
 /// entry point *added* is one an old caller never calls.
 ///
+/// `QUORRA_NOT_UTF8` for a string argument that is not UTF-8, and nothing changes.
+///
 /// # Safety
 ///
 /// See the module documentation. Each of `names`, `titles` and `organisations`, where not null, is
@@ -800,7 +823,7 @@ pub unsafe extern "C" fn quorra_audience(
             if given.is_null() {
                 return Err(Status::NullArgument);
             }
-            out.push(CStr::from_ptr(given).to_string_lossy().into_owned());
+            out.push(utf8(given).ok_or(Status::NotUtf8)?);
         }
         Ok(out)
     };
@@ -815,7 +838,9 @@ pub unsafe extern "C" fn quorra_audience(
     let language = if language.is_null() {
         None
     } else {
-        let tag = CStr::from_ptr(language).to_string_lossy().into_owned();
+        let Some(tag) = utf8(language) else {
+            return Status::NotUtf8.code();
+        };
         (!tag.is_empty()).then_some(tag)
     };
     *events = Box::into_raw(Box::new(viewer.audience(
@@ -1276,6 +1301,8 @@ pub unsafe extern "C" fn quorra_policy_copy(
 /// a `url` no certificate names is said there and not read. A null `bytes` with a zero `len` is
 /// an empty answer.
 ///
+/// `QUORRA_NOT_UTF8` for a string argument that is not UTF-8, and nothing changes.
+///
 /// # Safety
 ///
 /// See the module documentation. `url` is a NUL-terminated string; `bytes` is readable for `len`,
@@ -1303,7 +1330,9 @@ pub unsafe extern "C" fn quorra_revocation_material(
     } else {
         core::slice::from_raw_parts(bytes, len).to_vec()
     };
-    let url = CStr::from_ptr(url).to_string_lossy().into_owned();
+    let Some(url) = utf8(url) else {
+        return Status::NotUtf8.code();
+    };
     *events = Box::into_raw(Box::new(
         viewer.revocation_material(document, url, material),
     ));

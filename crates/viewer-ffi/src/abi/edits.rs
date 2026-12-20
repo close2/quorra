@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::owned_text;
+use super::shared::{finite, owned_text};
 use crate::events::Events;
 use crate::kinds::{AttachKind, MarkupKind, PurposeKind};
 use crate::session::Session;
@@ -127,6 +127,8 @@ pub unsafe extern "C" fn quorra_clear_field(
 /// … in the text of a document" — so nothing happens where nothing is selected. The colour is
 /// Table 166's `/C` in `DeviceRGB`, components in 0..=1.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -142,6 +144,9 @@ pub unsafe extern "C" fn quorra_markup(
     let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[red, green, blue]) {
+        return Status::OutOfRange64.code();
+    }
     let Some(kind) = MarkupKind::from_code(kind) else {
         return Status::WrongKind.code();
     };
@@ -157,6 +162,8 @@ pub unsafe extern "C" fn quorra_markup(
 /// a rectangle with no area is a press that never moved and adds nothing.
 ///
 /// [`quorra_free_text_at`](super::quorra_free_text_at) is how the caller learns which annotation the drag made.
+///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
 ///
 /// # Safety
 ///
@@ -176,6 +183,9 @@ pub unsafe extern "C" fn quorra_free_text(
     let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[from_x, from_y, to_x, to_y, red, green, blue]) {
+        return Status::OutOfRange64.code();
+    }
     *events = Box::into_raw(Box::new(viewer.free_text(
         (from_x, from_y),
         (to_x, to_y),
@@ -520,6 +530,8 @@ pub unsafe extern "C" fn quorra_extract(
 /// `QUORRA_EVENT_ATTACHMENTS_CHANGED` — or the reader's policy speaking: refused, asked or warned.
 /// Nothing reaches the file until `quorra_save`.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation. `bytes` is readable for `len`; `name`, `description` and
@@ -545,6 +557,9 @@ pub unsafe extern "C" fn quorra_attach(
     ) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     let Some(home) = AttachKind::from_code(home) else {
         return Status::WrongKind.code();
     };

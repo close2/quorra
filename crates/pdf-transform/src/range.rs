@@ -189,8 +189,17 @@ impl Selection {
         for item in &self.items {
             let pages = item.pages(count, &label)?;
             if item.exclude {
+                // One flag per page rather than a search of `pages` for every page of every
+                // group: an exclusion may name every page, and the document sets that count
+                // (review 2500-W16).
+                let mut excluded = vec![false; count];
+                for page in &pages {
+                    if let Some(flag) = excluded.get_mut(*page) {
+                        *flag = true;
+                    }
+                }
                 for group in &mut groups {
-                    group.retain(|page| !pages.contains(page));
+                    group.retain(|page| !excluded.get(*page).copied().unwrap_or(false));
                 }
             } else {
                 groups.push(pages);
@@ -461,6 +470,18 @@ mod tests {
             .get(index)
             .map(|label| (*label).to_owned())
             .or_else(|| index.checked_sub(3).map(|n| n.to_string()))
+    }
+
+    /// An exclusion that names every page of a 200 000-page document is one pass over the
+    /// pages, not a search of the exclusion for each of them: at the page count squared this
+    /// test would not finish (review 2500-W16).
+    #[test]
+    fn excluding_every_page_of_a_long_document_is_linear() {
+        let selection: Selection = "1-end,x2-end".parse().expect("the grammar admits it");
+        let pages = selection
+            .resolve(200_000, |_| None)
+            .expect("page 1 is left");
+        assert_eq!(pages, vec![0]);
     }
 
     fn resolve(text: &str) -> Result<Vec<usize>, ResolveError> {

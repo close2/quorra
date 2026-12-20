@@ -3442,7 +3442,8 @@ page selection (RFC 0002 section 4.2): 5  3-7  7-3  1-end  r1  r3-r1  a,b,c  x3-
   document repeats one
 output names: %d ordinal (zero-padded to the count; %03d for a width), %p first source page,
   %l its label, %t a title (an embedded file's name); more than one output needs %d. A label
-  or title in a name has /, \\, control bytes and <>:\"|?* replaced by _, and the report says so.
+  or title in a name has /, \\, control and bidi-control characters and <>:\"|?* replaced by
+  _, and the report says so.
   A name a label or a title fills never replaces a file: one that is taken is refused by name.
 exit: 0 clean, 1 usage, 2 the file defeated this program, 3 written with warnings, 4 refused by
   name with nothing written, 5 refused in part with files written, 6 this program could not run

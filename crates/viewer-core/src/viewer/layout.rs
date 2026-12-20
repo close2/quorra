@@ -17,7 +17,15 @@ impl Viewer {
     ///
     /// A method rather than an arm of [`Self::act`] because the clamp needs the viewport *and*
     /// the focused document at once, and the borrow that gets one has to end before the other.
+    ///
+    /// A distance that is not finite moves nothing: no host means one, and added to the scroll it
+    /// would carry a NaN or an infinity through every later clamp. The C boundary refuses one by
+    /// status before it gets here; this is what keeps every other host's view finite too
+    /// (review 2501-I10, ADR 9053).
     pub(super) fn scroll(&mut self, dx: f32, dy: f32, events: &mut Vec<Event>) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
         let viewport = self.viewport;
         let Some(open) = self.focused_mut() else {
             return;
@@ -34,7 +42,17 @@ impl Viewer {
     /// larger than fitted" is not a state a mode can hold. Resolving also holds one point of the
     /// viewport still — the pointer's, or its centre where the command names none — which is what
     /// makes zooming feel like magnification rather than like jumping to a corner. ADR 0166.
+    ///
+    /// A [`Zoom::Scale`] that is not a finite positive number is no magnification and changes
+    /// nothing, and a held point that is not finite is the viewport's centre, for the reason
+    /// [`Self::scroll`] gives (ADR 9053).
     pub(super) fn set_zoom(&mut self, zoom: Zoom, at: Option<(f32, f32)>, events: &mut Vec<Event>) {
+        if let Zoom::Scale(scale) = zoom
+            && !(scale.is_finite() && scale > 0.0)
+        {
+            return;
+        }
+        let at = at.filter(|(x, y)| x.is_finite() && y.is_finite());
         let (viewport, scale) = (self.viewport, self.scale);
         let Some(open) = self.focused_mut() else {
             return;

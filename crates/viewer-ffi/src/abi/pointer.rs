@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::copy_out;
+use super::shared::{copy_out, finite};
 use crate::events::Events;
 use crate::kinds::{FocusKind, OrderKind, PointerKind, SelectKind};
 use crate::session::Session;
@@ -23,6 +23,8 @@ use core::ffi::{c_char, c_int};
 /// number outside them answers [`Status::WrongKind`] rather than guessing at a fifth situation the
 /// clause does not describe.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -37,6 +39,9 @@ pub unsafe extern "C" fn quorra_pointer(
     let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     let Some(kind) = PointerKind::from_code(action) else {
         return Status::WrongKind.code();
     };
@@ -96,6 +101,8 @@ pub unsafe extern "C" fn quorra_focused(
 /// What a caller needs to choose a cursor, which it does on every pointer move — so it is a
 /// question rather than a command, and it produces no events.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -109,6 +116,9 @@ pub unsafe extern "C" fn quorra_link_at(
     let (Some(viewer), Some(link)) = (viewer.as_ref(), link.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     match viewer.link_at((x, y)) {
         Ok(found) => {
             *link = found;
@@ -124,6 +134,8 @@ pub unsafe extern "C" fn quorra_link_at(
 /// true, because a press there follows the link. A question rather than a command, and it
 /// produces no events (ADR 2856).
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -137,6 +149,9 @@ pub unsafe extern "C" fn quorra_text_at(
     let (Some(viewer), Some(text)) = (viewer.as_ref(), text.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     match viewer.text_at((x, y)) {
         Ok(over) => {
             *text = over;
@@ -355,6 +370,8 @@ pub unsafe extern "C" fn quorra_screen_quad(
 /// to delete, move or resize it, and its `/Rect` as shown: the one on top, among those on the
 /// screen for a person (ISO 32000-2 §8.11.3.1, NOTE 2), not a popup or a widget.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation. `quad` is writable for eight `float`s; `number` and
@@ -371,6 +388,9 @@ pub unsafe extern "C" fn quorra_annotation_at(
     let Some(viewer) = viewer.as_ref() else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     if quad.is_null() {
         return Status::NullArgument.code();
     }

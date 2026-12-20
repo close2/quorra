@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_name_out, copy_out};
+use super::shared::{copy_name_out, copy_out, finite};
 use crate::form::Form;
 use crate::kinds::TextKind;
 use crate::session::Session;
@@ -506,6 +506,8 @@ pub unsafe extern "C" fn quorra_field_widget_text(
 /// What a caller asks on a click, before it can send an edit. [`Status::NoAnswer`] where no field
 /// is there.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation. `out` is writable for `cap` bytes, or null.
@@ -522,6 +524,9 @@ pub unsafe extern "C" fn quorra_field_at(
     let Some(viewer) = viewer.as_ref() else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     let Some(which) = TextKind::from_code(which) else {
         return Status::WrongKind.code();
     };
@@ -546,6 +551,8 @@ pub unsafe extern "C" fn quorra_field_at(
 /// caret at all — this is derived from where §12.7.4.3 puts the next glyph (ADR 0211), and
 /// §12.5.6.11's caret *annotation* is a different object entirely.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -563,6 +570,9 @@ pub unsafe extern "C" fn quorra_caret(
     let Some(viewer) = viewer.as_ref() else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     match viewer.caret((x, y), offset) {
         Ok([from_horizontal, from_vertical, to_horizontal, to_vertical]) => {
             if let Some(at) = from_x.as_mut() {
@@ -590,6 +600,8 @@ pub unsafe extern "C" fn quorra_caret(
 /// answer is the *nearest* boundary between two glyphs and never a refusal for a point in the wrong
 /// place: a caller that has decided a press belongs to a field has to put the cursor somewhere.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -605,6 +617,9 @@ pub unsafe extern "C" fn quorra_offset(
     let (Some(viewer), Some(offset)) = (viewer.as_ref(), offset.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y, point_x, point_y]) {
+        return Status::OutOfRange64.code();
+    }
     match viewer.offset((x, y), (point_x, point_y)) {
         Ok(found) => {
             *offset = found;
@@ -621,6 +636,8 @@ pub unsafe extern "C" fn quorra_offset(
 /// both ends of a selection cannot name the lines *between* them. Release the handle with
 /// [`quorra_quads_free`](super::quorra_quads_free).
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -636,6 +653,9 @@ pub unsafe extern "C" fn quorra_field_selection(
     let (Some(viewer), Some(quads)) = (viewer.as_ref(), quads.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     match viewer.field_selection((x, y), from, to) {
         Ok(found) => {
             *quads = Box::into_raw(Box::new(found));
@@ -650,6 +670,8 @@ pub unsafe extern "C" fn quorra_field_selection(
 /// How a caller aims a keyboard at one: the object goes back to [`quorra_set_free_text`](super::quorra_set_free_text). An
 /// annotation the *file* states answers [`Status::NoAnswer`] deliberately — nothing in this
 /// vocabulary can change one, and offering it would be an interface pretending to work.
+///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
 ///
 /// # Safety
 ///
@@ -668,6 +690,9 @@ pub unsafe extern "C" fn quorra_free_text_at(
     let Some(viewer) = viewer.as_ref() else {
         return Status::NullArgument.code();
     };
+    if !finite(&[x, y]) {
+        return Status::OutOfRange64.code();
+    }
     match viewer.free_text_at((x, y)) {
         Ok(((found, made), text)) => {
             if let Some(number) = number.as_mut() {

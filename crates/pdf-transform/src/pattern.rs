@@ -20,9 +20,10 @@
 //!
 //! A page label and an outline title are the *document's* text, so a pattern-expanded name is
 //! attacker-influenced: a title of `../../.bashrc` must not escape the output directory (RFC
-//! 0002 section 8). [`sanitise`] replaces every path separator, every control byte and every byte that
-//! is not valid in a file name on the platforms this program runs on with `_`, and a text that
-//! comes out empty becomes `_` so it still names something. The rule is stated in `--help`, and
+//! 0002 section 8). [`sanitise`] replaces every path separator, every control character, every
+//! bidirectional control and every character that is not valid in a file name on the platforms
+//! this program runs on with `_`, and a text that comes out empty becomes `_` so it still names
+//! something. The rule is stated in `--help`, and
 //! the report names every name that was changed by it.
 
 use std::fmt::{self, Write as _};
@@ -306,17 +307,19 @@ fn digits(count: usize) -> usize {
 /// A document's text made safe as one file-name component.
 ///
 /// Replaced with `_`: `/` and `\` (both, whatever the platform, because an output written on one
-/// may be read on another), every control character including U+007F, and the characters
+/// may be read on another), every character of the hosts' escaped set — general category `Cc`,
+/// U+007F included, and Unicode's `Bidi_Control` characters, which make a file manager show
+/// `invoice\u{202E}fdp.exe` as `invoiceexe.pdf` (ADR 4040, review 2501-I04) — and the characters
 /// Windows forbids in a name (`<>:"|?*`) so a name this program writes on Linux is one it could
 /// have written anywhere. A component that comes out empty is `_`. Nothing else is touched:
-/// spaces, Unicode and a leading `.` are the document's business.
+/// spaces, the rest of Unicode and a leading `.` are the document's business.
 #[must_use]
 pub fn sanitise(text: &str) -> String {
     let clean: String = text
         .chars()
         .map(|character| match character {
             '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
-            control if control.is_control() => '_',
+            escaped if pdf_sandbox::untrusted::escaped(escaped) => '_',
             other => other,
         })
         .collect();

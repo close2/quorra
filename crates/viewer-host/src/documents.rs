@@ -380,6 +380,11 @@ pub fn titled(information: &pdf_model::metadata::Information, path: &std::path::
 /// title", which makes the two the same title in two places (ADR 0186). An empty title names
 /// nothing and is no answer.
 ///
+/// The title is the document's own string and reaches a title bar at open with no act by the
+/// person, so every character of [`crate::untrusted::ESCAPED`]'s set is written as its escape
+/// and the whole cut at [`crate::untrusted::SENTENCE_BYTES`]: a U+202E in `/Title` would
+/// otherwise reverse what the title bar shows (ADR 4040, review 2501-I04).
+///
 /// One function for the three windows, so that the rule is not three rules (ADR 1429).
 #[must_use]
 pub fn document_title(
@@ -396,7 +401,7 @@ pub fn document_title(
                 .as_deref()
                 .filter(|title| !title.trim().is_empty())
         })
-        .map(str::to_owned)
+        .map(|title| crate::untrusted::said(title, crate::untrusted::SENTENCE_BYTES))
 }
 
 /// What a window's title bar says about the page in front: §12.4.2's label beside the index, and
@@ -405,20 +410,23 @@ pub fn document_title(
 /// §12.4.2: "Page labels and page indices need not coincide". Both are shown, because a label
 /// alone cannot say "of 320". The section is after the page because it is context for a position
 /// rather than the position itself. Each is put on one line ([`one_line`]), because both are the
-/// document's own text strings and a title bar is one line. One function for the three windows
-/// that show this caption, so that the rule is not three rules (ADR 1973).
+/// document's own text strings and a title bar is one line, and then written through
+/// [`crate::untrusted::said`], for the reason [`document_title`] is. One function for the three
+/// windows that show this caption, so that the rule is not three rules (ADR 1973).
 #[must_use]
 pub fn caption(index: usize, label: Option<&str>, of: usize, section: Option<&str>) -> String {
     // An empty label (§12.4.2 Table 161: a range with no `/S` and no prefix) is a label, and
     // shown as one it is nothing at all, so the caption is the index alone rather than a dash
     // standing beside nothing.
-    let page = match label.map(one_line) {
+    let shown =
+        |text: &str| crate::untrusted::said(&one_line(text), crate::untrusted::SENTENCE_BYTES);
+    let page = match label.map(shown) {
         Some(label) if !label.is_empty() => {
             format!("{label} — page {} of {of}", index.saturating_add(1))
         }
         _ => format!("page {} of {of}", index.saturating_add(1)),
     };
-    match section.map(one_line) {
+    match section.map(shown) {
         Some(section) if !section.is_empty() => format!("{page} — {section}"),
         _ => page,
     }
@@ -504,20 +512,30 @@ impl Named {
     /// that the tab shows the document as signed (`doc/questions/A1198`, ADR 3992).
     ///
     /// In the document's own directory, so that what the view resolves against is what the
-    /// document does; nothing is written under it, because the view is read-only. A `/` in a
-    /// signer's name would make the title a path, so it is written as U+2215 instead.
+    /// document does; nothing is written under it, because the view is read-only. The signer's
+    /// `/Name` and `/M` are strings the *document* wrote, of any length, so the name is made by
+    /// [`crate::saving::file_name`] as an embedded file's is: a separator of either kind, a NUL
+    /// or a name longer than a file name may be would otherwise make the tab's path climb out of
+    /// the directory or fail at every later use (review 2501-I05). A `/` is written as U+2215
+    /// first, because a signer's name with a slash in it is a name and not a path, and
+    /// `file_name` keeps only a path's last component. A name `file_name` refuses outright is
+    /// called `signed revision (read-only)`, which is a choice (ADR 9050).
     #[must_use]
     pub fn signed_revision(path: &std::path::Path, signature: &str) -> Self {
         let file = path.file_name().map_or_else(
             || "document".to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let title = format!("{file} as {signature} signed it (read-only)").replace('/', "\u{2215}");
+        let title =
+            format!("{file} as {signature} signed it (read-only)").replace(['/', '\\'], "\u{2215}");
+        let single = crate::saving::file_name(&title).map_or_else(
+            |_refused| std::path::PathBuf::from("signed revision (read-only)"),
+            |cleaned| std::path::PathBuf::from(cleaned.name),
+        );
         Self {
-            path: path.parent().map_or_else(
-                || std::path::PathBuf::from(&title),
-                |directory| directory.join(&title),
-            ),
+            path: path
+                .parent()
+                .map_or_else(|| single.clone(), |directory| directory.join(&single)),
             fragment: None,
         }
     }
@@ -1134,6 +1152,53 @@ mod tests {
             ..Information::default()
         };
         assert_eq!(super::document_title(&blank, None), None);
+    }
+
+    /// A `/Title`, a label or a section holding a bidirectional override reaches the title bar
+    /// with the override written as its escape, so it cannot reverse what the bar shows
+    /// (review 2501-I04, ADR 4040).
+    #[test]
+    fn a_title_bar_escapes_the_documents_bidirectional_controls() {
+        use pdf_model::metadata::Information;
+        let information = Information {
+            title: Some("a\u{202E}b".to_owned()),
+            ..Information::default()
+        };
+        let shown = super::document_title(&information, None).expect("a title is stated");
+        assert!(!shown.chars().any(crate::untrusted::escaped), "{shown:?}");
+        assert!(shown.starts_with('a') && shown.ends_with('b'), "{shown:?}");
+        let caption = super::caption(0, Some("i\u{2066}v"), 3, Some("x\u{200F}y"));
+        assert!(
+            !caption.chars().any(crate::untrusted::escaped),
+            "{caption:?}"
+        );
+    }
+
+    /// A signed revision's tab name is one file name in the document's directory whatever the
+    /// signer's `/Name` holds: no separator of either kind, no NUL, at most a file name's length
+    /// (review 2501-I05, ADR 9050).
+    #[test]
+    fn a_signed_revisions_name_stays_in_the_documents_directory() {
+        use super::Named;
+        let named = Named::signed_revision(
+            std::path::Path::new("/d/x.pdf"),
+            "signature 1 by \\..\\..\\x/../y\0z",
+        );
+        assert_eq!(named.path.parent(), Some(std::path::Path::new("/d")));
+        let name = named
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a UTF-8 file name");
+        assert!(!name.contains(['/', '\\', '\0']), "{name:?}");
+        assert!(name.starts_with("x.pdf as signature 1 by "), "{name:?}");
+        let long = Named::signed_revision(
+            std::path::Path::new("/d/x.pdf"),
+            &format!("signature 1 by {}", "é".repeat(400)),
+        );
+        let name = long.path.file_name().expect("a file name");
+        assert!(name.len() <= crate::saving::NAME_BYTES, "{}", name.len());
+        assert_eq!(long.path.parent(), Some(std::path::Path::new("/d")));
     }
 
     /// A fragment is split off a command-line word, undecoded, unless the whole word is a file.

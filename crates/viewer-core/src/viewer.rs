@@ -379,7 +379,8 @@ impl Viewer {
     /// A viewer with nothing open, looking at a viewport of the given size.
     ///
     /// `width` and `height` are device pixels and `scale` is device pixels per logical pixel;
-    /// [`Command::Resize`] changes all three later.
+    /// [`Command::Resize`] changes all three later. A `scale` that is not a finite positive number
+    /// is taken as 1.0.
     #[must_use]
     pub fn new(width: u32, height: u32, scale: f32) -> Self {
         Self {
@@ -387,7 +388,11 @@ impl Viewer {
             focused: None,
             button_down: false,
             viewport: (width, height),
-            scale: if scale > 0.0 { scale } else { 1.0 },
+            scale: if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            },
             next_token: 0,
             raising: false,
             stepping: false,
@@ -523,7 +528,13 @@ impl Viewer {
                 // better than showing a person nothing while they drag a window edge.
                 // `Frame::target` is what says it is stale.
                 self.viewport = (width, height);
-                self.scale = if scale > 0.0 { scale } else { 1.0 };
+                // A scale that is not a finite positive number is no display's, so the one the
+                // host did not mean is 1.0 rather than a NaN carried into every render (ADR 9053).
+                self.scale = if scale.is_finite() && scale > 0.0 {
+                    scale
+                } else {
+                    1.0
+                };
                 events.push(damage(self.viewport));
             }
             Command::GoTo(target) => self.turn_to(target, events),
@@ -1386,6 +1397,55 @@ mod tests {
             ))
             .for_each(drop);
         viewer
+    }
+
+    /// A scroll, a zoom or a resize with a number that is not finite leaves the view finite and
+    /// where it was, whichever host sent it (review 2501-I10, ADR 9053).
+    #[test]
+    fn a_number_that_is_not_finite_leaves_the_view_finite() {
+        let mut viewer = showing_a_column();
+        let view = |viewer: &Viewer| match viewer.query(crate::Query::View) {
+            crate::Answer::View(view) => view,
+            other => panic!("an open document answers its view: {other:?}"),
+        };
+        viewer
+            .handle(Command::Scroll { dx: 0.0, dy: 50.0 })
+            .for_each(drop);
+        let before = view(&viewer);
+        for command in [
+            Command::Scroll {
+                dx: f32::NAN,
+                dy: 0.0,
+            },
+            Command::Scroll {
+                dx: 0.0,
+                dy: f32::INFINITY,
+            },
+            Command::Zoom {
+                zoom: crate::command::Zoom::Scale(f32::NAN),
+                at: None,
+            },
+            Command::Zoom {
+                zoom: crate::command::Zoom::In,
+                at: Some((f32::NAN, 0.0)),
+            },
+            Command::Resize {
+                width: 300,
+                height: 200,
+                scale: f32::INFINITY,
+            },
+        ] {
+            viewer.handle(command).for_each(drop);
+            let after = view(&viewer);
+            assert!(
+                after.scroll.0.is_finite() && after.scroll.1.is_finite(),
+                "{after:?}"
+            );
+        }
+        assert!(
+            before.scroll.1 > 0.0,
+            "the finite scroll moved the view: {before:?}"
+        );
     }
 
     /// Review 2394's U04: a scroll of Table 29's `OneColumn` that uncovers an unread page beside

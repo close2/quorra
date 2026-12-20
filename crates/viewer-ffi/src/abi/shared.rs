@@ -101,6 +101,29 @@ pub(super) unsafe fn owned_text(text: *const c_char) -> Result<Option<String>, (
         .map_err(|_| ())
 }
 
+/// A caller's string, not null, as owned text, or `None` where its bytes are not UTF-8.
+///
+/// Refused rather than repaired, for [`owned_text`]'s reason: a name matched against the
+/// document's own (an audience's against §8.11.4.4's usage names) or shown as whose word a
+/// verdict rests on would otherwise be matched or shown after U+FFFD stood in for what the caller
+/// wrote (review 2501-I11, review 2470-V09).
+///
+/// # Safety
+///
+/// `text` points at a NUL-terminated sequence of bytes.
+pub(super) unsafe fn utf8(text: *const c_char) -> Option<String> {
+    CStr::from_ptr(text).to_str().ok().map(str::to_owned)
+}
+
+/// Whether every number a caller passed is finite.
+///
+/// The session's entry points refuse a NaN or an infinity with `QUORRA_NUMBER_OUT_OF_RANGE`, as
+/// the `quorra_window_*` ones do, because no position, distance, magnification or colour is one
+/// of them and the arithmetic they reach would carry it into the view (review 2501-I10).
+pub(super) fn finite(numbers: &[f32]) -> bool {
+    numbers.iter().all(|number| number.is_finite())
+}
+
 /// The two-call idiom over `float`s, [`copy_out`]'s shape: `needed` is how many there are, and
 /// `out` takes them when `cap` holds that many.
 ///

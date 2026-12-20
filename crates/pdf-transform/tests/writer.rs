@@ -925,3 +925,91 @@ fn a_sources_null_name_tree_key_does_not_cross_an_attach() {
          new file is filed in §7.9.6's order"
     );
 }
+
+/// One page whose `/Annots` holds `count` `FileAttachment` annotations, each filing a file of
+/// its own, `f1.txt` onward.
+fn page_of_attachments(count: usize) -> Vec<u8> {
+    let mut annots = String::new();
+    for at in 0..count {
+        let _ = write!(annots, "{} 0 R ", at.saturating_mul(2).saturating_add(4));
+    }
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> \
+             /Annots [{annots}] >>"
+        ),
+    ];
+    for at in 0..count {
+        let stream = at.saturating_mul(2).saturating_add(5);
+        objects.push(format!(
+            "<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 10 10] /FS << /Type /Filespec \
+             /F (f{}.txt) /EF << /F {stream} 0 R >> >> >>",
+            at.saturating_add(1)
+        ));
+        objects.push("<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream".to_owned());
+    }
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(
+            format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+        );
+    }
+    let xref = bytes.len();
+    let size = objects.len().saturating_add(1);
+    bytes.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    bytes
+}
+
+/// A page past the bound on annotation-borne files is listed to the bound and the cut is said,
+/// with the page it fell on: a listing that stopped without a word would tell the reader the
+/// document holds 4 096 files (review 2500-W17).
+#[test]
+fn a_listing_cut_at_the_bound_on_annotation_files_says_so() {
+    let source = page_of_attachments(4100);
+    let listing = apply(
+        &Plan::Attachments(AttachmentsPlan {
+            source: 0,
+            action: Action::List,
+        }),
+        &[Source::new(source)],
+        &MemorySinks::new(),
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("lists");
+    assert_eq!(listing.listed.len(), 4096);
+    let [warning] = &listing.warnings[..] else {
+        panic!("one warning, the cut: {:?}", listing.warnings);
+    };
+    assert_eq!(warning.page, Some(1));
+    assert!(
+        warning.detail.contains("4096") && warning.detail.contains("not"),
+        "the warning names the bound and the files left out: {}",
+        warning.detail
+    );
+
+    let whole = page_of_attachments(10);
+    let listing = apply(
+        &Plan::Attachments(AttachmentsPlan {
+            source: 0,
+            action: Action::List,
+        }),
+        &[Source::new(whole)],
+        &MemorySinks::new(),
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("lists");
+    assert_eq!(listing.listed.len(), 10);
+    assert!(listing.warnings.is_empty(), "{:?}", listing.warnings);
+}

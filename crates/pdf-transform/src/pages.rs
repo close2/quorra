@@ -330,9 +330,10 @@ fn apply(
     match edit {
         Edit::Delete(pages) => {
             let chosen = resolve(pages, list.len(), label, source)?;
+            let gone = marked(&chosen, list.len());
             let mut position = 0;
             list.retain(|_| {
-                let keep = !chosen.contains(&position);
+                let keep = !gone.get(position).copied().unwrap_or(false);
                 position = position.saturating_add(1);
                 keep
             });
@@ -431,12 +432,13 @@ fn spliced(
             count: list.len(),
         });
     }
+    let gone = marked(removed, list.len());
     let mut out = Vec::with_capacity(list.len().saturating_add(block.len()));
-    for (position, item) in list.iter().enumerate() {
+    for ((position, item), gone) in list.iter().enumerate().zip(gone) {
         if position == before {
             out.extend_from_slice(block);
         }
-        if !removed.contains(&position) {
+        if !gone {
             out.push(*item);
         }
     }
@@ -444,6 +446,22 @@ fn spliced(
         out.extend_from_slice(block);
     }
     Ok(out)
+}
+
+/// One flag per position of a list `len` long, set where `positions` names it.
+///
+/// A selection can name every page of the document, and the document sets that count, so
+/// asking "is this position chosen?" of the selection itself inside the walk over the list
+/// would cost the page count squared (review 2500-W16). The flags make each question one
+/// index; a position past `len` names nothing the walk will meet and is left out.
+fn marked(positions: &[usize], len: usize) -> Vec<bool> {
+    let mut flags = vec![false; len];
+    for position in positions {
+        if let Some(flag) = flags.get_mut(*position) {
+            *flag = true;
+        }
+    }
+    flags
 }
 
 /// §7.7.3.4's effective `/Rotate` for one page: its own, else its nearest ancestor's, else 0.
@@ -498,4 +516,55 @@ fn has_widget(document: &Document, pages: &Pages<'_>, index: usize) -> bool {
             .and_then(|value| value.as_name().map(|name| name.as_bytes() == b"Widget"))
             .unwrap_or(false)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Edit, Item, PageLabels, apply};
+
+    /// A running list of `count` pages, unrotated, in document order.
+    fn pages(count: usize) -> Vec<Item> {
+        (0..count)
+            .map(|page| Item {
+                page,
+                rotate: 0,
+                edited: false,
+            })
+            .collect()
+    }
+
+    fn edit(list: &mut Vec<Item>, edit: &Edit) {
+        let mut warnings = Vec::new();
+        apply(edit, list, 0, &PageLabels::default(), &mut warnings).expect("the edit applies");
+    }
+
+    /// Deleting every page but the first of a 200 000-page document asks "is this position
+    /// chosen?" once per position, by index: at the page count squared, which is what a search
+    /// of the selection would cost, this test would not finish (review 2500-W16).
+    #[test]
+    fn deleting_nearly_every_page_of_a_long_document_is_linear() {
+        let mut list = pages(200_000);
+        edit(
+            &mut list,
+            &Edit::Delete("2-end".parse().expect("the grammar admits it")),
+        );
+        let left: Vec<usize> = list.iter().map(|item| item.page).collect();
+        assert_eq!(left, vec![0]);
+    }
+
+    /// Moving every page but the first to the front is the same walk, through `spliced`.
+    #[test]
+    fn moving_nearly_every_page_of_a_long_document_is_linear() {
+        let mut list = pages(200_000);
+        edit(
+            &mut list,
+            &Edit::Move {
+                pages: "2-end".parse().expect("the grammar admits it"),
+                to: 1,
+            },
+        );
+        assert_eq!(list.len(), 200_000);
+        assert_eq!(list.first().map(|item| item.page), Some(1));
+        assert_eq!(list.last().map(|item| item.page), Some(0));
+    }
 }

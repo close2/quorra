@@ -49,7 +49,11 @@ impl Open {
     /// those found in 12.3.2.2", which are default user space's own, origin and all.
     pub(crate) fn apply_fragment(&mut self, fragment: &Fragment) -> Vec<String> {
         let mut notes = Vec::new();
+        let mut stated: Vec<(&'static str, usize)> = Vec::new();
         for parameter in &fragment.parameters {
+            if !within_budget(&mut stated, parameter.name()) {
+                continue;
+            }
             if let Some(reason) = parameter.unhonoured() {
                 notes.push(format!(
                     "this URI's fragment asks for `{}`, which this program does not do: {reason}",
@@ -77,6 +81,15 @@ impl Open {
                     }
                 }
                 break;
+            }
+        }
+        for (name, count) in stated {
+            if count > PARAMETERS_PER_KIND {
+                notes.push(format!(
+                    "this URI's fragment states `{name}` {count} times, and this reader honours \
+                     the first {PARAMETERS_PER_KIND} of a kind and not the other {}",
+                    count.saturating_sub(PARAMETERS_PER_KIND)
+                ));
             }
         }
         for unread in &fragment.unread {
@@ -132,30 +145,7 @@ impl Open {
             // Table Annex O.4's `zoom` is Table 149's `/XYZ` in every respect but two: it states
             // a percentage where `/XYZ` states a factor, and it measures its corner from the top
             // left of the page where `/XYZ` measures from default user space's own origin.
-            Parameter::Zoom { percent, offset } => {
-                // "[T]he percentage to which the document should be zoomed" is a `should`, and a
-                // magnification outside `ZOOM_RANGE` is the one a person could not reach either:
-                // the view lands on the nearest bound and the fragment is told so rather than
-                // magnified to a number the page then does not show (ADR 1523).
-                let factor = percent / 100.0;
-                if factor > 0.0 && !(ZOOM_RANGE.0..=ZOOM_RANGE.1).contains(&factor) {
-                    notes.push(format!(
-                        "this URI's fragment asks for a zoom of {percent}%, and this reader \
-                         magnifies between {}% and {}%, so the page opens at the nearer of the two",
-                        ZOOM_RANGE.0 * 100.0,
-                        ZOOM_RANGE.1 * 100.0
-                    ));
-                }
-                let corner = offset.map(|(left, top)| self.in_default_user_space(left, top));
-                self.pending_views.push(pdf_model::destination::View::Xyz {
-                    left: corner.map(|(left, _)| left),
-                    top: corner.map(|(_, top)| top),
-                    // Table 149 makes a zoom of zero the same as none, and this is the same
-                    // magnification stated as a percentage, so zero says "leave it alone" here
-                    // too rather than magnifying a page to nothing.
-                    zoom: Some(factor).filter(|zoom| *zoom > 0.0),
-                });
-            }
+            Parameter::Zoom { percent, offset } => self.zoom(*percent, *offset, notes),
             Parameter::View(view) => self.pending_views.push(*view),
             // "Open the document with the specified window view rectangle", which is what Table
             // 149's `/FitR` already means — "magnified just enough to fit the rectangle" — so the
@@ -166,9 +156,10 @@ impl Open {
                 width,
                 height,
             } => {
-                let (x, y) = self.in_default_user_space(*left, *top);
+                let (x0, y1) = self.in_default_user_space(*left, *top);
+                let (x1, y0) = self.in_default_user_space(left + width, top + height);
                 self.pending_views.push(pdf_model::destination::View::FitR {
-                    rect: [x, y - height, x + width, y],
+                    rect: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)],
                 });
             }
             // Table Annex O.4: "Open the document and search for one or more words, selecting the
@@ -185,8 +176,19 @@ impl Open {
             // where the fragment's other parameters left the view is still the first one in the
             // document, and stopping at the end is what makes "first" mean anything.
             Parameter::Search(words) => {
+                // Each word is a needle every search step scans its page for, so the words of
+                // one `search` take the budget the parameters of one kind do.
+                if words.len() > PARAMETERS_PER_KIND {
+                    notes.push(format!(
+                        "this URI's fragment searches for {} words, and this reader searches for \
+                         the first {PARAMETERS_PER_KIND} and not the other {}",
+                        words.len(),
+                        words.len().saturating_sub(PARAMETERS_PER_KIND)
+                    ));
+                }
                 let needles: Vec<String> = words
                     .iter()
+                    .take(PARAMETERS_PER_KIND)
                     // Lossy for the reason [`text`] is: the annex gives its byte strings no
                     // character encoding, and a needle is compared against a readback that is
                     // already Unicode. A word whose bytes are not UTF-8 searches for what a
@@ -251,6 +253,39 @@ impl Open {
             } => self.highlight(*left, *right, *top, *bottom),
             Parameter::Fdf(uri) => self.import_from(uri, notes),
         }
+    }
+
+    /// Table Annex O.4's `zoom`, in a method of its own for the reason `highlight` is.
+    fn zoom(&mut self, percent: f32, offset: Option<(f32, f32)>, notes: &mut Vec<String>) {
+        // "[T]he percentage to which the document should be zoomed" is a `should`, and a
+        // magnification outside `ZOOM_RANGE` is the one a person could not reach either:
+        // the view lands on the nearest bound and the fragment is told so rather than
+        // magnified to a number the page then does not show (ADR 1523).
+        let factor = percent / 100.0;
+        // A negative percentage is no magnification at all, so it is said and the page
+        // keeps the magnification it has, which is what a zoom of zero means below.
+        if factor < 0.0 {
+            notes.push(format!(
+                "this URI's fragment asks for a zoom of {percent}%, which is no \
+                 magnification, so the page keeps the one it has"
+            ));
+        } else if factor > 0.0 && !(ZOOM_RANGE.0..=ZOOM_RANGE.1).contains(&factor) {
+            notes.push(format!(
+                "this URI's fragment asks for a zoom of {percent}%, and this reader \
+                 magnifies between {}% and {}%, so the page opens at the nearer of the two",
+                ZOOM_RANGE.0 * 100.0,
+                ZOOM_RANGE.1 * 100.0
+            ));
+        }
+        let corner = offset.map(|(left, top)| self.in_default_user_space(left, top));
+        self.pending_views.push(pdf_model::destination::View::Xyz {
+            left: corner.map(|(left, _)| left),
+            top: corner.map(|(_, top)| top),
+            // Table 149 makes a zoom of zero the same as none, and this is the same
+            // magnification stated as a percentage, so zero says "leave it alone" here
+            // too rather than magnifying a page to nothing.
+            zoom: Some(factor).filter(|zoom| *zoom > 0.0),
+        });
     }
 
     /// Annex O's `highlight`, kept until a host asks where it is on the screen.
@@ -392,12 +427,46 @@ impl Open {
     ///
     /// The page's own upper-left corner is `display_box`'s left edge and its *top* edge, and the
     /// axis runs downward from there while default user space's runs up.
+    ///
+    /// The point is kept inside the page's box. `number()` admits any finite value, and one near
+    /// `f32::MAX` would overflow to infinity in the sums a view is built from (review 2501-I08);
+    /// a corner or an edge beyond the page names no part of the document to show, so the nearest
+    /// one on the page stands for it, which is a choice (ADR 9052).
     fn in_default_user_space(&self, left: f32, top: f32) -> (f32, f32) {
         let box_ = self
             .page(self.page_index)
             .map_or([0.0, 0.0, 0.0, 0.0], |page| page.display_box);
-        (box_[0] + left, box_[3] - top)
+        let (low_x, high_x) = (box_[0].min(box_[2]), box_[0].max(box_[2]));
+        let (low_y, high_y) = (box_[1].min(box_[3]), box_[1].max(box_[3]));
+        (
+            (box_[0] + left).clamp(low_x, high_x),
+            (box_[3] - top).clamp(low_y, high_y),
+        )
     }
+}
+
+/// The most parameters of one kind a fragment has honoured, and the rest are said once.
+///
+/// [`Fragment::parse`]'s output is linear in its input, and what the viewer does with it is not:
+/// every `highlight` is a quadrilateral a host draws on every frame for the document's life, every
+/// `zoom`, `view` and `viewrect` a view applied at open, every `search` a search planned. A
+/// fragment reaches this crate from a command line, a C caller and a program that starts the
+/// viewer on a URL, none of which is the person typing it, so a budget stands where Annex O
+/// states none (`CLAUDE.md` principle 3, review 2501-I07). 256 is far past what a person writes
+/// by hand and leaves a frame's highlights a small fraction of a page's own drawing (ADR 9052).
+pub(crate) const PARAMETERS_PER_KIND: usize = 256;
+
+/// Counts one more parameter called `name` in `stated`, and answers whether it is still inside
+/// [`PARAMETERS_PER_KIND`].
+fn within_budget(stated: &mut Vec<(&'static str, usize)>, name: &'static str) -> bool {
+    let count = if let Some((_, count)) = stated.iter_mut().find(|(kind, _)| *kind == name) {
+        *count = count.saturating_add(1);
+        *count
+    } else {
+        stated.push((name, 1));
+        1
+    };
+    count <= PARAMETERS_PER_KIND
 }
 
 /// A byte string out of a URI's fragment, worded for a person to read.

@@ -11,7 +11,11 @@
 //! fetch it and drop that (review 2392-Q12, ADR 4149).
 //!
 //! RFC 8089 is what a `file` URI is: an authority that is empty or `localhost` names this machine,
-//! and any other names another one, which is refused for the same reason a URL is.
+//! and any other names another one, which is refused for the same reason a URL is. The same file
+//! spelled another way is refused by the same sentence (review 2501-I06, ADR 9051): a Windows UNC
+//! path (`\\server\share\x.pdf`, or `\\?\UNC\server\share\x.pdf`), and RFC 8089 appendix E.3.2's
+//! `file:////server/share/x.pdf`, an empty authority followed by the UNC string — each makes this
+//! machine connect to the named host to read it.
 
 use std::path::{Path, PathBuf};
 
@@ -50,9 +54,12 @@ pub fn dropped(uri: &str) -> Result<PathBuf, String> {
 ///
 /// # Errors
 ///
-/// The sentence to say to the person, for a path that is not absolute.
+/// The sentence to say to the person, for a path that is not absolute or that names a file on
+/// another machine.
 pub fn dropped_path(path: &Path) -> Result<PathBuf, String> {
-    if path.is_absolute() {
+    if let Some(server) = unc_server(path) {
+        Err(on_another_machine(&path.display().to_string(), &server))
+    } else if path.is_absolute() {
         Ok(path.to_path_buf())
     } else {
         Err(format!(
@@ -73,10 +80,13 @@ fn local_file(uri: &str, rest: &str) -> Result<PathBuf, String> {
                 .unwrap_or(authority_and_path.len());
             let (authority, path) = authority_and_path.split_at(slash);
             if !(authority.is_empty() || authority.eq_ignore_ascii_case("localhost")) {
-                return Err(format!(
-                    "{uri} was dropped, and it is a file on the machine {authority} rather than \
-                     on this one: this reader opens only a file on this machine"
-                ));
+                return Err(on_another_machine(uri, authority));
+            }
+            // RFC 8089 appendix E.3.2: an empty authority followed by `//server/share/…` is the
+            // UNC string written into the path, a file on `server` whatever the platform.
+            if let Some(unc) = path.strip_prefix("//") {
+                let server = unc.split('/').next().unwrap_or_default();
+                return Err(on_another_machine(uri, server));
             }
             path
         }
@@ -87,6 +97,9 @@ fn local_file(uri: &str, rest: &str) -> Result<PathBuf, String> {
     let decoded = percent_decoded(path)
         .ok_or_else(|| format!("{uri} was dropped, and its path is not percent-encoded text"))?;
     let decoded = on_this_platform(decoded);
+    if let Some(server) = unc_server(Path::new(&decoded)) {
+        return Err(on_another_machine(uri, &server));
+    }
     if !Path::new(&decoded).is_absolute() {
         return Err(format!(
             "{uri} was dropped, and it names no file by an absolute path, so there is nothing to \
@@ -94,6 +107,30 @@ fn local_file(uri: &str, rest: &str) -> Result<PathBuf, String> {
         ));
     }
     Ok(PathBuf::from(decoded))
+}
+
+/// The sentence that refuses `dropped`, a file on the machine `server`.
+fn on_another_machine(dropped: &str, server: &str) -> String {
+    format!(
+        "{dropped} was dropped, and it is a file on the machine {server} rather than on this one: \
+         this reader opens only a file on this machine"
+    )
+}
+
+/// The server a Windows UNC path names (`\\server\share\…`, or its verbatim spelling
+/// `\\?\UNC\server\share\…`), or `None` for any other path. Only Windows reads a path so, and
+/// [`Path::components`] answers a UNC prefix only there.
+fn unc_server(path: &Path) -> Option<String> {
+    use std::path::{Component, Prefix};
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => {
+                Some(server.to_string_lossy().into_owned())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// `file:///C:/x` is `C:\x` on Windows, where the leading solidus is the URI's and not the path's.
@@ -183,7 +220,30 @@ mod tests {
         }
         let remote = dropped("file://server/share/x.pdf").expect_err("another machine");
         assert!(remote.contains("the machine server"), "{remote}");
+        // RFC 8089 appendix E.3.2's spelling of the same file (review 2501-I06).
+        let unc = dropped("file:////server/share/x.pdf").expect_err("another machine");
+        assert!(unc.contains("the machine server"), "{unc}");
         assert!(dropped("x.pdf").is_err());
         assert!(dropped("file:///bad%zzname").is_err());
+    }
+
+    /// A UNC path is a file on another machine on Windows, refused as `file://server/` is,
+    /// whether it arrives as text or as a toolkit's path; a verbatim local path is not one
+    /// (review 2501-I06).
+    #[cfg(windows)]
+    #[test]
+    fn a_unc_path_is_refused_as_a_file_on_another_machine() {
+        for refused in [
+            dropped(r"\\server\share\x.pdf"),
+            dropped_path(Path::new(r"\\server\share\x.pdf")),
+            dropped_path(Path::new(r"\\?\UNC\server\share\x.pdf")),
+        ] {
+            let refused = refused.expect_err("another machine");
+            assert!(refused.contains("the machine server"), "{refused}");
+        }
+        assert_eq!(
+            dropped_path(Path::new(r"\\?\C:\x.pdf")),
+            Ok(PathBuf::from(r"\\?\C:\x.pdf"))
+        );
     }
 }

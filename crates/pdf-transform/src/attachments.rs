@@ -72,7 +72,7 @@
 //! carries this tree's one artwork rather than a second (ADR 7301). Where the annotation sits when
 //! nobody says is a choice the standard leaves open, and [`OnPage::rect`] states it. ADR 0803.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write as _;
 use std::sync::Arc;
 
@@ -80,7 +80,9 @@ use pdf_model::Pages;
 use pdf_model::attachment::filing::{self, Holder, Tree};
 use pdf_model::attachment::{Attachment, attachments, of_annotation};
 use pdf_model::pdfua::{self, Unshown};
-use pdf_syntax::{Date, Document, FilterRefusal, MalformedChain, Object, ObjectId, StreamRefusal};
+use pdf_syntax::{
+    Date, Document, FilterRefusal, MalformedChain, Object, ObjectId, Stream, StreamRefusal,
+};
 
 use crate::json::Value;
 use crate::pattern::{Fill, Pattern};
@@ -300,7 +302,14 @@ pub(crate) fn run(
     sinks: &dyn Sinks,
     report: &mut Report,
 ) -> Result<(), Refusal> {
-    let all = every_home(document);
+    let (all, cut) = every_home(document);
+    // Only the actions that answer from the inventory are short by the cut; `attach` and
+    // `remove` by name read the tree and say nothing about the pages' files.
+    let answers_from_the_inventory =
+        !matches!(plan.action, Action::Attach { .. } | Action::Remove { .. });
+    if let Some(cut) = cut.filter(|_| answers_from_the_inventory) {
+        report.warnings.push(cut_warning(plan.source, cut));
+    }
     match &plan.action {
         Action::List => {
             report.listed.extend(all.iter().map(|(attachment, page)| {
@@ -991,12 +1000,30 @@ pub fn parse_iso_8601(text: &str) -> Option<Date> {
 /// work.
 const MAX_ANNOTATION_FILES: usize = 4096;
 
+/// Where [`every_home`] stopped short: the page whose annotations held the file past
+/// [`MAX_ANNOTATION_FILES`], counted from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cut {
+    /// The page the first file not listed is filed on, counted from 1.
+    page: usize,
+}
+
 /// Every embedded file in every home, each stream once, with the page where the home is an
-/// annotation.
-fn every_home(document: &Document) -> Vec<(Attachment, Option<usize>)> {
+/// annotation, and where the walk stopped if the annotations held more files than the bound.
+///
+/// One payload filed in two homes is one file, and the tree's entry is the one kept: the
+/// streams share an `Arc` because the document caches resolved objects by identity, the
+/// argument `pdf_model::attachment::attachments` already rests on. The identities are kept in
+/// a set, so each candidate costs one lookup rather than a pass over every file found so far
+/// (review 2500-W17).
+fn every_home(document: &Document) -> (Vec<(Attachment, Option<usize>)>, Option<Cut>) {
     let mut all: Vec<(Attachment, Option<usize>)> = attachments(document)
         .into_iter()
         .map(|attachment| (attachment, None))
+        .collect();
+    let mut seen: HashSet<*const Stream> = all
+        .iter()
+        .map(|(attachment, _)| Arc::as_ptr(&attachment.stream))
         .collect();
     let pages = Pages::new(document);
     let mut from_annotations = 0_usize;
@@ -1005,9 +1032,6 @@ fn every_home(document: &Document) -> Vec<(Attachment, Option<usize>)> {
             continue;
         };
         for annotation in pdf_model::retrieval::annotations(document, &page) {
-            if from_annotations >= MAX_ANNOTATION_FILES {
-                return all;
-            }
             let subtype = document.get_key(&annotation, "Subtype");
             if subtype.as_name().and_then(|name| name.as_str()) != Some("FileAttachment") {
                 continue;
@@ -1015,20 +1039,36 @@ fn every_home(document: &Document) -> Vec<(Attachment, Option<usize>)> {
             let Some(attachment) = of_annotation(document, &annotation) else {
                 continue;
             };
-            // One payload filed in two homes is one file, and the tree's entry is the one
-            // kept: the streams share an `Arc` because the document caches resolved objects by
-            // identity, the argument `pdf_model::attachment::attachments` already rests on.
-            if all
-                .iter()
-                .any(|(seen, _)| Arc::ptr_eq(&seen.stream, &attachment.stream))
-            {
+            // `all` holds every stream in `seen`, so each pointer stays the address of a live
+            // stream for as long as the set is asked about it.
+            if seen.contains(&Arc::as_ptr(&attachment.stream)) {
                 continue;
             }
+            let page = index.saturating_add(1);
+            if from_annotations >= MAX_ANNOTATION_FILES {
+                return (all, Some(Cut { page }));
+            }
             from_annotations = from_annotations.saturating_add(1);
-            all.push((attachment, Some(index.saturating_add(1))));
+            seen.insert(Arc::as_ptr(&attachment.stream));
+            all.push((attachment, Some(page)));
         }
     }
-    all
+    (all, None)
+}
+
+/// The warning that says [`every_home`] stopped, so that `list` and `extract` never leave
+/// files out without a word (review 2500-W17).
+fn cut_warning(source: usize, cut: Cut) -> Warning {
+    Warning {
+        source,
+        page: Some(cut.page),
+        detail: format!(
+            "the pages' annotations hold more than {MAX_ANNOTATION_FILES} embedded files; the \
+             first {MAX_ANNOTATION_FILES} are the ones answered, and the files filed from page \
+             {} on beyond them are not",
+            cut.page
+        ),
+    }
 }
 
 /// Decodes and writes one embedded file, accounting for it in the report.

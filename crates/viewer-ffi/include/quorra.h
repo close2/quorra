@@ -59,7 +59,15 @@ extern "C" {
  */
 #define QUORRA_EVENT_KIND_COUNT 36u
 
-/* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal. */
+/* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal.
+ *
+ * Two refusals hold for every entry point that takes the argument: a string that is not UTF-8 is
+ * QUORRA_NOT_UTF8, never repaired, and a float position, distance, scale or colour that is not
+ * finite is QUORRA_NUMBER_OUT_OF_RANGE, and nothing happens.
+ *
+ * A handle an entry point CONSUMES is consumed only when it answers QUORRA_OK: on any refusal it
+ * stays the caller's, to pass again or to free. Handles are checked for NULL and for nothing else,
+ * so passing one again after it was freed or consumed is undefined behaviour. */
 #define QUORRA_OK                 0
 #define QUORRA_NULL_ARGUMENT      1
 #define QUORRA_OUT_OF_RANGE       2
@@ -1034,10 +1042,10 @@ int32_t quorra_find_stop(quorra_viewer *viewer, quorra_events **events);
 int32_t quorra_activate(quorra_viewer *viewer, uint32_t number, uint16_t generation,
                       quorra_events **events);
 
-/* Both handles are CONSUMED. A stale token is dropped by the viewer, never drawn. */
+/* Both handles are CONSUMED on QUORRA_OK. A stale token is dropped by the viewer, never drawn. */
 int32_t quorra_render_ready_raster(quorra_viewer *viewer, quorra_render_request *request,
                                  quorra_raster *raster, quorra_events **events);
-/* The request is CONSUMED. `why` may be NULL. */
+/* The request is CONSUMED on QUORRA_OK. `why` may be NULL. */
 int32_t quorra_render_ready_failed(quorra_viewer *viewer, quorra_render_request *request,
                                  const char *why, quorra_events **events);
 
@@ -1657,8 +1665,9 @@ int32_t quorra_raster_copy(const quorra_raster *raster, uint8_t *into, size_t ca
 /*
  * The open reads neither the outline nor the whole page tree, so the page it announces has no
  * section. Ask for this once page one is on its way: NULL where there is nothing left to read. Run
- * it on any thread (it is CONSUMED), then hand the answer back on the viewer's thread, which
- * announces the page again with its section. A caller that never asks loses only the timing.
+ * it on any thread (it is CONSUMED on QUORRA_OK), then hand the answer back on the viewer's
+ * thread, which announces the page again with its section. A caller that never asks loses only
+ * the timing.
  */
 int32_t quorra_preparation_take(const quorra_viewer *viewer, quorra_preparation **preparation);
 int32_t quorra_preparation_run(quorra_preparation *preparation, quorra_prepared **prepared);

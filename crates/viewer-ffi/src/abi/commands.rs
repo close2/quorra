@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::owned_text;
+use super::shared::{finite, owned_text};
 use crate::events::Events;
 use crate::kinds::{PageTargetKind, ZoomKind};
 use crate::session::Drawn;
@@ -120,6 +120,8 @@ pub unsafe extern "C" fn quorra_focus(
 /// shown at, because rendering at the logical size and letting a compositor scale it up is the
 /// blur this project exists to avoid.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -134,6 +136,9 @@ pub unsafe extern "C" fn quorra_resize(
     let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[scale]) {
+        return Status::OutOfRange64.code();
+    }
     *events = Box::into_raw(Box::new(viewer.resize(width, height, scale)));
     Status::Ok.code()
 }
@@ -171,6 +176,9 @@ pub unsafe extern "C" fn quorra_go_to_page(
 /// `zoom` is one of `QUORRA_ZOOM_*`; `scale` is logical pixels per user space unit for
 /// `QUORRA_ZOOM_SCALE`, where 1.0 is 72 dpi, and is ignored for the other five.
 ///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a `QUORRA_ZOOM_SCALE` whose scale is not finite, and nothing
+/// happens.
+///
 /// # Safety
 ///
 /// See the module documentation.
@@ -187,6 +195,9 @@ pub unsafe extern "C" fn quorra_zoom(
     let Some(kind) = ZoomKind::from_code(zoom) else {
         return Status::WrongKind.code();
     };
+    if matches!(kind, ZoomKind::Scale) && !finite(&[scale]) {
+        return Status::OutOfRange64.code();
+    }
     *events = Box::into_raw(Box::new(viewer.zoom(kind.zoom(scale))));
     Status::Ok.code()
 }
@@ -194,6 +205,8 @@ pub unsafe extern "C" fn quorra_zoom(
 /// Moves the page under the viewport by a device-pixel delta.
 ///
 /// Positive `dy` moves the content up, which is what a wheel scrolling down does.
+///
+/// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
 ///
 /// # Safety
 ///
@@ -208,6 +221,9 @@ pub unsafe extern "C" fn quorra_scroll(
     let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[dx, dy]) {
+        return Status::OutOfRange64.code();
+    }
     *events = Box::into_raw(Box::new(viewer.scroll(dx, dy)));
     Status::Ok.code()
 }
@@ -299,14 +315,16 @@ pub unsafe extern "C" fn quorra_activate(
 
 /// Hands back the pixels a request asked for.
 ///
-/// **Both handles are consumed** and must not be used again: the request carries the token the
+/// **Both handles are consumed** when this answers `QUORRA_OK`, and must not be used again; on a
+/// refusal both stay the caller's. The request carries the token the
 /// viewer matches, and the raster's pixels move into the viewer. A stale token is dropped, which
 /// is what stops a page turned mid-render from being overwritten by the previous page's frame.
 ///
 /// # Safety
 ///
 /// See the module documentation. `request` came from [`quorra_event_render_request`](super::quorra_event_render_request) and `raster`
-/// from [`quorra_render_request_rasterise`](super::quorra_render_request_rasterise); neither is used or freed after this call.
+/// from [`quorra_render_request_rasterise`](super::quorra_render_request_rasterise); neither is
+/// used or freed after this call answers `QUORRA_OK`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn quorra_render_ready_raster(
     viewer: *mut Session,
@@ -328,7 +346,9 @@ pub unsafe extern "C" fn quorra_render_ready_raster(
 
 /// Says that a request could not be drawn, and why.
 ///
-/// The request is consumed. `why` may be null, which is a caller with nothing to add beyond the
+/// The request is consumed when this answers `QUORRA_OK`, and stays the caller's on a refusal —
+/// `QUORRA_NOT_UTF8` for a `why` that is not UTF-8 among them (review 2501-I11). `why` may be
+/// null, which is a caller with nothing to add beyond the
 /// status it got. Reported rather than swallowed: a viewer that silently shows the previous page
 /// when a render fails is telling a person something false about the document.
 ///

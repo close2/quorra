@@ -59,11 +59,13 @@ pub struct FileName {
 /// this program runs on and a name written on one is read on the other. Refused: a name whose
 /// last component is empty, `.` or `..`, a drive alone (`C:`), and a network share's root
 /// (`\\host\share`), none of which names a file. Then, in order, each change said:
-/// the characters `pdf_transform::pattern::sanitise` replaces — both separators, controls and
-/// Windows' `<>:"|?*`, the colon being the one that would write an NTFS stream — become `_`;
-/// trailing dots and spaces are removed, as Windows would remove them; a leading dot, which hides
-/// a file and makes `.bashrc` a shell's start-up file, is removed; and a Windows device name gets
-/// a `_` in front.
+/// the characters `pdf_transform::pattern::sanitise` replaces — both separators, controls,
+/// Unicode's bidirectional controls (which make a file manager show a name other than the one
+/// written) and Windows' `<>:"|?*`, the colon being the one that would write an NTFS stream —
+/// become `_`; trailing dots and spaces are removed, as Windows would remove them; a leading dot,
+/// which hides a file and makes `.bashrc` a shell's start-up file, is removed; a Windows device
+/// name gets a `_` in front; and a name longer than [`NAME_BYTES`] is cut to it, its extension
+/// kept (ADR 9049).
 ///
 /// # Errors
 ///
@@ -112,7 +114,38 @@ pub fn file_name(written: &str) -> Result<FileName, String> {
         changes.push("a Windows device name was given a _ in front");
         name.insert(0, '_');
     }
+    if name.len() > NAME_BYTES {
+        changes.push("a name longer than a file name may be was cut, its extension kept");
+        name = shortened(&name);
+    }
     Ok(FileName { name, changes })
+}
+
+/// The longest file name [`file_name`] answers, in bytes: the most ext4, XFS and Btrfs take in one
+/// component, and under the 255 UTF-16 units NTFS and APFS take, so a name this program writes
+/// on one system is one it could have written on the others (ADR 9049).
+pub const NAME_BYTES: usize = 255;
+
+/// The longest extension [`shortened`] keeps whole, in bytes; a longer "extension" is part of the
+/// name rather than a type, and is cut with it.
+const EXTENSION_BYTES: usize = 16;
+
+/// `name`, longer than [`NAME_BYTES`], cut on a character boundary to fit, with its extension —
+/// what a file manager opens it by — kept where it is one.
+fn shortened(name: &str) -> String {
+    let extension = name
+        .rfind('.')
+        .filter(|&dot| dot > 0 && name.len().saturating_sub(dot) <= EXTENSION_BYTES)
+        .map_or("", |dot| name.get(dot..).unwrap_or(""));
+    let stem = name
+        .get(..name.len().saturating_sub(extension.len()))
+        .unwrap_or(name);
+    let room = NAME_BYTES.saturating_sub(extension.len());
+    let mut cut = room.min(stem.len());
+    while !stem.is_char_boundary(cut) {
+        cut = cut.saturating_sub(1);
+    }
+    format!("{}{extension}", stem.get(..cut).unwrap_or(""))
 }
 
 /// Whether a component is a drive letter and its colon alone.
@@ -543,6 +576,39 @@ mod tests {
 
     fn read(path: &Path) -> Vec<u8> {
         std::fs::read(path).expect("the file is there")
+    }
+
+    /// An embedded file's name holding a bidirectional override is written with the override
+    /// replaced and the change said, so a file manager shows the name that was written
+    /// (review 2501-I04, ADR 4040).
+    #[test]
+    fn a_name_with_a_bidirectional_override_is_cleaned_and_said() {
+        let cleaned = file_name("invoice\u{202E}fdp.exe").expect("a file name");
+        assert_eq!(cleaned.name, "invoice_fdp.exe");
+        assert_eq!(
+            cleaned.changes,
+            vec!["characters no file name may hold became _"]
+        );
+    }
+
+    /// A name past a file name's length is cut to it on a character boundary, with its
+    /// extension kept, and the cut is said (ADR 9049).
+    #[test]
+    fn a_name_too_long_for_a_file_system_is_cut_keeping_its_extension() {
+        let cleaned = file_name(&format!("{}.pdf", "é".repeat(300))).expect("a file name");
+        assert!(
+            cleaned.name.len() <= super::NAME_BYTES,
+            "{}",
+            cleaned.name.len()
+        );
+        assert!(cleaned.name.ends_with("é.pdf"), "{}", cleaned.name);
+        assert!(cleaned.changes.iter().any(|change| change.contains("cut")));
+        let plain = file_name(&"a".repeat(300)).expect("a file name");
+        assert_eq!(plain.name, "a".repeat(super::NAME_BYTES));
+        assert_eq!(
+            file_name("short.pdf").map(|cleaned| cleaned.changes),
+            Ok(Vec::new())
+        );
     }
 
     /// Review 2385's W01: a worker's update that does not begin with the document is not written,
