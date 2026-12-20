@@ -159,7 +159,7 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF25`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF26`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it.
 
 #### Capabilities that added nothing

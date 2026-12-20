@@ -394,6 +394,12 @@ internal static partial class Native
     internal const uint QUORRA_ALIGNMENT_CENTER = 3;
     internal const uint QUORRA_ALIGNMENT_JUSTIFY = 4;
 
+    internal const uint QUORRA_STRUCTURE_CUT_DEPTH = 1;
+    internal const uint QUORRA_STRUCTURE_CUT_NODES = 2;
+    internal const uint QUORRA_STRUCTURE_CUT_CHILDREN = 4;
+    internal const uint QUORRA_STRUCTURE_CUT_PAGE_ROUTE = 8;
+    internal const uint QUORRA_STRUCTURE_CUT_RECOVERED = 16;
+
     internal const uint QUORRA_COLLECTION_DETAILS = 0;
     internal const uint QUORRA_COLLECTION_TILE = 1;
     internal const uint QUORRA_COLLECTION_HIDDEN = 2;

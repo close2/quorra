@@ -171,11 +171,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // editor's answer and the file a caller's chooser named. ADR 8415 adds one for the host's word
     // that a save's bytes are on disk, and ADR 8494 three for a removal's list offered, one of its
     // names, and the one chosen. ADR 8950 adds two for the runs of language inside a structure
-    // node's name and inside one of its lines.
-    assert_eq!(no_mangle, 472, "one `#[unsafe(no_mangle)]` per entry point");
+    // node's name and inside one of its lines, and ADR 8974 one for the bounds that cut a page's
+    // structure.
+    assert_eq!(no_mangle, 473, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 454,
-        "450 `unsafe` entry points and four helpers"
+        signatures, 455,
+        "451 `unsafe` entry points and four helpers"
     );
 }
 

@@ -32,8 +32,8 @@ impl Viewer {
         open.on_screen
             .iter()
             .map(|on_screen| {
-                let (nodes, widgets, tagging) = match self.structure(open, on_screen) {
-                    Some((nodes, named)) => {
+                let (nodes, widgets, tagging, cut) = match self.structure(open, on_screen) {
+                    Some((nodes, named, cut)) => {
                         let widgets = self.unreached_widgets(open, on_screen, &named);
                         let tagging = if !structured {
                             crate::Tagging::Untagged
@@ -42,7 +42,7 @@ impl Viewer {
                         } else {
                             crate::Tagging::Reached
                         };
-                        (nodes, widgets, tagging)
+                        (nodes, widgets, tagging, cut)
                     }
                     // A page not yet interpreted has no elements to answer, and on a tagged page
                     // which widgets they reach is unknown until it has; an untagged page's
@@ -51,8 +51,14 @@ impl Viewer {
                         Vec::new(),
                         self.unreached_widgets(open, on_screen, &BTreeSet::new()),
                         crate::Tagging::Untagged,
+                        crate::StructureCut::default(),
                     ),
-                    None => (Vec::new(), Vec::new(), crate::Tagging::Unread),
+                    None => (
+                        Vec::new(),
+                        Vec::new(),
+                        crate::Tagging::Unread,
+                        crate::StructureCut::default(),
+                    ),
                 };
                 // A page no structure reaches has its text published as an untagged one does:
                 // the document's structure states nothing of this page, so the drawing order
@@ -69,6 +75,7 @@ impl Viewer {
                     widgets,
                     tagging,
                     drawn,
+                    cut,
                 }
             })
             .collect()
@@ -267,20 +274,25 @@ impl Viewer {
     /// several of those walks behind one question.
     ///
     /// Answered beside the elements: every object their own content items name, which is what
-    /// [`Self::unreached_widgets`] reads to offer a widget no element reached. `None` while the page
-    /// is not yet interpreted, when neither half can be known.
+    /// [`Self::unreached_widgets`] reads to offer a widget no element reached, and which bounds cut
+    /// the walk that found them (ADR 8974). `None` while the page is not yet interpreted, when
+    /// none of the three can be known.
     fn structure(
         &self,
         open: &Open,
         on_screen: &crate::open::OnScreen,
-    ) -> Option<(Vec<crate::AccessibilityNode>, BTreeSet<ObjectId>)> {
+    ) -> Option<(
+        Vec<crate::AccessibilityNode>,
+        BTreeSet<ObjectId>,
+        crate::StructureCut,
+    )> {
         let readback = on_screen.readback(open)?;
         // Table 355's `/Pg` names a page *object*, and what this crate holds is an index.
         let Some(page) = on_screen.object.id else {
-            return Some((Vec::new(), BTreeSet::new()));
+            return Some((Vec::new(), BTreeSet::new(), crate::StructureCut::default()));
         };
         let index = on_screen.page;
-        let gathered =
+        let (gathered, cut) =
             crate::accessibility::nodes(&open.document, page, readback.language.as_deref());
         let named: BTreeSet<ObjectId> = gathered
             .iter()
@@ -352,7 +364,7 @@ impl Viewer {
                 )
             })
             .collect();
-        Some((nodes, named))
+        Some((nodes, named, cut))
     }
 }
 

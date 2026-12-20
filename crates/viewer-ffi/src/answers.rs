@@ -514,6 +514,21 @@ pub type NodeStyle = (DecorationKind, Option<[f32; 3]>, PositionKind);
 /// is laid in, and the Table 378 background behind that text where one is stated.
 pub type NodeLayout = (AlignmentKind, Option<[f32; 3]>);
 
+/// `viewer_core::StructureCut::depth`: an element `viewer_core::StructureCut::DEPTH` deep still
+/// had children, and they were not read (ADR 8974).
+pub const STRUCTURE_CUT_DEPTH: u32 = 1 << 0;
+/// `viewer_core::StructureCut::nodes`: the walk stopped at `viewer_core::StructureCut::NODES`
+/// elements with more of the page ahead.
+pub const STRUCTURE_CUT_NODES: u32 = 1 << 1;
+/// `viewer_core::StructureCut::children`: an element's `/K` held more children than were read.
+pub const STRUCTURE_CUT_CHILDREN: u32 = 1 << 2;
+/// `viewer_core::StructureCut::page_route`: a route from the page to its elements held more than
+/// was looked up.
+pub const STRUCTURE_CUT_PAGE_ROUTE: u32 = 1 << 3;
+/// `viewer_core::StructureCut::recovered`: the parent tree and the `/K` chain disagree, and the
+/// page was read from the whole tree — a recovery, not a cut.
+pub const STRUCTURE_CUT_RECOVERED: u32 = 1 << 4;
+
 /// §14.7's logical structure for every page the arrangement is showing.
 ///
 /// **Two indices, and the standard is why.** [`viewer_core::PageStructure`] carries one tree per
@@ -566,6 +581,29 @@ impl Structure {
             .get(entry)
             .map(|page| (page.page, page.nodes.len()))
             .ok_or(Status::OutOfRange)
+    }
+
+    /// Which bounds cut an entry's tree, as the `QUORRA_STRUCTURE_CUT_*` bits (ADR 8974).
+    ///
+    /// Zero is a page read whole. Each bound is this reader's and not §14.7.2's, so a page with a
+    /// bit set holds more than its nodes say, and [`STRUCTURE_CUT_RECOVERED`] is a page read from
+    /// the whole tree because its parent tree and its `/K` chain disagree.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such entry.
+    pub fn cut(&self, entry: usize) -> Result<u32, Status> {
+        let cut = self.pages.get(entry).ok_or(Status::OutOfRange)?.cut;
+        Ok([
+            (cut.depth, STRUCTURE_CUT_DEPTH),
+            (cut.nodes, STRUCTURE_CUT_NODES),
+            (cut.children, STRUCTURE_CUT_CHILDREN),
+            (cut.page_route, STRUCTURE_CUT_PAGE_ROUTE),
+            (cut.recovered, STRUCTURE_CUT_RECOVERED),
+        ]
+        .into_iter()
+        .filter(|(set, _)| *set)
+        .fold(0, |bits, (_, bit)| bits | bit))
     }
 
     /// One node, by page entry and index into that page's own list.

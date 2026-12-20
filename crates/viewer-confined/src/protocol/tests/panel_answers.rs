@@ -1296,6 +1296,14 @@ fn every_panel_answer_round_trips() {
             widgets: Vec::new(),
             tagging: viewer_core::Tagging::Reached,
             drawn: None,
+            // ADR 8974: a cut crosses with its page, every flag in its own bit.
+            cut: viewer_core::StructureCut {
+                depth: true,
+                nodes: false,
+                children: true,
+                page_route: false,
+                recovered: true,
+            },
         },
         viewer_core::PageStructure {
             page: 4,
@@ -1303,6 +1311,7 @@ fn every_panel_answer_round_trips() {
             widgets: nodes.clone(),
             tagging: viewer_core::Tagging::Untagged,
             drawn: None,
+            cut: viewer_core::StructureCut::default(),
         },
         // ADR 1393: a tagged document's page its structure reaches nothing on is empty too,
         // and has to arrive as that rather than as the untagged page above.
@@ -1312,6 +1321,13 @@ fn every_panel_answer_round_trips() {
             widgets: Vec::new(),
             tagging: viewer_core::Tagging::Unreached { marked: true },
             drawn: None,
+            cut: viewer_core::StructureCut {
+                depth: false,
+                nodes: true,
+                children: false,
+                page_route: true,
+                recovered: false,
+            },
         },
     ];
     let Reply::Accessibility(read) = round_trip(&Answer::Accessibility(pages.clone())) else {
@@ -1323,6 +1339,7 @@ fn every_panel_answer_round_trips() {
         assert_eq!(read.nodes, ours.nodes);
         assert_eq!(read.widgets, ours.widgets);
         assert_eq!(read.tagging, ours.tagging);
+        assert_eq!(read.cut, ours.cut);
     }
 
     // §12.7, and one of every control §12.7.5 defines: a host on this boundary builds the
@@ -1630,6 +1647,7 @@ fn a_language_run_a_host_could_not_slice_by_is_refused() {
             widgets: Vec::new(),
             tagging: viewer_core::Tagging::Reached,
             drawn: None,
+            cut: viewer_core::StructureCut::default(),
         }]
     };
     let reads = |pages: Vec<viewer_core::PageStructure>| {
@@ -1738,4 +1756,45 @@ fn a_printed_pages_size_crosses_and_an_impossible_one_does_not() {
             "a width of {impossible} is not a sheet's, so the window refuses it"
         );
     }
+}
+
+/// A page's cut is one byte of five flags, and a byte with a bit this side never writes is refused
+/// rather than read as a page read whole (ADR 8974).
+#[test]
+fn a_cut_with_a_bit_no_build_writes_is_refused() {
+    let page = |cut: viewer_core::StructureCut| {
+        vec![viewer_core::PageStructure {
+            page: 0,
+            nodes: Vec::new(),
+            widgets: Vec::new(),
+            tagging: viewer_core::Tagging::Unreached { marked: false },
+            drawn: None,
+            cut,
+        }]
+    };
+    let every = viewer_core::StructureCut {
+        depth: true,
+        nodes: true,
+        children: true,
+        page_route: true,
+        recovered: true,
+    };
+    let mut encoded = encode_answer(&Answer::Accessibility(page(every)), &Marks::default())
+        .expect("this answer crosses");
+    assert_eq!(
+        encoded.last(),
+        Some(&0b1_1111),
+        "the cut is the page's last byte"
+    );
+    let Ok(Reply::Accessibility(read)) = decode_answer(&encoded) else {
+        panic!("every flag at once crosses");
+    };
+    assert_eq!(read.first().map(|page| page.cut), Some(every));
+    if let Some(last) = encoded.last_mut() {
+        *last = 1 << 5;
+    }
+    assert!(
+        decode_answer(&encoded).is_err(),
+        "a sixth flag is no cut this build knows"
+    );
 }

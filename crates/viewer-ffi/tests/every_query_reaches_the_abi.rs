@@ -132,6 +132,8 @@ fn entry_points(query: &Query<'_>) -> &'static [&'static str] {
             // §14.9.2.3's changes of language inside a name and a line (ADR 8950).
             "quorra_structure_language_run",
             "quorra_structure_line_language_run",
+            // The bounds that cut a page's tree (ADR 8974).
+            "quorra_structure_cut",
         ],
         Query::Reports => &[
             "quorra_reported_pages",

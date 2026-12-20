@@ -835,6 +835,7 @@ impl ReadingAnswers {
                         widgets: structure.widgets.clone(),
                         tagging: structure.tagging,
                         drawn: structure.drawn.clone(),
+                        cut: structure.cut,
                     })
                     .collect(),
             ),

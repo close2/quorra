@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 use pdf_syntax::{Dictionary, Document, Object, ObjectId, tree};
 
 use super::{
-    Child, MAX_ANCESTRY, MAX_CHILDREN, MAX_DEPTH, MAX_OBJECT_SEARCH, OwnerSearch, Reading, Tree,
+    Child, MAX_ANCESTRY, MAX_CHILDREN, MAX_DEPTH, MAX_OBJECT_SEARCH, OwnerSearch, PageElements,
+    Reading, Tree,
 };
 
 /// Who holds the `/K` a search is reading: the root, an element with a number of its own, or an
@@ -119,32 +120,46 @@ impl Tree {
     /// the only route here that searches rather than looks up, and the clause that makes it a
     /// recovery rather than an invention is Table 368's — quoted there — so it is spent only on
     /// the pages that state such a widget.
+    ///
+    /// Each route is bounded, and this answer drops whether a bound bit; a caller that tells a
+    /// person what the page holds asks [`Self::page_elements`], which keeps it.
     #[must_use]
     pub fn elements_on_page(
         &self,
         document: &Document,
         page: &Dictionary,
     ) -> Option<BTreeSet<ObjectId>> {
+        self.page_elements(document, page)
+            .map(|found| found.elements)
+    }
+
+    /// [`Self::elements_on_page`], with whether a bound cut one of its routes short (ADR 8974).
+    #[must_use]
+    pub fn page_elements(&self, document: &Document, page: &Dictionary) -> Option<PageElements> {
         // "For a content stream containing marked-content sequences that are content items, the
         // value shall be an array of indirect references to the sequences' parent structure
         // elements."
         let key = document.get_key(page, "StructParents").as_integer()?;
         let items = self.parent_tree_array(document, key)?;
-        let mut out: BTreeSet<ObjectId> = items
-            .iter()
-            .take(MAX_CHILDREN)
-            .filter_map(Object::as_reference)
-            .collect();
+        let mut out = PageElements {
+            elements: items
+                .iter()
+                .take(MAX_CHILDREN)
+                .filter_map(Object::as_reference)
+                .collect(),
+            truncated: items.len() > MAX_CHILDREN,
+        };
         // "For an object identified as a content item by means of an object reference …, the
         // value shall be an indirect reference to the parent structure element."
         let mut visited = BTreeSet::new();
         if let Object::Array(annotations) = crate::annotation::page_annots(document, page) {
+            out.truncated |= annotations.len() > MAX_CHILDREN;
             for annotation in annotations.iter().take(MAX_CHILDREN) {
                 let resolved = document.resolve(annotation);
                 let Some(dict) = resolved.as_dict() else {
                     continue;
                 };
-                out.extend(self.object_owner(document, dict));
+                out.elements.extend(self.object_owner(document, dict));
                 // The annotation's appearance streams are the fifth route, and Table 359 is why
                 // they are one: `/StructParents` "may appear … in the stream dictionary of a form
                 // or image XObject", §12.5.5 makes an appearance stream a form `XObject`, and
@@ -160,7 +175,9 @@ impl Tree {
         // The sixth route. Its own answer is empty for every page whose widgets state the key
         // Table 359 requires, which is every page of a conforming file, so nothing is searched
         // unless the file has already contradicted itself.
-        out.extend(self.unkeyed_widget_owners(document, page).items);
+        let unkeyed = self.unkeyed_widget_owners(document, page);
+        out.elements.extend(unkeyed.items);
+        out.truncated |= unkeyed.truncated;
         Some(out)
     }
 
@@ -379,7 +396,7 @@ impl Tree {
         document: &Document,
         annotation: &Dictionary,
         visited: &mut BTreeSet<ObjectId>,
-        out: &mut BTreeSet<ObjectId>,
+        out: &mut PageElements,
     ) {
         let appearances = document.get_key(annotation, "AP");
         let Some(appearances) = appearances.as_dict() else {
@@ -391,6 +408,7 @@ impl Tree {
             match entry {
                 Object::Stream(_) => streams.push(entry),
                 Object::Dictionary(states) => {
+                    out.truncated |= states.len() > MAX_CHILDREN;
                     for (_, state) in states.iter().take(MAX_CHILDREN) {
                         streams.push(document.resolve(state));
                     }
@@ -401,7 +419,8 @@ impl Tree {
                 let Object::Stream(stream) = stream else {
                     continue;
                 };
-                out.extend(self.object_owner(document, &stream.dict));
+                out.elements
+                    .extend(self.object_owner(document, &stream.dict));
                 self.stream_owners(document, &stream.dict, out);
                 self.xobject_owners(document, &stream.dict, 1, visited, out);
             }
@@ -540,19 +559,15 @@ impl Tree {
     /// A form `XObject` carrying §14.7.5.2's second arrangement states one — the clause's own
     /// words are quoted at [`Self::elements_on_page`] — and its array names elements that are on
     /// this page and reachable no other way.
-    fn stream_owners(
-        &self,
-        document: &Document,
-        stream: &Dictionary,
-        out: &mut BTreeSet<ObjectId>,
-    ) {
+    fn stream_owners(&self, document: &Document, stream: &Dictionary, out: &mut PageElements) {
         let Some(key) = document.get_key(stream, "StructParents").as_integer() else {
             return;
         };
         let Some(items) = self.parent_tree_array(document, key) else {
             return;
         };
-        out.extend(
+        out.truncated |= items.len() > MAX_CHILDREN;
+        out.elements.extend(
             items
                 .iter()
                 .take(MAX_CHILDREN)
@@ -573,11 +588,8 @@ impl Tree {
         node: &Dictionary,
         depth: usize,
         visited: &mut BTreeSet<ObjectId>,
-        out: &mut BTreeSet<ObjectId>,
+        out: &mut PageElements,
     ) {
-        if depth >= MAX_DEPTH {
-            return;
-        }
         let resources = document.get_key(node, "Resources");
         let Some(resources) = resources.as_dict() else {
             return;
@@ -586,6 +598,13 @@ impl Tree {
         let Some(xobjects) = xobjects.as_dict() else {
             return;
         };
+        // Asked after the resources are read, so that the bound is said only where a form at
+        // that depth still names an `XObject` this walk would have entered.
+        if depth >= MAX_DEPTH {
+            out.truncated |= !xobjects.is_empty();
+            return;
+        }
+        out.truncated |= xobjects.len() > MAX_CHILDREN;
         for (_, value) in xobjects.iter().take(MAX_CHILDREN) {
             if let Some(id) = value.as_reference()
                 && !visited.insert(id)
@@ -601,7 +620,8 @@ impl Tree {
             // content item in its entirety or a container for marked-content sequences that are
             // content items, but not both." So asking for each costs one dictionary lookup and
             // the second can only answer where the first did not.
-            out.extend(self.object_owner(document, &stream.dict));
+            out.elements
+                .extend(self.object_owner(document, &stream.dict));
             self.stream_owners(document, &stream.dict, out);
             self.xobject_owners(
                 document,

@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        472,
+        473,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1247,6 +1247,31 @@ fn the_other_half_of_the_queries(expected: &mut BTreeMap<String, i64>) {
         ("QUORRA_ALIGNMENT_JUSTIFY", AlignmentKind::Justify),
     ] {
         expected.insert(name.to_owned(), kind as i64);
+    }
+    // Bits rather than an enumeration: several bounds may cut one page (ADR 8974).
+    for (name, bit) in [
+        (
+            "QUORRA_STRUCTURE_CUT_DEPTH",
+            viewer_ffi::answers::STRUCTURE_CUT_DEPTH,
+        ),
+        (
+            "QUORRA_STRUCTURE_CUT_NODES",
+            viewer_ffi::answers::STRUCTURE_CUT_NODES,
+        ),
+        (
+            "QUORRA_STRUCTURE_CUT_CHILDREN",
+            viewer_ffi::answers::STRUCTURE_CUT_CHILDREN,
+        ),
+        (
+            "QUORRA_STRUCTURE_CUT_PAGE_ROUTE",
+            viewer_ffi::answers::STRUCTURE_CUT_PAGE_ROUTE,
+        ),
+        (
+            "QUORRA_STRUCTURE_CUT_RECOVERED",
+            viewer_ffi::answers::STRUCTURE_CUT_RECOVERED,
+        ),
+    ] {
+        expected.insert(name.to_owned(), i64::from(bit));
     }
     for (name, kind) in [
         ("QUORRA_COLLECTION_DETAILS", CollectionViewKind::Details),

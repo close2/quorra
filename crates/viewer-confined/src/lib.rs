@@ -568,6 +568,8 @@ pub struct Structured {
     /// An untagged page's text in page content or article order, as
     /// [`viewer_core::PageStructure::drawn`] states it (ADRs 3993, 5214).
     pub drawn: Option<viewer_core::DrawnText>,
+    /// Which bounds cut `nodes`, as [`viewer_core::PageStructure::cut`] states them (ADR 8974).
+    pub cut: viewer_core::StructureCut,
 }
 
 /// The answer to a [`Query`], owned.

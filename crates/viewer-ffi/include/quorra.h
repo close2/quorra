@@ -654,6 +654,16 @@ extern "C" {
 #define QUORRA_ALIGNMENT_CENTER   3u
 #define QUORRA_ALIGNMENT_JUSTIFY  4u
 
+/* Which of this reader's bounds cut a page's structure, as `quorra_structure_cut` answers: zero is a
+ * page read whole. Each is ours and not §14.7.2's, so a page with a bit set holds more than its
+ * nodes say — TELL THE PERSON. RECOVERED is a recovery rather than a cut: the parent tree and the
+ * /K chain disagree, and the page was read from the whole tree (ADR 8974). */
+#define QUORRA_STRUCTURE_CUT_DEPTH       1u  /* an element 64 deep still had children */
+#define QUORRA_STRUCTURE_CUT_NODES       2u  /* the page's tree stopped at 8192 elements */
+#define QUORRA_STRUCTURE_CUT_CHILDREN    4u  /* an element's /K held more than was read */
+#define QUORRA_STRUCTURE_CUT_PAGE_ROUTE  8u  /* a route from the page to its elements, cut */
+#define QUORRA_STRUCTURE_CUT_RECOVERED  16u  /* read from the whole tree: the two chains disagree */
+
 /* Table 153's /View: how §12.3.5's collection is first presented. HIDDEN is the one value that is
  * load-bearing rather than a preference — §7.6.7's unencrypted wrapper requires it, because the
  * wrapper's own page says the payload is encrypted and a file browser over it would hide that. */
@@ -2063,6 +2073,9 @@ void    quorra_structure_free(quorra_structure *structure);
 size_t  quorra_structure_pages(const quorra_structure *structure);
 int32_t quorra_structure_page(const quorra_structure *structure, size_t entry, size_t *page,
                             size_t *nodes);
+/* QUORRA_STRUCTURE_CUT_* bits: which bounds cut this entry's tree, zero where it was read whole. A
+ * new function, so QUORRA_ABI_VERSION did not move (ADR 8974). */
+int32_t quorra_structure_cut(const quorra_structure *structure, size_t entry, uint32_t *cut);
 /* `has_parent` is false for a root. `substituted` is the one to ACT on rather than display:
  * §14.9.3 makes /Alt "a complete (or whole) word or phrase substitution for the current element"
  * and §14.9.5 says the same of /E, so an element stating one has said what to speak INSTEAD of its

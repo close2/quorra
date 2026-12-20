@@ -40,4 +40,4 @@ pub mod tree;
 pub use bridge::{Act, Bridge, Requested};
 pub use control_name::{NAME_BYTES, control_name};
 pub use reading::{Reading, Showing, republishes};
-pub use tree::{DocumentView, PageView};
+pub use tree::{DocumentView, PageNotes, PageView};

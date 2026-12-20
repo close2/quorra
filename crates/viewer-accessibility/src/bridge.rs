@@ -421,6 +421,19 @@ impl Bridge {
         view: &crate::DocumentView,
         drawn: &[Option<&viewer_core::DrawnText>],
     ) {
+        let notes: Vec<crate::PageNotes<'_>> = drawn
+            .iter()
+            .map(|drawn| crate::PageNotes {
+                drawn: *drawn,
+                ..crate::PageNotes::default()
+            })
+            .collect();
+        self.publish_noted(view, &notes);
+    }
+
+    /// [`Self::publish`], with what each page's structure answer said beside its nodes, as
+    /// [`crate::tree::build_noted`] takes it (ADRs 3993, 8974).
+    pub fn publish_noted(&mut self, view: &crate::DocumentView, notes: &[crate::PageNotes<'_>]) {
         if !self.attended() {
             self.clicks.clear();
             if let Ok(mut held) = self.current.lock() {
@@ -428,7 +441,7 @@ impl Bridge {
             }
             return;
         }
-        let update = crate::tree::build_drawn(view, drawn);
+        let update = crate::tree::build_noted(view, notes);
         self.clicks = crate::tree::click_places(view);
         if let Ok(mut held) = self.current.lock() {
             *held = Some(update.clone());
@@ -446,8 +459,8 @@ impl Bridge {
     /// [`Self::publish`] is the borrowed form underneath it and stays public for a host that has
     /// assembled the view some other way — the headless harness and this crate's own tests.
     pub fn speak(&mut self, reading: &crate::Reading) {
-        let drawn = reading.drawn();
-        reading.with_view(|view| self.publish_drawn(view, &drawn));
+        let notes = reading.notes();
+        reading.with_view(|view| self.publish_noted(view, &notes));
     }
 
     /// Tells the platform where the window is, which is what X11 needs to place a node.

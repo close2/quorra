@@ -93,6 +93,37 @@ pub unsafe extern "C" fn quorra_structure_page(
     Status::Ok.code()
 }
 
+/// Which of this reader's bounds cut an entry's tree, as `QUORRA_STRUCTURE_CUT_*` bits; zero is a
+/// page read whole (ADR 8974).
+///
+/// Each bound is this reader's and not §14.7.2's, so a page with a bit set holds more than its
+/// nodes say, and a client tells the person so; `QUORRA_STRUCTURE_CUT_RECOVERED` is a recovery,
+/// the page read from the whole tree because its two chains disagree. A new function, so
+/// `QUORRA_ABI_VERSION` does not move.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_structure_cut(
+    structure: *const Structure,
+    entry: usize,
+    cut: *mut u32,
+) -> c_int {
+    let Some(structure) = structure.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match structure.cut(entry) {
+        Ok(bits) => {
+            if let Some(cut) = cut.as_mut() {
+                *cut = bits;
+            }
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// A node's parent, §14.9.3's substitution, and Table 384's `/Scope` for a header cell.
 ///
 /// `has_parent` is false for a root. `substituted` is the one a client acts on rather than

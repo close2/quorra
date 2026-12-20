@@ -119,6 +119,12 @@
 //! draw, in the words `viewer_core::report` chose for a person — the same sentences the title bar
 //! counts and the terminal prints. They go into the tree as a [`accesskit::Role::Status`] group,
 //! which is AT-SPI's `StatusBar`: advisory, findable, and not an alert that interrupts.
+//!
+//! **A page whose structure was read in part says so in the same group** (ADR 8974). Each bound
+//! the walk applies is this reader's and not §14.7.2's, so a page read up to one is a prefix of
+//! what its author stated, and a screen reader handed the prefix alone would present it as the
+//! page. `viewer_core::PageStructure::cut` names the bound, and the group says what it cost; a
+//! disagreement between the parent tree and the `/K` chain is said as the recovery it is.
 
 use accesskit::{
     Action, Affine, Color, Node, NodeId, Rect, Role, TextAlign, TextDecorationStyle, TextDirection,
@@ -318,6 +324,21 @@ pub struct PageView<'a> {
     pub readback: pdf_model::content::Shortfall,
 }
 
+/// What a page's structure answer says beside its nodes, indexed as [`DocumentView::shown`] is.
+///
+/// Kept beside [`PageView`] rather than in it, for the reason [`build_drawn`] gives: a caller with
+/// nothing of the kind to give — a test of the structure, a host drawing the tree before the page
+/// is read — states nothing, and [`Self::default`] is that nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PageNotes<'a> {
+    /// An untagged page's text in the order the page draws it, as
+    /// `viewer_core::PageStructure::drawn` answers it (ADR 3993).
+    pub drawn: Option<&'a viewer_core::DrawnText>,
+    /// Which bounds cut the page's structure, as `viewer_core::PageStructure::cut` answers it, said
+    /// in the page's status group (ADR 8974).
+    pub cut: viewer_core::StructureCut,
+}
+
 /// Builds the whole tree, which is what an assistive technology is handed when it attaches.
 ///
 /// A full tree every time rather than a difference: `accesskit::ActivationHandler` requires one
@@ -360,6 +381,22 @@ pub fn click_places(view: &DocumentView) -> Vec<(NodeId, [f32; 4])> {
 /// about it, and `viewer_core::PageStructure::drawn` says when there is text.
 #[must_use]
 pub fn build_drawn(view: &DocumentView, drawn: &[Option<&viewer_core::DrawnText>]) -> TreeUpdate {
+    let notes: Vec<PageNotes<'_>> = drawn
+        .iter()
+        .map(|drawn| PageNotes {
+            drawn: *drawn,
+            ..PageNotes::default()
+        })
+        .collect();
+    build_noted(view, &notes)
+}
+
+/// [`build`], with what each page's structure answer said beside its nodes: an untagged page's
+/// text (ADR 3993) and the bounds that cut a tagged one's (ADR 8974).
+///
+/// `noted` is indexed as [`DocumentView::shown`] is, and a missing entry is [`PageNotes::default`].
+#[must_use]
+pub fn build_noted(view: &DocumentView, noted: &[PageNotes<'_>]) -> TreeUpdate {
     let mut nodes: Vec<(NodeId, Node)> = Vec::new();
     let mut children: Vec<NodeId> = Vec::new();
 
@@ -381,7 +418,8 @@ pub fn build_drawn(view: &DocumentView, drawn: &[Option<&viewer_core::DrawnText>
         });
         let before = nodes.len();
         let mut allocated: u64 = 0;
-        let text = drawn.get(slot).copied().flatten();
+        let note = noted.get(slot).copied().unwrap_or_default();
+        let text = note.drawn;
         let roots = elements(shown, text, band, &mut nodes, &mut allocated);
         // §14.8.2.5's order as somewhere a caret may be *put*, which is the other half of the
         // interface ADR 0394 gave this node: `accesskit_atspi_common`'s `set_caret_offset` and
@@ -413,10 +451,14 @@ pub fn build_drawn(view: &DocumentView, drawn: &[Option<&viewer_core::DrawnText>
             .fold(replaced, usize::saturating_add);
         nodes.push((band.page(), page));
         children.push(band.page());
-        if !shown.reports.is_empty() || !shown.readback.is_whole() || replaced > 0 {
+        if !shown.reports.is_empty()
+            || !shown.readback.is_whole()
+            || replaced > 0
+            || !note.cut.is_whole()
+        {
             children.push(band.status());
             let said = nodes.len();
-            let mut status = reports(shown, band, &mut nodes, replaced);
+            let mut status = reports(shown, band, &mut nodes, replaced, note.cut);
             for (_, item) in nodes.iter_mut().skip(said) {
                 bus_safe(item);
             }
@@ -1652,8 +1694,15 @@ fn say(node: &mut Node, text: &str) {
 /// loses instead: characters missing from what this page can be read as.
 ///
 /// `replaced` is how many NULs [`bus_safe`] took out of what the page's nodes carry, said as one
-/// more item where there were any.
-fn reports(view: &PageView, band: Band, out: &mut Vec<(NodeId, Node)>, replaced: usize) -> Node {
+/// more item where there were any; `cut` is each bound that cut the page's structure, one item per
+/// bound, in [`cut_notes`]'s words.
+fn reports(
+    view: &PageView,
+    band: Band,
+    out: &mut Vec<(NodeId, Node)>,
+    replaced: usize,
+    cut: viewer_core::StructureCut,
+) -> Node {
     let mut children = Vec::new();
     let mut said = 0_usize;
     for note in view.reports {
@@ -1677,6 +1726,11 @@ fn reports(view: &PageView, band: Band, out: &mut Vec<(NodeId, Node)>, replaced:
         );
         children.push(push_report(out, band, &mut said, item));
     }
+    for note in cut_notes(cut) {
+        let mut item = Node::new(Role::Label);
+        say(&mut item, &note);
+        children.push(push_report(out, band, &mut said, item));
+    }
     let mut group = Node::new(Role::Status);
     group.set_label(format!(
         "{said} thing(s) on this page were not drawn or could not be read as the document \
@@ -1684,6 +1738,53 @@ fn reports(view: &PageView, band: Band, out: &mut Vec<(NodeId, Node)>, replaced:
     ));
     group.set_children(children);
     group
+}
+
+/// One sentence per bound that cut a page's structure, in the program's words (ADR 8974).
+///
+/// Each says what the person is missing and why, because "the structure was truncated" tells a
+/// listener nothing they can act on: that the page holds more than they will hear, and where the
+/// reading stopped. The recovery is worded as one — the page *was* read, from the whole tree, and
+/// the sentence says the document disagreed with itself rather than that something was refused.
+fn cut_notes(cut: viewer_core::StructureCut) -> Vec<String> {
+    let mut notes = Vec::new();
+    if cut.depth {
+        notes.push(format!(
+            "this page's structure is nested more than {} levels deep, and what lies below that \
+             depth was not read",
+            viewer_core::StructureCut::DEPTH
+        ));
+    }
+    if cut.nodes {
+        notes.push(format!(
+            "this page's structure holds more than {} elements, and only the first {} in reading \
+             order were read",
+            viewer_core::StructureCut::NODES,
+            viewer_core::StructureCut::NODES
+        ));
+    }
+    if cut.children {
+        notes.push(
+            "an element on this page holds more children than this reader reads from one \
+             element, and the ones after them were not read"
+                .to_owned(),
+        );
+    }
+    if cut.page_route {
+        notes.push(
+            "the document lists more of this page's content than this reader looks up, so some \
+             of the page's structure may not have been found"
+                .to_owned(),
+        );
+    }
+    if cut.recovered {
+        notes.push(
+            "this page's structure was read from the whole structure tree: the document's parent \
+             tree and its tree of elements disagree about where this page's elements are"
+                .to_owned(),
+        );
+    }
+    notes
 }
 
 /// Makes every string `node` carries one the accessibility bus can carry, and answers how many

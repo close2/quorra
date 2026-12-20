@@ -91,6 +91,8 @@ struct PageReading {
     /// An untagged page's text in page content or article order, as
     /// `viewer_core::PageStructure::drawn` answers it (ADR 3993).
     drawn: Option<viewer_core::DrawnText>,
+    /// Which bounds cut `nodes`, as `viewer_core::PageStructure::cut` answers it (ADR 8974).
+    cut: viewer_core::StructureCut,
     /// What the page could not draw.
     reports: Vec<String>,
     /// §9.10.2's count of codes nothing could name.
@@ -178,6 +180,7 @@ impl Reading {
                 widgets: structure.widgets,
                 tagging: structure.tagging,
                 drawn: structure.drawn,
+                cut: structure.cut,
             })
             .collect();
         Self {
@@ -249,6 +252,19 @@ impl Reading {
     #[must_use]
     pub fn drawn(&self) -> Vec<Option<&viewer_core::DrawnText>> {
         self.shown.iter().map(|page| page.drawn.as_ref()).collect()
+    }
+
+    /// What each shown page's structure answer said beside its nodes, indexed as the view's pages
+    /// are, for [`crate::tree::build_noted`] (ADRs 3993, 8974).
+    #[must_use]
+    pub fn notes(&self) -> Vec<crate::PageNotes<'_>> {
+        self.shown
+            .iter()
+            .map(|page| crate::PageNotes {
+                drawn: page.drawn.as_ref(),
+                cut: page.cut,
+            })
+            .collect()
     }
 
     /// The borrowed view [`crate::tree::build`] takes, assembled from what this owns.

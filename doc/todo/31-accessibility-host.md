@@ -100,10 +100,6 @@ Ranked by what a reader meets; none of it is a clause this tree has not read.
 - **An element with text of its own and structure elements below it publishes its lines before its
   children**, because the flat answer does not record where its own content items sat among them.
   Unmeasured.
-- **An answer cut at [`MAX_NODES`] does not say it was cut.** No page of any tagged document this
-  project holds reaches the bound, and the census counts it. A flag on the answer and a wire field
-  beside it would carry it, as `pdf_model::structure::Reading::truncated` already does one crate
-  down.
 - **A `/StructParents` array shorter than the page's sequences loses what it does not name.** The
   census cannot see this case, and no witness is known.
 - **One recovery is an inference and nothing says so.** Where a page's own stream holds no

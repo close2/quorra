@@ -2224,3 +2224,61 @@ fn an_annotation_elements_click_place_is_the_annotations_own() {
         "the node the place is keyed by is the link's"
     );
 }
+
+/// A page whose structure a bound cut says so in its status group, one item per bound, and a
+/// disagreement between the two chains is said as a recovery (ADR 8974).
+#[test]
+fn a_page_read_in_part_says_where_it_was_cut() {
+    let nodes = [element(None, "P", "the first of many paragraphs")];
+    let noted = [tree::PageNotes {
+        drawn: None,
+        cut: viewer_core::StructureCut {
+            nodes: true,
+            recovered: true,
+            ..viewer_core::StructureCut::default()
+        },
+    }];
+    let update = tree::build_noted(
+        &DocumentView {
+            window: "a window",
+            document: "a document",
+            pages: 3,
+            viewport: (800.0, 1000.0),
+            origin: (0.0, 0.0),
+            shown: &[view(&nodes, &[])],
+        },
+        &noted,
+    );
+    let status = node(&update, NodeId(3));
+    assert_eq!(status.role(), Role::Status);
+    assert_eq!(status.children().len(), 2, "one item per bound that bit");
+    let cut = node(&update, NodeId(1_000_000))
+        .value()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(cut.contains("8192"), "the bound is named: {cut}");
+    assert!(cut.contains("only the first"), "{cut}");
+    let recovered = node(&update, NodeId(1_000_001))
+        .value()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(recovered.contains("disagree"), "{recovered}");
+    assert!(
+        !recovered.contains("not read"),
+        "a recovery is not worded as a refusal: {recovered}"
+    );
+
+    // A page read whole grows no such group.
+    let whole = tree::build_noted(
+        &DocumentView {
+            window: "a window",
+            document: "a document",
+            pages: 3,
+            viewport: (800.0, 1000.0),
+            origin: (0.0, 0.0),
+            shown: &[view(&nodes, &[])],
+        },
+        &[tree::PageNotes::default()],
+    );
+    assert!(whole.nodes.iter().all(|(id, _)| *id != NodeId(3)));
+}

@@ -13,7 +13,9 @@ use super::measurement::{decode_located, decode_traced, encode_located, encode_t
 use super::payload::{
     HeldLists, decode_list_payload, decode_raster_payload, decode_window_payload,
 };
-use super::view_fields::{decode_viewing, encode_viewing, tagging_code, tagging_of};
+use super::view_fields::{
+    cut_code, cut_of, decode_viewing, encode_viewing, tagging_code, tagging_of,
+};
 use super::wire::{Reader, Writer, read_quads};
 use super::{PAYLOAD_LIST, PAYLOAD_RASTER, PAYLOAD_WINDOW};
 use super::{display_list, panels};
@@ -393,6 +395,7 @@ pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8
                 panels::encode_accessibility(&mut writer, &page.widgets);
                 writer.u8(tagging_code(page.tagging));
                 panels::encode_drawn(&mut writer, page.drawn.as_ref());
+                writer.u8(cut_code(page.cut));
             }
         }
         Answer::Outline(outline) => {
@@ -790,6 +793,7 @@ pub(crate) fn decode_answer_reusing(
                 widgets: panels::decode_accessibility(reader)?,
                 tagging: tagging_of(reader.u8("which of four answers a page's structure is")?)?,
                 drawn: panels::decode_drawn(reader)?,
+                cut: cut_of(reader.u8("which bounds cut a page's structure")?)?,
             })
         })?),
         value => {

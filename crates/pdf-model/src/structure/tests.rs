@@ -3468,3 +3468,47 @@ fn a_text_strings_escapes_override_the_documents_language_from_where_they_stand(
     );
     assert_eq!(super::language_runs(None, Vec::new()), escapes(&[]));
 }
+
+/// A bound that cuts a reading says so (ADR 8974). §14.7.2 sets no limit on an element's fan-out
+/// and §14.7.5.4 none on a parent tree array's length, so an element whose `/K` holds one more
+/// child than `MAX_CHILDREN`, on a page whose array names one more element than that, is read as
+/// a prefix — and each answer says it is one.
+#[test]
+fn a_fan_out_past_the_bound_is_said_rather_than_dropped() {
+    let wide = super::MAX_CHILDREN.saturating_add(1);
+    let element = format!(
+        "<< /Type /StructElem /S /P /P 4 0 R /Pg 3 0 R /K [{}] >>",
+        vec!["0"; wide].join(" ")
+    );
+    let parent_tree = format!("<< /Nums [0 [{}]] >>", vec!["5 0 R"; wide].join(" "));
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /StructParents 0 >>",
+        "<< /Type /StructTreeRoot /K [5 0 R] /ParentTree 6 0 R >>",
+        &element,
+        &parent_tree,
+    ]);
+    let tree = Tree::of(&doc).expect("a structure tree root");
+    let page = crate::page::Pages::new(&doc).get(0).expect("page one");
+
+    let paragraph = doc.get(pdf_syntax::ObjectId {
+        number: 5,
+        generation: 0,
+    });
+    let children = tree.identified_children_reading(&doc, paragraph.as_dict());
+    assert_eq!(children.items.len(), super::MAX_CHILDREN);
+    assert!(children.truncated, "the 65 537th child is said to be cut");
+    let found = tree
+        .page_elements(&doc, &page.dict)
+        .expect("the page states `/StructParents`");
+    assert!(
+        found.truncated,
+        "the array past the bound is said to be cut"
+    );
+
+    // The positive control: the root's one child is the whole of its `/K`, and says nothing.
+    let root = tree.identified_children_reading(&doc, None);
+    assert_eq!(root.items.len(), 1);
+    assert!(!root.truncated);
+}

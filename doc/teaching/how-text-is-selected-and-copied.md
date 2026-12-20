@@ -467,6 +467,10 @@ form, image or annotation it skipped — is not in the tree at all, its descenda
 (`crates/viewer-core/src/accessibility.rs::withhold_hidden`, ADRs 7189, 7213 and 7286); turning the
 layer on brings it back. An annotation a person deleted is withheld the same way, its object reference
 being what the save takes out of the element (`crates/viewer-core/src/viewer/accessibility.rs`, ADR 8165).
+The walk is bounded, and §14.7.2 bounds nothing, so a page whose structure was read only up to one of
+this reader's bounds — its depth, its node count, an element's fan-out, a route from the page to its
+elements — or from the whole tree, because the parent tree and the `/K` chain disagree, says which in
+`PageStructure::cut`, and the page's status group tells the person (ADR 8974).
 
 ```mermaid
 flowchart TD
@@ -498,7 +502,7 @@ flowchart TD
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
 `crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430 and ADR 8950. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950 and ADR 8974. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

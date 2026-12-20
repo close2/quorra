@@ -362,6 +362,18 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
         !said.contains("language run past the last node ANSWERED"),
         "a node past the last answered a language run:\n{said}"
     );
+    // `quorra_structure_cut` (ADR 8974) reached from C: answered for each entry, refused past the
+    // last.
+    if said.contains("page(s) of structure") {
+        assert!(
+            said.contains("cut answered") && said.contains("cut past the last entry refused"),
+            "no page of structure was asked what cut it:\n{said}"
+        );
+    }
+    assert!(
+        !said.contains("cut REFUSED") && !said.contains("cut past the last entry ANSWERED"),
+        "the cut was refused for an entry, or answered past the last:\n{said}"
+    );
 }
 
 /// The numbers the C program printed, checked here rather than in the C.

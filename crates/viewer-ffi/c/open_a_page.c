@@ -478,6 +478,15 @@ static void exercise_the_other_half(quorra_viewer *viewer)
                            QUORRA_OUT_OF_RANGE
                        ? "refused"
                        : "ANSWERED");
+            /* Which bounds cut this page's tree, which a client tells the person (ADR 8974); an
+             * entry past the last is refused. */
+            uint32_t cut = 0;
+            int32_t asked = quorra_structure_cut(structure, entry, &cut);
+            printf(", cut %s (0x%x), cut past the last entry %s",
+                   asked == QUORRA_OK ? "answered" : "REFUSED", (unsigned) cut,
+                   quorra_structure_cut(structure, pages, NULL) == QUORRA_OUT_OF_RANGE
+                       ? "refused"
+                       : "ANSWERED");
             printf("\n");
         }
         quorra_structure_free(structure);

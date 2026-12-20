@@ -139,7 +139,8 @@ pub use pdf_model::view::Entered;
 pub use pdf_syntax::HandlerCipher;
 pub use query::{
     Answer, FormField, FormWidget, FrameView, Holding, Layer, PageGeometry, PageReadback,
-    PageReports, PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, Tagging,
+    PageReports, PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, StructureCut,
+    Tagging,
 };
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;

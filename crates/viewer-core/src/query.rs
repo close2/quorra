@@ -1019,6 +1019,69 @@ pub struct PageStructure {
     ///
     /// `None` also on a page not yet interpreted, whose text is not known yet.
     pub drawn: Option<crate::DrawnText>,
+    /// Which of this reader's bounds cut [`Self::nodes`] short, and whether the page's own route
+    /// to its elements was replaced by the whole tree's (ADR 8974).
+    ///
+    /// Beside [`Self::tagging`] rather than inside it, because a cut is said of any answer that
+    /// walked a tree: a walk the bound stopped among another page's elements kept nothing of this
+    /// one, and is [`Tagging::Unreached`] with a cut, not a page the structure leaves out.
+    pub cut: StructureCut,
+}
+
+/// What stopped or replaced the reading of one page's structure, as [`PageStructure::cut`] says.
+///
+/// **A bound that cuts the answer is part of the answer.** §14.7.2 sets no limit on a tree's depth
+/// or an element's fan-out, so each bound below is this reader's and not the standard's, and a
+/// page read up to one of them is a prefix of what the author stated. A screen reader told only
+/// the prefix cannot tell it from the whole, so each bound that bit is said: what was cut, by which
+/// bound. Every field `false` — [`Self::default`] — is a page read whole. ADR 8974.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "five independent facts about one reading, any of which may hold together; an enum \
+              would answer one and a bit set would be this struct with its names taken off"
+)]
+pub struct StructureCut {
+    /// An element nested [`Self::DEPTH`] deep still had children, and they were not read.
+    pub depth: bool,
+    /// The walk reached [`Self::NODES`] elements with more of the page's subtree ahead.
+    pub nodes: bool,
+    /// An element's `/K` held more children than `pdf_model`'s reader reads from one array, and
+    /// the rest were not read.
+    pub children: bool,
+    /// One of §14.7.5.4's routes from the page to its elements — the parent tree's array, the
+    /// page's annotations, its forms' resources — held more than the reader takes, so an element
+    /// the page names may not have been looked for.
+    pub page_route: bool,
+    /// **A recovery rather than a cut**: the parent tree named an element the `/K` chain from the
+    /// root did not lead to, so the two statements a document makes about its tree disagree, and
+    /// the page was read from the whole tree instead of from its own subtree.
+    pub recovered: bool,
+}
+
+impl StructureCut {
+    /// How deep a page's structure is walked, which [`Self::depth`] names.
+    pub const DEPTH: usize = crate::accessibility::MAX_DEPTH;
+    /// How many elements one page's answer holds, which [`Self::nodes`] names.
+    pub const NODES: usize = crate::accessibility::MAX_NODES;
+
+    /// Whether no bound bit and nothing was recovered: the page was read whole.
+    #[must_use]
+    pub const fn is_whole(self) -> bool {
+        !(self.depth || self.nodes || self.children || self.page_route || self.recovered)
+    }
+
+    /// Both readings' cuts, as one: what either was cut by.
+    #[must_use]
+    pub const fn with(self, other: Self) -> Self {
+        Self {
+            depth: self.depth || other.depth,
+            nodes: self.nodes || other.nodes,
+            children: self.children || other.children,
+            page_route: self.page_route || other.page_route,
+            recovered: self.recovered || other.recovered,
+        }
+    }
 }
 
 /// What a document's logical structure says about one page, as [`PageStructure::tagging`] answers.

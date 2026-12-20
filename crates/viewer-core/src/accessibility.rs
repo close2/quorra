@@ -82,13 +82,13 @@ use pdf_syntax::{Dictionary, Document, ObjectId};
 /// A tree deeper than this is hostile rather than merely complex — §14.7.2 puts no bound on
 /// nesting and a file can state a cycle through `/K` that no `/Type` distinguishes from a deep
 /// tree. The same reasoning and the same order of magnitude as `pdf-model`'s own bounds.
-const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// How many nodes one page's tree may hold.
 ///
 /// A bound on the *answer* rather than on the document: a host asks this question when a screen
 /// reader attaches, and a page that produced a million nodes would stall it.
-const MAX_NODES: usize = 8192;
+pub(crate) const MAX_NODES: usize = 8192;
 
 /// Where a `TH` or `TD` sits in its table, which is what §14.8.5.4.5 adjusts its rectangle by.
 ///
@@ -1183,22 +1183,28 @@ pub(crate) fn nodes(
     document: &Document,
     page: ObjectId,
     default_language: Option<&str>,
-) -> Vec<(Option<usize>, Gathered)> {
+) -> (Vec<(Option<usize>, Gathered)>, crate::StructureCut) {
     let Some(tree) = Tree::of(document) else {
-        return Vec::new();
+        return (Vec::new(), crate::StructureCut::default());
     };
     // §14.7.5.4's parent tree: which elements this page's content items name, and what is above
     // them. `None` where the page has not said — Table 359 requires `/StructParents` of "all
     // content streams containing marked-content sequences that are structural content items", so
     // a page lacking one has left the question unanswered and the whole tree is what is left.
-    let owners = document
+    let found = document
         .get(page)
         .as_dict()
-        .and_then(|dict| tree.elements_on_page(document, dict));
+        .and_then(|dict| tree.page_elements(document, dict));
+    let route_cut = found.as_ref().is_some_and(|found| found.truncated);
+    let owners = found.map(|found| found.elements);
     let within = owners
         .as_ref()
         .map(|owners| tree.ancestry(document, owners));
     let gathering = gather(document, &tree, page, default_language, within.as_ref());
+    let route = crate::StructureCut {
+        page_route: route_cut,
+        ..crate::StructureCut::default()
+    };
     // The two chains a document states are `/K` downwards and `/P` upwards, and nothing checks
     // that they agree. Where they do not, an element the parent tree named is not where its own
     // ancestry says it is, and the walk above stepped over it — so the walk that needs no
@@ -1211,13 +1217,20 @@ pub(crate) fn nodes(
     let agreed = owners
         .as_ref()
         .is_none_or(|owners| owners.iter().all(|id| gathering.reached.contains(id)));
-    if !agreed && !gathering.bounded {
-        return gather(document, &tree, page, default_language, None).nodes;
+    if !agreed && !gathering.cut.nodes {
+        // The recovery is said as one, beside whatever bounds the whole-tree walk met in turn
+        // (ADR 8974): a person told only the answer could not know it came from the other chain.
+        let whole = gather(document, &tree, page, default_language, None);
+        let recovered = crate::StructureCut {
+            recovered: true,
+            ..crate::StructureCut::default()
+        };
+        return (whole.nodes, whole.cut.with(route).with(recovered));
     }
-    gathering.nodes
+    (gathering.nodes, gathering.cut.with(route))
 }
 
-/// One walk's result: what it gathered, which elements it reached, and whether it ran out of room.
+/// One walk's result: what it gathered, which elements it reached, and which bounds cut it.
 struct Gathering {
     /// The page's elements, pruned and parent-first.
     nodes: Vec<(Option<usize>, Gathered)>,
@@ -1226,12 +1239,13 @@ struct Gathering {
     /// What [`nodes`] checks §14.7.5.4's answer against: an element the parent tree named and this
     /// set does not hold is one the walk did not reach.
     reached: BTreeSet<ObjectId>,
-    /// Whether [`MAX_NODES`] stopped the walk before the tree ran out.
+    /// Which bounds stopped the walk before the tree ran out, as [`crate::PageStructure::cut`]
+    /// tells them.
     ///
     /// Not derivable from [`Self::nodes`], which is what makes it a field: pruning happens after
-    /// the bound, so a walk that gathered 8192 elements of another page's and kept none of them
+    /// the bounds, so a walk that gathered 8192 elements of another page's and kept none of them
     /// answers with an empty list that looks exactly like a page with no structure.
-    bounded: bool,
+    cut: crate::StructureCut,
 }
 
 /// One walk of the tree, pruned to `within` where the page's own subtree is known.
@@ -1252,6 +1266,7 @@ fn gather(
     // §14.8.5.5's lists, for the same reason the tables are kept: which list a continuing one
     // continues is a fact about the walk rather than about the element.
     let mut lists: Vec<ListEntry> = Vec::new();
+    let mut cut = crate::StructureCut::default();
     walk(
         document,
         tree,
@@ -1265,6 +1280,7 @@ fn gather(
         &mut tables,
         &mut lists,
         &mut reached,
+        &mut cut,
         &mut out,
     );
     // §14.8.4.8.3's headers, once the whole tree has been seen — see `Gathered::headers`.
@@ -1279,12 +1295,10 @@ fn gather(
             entry.continued_from = Some(predecessor);
         }
     }
-    // The bound, read before the pruning throws away the only evidence that it was reached.
-    let bounded = out.len() >= MAX_NODES;
     Gathering {
         nodes: prune(out, |entry| !entry.items.is_empty() || entry.on_page),
         reached,
-        bounded,
+        cut,
     }
 }
 
@@ -1504,12 +1518,19 @@ fn walk(
     tables: &mut TableStack,
     lists: &mut Vec<ListEntry>,
     reached: &mut BTreeSet<ObjectId>,
+    cut: &mut crate::StructureCut,
     out: &mut Vec<(Option<usize>, Gathered)>,
 ) {
-    if depth >= MAX_DEPTH || out.len() >= MAX_NODES {
+    let children = tree.identified_children_reading(document, element);
+    // Each bound is said where it bites, and only there (ADR 8974): the depth where an element
+    // past it still has children, the node count where an element of the page's subtree is
+    // still ahead, and `pdf-model`'s fan-out where an element's `/K` held more than it read.
+    if depth >= MAX_DEPTH {
+        cut.depth |= !children.items.is_empty();
         return;
     }
-    for (child, id) in tree.identified_children(document, element) {
+    cut.children |= children.truncated;
+    for (child, id) in children.items {
         match child {
             Child::Element(dict) => {
                 // Table 355 makes `/P` an indirect reference, so every element the parent tree
@@ -1524,6 +1545,10 @@ fn walk(
                 // An element reached a second time is not entered again: §14.7.2 makes the
                 // hierarchy a tree, and a file that names one element from many parents would
                 // otherwise have it expanded once per path (review 2497, D02; ADR 4461).
+                if out.len() >= MAX_NODES {
+                    cut.nodes = true;
+                    return;
+                }
                 if let Some(id) = id
                     && !reached.insert(id)
                 {
@@ -1690,6 +1715,7 @@ fn walk(
                     tables,
                     lists,
                     reached,
+                    cut,
                     out,
                 );
             }

@@ -641,13 +641,33 @@ impl Tree {
     /// It is public because a second walk needs the same fact for a different reason: a caller
     /// that already knows *which* elements a page reaches — [`Self::elements_on_page`] — has to
     /// recognise them among their siblings, and a dictionary is not an identity.
+    ///
+    /// A `/K` longer than `MAX_CHILDREN` answers its first `MAX_CHILDREN` children here and says
+    /// nothing of the rest; a caller that hands what it read on to a person asks
+    /// [`Self::identified_children_reading`], which says so.
     #[must_use]
     pub fn identified_children(
         &self,
         document: &Document,
         element: Option<&Dictionary>,
     ) -> Vec<(Child, Option<ObjectId>)> {
-        self.bounded_children(document, element).0
+        self.identified_children_reading(document, element).items
+    }
+
+    /// [`Self::identified_children`], with whether `MAX_CHILDREN` cut the `/K` array short as
+    /// [`Reading::truncated`].
+    ///
+    /// §14.7.2 sets no limit on an element's fan-out, so children read up to this reader's bound
+    /// are a prefix of the element's content; a consumer that tells a person what a page holds,
+    /// as an accessibility answer does, has to be able to tell them it holds more (ADR 8974).
+    #[must_use]
+    pub fn identified_children_reading(
+        &self,
+        document: &Document,
+        element: Option<&Dictionary>,
+    ) -> Reading<(Child, Option<ObjectId>)> {
+        let (items, truncated) = self.bounded_children(document, element);
+        Reading { items, truncated }
     }
 
     /// [`Self::identified_children`], and whether `MAX_CHILDREN` cut the `/K` array short.
@@ -748,10 +768,29 @@ pub(crate) struct OwnerSearch<'a> {
 pub struct Reading<T> {
     /// What was read, in the tree's own order.
     pub items: Vec<T>,
-    /// Whether `MAX_ELEMENTS` stopped the read before the tree ran out.
+    /// Whether a bound of this reader stopped the read before the tree ran out.
     ///
-    /// `false` for every document in reach of this project — ISO 32000-2's tree is the largest
-    /// it owns and is an order of magnitude below the bound.
+    /// The bound is the answering function's own, and each names it: `MAX_ELEMENTS` for a
+    /// [`Tree::walk`], `MAX_CHILDREN` for one element's `/K` in
+    /// [`Tree::identified_children_reading`], `MAX_OBJECT_SEARCH` for
+    /// [`Tree::unkeyed_widget_owners`]. A walk's is `false` for every document in reach of this
+    /// project — ISO 32000-2's tree is the largest it owns and is an order of magnitude below it.
+    pub truncated: bool,
+}
+
+/// [`Tree::page_elements`]'s answer: the elements a page may reach, and whether a bound cut the
+/// search for them short.
+///
+/// A set rather than a [`Reading`] because the answer's whole content is identity and its order is
+/// none of the tree's; the flag is the same flag. `truncated` is `true` where a parent tree array,
+/// a page's `/Annots`, an appearance's states or a resource dictionary's `/XObject` held more
+/// entries than `MAX_CHILDREN`, where forms nested past `MAX_DEPTH` still named forms, or where
+/// [`Tree::unkeyed_widget_owners`] ran out of its search (ADR 8974).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageElements {
+    /// Every element §14.7.5.4's routes name for the page.
+    pub elements: BTreeSet<ObjectId>,
+    /// Whether a bound stopped one of those routes before it ran out.
     pub truncated: bool,
 }
 
