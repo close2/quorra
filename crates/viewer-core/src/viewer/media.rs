@@ -471,6 +471,11 @@ fn wrapped(
 /// list holds, and a click on an annotation carrying files — §12.5.6.15's file attachment, an
 /// `/AF`, §13.7.2.3.2's rich media assets (ADR 2399). Every route owes the same three statements,
 /// which is why this is one function rather than several that drifted.
+///
+/// [`Handed::Withheld`] where the stream refused because the document opened without the key its
+/// crypt filter wants (§7.6.6's `EFOpen`): nothing is said, because the caller asks for the
+/// credential instead, or says [`undecodable`] where it cannot hold the file for the answer.
+#[must_use]
 pub(super) fn hand_over(
     id: DocumentId,
     asked: Extraction,
@@ -478,21 +483,22 @@ pub(super) fn hand_over(
     file: &pdf_model::attachment::Attachment,
     fragment: Option<String>,
     events: &mut Vec<Event>,
-) {
+) -> Handed {
     let name = file.file_name.clone().unwrap_or_else(|| file.name.clone());
     // Trap 5 on the one path where a *stream* can refuse: §7.6.6 makes a crypt filter's absent
     // key the stream's answer rather than the file's, and two of the corpus's twenty-three
     // attachments are exactly that. A silent empty file would be worse than none.
-    let Ok(decoded) = document.decoded_stream_data_reported(&file.stream) else {
-        events.push(Event::Reported {
-            document: id,
-            page: None,
-            notes: vec![format!(
-                "the embedded file {name:?} states a filter or an encryption this program cannot \
-                 undo"
-            )],
-        });
-        return;
+    let decoded = match document.decoded_stream_data_reported(&file.stream) {
+        Ok(decoded) => decoded,
+        Err(refusal) => {
+            if refusal == pdf_syntax::StreamRefusal::DecryptionFailed
+                && let Some(credential) = document.key_withheld()
+            {
+                return Handed::Withheld(credential);
+            }
+            events.push(undecodable(id, file));
+            return Handed::Done;
+        }
     };
     // A decode that stopped short, or whose filter reported an error over what it gave, is said
     // beside the bytes rather than handed over as the whole file (§7.11.4's file is the stream's
@@ -532,4 +538,27 @@ pub(super) fn hand_over(
         // §O.2.1's remaining parameters, for the one caller that has a URI behind it.
         fragment,
     });
+    Handed::Done
+}
+
+/// What [`hand_over`] did with one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Handed {
+    /// The bytes went to the host, or why not was said.
+    Done,
+    /// Nothing was handed over or said: the stream is under a crypt filter whose key the
+    /// document opened without, and this is the credential that authorizes it.
+    Withheld(pdf_syntax::Credential),
+}
+
+/// The sentence for an embedded file whose stream this program cannot decode.
+pub(super) fn undecodable(id: DocumentId, file: &pdf_model::attachment::Attachment) -> Event {
+    let name = file.file_name.as_ref().unwrap_or(&file.name);
+    Event::Reported {
+        document: id,
+        page: None,
+        notes: vec![format!(
+            "the embedded file {name:?} states a filter or an encryption this program cannot undo"
+        )],
+    }
 }

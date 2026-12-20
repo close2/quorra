@@ -238,7 +238,7 @@ impl Encryption {
             _ => None,
         };
         Ok(Self {
-            authenticated: !key.is_empty(),
+            withheld: key.is_empty().then_some(super::Credential::Recipient),
             key,
             string_key,
             stream,

@@ -315,6 +315,14 @@ pub(crate) struct Open {
     /// (`viewer::editing::ask`, ADR 8416). `Command::Answer` takes it, and a `no` drops it without
     /// a word.
     pub(crate) asking: Option<Held>,
+    /// The embedded files a person reached whose crypt filter wants a key this document opened
+    /// without (ISO 32000-2 §7.6.6 Table 25's `EFOpen`), held while the credential is asked for.
+    ///
+    /// Several at once, because one click can carry several files and one answer authorizes the
+    /// filter for all of them; one prompt stands for the lot. `Command::Open` under this name with
+    /// the credential takes them, and a reopen without one drops them with the document it
+    /// replaces (`viewer::authorizing`).
+    pub(crate) authorizing: Vec<Withheld>,
     /// Which signature's signed revision this document is, where it was opened as one, in the
     /// sentence [`crate::Query::Signatures`] names it with (`doc/questions/A1198`, ADR 3992).
     ///
@@ -1002,6 +1010,24 @@ impl PartialEq for HeldCopy {
     }
 }
 
+/// An embedded file a person reached whose stream refused for want of a key the document opened
+/// without, found again by the route that reached it once the key is authorized.
+///
+/// The name and the route rather than the file itself, because the file's stream is the keyless
+/// document's — empty where its decryption failed — and the file that is handed over is the one
+/// the authorized document holds under the same name.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Withheld {
+    /// [`pdf_model::attachment::Attachment::name`], the key the file was found under.
+    pub(crate) name: String,
+    /// Which act reached it, handed over unchanged with the file.
+    pub(crate) asked: crate::Extraction,
+    /// §O.2.1's remaining parameters, where a URI named the file.
+    pub(crate) fragment: Option<String>,
+    /// The annotation whose click carried it, or `None` for the document's list of files.
+    pub(crate) carried_by: Option<ObjectId>,
+}
+
 /// An operation held for `Command::Answer`, which is the *ask* level's whole state.
 ///
 /// Resolved before it is held, both ways round, for [`Done`]'s reason: what goes ahead on a `yes`
@@ -1475,6 +1501,7 @@ impl Open {
             opening: None,
             threading: None,
             asking: None,
+            authorizing: Vec::new(),
             signed_view: None,
             printing: None,
             restrictions: crate::RestrictionOverride::NONE,

@@ -576,6 +576,18 @@ impl CpuRasterizer {
         let transparent = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
         let mut group_alpha =
             (group.blend != pdf_render::BlendMode::Normal).then(|| transparent.clone());
+        // The per-element scratches, made once for the group and put back after each element
+        // over the rows it touched, which `knockout_average` reports: outside them each already
+        // holds what a fresh copy would, so the next element starts from exactly the buffer a
+        // new one would give it. Made fresh per element they cost three surface-sized
+        // allocations and copies an element: `examples/knockout_elements --once` (500 elements of
+        // 10 by 10 at 1600 by 1000, one draw under Normal and one under Multiply, release) counted
+        // 42.85 G instructions under callgrind that way and 24.72 G this way, to the same digests
+        // (ADR 9024). The cost is one restore of the rows an element touched; the average still
+        // reads the band once an element, which the blit bound charges.
+        let mut composed = backdrop.clone();
+        let mut stated = transparent.clone();
+        let mut alone = group_alpha.as_ref().map(|_| transparent.clone());
         for element in group.commands {
             let Command::Shaped { object, shape } = element else {
                 return Err(CpuRasterError::UnsupportedCommand(
@@ -584,8 +596,7 @@ impl CpuRasterizer {
                         .to_owned(),
                 ));
             };
-            // Stage a): the element against the initial backdrop, in a scratch of its own.
-            let mut composed = backdrop.clone();
+            // Stage a): the element against the initial backdrop, in the scratch.
             self.encode(
                 &mut composed.as_mut(),
                 list,
@@ -596,7 +607,6 @@ impl CpuRasterizer {
                 Compose::Over,
             )?;
             // §11.6.4.2's shape, drawn onto transparency so its alpha *is* the shape.
-            let mut stated = crate::buffer::pixmap(surface.width(), surface.rows.height)?;
             self.encode(
                 &mut stated.as_mut(),
                 list,
@@ -606,10 +616,9 @@ impl CpuRasterizer {
                 depth,
                 Compose::Over,
             )?;
-            blend::knockout_average(&mut accumulated, &backdrop, &composed, &stated);
+            let touched = blend::knockout_average(&mut accumulated, &backdrop, &composed, &stated);
             // The same stage b) with a transparent initial backdrop, whose alpha is `αgᵢ`.
-            if let Some(group_alpha) = group_alpha.as_mut() {
-                let mut alone = transparent.clone();
+            if let (Some(group_alpha), Some(alone)) = (group_alpha.as_mut(), alone.as_mut()) {
                 self.encode(
                     &mut alone.as_mut(),
                     list,
@@ -619,8 +628,11 @@ impl CpuRasterizer {
                     depth,
                     Compose::Over,
                 )?;
-                blend::knockout_average(group_alpha, &transparent, &alone, &stated);
+                let drawn = blend::knockout_average(group_alpha, &transparent, alone, &stated);
+                restore(alone, &transparent, drawn).ok_or_else(misplaced)?;
             }
+            restore(&mut composed, &backdrop, touched.clone()).ok_or_else(misplaced)?;
+            restore(&mut stated, &transparent, touched).ok_or_else(misplaced)?;
         }
         if let Some(group_alpha) = group_alpha {
             blend::remove_backdrop(
@@ -632,6 +644,25 @@ impl CpuRasterizer {
         }
         Ok(accumulated)
     }
+}
+
+/// Copies `rows` of `from` back into `scratch`, the two being the same size; `None` where the
+/// rows are not inside them.
+fn restore(
+    scratch: &mut tiny_skia::Pixmap,
+    from: &tiny_skia::Pixmap,
+    rows: Option<std::ops::Range<usize>>,
+) -> Option<()> {
+    let Some(rows) = rows else {
+        return Some(());
+    };
+    let stride = (scratch.width() as usize).saturating_mul(4);
+    let span = rows.start.saturating_mul(stride)..rows.end.saturating_mul(stride);
+    scratch
+        .data_mut()
+        .get_mut(span.clone())?
+        .copy_from_slice(from.data().get(span)?);
+    Some(())
 }
 
 /// One transparency group, unpacked from its command.

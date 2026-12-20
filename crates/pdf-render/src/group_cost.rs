@@ -230,11 +230,30 @@ fn walk<'c>(
                 commands,
                 clip,
                 blending,
+                blend,
+                isolated,
+                knockout,
                 ..
             } => {
                 let rows = admitted_rows(owner, *clip, target);
-                pixels =
-                    pixels.saturating_add(u64::from(target.width).saturating_mul(u64::from(rows)));
+                let band = u64::from(target.width).saturating_mul(u64::from(rows));
+                pixels = pixels.saturating_add(band);
+                // §11.4.6's non-isolated knockout group composites every element with the
+                // group's initial backdrop, and `render_cpu` takes stage b)'s weighted average
+                // over the group's band once an element — twice under a blend mode of the
+                // group's own, which accumulates Table 140's group alpha beside it (ADR 1305).
+                // Those passes are the group's real cost, so they are charged here (ADR 9024).
+                if !*isolated && *knockout && blending.is_none() {
+                    let per_element = if *blend == crate::BlendMode::Normal {
+                        1
+                    } else {
+                        2
+                    };
+                    let passes = u64::try_from(commands.len())
+                        .unwrap_or(u64::MAX)
+                        .saturating_mul(per_element);
+                    pixels = pixels.saturating_add(band.saturating_mul(passes));
+                }
                 pixels = pixels.saturating_add(walk(owner, commands, target));
                 if let Some(black) = blending.as_deref().and_then(crate::GroupBlending::black) {
                     pixels = pixels.saturating_add(walk(owner, black, target));
@@ -313,6 +332,34 @@ mod tests {
             knockout: false,
             alpha_is_shape: false,
             blending: None,
+        }
+    }
+
+    /// A non-isolated knockout group pays stage b)'s pass over its band once an element, and
+    /// twice an element under a blend mode of its own, beside its one blit (ADR 9024).
+    #[test]
+    fn a_non_isolated_knockout_group_is_charged_a_pass_an_element() {
+        for (blend, per_element) in [(BlendMode::Normal, 1), (BlendMode::Multiply, 2)] {
+            let (mut list, target) = a4();
+            let elements = (0..7).map(|_| group(None, Vec::new())).collect();
+            list.push(Command::Group {
+                commands: elements,
+                alpha: 1.0,
+                clip: None,
+                mask: None,
+                blend,
+                isolated: false,
+                knockout: true,
+                alpha_is_shape: false,
+                blending: None,
+            });
+            let whole = u64::from(target.width) * u64::from(target.height);
+            // The group's own blit, a pass per element, and each element's own blit.
+            assert_eq!(
+                group_blit_demand(&list, target),
+                whole + whole * 7 * per_element + whole * 7,
+                "{blend:?}"
+            );
         }
     }
 

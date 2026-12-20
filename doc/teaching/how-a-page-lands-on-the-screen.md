@@ -150,6 +150,10 @@ The steps for an object, in the order a reader takes them:
    4910); a process that sets `pdf_sandbox::Isolation::InProcess`, for documents whose origin its
    reader trusts, decodes them in place under a deadline on the wait instead. A JPEG frame comes
    back through shared memory, of which the parent copies only what the page can show (ADR 6941).
+   A document none of whose own strings and streams are encrypted opens without a key
+   when its crypt filters ask for none at the open (§7.6.6's `/AuthEvent /EFOpen`);
+   `Document::key_withheld` names the credential still wanted, and every stream that filter
+   protects refuses until the same bytes are opened again with it (ADR 9022).
 5. **Resolve.** `crates/pdf-syntax/src/document.rs::Document` ties the above together;
    `Document::resolve` (`crates/pdf-syntax/src/document/objects.rs`) turns a reference into the
    object it names, and compressed objects (§7.5.7) are read through their object stream
@@ -561,6 +565,10 @@ runs the same arithmetic in its own way:
   non-separable modes of §11.3.5.3 are `crates/render-cpu/src/blend.rs`, **written here rather than
   borrowed from `tiny-skia`**, and the GPU lanes' shaders carry their own on purpose (ADR 0047). A soft mask
   is `crates/render-cpu/src/soft_mask.rs`.
+  A non-isolated knockout group (§11.4.6) composites each element against the group's initial
+  backdrop, so `groups.rs` makes the element's scratch buffers once for the group and puts each
+  back over the rows `blend.rs::knockout_average` reports the element touched, which is the same
+  result as a fresh copy per element (ADR 9024).
 - `raster`: each layer renders bottom-up into its own premultiplied texture and a child is
   composited onto its parent by a shader, `raster/crates/raster-gpu/src/compose.rs` and
   `raster/crates/raster-gpu/src/shaders/composite.wgsl`; a soft mask is reduced to one channel by
@@ -612,6 +620,9 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    which pages are on screen (`crates/viewer-core/src/layout.rs`), and
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
    and asks for their renders.
+   A `Command::Open` that carries a credential for a document held open without its key — one
+   whose embedded file asked for it at §7.6.6's `/AuthEvent /EFOpen` — is answered by
+   `crates/viewer-core/src/viewer/authorizing.rs` and not by a fresh open (ADR 9022).
 2. The viewer interprets the page it needs and emits `Event::NeedsRender` carrying a
    `RenderRequest`: a token, the document and the page, the display list, the target and
    which state of the document's ink the list was interpreted against. A page wanted on the screen is read
@@ -705,7 +716,8 @@ sequenceDiagram
 `crates/viewer-core/src/command.rs`, `crates/viewer-core/src/event.rs`,
 `crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`,
 `crates/viewer-core/src/viewer/layout.rs`, `crates/viewer-core/src/viewer/opening.rs`,
-`crates/viewer-core/src/viewer/anticipation.rs`, `crates/viewer-host/src/drawing.rs`,
+`crates/viewer-core/src/viewer/anticipation.rs`, `crates/viewer-core/src/viewer/authorizing.rs`,
+`crates/viewer-host/src/drawing.rs`,
 `crates/viewer-host/src/oversize.rs`,
 `crates/viewer-gtk/src/host/drawing.rs`, `crates/viewer-qt/src/host/drawing.rs`,
 `crates/viewer-device/src/renderer.rs`, `crates/viewer-device/src/stale.rs`,

@@ -34,6 +34,7 @@ use crate::open::{Chosen, Open};
 mod accessibility;
 mod answers;
 mod anticipation;
+mod authorizing;
 mod editing;
 mod geometry;
 mod history;
@@ -472,7 +473,14 @@ impl Viewer {
                 bytes,
                 password,
                 fragment,
-            } => self.open(id, bytes, password.as_ref(), fragment.as_deref(), events),
+            } => {
+                // A held `EFOpen` attachment's answer leaves the document open (§7.6.6, ADR 9022).
+                if self.answers_authorizing(id, password.is_some()) {
+                    self.authorize(id, bytes, password.as_ref(), events);
+                } else {
+                    self.open(id, bytes, password.as_ref(), fragment.as_deref(), events);
+                }
+            }
             Command::Close(id) => {
                 // Table 200's `/WC`, "before closing a document", and XFA's `docClose`, and what
                 // they said goes out before the document does (ADRs 1614, 2777).

@@ -48,7 +48,7 @@ pub mod write;
 pub mod xref;
 
 pub use allowance::Allowance;
-pub use crypt::{HandlerCipher, Permissions, RecipientKey, UnboundPermissions};
+pub use crypt::{Credential, HandlerCipher, Permissions, RecipientKey, UnboundPermissions};
 pub use date::Date;
 pub use document::{
     CompressedRecovery, DecodedStreamCache, Decoding, Document, ImageStream, MAX_FILTER_STAGES,

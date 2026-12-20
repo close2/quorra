@@ -40,6 +40,11 @@ pub enum Event {
     /// Raised also about a collection the host opened whose §12.3.5.1 initial document asks for
     /// a password: the container stays open under this name, and the same retry — this name, the
     /// container's bytes, the password — presents the child in its place (ADR 8759).
+    ///
+    /// Raised also about an open document when a person reaches an embedded file whose crypt
+    /// filter states §7.6.6 Table 25's `/AuthEvent /EFOpen` and the document opened without its
+    /// key: the document stays open, the file is held, and the same retry — this name, the
+    /// document's bytes, the password — hands the file over (ADR 9022).
     PasswordRequired {
         /// The identity the host gave it.
         document: DocumentId,
@@ -54,6 +59,9 @@ pub enum Event {
     /// and sending [`crate::Command::Open`] again. A certificate that matches and a key that does
     /// not open the envelope is not this event: it is an [`Self::OpenFailed`] whose reason is
     /// [`pdf_syntax::SyntaxError::RecipientKey`]'s, because another prompt would not help it.
+    ///
+    /// Raised also about an open document whose embedded file wants a public-key crypt filter's
+    /// key the document opened without, as [`Self::PasswordRequired`] is for a password (ADR 9022).
     RecipientRequired {
         /// The identity the host gave it.
         document: DocumentId,

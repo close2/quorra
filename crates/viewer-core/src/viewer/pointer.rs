@@ -8,9 +8,9 @@ use pdf_model::view::CommitKey;
 use pdf_model::view::Pointer;
 use pdf_syntax::ObjectId;
 
+use super::authorizing::deliver;
 use super::editing::commit_typed;
 use super::layout::damage;
-use super::media::hand_over;
 use super::{DocumentId, Standing, Viewer};
 #[cfg(doc)]
 use crate::Query;
@@ -762,14 +762,7 @@ pub(super) fn is_widget(document: &pdf_syntax::Document, annotation: ObjectId) -
 /// the annotation's `Sound` or `Video` configuration, which is §13.7.2.1's activation (ADR 3855).
 fn exhibit(id: DocumentId, open: &mut Open, annotation: ObjectId, events: &mut Vec<Event>) -> bool {
     let toggled = open.toggle_popup(annotation);
-    // A configuration the players take is played by the press instead (ADR 3855); its assets
-    // stay listed among the document's attachments, to be saved from there.
-    let assets = match open.document.get(annotation).as_dict() {
-        Some(dict) if !interact::rich_media_plays(open, dict) => {
-            pdf_model::attachment::rich_media::assets(&open.document, dict)
-        }
-        _ => pdf_model::attachment::rich_media::Assets::default(),
-    };
+    let assets = rich_media_assets(open, annotation);
     if !assets.departures.is_empty() {
         events.push(Event::Reported {
             document: id,
@@ -782,16 +775,41 @@ fn exhibit(id: DocumentId, open: &mut Open, annotation: ObjectId, events: &mut V
         .chain(assets.files)
     {
         // Extracted and offered, never stored: the store is the person's next act (ADR 4032).
-        hand_over(
+        deliver(
             id,
-            Extraction::Activated,
-            &open.document,
+            open,
             &file,
-            None,
+            (Extraction::Activated, None),
+            Some(annotation),
             events,
         );
     }
     toggled
+}
+
+/// The rich media assets a click on `annotation` offers: none where a configuration the players
+/// take is played by the press instead (ADR 3855), whose assets stay listed among the document's
+/// attachments, to be saved from there.
+fn rich_media_assets(
+    open: &Open,
+    annotation: ObjectId,
+) -> pdf_model::attachment::rich_media::Assets {
+    match open.document.get(annotation).as_dict() {
+        Some(dict) if !interact::rich_media_plays(open, dict) => {
+            pdf_model::attachment::rich_media::assets(&open.document, dict)
+        }
+        _ => pdf_model::attachment::rich_media::Assets::default(),
+    }
+}
+
+/// Every file a click on `annotation` hands over, in the order [`exhibit`] hands them.
+pub(super) fn carried_files(
+    open: &Open,
+    annotation: ObjectId,
+) -> Vec<pdf_model::attachment::Attachment> {
+    let mut files = attached_files(open, annotation);
+    files.extend(rich_media_assets(open, annotation).files);
+    files
 }
 
 /// The files the annotation under the click carries: §12.5.6.15's, and §14.13.9's.

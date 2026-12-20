@@ -4,9 +4,9 @@
 use pdf_model::action::Trigger;
 use pdf_syntax::ObjectId;
 
+use super::authorizing::deliver;
 use super::geometry::page_object;
 use super::layout::damage;
-use super::media::hand_over;
 use super::pointer::is_widget;
 use super::{DocumentId, Standing, Viewer};
 #[cfg(doc)]
@@ -360,11 +360,12 @@ impl Viewer {
                 }
             }
         }
-        let Some(open) = self.focused() else { return };
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
         // The file's stream is the container's where the panel lists a collection around the
         // document shown, and it decodes under the container's own security handler (ADR 3040).
-        let holder = super::answers::collection_frame(open).unwrap_or(&open.document);
-        hand_over(id, asked, holder, &file, fragment, events);
+        deliver(id, open, &file, (asked, fragment), None, events);
     }
 
     /// Resolves one edit, asks the policy once, and does what the verdict says.
@@ -1285,13 +1286,19 @@ fn xfa_invalid(id: DocumentId, invalid: Vec<Vec<String>>) -> impl Iterator<Item 
 
 /// The file a `yes` to [`crate::open::Held::Extract`] releases, found again by the key the person
 /// chose (2316-R07).
-fn extract_granted(document: DocumentId, open: &Open, name: &str, events: &mut Vec<Event>) {
+fn extract_granted(document: DocumentId, open: &mut Open, name: &str, events: &mut Vec<Event>) {
     let found = super::answers::attachments_in_view(open)
         .into_iter()
         .find(|file| file.name == name);
     if let Some(file) = found {
-        let holder = super::answers::collection_frame(open).unwrap_or(&open.document);
-        hand_over(document, Extraction::Asked, holder, &file, None, events);
+        deliver(
+            document,
+            open,
+            &file,
+            (Extraction::Asked, None),
+            None,
+            events,
+        );
     }
 }
 

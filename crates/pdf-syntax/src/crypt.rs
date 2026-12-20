@@ -297,13 +297,14 @@ impl Permissions {
 #[derive(Debug, Clone)]
 pub(crate) struct Encryption {
     /// The file encryption key: 5 to 16 bytes for §7.6.3.2's Algorithm 1, 32 for
-    /// §7.6.3.3's Algorithm 1.A. Empty when [`Self::authenticated`] is false.
+    /// §7.6.3.3's Algorithm 1.A. Empty when [`Self::withheld`] names a credential.
     key: Vec<u8>,
-    /// Whether a password matched.
+    /// The credential that did not authenticate, where the document opened without its key.
     ///
-    /// False only for a document none of whose own strings and streams are encrypted, which
-    /// §7.6.6 lets us display without a key; anything that *is* encrypted then refuses.
-    authenticated: bool,
+    /// `Some` only for a document none of whose own strings and streams are encrypted, which
+    /// §7.6.6 lets us display without a key; anything that *is* encrypted then refuses until the
+    /// credential named here is supplied at the event its crypt filter's `/AuthEvent` names.
+    withheld: Option<Credential>,
     /// Table 20's `/StmF`, resolved to a method.
     stream: Method,
     /// Table 20's `/StrF`, resolved to a method.
@@ -413,6 +414,20 @@ pub enum HandlerCipher {
     Aes128,
     /// §7.6.3.3's Algorithm 1.A with AES-256 in CBC mode (`AESV3`).
     Aes256,
+}
+
+/// What a person supplies to authorize a security handler's key — the two handlers of ISO 32000-2
+/// §7.6.4 and §7.6.5 ask for different things.
+///
+/// Named by [`crate::Document::key_withheld`] for a document that opened without its key because
+/// no crypt filter wanted one at the document's opening (§7.6.6 Table 25's `EFOpen`), so that the
+/// event that does want one — an embedded file's access — can ask for the right credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    /// §7.6.4.1's user or owner password, for the standard security handler.
+    Password,
+    /// §7.6.5.1's certificate and private key, for a public-key security handler.
+    Recipient,
 }
 
 impl HandlerCipher {
@@ -605,7 +620,7 @@ impl Encryption {
         }
 
         Ok(Self {
-            authenticated: !key.is_empty(),
+            withheld: key.is_empty().then_some(Credential::Password),
             key,
             stream,
             string,
@@ -681,6 +696,11 @@ impl Encryption {
         self.encrypt_metadata
     }
 
+    /// The credential that did not authenticate, where the document opened without its key.
+    pub(crate) fn withheld(&self) -> Option<Credential> {
+        self.withheld
+    }
+
     /// The permissions Table 22 grants whoever opened the document.
     pub(crate) fn permissions(&self) -> Permissions {
         self.permissions
@@ -733,7 +753,7 @@ impl Encryption {
     /// cannot. Handing back the ciphertext instead would put binary noise where the
     /// document's own bytes belong, which is the failure trap 5 exists to prevent.
     pub(crate) fn decrypt(&self, method: Method, id: ObjectId, data: &[u8]) -> Option<Vec<u8>> {
-        if method != Method::Identity && !self.authenticated {
+        if method != Method::Identity && self.withheld.is_some() {
             // §7.6.6: "PDF readers and security handlers shall treat any attempt to access
             // a stream for which authorization has failed as an error."
             return None;
@@ -834,7 +854,7 @@ impl Encryption {
     /// for the same reason they are enforced there on the way in: an object's identity is
     /// what decides them, and this module knows only the cipher.
     pub(crate) fn encrypt(&self, method: Method, id: ObjectId, data: &[u8]) -> Option<Vec<u8>> {
-        if method != Method::Identity && !self.authenticated {
+        if method != Method::Identity && self.withheld.is_some() {
             return None;
         }
         encrypt_under(&self.key, method, id, data)
@@ -853,7 +873,7 @@ impl Encryption {
         iv: [u8; AES_BLOCK],
         data: &[u8],
     ) -> Option<Vec<u8>> {
-        if method != Method::Identity && !self.authenticated {
+        if method != Method::Identity && self.withheld.is_some() {
             return None;
         }
         encrypt_under_with_iv(&self.key, method, id, iv, data)
@@ -883,7 +903,7 @@ impl Encryption {
         filters.insert(Name::new(STANDARD_CRYPT_FILTER), Method::AesV3);
         Self {
             key: key.to_vec(),
-            authenticated: true,
+            withheld: None,
             stream: Method::AesV3,
             string: Method::AesV3,
             embedded_file: Method::AesV3,
@@ -912,7 +932,7 @@ impl Encryption {
     /// public-key crypt filter holds a key of its own (Table 27), which the whole-file writer
     /// does not apply.
     pub(crate) fn for_identifier(&self, id_first: &[u8]) -> Option<(Self, Option<Vec<u8>>)> {
-        if !self.authenticated || self.string_key.is_some() || !self.own_keys.is_empty() {
+        if self.withheld.is_some() || self.string_key.is_some() || !self.own_keys.is_empty() {
             return None;
         }
         let Some(legacy) = self.legacy.as_ref() else {
@@ -2555,7 +2575,7 @@ mod tests {
     fn an_object_key_appends_the_bytes_the_clause_names() {
         let encryption = Encryption {
             key: vec![1, 2, 3, 4, 5],
-            authenticated: true,
+            withheld: None,
             stream: Method::Rc4,
             string: Method::Rc4,
             embedded_file: Method::Rc4,
@@ -2586,7 +2606,7 @@ mod tests {
     fn an_aes_object_key_is_salted_and_the_rc4_one_is_not() {
         let encryption = Encryption {
             key: vec![9; 16],
-            authenticated: true,
+            withheld: None,
             stream: Method::AesV2,
             string: Method::AesV2,
             embedded_file: Method::AesV2,

@@ -162,6 +162,25 @@ impl Document {
             .and_then(Encryption::unbound_permissions)
     }
 
+    /// The credential this document was opened without, where it opened with no file encryption
+    /// key: `None` where it is not encrypted or its key was authorized at the open.
+    ///
+    /// ISO 32000-2 §7.6.6 Table 25's `/AuthEvent` decides when a key is asked for:
+    ///
+    /// > The event that shall be used to trigger the authorization that is required to access file
+    /// > encryption keys used by this filter. If authorization fails, the event shall fail.
+    ///
+    /// A document whose only encrypted content is reached through a filter stating `EFOpen` opens
+    /// when the default password authenticates nothing, and every stream that filter protects
+    /// refuses as [`crate::StreamRefusal::DecryptionFailed`]. The event that wants the key is then
+    /// the embedded file's access, and this is what a viewer asks so that it can obtain the
+    /// authorization there — opening the same bytes again with what a person supplied — rather
+    /// than reporting a stream that did not decode.
+    #[must_use]
+    pub fn key_withheld(&self) -> Option<crate::Credential> {
+        self.encryption.as_ref().and_then(Encryption::withheld)
+    }
+
     /// Returns `true` if the document carries an `/Encrypt` dictionary.
     #[must_use]
     pub fn is_encrypted(&self) -> bool {

@@ -499,54 +499,74 @@ pub(crate) fn remove_backdrop(
 /// arithmetic is signed and clamped only at the end; the true result is a premultiplied
 /// colour, so each channel is clamped to the result alpha to keep rounding from breaking
 /// that invariant by one level.
+///
+/// Answers the rows holding a pixel the branch below did not skip, first and one past the last,
+/// or `None` where every pixel was skipped. Outside them `composed` equals `backdrop` and
+/// `shape`'s alpha is 0 — the skip's own condition — so a caller that reuses the two scratches
+/// for the next element restores those rows alone and holds exactly what a fresh copy would.
 pub(crate) fn knockout_average(
     accumulated: &mut tiny_skia::Pixmap,
     backdrop: &tiny_skia::Pixmap,
     composed: &tiny_skia::Pixmap,
     shape: &tiny_skia::Pixmap,
-) {
-    for (((target, b), s), f) in accumulated
+) -> Option<std::ops::Range<usize>> {
+    let width = (accumulated.width() as usize).max(1);
+    let mut touched: Option<std::ops::Range<usize>> = None;
+    let rows = accumulated
         .pixels_mut()
-        .iter_mut()
-        .zip(backdrop.pixels().iter().copied())
-        .zip(composed.pixels().iter().copied())
-        .zip(shape.pixels().iter().copied())
-    {
-        // Where the element has no shape and drew nothing, stage b) keeps the previous
-        // result exactly; most of the surface is that, and the branch is what keeps an
-        // element's cost proportional to its marks.
-        if f.alpha() == 0 && s == b {
-            continue;
-        }
-        let weight = 1.0 - f32::from(f.alpha()) / 255.0;
-        let channel = |previous: u8, initial: u8, drawn: u8| {
-            (f32::from(previous) - f32::from(initial)).mul_add(weight, f32::from(drawn))
-        };
-        let alpha = channel(target.alpha(), b.alpha(), s.alpha()).clamp(0.0, 255.0);
-        let bounded = |value: f32| {
+        .chunks_mut(width)
+        .zip(backdrop.pixels().chunks(width))
+        .zip(composed.pixels().chunks(width))
+        .zip(shape.pixels().chunks(width))
+        .enumerate();
+    for (row, (((targets, bs), ss), fs)) in rows {
+        for (((target, b), s), f) in targets
+            .iter_mut()
+            .zip(bs.iter().copied())
+            .zip(ss.iter().copied())
+            .zip(fs.iter().copied())
+        {
+            // Where the element has no shape and drew nothing, stage b) keeps the previous
+            // result exactly; most of the surface is that, and the branch is what keeps an
+            // element's cost proportional to its marks.
+            if f.alpha() == 0 && s == b {
+                continue;
+            }
+            touched = Some(match touched {
+                Some(rows) => rows.start..row.saturating_add(1),
+                None => row..row.saturating_add(1),
+            });
+            let weight = 1.0 - f32::from(f.alpha()) / 255.0;
+            let channel = |previous: u8, initial: u8, drawn: u8| {
+                (f32::from(previous) - f32::from(initial)).mul_add(weight, f32::from(drawn))
+            };
+            let alpha = channel(target.alpha(), b.alpha(), s.alpha()).clamp(0.0, 255.0);
+            let bounded = |value: f32| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "clamped to 0..=255 and offset by half a level, so the truncating \
+                          cast is the rounding and stays in range"
+                )]
+                let rounded = (value.clamp(0.0, alpha) + 0.5).min(255.0) as u8;
+                rounded
+            };
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "clamped to 0..=255 and offset by half a level, so the truncating \
-                          cast is the rounding and stays in range"
+                reason = "clamped to 0..=255 and offset by half a level"
             )]
-            let rounded = (value.clamp(0.0, alpha) + 0.5).min(255.0) as u8;
-            rounded
-        };
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "clamped to 0..=255 and offset by half a level"
-        )]
-        let rounded_alpha = (alpha + 0.5).min(255.0) as u8;
-        *target = tiny_skia::PremultipliedColorU8::from_rgba(
-            bounded(channel(target.red(), b.red(), s.red())),
-            bounded(channel(target.green(), b.green(), s.green())),
-            bounded(channel(target.blue(), b.blue(), s.blue())),
-            rounded_alpha,
-        )
-        .unwrap_or(*target);
+            let rounded_alpha = (alpha + 0.5).min(255.0) as u8;
+            *target = tiny_skia::PremultipliedColorU8::from_rgba(
+                bounded(channel(target.red(), b.red(), s.red())),
+                bounded(channel(target.green(), b.green(), s.green())),
+                bounded(channel(target.blue(), b.blue(), s.blue())),
+                rounded_alpha,
+            )
+            .unwrap_or(*target);
+        }
     }
+    touched
 }
 
 /// Composites a layer onto a surface under a non-separable blend mode.
