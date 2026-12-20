@@ -193,6 +193,11 @@ ISO 19005-2 6.1.3, ISO 19005-4 6.1.3 · all six · **built** (ADR 1187): `Loss::
   its `/V` and `/R`, one `Permitted:` or `Withheld:` line per Table 22 operation, and whether the
   owner password opened the source. `on-missing-password` takes `stop` alone; `keep-everything`
   answers the row this way at all six targets.
+- **A stream the source's decryption refused is outside every remedy** (ADR 9102). The reader holds
+  it empty — §7.6.6's `EFOpen` filter opened without its password, or a `/Crypt` name `/CF` does not
+  define — so there are no bytes to carry, preserve or state; an output that would reach one is
+  refused by name, the source's object and the credential that would decrypt it in the sentence,
+  never written with the stream empty.
 - **Mitigation** — `discard`, and **a `preserve` nobody had written down beside it**. Decrypting and
   dropping `/Encrypt` is the limits document's section 3.5 Ask and stays that. What the limits
   document's section 3.5 treats as lost with it is Table 22's `/P` flags — *"no printing", "no
@@ -476,8 +481,10 @@ session 986** (ADR 1007): the first `Mechanical`, the second an authorised loss
   built and is the limits document's section 3.6 verbatim: every signature the source carries is
   named — where, who, when, what its `DocMDP` permitted, and what verifying it over the source
   found — before its value goes, under `--authorise signature-assertion`. The `xmpMM:History`
-  entry, the appended page and the attached source are **not** built; they are `doc/rfc/0007`'s
-  configuration and wait on it. **And the first row is not a signature row at all**, which this
+  entry, the appended page and the attached source are **not** built, so a `preserve` row at either
+  site is named unbuilt and the site stays refused; `doc/todo/66` lists the pieces the signatures'
+  `record` needs, and why their page is a section of the statement rather than a requirement entry.
+  **And the first row is not a signature row at all**, which this
   entry had lumped in with the second: a key outside Table 263 names a permission handler ISO 32000
   does not define, so no conforming processor could ever consult it and removing it is
   `Mechanical` — both corpus fail-cases for the row carry `/XX (value)` and no signature. The

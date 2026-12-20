@@ -16,11 +16,9 @@
 )]
 
 use std::collections::BTreeMap;
-use std::ops::Not as _;
 
 use pdf_archive::{Flavour, Target};
 use pdf_archive_convert::{ArchivePlan, Authorisations, Clock, Converted, FormAnswers};
-use pdf_syntax::Document;
 use pdf_transform::tool::ToolOutputs;
 use pdf_transform::{Budget, MemorySinks, Policy, Refusal, Source};
 
@@ -132,7 +130,11 @@ fn a_stream_s_own_crypt_filter_stays_with_its_source() {
 /// Table 14's `/Name` "shall correspond to an entry in the CF entry of the encryption
 /// dictionary": the source's `/CF` holds only `/StdCF`, so the reader holds the stream empty and
 /// marks it, and writing it would replace the page's content with nothing. The same in a source
-/// with no encryption dictionary at all.
+/// with no encryption dictionary at all. The conversion answers with the document's refusal —
+/// [`Report::refused`] naming the source's object, nothing written — and not with a failure to
+/// write (ADR 9102).
+///
+/// [`Report::refused`]: pdf_transform::Report::refused
 #[test]
 fn a_stream_whose_decryption_failed_is_refused_by_the_conversion() {
     let undecryptable = "/Filter [/Crypt] /DecodeParms [<< /Name /Secret >>] ";
@@ -146,28 +148,26 @@ fn a_stream_whose_decryption_failed_is_refused_by_the_conversion() {
             "the plant: the reader holds page one's stream empty"
         );
         let sinks = MemorySinks::new();
-        let said = match convert(&source, &sinks) {
-            Ok(converted) => format!("{converted:?}"),
-            Err(refusal) => refusal.to_string(),
-        };
+        let converted = convert(&source, &sinks)
+            .unwrap_or_else(|refusal| panic!("a refusal of the document, not {refusal}"));
         assert!(
-            said.contains("decryption"),
-            "the refusal names the decryption: {said}"
+            converted.report.outputs.is_empty(),
+            "{:?}",
+            converted.report
         );
-        // A refused write leaves what the sink was handed before the refusal — no
-        // cross-reference section and no trailer — so only an output that reads back whole is
-        // a file somebody could take for the source's pages.
-        for (name, bytes) in sinks.into_outputs() {
-            if Document::open(bytes.clone())
-                .is_ok_and(|document| document.repairs().is_empty())
-                .not()
-            {
-                continue;
-            }
-            assert!(
-                !texts(&bytes).iter().any(String::is_empty),
-                "{name}: no page is written empty, after {said}"
-            );
-        }
+        let [declined] = converted.report.refused.as_slice() else {
+            panic!("one refusal: {:?}", converted.report.refused);
+        };
+        // Both fixtures number page one's content stream 4 0.
+        assert!(
+            declined.subject.starts_with("the source's object 4 0,")
+                && declined.subject.contains("decryption refused"),
+            "the refusal names the stream: {declined:?}"
+        );
+        assert!(
+            declined.detail.contains("no file is written"),
+            "{declined:?}"
+        );
+        assert!(sinks.into_outputs().is_empty(), "nothing reaches the sink");
     }
 }

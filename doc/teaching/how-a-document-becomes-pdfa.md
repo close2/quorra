@@ -101,6 +101,7 @@ flowchart TD
     CHECK -->|"conversion.proceeds() is false"| REFUSE
     CHECK -->|"every decision proceeds"| APPLY
     APPLY --> SETTLE
+    APPLY -->|"a stream §7.6's decryption refused would be written"| REFUSE
     SETTLE -->|"does not stand"| REFUSE
     SETTLE -->|"stands: written to the sink"| REPORT
     COPY --> REPORT
@@ -116,7 +117,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-archive-convert/src/toml.rs`,
 `crates/pdf-transform/src/executor.rs`, `crates/pdf-model/src/xmp.rs`, ADR 0927, ADR 0947, ADR
-1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670 and ADR 5725.
+1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670, ADR 5725 and ADR 9102.
 Redraw it when a stage is added
 or two merge — RFC 0014's ordered answer is the first candidate — when an output is written without
 being validated again, or when `convert` starts a process of its own. The rule it draws — **nothing is
@@ -487,7 +488,12 @@ of places done becomes the `changed` the report prints as *(1 done)*. Nothing in
 decides anything; the objects it inserts were built in stage 2. What it writes into the trailer is
 the serializer's: §14.4's `/ID`, keeping the source's permanent identifier where the source states
 one that ISO 32000-2 Table 15 would call one, sixteen bytes or more, and otherwise both halves the
-digest of the bytes written (`kept_permanent_identifier`, ADR 7229).
+digest of the bytes written (`kept_permanent_identifier`, ADR 7229). The serializer is also the
+one reader that knows which objects the output reaches, so where it would reach a stream the
+source's §7.6 decryption refused, which the reader holds empty, `convert` hands that back as
+`Serialized::Undecrypted` and `apply_the_decisions` refuses the document by name, naming the source's
+object and, for §7.6.6's `EFOpen`, the password that would decrypt it — no file is written with the
+stream empty (ADR 9102).
 
 The remedies come in five shapes, and they differ by what happens to the document's content:
 
@@ -608,6 +614,7 @@ flowchart TD
     PAGE["a page: preserve.rs::compose, in_place.rs, pdf-archive-convert/src/fonts/photographed.rs<br/>ADR 1014, ADR 1123, ADR 2394"]
     STATEMENT["a page stating a loss: append-statement<br/>pdf-archive-convert/src/statement.rs, ADRs 2562, 2600"]
     BYTES["the converted bytes, and per-rewrite counts"]
+    UNDECRYPTED["report.refused: a stream §7.6's decryption refused would be written<br/>ADR 9102"]
 
     DECISIONS --> WANTED --> CONVERT
     STATE --> CONVERT
@@ -616,6 +623,7 @@ flowchart TD
     PAGE --> CONVERT
     STATEMENT --> CONVERT
     CONVERT --> BYTES
+    CONVERT -->|"Serialized::Undecrypted"| UNDECRYPTED
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-archive-convert/src/lib.rs`,
@@ -634,7 +642,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773 and ADR 8878. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878 and ADR 9102. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

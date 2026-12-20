@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use pdf_archive::Target;
 use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
-use pdf_syntax::serialize::{Assembly, Form, ObjectStreams, Options, Streams};
+use pdf_syntax::serialize::{Assembly, Form, ObjectStreams, Options, SerializeError, Streams};
 use pdf_syntax::{Document, Version, serialize::serialize};
 
 use pdf_transform::Refusal;
@@ -2537,6 +2537,25 @@ pub(super) struct Converted {
     pub(super) applied: BTreeMap<Rewrite, usize>,
 }
 
+/// What [`convert`] produced: the output file, or the source's stream that stopped it.
+pub(super) enum Serialized {
+    /// The output, written whole.
+    File(Converted),
+    /// The output would carry a stream §7.6's decryption refused in the source, so nothing was
+    /// written.
+    Undecrypted(Undecrypted),
+}
+
+/// A stream the source's security handler could not decrypt, reached from the output.
+///
+/// [`pdf_syntax::Stream::decryption_failed`]: the reader holds its data empty, and carried it
+/// would be a stream of no bytes where the producer's data was (ADR 3685).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Undecrypted {
+    /// Its number in the source, where the output's slot stands for a source object.
+    pub(super) source: Option<ObjectId>,
+}
+
 /// §14.4's permanent identifier the output keeps: the source's, where it states one.
 ///
 /// A conversion rewrites this document rather than making another, so its permanent identifier
@@ -2567,6 +2586,11 @@ const MINIMUM_IDENTIFIER_LENGTH: usize = 16;
 /// what lets the walk follow the references the **rewritten** object holds rather than the ones
 /// the source held — so a key the conversion removed cannot leave an object in the file that
 /// nothing refers to.
+///
+/// A stream the source's §7.6 decryption refused that the output would carry is
+/// [`Serialized::Undecrypted`], an answer about the document rather than a failure to write: the
+/// serializer is the one reader that knows which objects the output reaches, so it is asked, and
+/// its refusal is handed back typed for the caller to state by name.
 pub(super) fn convert(
     document: &Document,
     target: Target,
@@ -2574,7 +2598,7 @@ pub(super) fn convert(
     version: Version,
     prepared: &Prepared,
     remedies: &super::remedies::Remedies,
-) -> Result<Converted, Refusal> {
+) -> Result<Serialized, Refusal> {
     let root = pdf_transform::optimize::catalog_of(document)?;
     let sites = Sites::of(document, root, wanted);
     let mut rewriter = Rewriter::of(document, target, wanted, sites, remedies, prepared);
@@ -2617,8 +2641,15 @@ pub(super) fn convert(
         streams: Streams::Carry,
     };
     let mut bytes = Vec::new();
-    serialize(&assembly, version, options, &mut bytes)
-        .map_err(|error| Refusal::Assembly(error.to_string()))?;
+    match serialize(&assembly, version, options, &mut bytes) {
+        Ok(_) => {}
+        Err(SerializeError::Undecrypted { origin, .. }) => {
+            return Ok(Serialized::Undecrypted(Undecrypted {
+                source: origin.map(|(_, id)| id),
+            }));
+        }
+        Err(error) => return Err(Refusal::Assembly(error.to_string())),
+    }
     count_what_has_no_place(wanted, prepared, &mut applied);
     // Counted by property for `PropertyOutsideItsSchema`'s reason, in the function after it.
     // The packet a restating row writes carries both restatements wherever the property row's
@@ -2651,7 +2682,7 @@ pub(super) fn convert(
             applied.insert(Rewrite::OneItemArrayAsItsItem, cleaned.unwrapped.len());
         }
     }
-    Ok(Converted { bytes, applied })
+    Ok(Serialized::File(Converted { bytes, applied }))
 }
 
 /// The annotations this conversion takes off their pages, and what the structure tree loses with

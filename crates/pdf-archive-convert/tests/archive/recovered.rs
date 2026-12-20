@@ -1609,6 +1609,37 @@ fn an_embedded_file_the_file_s_own_encryption_withholds_is_decided_in_the_first_
     );
 }
 
+#[test]
+fn an_embedded_file_the_file_s_own_encryption_withholds_is_refused_by_name_where_it_is_carried() {
+    // At part 4's `f` an embedded file need not itself be PDF/A (ISO 19005-4 section 6.9), so
+    // the attachment stays and the output would carry its stream. The reader holds that stream
+    // empty, §7.6.6's `/AuthEvent /EFOpen` having withheld the key, so the conversion refuses the
+    // document by name and says which credential decrypts it, rather than failing to write
+    // (ADR 9102).
+    let Some(source) = corpus("doc/pdf.js/test/pdfs/auth-event-ef-open.pdf") else {
+        return;
+    };
+    let target = Target::Four(Flavour::F);
+    let text = pdf_archive_convert::profiles::named("as-shown")
+        .expect("a shipped profile")
+        .text;
+    let mut plan = plan_from(text, target);
+    plan.authorised = pdf_archive_convert::Configuration::read(text, target)
+        .expect("the shipped profile reads")
+        .authorisations(target);
+    let (report, output) = convert_with_plan(&source, &plan);
+    assert!(output.is_none());
+    let [declined] = report.report.refused.as_slice() else {
+        panic!("one refusal: {:?}", report.report.refused);
+    };
+    assert!(
+        declined.subject.starts_with("the source's object 8 0,")
+            && declined.detail.contains("/AuthEvent /EFOpen")
+            && declined.detail.contains("password"),
+        "{declined:?}"
+    );
+}
+
 fn encrypted_with_access(bytes: &[u8], access: pdf_syntax::Access) -> Vec<u8> {
     use pdf_syntax::serialize::{Assembly, Form, Options};
     let source = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("source opens");

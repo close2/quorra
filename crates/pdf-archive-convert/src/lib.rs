@@ -2707,7 +2707,15 @@ fn apply_the_decisions(
             }
         }
     }
-    let converted = rewrite::convert(document, plan.target, &wanted, version, prepared, remedies)?;
+    let converted =
+        match rewrite::convert(document, plan.target, &wanted, version, prepared, remedies)? {
+            rewrite::Serialized::File(converted) => converted,
+            rewrite::Serialized::Undecrypted(stream) => {
+                return Ok(Written::Refused(declined_undecrypted(
+                    plan, document, stream,
+                )));
+            }
+        };
     for decided in &mut conversion.decided {
         if let Some(rewrite) = decided.decision.rewrite() {
             decided.changed = converted.applied.get(&rewrite).copied().unwrap_or(0);
@@ -3177,6 +3185,56 @@ fn declined_output(plan: &ArchivePlan, achieved: &Achieved, output: &Document) -
         page: None,
         subject: format!("the converted file would not be {}", plan.target),
         detail,
+    }
+}
+
+/// The refusal of an output that would carry a stream the source's §7.6 decryption refused.
+///
+/// The reader holds such a stream empty ([`pdf_syntax::Stream::decryption_failed`]), so writing
+/// it would put a stream of no bytes where the producer's data was, and an archive would keep the
+/// absence as though it were the content (ADR 3685). No profile word answers it: the data is not
+/// in this process to convert, preserve or state, so the source is refused by name, as a
+/// document the conversion cannot carry rather than a file the machine could not write. Where the
+/// document opened without its key because the only filter wanting one states §7.6.6 Table 25's
+/// `EFOpen`, the sentence says which credential decrypts it, because then the refusal is the
+/// password's absence and not the file's (ADR 9102).
+fn declined_undecrypted(
+    plan: &ArchivePlan,
+    document: &Document,
+    stream: rewrite::Undecrypted,
+) -> Declined {
+    let which = stream.source.map_or_else(
+        || "a stream the output carries".to_owned(),
+        |id| format!("the source's object {} {}", id.number, id.generation),
+    );
+    let why = match document.key_withheld() {
+        Some(pdf_syntax::Credential::Password) => {
+            "the document opened without its file encryption key: its crypt filters ask for it \
+             only when an embedded file is accessed (/AuthEvent /EFOpen, ISO 32000-2 \u{a7}7.6.6, \
+             Table 25), no password was supplied, and every stream they protect is held empty; \
+             the user or owner password (\u{a7}7.6.4.1) supplies the key"
+        }
+        Some(pdf_syntax::Credential::Recipient) => {
+            "the document opened without its file encryption key: its crypt filters ask for it \
+             only when an embedded file is accessed (/AuthEvent /EFOpen, ISO 32000-2 \u{a7}7.6.6, \
+             Table 25), no recipient's certificate and private key (\u{a7}7.6.5.1) was supplied, \
+             and every stream they protect is held empty"
+        }
+        None => {
+            "its security handler or crypt filter could not decrypt it (ISO 32000-2 \u{a7}7.6), \
+             so this reader holds its data empty"
+        }
+    };
+    Declined {
+        source: plan.source,
+        page: None,
+        subject: format!(
+            "{which}, a stream \u{a7}7.6's decryption refused (ISO 32000-2 \u{a7}7.6.2)"
+        ),
+        detail: format!(
+            "{why}. Written, it would be a stream of no bytes standing where the producer's data \
+             was, so no file is written"
+        ),
     }
 }
 
