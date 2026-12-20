@@ -514,7 +514,7 @@ fn the_content_stream_is_the_producers_bytes() {
 
 /// The program of Liberation Sans with a `cmap` of the Macintosh Roman subtable alone, so that
 /// it carries no Microsoft Unicode (3, 1) subtable, mapping `A` and `B` as the original does.
-fn liberation_without_a_unicode_subtable() -> Vec<u8> {
+pub(super) fn liberation_without_a_unicode_subtable() -> Vec<u8> {
     let held =
         Document::open_with_limits(a_font_naming_a_glyph_outside_the_list(), Limits::DEFAULT)
             .expect("it opens");

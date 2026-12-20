@@ -13,7 +13,7 @@ how-a-document-becomes-pdfa.md	Stage 1	crates/quorra-transform/src/bin/quorra-tr
 how-a-document-becomes-pdfa.md	Stage 1	crates/viewer-host/src/archiving.rs	ee135eb3f60a7139
 how-a-document-becomes-pdfa.md	Stage 1	doc/profiles	02ef25c72e3dd902
 how-a-document-becomes-pdfa.md	Stage 1	doc/profiles/as-if-printed.toml	15926978a949c898
-how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/accessibility.rs	e618697d22070fe4
+how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/accessibility.rs	5750da935c69d260
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/actions.rs	e26372ef85428283
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision	16733dab03383a17
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/decision.rs	115c75e920aa4441

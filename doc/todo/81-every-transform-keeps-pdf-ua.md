@@ -101,11 +101,12 @@ every named loss with one input it was given for; these are its reasons, not its
 | archival conversion | keeps the claim where every rewrite is neutral to the part | a photographed page takes it (ADR 4370); a part 2 input to PDF/A-2 and a part 1 input to PDF/A-4 take it, because each target's header version is one the part does not admit (ISO/TS 32005 section 5.1, ISO 14289-1 section 6.1) |
 | the Windows print tool | writes no PDF: it spools XPS and prints (RFC 0017) | — |
 
-**What remains**: archival conversion's `symbolic-truetype-encoding-removed` names a loss on 8
-inputs for each PDF/A-2 level, because the font's `/Encoding` is one route to the text's Unicode
-values (part 1 sections 7.21.6 and 7.21.7, part 2 section 8.4.5.7). Where the font's `/ToUnicode`
-maps every code the page shows, §9.10.2 puts that map first and the removal changes no value; that
-is unread for those 8, and is the next round's to read and, where it holds, to keep the claim.
+**What remains**: nothing of the archive's encoding removal. The 8 inputs per PDF/A-2 level that lost the claim to
+`symbolic-truetype-encoding-removed` each remove the `/Encoding` of a face only the form's `/DR` names, and no page shows
+a code in it. The `/ToUnicode` route never arises where the claim could cross: part 1 section 7.21.6 and part 2 section
+8.4.5.7 forbid that entry on a symbolic TrueType font, and `pdfua::check` reads them over every font beneath a page, so a
+document meeting its part shows no code in a font the removal reaches, and §9.10.2 has no code to map. The claim now
+crosses there (ADR 8966); the walk's second outcome at PDF/A-2b, 2u and 2a is the header version alone.
 
 One reading is left with its ADR rather than built: `update DeletePage` leaves a link's `/SD`
 naming an element unlinked from the tree, which the check reads as a structure destination; ADR

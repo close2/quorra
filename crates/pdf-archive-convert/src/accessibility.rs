@@ -27,7 +27,8 @@
 //! named, a font's widths made to agree with its program — is neutral as well, because it changes
 //! nothing a conforming input already stated. Every other rewrite is named with what it changes.
 //! Where the answer depends on the document — whether a page was photographed — the fact is
-//! passed in rather than guessed.
+//! passed in rather than guessed; where it depends on whether the document met its part, it is
+//! read from that reading (`unshown`).
 
 use std::collections::BTreeSet;
 
@@ -265,6 +266,8 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         // none.
         Rewrite::SubstituteFontProgram if photographed => return Some(Unshown::PagePhotographed),
         Rewrite::SubstituteFontProgram | Rewrite::EmptyResourceDefined => Some(FONT),
+        // A symbolic font's `/Encoding` removal is named here for a document that does not meet
+        // its part; `unshown` lifts it for one that does (ADR 8966).
         Rewrite::SymbolicTrueTypeEncodingRemoved
         | Rewrite::StandardTrueTypeEncoding
         | Rewrite::StandardRouteNames
@@ -316,7 +319,9 @@ pub(super) fn unshown(
         return Vec::new();
     };
     let mut because = Vec::new();
-    if let Some(shortfall) = pdfua::Shortfall::of(document, &claim) {
+    let shortfall = pdfua::Shortfall::of(document, &claim);
+    let met = shortfall.is_none();
+    if let Some(shortfall) = shortfall {
         because.push(Unshown::PartNotMet(shortfall));
     }
     if claim.part_number() == Some(1)
@@ -342,6 +347,16 @@ pub(super) fn unshown(
         });
     }
     for rewrite in rewrites {
+        if met && *rewrite == Rewrite::SymbolicTrueTypeEncodingRemoved {
+            // ISO 14289-1 section 7.21.6 and ISO 14289-2 section 8.4.5.7 each require it: "Symbolic
+            // TrueType fonts shall not contain an Encoding entry in the font dictionary", and
+            // `pdfua::check` reads that sentence over every font a resource dictionary beneath a
+            // page names. A document meeting its part therefore has no such font there, so the
+            // removal reaches only fonts no page names — a form's `/DR` face — and no operator
+            // shows a code in them. ISO 32000-2 §9.10.2's methods each map a character code, and
+            // with no code shown the removal changes no text's Unicode value (ADR 8966).
+            continue;
+        }
         if let Some(reason) = bearing(*rewrite, photographed)
             && !because.contains(&reason)
         {

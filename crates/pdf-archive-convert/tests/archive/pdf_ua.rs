@@ -176,3 +176,158 @@ fn a_photographed_page_takes_the_claim_and_names_the_photograph() {
     };
     assert!(because.contains(&Unshown::PagePhotographed), "{because:?}");
 }
+
+/// A symbolic `TrueType` font stating `/WinAnsiEncoding`, object 10 with its descriptor 11, which
+/// ISO 19005-2 section 6.2.11.6 does not admit, and neither does ISO 14289-1 section 7.21.6.
+/// `shown` names the codes a page shows in it; with none, only the form's `/DR` names it, as a
+/// face for fields nobody has typed in. A shown font embeds a program (object 13) and states a
+/// `/ToUnicode` (object 12) mapping each code it shows.
+fn tagged_with_a_symbolic_font(target: Target, shown: bool) -> Vec<u8> {
+    let (resources, contents, element, font, program, to_unicode) = if shown {
+        let cmap = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+/CMapName /Shown def 1 begincodespacerange <00> <FF> endcodespacerange \
+2 beginbfchar <41> <0041> <42> <0042> endbfchar endcmap CMapName currentdict /CMap \
+defineresource pop end end";
+        (
+            "/Font << /F2 10 0 R >>",
+            b"/P << /MCID 0 >> BDC BT /F2 12 Tf 10 100 Td (AB) Tj ET EMC".to_vec(),
+            "<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K 0 >>",
+            "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /FirstChar 65 \
+             /LastChar 66 /Widths [667 667] /FontDescriptor 11 0 R /Encoding /WinAnsiEncoding \
+             /ToUnicode 12 0 R >>",
+            "/FontFile2 13 0 R ",
+            vec![stream(&format!("/Length {}", cmap.len()), cmap), {
+                let program = truetype_cmap::liberation_without_a_unicode_subtable();
+                stream(&format!("/Length {}", program.len()), &program)
+            }],
+        )
+    } else {
+        (
+            "",
+            b"/Figure << /MCID 0 >> BDC 0 G 20 20 m 180 180 l S EMC".to_vec(),
+            "<< /Type /StructElem /S /Figure /P 7 0 R /Pg 3 0 R /Alt (A line) /K 0 >>",
+            "<< /Type /Font /Subtype /TrueType /BaseFont /SymbolicStatingAnEncoding /FirstChar 32 \
+             /LastChar 32 /Widths [500] /FontDescriptor 11 0 R /Encoding /WinAnsiEncoding >>",
+            "",
+            Vec::new(),
+        )
+    };
+    let form = if shown {
+        ""
+    } else {
+        "/AcroForm << /Fields [] /DR << /Font << /F2 10 0 R >> >> >>"
+    };
+    Conforming {
+        target,
+        catalog: format!(
+            "/MarkInfo << /Marked true >> /StructTreeRoot 6 0 R /Lang (en) \
+             /ViewerPreferences << /DisplayDocTitle true >> {form}"
+        ),
+        page: "/StructParents 0 /Tabs /S".to_owned(),
+        resources: resources.to_owned(),
+        contents: Some((String::new(), contents)),
+        objects: vec![
+            "<< /Type /StructTreeRoot /K 7 0 R /ParentTree 8 0 R /ParentTreeNextKey 1 >>"
+                .to_owned(),
+            "<< /Type /StructElem /S /Document /P 6 0 R /K [9 0 R] >>".to_owned(),
+            "<< /Nums [0 [9 0 R]] >>".to_owned(),
+            element.to_owned(),
+            font.to_owned(),
+            format!(
+                "<< /Type /FontDescriptor /FontName /SymbolicStatingAnEncoding /Flags 4 /FontBBox \
+                 [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 \
+                 /StemV 80 {program}>>"
+            ),
+        ],
+        binary_objects: to_unicode,
+        metadata: Packet::Stated(claiming_part_one(target)),
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// The row the symbolic font fails.
+const STATES_AN_ENCODING: &str = "fonts/symbolic-truetype-states-no-encoding";
+
+/// ISO 14289-1 section 7.21.6 and ISO 14289-2 section 8.4.5.7 each say "Symbolic TrueType fonts
+/// shall not contain an Encoding entry in the font dictionary", and `pdfua::check` reads that over
+/// every font beneath a page, so a document meeting its part states such an entry only on a font
+/// no page names: here the form's `/DR` face. No operator shows a code in it, and ISO 32000-2
+/// §9.10.2's methods each map a character code, so the removal changes no text's Unicode value
+/// and the claim crosses at each PDF/A-2 level (ADR 8966). At level U the removal also writes the
+/// map the removed encoding stated (ADR 4917); the font is still one no page names.
+#[test]
+fn a_symbolic_font_only_the_form_names_loses_its_encoding_and_the_claim_stays() {
+    for target in [
+        Target::Two(Level::B),
+        Target::Two(Level::U),
+        Target::Two(Level::A),
+    ] {
+        let source = tagged_with_a_symbolic_font(target, false);
+        let read = Document::open_with_limits(source.clone(), Limits::DEFAULT).expect("it opens");
+        let claim = Claim::of(&read).expect("the fixture claims part 1");
+        assert_eq!(pdfua::check(&read, &claim), Vec::new(), "{target:?}");
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert_eq!(
+            decision(&report, STATES_AN_ENCODING),
+            Decision::Mechanical(Rewrite::SymbolicTrueTypeEncodingRemoved),
+            "{target:?}"
+        );
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        assert_eq!(Claim::of(&held), Some(claim), "{target:?}");
+        assert!(
+            matches!(
+                report.report.accessibility[0].settlement,
+                Settlement::Kept(_)
+            ),
+            "{target:?}: {:?}",
+            report.report.accessibility
+        );
+    }
+}
+
+/// The other way: a page shows the symbolic font, and its `/ToUnicode` maps every code shown, so
+/// §9.10.2's first method answers before the encoding and the removal would change no value. But
+/// the source states the `/Encoding` ISO 14289-1 section 7.21.6 forbids on a font the part reads,
+/// so it does not meet its part, and the claim goes over that finding; the removal is named
+/// beside it, since for such a document the reading of ADR 8966 does not hold.
+#[test]
+fn a_shown_symbolic_font_stating_an_encoding_takes_the_claim_with_the_part_unmet() {
+    let target = Target::Two(Level::B);
+    let source = tagged_with_a_symbolic_font(target, true);
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert_eq!(
+        decision(&report, STATES_AN_ENCODING),
+        Decision::Mechanical(Rewrite::SymbolicTrueTypeEncodingRemoved)
+    );
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+    assert_eq!(Claim::of(&held), None, "the claim is not carried");
+    let Settlement::Removed { because, .. } = &report.report.accessibility[0].settlement else {
+        panic!("{:?}", report.report.accessibility);
+    };
+    let Some(Unshown::PartNotMet(shortfall)) = because.first() else {
+        panic!("{because:?}");
+    };
+    assert!(
+        shortfall.unmet().iter().any(|unmet| matches!(
+            unmet,
+            pdfua::Unmet::Font {
+                rule: pdfua::FontRule::SymbolicEncoding,
+                ..
+            }
+        )),
+        "{shortfall:?}"
+    );
+    assert!(
+        because.iter().any(|reason| matches!(
+            reason,
+            Unshown::ArchivalRewrite {
+                rewrite: "symbolic-truetype-encoding-removed",
+                ..
+            }
+        )),
+        "{because:?}"
+    );
+}
