@@ -659,6 +659,7 @@ fn lay_out_counting(
         laid: &instances.nodes,
         laid_roots: instances.roots.clone(),
         laying: Vec::new(),
+        breaking: false,
         dom: form,
         locales,
         metrics,
@@ -913,6 +914,10 @@ struct Run<'a> {
     /// The table, by its Form DOM node, whose overflow leaders and trailers are being laid out: a
     /// row among them takes its columns (page 332).
     leading_table: Option<usize>,
+    /// Whether the root subform is being laid out into the galley pagination cuts, where breaks
+    /// are taken: a tiled member that breaks before, or follows one that breaks after, then
+    /// begins a new line (ADR 8934).
+    breaking: bool,
 }
 
 /// Which paragraph of its node a text run sets a line of, and that paragraph's `orphans` and
@@ -1963,6 +1968,8 @@ impl Run<'_> {
         let mut placed = Vec::with_capacity(members.len());
         let (mut x, mut y, mut line, mut width) = (0.0, 0.0, 0.0_f64, 0.0_f64);
         let mut open: Tiled = Vec::new();
+        // Whether the member before broke after itself, in a layout that takes breaks.
+        let mut broke = false;
         for &member in members {
             let Some(extent) = self.nodes.get(member).map(Node::footprint) else {
                 continue;
@@ -1976,7 +1983,9 @@ impl Run<'_> {
             let zone = Zone::of(flow, self.h_align(member));
             let behind = open.last().is_some_and(|&(.., last)| zone < last);
             let overfull = room.is_some_and(|room| x + extent.w > room + FIT_TOLERANCE);
-            if !open.is_empty() && (behind || overfull) {
+            let (before, after) = self.breaks_of(member);
+            let breaks = std::mem::replace(&mut broke, after) || before;
+            if !open.is_empty() && (behind || overfull || breaks) {
                 width = width.max(Self::aligned(&mut placed, &open, room, y));
                 open.clear();
                 y += line;
@@ -2051,6 +2060,26 @@ impl Run<'_> {
             Source::PageArea(_) | Source::ContentArea(_) => None,
         };
         model.and_then(|model| model.h_align)
+    }
+
+    /// Whether the member `member` breaks before itself and after itself, in a layout that
+    /// takes breaks: a subform's `breakBefore` or `breakAfter` that forces a transition (page
+    /// 269), as pagination's events read them.
+    fn breaks_of(&self, member: usize) -> (bool, bool) {
+        if !self.breaking {
+            return (false, false);
+        }
+        let paging = match self.nodes.get(member).map(|node| node.source) {
+            Some(Source::Container { template: at, .. }) => self
+                .template
+                .get(at)
+                .filter(|container| container.class == Class::Subform)
+                .map(|container| &container.paging),
+            _ => None,
+        };
+        paging.map_or((false, false), |paging| {
+            (paging.before.is_some(), paging.after.is_some())
+        })
     }
 
     /// Moves each member `flowed` placed to its place in `usable`, the flowing container's usable

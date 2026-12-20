@@ -214,6 +214,11 @@ fn scripts_that_set_no_presence_are_shown_generated() {
 /// `reveal` sets a presence and whose `fill` sets a value and calls nothing that sets one, and a
 /// hidden subform whose `initialize` script calls `util.<call>(this)`.
 fn calling(call: &str) -> String {
+    scripted_by(&format!("util.{call}(this);"))
+}
+
+/// [`calling`]'s `variables` and hidden subform, its `initialize` script `script`.
+fn scripted_by(script: &str) -> String {
     format!(
         "<variables><script name=\"util\" contentType=\"application/x-javascript\">\
          function reveal(node) {{ node.presence = \"visible\"; }}\
@@ -222,7 +227,7 @@ fn calling(call: &str) -> String {
          function helper(node) {{ return node.presence == \"hidden\"; }}</script></variables>\
          <subform name=\"Part\" presence=\"hidden\" layout=\"tb\">\
          <event activity=\"initialize\"><script contentType=\"application/x-javascript\">\
-         util.{call}(this);</script></event>\
+         {script}</script></event>\
          <draw x=\"1in\" y=\"2in\"><font typeface=\"Helvetica\" size=\"10pt\"/>\
          <value><text>Part</text></value></draw></subform>"
     )
@@ -261,6 +266,48 @@ fn a_call_into_a_script_object_function_that_sets_none_is_shown_generated() {
         shown(&generated, Scripts::Withheld),
         Shown::Generated { .. }
     ));
+}
+
+/// ADR 8894: a script object reached through a name bound to it, or by `resolveNode` with a
+/// literal SOM expression (XFA 3.3 page 107), the `variables` object transparent in it (pages 95
+/// and 375), is followed as one named in the call: each keeps the producer's page.
+#[test]
+fn a_script_object_reached_through_a_binding_or_resolve_node_is_followed() {
+    for script in [
+        "var u = util; u.reveal(this);",
+        "xfa.resolveNode(\"util\").reveal(this);",
+        "var o = xfa.resolveNode('$form.A.#variables[0].util'); o.reveal(this);",
+    ] {
+        let body = text("1in", "Helvetica", "Hi") + &scripted_by(script);
+        let document = form(&body, "", &[]);
+        let generated = page_one(&document).expect("XFA").expect("page one");
+        let Shown::Producer(held) = shown(&generated, Scripts::Withheld) else {
+            panic!("{script}: shown generated");
+        };
+        assert_eq!(held.scripted.len(), 1, "{script}: {held:?}");
+        assert_eq!(held.scripted[0].container, "Part");
+    }
+}
+
+/// A binding to the object whose function sets none, a `resolveNode` whose argument is no
+/// literal — its object is decided only by running the script — and a name bound to no script
+/// object each hold nothing back.
+#[test]
+fn a_binding_that_reaches_no_presence_is_shown_generated() {
+    for script in [
+        "var u = util; u.fill(this);",
+        "var name = \"util\"; xfa.resolveNode(name).reveal(this);",
+        "var u = this.parent; u.reveal(this);",
+    ] {
+        let body = text("1in", "Helvetica", "Hi") + &scripted_by(script);
+        let document = form(&body, "", &[]);
+        let generated = page_one(&document).expect("XFA").expect("page one");
+        assert!(
+            generated.scripted.is_empty(),
+            "{script}: {:?}",
+            generated.scripted
+        );
+    }
 }
 
 /// A2569: at a level that runs the form's scripts they run before the layout starts (`doc/todo/78`

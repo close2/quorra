@@ -828,6 +828,42 @@ mod tests {
         assert_eq!(entry(99, "Count"), None);
     }
 
+    /// One object number answers one allocation, whichever of two threads that loaded it at once
+    /// stores its copy last (ADR 8936).
+    ///
+    /// The race itself is a matter of timing, so its interleaving is replayed in order on one
+    /// thread: the object loaded and kept, then a second load of the same number — what a thread
+    /// that missed the cache at the same moment holds — kept after it.
+    #[test]
+    fn a_second_load_of_an_object_is_answered_by_the_first() {
+        let body = b"%PDF-1.7\n\
+                     1 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+                     2 0 obj\n<< /Type /Catalog /Pages 1 0 R >>\nendobj\n\
+                     3 0 obj\n<< /Length 4 >>\nstream\nabcd\nendstream\nendobj\n\
+                     trailer\n<< /Root 2 0 R >>\n";
+        let document = Document::open(body.to_vec()).expect("the file is openable");
+        let id = ObjectId::new(3, 0);
+        let first = document.get(id);
+        let first = first.as_stream().expect("object 3 is a stream");
+        let (generation, late) = document.load(id).expect("object 3 loads again");
+        let late_stream = late.as_stream().expect("object 3 is a stream");
+        assert!(
+            !Arc::ptr_eq(first, late_stream),
+            "a second parse is its own allocation, which is the hazard"
+        );
+        let (_, kept) = document.keep(3, generation, late.clone());
+        let kept = kept.as_stream().expect("object 3 is a stream");
+        assert!(
+            Arc::ptr_eq(first, kept),
+            "the late load is answered by the first"
+        );
+        let again = document.get(id);
+        assert!(
+            Arc::ptr_eq(first, again.as_stream().expect("object 3 is a stream")),
+            "and the cache still gives out the first"
+        );
+    }
+
     /// The recursion guard is a property of a call stack, so it may not be shared.
     ///
     /// This is the one hazard the `RefCell` → `RwLock` change could have introduced without

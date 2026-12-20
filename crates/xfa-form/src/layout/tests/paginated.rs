@@ -658,3 +658,176 @@ fn example_9_28_an_overflow_target_is_the_next_layout_container() {
         );
     }
 }
+
+/// A subform named `name` of `layout`, `attributes` and the properties and members `inside`.
+fn container(name: &str, layout: &str, attributes: &str, inside: &str) -> String {
+    format!("<subform name=\"{name}\" layout=\"{layout}\" {attributes}>{inside}</subform>")
+}
+
+/// Page 269: a `breakBefore` is acted on when the layout processor "is about to lay down that
+/// subform", and page 281 begins an `lr-tb` flow at the top left of the region it fills. A tiled
+/// member that breaks before itself is therefore laid down at the top left of the next page,
+/// though the line it was on had room for it, and the member after it beside it (ADR 8934).
+#[test]
+fn a_tiled_member_that_breaks_before_begins_the_next_page() {
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
+    let breaking = container(
+        "B",
+        "tb",
+        "w=\"1in\"",
+        &format!(
+            "<breakBefore targetType=\"pageArea\"/>{}",
+            block("B1", "1in")
+        ),
+    );
+    let tiled = [block("A", "1in"), breaking, block("C", "1in")].concat();
+    let body = container("T", "lr-tb", "w=\"8in\"", &tiled);
+    let (template, layout) = paged(&set, &body);
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+    assert_eq!(page_areas(&template, &layout), ["X", "X"]);
+    assert_eq!(on(&template, &layout, 0, "B").len(), 0);
+    let (b, c) = (
+        one(&template, &layout, 1, "B"),
+        one(&template, &layout, 1, "C"),
+    );
+    assert!(
+        near(b.extent.x, 0.0) && near(b.extent.y, 0.0),
+        "{:?}",
+        b.extent
+    );
+    assert!(
+        near(c.extent.x, IN) && near(c.extent.y, 0.0),
+        "{:?}",
+        c.extent
+    );
+    assert!(near(one(&template, &layout, 0, "A").extent.y, 0.0));
+}
+
+/// Page 269: a `breakAfter` is acted on after the layout processor lays its subform down, so
+/// the member after it begins the next page's first line. The line the subform ends stays on
+/// its page whole: A, taller than the subform beside it, is not cut at the subform's bottom.
+#[test]
+fn a_tiled_member_that_breaks_after_ends_its_line_and_page() {
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
+    let breaking = container(
+        "B",
+        "tb",
+        "w=\"1in\"",
+        &format!(
+            "<breakAfter targetType=\"pageArea\"/>{}",
+            block("B1", "1in")
+        ),
+    );
+    let tiled = [block("A", "3in"), breaking, block("C", "1in")].concat();
+    let body = container("T", "lr-tb", "w=\"8in\"", &tiled);
+    let (template, layout) = paged(&set, &body);
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+    assert_eq!(page_areas(&template, &layout), ["X", "X"]);
+    let a = one(&template, &layout, 0, "A");
+    assert!(near(a.extent.h, 3.0 * IN), "{:?}", a.extent);
+    assert!(near(one(&template, &layout, 0, "B").extent.x, IN));
+    let c = one(&template, &layout, 1, "C");
+    assert!(
+        near(c.extent.x, 0.0) && near(c.extent.y, 0.0),
+        "{:?}",
+        c.extent
+    );
+}
+
+/// Where a positioned member that breaks goes is not stated (ADR 8934's choice): the galley is
+/// cut at its top, so it begins the next page and what lies below it keeps its distance from
+/// it, while what lies wholly above it stays.
+#[test]
+fn a_positioned_member_that_breaks_is_cut_at_its_top() {
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
+    let breaking = "<subform name=\"S\" y=\"2in\" w=\"1in\" h=\"1in\">\
+                    <breakBefore targetType=\"pageArea\"/></subform>";
+    let below = "<draw name=\"C\" y=\"4in\" w=\"1in\" h=\"1in\"/>";
+    let positioned = [block("A", "1in"), breaking.to_owned(), below.to_owned()].concat();
+    let body = format!("<subform name=\"P\" w=\"8in\">{positioned}</subform>");
+    let (template, layout) = paged(&set, &body);
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+    assert_eq!(page_areas(&template, &layout), ["X", "X"]);
+    assert!(near(one(&template, &layout, 0, "A").extent.y, 0.0));
+    assert!(near(one(&template, &layout, 1, "S").extent.y, 0.0));
+    let c = one(&template, &layout, 1, "C");
+    assert!(near(c.extent.y, 2.0 * IN), "{:?}", c.extent);
+}
+
+/// A cut at a positioned member's top that another member spans would split that member where
+/// nothing asks for a split, and is declined by name; so is a break from inside a table's row.
+#[test]
+fn a_break_that_would_split_a_neighbour_or_a_row_is_declined() {
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
+    let breaking = "<subform name=\"S\" y=\"1in\" w=\"1in\" h=\"1in\">\
+                    <breakBefore targetType=\"pageArea\"/></subform>";
+    let positioned = [block("A", "3in"), breaking.to_owned()].concat();
+    let row = "<subform name=\"Tab\" layout=\"table\" columnWidths=\"2in\">\
+               <subform name=\"Row\" layout=\"row\"><subform name=\"Cell\" w=\"2in\">\
+               <breakBefore targetType=\"pageArea\"/></subform></subform></subform>";
+    let body = [
+        format!("<subform name=\"P\" w=\"8in\">{positioned}</subform>"),
+        row.to_owned(),
+    ]
+    .concat();
+    let (_, layout) = paged(&set, &body);
+    let said = |object: &str, what: &str| {
+        layout
+            .declined
+            .iter()
+            .any(|r| r.object == object && r.what.contains(what))
+    };
+    assert!(
+        said("S", "another of its members spans"),
+        "{:?}",
+        layout.declined
+    );
+    assert!(said("Cell", "table's row"), "{:?}", layout.declined);
+}
+
+/// Page 290: a positioned root is placed on its first content area and not poured, so it takes
+/// no break, and a tiled member that states one shares its line as any other.
+#[test]
+fn a_positioned_root_takes_no_break_and_begins_no_line() {
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
+    let breaking = container(
+        "B",
+        "tb",
+        "w=\"1in\"",
+        &format!(
+            "<breakBefore targetType=\"pageArea\"/>{}",
+            block("B1", "1in")
+        ),
+    );
+    let tiled = container(
+        "T",
+        "lr-tb",
+        "w=\"8in\"",
+        &[block("A", "1in"), breaking].concat(),
+    );
+    let (template, layout) = laid_xdp(&format!(
+        "<template><subform name=\"R\">{set}{tiled}</subform></template>"
+    ));
+    assert_eq!(layout.pages.len(), 1);
+    let b = one(&template, &layout, 0, "B");
+    assert!(
+        near(b.extent.x, IN) && near(b.extent.y, 0.0),
+        "{:?}",
+        b.extent
+    );
+}
+
+/// A container that flows top to bottom is cut at any height, as its own members' breaks are:
+/// a member before the positioned one whose content reaches past its extent does not keep the
+/// positioned member's break from being taken.
+#[test]
+fn a_reach_past_a_top_to_bottom_neighbour_does_not_hold_a_break_back() {
+    let set = format!("<pageSet>{}</pageSet>", area("X", "", &content("10in")));
+    let reaching = "<subform name=\"P1\" w=\"8in\" h=\"1in\">\
+                    <draw name=\"Far\" y=\"5in\" w=\"1in\" h=\"1in\"/></subform>";
+    let breaking = "<subform name=\"P2\" w=\"8in\"><subform name=\"S\" w=\"1in\" h=\"1in\">\
+                    <breakBefore targetType=\"pageArea\"/></subform></subform>";
+    let (template, layout) = paged(&set, &[reaching, breaking].concat());
+    assert!(layout.declined.is_empty(), "{:?}", layout.declined);
+    assert!(near(one(&template, &layout, 1, "S").extent.y, 0.0));
+}

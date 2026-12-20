@@ -153,7 +153,10 @@ The steps for an object, in the order a reader takes them:
 5. **Resolve.** `crates/pdf-syntax/src/document.rs::Document` ties the above together;
    `Document::resolve` (`crates/pdf-syntax/src/document/objects.rs`) turns a reference into the
    object it names, and compressed objects (§7.5.7) are read through their object stream
-   (`crates/pdf-syntax/src/document/object_streams.rs`).
+   (`crates/pdf-syntax/src/document/object_streams.rs`). A resolved object is cached under its
+   number, and the first copy cached answers every later load, even one another thread made at the
+   same moment: a stream's address is what stage 3's image caches and resident account take as its
+   identity (ADR 8936).
 
 The document is immutable once opened. An edit is a log beside it, never a change to it
 (`CLAUDE.md`, the authoring exclusion), which is what lets stages 2 to 4 be pure functions.

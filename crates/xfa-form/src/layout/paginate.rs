@@ -97,6 +97,64 @@ struct Rule {
 }
 
 impl Galley {
+    /// The bottom of the tiled line the node `at`, whose footprint is `extent`, lies on, where
+    /// its parent is tiled: the lowest bottom of the members placed on that line, which all
+    /// begin at its top (page 281); the node's own bottom where its parent flows otherwise or
+    /// is positioned.
+    fn line_bottom(&self, at: usize, extent: Rect) -> f64 {
+        let parent = self.nodes.get(at).and_then(|node| node.parent);
+        let tiled = parent
+            .and_then(|parent| self.flows.get(parent).copied().flatten())
+            .is_some_and(|flow| matches!(flow, Flow::LeftToRight | Flow::RightToLeft));
+        if !tiled {
+            return extent.bottom();
+        }
+        parent
+            .and_then(|parent| self.children.get(parent))
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|&mate| self.footprints.get(mate))
+            .filter(|mate| (mate.y - extent.y).abs() <= EPSILON)
+            .fold(extent.bottom(), |bottom, mate| bottom.max(mate.bottom()))
+    }
+
+    /// Whether a cut at `y` crosses a member of a tiled or positioned container the node `at`
+    /// lies in other than the one on the way to it: a member, or something in it, that begins
+    /// above `y` and reaches below it. A container that flows top to bottom is cut at any
+    /// height, as the breaks of its own members are.
+    fn crossed(&self, at: usize, y: f64) -> bool {
+        let mut child = at;
+        while Some(child) != self.root {
+            let Some(parent) = self.nodes.get(child).and_then(|node| node.parent) else {
+                return false;
+            };
+            let downward = self
+                .flows
+                .get(parent)
+                .copied()
+                .flatten()
+                .is_some_and(Flow::downward);
+            let crosses = !downward
+                && self
+                    .children
+                    .get(parent)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .filter(|&&member| member != child)
+                    .any(|&member| {
+                        let top = self.footprints.get(member).map_or(y, |extent| extent.y);
+                        // not a repair: `galley` gives every node its reach.
+                        let reach = self.reach.get(member).copied().unwrap_or(top);
+                        top < y - EPSILON && reach > y + EPSILON
+                    });
+            if crosses {
+                return true;
+            }
+            child = parent;
+        }
+        false
+    }
+
     /// The highest cut at or above `want` that the node `at`, and everything in it, accepts;
     /// `want` itself where the node lies wholly above or below it. `same_page` says whether the
     /// content area after the cut is on the same page, which a `pageArea` keep allows (pages 292
@@ -1418,6 +1476,21 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// The root subform `root` laid out into `stand_in`, the galley's content area. Page 290
+    /// pours only a flowing root into content areas, so only there are breaks taken, and only
+    /// there does a tiled member that breaks begin a new line (ADR 8934).
+    fn lay_root(&mut self, root: usize, stand_in: usize) -> Result<(), LayoutError> {
+        self.breaking = self
+            .node(root)
+            .and_then(|node| self.template.get(node.template))
+            .is_some_and(|container| {
+                matches!(Flow::of(&container.box_model.strategy), Ok(Some(_)))
+            });
+        let laid = self.lay_container(root, stand_in);
+        self.breaking = false;
+        laid
+    }
+
     /// The root subform `root` laid out into a galley: under a stand-in for a content area at
     /// the origin, every rectangle then made absolute from it.
     fn galley(&mut self, root: usize) -> Result<Galley, LayoutError> {
@@ -1437,7 +1510,7 @@ impl<'a> Run<'a> {
             barcode: None,
             turn: None,
         })?;
-        self.lay_container(root, stand_in)?;
+        self.lay_root(root, stand_in)?;
         let mut nodes = std::mem::take(&mut self.nodes);
         self.reach.clear();
         self.flowing.clear();
@@ -1684,19 +1757,31 @@ impl<'a> Run<'a> {
         Ok(piece_height(pieces, piece))
     }
 
-    /// The breaks the galley states, in the order the layout reaches them: a subform's before
-    /// break where it begins and its after break where it ends (page 269), each with its leader
-    /// and trailer laid out into `pieces` (pages 314–316). A break is taken where every container
-    /// it lies in flows top to bottom from the root; one stated inside a positioned or tiled
-    /// container is declined by name.
+    /// The breaks the galley states, in the order of the heights they cut it at: a subform's
+    /// before break where it begins and its after break where it ends (page 269), each with its
+    /// leader and trailer laid out into `pieces` (pages 314–316).
+    ///
+    /// A break is taken where every container it lies in, up to the root, flows top to bottom
+    /// or is tiled or positioned (ADR 8934). In a tiled flow the member that breaks before, and
+    /// the member after one that breaks after, begins a new line ([`Self::flow`]), so a tiled
+    /// member's before break cuts at its own top and its after break at the bottom of its line:
+    /// page 269 lays the member down in the next content area, where the flow begins again at
+    /// its top. Where a positioned member goes is a choice: the cut at its top or bottom, as a
+    /// tiled one's. A cut that another member of a tiled or positioned container on the way
+    /// crosses would split that member where nothing asked for a split, and is declined by
+    /// name, as is a break from inside a table's row.
     fn events(&mut self, galley: &Galley, pieces: &mut Pieces) -> Result<Vec<Event>, LayoutError> {
         let mut events = Vec::new();
         let Some(root) = galley.root else {
             return Ok(events);
         };
-        // An explicit stack of (node, whether it is being left, whether breaks are taken in it).
-        let mut stack = vec![(root, false, true)];
-        while let Some((at, leaving, chained)) = stack.pop() {
+        // Whether an event was taken inside a tiled or positioned container, whose events need
+        // not come in the order of their heights.
+        let mut unordered = false;
+        // An explicit stack of (node, whether it is being left, whether breaks are taken in it,
+        // whether every container above it flows top to bottom).
+        let mut stack = vec![(root, false, true, true)];
+        while let Some((at, leaving, chained, downward)) = stack.pop() {
             let Some(node) = galley.nodes.get(at) else {
                 continue;
             };
@@ -1735,36 +1820,50 @@ impl<'a> Run<'a> {
                             height,
                         }))
                     };
-                    let leader = piece(rule.leader.as_ref())?;
-                    let trailer = piece(rule.trailer.as_ref())?;
                     // not a repair: `galley` gives every node its footprint.
                     let extent = galley.footprints.get(at).copied().unwrap_or(node.extent);
-                    events.push(Event {
-                        y: if leaving { extent.bottom() } else { extent.y },
-                        rule: rule.clone(),
-                        form,
-                        before: !leaving,
-                        leader,
-                        trailer,
-                    });
+                    let y = if downward {
+                        if leaving { extent.bottom() } else { extent.y }
+                    } else if leaving {
+                        galley.line_bottom(at, extent)
+                    } else {
+                        extent.y
+                    };
+                    if downward || !galley.crossed(at, y) {
+                        let leader = piece(rule.leader.as_ref())?;
+                        let trailer = piece(rule.trailer.as_ref())?;
+                        unordered |= !downward;
+                        events.push(Event {
+                            y,
+                            rule: rule.clone(),
+                            form,
+                            before: !leaving,
+                            leader,
+                            trailer,
+                        });
+                    } else {
+                        self.decline(
+                            form,
+                            "breaks to a new content area or page from inside a positioned or \
+                             tiled container at a height another of its members spans, which \
+                             would split that member where nothing asks for a split",
+                        );
+                    }
                 } else {
                     self.decline(
                         form,
-                        "breaks to a new content area or page from inside a positioned or \
-                         tiled container, which this layout does not place yet",
+                        "breaks to a new content area or page from inside a table's row, whose \
+                         cells page 327 lays side by side; this layout does not place it yet",
                     );
                 }
             }
             if leaving {
                 continue;
             }
-            stack.push((at, true, chained));
-            let flows_down = galley
-                .flows
-                .get(at)
-                .copied()
-                .flatten()
-                .is_some_and(Flow::downward);
+            stack.push((at, true, chained, downward));
+            let flow = galley.flows.get(at).copied().flatten();
+            let in_row = flow.is_some_and(Flow::row);
+            let flows_down = flow.is_some_and(Flow::downward);
             for &member in galley
                 .children
                 .get(at)
@@ -1772,8 +1871,12 @@ impl<'a> Run<'a> {
                 .iter()
                 .rev()
             {
-                stack.push((member, false, chained && flows_down));
+                stack.push((member, false, chained && !in_row, downward && flows_down));
             }
+        }
+        if unordered {
+            // A stable sort: events at one height keep the order the layout reaches them in.
+            events.sort_by(|a, b| a.y.total_cmp(&b.y));
         }
         Ok(events)
     }

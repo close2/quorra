@@ -97,8 +97,25 @@ impl Document {
         });
         self.end_loading(id.number);
 
-        write(&self.cache).insert(id.number, (generation, object.clone()));
+        let (generation, object) = self.keep(id.number, generation, object);
         defined_at(generation, id, object)
+    }
+
+    /// Keeps a loaded object under its number and returns what the cache then holds for it: the
+    /// object kept first, where another thread loaded the same number while this one did.
+    ///
+    /// Two threads that both miss the cache both parse the object, and each parse of a stream is
+    /// its own `Arc<Stream>`. Its address is what every reader above this crate takes as the
+    /// stream's identity — `pdf-model`'s raster cache, its table of decodes started ahead, the
+    /// document's memo and the page's resident account all key by it — so one object number must
+    /// answer one allocation for the life of the document. A thread that stored its own copy over
+    /// the first would leave the first thread holding an object the cache no longer gives out, and
+    /// a page's two `Do`s of one image would find two streams, decode the image twice and charge
+    /// its raster twice (ADR 8936).
+    pub(super) fn keep(&self, number: u32, generation: u16, object: Object) -> (u16, Object) {
+        let mut cache = write(&self.cache);
+        let (generation, kept) = cache.entry(number).or_insert((generation, object));
+        (*generation, kept.clone())
     }
 
     /// The generation the file defines `number` at, so that a walk over the file's object

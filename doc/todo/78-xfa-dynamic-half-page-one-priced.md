@@ -259,8 +259,9 @@ area overriding the boundary (295); `orderedOccurrence` by `occur`, minimums and
 termination's `last` and `only` (302–308); `breakBefore`, `breakAfter` and `break` to a content area,
 a page area, an odd or an even page, by `#` target and `startNew`, a filler page between, the start
 from the first break (269–270, 296, 305, 360–362); `keep`'s `intact`, `next` and `previous` (291–292,
-311–314). A break in a positioned or tiled container, a SOM target and a scripted break are
-declined by name.
+311–314). A break in a tiled or positioned container is taken at the member's top or the bottom of
+its line, a tiled member that breaks beginning a new line (ADR 8934); one whose cut another member of
+such a container spans, one in a table's row, a SOM target and a scripted break are declined by name.
 
 **Built (ADR 7637)**, leaders, trailers and nested page sets: the layout's own instances of the
 subforms a `#` target names, a `proto`'s among them (pages 322 and 339); a break's leader before the
@@ -418,8 +419,9 @@ run and the page may differ from what its producer intended. A dynamic form's la
 until the reader raises the level. At a level that runs scripts, they run in page 388's order before the
 layout processor starts.
 Where a script the level withholds would set a presence before page one is shown — an `initialize` or
-`docReady` script assigning one, itself or through a function of a named script object it calls (ADR
-8894) — the layout still runs, and the window shows the page its producer wrote
+`docReady` script assigning one, itself or through a function of a named script object it calls, the
+object named in the call, through a name bound to it or by `resolveNode` with a literal (ADRs 8894 and
+8935) — the layout still runs, and the window shows the page its producer wrote
 and names each such script (`doc/questions/A2569`, ADR 8854).
 
 Until the build lands the tree does what A639 says: a `/NeedsRendering` document shows the page its

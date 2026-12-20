@@ -29,6 +29,14 @@
 //! whose object is in no container above is matched by name anywhere in the template, and an
 //! object whose text declares no function of that name is read whole: both err toward the
 //! producer's page, as the reading above does. Nothing is run.
+//!
+//! **An object reached through a name bound to it, or by `resolveNode`, is followed the same way**
+//! (ADR 8935), where the text decides which object it is. `resolveNode` given a literal SOM
+//! expression returns the object the expression names (page 107), so the call is read as though the
+//! literal's path were written in its place (`nodes_resolved`); a name a statement binds to a
+//! path of names (`var u = Utils`, page 1065's `var` in `FormCalc`) stands for the object the
+//! path ends at (`bindings`). A `resolveNode` given anything but a literal names its object only
+//! when the script runs, which is what the level forbids, so it is followed nowhere.
 
 use xfa_form::merge::FormDom;
 use xfa_form::template::{Language, Performs, Script, ScriptObject, Template};
@@ -141,44 +149,75 @@ fn reaches(
     own: Option<(usize, usize)>,
     followed: &mut Vec<Followed>,
 ) -> bool {
-    if assigns_presence(code) {
+    let code = nodes_resolved(code);
+    if assigns_presence(&code) {
         return true;
     }
-    for call in calls(code) {
-        let target = match call.object {
-            None | Some("this") => own,
-            Some(name) => object_in_scope(template, holder, name, language, call.qualified),
+    let bound = bindings(&code);
+    for call in calls(&code) {
+        let targets: Vec<(usize, usize)> = match call.object {
+            None | Some("this") => own.into_iter().collect(),
+            Some(name) => {
+                let through: Vec<(&str, bool)> = bound
+                    .iter()
+                    .filter(|binding| binding.name == name)
+                    .map(|binding| (binding.object, binding.qualified))
+                    .collect();
+                let named = if through.is_empty() {
+                    vec![(name, call.qualified)]
+                } else {
+                    through
+                };
+                named
+                    .into_iter()
+                    .filter_map(|(object, qualified)| {
+                        object_in_scope(template, holder, object, language, qualified)
+                    })
+                    .collect()
+            }
         };
-        let Some((at, place)) = target else {
-            continue;
-        };
-        let Some(object) = template
-            .get(at)
-            .and_then(|container| container.script_objects.get(place))
-        else {
-            continue;
-        };
-        if matches!(call.object, None | Some("this")) && !declares(object, call.function) {
-            // A call through `this` or by a bare name is a function of the object only where the
-            // object declares one of that name.
-            continue;
-        }
-        let key = (at, place, call.function.to_owned());
-        if followed.contains(&key) {
-            continue;
-        }
-        followed.push(key);
-        let object_code = uncommented(&object.script.text, &object.script.language);
-        // not a repair: an object that declares no function of the name is read whole, which
-        //   errs toward the producer's page (the module says so).
-        let body = function_in(&object_code, call.function, language)
-            .unwrap_or(object_code.as_str())
-            .to_owned();
-        if reaches(template, at, language, &body, Some((at, place)), followed) {
-            return true;
+        for (at, place) in targets {
+            if follows(template, (at, place), language, &call, followed) {
+                return true;
+            }
         }
     }
     false
+}
+
+/// Whether the call `call`, into the script object at `place` among the script objects of the
+/// container at `at`, reaches a presence: the function's text read as [`reaches`] reads a
+/// script's, each function once.
+fn follows(
+    template: &Template,
+    (at, place): (usize, usize),
+    language: &Language,
+    call: &Call<'_>,
+    followed: &mut Vec<Followed>,
+) -> bool {
+    let Some(object) = template
+        .get(at)
+        .and_then(|container| container.script_objects.get(place))
+    else {
+        return false;
+    };
+    if matches!(call.object, None | Some("this")) && !declares(object, call.function) {
+        // A call through `this` or by a bare name is a function of the object only where the
+        // object declares one of that name.
+        return false;
+    }
+    let key = (at, place, call.function.to_owned());
+    if followed.contains(&key) {
+        return false;
+    }
+    followed.push(key);
+    let object_code = uncommented(&object.script.text, &object.script.language);
+    // not a repair: an object that declares no function of the name is read whole, which
+    //   errs toward the producer's page (the module says so).
+    let body = function_in(&object_code, call.function, language)
+        .unwrap_or(object_code.as_str())
+        .to_owned();
+    reaches(template, at, language, &body, Some((at, place)), followed)
 }
 
 /// A call a script's text makes: `object.function(`, or a bare `function(`.
@@ -227,6 +266,164 @@ fn calls(code: &str) -> Vec<Call<'_>> {
             _ => previous = None,
         }
         at = after;
+    }
+    found
+}
+
+/// `code` with each `resolveNode` call whose argument is a string literal written as the
+/// object the literal names, the receiver it is called on taken with it: `xfa.resolveNode("Utils")`
+/// becomes `Utils`, and `xfa.resolveNode("$form.form1.#variables[0].Utils")` becomes
+/// `$form.form1.Utils`. A SOM expression passed to `resolveNode` is evaluated to the object it
+/// names (XFA 3.3 page 107), a script object is named as a child of its subform because the
+/// `variables` object is transparent (pages 95 and 375), and indexes and class references
+/// (`#variables[0]`) name no other object on the way. The written path is read as any other
+/// reference: one name by the scope rule of [`object_in_scope`], more qualified. Called on a node
+/// other than `xfa`, `$xfa`, `this` or `$`, the expression is resolved from that node (page 107
+/// gives every node of every XFA DOM a `resolveNode()` method), which the text names only by a
+/// reference of its own, so one name is written qualified, `$.name`. An argument that
+/// is not a literal decides its object only when the script runs, so it is left as written and
+/// followed nowhere.
+fn nodes_resolved(code: &str) -> String {
+    let bytes = code.as_bytes();
+    let mut written = String::with_capacity(code.len());
+    let mut copied = 0;
+    for (start, word) in words(code) {
+        if word != "resolveNode" || start < copied {
+            continue;
+        }
+        let Some((path, end)) = literal_argument(code, start.saturating_add(word.len())) else {
+            continue;
+        };
+        // The receiver: the dotted names the call is made on, back to where they begin.
+        let mut from = start;
+        if previous_byte(bytes, start) == Some(b'.') {
+            while from > copied
+                && from
+                    .checked_sub(1)
+                    .and_then(|at| bytes.get(at))
+                    .is_some_and(|&byte| identifier(byte) || byte == b'.')
+            {
+                from = from.saturating_sub(1);
+            }
+        }
+        // not a repair: `from..start` and `copied..from` lie inside `code`, at byte boundaries of
+        //   ASCII names.
+        let receiver = code
+            .get(from..start)
+            .unwrap_or_default()
+            .trim_end_matches('.');
+        written.push_str(code.get(copied..from).unwrap_or_default());
+        if !matches!(receiver, "" | "xfa" | "$xfa" | "this" | "$") && !path.contains('.') {
+            // Resolved from another node, which the text names only by a reference of its own:
+            // the one name is qualified, and so matched anywhere it is in no scope.
+            written.push_str("$.");
+        }
+        written.push_str(&path);
+        copied = end;
+    }
+    // not a repair: `copied` is the end of a call found inside `code`, or zero.
+    written.push_str(code.get(copied..).unwrap_or_default());
+    written
+}
+
+/// The object path the string literal that is the only argument of a call whose name ends at
+/// `at` names, and where the call ends: each name of the SOM expression in order, indexes and
+/// class references left out, where its last name is a name.
+fn literal_argument(code: &str, at: usize) -> Option<(String, usize)> {
+    let bytes = code.as_bytes();
+    let open = skip_space(bytes, at);
+    if bytes.get(open) != Some(&b'(') {
+        return None;
+    }
+    let quote_at = skip_space(bytes, open.saturating_add(1));
+    let quote = bytes
+        .get(quote_at)
+        .copied()
+        .filter(|&q| q == b'"' || q == b'\'')?;
+    let body = quote_at.saturating_add(1);
+    let length = code.get(body..)?.bytes().position(|byte| byte == quote)?;
+    let literal = code.get(body..body.saturating_add(length))?;
+    let close = skip_space(bytes, body.saturating_add(length).saturating_add(1));
+    if bytes.get(close) != Some(&b')') {
+        return None;
+    }
+    // not a repair: `split` always yields a first piece, the name before any index.
+    let names: Vec<&str> = literal
+        .split('.')
+        .map(|name| name.split('[').next().unwrap_or_default().trim())
+        .filter(|name| !name.is_empty() && !name.starts_with('#'))
+        .collect();
+    let last = names.last()?;
+    if !last.bytes().all(identifier) || last.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((names.join("."), close.saturating_add(1)))
+}
+
+/// A name a script's text binds to a path of names, as `var u = Utils` or `u = form1.Utils`
+/// does: a call made through the name is a call into the object the path ends at.
+struct Binding<'code> {
+    /// The name bound.
+    name: &'code str,
+    /// The path's last name.
+    object: &'code str,
+    /// Whether the path has more than one name.
+    qualified: bool,
+}
+
+/// Every binding `code` makes: a name, not reached through a dot, then `=` that is no
+/// comparison, then a path of names and nothing more before the statement ends (`;`, `,`, a
+/// line's end or the text's). JavaScript's `var`, `let` and `const` and `FormCalc`'s `var` (page
+/// 1065) declare such a name; an assignment without them binds it the same way. Every binding
+/// of a name is kept, not only the last before a call, which errs toward the producer's page as
+/// the module's other readings do.
+fn bindings(code: &str) -> Vec<Binding<'_>> {
+    let bytes = code.as_bytes();
+    let mut found = Vec::new();
+    for (start, name) in words(code) {
+        if previous_byte(bytes, start) == Some(b'.') {
+            continue;
+        }
+        let equals = skip_space(bytes, start.saturating_add(name.len()));
+        let next = bytes.get(equals.saturating_add(1)).copied();
+        if bytes.get(equals) != Some(&b'=') || matches!(next, Some(b'=' | b'>')) {
+            continue;
+        }
+        let path_at = skip_space(bytes, equals.saturating_add(1));
+        // not a repair: a path that runs to the text's end ends there.
+        let length = code
+            .get(path_at..)
+            .unwrap_or_default()
+            .bytes()
+            .position(|byte| !(identifier(byte) || byte == b'.'))
+            .unwrap_or(code.len().saturating_sub(path_at));
+        let Some(path) = code.get(path_at..path_at.saturating_add(length)) else {
+            continue;
+        };
+        let mut after = path_at.saturating_add(length);
+        while bytes
+            .get(after)
+            .is_some_and(|&byte| byte == b' ' || byte == b'\t')
+        {
+            after = after.saturating_add(1);
+        }
+        let ends = bytes
+            .get(after)
+            .is_none_or(|&byte| matches!(byte, b';' | b',' | b'\n' | b'\r'));
+        let names: Vec<&str> = path.split('.').collect();
+        let of_names = !names.is_empty()
+            && names.iter().all(|name| {
+                name.bytes()
+                    .next()
+                    .is_some_and(|byte| !byte.is_ascii_digit())
+            });
+        if let (true, true, Some(&object)) = (ends, of_names, names.last()) {
+            found.push(Binding {
+                name,
+                object,
+                qualified: names.len() > 1,
+            });
+        }
     }
     found
 }
@@ -475,7 +672,7 @@ fn cut(line: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Language, Script, calls, function_in, sets_presence};
+    use super::{Language, Script, bindings, calls, function_in, nodes_resolved, sets_presence};
 
     fn javascript(text: &str) -> Script {
         Script {
@@ -539,6 +736,52 @@ mod tests {
                 (None, false, "sum")
             ]
         );
+    }
+
+    /// Page 107's `resolveNode`, given a literal, is read as the object path it names, its
+    /// receiver taken with it and `#variables[0]` left out (pages 95 and 375); one given anything
+    /// else, or a literal ending in no name, is left as written.
+    #[test]
+    fn a_literal_resolve_node_is_read_as_its_path() {
+        assert_eq!(
+            nodes_resolved("xfa.resolveNode(\"util\").show(this);"),
+            "util.show(this);"
+        );
+        assert_eq!(
+            nodes_resolved("var o = $xfa.resolveNode( '$form.A.#variables[0].util' );"),
+            "var o = $form.A.util;"
+        );
+        assert_eq!(
+            nodes_resolved("var f = field.resolveNode (\"fieldScript\");"),
+            "var f = $.fieldScript;"
+        );
+        assert_eq!(
+            nodes_resolved("xfa.resolveNode(name).x"),
+            "xfa.resolveNode(name).x"
+        );
+        assert_eq!(
+            nodes_resolved("xfa.resolveNodes(\"a.b[*]\")"),
+            "xfa.resolveNodes(\"a.b[*]\")"
+        );
+        assert_eq!(nodes_resolved("xfa.resolveNode(\"a.#variables\")"), "a");
+    }
+
+    /// A name bound to a path of names, declared or assigned, in either language; a comparison,
+    /// a property set through a dot and a path followed by more are no binding.
+    #[test]
+    fn a_name_bound_to_a_path_is_a_binding() {
+        let code = "var u = util; let v = form1.util\nw = x.y + 1; if (u == util) {} \
+                    this.z = util; var s = \"util\";";
+        let read: Vec<(&str, &str, bool)> = bindings(code)
+            .iter()
+            .map(|binding| (binding.name, binding.object, binding.qualified))
+            .collect();
+        assert_eq!(read, [("u", "util", false), ("v", "util", true)]);
+        let formcalc: Vec<&str> = bindings("var Helper = Utils\n")
+            .iter()
+            .map(|binding| binding.object)
+            .collect();
+        assert_eq!(formcalc, ["Utils"]);
     }
 
     /// A function's body by its declaration: JavaScript's to the matching brace, either form, and
