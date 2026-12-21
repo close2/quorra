@@ -155,7 +155,7 @@ cargo run --release -p render-raster --example frame_budget -- [file.pdf] [page]
   # the device's passes — for a page turn, a warm repaint and a zoom step, each on the lane the
   # window gives it; `FRAME_BUDGET_ROUNDS`, `FRAME_BUDGET_WINDOW=WxH` (ADR 1260); each row's
   # `device clock` line is the residency per `pp_dpm_sclk` level through its frames (ADR 2402)
-cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
+PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
   # that table's turn and step rows held to `doc/checks/turn-path.toml`'s bands, by the same method
   # (`tests/support/frame_cost.rs`): three pinned children of five rounds a page, each with the
   # launch gate's calibration probe, judged under `release` only. ADR 1513. A child

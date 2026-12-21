@@ -1955,15 +1955,17 @@ fn summary_of(gate: &str, output: &str) -> String {
     String::from_utf8_lossy(&done.stdout).trim_end().to_owned()
 }
 
-/// **The merge runs the launch gate whole, as a clock, and its line names what moved** (ADR 1851).
-/// `gates()` runs `launch_path` with `PDFVIEWER_LAUNCH_CLOCKS=1` under `clock_gates`, so the cold
-/// open and the time to first page are judged where the merge's hold has the machine to itself, and
-/// the log's line for it is the gate's own summary — which names each figure outside its band —
-/// rather than the harness's `test result`, which names none. Calibrated by planting (trap 13): a
-/// failing run's output gives the launch gate its own summary and any other gate the last
-/// `test result`, and a launch run that stopped before its summary falls back to that line too.
+/// **The merge runs the launch and turn gates' counted rows, their clocks only when asked, and the
+/// launch line names what moved** (ADR 1851, ADR 9366). `gates()` runs `launch_path` and
+/// `turn_path` with their clock variables only under `--clocks`, so a merge beside the other lanes
+/// takes no clock and a drained one can ask for them; both stay in `clock_gates`, so a run that asks
+/// is never taken beside a walk. The log's line for the launch gate is its own summary — which names
+/// each figure outside its band — rather than the harness's `test result`, which names none.
+/// Calibrated by planting (trap 13): a failing run's output gives the launch gate its own summary
+/// and any other gate the last `test result`, and a launch run that stopped before its summary
+/// falls back to that line too.
 #[test]
-fn the_merge_runs_the_launch_gate_with_its_clocks_and_its_line_names_what_moved() {
+fn the_merge_runs_the_launch_gate_counted_its_clocks_when_asked_and_its_line_names_what_moved() {
     let named = "launch-path: 6 documents measured, 0 absent, 0 not counted, 0 script stages not \
                  measured, 31 figures banded, 0 not judged (0 of them for load), 2 outside: \
                  xfa_filled_imm1344e.pdf open_kinstructions 1823.100 not in 1700.000 .. 1820.000; \
@@ -1991,29 +1993,65 @@ fn the_merge_runs_the_launch_gate_with_its_clocks_and_its_line_names_what_moved(
 
     let script = std::fs::read_to_string(repository_root().join("tools/batch.sh"))
         .expect("tools/batch.sh is in the tree");
-    let mut gate_line = String::new();
-    let mut lines = script.lines();
-    while let Some(line) = lines.next() {
-        if line.trim_start().starts_with("run t2-launch_path ") {
-            gate_line = line.to_owned();
-            while gate_line.trim_end().ends_with('\\') {
-                gate_line.push_str(lines.next().unwrap_or_default());
+    let gate_line = |gate: &str| {
+        let mut joined = String::new();
+        let mut lines = script.lines();
+        while let Some(line) = lines.next() {
+            if line.trim_start().starts_with(&format!("run {gate} ")) {
+                joined = line.to_owned();
+                while joined.trim_end().ends_with('\\') {
+                    joined.push_str(lines.next().unwrap_or_default());
+                }
+                break;
             }
-            break;
         }
+        joined
+    };
+    for (gate, variable, array, test) in [
+        (
+            "t2-launch_path",
+            "PDFVIEWER_LAUNCH_CLOCKS",
+            "launch_clocks",
+            "cargo test --release -p viewer-ui --test launch_path",
+        ),
+        (
+            "t2-turn_path",
+            "PDFVIEWER_TURN_CLOCKS",
+            "turn_clocks",
+            "cargo test --release -p render-raster --test turn_path",
+        ),
+    ] {
+        let line = gate_line(gate);
+        assert!(
+            line.contains(&format!("env \"${{{array}[@]}}\"")) && line.contains(test),
+            "tools/batch.sh's gates() does not run {gate} with its clocks left to `{array}`: \
+             {line:?}"
+        );
+        assert!(
+            !line.contains(variable),
+            "tools/batch.sh's gates() sets {variable} on {gate}'s line, so every merge takes \
+             its clocks (ADR 9366): {line:?}"
+        );
+        // The one place the variable is put into the array is the branch `--clocks` opens.
+        let set: Vec<&str> = script
+            .lines()
+            .filter(|line| line.contains(&format!("{array}=({variable}=1)")))
+            .collect();
+        let asked = script
+            .lines()
+            .position(|line| line.contains("if [ \"${1:-}\" = --clocks ]; then"))
+            .and_then(|at| script.lines().nth(at.saturating_add(1)));
+        assert!(
+            set.len() == 1
+                && asked.is_some_and(|line| line.contains(&format!("{array}=({variable}=1)"))),
+            "tools/batch.sh sets {array} somewhere but the `--clocks` branch: {set:?}"
+        );
+        assert!(
+            batch_list("clock_gates").iter().any(|each| each == gate),
+            "tools/batch.sh's clock_gates does not hold {gate}, so its clocks would be taken \
+             beside a walk when asked for"
+        );
     }
-    assert!(
-        gate_line.contains("PDFVIEWER_LAUNCH_CLOCKS=1")
-            && gate_line.contains("cargo test --release -p viewer-ui --test launch_path"),
-        "tools/batch.sh's gates() does not run launch_path with its clocks: {gate_line:?}"
-    );
-    assert!(
-        batch_list("clock_gates")
-            .iter()
-            .any(|gate| gate == "t2-launch_path"),
-        "tools/batch.sh's clock_gates does not hold t2-launch_path, so its clocks would be taken \
-         beside a walk"
-    );
 }
 
 /// **A round's export is HEAD plus the round's own paths and hunks, with every ignored path linked

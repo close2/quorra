@@ -10,7 +10,10 @@
 # takes — its processor, its processor count and the adapter it draws on; a machine with none fails
 # and `tools/bands.sh retake` takes them, ADR 2662):
 #
-#   cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
+#   PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
+#
+# Without the variable the gate takes no clock and judges each row's `commands` witness alone, in
+# seconds — what a merge runs; `tools/daily-clocks.sh` takes the clock rows once a day (ADR 9415).
 #
 # `crates/render-raster/tests/turn_path.rs` is the harness, and `tests/support/frame_cost.rs` is the
 # method — the one `examples/frame_budget` prints the table with, so a band here and a row there are

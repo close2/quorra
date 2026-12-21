@@ -66,14 +66,25 @@
 //! an instrument that stopped drawing is the command-count witness's failure, above. A page
 //! twice as fast is a win, re-banded on purpose with its reason written beside it.
 //!
+//! # The counted half, and the clocks once a day
+//!
+//! **Without [`CLOCK_FIGURES`] in the environment the gate takes no clock at all**: it interprets
+//! each row's page once, in this process, and judges the one figure no machine can move, the
+//! command-count witness — a merge's run, at any load (ADR 9366). The turn, seventh and step rows
+//! are wall clocks, claims about a machine, and they are taken once a day on an idle machine by
+//! `tools/daily-clocks.sh`, which sets the variable; a round measuring what it changed sets it too,
+//! and its figures are evidence for that round rather than a merge's verdict.
+//!
 //! # Running it
 //!
 //! ```text
 //! cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
+//! PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
 //! ```
 //!
-//! It draws on the real adapter without a window, as `frame_budget` does, and takes a few
-//! minutes: ten pages, three children each, five rounds a child.
+//! The first counts the witnesses in seconds. The second draws on the real adapter without a
+//! window, as `frame_budget` does, and takes a few minutes: ten pages, three children each, five
+//! rounds a child.
 
 // no sandbox worker: none of `doc/checks/turn-path.toml`'s ten documents carries a `JPXDecode`,
 // `JBIG2Decode` or `CCITTFaxDecode` stream, and a stream is never stored inside an object stream,
@@ -117,6 +128,13 @@ use frame_cost::{Before, Stages, WINDOW, keep, round};
 
 /// Names what a child process is to do; unset in the parent.
 const PHASE: &str = "PDFVIEWER_TURN_PHASE";
+
+/// Asks for the figures that are wall clocks, which are otherwise not taken at all.
+///
+/// The launch gate's `PDFVIEWER_LAUNCH_CLOCKS`, for this gate's rows: an environment variable, the
+/// owner's stated house style for such a switch (`doc/questions/A28`). Unset, the gate counts each
+/// row's witness and spawns no child; set, it takes every clock row as it always has (ADR 9366).
+const CLOCK_FIGURES: &str = "PDFVIEWER_TURN_CLOCKS";
 
 /// Set, to `1`, where a child's turn is inside its document ([`Row::within`]).
 const WITHIN: &str = "PDFVIEWER_TURN_WITHIN";
@@ -994,6 +1012,10 @@ fn the_turn_path_stays_inside_its_bands() {
     println!("turn path: clock bands from {}", bands.said);
     let check = parse(&bands.text);
     assert!(!check.pages.is_empty(), "the check file names no page");
+    if std::env::var_os(CLOCK_FIGURES).is_none() {
+        count_the_witnesses(&check);
+        return;
+    }
     let profile = profile_of_this_binary();
     let pinning = performance_cores();
     let load_limit = load_ceiling();
@@ -1079,6 +1101,75 @@ fn the_turn_path_stays_inside_its_bands() {
     }
 }
 
+/// The gate's counted half: each row's page interpreted once, here, and its command count held
+/// to the row's witness — no child, no clock, no device frame, so nothing a neighbour does can move
+/// it (ADR 9366).
+///
+/// The same interpretation a child's round makes (`frame_cost::read`), so a witness this passes is
+/// the witness a clock run would read.
+fn count_the_witnesses(check: &Check) {
+    println!(
+        "turn path: counted only — the turn, seventh and step rows are wall clocks and are not \
+         taken; {CLOCK_FIGURES}=1 asks for them on an idle machine, and tools/daily-clocks.sh \
+         takes them once a day (ADR 9366)"
+    );
+    if check
+        .pages
+        .iter()
+        .any(|row| row.path == shared_resources::ROW_PATH)
+    {
+        let written = shared_resources::write(&root());
+        println!("turn path: {} written", written.display());
+    }
+    let (mut counted, mut missing) = (0_usize, 0_usize);
+    let mut failures: Vec<String> = Vec::new();
+    for row in &check.pages {
+        let path = shared_resources::resolve(&root(), &row.path);
+        if !path.is_file() {
+            missing = missing.saturating_add(1);
+            println!("  {} — absent, skipped", row.path);
+            continue;
+        }
+        let commands = frame_cost::read(&path.to_string_lossy(), row.page).commands;
+        counted = counted.saturating_add(1);
+        let complaint = witness_moved(row, commands as f64);
+        println!(
+            "  {} p{} commands {commands}: {}",
+            row.path,
+            row.page,
+            if complaint.is_some() {
+                "OUTSIDE"
+            } else {
+                "inside"
+            }
+        );
+        failures.extend(complaint);
+    }
+    println!(
+        "turn path: counted only, {counted} witnesses counted, {} outside; {missing} page(s) absent",
+        failures.len()
+    );
+    assert!(
+        missing < check.pages.len(),
+        "none of the check file's pages is here, so nothing was counted"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Why `row`'s page drawing `commands` commands is not the page its bands were taken on, or `None`
+/// where it is: the witness no clock moves, which fails a run of either half.
+fn witness_moved(row: &Row, commands: f64) -> Option<String> {
+    #[expect(clippy::float_cmp)] // a count printed as an integer, compared exactly
+    let held = commands == row.commands as f64;
+    (!held).then(|| {
+        format!(
+            "{} page {} drew {commands} commands where its bands were taken on {}: a different \
+             list is a different measurement",
+            row.path, row.page, row.commands
+        )
+    })
+}
+
 /// What a run has judged so far.
 #[derive(Default)]
 struct Tally {
@@ -1093,14 +1184,7 @@ impl Tally {
     /// judges nothing, where it judges nothing.
     fn row(&mut self, row: &Row, taken: &Taken, declined: &[String]) {
         let commands = taken.commands.unwrap_or(0.0);
-        #[expect(clippy::float_cmp)] // a count printed as an integer, compared exactly
-        if commands != row.commands as f64 {
-            self.failures.push(format!(
-                "{} page {} drew {commands} commands where its bands were taken on {}: a \
-                 different list is a different measurement",
-                row.path, row.page, row.commands
-            ));
-        }
+        self.failures.extend(witness_moved(row, commands));
         let name = std::path::Path::new(&row.path).file_name().map_or_else(
             || row.path.clone(),
             |name| name.to_string_lossy().into_owned(),
@@ -1186,6 +1270,12 @@ impl Tally {
                 band.high,
                 value.map_or_else(Residency::default, |value| value.clock),
             );
+            clock_row(
+                &format!("{name} p{page} {figure}{which}"),
+                value.map(|value| value.ms),
+                band,
+                &format!("not judged ({why})"),
+            );
         };
         let Some(Figure { ms: value, clock }) = fit else {
             unjudged(any, why);
@@ -1214,7 +1304,27 @@ impl Tally {
             "  {name} p{page} {figure} {value:.2} ms, band {:.2} .. {:.2}{which}, {clock}: {verdict}",
             band.low, band.high
         );
+        clock_row(
+            &format!("{name} p{page} {figure}{which}"),
+            Some(value),
+            band,
+            verdict,
+        );
     }
+}
+
+/// One clock figure as a row of a Markdown table behind the prefix `clock row: `, the line
+/// `tools/daily-clocks.sh` copies into the day's record: the figure, its value, its band and the
+/// verdict, whatever the verdict was (ADR 9366). A `|` in the verdict would split the row, so it is
+/// written `/`.
+fn clock_row(what: &str, value: Option<f64>, band: Band, verdict: &str) {
+    println!(
+        "clock row: | turn_path | {what} | {} | {:.2} .. {:.2} | {} |",
+        value.map_or_else(|| "?".to_owned(), |value| format!("{value:.2} ms")),
+        band.low,
+        band.high,
+        verdict.replace('|', "/")
+    );
 }
 
 /// The adapter a headless bring-up takes here, as it names itself.
@@ -1502,4 +1612,27 @@ fn a_budget_leaves_the_readback_out() {
         ..Stages::default()
     };
     assert!((stages.budget() - 3.0).abs() < 1e-12);
+}
+
+/// **The witness is the counted half's whole verdict**, so it is held both ways (ADR 9366): a page
+/// drawing the count its bands were taken on passes, and one drawing a single command more or less
+/// is named with both counts. Calibrated by planting (trap 13): a comparison that always held passed
+/// the moved page and failed here.
+#[test]
+fn a_witness_that_moved_is_named_and_one_that_held_is_not() {
+    let row = Row {
+        path: "doc/a.pdf".to_owned(),
+        page: 3,
+        commands: 412,
+        ..Row::default()
+    };
+    assert_eq!(witness_moved(&row, 412.0), None);
+    for moved in [411.0, 413.0] {
+        let complaint = witness_moved(&row, moved).expect("a moved witness is named");
+        assert!(
+            complaint.starts_with(&format!("doc/a.pdf page 3 drew {moved} commands"))
+                && complaint.contains("taken on 412"),
+            "{complaint}"
+        );
+    }
 }

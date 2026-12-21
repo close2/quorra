@@ -603,10 +603,10 @@ section_writer() {
 # filter keeps a panic's `panicked at` line as well, so that a failure the test did not foresee names
 # its place: four runs exited 101 printing a table in which every figure held its band.
 #
-# **This is the counted half, the one a round runs**: with no `PDFVIEWER_LAUNCH_CLOCKS` in the
-# environment the clock figures are printed and not judged (`doc/questions/A29`). The merge's
-# `t2-launch_path` runs the same command with the variable set, inside its own clock hold, so the
-# clocks are judged once a batch on a machine with nothing else on it.
+# **This is the counted half, the one a round and a merge run**: with no `PDFVIEWER_LAUNCH_CLOCKS`
+# in the environment the clock figures are not taken (`doc/questions/A29`). `tools/daily-clocks.sh`
+# runs the same command with the variable set once a day, on `main` on a drained machine, so the
+# clocks are judged where nothing else is running (ADR 9366).
 section_launch() {
     # The script stage's worker, trap 10's shape once more (ADR 1620), the example that counts
     # its first run (ADR 3934), and the one that counts the launch's live heap (ADR 4533).
@@ -660,8 +660,11 @@ section_frame() {
 # figure line of it is kept, inside its band as well as out: a quiet walk's in-band reading of a row
 # that missed before is the evidence a record cites, and the misses-only filter dropped it (ADR 5454).
 # A figure under its band is a `BELOW` line and holds nothing (ADR 7397); it is kept so a record can cite it.
+# **Without `PDFVIEWER_TURN_CLOCKS` the walk takes no clock** and counts each row's command witness
+# alone (ADR 9366); a round measuring a turn it changed exports the variable before this section,
+# and the walk's children inherit it.
 section_turn() {
-    local filter='^turn path:|figures banded|: OUTSIDE$|: BELOW \(holds nothing' watched
+    local filter='^turn path:|figures banded|witnesses counted|: OUTSIDE$|: BELOW \(holds nothing' watched
     for watched in ${TURN_WATCH-}; do
         filter="$filter|^  $(printf '%s' "$watched" | sed 's/[][\.*^$+?(){}|/]/\\&/g')[^ ]* p[0-9]+ .*: inside$"
     done

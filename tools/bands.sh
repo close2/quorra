@@ -113,7 +113,8 @@ gate_args() {
                        --build '--release -p pdf-script-worker --features engine --bins --example script_first_run'
                        --build '--release -p viewer-ui --example launch_heap')
                 clocks+=(PDFVIEWER_LAUNCH_CLOCKS=1) ;;
-        turn) args=(-p render-raster --test turn_path) ;;
+        turn) args=(-p render-raster --test turn_path)
+              clocks+=(PDFVIEWER_TURN_CLOCKS=1) ;;
         toolkit) args=(--no-fail-fast -p viewer-qt -p viewer-gtk --test launch_path) ;;
         window) args=(-p viewer-ui --test window_stages)
                 build=(--build '--release -p pdf-sandbox --bins') ;;

@@ -130,13 +130,16 @@ inside the hold — Cargo does not build another package's binary for a test (tr
 before the lock is as old as the moment the walk stopped queueing (trap 109, ADR 1710). The block's
 first line is that shape; the lines after it are what goes after its `--`. At the merge,
 `tools/batch.sh gates` runs every line of this block and of tier 3, after building the programs a
-gate spawns from another package. **`launch_path` is one of them, and the merge runs it whole**:
-with `PDFVIEWER_LAUNCH_CLOCKS=1`, so the clock figures are judged as well as the counted ones, inside
-a `--clock` hold that has the machine to itself — the stated quiet moment `doc/questions/A29`'s
-option 2 asks for, once a batch, so that a launch regression fails the merge as principle 2 asks
-(ADR 1851). A round whose change reaches the launch path runs the counted half, as
-`tools/state.sh launch`. A line whose verdict is a time runs as a `--clock`, and `tools/batch.sh`'s
-`clock_gates` names which.
+gate spawns from another package. **`launch_path` and `turn_path` are two of them, and the merge
+runs their counted half and takes no clock** (ADR 9366, ADR 9415): without `PDFVIEWER_LAUNCH_CLOCKS`
+and `PDFVIEWER_TURN_CLOCKS` the walks skip every clock measurement and judge the instructions, the
+bytes and read calls, the counted MiB and the command-count witnesses, at any load.
+`tools/batch.sh gates --merge --clocks` asks for the clocks too, on a machine drained for it.
+**The clock rows are `tools/daily-clocks.sh`'s**: once a day, on `main`, after the orchestrator has
+drained the lanes, one walk at a time, into a dated record under `doc/checks/clock-runs/`; a red row
+is bisected within the day's merges, which the script prints. A round whose change reaches the
+launch path runs the counted half, as `tools/state.sh launch`. A line whose verdict can be a time
+runs as a `--clock`, and `tools/batch.sh`'s `clock_gates` names which.
 
 ```sh
 ulimit -u 8192; tools/bounded.sh --lock --round <session> --tree <6|12> --build '--profile gates -p pdf-sandbox --bins' (or `--release`, as the line's profile is) -- <the line>
@@ -151,11 +154,11 @@ cargo test  --profile gates -p pdf-model      --test xmp             -- --ignore
 cargo test  --profile gates -p pdf-model      --test jpeg2000        -- --nocapture
 cargo test  --profile gates -p quorra-transform --test gate            -- --ignored --nocapture   # RFC 0002 section 12's floor
 cargo test  --profile gates -p pdf-syntax     --test on_disk         -- --ignored --nocapture   # every corpus document read from disk and from memory, object for object (ADR 0809)
-cargo test  --release       -p viewer-ui      --test launch_path    -- --ignored --nocapture   # principle 2's numbers, the counted half (the merge's t2-launch_path and doc/verify.md run the clocks); `--release` on purpose, see below; a `--clock`, whose script stage's worker is a second `--build` beside the sandbox's (ADR 1620; doc/checks/launch-path.toml spells both)
+cargo test  --release       -p viewer-ui      --test launch_path    -- --ignored --nocapture   # principle 2's numbers, the counted half (tools/daily-clocks.sh and doc/verify.md run the clocks, with PDFVIEWER_LAUNCH_CLOCKS=1); `--release` on purpose, see below; a `--clock`, whose script stage's worker is a second `--build` beside the sandbox's (ADR 1620; doc/checks/launch-path.toml spells both)
 cargo test  --release       -p viewer-qt      --test launch_path    -- --ignored --nocapture   # the Qt window's launch on both lanes, banded in doc/checks/toolkit-launch.toml (ADR 2125); the merge's t2-toolkit_launch runs it with the GTK line in one clock hold
 cargo test  --release       -p viewer-gtk     --test launch_path    -- --ignored --nocapture   # the GTK window's launch, the same harness and band file (ADR 2125)
 cargo test  --release       -p viewer-ui      --test window_stages  -- --ignored --nocapture   # quorra's own window stages and the panel's lists, read off its launch table under Xvfb, banded in doc/checks/window-stages.toml (ADR 6238); the merge's t2-window_stages
-cargo test  --release       -p render-raster  --test turn_path      -- --ignored --nocapture   # doc/performance.md 3e's turn and step rows, banded in doc/checks/turn-path.toml (ADR 1513); a miss on ADR 7061's rows alone (and `issue14415`'s turn and seventh, ADR 7397), with `main`'s instruction count, does not hold the merge, and a figure below its band holds nothing
+cargo test  --release       -p render-raster  --test turn_path      -- --ignored --nocapture   # doc/performance.md 3e's turn and step rows, banded in doc/checks/turn-path.toml (ADR 1513); without PDFVIEWER_TURN_CLOCKS=1 the command witnesses alone, in seconds (ADR 9415); a miss on ADR 7061's rows alone (and `issue14415`'s turn and seventh, ADR 7397), with `main`'s instruction count, does not hold the merge, and a figure below its band holds nothing
 tools/batch.sh raster-examples   # ci.yml's fourteen raster examples, each with --check under Xvfb, one line each (ADR 1575)
 ```
 

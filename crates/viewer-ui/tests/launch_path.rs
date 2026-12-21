@@ -4196,23 +4196,30 @@ fn the_launch_path_stays_inside_its_bands() {
 
     // The same bring-up, and the five-page document's first page, with every driver's on-disk
     // shader cache empty: the launch after an install or a driver update (review 2309's P10).
+    // Both figures are clocks and nothing else, so a run not asked for clocks does not take them
+    // (ADR 9366).
     let calibration_document = root.join(&check.calibration_document);
-    for (phase, key, document, band, what) in [
-        (
-            "bring-up",
-            "bring_up_ms",
-            None,
-            check.cold_shaders_bring_up_ms,
-            "the graphics device, its shader cache empty",
-        ),
-        (
-            "first-page",
-            "first_page_ms",
-            Some(calibration_document.as_path()),
-            check.cold_shaders_first_page_ms,
-            "page one of the calibration document, its shader cache empty",
-        ),
-    ] {
+    let cold_shaders = if clocks {
+        vec![
+            (
+                "bring-up",
+                "bring_up_ms",
+                None,
+                check.cold_shaders_bring_up_ms,
+                "the graphics device, its shader cache empty",
+            ),
+            (
+                "first-page",
+                "first_page_ms",
+                Some(calibration_document.as_path()),
+                check.cold_shaders_first_page_ms,
+                "page one of the calibration document, its shader cache empty",
+            ),
+        ]
+    } else {
+        Vec::new()
+    };
+    for (phase, key, document, band, what) in cold_shaders {
         let phase = format!("{phase}{COLD_SHADERS}");
         match quickest(&phase, key, document, samples, &mut || Ok(Vec::new())) {
             Ok((value, fields)) => {
@@ -5221,6 +5228,16 @@ fn the_launch_path_stays_inside_its_bands() {
                 figure.value, figure.key, figure.band.low, figure.band.high
             ));
         }
+        if !figure.steady {
+            let verdict = if !(judging && machine_was_right) {
+                "not judged"
+            } else if held {
+                "inside"
+            } else {
+                "OUTSIDE"
+            };
+            clock_row(what, figure, verdict);
+        }
     }
 
     println!(
@@ -5273,6 +5290,21 @@ fn the_launch_path_stays_inside_its_bands() {
     if !unjudged_reasons.is_empty() {
         not_judged::fail("launch-path", &unjudged_reasons.join("; and "));
     }
+}
+
+/// One clock figure as a row of a Markdown table behind the prefix `clock row: `, the line
+/// `tools/daily-clocks.sh` copies into the day's record: the figure, its value, its band and the
+/// verdict, whatever the verdict was (ADR 9366). Why a figure was not judged is the line the loop
+/// printed above it; a `|` in a figure's name would split the row, so it is written `/`.
+fn clock_row(what: &str, figure: &Judged, verdict: &str) {
+    println!(
+        "clock row: | launch_path | {} ({}) | {:.3} | {:.3} .. {:.3} | {verdict} |",
+        what.replace('|', "/"),
+        figure.key,
+        figure.value,
+        figure.band.low,
+        figure.band.high
+    );
 }
 
 /// **A child asked for small pages runs with its huge pages off, and one not asked keeps the

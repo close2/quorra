@@ -17,6 +17,7 @@
 #
 #   tools/batch.sh open  batch-1038-1043   # worktree at $BATCH_WORKTREE, guard on
 #   tools/batch.sh gates --merge           # the merge's tiers 2 and 3, one line per gate, into batch-gates.log
+#   tools/batch.sh gates --merge --clocks  # the same, with launch_path's and turn_path's clock rows taken (ADR 9366)
 #   tools/batch.sh raster-examples         # CI's raster examples with --check under Xvfb (one gate of those)
 #   tools/batch.sh arms [<dir>]            # HEAD's six corpus arms, by page, once a batch (open runs it)
 #   tools/batch.sh export 1527 [--as head] [--seed dir] [--patch f]... [path]...  # a round's HEAD plus its own hunks
@@ -389,6 +390,16 @@ gate_summary() {
 }
 
 gates() {
+    # **The merge judges the counted rows of `launch_path` and `turn_path`, and takes no clock**
+    # (ADR 9366, the owner's): their clock rows are a claim about an idle machine, which a merge
+    # beside four building lanes is not, and `tools/daily-clocks.sh` takes them once a day instead.
+    # Without its variable each walk skips its clock measurements rather than taking them and
+    # setting them aside, which is where the merge's wall clock went. `--clocks` asks for them, for
+    # a merge run on a machine drained for it.
+    local launch_clocks=() turn_clocks=()
+    if [ "${1:-}" = --clocks ]; then
+        launch_clocks=(PDFVIEWER_LAUNCH_CLOCKS=1) turn_clocks=(PDFVIEWER_TURN_CLOCKS=1)
+    fi
     cd "$wt"; : > "$log"; rm -f "$log".fail.* 2>/dev/null || true
     merge_round=$(git -C "$wt" rev-parse --abbrev-ref HEAD)
     # `tools/batch.sh gates > <the log>` makes this script's standard output the log itself at
@@ -421,18 +432,17 @@ gates() {
     run t2-on_disk        cargo test --profile gates -p pdf-syntax --test on_disk -- --ignored --nocapture
     # `release`, not `gates`: the bands in `doc/checks/turn-path.toml` are a claim about the
     # profile a person runs, and the gate prints without judging under any other (ADR 1513).
-    run t2-turn_path      cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
-    # Principle 2's launch path, whole: `--release` for the reason `turn_path` is, and with
-    # `PDFVIEWER_LAUNCH_CLOCKS` set, because a clock run here is the stated quiet moment
-    # `doc/questions/A29`'s option 2 asks for — the merge's hold has the machine to itself, so the
-    # cold open and the time to first page are judged beside the counted figures and a launch
-    # regression fails the merge (ADR 1851). Its two workers in its own profile ahead of it: the
+    run t2-turn_path      env "${turn_clocks[@]}" \
+        cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
+    # Principle 2's launch path: `--release` for the reason `turn_path` is, its counted figures
+    # judged on every merge and its clocks only under `--clocks` (ADR 9366, which retires ADR
+    # 1851's clock run at every merge). Its two workers in its own profile ahead of it: the
     # sandbox's, which `require_the_sandbox` asks for, and the script stage's (ADR 1620); and the
     # program that counts the launch's live heap (ADR 4533).
     run build-launch-sandbox cargo build --release -p pdf-sandbox --bins
     run build-launch-script  cargo build --release -p pdf-script-worker --features engine --bins --example script_first_run
     run build-launch-heap    cargo build --release -p viewer-ui --example launch_heap
-    run t2-launch_path    env PDFVIEWER_LAUNCH_CLOCKS=1 \
+    run t2-launch_path    env "${launch_clocks[@]}" \
         cargo test --release -p viewer-ui --test launch_path -- --ignored --nocapture
     # The toolkit windows' launch, banded on both lanes by the harness the two crates share; its band
     # file `doc/checks/toolkit-launch.toml` spells this command line (ADR 2125). `--no-fail-fast`, so
@@ -1246,7 +1256,11 @@ case "${1:-}" in
                 "The merge runs it as: tools/batch.sh gates --merge" >&2
             exit 2
         fi
-        gates ;;
+        case "${3:-}" in
+            ''|--clocks) ;;
+            *) echo "tools/batch.sh gates --merge takes --clocks and nothing else, not ${3}" >&2; exit 2 ;;
+        esac
+        gates "${3:-}" ;;
     raster-examples) raster_examples "${2:-}" ;;
     arms)  export_arms "${2:-}" ;;
     arms-held) arms_held "${2:?}" "${3:?}" "${4:?}" ;;
