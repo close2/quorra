@@ -463,6 +463,19 @@ classes! {
     /// A subsection renumbered because its in-use entries agree on a displacement.
     XREF_SUBSECTION_REALIGNED = "syntax/xref-subsection-realigned", "ISO 32000-2 §7.5.4",
         "a subsection whose first object number is wrong was renumbered by its objects' headers";
+    /// Two entries for one object number in one section: overlapping subsections.
+    XREF_ENTRY_DUPLICATED = "syntax/xref-entry-duplicated", "ISO 32000-2 §7.5.4",
+        "an object number given more than one entry in one cross-reference section was read by \
+         its first in-use entry, or as free where every entry was free";
+    /// A trailer entry an update left out, taken from an older trailer.
+    TRAILER_ENTRY_INHERITED = "syntax/trailer-entry-inherited", "ISO 32000-2 §7.5.6",
+        "a trailer entry an added trailer left out, which §7.5.6 requires it to restate, was \
+         read from the previous trailer";
+    /// A cross-reference stream's dictionary naming `/XRefStm`, which Table 19 places only in a
+    /// hybrid-reference file's trailer.
+    XREF_STREAM_HYBRID_POINTER = "syntax/xref-stream-hybrid-pointer", "ISO 32000-2 §7.5.8.4",
+        "an /XRefStm in a cross-reference stream's dictionary, where Table 19 does not place it, \
+         was followed as a hybrid-reference file's would be";
     /// A trailer found by scanning rather than where the section ends.
     TRAILER_FOUND_BY_SCAN = "syntax/trailer-found-by-scan", "ISO 32000-2 §7.5.5",
         "a trailer dictionary absent or unreadable where the section ends was found by scanning";
@@ -498,6 +511,11 @@ classes! {
     OBJECT_STREAM_UNREADABLE = "syntax/object-stream-unreadable", "ISO 32000-2 §7.5.7",
         "an object placed in an object stream that is itself compressed, located nowhere, not a \
          stream, or refused was read as null";
+    /// An object stream member that is nothing but an indirect reference.
+    OBJECT_STREAM_MEMBER_A_REFERENCE = "syntax/object-stream-member-a-reference",
+        "ISO 32000-2 §7.5.7",
+        "an object stream member consisting solely of an object reference, which §7.5.7 forbids, \
+         was followed to the object it names";
     /// Compressed objects entered into a rebuilt table from their streams' own headers.
     OBJECT_STREAM_MEMBERS_ENUMERATED = "syntax/object-stream-members-enumerated",
         "ISO 32000-2 §7.5.7",

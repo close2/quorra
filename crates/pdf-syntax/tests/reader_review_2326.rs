@@ -74,6 +74,13 @@ impl File {
     /// Writes §7.5.8's cross-reference stream as `number`, its records `[type, field 2, field 3]`
     /// for the numbers from 0 up, at `/W [1 4 2]`, and `startxref` naming it.
     fn xref_stream(&mut self, number: u32, records: &[[u64; 3]], extra: &str) {
+        let size = records.len();
+        self.xref_stream_sized(number, records, size, extra);
+    }
+
+    /// [`Self::xref_stream`] with `/Size` stated as `size`, for a stream whose `/Index` numbers
+    /// its records other than from 0 up.
+    fn xref_stream_sized(&mut self, number: u32, records: &[[u64; 3]], size: usize, extra: &str) {
         let mut data = Vec::new();
         for record in records {
             for (width, value) in [1_usize, 4, 2].into_iter().zip(record) {
@@ -83,7 +90,7 @@ impl File {
         let at = self.len();
         self.stream(
             number,
-            &format!("/Type /XRef /Size {} /W [1 4 2] {extra}", records.len()),
+            &format!("/Type /XRef /Size {size} /W [1 4 2] {extra}"),
             &data.len().to_string(),
             &data,
         );
@@ -535,6 +542,367 @@ fn a_classic_trailer_with_root_twice_is_a_repair() {
             offsets.iter().any(|&offset| offset > trailer),
             "the repeated key is a repair at a file offset in the trailer, past {trailer} \
              (findable {findable}): {offsets:?}"
+        );
+    }
+}
+
+fn reference(number: u32) -> Object {
+    Object::Reference(ObjectId {
+        number,
+        generation: 0,
+    })
+}
+
+/// A catalog (1), an empty page tree (2) and object 10, `(ten)`; the cross-reference stream (11)
+/// states `index`'s pairs over `records`, which the caller orders to match.
+fn indexed_stream(index: &str, records: impl Fn(&File) -> Vec<[u64; 3]>) -> Document {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    file.object(10, "(ten)");
+    let records = records(&file);
+    file.xref_stream_sized(11, &records, 12, &format!("/Root 1 0 R /Index [{index}]"));
+    Document::open(file.bytes).expect("the stream is read")
+}
+
+/// Table 17: `/W`'s sum "can be used with the Index array to determine the starting position of
+/// each subsection", so a pair whose first number is no object number still occupies its
+/// records. Review 2326 F06: the pair was skipped without advancing past them, and every later
+/// subsection was read from the skipped one's records.
+#[test]
+fn an_index_pair_that_names_no_object_still_occupies_its_records() {
+    let document = indexed_stream("-1 2 0 3 10 1", |file| {
+        vec![
+            // The two records `-1 2` states, which no object number reaches.
+            [1, file.offset(2), 0],
+            [1, file.offset(10), 0],
+            [0, 0, 65535],
+            [1, file.offset(1), 0],
+            [1, file.offset(2), 0],
+            [1, file.offset(10), 0],
+        ]
+    });
+    assert_eq!(
+        object(&document, 10),
+        Object::String(b"ten".to_vec().into())
+    );
+    assert!(
+        document
+            .catalog()
+            .is_ok_and(|catalog| catalog.get("Pages").is_some()),
+        "object 1 is read from its own record"
+    );
+    assert!(
+        !logged(&document, &repair::XREF_REBUILT),
+        "the stream is read as it stands"
+    );
+    assert!(
+        !logged(&document, &repair::XREF_OFFSET_SEARCHED),
+        "every offset is its object's"
+    );
+    assert!(
+        logged(&document, &repair::XREF_STREAM_FIELDS),
+        "the pair is a repair"
+    );
+}
+
+/// §7.5.4: "A given object number shall not have an entry in more than one subsection within a
+/// single section", and Table 17 says the same of `/Index`. Review 2326 F07: two entries for one
+/// number were resolved without a word. The first in-use entry is read and the departure is
+/// `XREF_ENTRY_DUPLICATED`, in a stream and in a classic table alike.
+#[test]
+fn two_entries_for_one_number_in_a_section_are_a_repair() {
+    let streamed = indexed_stream("0 3 2 1 10 1", |file| {
+        vec![
+            [0, 0, 65535],
+            [1, file.offset(1), 0],
+            [1, file.offset(2), 0],
+            [1, file.offset(10), 0],
+            [1, file.offset(10), 0],
+        ]
+    });
+    assert!(
+        object(&streamed, 2).as_dict().is_some(),
+        "the first entry for 2 is read"
+    );
+    assert!(logged(&streamed, &repair::XREF_ENTRY_DUPLICATED));
+    assert!(
+        !logged(&streamed, &repair::XREF_STREAM_FIELDS),
+        "the pairs are in order"
+    );
+
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    file.object(3, "(three)");
+    let xref = file.len();
+    file.push(&format!(
+        "xref\n0 4\n0000000000 65535 f \n{:010} 00000 n \n{:010} 00000 n \n{:010} 00000 n \n\
+         3 1\n{:010} 00000 n \n",
+        file.offset(1),
+        file.offset(2),
+        file.offset(3),
+        file.offset(2),
+    ));
+    file.push(&format!(
+        "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ));
+    let classic = Document::open(file.bytes).expect("the table is read");
+    assert_eq!(
+        object(&classic, 3),
+        Object::String(b"three".to_vec().into())
+    );
+    assert!(logged(&classic, &repair::XREF_ENTRY_DUPLICATED));
+
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    let xref = file.len();
+    file.push(&format!(
+        "xref\n0 1\n0000000000 65535 f \n2 1\n{:010} 00000 n \n1 1\n{:010} 00000 n \n",
+        file.offset(2),
+        file.offset(1),
+    ));
+    file.push(&format!(
+        "trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ));
+    let disjoint = Document::open(file.bytes).expect("the table is read");
+    assert!(
+        !logged(&disjoint, &repair::XREF_ENTRY_DUPLICATED),
+        "subsections out of order are not duplicates; §7.5.4 orders none"
+    );
+}
+
+/// A classic first revision whose trailer names `/Info 7 0 R`, then an update written as a
+/// cross-reference stream naming `/Info 12 0 R`, and a `startxref` that names no section.
+fn classic_then_stream_update() -> Vec<u8> {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    file.object(7, "<< /Title (original) >>");
+    let xref = file.len();
+    file.push("xref\n0 3\n0000000000 65535 f \n");
+    for number in 1..=2 {
+        file.push(&format!("{:010} 00000 n \n", file.offset(number)));
+    }
+    file.push(&format!(
+        "trailer\n<< /Size 13 /Root 1 0 R /Info 7 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ));
+    file.object(12, "<< /Title (update) >>");
+    let records = vec![[0, 0, 65535], [1, file.offset(12), 0]];
+    file.xref_stream_sized(
+        14,
+        &records,
+        15,
+        &format!("/Root 1 0 R /Info 12 0 R /Prev {xref} /Index [0 1 12 1]"),
+    );
+    // `startxref` names a byte inside the stream's data, which is no section.
+    let broken = file.bytes.len() - b"\n%%EOF\n".len();
+    let at = file.bytes[..broken]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .expect("the startxref line");
+    file.bytes.truncate(at + 1);
+    file.push("1\n%%EOF\n");
+    file.bytes
+}
+
+/// §7.5.6 appends each update, so the trailer furthest into the file is the newest whichever kind
+/// of section states it. Review 2326 F09: a rebuild asked the cross-reference streams only where
+/// the last `trailer` keyword named no `/Root`, so a table whose updates are streams was rebuilt
+/// with its original revision's trailer.
+#[test]
+fn a_rebuild_takes_the_newest_trailer_of_either_kind() {
+    let document = Document::open(classic_then_stream_update()).expect("the file is rebuilt");
+    assert!(logged(&document, &repair::XREF_REBUILT));
+    assert_eq!(document.trailer().get("Info"), Some(&reference(12)));
+}
+
+/// Two classic revisions; the newer trailer leaves out `/Info` where `drop_info`.
+fn update_without_info(drop_info: bool) -> Vec<u8> {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    file.object(3, "<< /Title (first) >>");
+    let first = file.len();
+    file.push("xref\n0 4\n0000000000 65535 f \n");
+    for number in 1..=3 {
+        file.push(&format!("{:010} 00000 n \n", file.offset(number)));
+    }
+    file.push(&format!(
+        "trailer\n<< /Size 4 /Root 1 0 R /Info 3 0 R >>\nstartxref\n{first}\n%%EOF\n"
+    ));
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 /Updated true >>");
+    let second = file.len();
+    file.push(&format!(
+        "xref\n0 1\n0000000000 65535 f \n2 1\n{:010} 00000 n \n",
+        file.offset(2)
+    ));
+    let info = if drop_info { "" } else { "/Info 3 0 R " };
+    file.push(&format!(
+        "trailer\n<< /Size 4 /Root 1 0 R {info}/Prev {first} >>\nstartxref\n{second}\n%%EOF\n"
+    ));
+    file.bytes
+}
+
+/// §7.5.6: "The added trailer shall contain all the entries except the Prev entry (if present)
+/// from the previous trailer, whether modified or not." Review 2326 F10: an entry an update left
+/// out was taken from the older trailer without a word. It still is taken, and the departure is
+/// `TRAILER_ENTRY_INHERITED`; an update that restates it is no repair.
+#[test]
+fn a_trailer_entry_an_update_left_out_is_a_repair() {
+    for drop_info in [true, false] {
+        let document = Document::open(update_without_info(drop_info)).expect("both revisions read");
+        assert_eq!(
+            document.trailer().get("Info"),
+            Some(&reference(3)),
+            "{drop_info}"
+        );
+        assert_eq!(
+            logged(&document, &repair::TRAILER_ENTRY_INHERITED),
+            drop_info,
+            "dropped {drop_info}"
+        );
+    }
+}
+
+/// §7.5.8.4: a hybrid-reference file's `/XRefStm` stream is a second place the same section
+/// states entries, and its dictionary describes that stream. Review 2326 F10: the revision walk
+/// laid the stream's dictionary over the table's trailer, so `/W` and `/Type /XRef` became the
+/// revision's trailer entries.
+#[test]
+fn a_hybrid_streams_own_keys_are_not_its_revisions_trailer() {
+    let mut file = File::new();
+    file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    file.object(4, "(compressed elsewhere)");
+    let records: Vec<u8> = [1_u64, file.offset(4), 0]
+        .into_iter()
+        .zip([1_usize, 4, 2])
+        .flat_map(|(value, width)| value.to_be_bytes()[8 - width..].to_vec())
+        .collect();
+    let stream_at = file.len();
+    file.stream(
+        5,
+        "/Type /XRef /Size 6 /W [1 4 2] /Index [4 1]",
+        &records.len().to_string(),
+        &records,
+    );
+    let xref = file.len();
+    file.push(&format!(
+        "xref\n0 3\n0000000000 65535 f \n{:010} 00000 n \n{:010} 00000 n \n",
+        file.offset(1),
+        file.offset(2)
+    ));
+    file.push(&format!(
+        "trailer\n<< /Size 6 /Root 1 0 R /XRefStm {stream_at} >>\nstartxref\n{xref}\n%%EOF\n"
+    ));
+    let document = Document::open(file.bytes).expect("the hybrid file reads");
+    assert_eq!(
+        object(&document, 4),
+        Object::String(b"compressed elsewhere".to_vec().into())
+    );
+    let mut trailers = Vec::new();
+    document.each_revision(|revision| trailers.push(revision.trailer().clone()));
+    assert_eq!(trailers.len(), 1);
+    for key in ["W", "Index", "Type", "Length"] {
+        assert!(trailers[0].get(key).is_none(), "{key} is the stream's own");
+    }
+    assert_eq!(trailers[0].get("Root"), Some(&reference(1)));
+}
+
+/// §7.5.2's NOTE 1 allows "arbitrary bytes preceding the %PDF-", and `read` looks for a header
+/// past its window (ADR 2960). Review 2326 F12: the revision walk and the section listing counted
+/// offsets from byte zero, so a file with more than a kilobyte of junk before its header opened
+/// and then stated no revisions.
+#[test]
+fn the_revision_walk_counts_from_the_header_the_open_used() {
+    let mut bytes = vec![b'#'; 2000];
+    bytes.extend(update_without_info(false));
+    let document = Document::open(bytes).expect("the far header is the origin");
+    assert!(
+        !logged(&document, &repair::XREF_REBUILT),
+        "the stated chain is read"
+    );
+    let mut revisions = 0;
+    document.each_revision(|_| revisions += 1);
+    assert_eq!(revisions, 2, "both revisions are walked");
+    assert_eq!(
+        pdf_syntax::xref::sections(document.bytes(), document.limits()).len(),
+        2,
+        "and both sections listed"
+    );
+}
+
+/// §7.5.7: "An object in an object stream shall not consist solely of an object reference";
+/// §7.3.10's NOTE allows the chain only outside one. Review 2326 F14: such a member was followed
+/// without a word. It is still followed, and it is `OBJECT_STREAM_MEMBER_A_REFERENCE`.
+#[test]
+fn a_compressed_member_that_is_only_a_reference_is_a_repair() {
+    for value in ["3 0 R", "(direct)"] {
+        let mut file = File::new();
+        file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+        file.object(3, "(three)");
+        file.object_stream(15, 12, value, "1");
+        let records = vec![
+            [0, 0, 65535],
+            [1, file.offset(1), 0],
+            [1, file.offset(2), 0],
+            [1, file.offset(3), 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [2, 15, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+            [1, file.offset(15), 0],
+        ];
+        file.xref_stream(16, &records, "/Root 1 0 R");
+        let document = Document::open(file.bytes).expect("the file reads");
+        let member = document.resolve(&reference(12));
+        let bare = value.ends_with('R');
+        let expected: &[u8] = if bare { b"three" } else { b"direct" };
+        assert_eq!(member, Object::String(expected.to_vec().into()), "{value}");
+        assert_eq!(
+            logged(&document, &repair::OBJECT_STREAM_MEMBER_A_REFERENCE),
+            bare,
+            "{value}"
+        );
+    }
+}
+
+/// Table 19 places `/XRefStm` in a hybrid-reference file's trailer, a classic table's. Review
+/// 2326 F15: a cross-reference stream's dictionary naming one was followed without a word. It
+/// still is, and the departure is `XREF_STREAM_HYBRID_POINTER`.
+#[test]
+fn an_xrefstm_on_a_cross_reference_stream_is_a_repair() {
+    for named in [true, false] {
+        let mut file = File::new();
+        file.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        file.object(2, "<< /Type /Pages /Kids [] /Count 0 >>");
+        let records = vec![
+            [0, 0, 65535],
+            [1, file.offset(1), 0],
+            [1, file.offset(2), 0],
+        ];
+        let extra = if named {
+            format!("/Root 1 0 R /XRefStm {}", file.offset(1))
+        } else {
+            "/Root 1 0 R".to_owned()
+        };
+        file.xref_stream(3, &records, &extra);
+        let document = Document::open(file.bytes).expect("the file reads");
+        assert!(document.catalog().is_ok());
+        assert_eq!(
+            logged(&document, &repair::XREF_STREAM_HYBRID_POINTER),
+            named,
+            "named {named}"
         );
     }
 }

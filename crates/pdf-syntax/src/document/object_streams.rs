@@ -202,6 +202,16 @@ impl Document {
             self.record_repairs(parser.repairs().iter().copied(), 0, Some(stream_id));
             match parsed {
                 Ok(parsed) => {
+                    // §7.5.7: "An object in an object stream shall not consist solely of an
+                    // object reference." Following it is §7.3.10's chain, which that clause's
+                    // NOTE allows only outside an object stream; the member is kept and the
+                    // departure recorded (ADR 9468).
+                    if matches!(parsed, Object::Reference(_)) {
+                        self.record_repair(
+                            &repair::OBJECT_STREAM_MEMBER_A_REFERENCE,
+                            Site::Object(crate::object::ObjectId::new(object_number, 0)),
+                        );
+                    }
                     objects.insert(object_number, parsed);
                 }
                 // A member that does not parse is lost to damage as one the prefix does not

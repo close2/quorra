@@ -108,6 +108,9 @@ pub static MAPPING: &[Mapped] = &[
     base("syntax/xref-chain-cut"),
     base("syntax/xref-entries-lost"),
     base("syntax/xref-subsection-realigned"),
+    base("syntax/xref-entry-duplicated"),
+    base("syntax/trailer-entry-inherited"),
+    base("syntax/xref-stream-hybrid-pointer"),
     base("syntax/trailer-found-by-scan"),
     base("syntax/trailer-unreadable"),
     base("syntax/catalog-found-by-scan"),
@@ -118,6 +121,7 @@ pub static MAPPING: &[Mapped] = &[
     base("syntax/object-stream-header"),
     base("syntax/object-stream-member-lost"),
     base("syntax/object-stream-unreadable"),
+    base("syntax/object-stream-member-a-reference"),
     base("syntax/object-stream-members-enumerated"),
     // Stream data.
     // A text string read with U+FFFD for bytes its encoding does not give (ADR 3621).

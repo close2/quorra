@@ -202,7 +202,10 @@ impl Document {
 
     /// Resolves an object if it is a reference, following chains.
     ///
-    /// A reference to a reference is unusual but legal. The chain is bounded by
+    /// A reference to a reference is legal outside an object stream — §7.3.10's NOTE: "Any
+    /// object outside of an object stream (see 7.5.7, "Object streams") can consist solely of an
+    /// object reference" — and a compressed member that is one, which §7.5.7 forbids, is followed
+    /// the same way once its stream has recorded it. The chain is bounded by
     /// `MAX_REFERENCE_DEPTH`, and a cycle resolves to null rather than looping.
     #[must_use]
     pub fn resolve(&self, object: &Object) -> Object {

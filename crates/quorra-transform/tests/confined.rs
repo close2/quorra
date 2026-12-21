@@ -218,8 +218,17 @@ fn every_verb_writes_what_the_in_process_route_writes() {
         ]);
     }
     for arguments in &runs {
-        let confined = run(arguments, None);
-        let here = run(arguments, Some("--in-process"));
+        let mut confined = run(arguments, None);
+        let mut here = run(arguments, Some("--in-process"));
+        if arguments.first() == Some(&"archive") {
+            for ran in [&mut confined, &mut here] {
+                let set_aside = set_aside_the_instant(ran);
+                assert_eq!(
+                    set_aside, 2,
+                    "{arguments:?}: the instant and the identifier"
+                );
+            }
+        }
         assert_eq!(confined, here, "{arguments:?}");
         println!(
             "transform-worker: {arguments:?}: exit {}, {} file(s), {} stdout byte(s) — the same",
@@ -228,6 +237,58 @@ fn every_verb_writes_what_the_in_process_route_writes() {
             confined.stdout.len()
         );
     }
+}
+
+/// Sets aside the two things in an archived file that depend on when the conversion ran, and
+/// answers how many it found: the XMP history's `stEvt:when`, and the second string of the
+/// trailer's `/ID`, which §14.4 makes a digest of the bytes written, that instant's included.
+///
+/// `archive` reads the machine's clock (`pdf_archive_convert::Clock::System`), and the two runs
+/// compared here are two conversions: on a loaded machine they straddle a second. Each of the two
+/// is overwritten by `#` at its own length, so every other byte of the file — the instant's
+/// length and place included — is still compared.
+fn set_aside_the_instant(ran: &mut Ran) -> usize {
+    fn blank_between(bytes: &mut [u8], open: &[u8], close: &[u8], from: usize) -> Option<usize> {
+        let find = |bytes: &[u8], what: &[u8], from: usize| {
+            bytes
+                .get(from..)?
+                .windows(what.len())
+                .position(|at| at == what)?
+                .checked_add(from)
+        };
+        let inner = find(bytes, open, from)?.checked_add(open.len())?;
+        let end = find(bytes, close, inner)?;
+        bytes.get_mut(inner..end)?.fill(b'#');
+        Some(end)
+    }
+    let mut found = 0_usize;
+    for (name, bytes) in &mut ran.files {
+        if !Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+        {
+            continue;
+        }
+        let mut at = 0;
+        while let Some(end) = blank_between(bytes, b"<stEvt:when>", b"</stEvt:when>", at) {
+            found = found.saturating_add(1);
+            at = end;
+        }
+        // The second of `/ID`'s two strings: past the first string's closing `>`.
+        let second = bytes
+            .windows(4)
+            .position(|at| at == b"/ID ")
+            .and_then(|id| {
+                let closed = bytes.get(id..)?.iter().position(|&byte| byte == b'>')?;
+                id.checked_add(closed)?.checked_add(1)
+            });
+        if let Some(second) = second
+            && blank_between(bytes, b"<", b">", second).is_some()
+        {
+            found = found.saturating_add(1);
+        }
+    }
+    found
 }
 
 /// A merge of more documents than the confinement has descriptors for still reads each one: the

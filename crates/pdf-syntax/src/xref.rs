@@ -562,7 +562,13 @@ impl XrefTable {
     ///
     /// A section's free runs are laid before its in-use entries, which is the precedence
     /// [`Self::fill`] gives a number one section states both ways.
-    fn lay_over(&mut self, section: &Section) {
+    ///
+    /// The trailer laid is the section's own: the keys that describe the previous section rather
+    /// than the file ([`SECTION_OWN_KEYS`]) are taken off first, so that a revision's `/W` or
+    /// `/Prev` is never an older one's. A hybrid-reference file's `/XRefStm` stream is laid with
+    /// `trailer` false — its dictionary describes that stream, and §7.5.8.4 makes the table's
+    /// trailer the revision's (ADR 9466).
+    fn lay_over(&mut self, section: &Section, trailer: bool) {
         let statements = section.entries.statements();
         self.with_whole_mut(|whole| {
             for run in &statements.free {
@@ -583,6 +589,12 @@ impl XrefTable {
             }
         });
         self.stated_past_size = self.stated_past_size.max(section.past_size);
+        if !trailer {
+            return;
+        }
+        for key in SECTION_OWN_KEYS {
+            self.trailer.remove(key);
+        }
         for (key, value) in section.trailer.iter() {
             self.trailer.insert(key.clone(), value.clone());
         }
@@ -596,7 +608,51 @@ impl XrefTable {
             }
         }
     }
+
+    /// Merges an older section's trailer, found at `at`, under the newer ones already merged,
+    /// and records `TRAILER_ENTRY_INHERITED` where it supplies an entry the newer ones left out.
+    ///
+    /// §7.5.6 requires each update to restate what it inherits:
+    ///
+    /// > The added trailer shall contain all the entries except the Prev entry (if present) from
+    /// > the previous trailer, whether modified or not.
+    ///
+    /// so an `/Info`, `/Encrypt` or `/ID` found only in an older trailer is one an update left
+    /// out. Taking it from the older trailer is the recovery, and the record is that it was one
+    /// (ADR 9466). The keys that describe a section rather than the file ([`SECTION_OWN_KEYS`])
+    /// are never the newer trailer's to restate.
+    fn merge_older_trailer(&mut self, dict: &Dictionary, at: usize) {
+        let inherited = dict.iter().any(|(key, _)| {
+            !SECTION_OWN_KEYS
+                .iter()
+                .any(|own| own.as_bytes() == key.as_bytes())
+                && self.trailer.get_by_name(key).is_none()
+        });
+        if inherited {
+            self.note(&repair::TRAILER_ENTRY_INHERITED, Site::Offset(at));
+        }
+        self.merge_trailer(dict);
+    }
 }
+
+/// The trailer keys that describe one cross-reference section rather than the file: `/Prev` and
+/// `/XRefStm`, which point at other sections (§7.5.6, §7.5.8.4), and the keys a cross-reference
+/// stream's dictionary holds as a stream (Table 5) and as that stream (Table 17's `/Type`, `/W`
+/// and `/Index`).
+const SECTION_OWN_KEYS: [&str; 12] = [
+    "Prev",
+    "XRefStm",
+    "Type",
+    "W",
+    "Index",
+    "Length",
+    "Filter",
+    "DecodeParms",
+    "F",
+    "FFilter",
+    "FDecodeParms",
+    "DL",
+];
 
 /// How many bytes at the end of the file are searched for `startxref` first.
 ///
@@ -905,10 +961,17 @@ thread_local! {
 
 impl StreamRecords {
     /// Places `index`'s records in `data`, in `/Index`'s order, and answers where the data stopped
-    /// carrying whole records — the subsection's place in `/Index`, its first number and the
-    /// record reached — if it stopped before `/Index` did. A pair whose first number is not an
-    /// object number places nothing and takes no records, and a record numbered past `u32` takes
-    /// its bytes and is in no run.
+    /// carrying whole records — the subsection's place in `/Index` and the record reached — if it
+    /// stopped before `/Index` did. A record numbered past `u32` takes its bytes and is in no run,
+    /// and so does every record of a pair whose first number is not an object number: §7.5.8.2's
+    /// Table 17 makes `/W` what places each subsection —
+    ///
+    /// > The sum of the items shall be the total length of each entry; it can be used with the
+    /// > Index array to determine the starting position of each subsection.
+    ///
+    /// — so the pair's records still stand between the subsections before and after it, and a
+    /// reader that gave them no room would hand every later object another object's record.
+    /// [`stream_fields`] records the pair as `XREF_STREAM_FIELDS`.
     fn of(
         data: Arc<[u8]>,
         row: usize,
@@ -925,31 +988,29 @@ impl StreamRecords {
             let (Some(&first), Some(&count)) = (pair.first(), pair.get(1)) else {
                 break;
             };
-            let Ok(first) = u32::try_from(first) else {
-                continue;
-            };
             // not a repair: a negative `/Index` count states no records, and what follows are
             // guards on this reader's own counts, which the decoded data bounds.
             let wanted = u64::try_from(count.max(0)).unwrap_or(0);
             let carried =
                 wanted.min(u64::try_from(total.saturating_sub(cursor)).unwrap_or(u64::MAX));
-            let numbered = carried.min(u64::from(u32::MAX.saturating_sub(first)).saturating_add(1));
-            if numbered > 0 {
-                // not a repair: `numbered` is at most the records the data carries.
-                runs.push(RecordRun {
-                    first,
-                    count: u32::try_from(numbered).unwrap_or(u32::MAX),
-                    record: cursor,
-                });
+            // A first number no object number holds numbers none of the pair's records, which
+            // still take their bytes below; `stream_fields` has recorded the pair.
+            if let Ok(first) = u32::try_from(first) {
+                let numbered =
+                    carried.min(u64::from(u32::MAX.saturating_sub(first)).saturating_add(1));
+                if numbered > 0 {
+                    // not a repair: `numbered` is at most the records the data carries.
+                    runs.push(RecordRun {
+                        first,
+                        count: u32::try_from(numbered).unwrap_or(u32::MAX),
+                        record: cursor,
+                    });
+                }
             }
             // not a repair: guards on this reader's own counts, which the decoded data bounds.
             cursor = cursor.saturating_add(usize::try_from(carried).unwrap_or(usize::MAX));
             if carried < wanted {
-                stopped = Some((
-                    pair_index,
-                    first,
-                    i64::try_from(carried).unwrap_or(i64::MAX),
-                ));
+                stopped = Some((pair_index, i64::try_from(carried).unwrap_or(i64::MAX)));
                 break;
             }
         }
@@ -1398,13 +1459,32 @@ pub struct SectionRecord {
 #[must_use]
 pub fn sections(file: &FileBytes, limits: Limits) -> Vec<SectionRecord> {
     let mut record = Vec::new();
-    // not a repair: the origin `read` takes, and `read` logs `HEADER_MISSING` where the file
-    // states no header; this lists the sections of the same chain.
-    let base = header_position(file).unwrap_or(0);
-    // A chain past the entry budget still names the sections read before it; `read` is the
-    // caller that refuses the file.
-    let _ = read_from_startxref(file, base, limits, Some(&mut record));
+    // `read` logs `HEADER_MISSING` where the file states no header; this lists the sections of
+    // the same chain. A chain past the entry budget still names the sections read before it;
+    // `read` is the caller that refuses the file.
+    let _ = read_from_startxref(file, chain_origin(file, limits), limits, Some(&mut record));
     record
+}
+
+/// The origin [`read`] counts the stated chain's offsets from, for the two walks that read the
+/// same chain again: the header in the window; where there is none, byte zero; and where the
+/// chain read from zero gave nothing, the first header further in (ADR 2960). Without the third,
+/// a file with more junk than the window before its header opens through the far header while
+/// its revisions and sections are counted from byte zero and found nowhere (ADR 9467).
+///
+/// Only a file with no header in the window pays a second look, which is the read [`read`]
+/// itself made before it went further in.
+fn chain_origin(file: &FileBytes, limits: Limits) -> usize {
+    if let Some(at) = header_position(file) {
+        return at;
+    }
+    let from_zero = read_from_startxref(file, 0, limits, None);
+    if matches!(&from_zero, Ok(Some(table)) if !table.is_empty()) {
+        return 0;
+    }
+    // not a repair: `read` logs `HEADER_MISSING` where no header stands anywhere, and reads
+    // from byte zero then as this does.
+    header_past_window(file).unwrap_or(0)
 }
 
 /// Hands `each` the cross-reference table as every revision of the file left it, oldest first.
@@ -1430,9 +1510,7 @@ pub fn sections(file: &FileBytes, limits: Limits) -> Vec<SectionRecord> {
 /// recovers by scanning states no revisions, and inventing one for it would report this reader's
 /// synthesis as something the file said.
 pub(crate) fn walk_revisions(file: &FileBytes, limits: Limits, mut each: impl FnMut(&XrefTable)) {
-    // not a repair: the origin `read` takes, and `read` logs `HEADER_MISSING` where the file
-    // states no header; this walks the revisions of the same chain.
-    let base = header_position(file).unwrap_or(0);
+    let base = chain_origin(file, limits);
     let Some((start, _)) = find_startxref(file) else {
         return;
     };
@@ -1487,9 +1565,9 @@ pub(crate) fn walk_revisions(file: &FileBytes, limits: Limits, mut each: impl Fn
     };
     for (section, hybrid) in chain.into_iter().rev() {
         if let Some(hybrid) = hybrid {
-            table.lay_over(&hybrid);
+            table.lay_over(&hybrid, false);
         }
-        table.lay_over(&section);
+        table.lay_over(&section, true);
         table.newest_section_classic = Some(section.classic);
         each(&table);
     }
@@ -1558,12 +1636,7 @@ pub fn rebuild(file: &FileBytes, limits: Limits, had_header: bool) -> SyntaxResu
 
     // A scanned table has no trailer, so find one. Without `/Root` the document cannot be
     // navigated, and the scan is the last chance to locate it.
-    if table.trailer.get("Root").is_none()
-        && let Some((dict, parsed)) = find_trailer_by_scan(input, limits, &stream_data)
-    {
-        table.merge_trailer(&dict);
-        table.note_parsed(parsed);
-    }
+    //
     // And in a file written entirely with cross-reference streams there is no `trailer`
     // keyword to find, because §7.5.8.1 forbids one:
     //
@@ -1586,9 +1659,23 @@ pub fn rebuild(file: &FileBytes, limits: Limits, had_header: bool) -> SyntaxResu
     // entry that makes it a correctness fix rather than a convenience: without it an encrypted
     // document whose `startxref` is wrong opens as though it were not encrypted, and every
     // string and stream in it comes back as ciphertext that nothing reports (trap 5).
-    if table.trailer.get("Root").is_none()
-        && let Some((dict, parsed)) = find_xref_stream_trailer_by_scan(input, limits, &table)
-    {
+    //
+    // **The newest of the two kinds is asked first.** Table 17's `/Prev` lets a file whose
+    // original section is a table carry updates written as streams, and §7.5.6 appends each
+    // update, so the trailer furthest into the file is the newest whichever kind states it; the
+    // other is asked only for a `/Root` the newer one does not name (ADR 9465).
+    let mut found: Vec<(usize, Dictionary, Vec<Repair>)> = [
+        find_trailer_by_scan(input, limits, &stream_data),
+        find_xref_stream_trailer_by_scan(input, limits, &table),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    found.sort_by_key(|&(at, ..)| std::cmp::Reverse(at));
+    for (_, dict, parsed) in found {
+        if table.trailer.get("Root").is_some() {
+            break;
+        }
         table.merge_trailer(&dict);
         table.note_parsed(parsed);
     }
@@ -1689,23 +1776,16 @@ fn read_from_startxref(
         table.stated_past_size = table.stated_past_size.max(section.past_size);
         table.entries_lost = table.entries_lost.saturating_add(section.lost);
         table.unread.extend(section.unread);
-        table.merge_trailer(&section.trailer);
+        if read_position > 1 {
+            table.merge_older_trailer(&section.trailer, next);
+        } else {
+            table.merge_trailer(&section.trailer);
+        }
         table
             .sections
             .push(section.entries.into_stated(&mut retained));
 
-        // A cross-reference stream may also carry `/XRefStm`, a hybrid-reference file's
-        // pointer to a stream holding entries the table omits. Read it before `/Prev` so
-        // its entries take precedence over older sections.
-        let stream_at = section.trailer.get("XRefStm").map(|stated| {
-            stated
-                .as_integer()
-                .and_then(|value| usize::try_from(value).ok())
-        });
-        if stream_at == Some(None) {
-            table.note(&repair::XREF_CHAIN_CUT, Site::Offset(next));
-        }
-        if let Some(Some(hybrid)) = stream_at {
+        if let Some(hybrid) = hybrid_pointer(&mut table, &section.trailer, section.classic, next) {
             let extra = budget.read(
                 &table.sections,
                 read_at(hybrid.saturating_add(base), read_position),
@@ -1756,6 +1836,34 @@ fn read_from_startxref(
         declare_unreached(&mut table);
     }
     Ok(Some(table))
+}
+
+/// The offset the `/XRefStm` of the section at `at`, whose trailer is `trailer`, names.
+///
+/// A hybrid-reference file's trailer may carry the entry, the offset of a stream holding entries
+/// the table omits, and §7.5.8.4 has a reader that finds no entry for an object in a table's
+/// section look in that stream before the section `/Prev` names; so the caller reads it before
+/// `/Prev`, and its entries take precedence over older sections. An entry that is not an offset
+/// ends the chain there, `XREF_CHAIN_CUT`. Table 19 places the entry in a classic table's trailer
+/// only; a cross-reference stream's dictionary naming one is followed the same way and recorded
+/// as `XREF_STREAM_HYBRID_POINTER`, since the standard places no such entry there (ADR 9469).
+fn hybrid_pointer(
+    table: &mut XrefTable,
+    trailer: &Dictionary,
+    classic: bool,
+    at: usize,
+) -> Option<usize> {
+    let stated = trailer.get("XRefStm")?;
+    if !classic {
+        table.note(&repair::XREF_STREAM_HYBRID_POINTER, Site::Offset(at));
+    }
+    let offset = stated
+        .as_integer()
+        .and_then(|value| usize::try_from(value).ok());
+    if offset.is_none() {
+        table.note(&repair::XREF_CHAIN_CUT, Site::Offset(at));
+    }
+    offset
 }
 
 /// What is left of [`MAX_XREF_ENTRIES`] as a chain is read.
@@ -2119,6 +2227,8 @@ fn read_classic_table(
     let mut unread: Vec<(u32, u32)> = Vec::new();
     let mut repaired: Vec<&'static RepairClass> = Vec::new();
     let mut free_head = None;
+    // Each subsection's lowest and highest number, for §7.5.4's one entry per number.
+    let mut spans: Vec<(u32, u32)> = Vec::new();
 
     loop {
         let rewind = lexer.position();
@@ -2153,7 +2263,10 @@ fn read_classic_table(
                     // header (ISO 32000-2 §7.3.10), which is where `Document` takes it.
                     let Some((position, kind)) = classic_entry(lexer, entry_at) else {
                         note_subsection_reach(lexer, entry_at, count.saturating_sub(index), budget);
-                        entries.extend(realigned(file, subsection, &mut repaired));
+                        let read = realigned(file, subsection, &mut repaired);
+                        spans.extend(span_of(&read));
+                        note_overlapping_subsections(&mut spans, &mut repaired);
+                        entries.extend(read);
                         unread.push((first.saturating_add(index), count.saturating_sub(index)));
                         return Some(finish(
                             Statements::of_classic(entries, read_position),
@@ -2201,9 +2314,12 @@ fn read_classic_table(
                         unread.push((number, 1));
                     }
                 }
-                entries.extend(realigned(file, subsection, &mut repaired));
+                let read = realigned(file, subsection, &mut repaired);
+                spans.extend(span_of(&read));
+                entries.extend(read);
             }
             Some(crate::Token::Keyword(word)) if word == b"trailer" => {
+                note_overlapping_subsections(&mut spans, &mut repaired);
                 let (trailer, parsed) = trailer_after_keyword(lexer, limits, &mut repaired);
                 return Some(Section {
                     entries: Records::Classic(Statements::of_classic(entries, read_position)),
@@ -2224,6 +2340,7 @@ fn read_classic_table(
         }
     }
 
+    note_overlapping_subsections(&mut spans, &mut repaired);
     let at = lexer.position();
     Some(finish(
         Statements::of_classic(entries, read_position),
@@ -2234,6 +2351,12 @@ fn read_classic_table(
         repaired,
         free_head,
     ))
+}
+
+/// A subsection's lowest and highest number as read: its entries ascend, so the first and the
+/// last. Nothing for a subsection that read no entry.
+fn span_of(read: &[(u32, Option<Location>)]) -> Option<(u32, u32)> {
+    Some((read.first()?.0, read.last()?.0))
 }
 
 /// How many bytes one classic entry is: §7.5.4's "\[e]ach entry shall be exactly 20 bytes long,
@@ -2616,8 +2739,8 @@ fn read_xref_stream(
         entries: Records::Stream(records),
         trailer: stream.dict.clone(),
         lost,
-        unread: stopped.map_or_else(Vec::new, |(pair_index, first, offset)| {
-            subsections_from(&index, pair_index, first, offset)
+        unread: stopped.map_or_else(Vec::new, |(pair_index, reached)| {
+            subsections_from(&index, pair_index, reached)
         }),
         classic: false,
         free_head,
@@ -2628,8 +2751,8 @@ fn read_xref_stream(
 }
 
 /// Where a cross-reference stream's data stopped carrying whole records: the subsection's place
-/// in `/Index`, its first object number, and the record reached in it.
-type Stopped = (usize, u32, i64);
+/// in `/Index`, and the record reached in it.
+type Stopped = (usize, i64);
 
 /// A cross-reference stream's `/W` and `/Index` (with `/Size` behind the latter's default), read
 /// as far as they go, ISO 32000-2 §7.5.8.2 Table 17; `None` where `/W` is not an array of three.
@@ -2676,10 +2799,86 @@ fn stream_fields(
             integers
         },
     );
+    let (misshapen, overlapping) = index_departures(&index);
+    fields_repaired |= misshapen;
     if fields_repaired {
         repaired.push(&repair::XREF_STREAM_FIELDS);
     }
+    if overlapping {
+        repaired.push(&repair::XREF_ENTRY_DUPLICATED);
+    }
     Some((widths, index))
+}
+
+/// How an `/Index` departs from §7.5.8.2's Table 17, which says of it
+///
+/// > The first integer shall be the first object number in the subsection; the second integer
+/// > shall be the number of entries in the subsection The array shall be sorted in ascending order
+/// > by object number. Subsections cannot overlap; an object number shall have no more than one
+/// > entry in a section.
+///
+/// The first answer is whether some pair's first integer is no object number or the pairs are
+/// out of order, both `XREF_STREAM_FIELDS`; the second whether two pairs state one number, which
+/// is §7.5.4's duplicate entry and `XREF_ENTRY_DUPLICATED` (ADR 9464). An `/Index` kept to the
+/// rule costs one pass over its pairs; only one that is not is sorted.
+fn index_departures(index: &[i64]) -> (bool, bool) {
+    let pairs = || {
+        index
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[first, count]| (first, count))
+    };
+    let misshapen = pairs().any(|(first, _)| u32::try_from(first).is_err())
+        || pairs()
+            .zip(pairs().skip(1))
+            .any(|((before, _), (after, _))| after < before);
+    // A pair that states no record states no number, so it overlaps nothing.
+    let spans = || {
+        pairs()
+            .filter(|&(_, count)| count > 0)
+            .map(|(first, count)| (first, first.saturating_add(count)))
+    };
+    let overlap = |(_, end): (i64, i64), (next, _): (i64, i64)| next < end;
+    let overlapping = if misshapen {
+        let mut sorted: Vec<(i64, i64)> = spans().collect();
+        sorted.sort_unstable();
+        sorted
+            .iter()
+            .zip(sorted.iter().skip(1))
+            .any(|(&before, &after)| overlap(before, after))
+    } else {
+        spans()
+            .zip(spans().skip(1))
+            .any(|(before, after)| overlap(before, after))
+    };
+    (misshapen, overlapping)
+}
+
+/// Records `XREF_ENTRY_DUPLICATED` where two of a classic section's subsections state one object
+/// number, which §7.5.4 forbids:
+///
+/// > A given object number shall not have an entry in more than one subsection within a single
+/// > section.
+///
+/// `spans` is each subsection's lowest and highest number as read, which is after any
+/// renumbering [`realigned`] made; a section of one subsection, every update's usual shape, is
+/// asked nothing (ADR 9464).
+fn note_overlapping_subsections(
+    spans: &mut [(u32, u32)],
+    repaired: &mut Vec<&'static RepairClass>,
+) {
+    if spans.len() < 2 {
+        return;
+    }
+    spans.sort_unstable();
+    if spans
+        .iter()
+        .zip(spans.iter().skip(1))
+        .any(|(&(_, highest), &(next, _))| next <= highest)
+    {
+        repaired.push(&repair::XREF_ENTRY_DUPLICATED);
+    }
 }
 
 /// What reading a cross-reference stream came to, where it came to anything.
@@ -2722,23 +2921,18 @@ fn in_use_records(data: &[u8], row: usize, layout: &RecordLayout, index: &[i64])
 /// in this section" — so a number inside a declared subsection whose record the data does not
 /// carry has been mentioned by the file and not described by it, which is
 /// [`XrefTable::declared_and_unread`]'s subject.
-fn subsections_from(index: &[i64], from_pair: usize, first: u32, reached: i64) -> Vec<(u32, u32)> {
+fn subsections_from(index: &[i64], from_pair: usize, reached: i64) -> Vec<(u32, u32)> {
     let mut unread = Vec::new();
     for (pair_index, pair) in index.chunks(2).enumerate().skip(from_pair) {
         let (Some(&pair_first), Some(&count)) = (pair.first(), pair.get(1)) else {
             break;
         };
-        let (start, remaining) = if pair_index == from_pair {
-            (
-                // not a repair: `reached` is a count of this reader's, not a value the file states.
-                u64::from(first).saturating_add(u64::try_from(reached).unwrap_or(0)),
-                count.max(0).saturating_sub(reached),
-            )
-        } else {
-            (u64::try_from(pair_first).unwrap_or(0), count.max(0))
-        };
-        let (Ok(start), Ok(remaining)) = (u32::try_from(start), u32::try_from(remaining.max(0)))
-        else {
+        let reached = if pair_index == from_pair { reached } else { 0 };
+        // A pair whose first number no object number holds mentions no number (ADR 9463).
+        let (Ok(start), Ok(remaining)) = (
+            u32::try_from(pair_first.saturating_add(reached)),
+            u32::try_from(count.max(0).saturating_sub(reached).max(0)),
+        ) else {
             continue;
         };
         unread.push((start, remaining));
@@ -2814,18 +3008,14 @@ fn unrepresentable_records(data: &[u8], row: usize, layout: &RecordLayout, index
         let (Some(&first), Some(&count)) = (pair.first(), pair.get(1)) else {
             break;
         };
-        let Ok(first) = u32::try_from(first) else {
-            continue;
-        };
         for offset in 0..count.max(0) {
             let Some(record) = data.get(cursor..cursor.saturating_add(row)) else {
                 return false;
             };
             cursor = cursor.saturating_add(row);
-            // not a repair: `offset` is this loop's own counter, never negative, so the conversion cannot fail.
-            if u32::try_from(u64::from(first).saturating_add(u64::try_from(offset).unwrap_or(0)))
-                .is_err()
-            {
+            // A record no object number reaches is read by nothing, and takes its bytes all the
+            // same: a pair whose first number is not one, or a number past `u32` (ADR 9463).
+            if u32::try_from(first.saturating_add(offset)).is_err() {
                 continue;
             }
             let field = |slot: usize, default: u64| {
@@ -3149,12 +3339,14 @@ fn find_trailer_from(
 /// A `trailer` inside the data of a stream the scan stepped over is the stream's bytes, for
 /// [`scan`]'s reason: an attached PDF's trailer is not this file's (ADR 4015).
 ///
-/// Beside the dictionary, the repairs parsing it needed, at file offsets (ADR 7413).
+/// The `trailer` keyword's offset, the dictionary, and the repairs parsing it needed at file
+/// offsets (ADR 7413); the offset is what [`rebuild`] ranks it against a cross-reference
+/// stream's by.
 fn find_trailer_by_scan(
     input: &[u8],
     limits: Limits,
     stream_data: &[(usize, usize)],
-) -> Option<(Dictionary, Vec<Repair>)> {
+) -> Option<(usize, Dictionary, Vec<Repair>)> {
     let inside_data = |at: usize| {
         let index = stream_data.partition_point(|(from, _)| *from <= at);
         index
@@ -3174,11 +3366,11 @@ fn find_trailer_by_scan(
         // A trailer that does not parse leaves the table scanned, recorded as `XREF_REBUILT`.
         .ok()
         .and_then(|object| object.as_dict().cloned())
-        .map(|dict| (dict, parser.repairs().to_vec()))
+        .map(|dict| (found, dict, parser.repairs().to_vec()))
 }
 
 /// Finds the last cross-reference stream's dictionary, which §7.5.8.2 makes a trailer, beside
-/// the repairs parsing it needed at file offsets (ADR 7413).
+/// its object's offset and the repairs parsing it needed at file offsets (ADR 7413).
 ///
 /// The companion to [`find_trailer_by_scan`] for the file §7.5.8.1 describes, which carries no
 /// `trailer` keyword at all — so without this a rebuild of such a file recovers `/Root` from
@@ -3196,7 +3388,7 @@ fn find_xref_stream_trailer_by_scan(
     input: &[u8],
     limits: Limits,
     table: &XrefTable,
-) -> Option<(Dictionary, Vec<Repair>)> {
+) -> Option<(usize, Dictionary, Vec<Repair>)> {
     let mut headers: Vec<usize> = table
         .object_numbers()
         .filter_map(|number| match table.location(number) {
@@ -3229,7 +3421,7 @@ fn find_xref_stream_trailer_by_scan(
             .and_then(Object::as_name)
             .is_some_and(|name| name == &"XRef")
         {
-            return Some((dict.clone(), parser.repairs().to_vec()));
+            return Some((offset, dict.clone(), parser.repairs().to_vec()));
         }
     }
     None
