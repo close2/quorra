@@ -265,8 +265,9 @@ run in a batch owes no such sequence: the merge runs all three tiers on every ba
 the map five times as often as the fifth-round rule did, and six rounds each owing a twenty-five
 minute walk the merge then repeats is the duplicated work ADR 1638 retires.
 
-**5. A merge runs everything, always — all three tiers, `launch_path` with its clocks among
-them** — and the paragraph below the table is not relaxed by any of this. This rule is what makes tier 3's demotion safe rather than a hole: every
+**5. A merge runs everything, always — all three tiers, `launch_path` and `turn_path` with their
+counted rows among them; their clock rows run once a day on `main` instead** (ADR 9366) — and the
+paragraph below the table is not relaxed by any of this. This rule is what makes tier 3's demotion safe rather than a hole: every
 walk still runs over every change, once per batch on `main`, which is where its catches have
 actually happened.
 

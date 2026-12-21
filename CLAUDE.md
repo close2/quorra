@@ -59,6 +59,12 @@ than quietly compromising.
   throughput while worsening time-to-first-page is a regression.
 - Perf gates run at every merge: cold open, time-to-first-page, page-turn latency, memory
   high-water (`launch_path` and `turn_path`, `doc/todo/02` §2). A regression fails the gate.
+  **Their counted rows run at every merge; their clocks run once a day.** An instruction count and
+  a counted MiB do not move with the machine's load, so a merge can judge them whatever else is
+  running; a millisecond under five busy lanes judges nothing. The machine is this project's alone, so
+  no hour is quiet by itself: once a day the orchestrator makes one, letting the running rounds finish
+  without launching new ones, runs the clock rows on `main` on the idle machine, then relaunches the
+  lanes. A red clock row is bisected within that day's merges. Stated by the project owner on 2026-12-21; the cost is written down in ADR 9366.
 - Remember where the time actually goes: parsing, xref resolution, and font loading
   usually dominate time-to-first-page — not rasterization.
 
