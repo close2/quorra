@@ -3244,6 +3244,10 @@ ISO 19005-2 6.7.3.4 · PDF/A-2a · today **`supply` built** (ADR 1990 sections 6
   and `DocumentFragment` to `Div`. `Artifact` is not in it, because ISO 32000-1 has no structure
   type for content that is not real content; the operator's own `role-map` decides before the
   preset, and the report names each entry as the preset's (`doc/questions/A2218`, ADR 6199).
+- **The refusal names what it waits on** (ADR 9367): where the row stays refused, the report lists each
+  type an element's chain ends at, with the elements ending there, leaving out what the operator's table or
+  preset already answers and marking a type only PDF 2.0 defines — the list step 3 of the limits document's
+  section 5.1 asks for, read off the validator's own findings.
 - **Departure** — **B**, and not needed once `supply` exists. An unmapped type leaves a reader
   unable to interpret those elements, which is a real loss at Level A but not an unrenderable file.
 

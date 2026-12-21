@@ -17876,6 +17876,86 @@ fn a_type_the_operators_table_does_not_name_stays_refused() {
     assert!(output.is_none());
 }
 
+/// ISO 19005-2 section 6.7.3.4's refusal names each type it waits on (ADR 9367).
+///
+/// What the operator's `role-map` has to state is a standard type for each type the producer's
+/// tree ends at, and those names are in the file, not in the refusal's sentence: the report lists
+/// each with the elements ending at it, leaves out a type the operator's table already answers,
+/// and says of a type only PDF 2.0 defines that it is one, since the clause names ISO 32000-1's
+/// list (ADR 5857).
+#[test]
+fn the_role_map_refusal_names_each_type_the_operators_table_has_to_answer() {
+    let row = "logical-structure/role-map-terminates-at-a-standard-type";
+    let target = Target::Two(Level::A);
+    let source = a_chain_of_types(&["Chapter", "Sidebar", "Sidebar", "Title"], "");
+    let named = |report: &Converted| {
+        conversion(report)
+            .unmapped_types
+            .iter()
+            .map(|unmapped| {
+                (
+                    unmapped.name.clone(),
+                    unmapped.elements,
+                    unmapped.only_pdf_two,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert!(matches!(
+        decision(&report, row),
+        Decision::Refused(Because::NotBuiltYet(_))
+    ));
+    assert!(output.is_none());
+    assert_eq!(
+        named(&report),
+        [
+            ("Chapter".to_owned(), 1, false),
+            ("Sidebar".to_owned(), 2, false),
+            ("Title".to_owned(), 1, true),
+        ]
+    );
+    let rendered = conversion(&report).render();
+    assert!(
+        rendered.contains("      Sidebar, at 2 elements"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("      Title, at 1 element, a type only PDF 2.0 defines"),
+        "{rendered}"
+    );
+    let json = report.to_json().render();
+    assert!(
+        json.contains("\"unmapped_structure_types\"") && json.contains("\"Sidebar\""),
+        "{json}"
+    );
+
+    let partial =
+        format!("[site.\"{row}\"]\nremedy = \"supply\"\nrole-map = {{ Chapter = \"Sect\" }}\n");
+    let (report, output) = convert_with_plan(&source, &plan_from(&partial, target));
+    assert!(output.is_none());
+    assert_eq!(
+        named(&report),
+        [
+            ("Sidebar".to_owned(), 2, false),
+            ("Title".to_owned(), 1, true),
+        ],
+        "the type the table answers is not asked again"
+    );
+
+    let whole = format!(
+        "[site.\"{row}\"]\nremedy = \"supply\"\nrole-map = {{ Chapter = \"Sect\", Sidebar = \
+         \"Note\", Title = \"H1\" }}\n"
+    );
+    let (report, output) = convert_with_plan(&source, &plan_from(&whole, target));
+    assert!(output.is_some(), "{}", conversion(&report).render());
+    assert!(
+        named(&report).is_empty(),
+        "nothing is asked of an answered row"
+    );
+}
+
 /// A tagged part 2 document whose elements are a chain of `types`, each the parent of the next.
 fn a_chain_of_types(types: &[&str], extra: &str) -> Vec<u8> {
     let mut objects = vec![format!("<< /Type /StructTreeRoot /K [7 0 R] {extra} >>")];

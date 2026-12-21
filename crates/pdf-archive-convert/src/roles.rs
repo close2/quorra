@@ -121,3 +121,46 @@ pub(super) fn extended(map: &Dictionary, entries: &BTreeMap<String, String>) -> 
     }
     out
 }
+
+/// Each type the validator found mapped to no standard type that neither the operator's table nor
+/// the preset they named answers, with the elements ending at it, in the order of their names.
+///
+/// **Read off the judge's own findings**: each place the requirement failed at is named by the
+/// type its element's chain ends at (`pdf_archive`'s reading of section 6.7.3.4), so the list is
+/// exactly what the refusal waits on, counted over the places the validator kept. A name that is
+/// standard in either namespace reached a finding only because the part names ISO 32000-1's list,
+/// so it is a type only PDF 2.0 defines (ADR 5857). The report names them so that an operator can
+/// write the `role-map` the refusal's sentence asks for (ADR 9367).
+pub(super) fn waiting_on(
+    judgement: &pdf_archive::Judgement,
+    table: &[(String, String)],
+    preset: Option<RoleMapPreset>,
+) -> Vec<super::UnmappedType> {
+    let pdf_archive::Outcome::Failed { places, .. } = &judgement.outcome else {
+        return Vec::new();
+    };
+    let answered = |name: &str| {
+        table
+            .iter()
+            .any(|(from, to)| from == name && pdf_archive::standard_structure_type(to))
+            || preset.is_some_and(|preset| preset.standard_type(name).is_some())
+    };
+    let mut counted: BTreeMap<&str, usize> = BTreeMap::new();
+    for name in places
+        .iter()
+        .filter_map(|finding| finding.place.name.as_deref())
+    {
+        if !answered(name) {
+            let elements = counted.entry(name).or_default();
+            *elements = elements.saturating_add(1);
+        }
+    }
+    counted
+        .into_iter()
+        .map(|(name, elements)| super::UnmappedType {
+            name: name.to_owned(),
+            elements,
+            only_pdf_two: pdf_archive::standard_structure_type(name),
+        })
+        .collect()
+}

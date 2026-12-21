@@ -273,7 +273,8 @@ pub use recovered::{NotHeld, PartlyRead, RecoveredCatalog, RecoveredStructure, S
 pub use report::{
     Achieved, AttachmentAnswer, AttachmentOutcome, Conversion, ConvertedTo, Decided, Departed,
     DepartureOutcome, Derived, DerivedOutcome, Listed, NotChecked, Preserved, Resolved, SetIn,
-    SignatureDecision, StatementPage, SuppliedFact, Tolerated, UnjudgedWriting, Unstated,
+    SignatureDecision, StatementPage, SuppliedFact, Tolerated, UnjudgedWriting, UnmappedType,
+    Unstated,
 };
 pub use rewrite::Rewrite;
 pub use signatures::{Reached, SignatureAt, SourceSignature};
@@ -947,6 +948,24 @@ fn rebuild_a_declined_structure(
     }
 }
 
+/// The types a refused `logical-structure/role-map-terminates-at-a-standard-type` waits on, past
+/// what the operator's `role-map` and preset already answer: they are in the file and nowhere
+/// else, so the report names them (ADR 9367).
+fn waiting_on_the_role_map(
+    plan: &ArchivePlan,
+    judgement: &pdf_archive::Judgement,
+) -> Vec<UnmappedType> {
+    let (table, preset) = plan
+        .supplies
+        .iter()
+        .find_map(|supply| match &supply.fact {
+            Supplied::RoleMap { by_type, preset } => Some((by_type.as_slice(), *preset)),
+            _ => None,
+        })
+        .unwrap_or((&[], None));
+    roles::waiting_on(judgement, table, preset)
+}
+
 /// The conversion as it stands before any requirement is decided: what the input met, what it
 /// could not check, and what the caller's remedies already reported.
 ///
@@ -994,6 +1013,7 @@ fn conversion_before_deciding(
         kept_attachments: Vec::new(),
         appearances: Vec::new(),
         unconstructed: Vec::new(),
+        unmapped_types: Vec::new(),
         removed_files: Vec::new(),
         removed_unreferenced_resources: Vec::new(),
         attachments: Vec::new(),
@@ -1117,6 +1137,9 @@ fn decide_every_failure(
             conversion
                 .unstated
                 .extend(statement_handed_on(plan, judgement.id, &prepared));
+        }
+        if judgement.id == roles::SITE && !decision.proceeds() {
+            conversion.unmapped_types = waiting_on_the_role_map(plan, judgement);
         }
         conversion.decided.push(Decided {
             requirement: judgement.id,

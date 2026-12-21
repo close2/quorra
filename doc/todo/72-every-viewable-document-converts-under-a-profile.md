@@ -132,7 +132,8 @@ of the 19 witnesses states it anywhere a converter could carry it from (ADR 8469
 11. Level A only: `logical-structure/structure-tree-root` (fence — auto-tagging; 2u is the answer)
     and `logical-structure/role-map-terminates-at-a-standard-type` — **built as a `supply`** (ADR
     1990 section 6): the operator's `role-map` table; the eleven PDF 1.7 namespace types are
-    standard (section 7), which the census's 2a count measured as unmapped.
+    standard (section 7), which the census's 2a count measured as unmapped. The census still counts it
+    because the shipped profiles leave the table empty; a refusal names each type it waits on (ADR 9367).
 
 **Over the veraPDF corpus** no pdf.js or `doc/corpora` document reaches a `not-built-yet` site
 at 2b, so that corpus ranks them: `graphics/destination-profile-class-and-colour-space` (9) —

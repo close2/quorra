@@ -963,6 +963,47 @@ pub struct Decided {
     pub tolerated: Option<Tolerated>,
 }
 
+/// One structure type a refused `logical-structure/role-map-terminates-at-a-standard-type` waits
+/// on: a type the source's tree ends at that maps to no standard type, and that the operator's
+/// `role-map` does not answer (ISO 19005-2 section 6.7.3.4, ADR 9367).
+///
+/// The refusal's sentence says what a `role-map` is; this says what it has to name, because
+/// which types a producer wrote is in the file and nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmappedType {
+    /// The type the element's chain ends at, as the file names it.
+    pub name: String,
+    /// How many elements end at it, over the places the validator kept.
+    pub elements: usize,
+    /// Whether it is a type only PDF 2.0 defines, which a part 2 file maps like any other
+    /// because the clause names ISO 32000-1's list (ADR 5857).
+    pub only_pdf_two: bool,
+}
+
+impl UnmappedType {
+    /// The line the rendered report gives it.
+    #[must_use]
+    pub fn sentence(&self) -> String {
+        let plural = if self.elements == 1 { "" } else { "s" };
+        let since = if self.only_pdf_two {
+            ", a type only PDF 2.0 defines"
+        } else {
+            ""
+        };
+        format!("{}, at {} element{plural}{since}", self.name, self.elements)
+    }
+
+    /// The entry in the report's machine-readable form.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        Value::Object(vec![
+            ("type".to_owned(), Value::text(self.name.clone())),
+            ("elements".to_owned(), Value::count(self.elements)),
+            ("only_pdf_2_0".to_owned(), Value::Bool(self.only_pdf_two)),
+        ])
+    }
+}
+
 /// What the validator said the rest of the PDF world tolerates of one failed requirement, carried
 /// across to the decision that answers it (ADR 7789).
 ///
@@ -1289,6 +1330,9 @@ pub struct Conversion {
     /// and what a person needs told is *which field*. Named by field rather than by widget
     /// because §12.7.4.1 lets one field spread over two of them.
     pub unconstructed: Vec<String>,
+    /// Every structure type a refused `logical-structure/role-map-terminates-at-a-standard-type`
+    /// waits on, by name: what the operator's `role-map` would have to state (ADR 9367).
+    pub unmapped_types: Vec<UnmappedType>,
     /// Every embedded file this conversion took out of the document, by name.
     ///
     /// ISO 19005-2 section 6.8's loss, named the way `doc/pdf-a-conversion-limits.md` section 3.2
@@ -1912,6 +1956,15 @@ impl Conversion {
                     self.unconstructed
                         .iter()
                         .map(|name| Value::text(name.clone()))
+                        .collect(),
+                ),
+            ),
+            (
+                "unmapped_structure_types".to_owned(),
+                Value::Array(
+                    self.unmapped_types
+                        .iter()
+                        .map(UnmappedType::to_json)
                         .collect(),
                 ),
             ),
@@ -2591,6 +2644,17 @@ impl Conversion {
             );
             for field in &self.unconstructed {
                 let _ = writeln!(out, "      {field}");
+            }
+        }
+        if !self.unmapped_types.is_empty() {
+            let _ = writeln!(
+                out,
+                "  {} structure type(s) map to no standard type, and a role-map naming the \
+                 standard type each means is what the requirement waits on:",
+                self.unmapped_types.len()
+            );
+            for unmapped in &self.unmapped_types {
+                let _ = writeln!(out, "      {}", unmapped.sentence());
             }
         }
         if !self.substituted.is_empty() {
