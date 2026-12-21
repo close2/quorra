@@ -433,6 +433,42 @@ fn a_reference_without_the_enveloped_transform_does_not_cover_the_list() {
     );
 }
 
+/// A list whose one valid reference is repeated `copies` times over in its `ds:SignedInfo`. The
+/// signature value is the original's, so it no longer verifies; what differs is whether the
+/// references are digested first.
+fn with_references(copies: usize) -> String {
+    let list = signed(BODY, MEMBER_KEY);
+    let start = list.find("<ds:Reference ").expect("a reference");
+    let close = "</ds:Reference>";
+    let end = list
+        .find(close)
+        .and_then(|at| at.checked_add(close.len()))
+        .expect("a reference");
+    let reference = list.get(start..end).expect("a reference");
+    list.replacen(reference, &reference.repeat(copies), 1)
+}
+
+/// [`MAX_REFERENCES`]: at the bound every reference is digested — each is valid, so the
+/// validation reaches section 3.2.2 and fails only there, on the stale value — and past it the
+/// count is refused by name before any is canonicalised, so 5 000 copies cost no pass over the
+/// list.
+#[test]
+fn references_past_the_bound_are_refused_before_any_is_digested() {
+    assert_eq!(
+        verify(&with_references(MAX_REFERENCES)),
+        Err(XmlSignatureError::SignatureDiffers)
+    );
+    assert_eq!(
+        verify(&with_references(MAX_REFERENCES + 1)),
+        Err(XmlSignatureError::TooManyReferences(MAX_REFERENCES + 1))
+    );
+    let many = with_references(5_000);
+    assert_eq!(
+        verify_enveloped(many.as_bytes(), 1 << 20),
+        Err(XmlSignatureError::TooManyReferences(5_000))
+    );
+}
+
 /// TS 119 612 clause 5.7.1: `ds:KeyInfo` carries the operator's certificate and no other.
 #[test]
 fn two_certificates_in_keyinfo_are_refused() {

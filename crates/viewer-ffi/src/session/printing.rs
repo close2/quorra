@@ -74,15 +74,28 @@ impl Session {
     /// [`Status::NoAnswer`] where no page has been drawn or the one drawn is a different page, and
     /// [`Status::BufferTooSmall`] where `into` is shorter than that call said.
     pub fn print_page_copy(&self, page: usize, into: &mut [u8]) -> Result<usize, Status> {
-        let Some(printed) = self.printed.as_ref().filter(|held| held.page == page) else {
-            return Err(Status::NoAnswer);
-        };
-        let data = &printed.raster.data;
+        let data = self.print_page_pixels(page)?;
         let Some(room) = into.get_mut(..data.len()) else {
             return Err(Status::BufferTooSmall);
         };
         room.copy_from_slice(data);
         Ok(data.len())
+    }
+
+    /// The pixels of the page [`Session::print_page`] drew, which [`Self::print_page_copy`] copies:
+    /// the C entry point asks for them so that it builds a slice over the caller's buffer only at
+    /// their length.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where no page has been drawn or the one drawn is a different page.
+    pub fn print_page_pixels(&self, page: usize) -> Result<&[u8], Status> {
+        let printed = self
+            .printed
+            .as_ref()
+            .filter(|held| held.page == page)
+            .ok_or(Status::NoAnswer)?;
+        Ok(&printed.raster.data)
     }
 
     /// What could not be drawn on the page [`Session::print_page`] drew, one sentence apiece.

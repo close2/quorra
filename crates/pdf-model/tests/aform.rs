@@ -94,9 +94,35 @@ const PRINTD_MOMENT: DateTime = DateTime {
 
 // --- the grammar: one call with literal arguments, and nothing else (ADR 1579) ---------------
 
+/// The set is a choice, not a derivation: Adobe's *JavaScript for Acrobat API Reference* does not
+/// describe the AF library, so the list is ADR 1578's — the functions its opening section names
+/// as built, in its order — and the count is that list's length rather than a number to match.
 #[test]
 fn every_function_the_library_defines_is_named_back() {
-    assert_eq!(Function::ALL.len(), 21);
+    const ADR_1578_LIST: [&str; 21] = [
+        "AFNumber_Format",
+        "AFNumber_Keystroke",
+        "AFPercent_Format",
+        "AFPercent_Keystroke",
+        "AFDate_Format",
+        "AFDate_FormatEx",
+        "AFDate_Keystroke",
+        "AFDate_KeystrokeEx",
+        "AFTime_Format",
+        "AFTime_FormatEx",
+        "AFTime_Keystroke",
+        "AFTime_KeystrokeEx",
+        "AFSpecial_Format",
+        "AFSpecial_Keystroke",
+        "AFSpecial_KeystrokeEx",
+        "AFSimple_Calculate",
+        "AFRange_Validate",
+        "AFMakeNumber",
+        "AFExtractNums",
+        "AFMergeChange",
+        "AFParseDateEx",
+    ];
+    assert_eq!(Function::ALL.map(Function::name), ADR_1578_LIST);
     for function in Function::ALL {
         assert_eq!(Function::from_name(function.name()), Some(function));
     }
@@ -450,6 +476,11 @@ fn afnumber_format_rounds_as_printf_does_on_its_example() {
     );
 }
 
+/// Styles 0 and 1 are the two the *Interapplication Communication API Reference* documents for
+/// `AFNumber_Format`'s `sepStyle`; 2 and 3 are the other two rows of `util.printf`'s documented
+/// `nDecSep` table, taken for this argument as a choice; 4, apostrophe grouping, is documented
+/// nowhere and is the de-facto convention ADR 1578 section 2 adopts as a choice. Only the first two
+/// are Adobe's word; the last three pin choices.
 #[test]
 fn afnumber_format_writes_each_separator_style() {
     let at = |style: u32| {

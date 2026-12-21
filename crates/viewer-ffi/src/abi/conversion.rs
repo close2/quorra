@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_out, owned_text};
+use super::shared::{copy_bytes_into, copy_out, owned_text};
 use crate::events::Events;
 use crate::session::Session;
 use crate::status::Status;
@@ -200,15 +200,7 @@ pub unsafe extern "C" fn quorra_archived_copy(
     else {
         return Status::NoAnswer.code();
     };
-    let room = core::slice::from_raw_parts_mut(into, cap);
-    let Some(room) = room.get_mut(..file.len()) else {
-        return Status::BufferTooSmall.code();
-    };
-    room.copy_from_slice(file);
-    if let Some(written) = written.as_mut() {
-        *written = file.len();
-    }
-    Status::Ok.code()
+    copy_bytes_into(file, into, cap, written)
 }
 
 /// One line of the last conversion's report, by index, as UTF-8 with a trailing NUL: the profile

@@ -1859,6 +1859,11 @@ mod resampling {
     /// happens to land on it; a bilinear filter reads the four neighbours of that centre
     /// and never reaches row 26 at all. An area average always carries it, at 1/11 of its
     /// weight, which is what makes the glyph legible rather than exact.
+    ///
+    /// The value pinned is ADR 0025's departure, not §10.7.4, whose "There shall not be
+    /// averaging over the pixel area" this choice sets aside for the reduced case: ten white
+    /// rows and one black give a mean of 255 × 10 / 11 = 231.8, and `reduce_row` rounds to
+    /// nearest, so 232.
     #[test]
     fn one_dark_row_in_eleven_still_darkens_its_output_row() {
         let source = image(11, 11, |_, y| if y == 5 { 0 } else { 255 });
@@ -1867,10 +1872,10 @@ mod resampling {
             .expect("an eleven-fold reduction");
 
         assert_eq!((reduced.width, reduced.height), (1, 1));
-        let ink = red(&reduced, 0, 0);
-        assert!(
-            (200..255).contains(&ink),
-            "one black row in eleven should darken the result without blanking it, got {ink}"
+        assert_eq!(
+            red(&reduced, 0, 0),
+            232,
+            "one black row in eleven weighs 1/11: 255 × 10 / 11 rounded to nearest"
         );
     }
 

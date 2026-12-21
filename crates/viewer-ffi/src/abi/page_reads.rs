@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::copy_out;
+use super::shared::{copy_bytes_into, copy_out};
 use crate::answers::Miniature;
 use crate::kinds::{PixelFormat, ShortfallKind};
 use crate::session::Session;
@@ -240,14 +240,10 @@ pub unsafe extern "C" fn quorra_thumbnail_copy(
     if let Some(written) = written.as_mut() {
         *written = bytes;
     }
-    if into.is_null() || cap < bytes {
+    if into.is_null() {
         return Status::BufferTooSmall.code();
     }
-    let room = core::slice::from_raw_parts_mut(into, cap);
-    match thumbnail.copy(room) {
-        Ok(_) => Status::Ok.code(),
-        Err(status) => status.code(),
-    }
+    copy_bytes_into(thumbnail.samples(), into, cap, core::ptr::null_mut())
 }
 
 /// How many pages on the screen have §9.10.2's counts to report. Zero for a null pointer.

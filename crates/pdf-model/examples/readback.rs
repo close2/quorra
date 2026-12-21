@@ -1,4 +1,5 @@
-//! What one page reads back as, which is §9.10.2's answer for every code it showed.
+//! A teaching example: what one page reads back as, which is §9.10.2's answer for every code it
+//! showed.
 //!
 //! The text gate measures *recall* — how many of `pdftotext`'s words this tree produces — and is
 //! silent about the other direction. A rule that invents text would not move it, so a round that

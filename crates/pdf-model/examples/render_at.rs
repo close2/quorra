@@ -1,4 +1,4 @@
-//! Renders one page at a chosen scale and writes a PNG.
+//! A teaching example: renders one page at a chosen scale and writes a PNG.
 //!
 //! `doc/todo/00-ambiguous-bucket.md` step 6 measures ink at rising resolution to find the
 //! geometry a page states. Doing that with *this* renderer as well as with a reference is what

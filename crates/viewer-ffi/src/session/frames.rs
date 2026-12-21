@@ -110,18 +110,26 @@ impl Session {
     /// [`Status::NoAnswer`] where the viewer holds no frame, and [`Status::BufferTooSmall`] where
     /// `into` is shorter than [`FrameInfo::bytes`] said.
     pub fn frame_copy(&self, frame: usize, into: &mut [u8]) -> Result<usize, Status> {
-        let Answer::Frame(frames) = self.viewer.query(Query::Frame) else {
-            return Err(Status::NoAnswer);
-        };
-        let Some(frame) = frames.get(frame) else {
-            return Err(Status::NoAnswer);
-        };
-        let data = &frame.raster.data;
+        let data = self.frame_pixels(frame)?;
         let Some(room) = into.get_mut(..data.len()) else {
             return Err(Status::BufferTooSmall);
         };
         room.copy_from_slice(data);
         Ok(data.len())
+    }
+
+    /// The frame's pixels, which [`Self::frame_copy`] copies: the C entry point asks for them so
+    /// that it builds a slice over the caller's buffer only at their length.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where the viewer holds no such frame.
+    pub fn frame_pixels(&self, frame: usize) -> Result<&[u8], Status> {
+        let Answer::Frame(frames) = self.viewer.query(Query::Frame) else {
+            return Err(Status::NoAnswer);
+        };
+        let raster = frames.get(frame).ok_or(Status::NoAnswer)?.raster;
+        Ok(&raster.data)
     }
 
     /// Say that the focused document's first frame is on the screen, so that its open sequence

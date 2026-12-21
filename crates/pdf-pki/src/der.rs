@@ -173,8 +173,9 @@ impl<'a> Value<'a> {
 
     /// The tag number, for the low-tag-number form this module is limited to.
     ///
-    /// X.690 clause 8.1.2.4 spells a number above 30 across several octets; RFC 5652 uses none, so a
-    /// value that does is read as tag 31 and matches nothing this module asks for.
+    /// X.690 clause 8.1.2.4 spells a number of 31 or more across several octets; RFC 5652 uses
+    /// none, and [`Reader::next_value`] refuses one as [`DerError::HighTagNumber`] rather than read
+    /// its further octets as a length, so every value handed out has a number of 30 or less.
     #[must_use]
     pub fn tag_number(&self) -> u8 {
         self.identifier & 0x1F

@@ -916,12 +916,22 @@ impl Window {
     /// [`Status::NoAnswer`] for an index the page area does not show, and
     /// [`Status::BufferTooSmall`] where `into` is shorter than the picture, writing nothing.
     pub fn frame_copy(&self, index: usize, into: &mut [u8]) -> Result<usize, Status> {
-        let frames = self.frames();
-        let placed = frames.get(index).ok_or(Status::NoAnswer)?;
-        let data = &placed.frame.raster.data;
+        let data = self.frame_pixels(index)?;
         let room = into.get_mut(..data.len()).ok_or(Status::BufferTooSmall)?;
         room.copy_from_slice(data);
         Ok(data.len())
+    }
+
+    /// One picture's pixels, which [`Self::frame_copy`] copies: the C entry point asks for them so
+    /// that it builds a slice over the caller's buffer only at their length.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] for an index the page area does not show.
+    pub fn frame_pixels(&self, index: usize) -> Result<&[u8], Status> {
+        let frames = self.frames();
+        let raster = frames.get(index).ok_or(Status::NoAnswer)?.frame.raster;
+        Ok(&raster.data)
     }
 
     /// The pictures the page area shows: the viewer's frames, a page still being drawn as it

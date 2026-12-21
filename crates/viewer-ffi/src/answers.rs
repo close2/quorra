@@ -144,6 +144,13 @@ impl Miniature {
         )
     }
 
+    /// The samples [`Self::copy`] copies, RGBA8 and row-major with no padding, [`Self::info`]'s
+    /// byte count of them.
+    #[must_use]
+    pub fn samples(&self) -> &[u8] {
+        &self.image.data
+    }
+
     /// Copies the samples into the caller's buffer, RGBA8 and row-major with no padding.
     ///
     /// # Errors
@@ -151,7 +158,7 @@ impl Miniature {
     /// [`Status::BufferTooSmall`] where the buffer is shorter than [`Self::info`]'s byte count.
     /// Nothing is written in that case.
     pub fn copy(&self, into: &mut [u8]) -> Result<usize, Status> {
-        let data: &[u8] = &self.image.data;
+        let data = self.samples();
         let Some(room) = into.get_mut(..data.len()) else {
             return Err(Status::BufferTooSmall);
         };

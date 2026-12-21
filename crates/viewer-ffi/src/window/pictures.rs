@@ -255,19 +255,27 @@ impl Window {
     /// [`Status::NoAnswer`] where no picture is shown, and [`Status::BufferTooSmall`] where `into`
     /// is shorter than it, writing nothing.
     pub fn picture_copy(&self, into: &mut [u8]) -> Result<usize, Status> {
+        self.with_picture(|shown| {
+            let room = into.get_mut(..shown.len()).ok_or(Status::BufferTooSmall)?;
+            room.copy_from_slice(shown);
+            Ok(shown.len())
+        })?
+    }
+
+    /// Hands the picture shown to `read`, cut to the part `/F` shows where that is not the whole:
+    /// what [`Self::picture_copy`] copies, and what the C entry point reads so that it builds a
+    /// slice over the caller's buffer only at the picture's length.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where no picture is shown.
+    pub fn with_picture<T>(&self, read: impl FnOnce(&[u8]) -> T) -> Result<T, Status> {
         let (raster, placed) = self.placed_picture().ok_or(Status::NoAnswer)?;
-        let part;
-        let shown = if placed.is_whole(raster) {
-            raster
+        if placed.is_whole(raster) {
+            Ok(read(&raster.data))
         } else {
-            part = placed.part_of(raster);
-            &part
-        };
-        let room = into
-            .get_mut(..shown.data.len())
-            .ok_or(Status::BufferTooSmall)?;
-        room.copy_from_slice(&shown.data);
-        Ok(shown.data.len())
+            Ok(read(&placed.part_of(raster).data))
+        }
     }
 
     /// The picture as the caller would read it now, with the count of pictures taken, so that a

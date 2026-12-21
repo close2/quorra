@@ -153,8 +153,8 @@ fn no_pdfjs_document_states_an_article() {
 /// that does not rest on a file this tree wrote itself (ADR 0405).
 ///
 /// What it checks is the part a hand-built fixture cannot: that the ring closes. §12.4.3 makes
-/// `/N` and `/V` a doubly linked *circular* list — "the first bead's `/V` shall point to the
-/// last bead" — so a reader that walks `/N` without a visited set either loops for ever or stops
+/// `/N` and `/V` a doubly linked *circular* list — Table 163's `/V` row: "In the first bead,
+/// this entry shall refer to the last bead." — so a reader that walks `/N` without a visited set either loops for ever or stops
 /// early, and only a file somebody else wrote decides which of those this one does.
 #[test]
 fn a_producers_own_thread_is_walked_to_its_beads() {

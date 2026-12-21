@@ -1614,19 +1614,20 @@ fn assert_eligible_linearized_header(bytes: &[u8]) {
     );
 }
 
+/// Annex F does not forbid linearising a PDF 1.0 file; §F.3.2 as Issue #331 corrects it only puts
+/// the organisation at PDF 1.2 or later. So the outcome is decidable, and this writer's is to raise
+/// the header to that floor rather than refuse: the file's content needs nothing 1.2 lacks.
 #[test]
-fn linearizing_pdf_1_0_refuses_or_raises_the_header_to_the_ec3_floor() {
-    // Refusal is an acceptable alternative to emitting a format below its version floor.
-    if let Ok(bytes) = linearized_basic_page(0) {
-        assert_eligible_linearized_header(&bytes);
-    }
+fn linearizing_pdf_1_0_raises_the_header_to_the_ec3_floor() {
+    let bytes = linearized_basic_page(0).expect("a PDF 1.0 page is linearized, its header raised");
+    assert_eligible_linearized_header(&bytes);
 }
 
+/// The same for PDF 1.1, the other version below the floor.
 #[test]
-fn linearizing_pdf_1_1_refuses_or_raises_the_header_to_the_ec3_floor() {
-    if let Ok(bytes) = linearized_basic_page(1) {
-        assert_eligible_linearized_header(&bytes);
-    }
+fn linearizing_pdf_1_1_raises_the_header_to_the_ec3_floor() {
+    let bytes = linearized_basic_page(1).expect("a PDF 1.1 page is linearized, its header raised");
+    assert_eligible_linearized_header(&bytes);
 }
 
 #[test]

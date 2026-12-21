@@ -149,6 +149,33 @@ pub(super) unsafe fn copy_floats(
     Status::Ok.code()
 }
 
+/// Copies pixels or file bytes into a caller's buffer of `cap` bytes, and `*written` the count
+/// where that is not null.
+///
+/// The slice over the caller's memory is built at `bytes.len()` once `cap` is known to hold it,
+/// never at the whole claimed `cap`: a capacity the caller overstates — past what it allocated, or
+/// past `isize::MAX` — then reaches no slice at all (review 2313's S11). Nothing is written, and
+/// `*written` is left, where the buffer is short.
+///
+/// # Safety
+///
+/// `into` is not null and is writable for `cap` bytes; `written` is null or writable.
+pub(super) unsafe fn copy_bytes_into(
+    bytes: &[u8],
+    into: *mut u8,
+    cap: usize,
+    written: *mut usize,
+) -> c_int {
+    if cap < bytes.len() {
+        return Status::BufferTooSmall.code();
+    }
+    core::slice::from_raw_parts_mut(into, bytes.len()).copy_from_slice(bytes);
+    if let Some(written) = written.as_mut() {
+        *written = bytes.len();
+    }
+    Status::Ok.code()
+}
+
 /// What a U+0000 inside document text is written as when it crosses to C: U+001A SUBSTITUTE,
 /// the control character Unicode keeps for a character that cannot be represented.
 ///

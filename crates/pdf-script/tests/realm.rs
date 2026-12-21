@@ -370,6 +370,48 @@ fn simple_calculate_called_from_a_script_reads_the_realm_s_fields() {
     assert_eq!(ran.value.as_deref(), Some("5.5/5.5"), "{ran:?}");
 }
 
+/// An array argument's length is the script's word, and each element read is an `object.get` a
+/// `Proxy` prototype turns into a script call inside the library's one native call. So a length
+/// past the bound `this.resetForm` reads a list to is refused by name before any element is read:
+/// the trap counts none, at one past the bound and at 2^32 - 1 alike.
+#[test]
+fn an_array_argument_past_the_bound_is_refused_before_an_element_is_read() {
+    for length in ["65536", "4294967295"] {
+        let mut realm = realm();
+        let ran = calculate(
+            &mut realm,
+            &format!(
+                r#"var calls = 0;
+                   var names = [];
+                   names.length = {length};
+                   Object.setPrototypeOf(names, new Proxy(Array.prototype, {{
+                       get: function (target, key, receiver) {{
+                           if (typeof key === "string" && /^[0-9]+$/.test(key)) {{
+                               calls++;
+                               return "Line.1";
+                           }}
+                           return Reflect.get(target, key, receiver);
+                       }}
+                   }}));
+                   try {{ AFSimple_Calculate("SUM", names); }} catch (e) {{}}
+                   event.value = String(calls);"#
+            ),
+        );
+        assert_eq!(ran.ending, Ending::Finished, "{length}: {ran:?}");
+        assert_eq!(
+            ran.value.as_deref(),
+            Some("0"),
+            "{length}: no element was read"
+        );
+        let refusal = ran.refusals.first().expect("the refusal");
+        assert_eq!(refusal.member, "AFSimple_Calculate");
+        assert!(
+            matches!(&refusal.kind, RefusalKind::Library(why) if why.contains(&format!("an array of {length} elements"))),
+            "{refusal:?}"
+        );
+    }
+}
+
 #[test]
 fn calculate_now_and_reset_form_are_edits() {
     let mut realm = realm();

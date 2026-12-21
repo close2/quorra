@@ -3,7 +3,7 @@
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
 use super::layouts::{PdfvFrame, PdfvGeometry, PdfvViewing};
-use super::shared::{copy_out, owned_text};
+use super::shared::{copy_bytes_into, copy_out, owned_text};
 use crate::answers::Matches;
 use crate::events::Events;
 use crate::kinds::{ControlKind, PageModeKind, PixelFormat, PreferenceKey, RowKind, ZoomKind};
@@ -231,14 +231,8 @@ pub unsafe extern "C" fn quorra_frame_copy(
     if into.is_null() {
         return Status::NullArgument.code();
     }
-    let room = core::slice::from_raw_parts_mut(into, cap);
-    match viewer.frame_copy(frame, room) {
-        Ok(bytes) => {
-            if let Some(written) = written.as_mut() {
-                *written = bytes;
-            }
-            Status::Ok.code()
-        }
+    match viewer.frame_pixels(frame) {
+        Ok(pixels) => copy_bytes_into(pixels, into, cap, written),
         Err(status) => status.code(),
     }
 }
@@ -353,14 +347,8 @@ pub unsafe extern "C" fn quorra_print_page_copy(
     if into.is_null() {
         return Status::NullArgument.code();
     }
-    let room = core::slice::from_raw_parts_mut(into, cap);
-    match viewer.print_page_copy(page, room) {
-        Ok(bytes) => {
-            if let Some(written) = written.as_mut() {
-                *written = bytes;
-            }
-            Status::Ok.code()
-        }
+    match viewer.print_page_pixels(page) {
+        Ok(pixels) => copy_bytes_into(pixels, into, cap, written),
         Err(status) => status.code(),
     }
 }

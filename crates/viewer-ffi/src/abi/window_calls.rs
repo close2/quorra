@@ -4,7 +4,7 @@
 
 use super::layouts::PdfvFrame;
 use super::shared::{
-    copy_floats, copy_name_out, copy_out, hand_over, owned_text, script_answer,
+    copy_bytes_into, copy_floats, copy_name_out, copy_out, hand_over, owned_text, script_answer,
     write_script_question,
 };
 use crate::answers::{Matches, Miniature, Popups};
@@ -1290,14 +1290,8 @@ pub unsafe extern "C" fn quorra_window_frame_copy(
     if into.is_null() {
         return Status::NullArgument.code();
     }
-    let room = core::slice::from_raw_parts_mut(into, cap);
-    match window.frame_copy(frame, room) {
-        Ok(bytes) => {
-            if let Some(written) = written.as_mut() {
-                *written = bytes;
-            }
-            Status::Ok.code()
-        }
+    match window.frame_pixels(frame) {
+        Ok(pixels) => copy_bytes_into(pixels, into, cap, written),
         Err(status) => status.code(),
     }
 }
@@ -1420,16 +1414,9 @@ pub unsafe extern "C" fn quorra_window_picture_copy(
     if into.is_null() {
         return Status::NullArgument.code();
     }
-    let room = core::slice::from_raw_parts_mut(into, cap);
-    match window.picture_copy(room) {
-        Ok(copied) => {
-            if let Some(written) = written.as_mut() {
-                *written = copied;
-            }
-            Status::Ok.code()
-        }
-        Err(status) => status.code(),
-    }
+    window
+        .with_picture(|shown| copy_bytes_into(shown, into, cap, written))
+        .unwrap_or_else(Status::code)
 }
 
 /// Everything the window has come to owe its caller since the last call, as an owned batch to be

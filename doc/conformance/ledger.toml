@@ -6704,7 +6704,7 @@ clause = "F.3.2"
 title = "Header (Part 1)"
 status = "implemented"
 code = ["crates/pdf-syntax/src/linearize.rs"]
-test = ["crates/pdf-transform/tests/linearize.rs::every_value_of_the_parameter_dictionary_is_where_the_file_says", "crates/pdf-transform/tests/linearize.rs::linearizing_pdf_1_0_refuses_or_raises_the_header_to_the_ec3_floor", "crates/pdf-transform/tests/linearize.rs::linearizing_pdf_1_2_is_the_ec3_version_floor_control"]
+test = ["crates/pdf-transform/tests/linearize.rs::every_value_of_the_parameter_dictionary_is_where_the_file_says", "crates/pdf-transform/tests/linearize.rs::linearizing_pdf_1_0_raises_the_header_to_the_ec3_floor", "crates/pdf-transform/tests/linearize.rs::linearizing_pdf_1_2_is_the_ec3_version_floor_control"]
 note = "\"The Linearized PDF file shall begin with the standard header line\": `crate::serialize::header` is the header both whole-file writers emit, with the second line of four bytes above 127 that F.3.2 and §7.5.2 describe. \"Linearization is independent of PDF version number\", so the source's version is written unchanged at 1.2 and above; Errata Collection 3 Issue #331 raises the clause's floor from 1.1 to 1.2, and a 1.0 or 1.1 source is written at 1.2 rather than refused (`LINEARIZATION_FLOOR`, ADR 2958). ADR 1293."
 
 [[clause]]

@@ -128,7 +128,23 @@ pub enum XmlSignatureError {
          EN 319 132-1 clause 5.2.2)"
     )]
     SigningCertificateDiffers,
+    /// `ds:SignedInfo` holds more references than [`MAX_REFERENCES`]; how many it holds.
+    #[error(
+        "the signature holds {0} references, more than the {MAX_REFERENCES} this program digests \
+         for one list"
+    )]
+    TooManyReferences(usize),
 }
+
+/// The most `ds:Reference` elements a trusted list's `ds:SignedInfo` may hold before any is
+/// digested.
+///
+/// A choice, not a rule of the texts: each reference canonicalises its subset of the whole list
+/// under the caller's entry budget, so the work is the reference count times the list, and nothing
+/// in XML Signature 1.1 bounds the count. TS 119 612 Annex B.1.0 names one reference to the list and
+/// `XAdES` (EN 319 132-1) one to its signed properties; eight leaves room for what a producer
+/// signs beside them while keeping the work a small multiple of the list.
+pub const MAX_REFERENCES: usize = 8;
 
 impl From<XmlError> for XmlSignatureError {
     fn from(error: XmlError) -> Self {
@@ -196,6 +212,10 @@ pub fn verify_enveloped(octets: &[u8], entries: usize) -> Result<Verified, XmlSi
     let references = found.children(signed_info, "Reference");
     if references.is_empty() {
         return Err(XmlSignatureError::Malformed("Reference"));
+    }
+    // Counted before any is canonicalised, since each costs a pass over its part of the list.
+    if references.len() > MAX_REFERENCES {
+        return Err(XmlSignatureError::TooManyReferences(references.len()));
     }
     let root_id = tree
         .elements

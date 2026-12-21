@@ -1961,20 +1961,27 @@ fn literals(
         .rposition(|value| !value.is_undefined())
         .map_or(0, |index| index.saturating_add(1));
     for (index, value) in arguments.iter().take(last).enumerate() {
-        match literal(value, context)? {
-            Some(literal) => literals.push(literal),
-            None => {
-                return Err(refuse(
-                    library.name().to_owned(),
-                    RefusalKind::Library(format!(
-                        "its argument {} is not a number, a string, a boolean or an array of \
-                         strings, which are the values the library reads",
-                        index.saturating_add(1)
-                    )),
-                    context,
-                ));
+        let why = match literal(value, context)? {
+            Ok(literal) => {
+                literals.push(literal);
+                continue;
             }
-        }
+            Err(Unread::NotALiteral) => format!(
+                "its argument {} is not a number, a string, a boolean or an array of strings, \
+                 which are the values the library reads",
+                index.saturating_add(1)
+            ),
+            Err(Unread::TooLong(length)) => format!(
+                "its argument {} is an array of {length} elements, more than the \
+                 {MAX_ARRAY_LITERAL} the library reads",
+                index.saturating_add(1)
+            ),
+        };
+        return Err(refuse(
+            library.name().to_owned(),
+            RefusalKind::Library(why),
+            context,
+        ));
     }
     Ok(literals)
 }
@@ -1995,35 +2002,52 @@ fn reject(
     Ok(())
 }
 
-/// One argument as the library's literal, `None` where it is no literal the library reads.
-fn literal(value: &JsValue, context: &mut Context) -> JsResult<Option<Literal>> {
+/// The most elements an array argument to the library may have: the bound `this.resetForm`,
+/// `AFExactMatch` and `currentValueIndices` read a list to.
+///
+/// Each element is an `object.get`, which a getter or a `Proxy` prototype turns into a script call
+/// the engine's budgets do not see from inside this one native call, so the length a script states
+/// — up to 2^32 - 1 — is bounded before the first is read. Past it the argument is refused rather
+/// than read short: the library would otherwise compute over fewer fields than the script named.
+const MAX_ARRAY_LITERAL: u64 = u16::MAX as u64;
+
+/// Why one argument is no literal the library reads.
+enum Unread {
+    /// Not a number, a string, a boolean or an array of strings.
+    NotALiteral,
+    /// An array longer than [`MAX_ARRAY_LITERAL`]: the length it states.
+    TooLong(u64),
+}
+
+/// One argument as the library's literal, or why it is none.
+fn literal(value: &JsValue, context: &mut Context) -> JsResult<Result<Literal, Unread>> {
     if let Some(number) = value.as_number() {
-        return Ok(Some(Literal::Number(number)));
+        return Ok(Ok(Literal::Number(number)));
     }
     if let Some(text) = value.as_string() {
-        return Ok(Some(Literal::String(text.to_std_string_lossy())));
+        return Ok(Ok(Literal::String(text.to_std_string_lossy())));
     }
     if let Some(flag) = value.as_boolean() {
-        return Ok(Some(Literal::Boolean(flag)));
+        return Ok(Ok(Literal::Boolean(flag)));
     }
-    let Some(object) = value.as_object() else {
-        return Ok(None);
+    let Some(object) = value.as_object().filter(|object| object.is_array()) else {
+        return Ok(Err(Unread::NotALiteral));
     };
-    if !object.is_array() {
-        return Ok(None);
-    }
     let length = object
         .get(JsString::from("length"), context)?
         .to_length(context)?;
+    if length > MAX_ARRAY_LITERAL {
+        return Ok(Err(Unread::TooLong(length)));
+    }
     let mut items = Vec::new();
     for index in 0..length {
         let item = object.get(index, context)?;
         let Some(text) = item.as_string() else {
-            return Ok(None);
+            return Ok(Err(Unread::NotALiteral));
         };
         items.push(text.to_std_string_lossy());
     }
-    Ok(Some(Literal::Array(items)))
+    Ok(Ok(Literal::Array(items)))
 }
 
 /// The event's text properties as the library reads them.

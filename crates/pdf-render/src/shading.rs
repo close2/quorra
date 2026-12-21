@@ -3800,7 +3800,7 @@ mod tests {
     /// The clause's own proviso: both radii zero means the upper end does not extend.
     ///
     /// "[T]he shading shall be extended beyond the defined ending circle to s values greater
-    /// than 1.0 **unless radii r0 and r1 in the Coords array are both zero**". A family of
+    /// than 1.0 unless radii r 0 and r 1 in the Coords array are both zero". A family of
     /// circles of radius zero has no interior at any s, so nothing is painted anywhere — which
     /// is what the proviso exists to prevent a processor from extending forever.
     #[test]

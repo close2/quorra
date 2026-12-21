@@ -1,11 +1,18 @@
 //! A caller's count is its word, and four entry points that take arrays of it reserve nothing on
-//! that word before an element is read (review 2501's I09, ADR 8829).
+//! that word before an element is read (review 2501's I09, ADR 8829); a caller's capacity is its
+//! word too, and the entry points that copy into a buffer build their slice at the length they
+//! write, never at the capacity claimed (review 2313's S11).
 //!
 //! The instrument is this binary's own allocator, which records the largest single request made
 //! on the calling thread. A count that names more elements than the caller holds, with the first
 //! element refused, must cost an allocation no larger than the refusal needs; and a count past
 //! what one array can be (`isize::MAX` bytes) is answered `QUORRA_OUT_OF_RANGE`, never an abort
 //! inside `extern "C"`.
+
+#![expect(
+    clippy::expect_used,
+    reason = "test code: a fixture that cannot reach the copy is a failure, said by name"
+)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -235,4 +242,64 @@ fn the_audience_reserves_nothing_on_a_claimed_count_and_refuses_one_no_array_hol
     for count in [usize::MAX, isize::MAX.unsigned_abs() / 8 + 1] {
         assert_eq!(call(named.as_ptr(), count).0, Status::OutOfRange.code());
     }
+}
+
+/// The five-page application note every host in this tree is measured on.
+fn note() -> Vec<u8> {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf"),
+    )
+    .expect("the application note is in the tree")
+}
+
+/// `quorra_frame_copy` with a capacity past `isize::MAX` over a buffer of exactly the frame copies
+/// the frame: a slice built at the claimed capacity would be undefined behaviour, which the
+/// standard library's debug checks stop as an abort inside `extern "C"`. One byte short is refused
+/// with nothing written.
+#[test]
+fn a_frame_is_copied_at_its_length_whatever_capacity_is_claimed() {
+    let mut session = Session::new(800, 1000, 1.0);
+    let events = session.open(1, note(), None, None);
+    let asked = (0..events.len())
+        .find(|index| events.kind(*index) == Ok(viewer_ffi::EventKind::NeedsRender))
+        .expect("opening a document asks for its first page");
+    let request = events.render_request(asked).expect("that is the kind");
+    let raster = viewer_ffi::rasterise(&request).expect("the note's first page draws");
+    drop(session.render_ready_raster(&request, raster));
+    let bytes = session
+        .frame_info(0)
+        .expect("a frame was handed back")
+        .bytes;
+    let mut pixels = vec![0_u8; bytes];
+    assert_eq!(session.frame_copy(0, &mut pixels), Ok(bytes));
+
+    let mut through_abi = vec![0_u8; bytes];
+    let mut written = 0_usize;
+    // SAFETY: `session` is live; `through_abi` is writable for the frame's bytes, which is all the
+    // entry point writes; `written` is writable.
+    let status = unsafe {
+        viewer_ffi::abi::quorra_frame_copy(
+            &raw const session,
+            0,
+            through_abi.as_mut_ptr(),
+            usize::MAX,
+            &raw mut written,
+        )
+    };
+    assert_eq!((status, written), (Status::Ok.code(), bytes));
+    assert_eq!(through_abi, pixels);
+
+    let mut untouched = vec![0_u8; bytes];
+    // SAFETY: as above; a capacity one short is refused before anything is written.
+    let short = unsafe {
+        viewer_ffi::abi::quorra_frame_copy(
+            &raw const session,
+            0,
+            untouched.as_mut_ptr(),
+            bytes.saturating_sub(1),
+            &raw mut written,
+        )
+    };
+    assert_eq!(short, Status::BufferTooSmall.code());
+    assert!(untouched.iter().all(|byte| *byte == 0), "nothing written");
 }

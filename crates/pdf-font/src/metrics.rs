@@ -1954,9 +1954,9 @@ mod measured_extent_tests {
     #[test]
     fn a_pair_is_believed_where_it_could_be_a_measurement() {
         assert_eq!(measured_extent(718.0, -207.0), Some((0.718, -0.207)));
-        // A face no glyph of which goes below the baseline. Accepting zero was this crate's
-        // reading until Errata Collection 3 (Issue #190) rewrote `/Descent`'s floor as "less
-        // than or equal to zero", which makes it Table 120's own permission.
+        // A face no glyph of which goes below the baseline. Table 120, as Issue #190 corrects
+        // it, has `/Descent` be a number less than or equal to zero, so zero is the entry's own
+        // permission (ADR 3581: an agreed erratum is the standard).
         assert_eq!(measured_extent(1000.0, 0.0), Some((1.0, 0.0)));
 
         assert_eq!(measured_extent(0.0, -205.0), None, "zero_descent.pdf");
