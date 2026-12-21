@@ -1355,6 +1355,7 @@ fn a_press() -> pdf_model::output_intent::PrintPress {
             subtype: Some("GTS_PDFX".to_owned()),
             condition: Some("GRACoL 2006 Coated".to_owned()),
         },
+        drawn_in: true,
     }
 }
 
@@ -1399,6 +1400,10 @@ fn a_print_page_carries_its_press_across_parsed_on_the_printers_side() {
     let crate::CrossedPress(press) = *press.expect("the press crossed");
     assert_eq!(press.bytes, a_press().bytes);
     assert_eq!(press.intent, a_press().intent);
+    assert!(
+        press.drawn_in,
+        "whether the page is drawn in its press crosses"
+    );
     assert_eq!(press.profile.channels(), 4, "parsed on this side");
 
     // The filled form states no output intent, so its page names no press.

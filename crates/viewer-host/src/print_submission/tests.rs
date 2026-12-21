@@ -10,10 +10,12 @@
     reason = "offsets into a request the test's own client wrote, each bounded by the lengths it states"
 )]
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead, BufReader, Write as _};
 use std::net::TcpListener;
 
 use super::{Accepts, PrintGrant, Printer, SubmissionError};
+
+mod ipps;
 
 /// RFC 8011 section 5.4.15's operation codes this module sends.
 pub(crate) const PRINT_JOB: u16 = 0x0002;
@@ -31,7 +33,7 @@ pub(crate) struct Received {
 
 /// Reads one HTTP request's body, whether its length is stated or it is chunked (RFC 9112
 /// section 7.1), which is how a client streaming its payload sends it.
-fn http_body(stream: &mut BufReader<std::net::TcpStream>) -> Vec<u8> {
+fn http_body(stream: &mut impl BufRead) -> Vec<u8> {
     let mut length = None;
     let mut chunked = false;
     loop {
@@ -351,7 +353,7 @@ fn a_refusal_is_reported_with_the_printers_status() {
 #[test]
 fn an_address_or_an_event_that_is_not_a_printer_or_a_grant_is_refused() {
     for address in [
-        "ipps://printer/",
+        "ipps:///nohost",
         "file:///tmp/out.pdf",
         "not a uri",
         "ipp:///nohost",

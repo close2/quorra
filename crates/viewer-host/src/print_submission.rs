@@ -19,12 +19,15 @@
 //!   answer goes to [`Printer::submit`], which sends a printer that takes no PDF nothing and says
 //!   so (ADR 4095).
 //!
-//! # What is not built here
+//! # Over TLS
 //!
-//! `ipps://` is refused by name rather than attempted: the submission is plain IPP to this
-//! machine's print system or its local network, and a TLS submission would take the `ring`
-//! exception principle 3 grants only for a transmission checked the way `crate::submit` checks
-//! one. That is the cost, written down, and ADR 3911 has it.
+//! An `ipps://` printer (RFC 7472) is reached over TLS, which is principle 3's one named exception:
+//! `ring`, under `rustls`, in this unconfined host, for a transmission whose host is checked before
+//! it enters the TLS stack (`doc/questions/A130`, ADR 1327). So [`Printer::at`] runs
+//! `crate::submit::check_url` on an `ipps` address before anything is built of it, and the
+//! connection is made through `crate::submit::tls_config` with this machine's own trust store, the
+//! TLS a submit-form action speaks — one stack, configured in one place. The address is still the
+//! host's and never a document's. ADR 9143.
 
 use std::time::Duration;
 
@@ -49,7 +52,8 @@ const EXCHANGE: Duration = Duration::from_secs(60);
 /// failed rather than read without end, as `crate::submit::RESPONSE_LIMIT` bounds a form's answer.
 const ANSWER_LIMIT: u64 = 1024 * 1024;
 
-/// RFC 3510 section 4's default port for an `ipp` URI with none written.
+/// RFC 3510 section 4's default port for an `ipp` URI with none written, and RFC 7472 section 4's
+/// for an `ipps` one.
 const IPP_PORT: u16 = 631;
 
 /// What the core's grant of a print says a submission may do.
@@ -93,9 +97,19 @@ impl PrintGrant {
 pub enum SubmissionError {
     /// The URI is not one this program submits to.
     #[error(
-        "{0:?} is not a printer this program can submit to: it takes an ipp:// or http:// address"
+        "{0:?} is not a printer this program can submit to: it takes an ipp://, ipps:// or http:// \
+         address"
     )]
     Address(String),
+    /// An `ipps://` address failed the check every address passes before it enters the TLS stack
+    /// (`crate::submit::check_url`), so nothing was built of it and nothing was sent.
+    #[error("{address:?} is not sent over TLS: {refusal}")]
+    Unchecked {
+        /// The address as the host gave it.
+        address: String,
+        /// The check it failed.
+        refusal: crate::submit::UrlRefusal,
+    },
     /// The printer could not be reached, or answered with something other than IPP.
     #[error("the printer did not take the job: {0}")]
     Exchange(String),
@@ -230,16 +244,30 @@ const PDF: &str = "application/pdf";
 pub struct Printer {
     /// Its IPP address.
     uri: Uri,
+    /// Whose certificates an `ipps` printer is checked against.
+    trust: Trust,
+}
+
+/// The roots an `ipps` printer's certificate must chain to.
+#[derive(Debug, Clone)]
+enum Trust {
+    /// This machine's own trust store, read when the connection is made.
+    Machine,
+    /// These roots alone: a test's own authority, so that a loopback endpoint can be reached over
+    /// TLS without this machine trusting it.
+    #[cfg(test)]
+    Only(Vec<ureq::tls::Certificate<'static>>),
 }
 
 impl Printer {
-    /// The printer at `address`, an `ipp://` or `http://` URI such as CUPS's
+    /// The printer at `address`, an `ipp://`, `ipps://` or `http://` URI such as CUPS's
     /// `ipp://localhost:631/printers/<name>`.
     ///
     /// # Errors
     ///
-    /// [`SubmissionError::Address`] for anything else, `ipps://` included (the module comment says
-    /// why), and [`SubmissionError::TooLong`] for an address no request could carry: every request
+    /// [`SubmissionError::Address`] for anything else, [`SubmissionError::Unchecked`] for an
+    /// `ipps://` address that fails `crate::submit::check_url` (the module comment says why that
+    /// check comes first), and [`SubmissionError::TooLong`] for an address no request could carry: every request
     /// states it as `printer-uri`, which `ipp` holds to the 1023 octets of a `uri` and refuses past
     /// when the request is built — as the printer's refusal, naming nothing (ADR 6334).
     pub fn at(address: &str) -> Result<Self, SubmissionError> {
@@ -249,6 +277,16 @@ impl Printer {
         let uri: Uri = address.parse().map_err(|_| refused())?;
         match uri.scheme_str() {
             Some("ipp" | "http") if uri.host().is_some() => {}
+            // The host is what `rustls` writes into the handshake and matches the certificate
+            // against, so it is checked before anything of the address is built (ADR 1327).
+            Some("ipps") if uri.host().is_some() => {
+                crate::submit::check_url(address).map_err(|refusal| {
+                    SubmissionError::Unchecked {
+                        address: address.to_owned(),
+                        refusal,
+                    }
+                })?;
+            }
             _ => return Err(refused()),
         }
         // `ipp` writes the address in its own canonical form, so that is the length bounded.
@@ -260,7 +298,22 @@ impl Printer {
                 most: IPP_STRING_MAX_LENGTH,
             });
         }
-        Ok(Self { uri })
+        Ok(Self {
+            uri,
+            trust: Trust::Machine,
+        })
+    }
+
+    /// [`Self::at`], checking an `ipps` printer's certificate against `roots` alone.
+    #[cfg(test)]
+    pub(crate) fn trusting(
+        address: &str,
+        roots: Vec<ureq::tls::Certificate<'static>>,
+    ) -> Result<Self, SubmissionError> {
+        Self::at(address).map(|printer| Self {
+            trust: Trust::Only(roots),
+            ..printer
+        })
     }
 
     /// RFC 8011 section 4.2.5's Get-Printer-Attributes, for the two attributes [`Accepts`] reads.
@@ -416,7 +469,8 @@ impl Printer {
         }))
     }
 
-    /// Sends one operation over HTTP (RFC 8010 section 4) and reads the printer's answer.
+    /// Sends one operation over HTTP (RFC 8010 section 4), or over HTTPS for an `ipps` printer
+    /// (RFC 7472 section 4), and reads the printer's answer.
     ///
     /// **The agent is built the way `crate::submit` builds one, not by `ipp`'s client**, because
     /// that client follows redirects and offers no way to stop it. A redirect names a host the
@@ -431,12 +485,20 @@ impl Printer {
         &self,
         operation: impl Into<IppRequestResponse>,
     ) -> Result<IppRequestResponse, SubmissionError> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(EXCHANGE))
             .max_redirects(0)
-            .http_status_as_error(false)
-            .build()
-            .into();
+            .http_status_as_error(false);
+        if self.uri.scheme_str() == Some("ipps") {
+            let roots = match &self.trust {
+                Trust::Machine => crate::submit::machine_roots()
+                    .map_err(|error| SubmissionError::Exchange(error.to_string()))?,
+                #[cfg(test)]
+                Trust::Only(roots) => roots.clone(),
+            };
+            config = config.tls_config(crate::submit::tls_config(roots));
+        }
+        let agent: ureq::Agent = config.build().into();
         let mut request = operation.into().into_read();
         let mut answer = agent
             .post(&http_address(&self.uri))
@@ -494,15 +556,19 @@ fn job_name(title: &str) -> &str {
 }
 
 /// The HTTP address an IPP URI is reached at: RFC 3510 section 4 maps `ipp://host/path` to
-/// `http://host:631/path`, its own port where none is written. An `http` URI is its own address.
+/// `http://host:631/path`, and RFC 7472 section 4 maps `ipps://host/path` to
+/// `https://host:631/path`, each its own port where none is written. An `http` URI is its own
+/// address.
 fn http_address(uri: &Uri) -> String {
-    if uri.scheme_str() != Some("ipp") {
-        return uri.to_string();
-    }
+    let scheme = match uri.scheme_str() {
+        Some("ipp") => "http",
+        Some("ipps") => "https",
+        _ => return uri.to_string(),
+    };
     let host = uri.host().unwrap_or_default();
     let port = uri.port_u16().unwrap_or(IPP_PORT);
     let path = uri.path_and_query().map_or("/", |path| path.as_str());
-    format!("http://{host}:{port}{path}")
+    format!("{scheme}://{host}:{port}{path}")
 }
 
 #[cfg(test)]

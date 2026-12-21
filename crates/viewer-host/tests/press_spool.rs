@@ -1,7 +1,8 @@
 //! A granted print spooled end to end: the document opened in the core, the print let through,
 //! each page drawn for paper, and the spool converted through the output intent's `B2A` where
 //! the printer takes it (ISO 32000-2 §14.11.5, Table 401; RFC 0009 sections 2.6 to 2.8; ADRs
-//! 3909 and 3910).
+//! 3909 and 3910) — and, for a page whose group composites in that press, the page's own
+//! components written as drawn (§11.4.7, §8.6.5.7; ADR 9142).
 #![expect(
     clippy::expect_used,
     reason = "the fixture's helpers are test code, and a fixture that does not open is the failure"
@@ -28,14 +29,23 @@ const PRESS: &[u8] = include_bytes!(concat!(
 /// One 20 × 10 point page filled with `DeviceRGB` red, under a catalog output intent whose
 /// `/DestOutputProfile` is [`PRESS`].
 fn document() -> Vec<u8> {
+    document_of(b"", b"1 0 0 rg 0 0 20 10 re f")
+}
+
+/// [`document`]'s page with `page` added to its dictionary and `content` as its contents.
+fn document_of(page: &[u8], content: &[u8]) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
           /OutputCondition (GRACoL 2006 Coated) /DestOutputProfile 5 0 R >>] >>"
             .to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 10] /Contents 4 0 R >>".to_vec(),
+        [
+            &b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 10] /Contents 4 0 R "[..],
+            page,
+            b" >>",
+        ]
+        .concat(),
     ];
-    let content = b"1 0 0 rg 0 0 20 10 re f";
     let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
     stream.extend_from_slice(content);
     stream.extend_from_slice(b"\nendstream");
@@ -87,11 +97,16 @@ fn settle(viewer: &mut Viewer, events: Vec<Event>) {
 
 /// The fixture opened and its print granted on a 20 × 10 point sheet at 150 dpi.
 fn granted() -> (Viewer, f32) {
+    granted_of(document())
+}
+
+/// `bytes` opened and its print granted as [`granted`] grants the fixture's.
+fn granted_of(bytes: Vec<u8>) -> (Viewer, f32) {
     let mut viewer = Viewer::new(400, 300, 1.0);
     let opened: Vec<_> = viewer
         .handle(Command::Open {
             id: DOCUMENT,
-            bytes: document().into(),
+            bytes: bytes.into(),
             password: None,
             fragment: None,
         })
@@ -198,4 +213,55 @@ fn a_printer_that_takes_no_cmyk_is_sent_the_screens_rgb() {
         .decoded_stream_data(&image)
         .expect("the image decodes");
     assert_eq!(&samples[0..3], &[255, 0, 0]);
+}
+
+/// §11.4.7 and §11.7.2: a page group stating `/DeviceCMYK` under the press's intent composites in
+/// that press, so the print is the page's own components with nothing converted (§8.6.5.7, ADR
+/// 9142). A solid `0 0 0 1 k` comes out black alone — the 4 → 3 → 4 round trip ADR 3909 priced
+/// would have added cyan, magenta and yellow — and a solid `1 0 0 0 k` cyan alone.
+#[test]
+fn a_page_composited_in_its_press_is_spooled_as_its_own_components() {
+    let (viewer, scale) = granted_of(document_of(
+        b"/Group << /S /Transparency /CS /DeviceCMYK >>",
+        b"0 0 0 1 k 0 0 10 10 re f 1 0 0 0 k 10 0 10 10 re f",
+    ));
+    let spooled = spool_granted(&viewer, 0..1, scale, true, Rendering::compensating());
+    assert_eq!(
+        (spooled.in_press, spooled.in_rgb),
+        (1, 0),
+        "{:?}",
+        spooled.notes
+    );
+    assert!(
+        spooled
+            .notes
+            .iter()
+            .any(|note| note.contains("with nothing converted")),
+        "{:?}",
+        spooled.notes
+    );
+    let (document, image) = spooled_image(spooled.bytes);
+    let width = usize::try_from(
+        document
+            .get_key(&image.dict, "Width")
+            .as_integer()
+            .expect("a width"),
+    )
+    .expect("a positive width");
+    let samples = document
+        .decoded_stream_data(&image)
+        .expect("the image decodes");
+    let pixels = samples.as_chunks::<4>().0;
+    assert_eq!(
+        pixels.first(),
+        Some(&[0, 0, 0, 255]),
+        "the left half is black alone"
+    );
+    // The page's 20 points are 41.67 pixels at 150 dpi, so the last column is two thirds
+    // covered (§10.7.4); the one before it is wholly inside the cyan.
+    assert_eq!(
+        pixels.get(width.saturating_sub(2)),
+        Some(&[255, 0, 0, 0]),
+        "the right half is cyan alone"
+    );
 }

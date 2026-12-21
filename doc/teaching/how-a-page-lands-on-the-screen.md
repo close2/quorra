@@ -466,7 +466,11 @@ composites the colour into the surface by coverage (`crates/render-cpu/src/surfa
 When the strips are done, one more pass runs over the whole target's pixels — §14.11.2.1's crop, then
 §11.4.7's medium under the marks — in `crates/render-cpu/src/strips.rs::finish_rows`. It is divided
 across the pool by whole rows only where the target holds `PIXEL_PASS_POOL_PIXELS` pixels, a floor
-measured on the pass itself, since below it the pool's hand-off costs more than the pass (ADR 8801).
+measured on the pass itself, since below it the pool's hand-off costs more than the pass (ADR 8801). A
+print bound for a press whose own space the page composited in takes the same road and ends
+differently: `CpuRasterizer::rasterize_press` (`crates/render-cpu/src/press.rs`) reads the two
+rasters of the page's four components as ink on paper instead of converting them for a screen,
+because §11.4.7 converts a page only into a space it is not already in (ADR 9142).
 
 ### The window's road for the same rectangle
 
@@ -532,6 +536,7 @@ flowchart TD
 **Maintenance note.** Depends on: `crates/render-cpu/src/lib.rs`, `crates/render-cpu/src/strips.rs`,
 `crates/render-cpu/src/encode.rs`, `crates/render-cpu/src/fill.rs`, `crates/render-cpu/src/area.rs`,
 `crates/render-cpu/src/area/placed.rs`, `crates/render-cpu/src/scan.rs`, `crates/render-cpu/src/surface.rs`,
+`crates/render-cpu/src/press.rs`,
 `crates/render-raster/src/lib.rs`, `crates/render-raster/src/scene.rs`,
 `crates/render-raster/src/scene/fills.rs`, `crates/render-raster/src/present.rs`,
 `raster/crates/raster-scene/src/scene/builder.rs`, `raster/crates/raster-gpu/src/device/render.rs`,
@@ -539,7 +544,7 @@ flowchart TD
 `raster/crates/raster-gpu/src/raster.rs`, `raster/crates/raster-gpu/src/compute/price.rs`,
 `crates/viewer-device/src/renderer/sharp.rs`,
 `crates/viewer-device/src/renderer/lanes.rs`, ADR 1201, ADR 1082, ADR 1341, ADR 6309, ADR 6421, ADR 7949, ADR 8221, ADR 6469, ADR 0139, ADR 1758,
-ADR 0697, ADR 1831, ADR 8801 and `doc/oracle-and-corpus.md`. Redraw it when a rasteriser is added or retired, when the oracle
+ADR 0697, ADR 1831, ADR 8801, ADR 9142 and `doc/oracle-and-corpus.md`. Redraw it when a rasteriser is added or retired, when the oracle
 changes, when the window's lane changes the order of scene, viewport and device, or when
 ADR 1201 is superseded (it supersedes the *record* of ADR 0002 and is the current account of
 which rasteriser does what).

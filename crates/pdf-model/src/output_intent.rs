@@ -254,6 +254,11 @@ pub struct PrintPress {
     pub bytes: std::sync::Arc<[u8]>,
     /// What to call the press, as a person would recognise it.
     pub intent: OutputIntent,
+    /// Whether the page's group composites in this press (§11.4.7), so that its drawing is
+    /// already the press's own components and §8.6.5.7's conversion "from 4 components to 3 and
+    /// back to 4" need not be made: a print then writes the drawn components as they are, and
+    /// converts only a page drawn in another space (ADR 9142).
+    pub drawn_in: bool,
 }
 
 /// The press a print of one page converts into, where the page is drawn through one.
@@ -282,10 +287,14 @@ pub fn press_on_page(document: &Document, index: usize) -> Option<PrintPress> {
         .get_key(&chosen.dictionary, "DestOutputProfile")
         .as_stream()
         .and_then(|stream| document.decoded_stream_data(stream))?;
+    // §11.4.7: "if the colour spaces are not equivalent" the page is converted into the device's;
+    // a page group compositing in this same profile is equivalent, and is written as drawn.
+    let drawn_in = crate::content::page_group_press(document, &page) == Some(profile.identity());
     Some(PrintPress {
         profile,
         bytes: std::sync::Arc::from(bytes.as_ref()),
         intent: OutputIntent::named(document, &chosen.dictionary),
+        drawn_in,
     })
 }
 
@@ -376,6 +385,42 @@ mod tests {
         assert_eq!(page_press.bytes.as_ref(), press().as_slice());
         assert_eq!(page_press.intent.subtype.as_deref(), Some("GTS_PDFX"));
         assert!(press_on_page(&document, 2).is_none());
+    }
+
+    /// §11.4.7 and §11.7.2: a page whose group states `/DeviceCMYK` under a four-component intent
+    /// composites in that intent's press, so its print is drawn in it and nothing is converted
+    /// (ADR 9142). A page with no group composites in the device's three components, and one whose
+    /// group is RGB in those of its own; both are converted into the press at the output.
+    #[test]
+    fn a_page_whose_group_composites_in_the_press_is_drawn_in_it() {
+        let document = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
+             /DestOutputProfile 3 0 R >>] >>",
+            "<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>",
+            "PRESS",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Group << /S /Transparency \
+             /CS /DeviceCMYK >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Group << /S /Transparency \
+             /CS /DeviceRGB >> >>",
+        ]);
+        let drawn_in = |index| {
+            press_on_page(&document, index)
+                .expect("the catalog's press")
+                .drawn_in
+        };
+        assert!(
+            drawn_in(0),
+            "a /DeviceCMYK page group composites in the intent's press"
+        );
+        assert!(
+            !drawn_in(1),
+            "a page with no group composites in the device's components"
+        );
+        assert!(
+            !drawn_in(2),
+            "an RGB page group composites in three components"
+        );
     }
 
     /// Builds a document from object bodies numbered from 1; object 1 is the catalog. A body

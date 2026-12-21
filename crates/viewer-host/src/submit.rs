@@ -585,28 +585,7 @@ fn agent(
         .max_redirects(0)
         .http_status_as_error(false);
     if secure {
-        let found = rustls_native_certs::load_native_certs();
-        if found.certs.is_empty() {
-            let why = found
-                .errors
-                .first()
-                .map_or_else(|| "it holds no certificate".to_owned(), ToString::to_string);
-            return Err(TransmitError::TrustStore(why));
-        }
-        let roots: Vec<ureq::tls::Certificate<'static>> = found
-            .certs
-            .iter()
-            .map(|certificate| ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned())
-            .collect();
-        config = config.tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::Rustls)
-                .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
-                .unversioned_rustls_crypto_provider(Arc::new(
-                    rustls::crypto::ring::default_provider(),
-                ))
-                .build(),
-        );
+        config = config.tls_config(tls_config(machine_roots()?));
     }
     Ok(match through {
         Through::Pinned(addresses) => ureq::Agent::with_parts(
@@ -625,6 +604,39 @@ fn agent(
         }
         Through::Machine => config.build().new_agent(),
     })
+}
+
+/// This machine's own trust store, read when a TLS connection is about to be made and not before.
+///
+/// # Errors
+///
+/// [`TransmitError::TrustStore`] where the store holds no certificate.
+pub(crate) fn machine_roots() -> Result<Vec<ureq::tls::Certificate<'static>>, TransmitError> {
+    let found = rustls_native_certs::load_native_certs();
+    if found.certs.is_empty() {
+        let why = found
+            .errors
+            .first()
+            .map_or_else(|| "it holds no certificate".to_owned(), ToString::to_string);
+        return Err(TransmitError::TrustStore(why));
+    }
+    Ok(found
+        .certs
+        .iter()
+        .map(|certificate| ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned())
+        .collect())
+}
+
+/// The TLS this host speaks, and the only one: `rustls` over `ring`, trusting `roots` and nothing
+/// else (ADR 1291's choice, and principle 3's named exception, ADR 1327). A submit-form action and
+/// an `ipps` print both connect through it (`crate::print_submission`), each after its address
+/// passed [`check_url`].
+pub(crate) fn tls_config(roots: Vec<ureq::tls::Certificate<'static>>) -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build()
 }
 
 /// RFC 9110 section 8.3.1's `type/subtype`, lower-cased, with any parameter dropped.

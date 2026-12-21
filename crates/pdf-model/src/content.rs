@@ -553,6 +553,25 @@ impl GraphicsState {
     }
 }
 
+/// The profile identity (`crate::icc::Profile::identity`) of the press §11.4.7's page group
+/// composites `page` in, or `None` where it composites in no profile's press: the device's
+/// components, ADR 0263's assumed inks, `DeviceCMYK` inks of its own, or four components this page
+/// cannot be drawn in.
+///
+/// The same `page_press` the interpretation asks, under a press budget of the same size, so the
+/// two agree about which press a page is drawn in (ADR 9142). Off every launch path: a print asks
+/// it once a page.
+pub(crate) fn page_group_press(document: &Document, page: &Page) -> Option<u128> {
+    let presses = crate::colour::Presses::within(MAX_LIST_BYTES);
+    match page_press(document, page, &presses) {
+        PagePress::In(press) => match press.identity() {
+            crate::colour::PressIdentity::Profile(identity, _) => Some(identity),
+            crate::colour::PressIdentity::Assumed | crate::colour::PressIdentity::DeviceInk => None,
+        },
+        PagePress::Device | PagePress::Beyond(_) => None,
+    }
+}
+
 /// Interprets a page's content into a display list.
 ///
 /// The returned list is in PDF user space with the page's crop box at the origin, so a

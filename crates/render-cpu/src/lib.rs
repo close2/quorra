@@ -48,6 +48,7 @@ mod glimpse;
 mod groups;
 mod image;
 mod mask_cache;
+mod press;
 mod reduced_images;
 mod scan;
 mod shading;
@@ -63,6 +64,7 @@ use std::sync::Arc;
 pub use area::{UnionCondition, UnionDecline};
 pub use glimpse::{Finished, Glance, Glimpse, Underway};
 pub use image::centres::{DeviceSamples, unsmoothed_on_device};
+pub use press::PressRaster;
 pub use strips::MAX_STRIPS;
 use strips::{drawn_row_by_row, plan_strips};
 pub use stroke::folding_stroke_outline;
@@ -481,6 +483,13 @@ impl Rasterizer for CpuRasterizer {
     }
 }
 
+/// What [`CpuRasterizer::composite_page`] hands its callers: the page composited onto transparency,
+/// and, where it composites in four components, the conversion out of them beside the black raster.
+type CompositedPage<'list> = (
+    tiny_skia::Pixmap,
+    Option<(&'list pdf_render::BlendingSpace, tiny_skia::Pixmap)>,
+);
+
 impl CpuRasterizer {
     /// The part `window` of the page `page` is the target of — a window of a page drawn zoomed
     /// past what a toolkit copies whole (ADR 1930) — drawn on the page's own device grid: the
@@ -571,7 +580,20 @@ impl CpuRasterizer {
         Ok(())
     }
 
-    fn draw_shown(&mut self, list: &DisplayList, whole: Surface) -> Result<Raster, CpuRasterError> {
+    /// The compositing half of a draw, which [`Rasterizer::rasterize`] and
+    /// [`Self::rasterize_press`] share: the page's marks composited onto transparency in the
+    /// page's blending colour space, and, where that space has four components, the black raster
+    /// beside it (§11.4.7, `pdf_render::blending`). Nothing is converted out of the blending
+    /// space here; each caller ends the page its own way.
+    ///
+    /// # Errors
+    ///
+    /// As [`Rasterizer::rasterize`].
+    fn composite_page<'list>(
+        &mut self,
+        list: &'list DisplayList,
+        whole: Surface,
+    ) -> Result<CompositedPage<'list>, CpuRasterError> {
         let target = whole.shown.target(whole.page);
         self.declined.clear();
         // A new count for every draw, at the limit this rasteriser was given; a clone that is
@@ -663,9 +685,18 @@ impl CpuRasterizer {
             _ => None,
         };
         drop(kept);
+        Ok((pixmap, pair))
+    }
+
+    fn draw_shown(&mut self, list: &DisplayList, whole: Surface) -> Result<Raster, CpuRasterError> {
+        let target = whole.shown.target(whole.page);
+        let (mut pixmap, pair) = self.composite_page(list, whole)?;
         if let Some((space, ink)) = pair {
             self.resolve_four_components(list, &mut pixmap, space, ink, whole)?;
         }
+        let onto_press = list
+            .press_conversion()
+            .filter(|_| list.blending().is_none());
         // The same clause for a space of one component that reaches the device through a
         // curve (`CalGray`, an `ICCBased` 'GRAY' profile): the page composited its component
         // in every channel, and the curve is applied here, at the same point — before the
@@ -758,6 +789,10 @@ pub enum CpuRasterError {
         /// Height in pixels.
         height: u32,
     },
+    /// A page asked of [`CpuRasterizer::rasterize_press`] that it does not draw as a press's
+    /// ink, and why: the caller converts the screen's drawing instead (ADR 9142).
+    #[error("the page is not drawn in the press's components: {0}")]
+    NotInPress(&'static str),
     /// A path was empty or contained non-finite coordinates.
     ///
     /// Reported rather than skipped: silently drawing nothing would hand the

@@ -147,13 +147,70 @@ impl Spool {
                 Colourants::Rgb,
             ),
         };
+        self.place(
+            &samples,
+            &space,
+            (raster.width, raster.height),
+            width,
+            height,
+        )?;
+        Ok(colourants)
+    }
+
+    /// Adds one page drawn in `press`'s own components (ADR 9142), `width` × `height` points on
+    /// the sheet: its ink written as it is, under the press's profile, with nothing converted —
+    /// §11.4.7's spaces are equivalent, so §8.6.5.7's conversion "from 4 components to 3 and back
+    /// to 4" is not made.
+    ///
+    /// # Errors
+    ///
+    /// [`SpoolError`] for ink of the wrong length, a sheet with no size, or a compressor that
+    /// failed.
+    pub fn add_inked_page(
+        &mut self,
+        inked: &render_cpu::PressRaster,
+        width: f32,
+        height: f32,
+        press: &PrintPress,
+    ) -> Result<(), SpoolError> {
+        if !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0) {
+            return Err(SpoolError::Size(width, height));
+        }
+        let pixels = (inked.width as usize).saturating_mul(inked.height as usize);
+        if inked.cmyk.len() != pixels.saturating_mul(4) {
+            return Err(SpoolError::Shape(RasterShape::Length {
+                width: inked.width,
+                height: inked.height,
+                held: inked.cmyk.len(),
+            }));
+        }
+        let profile = self.profile_object(&press.bytes)?;
+        self.place(
+            &inked.cmyk,
+            &format!("[/ICCBased {profile} 0 R]"),
+            (inked.width, inked.height),
+            width,
+            height,
+        )
+    }
+
+    /// One page of one image: `samples`, eight bits a component in `space`, `pixels` wide and
+    /// high, placed over a `width` × `height` point sheet.
+    fn place(
+        &mut self,
+        samples: &[u8],
+        space: &str,
+        pixels: (u32, u32),
+        width: f32,
+        height: f32,
+    ) -> Result<(), SpoolError> {
         let image = self.stream(
             &format!(
                 "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {space} \
                  /BitsPerComponent 8",
-                raster.width, raster.height
+                pixels.0, pixels.1
             ),
-            &samples,
+            samples,
         )?;
         let (width, height) = (number(width), number(height));
         let content = self.stream(
@@ -165,7 +222,7 @@ impl Spool {
              /Resources << /XObject << /P {image} 0 R >> >> /Contents {content} 0 R >>"
         ));
         self.pages.push(page);
-        Ok(colourants)
+        Ok(())
     }
 
     /// The finished file: the page tree, the catalog, the cross-reference table and trailer.
@@ -289,6 +346,9 @@ pub struct SpoolingJob {
     in_rgb: usize,
     /// Each press a page went in, named once for the job.
     presses_named: Vec<String>,
+    /// The presses already named as printing pages drawn in their own components, so each is
+    /// said once.
+    drawn_in_named: Vec<String>,
     /// The pixels a point every page was drawn at.
     scale: f32,
     /// The printer's answer: whether a page drawn through a press goes in its colourants.
@@ -308,6 +368,7 @@ impl SpoolingJob {
             in_press: 0,
             in_rgb: 0,
             presses_named: Vec::new(),
+            drawn_in_named: Vec::new(),
             scale,
             press_cmyk,
             rendering,
@@ -328,6 +389,10 @@ impl SpoolingJob {
     pub fn add_sheet(&mut self, sheet: crate::printing::PrintedSheet, press: Option<&PrintPress>) {
         let number = sheet.page.saturating_add(1);
         self.notes.extend(sheet.reports);
+        if let Some(inked) = sheet.inked {
+            self.add_inked(number, &inked, press);
+            return;
+        }
         let Some(raster) = sheet.raster else {
             return;
         };
@@ -366,6 +431,48 @@ impl SpoolingJob {
                 }
             }
             Ok(Colourants::Rgb) => self.in_rgb = self.in_rgb.saturating_add(1),
+            Err(error) => self
+                .notes
+                .push(format!("page {number} did not print: {error}")),
+        }
+    }
+
+    /// A page drawn in its press's own components, written as drawn (ADR 9142). Only a job that
+    /// spools in the press's colourants asks for such a page, so one reaching a job that does not,
+    /// or with no press beside it, is said and left out rather than sent in colours nobody chose.
+    fn add_inked(
+        &mut self,
+        number: usize,
+        inked: &render_cpu::PressRaster,
+        press: Option<&PrintPress>,
+    ) {
+        let Some(press) = press.filter(|_| self.press_cmyk) else {
+            self.notes.push(format!(
+                "page {number} did not print: it was drawn in its press's colourants, which this \
+                 job does not send"
+            ));
+            return;
+        };
+        let (width, height) = (
+            raster_points(inked.width, self.scale),
+            raster_points(inked.height, self.scale),
+        );
+        match self.spool.add_inked_page(inked, width, height, press) {
+            Ok(()) => {
+                self.in_press = self.in_press.saturating_add(1);
+                let named = press
+                    .intent
+                    .condition
+                    .clone()
+                    .unwrap_or_else(|| "its output intent's press".to_owned());
+                if !self.drawn_in_named.contains(&named) {
+                    self.notes.push(format!(
+                        "printing in the colourants of {named} as the page composited them, with \
+                         nothing converted (ISO 32000-2 §11.4.7, §8.6.5.7)"
+                    ));
+                    self.drawn_in_named.push(named);
+                }
+            }
             Err(error) => self
                 .notes
                 .push(format!("page {number} did not print: {error}")),
@@ -416,7 +523,12 @@ pub fn spool_granted(
             continue;
         };
         let press = printed.press.clone();
-        let sheet = crate::printing::PrintingPage::start(printed).finish();
+        let sheet = if press_cmyk {
+            crate::printing::PrintingPage::start_onto(printed)
+        } else {
+            crate::printing::PrintingPage::start(printed)
+        }
+        .finish();
         job.add_sheet(sheet, press.as_ref());
     }
     job.finish()

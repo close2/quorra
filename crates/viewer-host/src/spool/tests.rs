@@ -24,6 +24,7 @@ pub(crate) fn press() -> PrintPress {
             subtype: Some("GTS_PDFX".to_owned()),
             condition: Some("GRACoL 2006 Coated".to_owned()),
         },
+        drawn_in: false,
     }
 }
 
@@ -114,6 +115,73 @@ fn a_cmyk_spool_is_a_pdf_of_one_image_a_page_in_the_presss_own_space() {
         );
     }
     assert_eq!(profiles[0], profiles[1], "the profile is written once");
+}
+
+/// A page drawn in its press's own components goes into the spool as drawn: the same bytes, under
+/// the press's profile, with nothing converted (§11.4.7's equivalent spaces, §8.6.5.7; ADR 9142).
+/// A job that does not send the press's colourants leaves such a page out and says so.
+#[test]
+fn an_inked_page_is_spooled_as_drawn_under_the_presss_profile() {
+    let press = press();
+    let inked = render_cpu::PressRaster {
+        width: 2,
+        height: 1,
+        cmyk: vec![0, 0, 0, 255, 128, 0, 0, 0],
+    };
+    let sheet = |inked: &render_cpu::PressRaster| crate::printing::PrintedSheet {
+        page: 0,
+        raster: None,
+        inked: Some(inked.clone()),
+        reports: Vec::new(),
+        stopped: false,
+    };
+    let mut job = super::SpoolingJob::new(1.0, true, Rendering::compensating());
+    job.add_sheet(sheet(&inked), Some(&press));
+    let spooled = job.finish();
+    assert_eq!((spooled.in_press, spooled.in_rgb), (1, 0));
+    assert!(
+        spooled
+            .notes
+            .iter()
+            .any(|note| note.contains("with nothing converted")),
+        "{:?}",
+        spooled.notes
+    );
+    let document = Document::open(spooled.bytes).expect("the spool is a PDF");
+    let page = pdf_model::page::Pages::new(&document)
+        .get(0)
+        .expect("a page")
+        .dict;
+    let image = image_of(&document, &page);
+    assert_eq!(
+        document.decoded_stream_data(&image).as_deref(),
+        Some(inked.cmyk.as_slice())
+    );
+    let space = document.get_key(&image.dict, "ColorSpace");
+    let profile = space
+        .as_array()
+        .and_then(|space| space.get(1).cloned())
+        .expect("[/ICCBased n 0 R]");
+    let stream = document.resolve(&profile);
+    assert_eq!(
+        document
+            .decoded_stream_data(stream.as_stream().expect("a stream"))
+            .as_deref(),
+        Some(press.bytes.as_ref())
+    );
+
+    let mut job = super::SpoolingJob::new(1.0, false, Rendering::compensating());
+    job.add_sheet(sheet(&inked), Some(&press));
+    let spooled = job.finish();
+    assert_eq!((spooled.in_press, spooled.in_rgb), (0, 0));
+    assert!(
+        spooled
+            .notes
+            .iter()
+            .any(|note| note.starts_with("page 1 did not print")),
+        "{:?}",
+        spooled.notes
+    );
 }
 
 /// Where the printer takes no CMYK the page goes as the screen draws it, laid on white paper.

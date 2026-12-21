@@ -813,8 +813,9 @@ pub(crate) fn decode_answer_reusing(
 /// they compared. The fields' names cross as one table of links (ADRs 4741, 4761), so a verdict
 /// naming every field of a deep chain carries each name as one link and not as its text.
 /// The press a print page converts into (§14.11.5's "from CIE" table, ADR 9054): its
-/// `/DestOutputProfile` as the stream decodes and the two strings a person recognises it by. The
-/// parsed profile does not cross; the side that holds the printer parses the bytes itself.
+/// `/DestOutputProfile` as the stream decodes, the two strings a person recognises it by, and
+/// whether the page's group composites in it (ADR 9142). The parsed profile does not cross; the
+/// side that holds the printer parses the bytes itself.
 fn encode_press(writer: &mut Writer, press: Option<&pdf_model::output_intent::PrintPress>) {
     match press {
         Some(press) => {
@@ -822,7 +823,8 @@ fn encode_press(writer: &mut Writer, press: Option<&pdf_model::output_intent::Pr
                 .u8(1)
                 .bytes(&press.bytes)
                 .option_str(press.intent.subtype.as_deref())
-                .option_str(press.intent.condition.as_deref());
+                .option_str(press.intent.condition.as_deref())
+                .bool(press.drawn_in);
         }
         None => {
             writer.u8(0);
@@ -849,11 +851,15 @@ fn decode_press(
                 })?;
             let subtype = reader.option_string("a press's output intent subtype")?;
             let condition = reader.option_string("a press's output condition")?;
+            // The worker's claim, as every mark it states is: `render_cpu`'s press ending still
+            // refuses a list that is not four components (ADR 9142).
+            let drawn_in = reader.bool("whether a print page is drawn in its press")?;
             Ok(Some(Box::new(crate::CrossedPress(
                 pdf_model::output_intent::PrintPress {
                     profile: std::sync::Arc::new(profile),
                     bytes,
                     intent: pdf_model::output_intent::OutputIntent { subtype, condition },
+                    drawn_in,
                 },
             ))))
         }

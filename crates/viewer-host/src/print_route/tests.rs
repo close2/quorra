@@ -28,6 +28,7 @@ fn drawn(page: usize, report: &str) -> PrintedSheet {
             format: RasterFormat::Rgba8,
             data: vec![255, 0, 0, 255, 0, 0, 255, 255],
         }),
+        inked: None,
         reports: vec![report.to_owned()],
         stopped: false,
     }

@@ -515,7 +515,7 @@ impl PressPrint {
         match answer {
             Some(printed) => {
                 let press = printed.press.clone();
-                self.drawing = Some((crate::printing::PrintingPage::start(printed), press));
+                self.drawing = Some((crate::printing::PrintingPage::start_onto(printed), press));
             }
             None => self.stop_on(crate::printing::not_to_print(index)),
         }
@@ -584,7 +584,7 @@ impl PressPrint {
         let number = sheet.page.saturating_add(1);
         if sheet.stopped {
             self.stop_on(format!("printing was stopped at page {number}"));
-        } else if sheet.raster.is_none() {
+        } else if sheet.raster.is_none() && sheet.inked.is_none() {
             // No raster and not stopped: the page's own reports say why, its refusal last.
             let why = sheet
                 .reports

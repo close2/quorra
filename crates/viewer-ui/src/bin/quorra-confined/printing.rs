@@ -301,7 +301,10 @@ impl Host {
                     reports,
                     press,
                 } = crossed;
-                (PrintingPage::crossed(page, list, target, reports), press)
+                (
+                    PrintingPage::crossed_onto(page, list, target, reports, press.as_ref()),
+                    press,
+                )
             }),
         );
     }

@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use pdf_render::{DisplayList, Interrupt, Raster, Rasterizer as _, TargetSpec};
-use render_cpu::{CpuRasterError, CpuRasterizer};
+use render_cpu::{CpuRasterError, CpuRasterizer, PressRaster};
 
 /// How long a toolkit waits for a sheet before it turns its loop once more.
 ///
@@ -33,6 +33,9 @@ pub const POLL: Duration = Duration::from_millis(20);
 pub enum Drawn {
     /// The page's pixels, row-major RGBA8 with no padding.
     Drawn(Raster),
+    /// The page as its press's own components on paper, where it composites in the press its
+    /// print is for (ADR 9142).
+    Inked(PressRaster),
     /// The reader stopped the job while this page was drawing; nothing of it is printed.
     Stopped,
     /// The rasteriser refused the page, in its words.
@@ -45,7 +48,7 @@ pub struct SheetDrawing {
     /// Raised by [`Self::stop`], and read by the rasteriser once per command.
     interrupt: Interrupt,
     /// The thread's one answer.
-    answer: Receiver<Result<Raster, CpuRasterError>>,
+    answer: Receiver<Result<Drawn, CpuRasterError>>,
     /// The answer, once it has come.
     drawn: Option<Drawn>,
 }
@@ -58,15 +61,36 @@ impl SheetDrawing {
     /// to remove.
     #[must_use]
     pub fn start(list: Arc<DisplayList>, target: TargetSpec) -> Self {
+        Self::start_on(list, target, false)
+    }
+
+    /// [`Self::start`], drawing the page in its press's own components where it composites in
+    /// them (`render_cpu::CpuRasterizer::rasterize_press`, ADR 9142). A page the press's ending
+    /// refuses is drawn as [`Self::start`] draws it, for the conversion at the output.
+    #[must_use]
+    pub fn start_inked(list: Arc<DisplayList>, target: TargetSpec) -> Self {
+        Self::start_on(list, target, true)
+    }
+
+    /// The draw, inked or as the screen draws it.
+    fn start_on(list: Arc<DisplayList>, target: TargetSpec, inked: bool) -> Self {
         let interrupt = Interrupt::new();
         let (sending, answer) = mpsc::channel();
         let raised = interrupt.clone();
         let spawned = std::thread::Builder::new()
             .name("print-sheet".to_owned())
             .spawn(move || {
-                let drawn = CpuRasterizer::new()
-                    .interruptible(raised)
-                    .rasterize(&list, target);
+                let mut rasterizer = CpuRasterizer::new().interruptible(raised);
+                let pressed = if inked {
+                    match rasterizer.rasterize_press(&list, target) {
+                        Err(CpuRasterError::NotInPress(_)) => None,
+                        other => Some(other.map(Drawn::Inked)),
+                    }
+                } else {
+                    None
+                };
+                let drawn = pressed
+                    .unwrap_or_else(|| rasterizer.rasterize(&list, target).map(Drawn::Drawn));
                 // A job that has gone has nobody to hand the sheet to.
                 let _ = sending.send(drawn);
             });
@@ -115,9 +139,9 @@ impl SheetDrawing {
     }
 
     /// The rasteriser's answer, as what became of the sheet.
-    fn judged(&self, drawn: Result<Raster, CpuRasterError>) -> Drawn {
+    fn judged(&self, drawn: Result<Drawn, CpuRasterError>) -> Drawn {
         match drawn {
-            Ok(raster) => Drawn::Drawn(raster),
+            Ok(drawn) => drawn,
             Err(CpuRasterError::Target(pdf_render::BackendError::Interrupted)) => Drawn::Stopped,
             // A draw that finished in the moment the stop was asked is still a page the reader
             // stopped: what they asked for is that nothing more prints.
@@ -156,8 +180,10 @@ pub struct PrintingPage {
 pub struct PrintedSheet {
     /// Which page, zero-based.
     pub page: usize,
-    /// Its pixels, where it was drawn.
+    /// Its pixels, where it was drawn as the screen draws it.
     pub raster: Option<Raster>,
+    /// Its press's components on paper, where it was drawn in them instead (ADR 9142).
+    pub inked: Option<PressRaster>,
     /// Every sentence the page leaves: the core's reports, what its draw met afterwards, and why
     /// it did not print where it did not.
     pub reports: Vec<String>,
@@ -169,9 +195,24 @@ impl PrintingPage {
     /// Starts drawing the page `Query::PrintPage` answered with.
     #[must_use]
     pub fn start(printed: Box<viewer_core::PrintPage>) -> Self {
+        Self::start_as(printed, false)
+    }
+
+    /// Starts drawing the page `Query::PrintPage` answered with, for a job that spools in its
+    /// press's colourants: in the press's own components where the page composites in them
+    /// ([`pdf_model::output_intent::PrintPress::drawn_in`], ADR 9142), otherwise as
+    /// [`Self::start`] draws it.
+    #[must_use]
+    pub fn start_onto(printed: Box<viewer_core::PrintPage>) -> Self {
+        let inked = printed.press.as_ref().is_some_and(|press| press.drawn_in);
+        Self::start_as(printed, inked)
+    }
+
+    /// The page's draw, inked or as the screen draws it.
+    fn start_as(printed: Box<viewer_core::PrintPage>, inked: bool) -> Self {
         let drawing = printed
             .target
-            .map(|target| SheetDrawing::start(Arc::clone(&printed.list), target));
+            .map(|target| SheetDrawing::start_on(Arc::clone(&printed.list), target, inked));
         Self {
             page: printed.page,
             reports: printed.reports.clone(),
@@ -203,6 +244,26 @@ impl PrintingPage {
         }
     }
 
+    /// [`Self::crossed`], for a job that spools in `press`'s colourants: drawn in the press's own
+    /// components where the worker said the page composites in them, as [`Self::start_onto`]
+    /// draws an in-process page (ADR 9142).
+    #[must_use]
+    pub fn crossed_onto(
+        page: usize,
+        list: Arc<DisplayList>,
+        target: Option<TargetSpec>,
+        reports: Vec<String>,
+        press: Option<&pdf_model::output_intent::PrintPress>,
+    ) -> Self {
+        let inked = press.is_some_and(|press| press.drawn_in);
+        Self {
+            page,
+            reports,
+            asked_after: None,
+            drawing: target.map(|target| SheetDrawing::start_on(list, target, inked)),
+        }
+    }
+
     /// Asks the draw to stop at its next command.
     pub fn stop(&self) {
         if let Some(drawing) = &self.drawing {
@@ -231,6 +292,7 @@ impl PrintingPage {
             return PrintedSheet {
                 page,
                 raster: None,
+                inked: None,
                 reports,
                 stopped: false,
             };
@@ -240,6 +302,7 @@ impl PrintingPage {
             return PrintedSheet {
                 page,
                 raster: None,
+                inked: None,
                 reports,
                 stopped: true,
             };
@@ -249,20 +312,22 @@ impl PrintingPage {
         if let Some(printed) = asked_after {
             reports.extend(printed.faults_after_drawing());
         }
-        let raster = match drawn {
-            Drawn::Drawn(raster) => Some(raster),
+        let (raster, inked) = match drawn {
+            Drawn::Drawn(raster) => (Some(raster), None),
+            Drawn::Inked(inked) => (None, Some(inked)),
             Drawn::Refused(refusal) => {
                 reports.push(format!(
                     "page {} did not print: {refusal}",
                     page.saturating_add(1)
                 ));
-                None
+                (None, None)
             }
-            Drawn::Stopped => None,
+            Drawn::Stopped => (None, None),
         };
         PrintedSheet {
             page,
             raster,
+            inked,
             reports,
             stopped: false,
         }
