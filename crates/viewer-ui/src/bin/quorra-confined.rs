@@ -81,6 +81,7 @@
 //! it. A machine whose device will not come up falls to the processor's path by itself, saying
 //! so.
 
+#![forbid(unsafe_code)]
 #![expect(
     clippy::print_stderr,
     clippy::expect_used,

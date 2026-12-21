@@ -120,6 +120,29 @@ seed() {
     type1_conformance)
         documents | python3 "$here/seed_streams.py" type1_write "$root/$t" -
         ;;
+    # `type1_program` skips the two request bytes `type1_write` reads, so it takes that target's
+    # seeds: every embedded Type 1 program, one of each shape.
+    type1_program)
+        documents | python3 "$here/seed_streams.py" type1_write "$root/$t" -
+        ;;
+    # §7.4's filters, each one's encoding of a few payloads under each predictor; ISO 19162's Well
+    # Known Text; ISO 8601's representations and their near misses. All three are built, not found.
+    filters | geospatial_wkt | iso_8601) python3 "$here/seed_decoders.py" "$t" "$root/$t" ;;
+    # A face of this machine's collections, and every other font on it wrapped as a collection's
+    # one face (a `.ttc` is rare on a server and the wrapper is what the extractor reads).
+    font_collection)
+        find /usr/share/fonts -size -512k \( -name '*.ttf' -o -name '*.otf' -o -name '*.ttc' \) -print0 2>/dev/null \
+            | xargs -0 -r python3 "$here/seed_decoders.py" "$t" "$root/$t"
+        ;;
+    # ICC.1's profiles: the ones the product ships and the corpora hold, behind the five bytes
+    # `icc.rs` reads its rendering and colour from.
+    icc)
+        for f in "$tree"/data/icc/*.icc; do
+            for head in '\x00\x80\x80\x80\x80' '\x81\x20\x90\x10\xf0'; do
+                { printf "$head"; cat "$f"; } > "$root/$t/$(basename "$f" .icc)-$(printf "$head" | od -An -tx1 | tr -d ' \n')"
+            done
+        done
+        ;;
     # `sfnt_conformance` reads an embedded TrueType or OpenType program as it stands, which is
     # what `sfnt`'s seeds are.
     sfnt_conformance)

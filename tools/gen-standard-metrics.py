@@ -1,51 +1,41 @@
 """Regenerate the standard-14 metric tables in `crates/pdf-font/src/standard_metrics.rs`.
 
-Reads `doc/pdf.js/src/core/metrics.js`. Only the width tables are generated; the module
-documentation, the `StandardFont` type and the tests around them are written by hand and
-are preserved.
-
-pdf.js is Apache-2.0, so the numbers can be redistributed; see ADR 0007. The shape of the
-source is a top-level lookup table whose entries are either a single number (the fixed
-pitch Courier faces) or a nested table of glyph name to width.
+Reads Adobe's Core 14 AFM files in `data/standard-fonts/afm/`, the metrics ISO 32000-2
+§9.6.2.2 means by the standard 14 fonts' metrics (`data/standard-fonts/PROVENANCE.md` says
+where the files came from and under what notice). Only the width tables are generated; the
+module documentation, the `StandardFont` type and the tests around them are written by hand
+and are preserved.
 """
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SRC = ROOT / 'doc/pdf.js/src/core/metrics.js'
+SRC = ROOT / 'data/standard-fonts/afm'
 OUT = ROOT / 'crates/pdf-font/src/standard_metrics.rs'
 
-lines = SRC.read_text().splitlines()
-
-TOP_FLAT = re.compile(r'^  t(?:\.([A-Za-z]+)|\["([A-Za-z-]+)"\]) = (\d+);')
-TOP_TABLE = re.compile(r'^  t(?:\.([A-Za-z]+)|\["([A-Za-z-]+)"\]) = getLookupTableFactory')
-GLYPH = re.compile(r'^    t(?:\.([A-Za-z0-9]+)|\["([A-Za-z0-9.]+)"\]) = (-?\d+);')
+# Adobe Technical Note #5004's character metrics lines: `C code ; WX width ; N name ; B ...`.
+CHAR_METRIC = re.compile(r'^C\s+-?\d+\s*;\s*WX\s+(-?\d+)\s*;\s*N\s+(\S+)\s*;')
 
 fonts = {}          # name -> dict(glyph -> width)  or  int for fixed pitch
-current = None
-in_basic = False
 
-for line in lines:
-    if 'getFontBasicMetrics' in line:
-        in_basic = True            # a second, unrelated table follows; stop collecting
-    if in_basic:
-        continue
-
-    m = TOP_FLAT.match(line)
-    if m:
-        fonts[m.group(1) or m.group(2)] = int(m.group(3))
-        current = None
-        continue
-    m = TOP_TABLE.match(line)
-    if m:
-        current = m.group(1) or m.group(2)
-        fonts[current] = {}
-        continue
-    if current is not None:
-        m = GLYPH.match(line)
-        if m:
-            fonts[current][m.group(1) or m.group(2)] = int(m.group(3))
+for afm in sorted(SRC.glob('*.afm')):
+    widths = {}
+    inside = False
+    for line in afm.read_text(encoding='latin-1').splitlines():
+        if line.startswith('StartCharMetrics'):
+            inside = True
+        elif line.startswith('EndCharMetrics'):
+            inside = False
+        elif inside:
+            m = CHAR_METRIC.match(line)
+            if not m:
+                raise SystemExit(f'{afm.name}: unreadable character metrics line {line!r}')
+            widths[m.group(2)] = int(m.group(1))
+    # The Courier faces are one pitch, which the module states as a single number rather than
+    # as a table.
+    fixed = set(widths.values())
+    fonts[afm.stem] = fixed.pop() if afm.stem.startswith('Courier') and len(fixed) == 1 else widths
 
 print(f'fonts: {len(fonts)}', file=sys.stderr)
 for name, value in fonts.items():
@@ -102,7 +92,7 @@ for ident, name in VARIANTS:
 existing = OUT.read_text()
 marker = '/// Advance widths for `Helvetica`, sorted by glyph name.'
 head = existing.split(marker)[0]
-tail_start = existing.find('#[cfg(test)]')
+tail_start = existing.find('#[cfg(test)]\nmod tests')
 tail = existing[tail_start:] if tail_start != -1 else ''
 OUT.write_text(head + '\n'.join(out) + '\n' + tail)
 print(f'wrote {OUT}', file=sys.stderr)

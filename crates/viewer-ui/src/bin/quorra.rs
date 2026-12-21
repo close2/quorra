@@ -70,6 +70,7 @@
 //!
 //! [`arguments`]: mod@arguments
 
+#![forbid(unsafe_code)]
 #![expect(
     clippy::expect_used,
     clippy::print_stdout,

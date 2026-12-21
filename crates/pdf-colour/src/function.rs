@@ -3583,9 +3583,15 @@ fn arithmetic_operator(operator: Operator, stack: &mut Vec<Value>) {
         // tell them apart and is not the honest reading of one that can.
         Operator::Truncate => unary(stack, |a| arithmetic1(a, Some, f32::trunc)),
         // A quotient by zero, and below it `idiv`, `mod`, `ln`, `log` and `sqrt` outside their
-        // domains: PostScript raises an error, and §7.10.5.1's subset has no way to express one
-        // — "Expressions involving only integers, real numbers, and boolean values" is the
-        // whole of what a program may leave on the stack. So the choice here is `0`, and the
+        // domains. §7.10.5.2 gives these operators the semantics of the PostScript operators of
+        // the same names, and Annex B's rows for them state the operation and no error; in
+        // PostScript each of these is an error (`undefinedresult`, `rangecheck`). The standard
+        // makes an error of two Type 4 conditions by name, a result count that differs from the
+        // range and a stack overflow, and states no value for the error of these six. So `0`
+        // is this program's choice and not a reading of the clause (ADR 9214). §7.10.5.1's
+        // subset has no way to express an error — "Expressions involving only integers, real
+        // numbers, and boolean values" is the whole of what a program may leave on the stack —
+        // so the choice here is `0`, and the
         // reason it is not an infinity is that an infinity does not stay here: it becomes a
         // colour component, then a coordinate, and geometry built from one is unpredictable
         // rather than merely wrong. `/Range` would clamp it (§7.10.5.3 requires one), but the
@@ -3980,6 +3986,12 @@ mod tests {
     }
 
     /// Division by zero must yield a number rather than an infinity.
+    ///
+    /// The value `0` is a choice and not a derivation. ISO 32000-2 §7.10.5.2 gives `div`,
+    /// `idiv`, `mod`, `ln`, `log` and `sqrt` the semantics of their PostScript namesakes, where
+    /// each of these operands is an error, and Annex B (B.2) lists the operations without any
+    /// error or value for one. The standard states no result for such an error, so every
+    /// expected `0` below is the program's documented choice (ADR 9214).
     ///
     /// A `NaN` or infinity here does not stay here: it becomes a colour component, then a
     /// coordinate, and geometry built from it is unpredictable rather than merely wrong.

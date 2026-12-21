@@ -13,18 +13,17 @@
 //!
 //! They are Adobe's published metrics for the standard 14 (ISO 32000-2 §9.6.2.2 names the
 //! fonts), and they are *facts about a typeface* rather than a font program: no outline, no
-//! design, just the advance each named glyph takes. The primary source is Adobe's Core 14 AFM
-//! files in `data/standard-fonts/afm/`, and the test `every_table_is_its_afm_file` holds every
-//! table equal to its file. The tables were generated from `doc/pdf.js/src/core/metrics.js`,
-//! which is Apache-2.0 and therefore redistributable; that is the transcription's history, and
-//! the AFM files are what it is checked against.
+//! design, just the advance each named glyph takes. The tables are generated from Adobe's Core 14
+//! AFM files in `data/standard-fonts/afm/` (`data/standard-fonts/PROVENANCE.md` says where they
+//! came from and under what notice), and the test `every_table_is_its_afm_file` holds every
+//! table equal to its file.
 //!
 //! The URW metric clones installed on a typical Linux system carry the same numbers, but
 //! are AGPL-3.0, and deriving this table from those would put a copyleft obligation on
-//! this crate. That is why the numbers come from pdf.js and not from the AFM files sitting
+//! this crate. That is why the numbers come from Adobe's files and not from the AFM files sitting
 //! in `/usr/share/fonts`. See `doc/adr/0007-non-embedded-fonts.md`.
 //!
-//! Regenerate with `tools/gen-standard-metrics.py` after updating the pdf.js submodule.
+//! Regenerate with `tools/gen-standard-metrics.py`.
 
 use crate::substitute::{Family, Request};
 

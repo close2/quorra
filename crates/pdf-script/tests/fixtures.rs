@@ -726,6 +726,119 @@ fn a_script_nested_past_the_parser_s_budget_is_stopped_before_it_is_parsed() {
     assert_eq!(ran.value.as_deref(), Some("2"), "{ran:?}");
 }
 
+/// The environment variable that turns this test binary into the process that walks deep values.
+const DEEP_VALUE: &str = "PDF_SCRIPT_DEEP_VALUE_CHILD";
+
+/// `JSON.stringify`, `flat` and an array's `join` follow a value's nesting by recursing in Rust,
+/// where Boa's recursion limit does not count, so a value built in a loop to twenty thousand levels
+/// overflowed the stack. Each is held to the nesting budget and stopped by name (review 2487's
+/// H04, ADR 9218); a value inside the budget comes out as ECMA-262 sections 25.5.2 and 23.1.3
+/// define it. Run in a child process, so that an overflow fails this test rather than aborting the
+/// suite.
+#[test]
+fn a_deep_value_is_a_typed_stop_in_stringify_flat_and_join() {
+    let name = "a_deep_value_is_a_typed_stop_in_stringify_flat_and_join";
+    if std::env::var_os(DEEP_VALUE).is_some() {
+        let off_the_clock = Budget {
+            wall: std::time::Duration::from_mins(1),
+            ..Budget::FIELD_EVENT
+        };
+        let deep = "var a = [1]; for (var i = 0; i < 20000; i++) a = [a]; ";
+        for (what, walk) in [
+            ("JSON.stringify", "event.value = JSON.stringify(a);"),
+            (
+                "JSON.stringify with a replacer",
+                "event.value = JSON.stringify(a, function (k, v) { return v; });",
+            ),
+            (
+                "JSON.stringify with a property list",
+                "event.value = JSON.stringify({ x: a }, ['x']);",
+            ),
+            ("flat", "event.value = a.flat(Infinity).length;"),
+            ("join", "event.value = String(a);"),
+            ("toLocaleString", "event.value = a.toLocaleString();"),
+            (
+                "a caught stop",
+                "try { JSON.stringify(a); } catch (e) {} event.value = 'caught';",
+            ),
+        ] {
+            let script = format!("{deep}{walk}");
+            let budget = off_the_clock;
+            let ran = std::thread::Builder::new()
+                .stack_size(8 << 20)
+                .spawn(move || run(&request(Trigger::Format, &script, "1", "", false), &budget))
+                .expect("a thread of 8 MiB")
+                .join()
+                .expect("the run's thread survives");
+            assert_eq!(
+                ran.ending,
+                Ending::Exceeded(Exceeded::Nesting(Budget::FIELD_EVENT.nesting)),
+                "{what}: {:?}",
+                ran.sentences()
+            );
+            assert_eq!(ran.value, None, "{what}");
+        }
+        // Inside the budget each is the built-in it guards. The expected texts are ECMA-262's:
+        // section 25.5.2.2 calls the replacer with the holder as `this`, step 4.b of 25.5.2.1
+        // makes an array replacer the keys and their order, 23.1.3.13 flattens to the depth asked.
+        for (script, expected) in [
+            (
+                "var a = [1]; for (var i = 0; i < 100; i++) a = [a]; \
+                 event.value = JSON.stringify(a).length + ',' + String(a) + ',' + \
+                 a.flat(Infinity).length;",
+                "203,1,1",
+            ),
+            (
+                "event.value = JSON.stringify({ a: 1, b: 2 }, \
+                 function (k, v) { return k === 'a' ? this.b : v; });",
+                "{\"a\":2,\"b\":2}",
+            ),
+            (
+                "event.value = JSON.stringify({ c: 0, b: 1, a: { b: 2, c: 3 } }, ['b', 'a']);",
+                "{\"b\":1,\"a\":{\"b\":2}}",
+            ),
+            (
+                "event.value = JSON.stringify([1, [2, [3, [4]]]].flat(2)) + \
+                 [1, [2, [3]]].join(';');",
+                "[1,2,3,[4]]1;2,3",
+            ),
+            (
+                "event.value = JSON.stringify({ a: [{ b: [] }], c: 'x' }, null, 0);",
+                "{\"a\":[{\"b\":[]}],\"c\":\"x\"}",
+            ),
+        ] {
+            let ran = run(
+                &request(Trigger::Format, script, "1", "", false),
+                &off_the_clock,
+            );
+            assert_eq!(
+                ran.ending,
+                Ending::Finished,
+                "{script}: {:?}",
+                ran.sentences()
+            );
+            assert_eq!(ran.value.as_deref(), Some(expected), "{script}");
+        }
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().expect("this test"))
+        .args(["--exact", name, "--nocapture"])
+        .env(DEEP_VALUE, "1")
+        .output()
+        .expect("the walking process");
+    assert!(
+        child.status.success(),
+        "the child that walked deep values ended {:?}: {}",
+        child.status,
+        String::from_utf8_lossy(&child.stderr)
+            .lines()
+            .rev()
+            .take(12)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
 /// The environment variable that turns this test binary into the process that parses deep JSON.
 const DEEP_JSON: &str = "PDF_SCRIPT_DEEP_JSON_CHILD";
 

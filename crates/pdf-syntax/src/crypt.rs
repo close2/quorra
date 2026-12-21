@@ -2620,9 +2620,23 @@ mod tests {
             legacy: None,
         };
         let id = ObjectId::new(1, 0);
-        assert_ne!(
+        // §7.6.3.2 steps (b) to (d) on a 16-byte key of 0x09 and object 1 generation 0: the
+        // input is the key, then 0x01 0x00 0x00 and 0x00 0x00, then (AES only) "sAlT", and
+        // n + 5 is 21, so the cap of 16 bytes takes the whole digest. The two digests were
+        // computed outside the program with MD5.
+        assert_eq!(
             encryption.object_key(Method::AesV2, id),
-            encryption.object_key(Method::Rc4, id)
+            [
+                0x07, 0x1c, 0x5b, 0xf4, 0xfe, 0x19, 0x1b, 0xf1, 0x14, 0xc8, 0x72, 0x5f, 0x38, 0xd4,
+                0x58, 0xb8
+            ]
+        );
+        assert_eq!(
+            encryption.object_key(Method::Rc4, id),
+            [
+                0x30, 0x64, 0x7e, 0xc0, 0x8c, 0x09, 0x95, 0x67, 0x58, 0xc5, 0x6c, 0xb6, 0x0b, 0x82,
+                0xd1, 0x7d
+            ]
         );
         // Algorithm 1.A "does not modify the file encryption key at all".
         assert_eq!(encryption.object_key(Method::AesV3, id), vec![9; 16]);

@@ -125,8 +125,9 @@ impl Document {
     ///
     /// **The chain is walked, not only its newest link**, because §7.5.6 makes the entry
     /// cumulative. The clause's sentence about it is one Errata Collection 3 rewrote (Issue
-    /// #399, `/State` `Review` `Accepted`), and the amended wording is not quoted here because
-    /// it is not in the published text this tree checks its quotations against: it says that an
+    /// #399, `/State` `Review` `Accepted`), and the amended wording is paraphrased here because
+    /// it is not in the published text this item's quotations are checked against (the tests
+    /// below quote it, naming the erratum, as ADR 3581 asks): it says that an
     /// update's catalog `/Version` *upgrades* the version the document conforms to, considering
     /// the header and any catalog entry already present together, and that the catalog of an
     /// incremental update shall not reduce that version by the entry's value or by its absence.
@@ -331,8 +332,9 @@ mod tests {
         );
     }
 
-    /// §7.5.6: "The catalog of an incremental update shall not reduce the version of the
-    /// document with the value, or absence, of the Version entry." The value half: a second
+    /// ISO 32000-2 §7.5.6 as corrected by pdf-issues #399 (Errata Collection 3, agreed): "The
+    /// catalog of an incremental update shall not reduce the version of the document with the
+    /// value, or absence, of the Version entry." The value half: a second
     /// revision states 1.7 over a first that stated 2.0, and the document is still 2.0.
     #[test]
     fn a_later_update_cannot_reduce_the_version_an_earlier_one_reached() {
@@ -352,7 +354,8 @@ mod tests {
         );
     }
 
-    /// And the direction the entry exists for: §7.5.6's "upgrade the current version of the PDF
+    /// And the direction the entry exists for: §7.5.6 as corrected by pdf-issues #399, which says
+    /// a writer may use the entry to "upgrade the current version of the PDF
     /// specification to which the document conforms", which an update states and the header
     /// cannot, because an append may not rewrite the first line of the file.
     #[test]

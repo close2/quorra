@@ -1,13 +1,19 @@
-//! PDF object model validation, generated from the Arlington PDF Model.
+//! The Arlington PDF Model as static tables: what ISO 32000-2 says each object type holds.
+//!
+//! This crate is a description, and it validates nothing: it answers what the model says about a
+//! type or a key, and a caller that holds a document decides what to do with the answer. Its
+//! consumer is `pdf-archive`'s version survey, which walks a file as the model's typed links
+//! direct and asks each key and name value when it entered PDF; `pdf-model`'s
+//! `integer_entry_census` example reads it too. No document is checked against these tables.
 //!
 //! The Arlington PDF Model (`doc/arlington-pdf-model`, a pinned submodule) describes every
 //! object type in ISO 32000-2 as tab-separated data: permitted keys, their types, whether
 //! they are required, the version each appeared in, and how object types link together.
 //!
-//! `build.rs` turns that data into `static` Rust tables. Hand-writing conformance checks
-//! for the whole object model would mean thousands of conditionals no reviewer could audit
-//! against the specification; generated tables keep conformance reviewable as *data*. See
-//! `doc/adr/0003-arlington-generated-validation.md`.
+//! `build.rs` turns that data into `static` Rust tables. Hand-writing the object model would
+//! mean thousands of entries no reviewer could audit against the specification; generated
+//! tables keep it reviewable as *data*. See `doc/adr/0003-arlington-generated-validation.md`,
+//! whose title names the use the tables were built for, and ADR 9216 for what they are today.
 //!
 //! # Startup cost is zero
 //!

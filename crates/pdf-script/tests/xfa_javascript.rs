@@ -486,6 +486,50 @@ fn a_rejections_reason_is_cut_as_a_thrown_values_text_is() {
     );
 }
 
+/// XFA 3.3 page 107: a relative reference is for "the methods of the $xfa object or the current
+/// container (which is accessible as the this object)", and any other node's method takes page 90's
+/// basic references, a path down from it. So `this.resolveNode` searches as `xfa.resolveNode` does,
+/// and a container the script was handed reads within itself (ADR 9217).
+#[test]
+fn the_current_containers_resolve_node_searches_as_xfas_does() {
+    let (mut realm, host) = (realm(), Receipt::new());
+    for (script, expected, why) in [
+        (
+            "this.resolveNode('Units').rawValue",
+            5.0,
+            "Units is Total's sibling, which page 114's search finds from Total",
+        ),
+        (
+            "this.resolveNodes('Units').length",
+            1.0,
+            "the list holds the one container the search finds, not an empty list of Total's \
+             children",
+        ),
+        (
+            "this.resolveNode('Units') === xfa.resolveNode('Units') ? 1 : 0",
+            1.0,
+            "the current container's method and xfa's name the same container",
+        ),
+        (
+            "xfa.resolveNode('Detail').resolveNode('Units') === null ? 1 : 0",
+            1.0,
+            "Detail is not the current container: its method reads Detail's children, and it has \
+             no Units",
+        ),
+        (
+            "xfa.resolveNode('Detail').resolveNodes('Row[*]').length",
+            2.0,
+            "a basic reference from Detail names its two rows (page 91's [*])",
+        ),
+    ] {
+        assert_eq!(
+            run(&mut realm, &host, script).outcome,
+            Ok(Scalar::Number(expected)),
+            "{script}: {why}"
+        );
+    }
+}
+
 /// Page 413: "this.y can be referred to simply as y". The members the realm offers on `this` are
 /// reached by their names alone, read and assigned as `this.<name>` is, ahead of a container
 /// SOM's search would find by that name (ADR 8006).
@@ -504,11 +548,12 @@ fn a_naked_member_of_the_current_container_is_its_own() {
         run(
             &mut realm,
             &host,
-            "resolveNodes('$').length + (resolveNode('Units') === null)"
+            "resolveNodes('$').length + resolveNode('Units').rawValue"
         )
         .outcome,
-        Ok(Scalar::Number(2.0)),
-        "resolveNode from Total, which has no child called Units"
+        Ok(Scalar::Number(6.0)),
+        "the naked resolveNode is this.resolveNode, which searches from Total and finds its \
+         sibling Units (page 107)"
     );
     assert_eq!(
         run(&mut realm, &host, "rawValue = 7; rawValue").outcome,

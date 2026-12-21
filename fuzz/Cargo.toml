@@ -44,6 +44,10 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 pdf-syntax = { path = "../crates/pdf-syntax" }
 pdf-font = { path = "../crates/pdf-font" }
+# ICC.1's profile reader, which `icc` fuzzes; and `skrifa`'s outline pen, which `type1_program`
+# draws a Type 1 glyph into (the version the workspace lock pins).
+pdf-colour = { path = "../crates/pdf-colour" }
+skrifa = "0.47.0"
 pdf-model = { path = "../crates/pdf-model" }
 # The `cms`, `x509` and `revocation` targets fuzz §12.8's ASN.1, its four signature families and
 # §12.8.4's revocation material, which left `pdf-model` for their own crate in the thousandth
@@ -619,6 +623,48 @@ bench = false
 [[bin]]
 name = "xfa_gif"
 path = "fuzz_targets/xfa_gif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filters"
+path = "fuzz_targets/filters.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icc"
+path = "fuzz_targets/icc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "type1_program"
+path = "fuzz_targets/type1_program.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_collection"
+path = "fuzz_targets/font_collection.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iso_8601"
+path = "fuzz_targets/iso_8601.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "geospatial_wkt"
+path = "fuzz_targets/geospatial_wkt.rs"
 test = false
 doc = false
 bench = false

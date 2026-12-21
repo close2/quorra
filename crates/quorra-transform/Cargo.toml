@@ -32,6 +32,11 @@ rayon.workspace = true
 render-cpu.workspace = true
 thiserror.workspace = true
 
+# `O_NOFOLLOW` and `O_NONBLOCK` for the one read beside the document, made of a descriptor opened
+# without following a link (ADR 9220): flag values, which are constants.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 # The tests that start the program read what it wrote with the readers, and `tests/verbs.rs` holds
 # `render`'s pages to the oracle backend's raster byte for byte (`pdf-transform/tests/support`, which

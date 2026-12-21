@@ -1,6 +1,6 @@
 [package]
 name = "pdf-spec"
-description = "PDF object model validation, generated from the Arlington PDF Model."
+description = "The Arlington PDF Model as static tables: object types, keys, value types, links and versions."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

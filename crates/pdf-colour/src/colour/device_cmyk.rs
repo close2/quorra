@@ -83,15 +83,24 @@ pub(super) fn channel(value: f32) -> f32 {
 /// startup rule keeps out. Between the corners the interpolation is this module's own, below, and
 /// not the profile's grid, so only the sixteen corners are the press's.
 ///
-/// # And the crude answer was measured rather than dismissed
+/// # Why the table and not §10.4.2.5's formula: the clauses decide, the oracle only corroborates
 ///
-/// §10.4.2.5's formula is off by up to 129 of 255 at these corners and renders process
-/// magenta as `#FF00FF`, a colour no ink produces — which is the difference between an answer
-/// about subtractive ink and one about additive light. That is an argument; the measurement
-/// is the evidence. Over the whole oracle, switching these corners for §10.4.2.5's formula moves
-/// **1034 agreeing and 47 contradicted pages to 1032 and 49** (ADR 7085).
-/// So the standard's own lower branch is worse here than its higher one, which is what
-/// §10.4.2.1 says to expect of it.
+/// The choice is made by the standard's own ranking. §10.4.2.1 offers §10.4.2.5's formula to "a
+/// less-capable PDF processor" and calls what it produces "crude approximations of the original
+/// colours", and says a processor that has the ICC route "should always follow the provisions and
+/// recommendations provided in 10.3". This processor has that route (`crate::icc`), §10.3.2 asks
+/// it to remap a device space into a CIE-based one, and its NOTE leaves the assumed source to the
+/// processor. So the table is the higher branch of a ranking the clauses state, and the formula
+/// is the lower one, kept in the standard for processors that cannot do better. The formula also
+/// answers a different question from the table's: it is additive, off by up to 129 of 255 at
+/// these corners, and renders process magenta as `#FF00FF`, a colour no ink produces, where
+/// §8.6.4.4's components are "concentrations" of subtractive process colourants.
+///
+/// None of that rests on a count. The oracle agrees, which is corroboration of the reading and
+/// not its criterion: over the whole oracle, switching these corners for §10.4.2.5's formula
+/// moves 1034 agreeing and 47 contradicted pages to 1032 and 49 (ADR 7085), a difference of two
+/// pages that would not have decided anything had it gone the other way. ADR 9215 records the
+/// choice by clause.
 #[rustfmt::skip]
 pub(super) const CMYK_CORNERS: [[u8; 3]; 16] = [
     //  R    G    B      c m y k

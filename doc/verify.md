@@ -1152,6 +1152,43 @@ cd fuzz && cargo +nightly fuzz run type1_conformance -- -max_total_time=600 -rss
   # the verdict is a function of the bytes, at most `MOST_DEPARTURES` listed and the rest counted,
   # and every departure located inside the program. Seeded by `fuzz/seeds.sh` with `type1_write`'s
   # recipe, whose two request bytes this target reads as the division it judges.
+cd fuzz && cargo +nightly fuzz run filters     -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
+  # §7.4's general-purpose filters, the decoders of every stream's bytes (review 2307, S13):
+  # `FlateDecode`, `LZWDecode` under both `/EarlyChange` values, `ASCIIHexDecode`, `ASCII85Decode`
+  # and `RunLengthDecode`, whole and through the resumable `Pump`, under a budget of a mebibyte
+  # in place of the product's gibibyte, and §7.4.4.4's predictors over what they decoded. No decode
+  # passes the budget, a predictor adds no byte, and where both routes reach the filter's end they
+  # emit the same bytes. Seeded by `fuzz/seeds.sh` through `fuzz/seed_decoders.py`, each filter's
+  # encoding of five payloads under six predictor parameter sets.
+cd fuzz && cargo +nightly fuzz run icc         -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
+  # §8.6.5.5's `ICCBased` stream read as ICC.1:2022 (review 2307, S13): the tag table, curves,
+  # matrices and look-up tables a profile states, then a colour converted through each intent. The
+  # reading is a function of the bytes, a profile is parsed only where the identification reader
+  # reads one, and a converted colour is finite and in range. Seeded by `fuzz/seeds.sh` with the
+  # profiles under `data/icc`, behind the five bytes that choose the intent and the colour.
+cd fuzz && cargo +nightly fuzz run type1_program -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
+  # `pdf_font::type1::Program`, the reader that serves a glyph's outline and advance from an
+  # embedded Type 1 program (§9.9; review 2307, S13): parsing is a function of the bytes, the units
+  # per em are positive where stated, and each of the first sixteen glyphs is drawn and measured
+  # or refused. Seeded by `fuzz/seeds.sh` with `type1_write`'s recipe, whose two request bytes
+  # this target skips.
+cd fuzz && cargo +nightly fuzz run font_collection -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
+  # The extraction of one face from a TrueType Collection (review 2307, S13), by index, by name and
+  # as the first face: an answer is a standalone program and never a `ttcf` collection, the named
+  # route agrees with the choice of that name, and the answer is a function of the bytes. Seeded by
+  # `fuzz/seeds.sh` through `fuzz/seed_decoders.py` with the fonts under `/usr/share/fonts`, each
+  # wrapped as a collection's one face where it is not one.
+cd fuzz && cargo +nightly fuzz run iso_8601    -- -max_total_time=600 -rss_limit_mb=2048 -timeout=10
+  # The reader of ISO 8601's date and time representations behind the PDF/A validator's date
+  # findings (review 2307, S13): the reading is a function of the text and an admitted form prints
+  # as a bounded notation. Seeded by `fuzz/seeds.sh` through `fuzz/seed_decoders.py` with every
+  # representation the draft's clause 4 admits and the near misses it refuses by name.
+cd fuzz && cargo +nightly fuzz run geospatial_wkt -- -max_total_time=600 -rss_limit_mb=2048 -timeout=10
+  # ISO 19162's Well Known Text, a coordinate system dictionary's `/WKT` (§12.10.2; review 2307,
+  # S13): the tree is a function of the string and a system is read only from a string that parses.
+  # Seeded by `fuzz/seeds.sh` through `fuzz/seed_decoders.py` with geographic and projected systems
+  # in the older and the 2019 keywords, and strings that nest, truncate or mismatch their
+  # delimiters.
 cd fuzz && cargo +nightly fuzz run sfnt_conformance -- -max_total_time=600 -rss_limit_mb=2048 -timeout=10
   # The reader that holds a TrueType or OpenType program to the sfnt format (ADR 7429): the verdict
   # is a function of the bytes, at most `MOST_DEPARTURES` listed and the rest counted, every

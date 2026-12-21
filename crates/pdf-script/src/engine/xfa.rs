@@ -140,6 +140,9 @@ struct Run {
     /// The container the run's script is the script of, whose members a naked name reaches
     /// (page 413).
     here: u32,
+    /// The object the global code's `this` is, whose prototype is the container `here`: a method
+    /// reached as `this.resolveNode(...)` is called with it as its `this` (page 415).
+    global_this: JsObject,
     /// The object handed out for each container.
     nodes: RefCell<BTreeMap<u32, JsObject>>,
     /// The container each container object and its proxy's target are, by the object's identity.
@@ -235,6 +238,7 @@ impl FormRealm {
         self.context.insert_data(Run {
             host,
             here,
+            global_this: self.this.clone(),
             names: RefCell::new(BTreeMap::new()),
             nodes: RefCell::new(BTreeMap::new()),
             numbers: RefCell::new(HashMap::new()),
@@ -684,13 +688,15 @@ fn number_of(target: &JsValue, context: &mut Context) -> JsResult<u32> {
 /// A method reached by a naked name (`resolveNode(...)`) is called with the `with` statement's
 /// object as its `this` (ECMA-262's `WithBaseObject`), which is the scope of naked references:
 /// page 413 makes that call `this.resolveNode(...)`, so the scope stands for the current container.
+/// And `this.resolveNode(...)` itself finds the method on the global `this`'s prototype and is
+/// called with the global `this`, which page 415 makes the current container too (ADR 9217).
 fn this_container(this: &JsValue, context: &mut Context) -> JsResult<u32> {
     if let Some(node) = container_of(this, context)? {
         return Ok(node);
     }
-    if this
-        .as_object()
-        .is_some_and(|object| is_global(&object, SCOPE, context))
+    if let Some(object) = this.as_object()
+        && (is_global(&object, SCOPE, context)
+            || JsObject::equals(&object, &run_of(context)?.global_this))
     {
         return Ok(run_of(context)?.here);
     }
@@ -833,12 +839,22 @@ fn xfa_set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsV
     ))
 }
 
-/// What a `resolveNode` or `resolveNodes` call names: from the container it was called on, or from
-/// the script's own for `xfa`'s.
+/// What a `resolveNode` or `resolveNodes` call names: by page 114's search from the script's own
+/// container, for `xfa`'s and for that container's own; from any other container, within it.
+///
+/// XFA 3.3 page 107 gives every node's method the basic object references of page 90 — a path
+/// down from that node — and for the relative references of page 108 says to "use the methods of
+/// the $xfa object or the current container (which is accessible as the this object)". So
+/// `this.resolveNode("Tax")`, and the naked `resolveNode("Tax")` page 413 makes the same call, run
+/// the search `xfa.resolveNode("Tax")` runs, and a container a script was handed reads its own
+/// children (ADR 9217).
 fn resolved(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<Vec<u32>> {
     let from = match this.as_object() {
         Some(object) if this_is_xfa(&object, context) => None,
-        _ => Some(this_container(this, context)?),
+        _ => {
+            let container = this_container(this, context)?;
+            (container != run_of(context)?.here).then_some(container)
+        }
     };
     let text = args
         .first()

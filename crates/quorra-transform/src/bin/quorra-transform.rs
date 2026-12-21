@@ -47,6 +47,8 @@
 //! which is what a script hands over; an interactive prompt that suppresses echo needs a
 //! terminal-mode dependency this tree has not taken, and `doc/todo/57` names it.
 
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};

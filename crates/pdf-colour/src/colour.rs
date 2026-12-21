@@ -1652,12 +1652,34 @@ mod tests {
             );
             assert_eq!(one, level(d50.to_rgb(&neutral)), "{neutral:?}");
         }
-        for chromatic in [[50.0, 40.0, -40.0], [60.0, -30.0, 30.0]] {
-            let one = level(example.to_rgb(&chromatic));
-            let other = level(d50.to_rgb(&chromatic));
-            assert!(
-                one.iter().zip(&other).any(|(x, y)| (x - y).abs() > 1.0),
-                "{chromatic:?} under D65 is {one:?}, and under D50 {other:?}"
+        // Each row is the clause's two stages on that space's white (XYZ as a multiple of
+        // /WhitePoint, §8.6.5.4), ADR 0012's Bradford adaptation onto D50, and the D50-to-sRGB
+        // matrix of `xyz_d50_to_linear_srgb`, recomputed in double precision outside the
+        // program and rounded to a byte: the unrounded levels are 151.54, 94.96, 187.54 and
+        // 158.45, 92.21, 188.17 for L*50, and 107.02, 157.43, 89.96 and 101.01, 158.33, 88.91
+        // for L*60, so none is closer than 0.04 of a level to a rounding boundary and the
+        // bytes are exact rather than within a level.
+        for (chromatic, under_d65, under_d50) in [
+            (
+                [50.0, 40.0, -40.0],
+                [152.0, 95.0, 188.0],
+                [158.0, 92.0, 188.0],
+            ),
+            (
+                [60.0, -30.0, 30.0],
+                [107.0, 157.0, 90.0],
+                [101.0, 158.0, 89.0],
+            ),
+        ] {
+            assert_eq!(
+                level(example.to_rgb(&chromatic)),
+                under_d65,
+                "{chromatic:?} under D65"
+            );
+            assert_eq!(
+                level(d50.to_rgb(&chromatic)),
+                under_d50,
+                "{chromatic:?} under D50"
             );
         }
         assert_eq!(

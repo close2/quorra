@@ -3472,8 +3472,12 @@ mod tests {
     /// draft's clamp at L\* = 50 bounds what a wrongly chosen vertex can do, so taking the
     /// white end as black still maps the profile's white to white and its darkest colour
     /// below zero. What it does instead is darken everything between them — a half-input
-    /// whose relative luminance is 0.55 comes back at 1.225 78 × 0.55 − 0.225 78 = 0.448 4 —
-    /// and that is seventeen levels on the screen.
+    /// whose relative luminance is 0.55 comes back at 1.225 78 × 0.55 − 0.225 78 = 0.448 4,
+    /// which is 178.6 of 255 on the screen where the right vertex gives 187.5: nine levels. The
+    /// right vertex's value is the compensated one: the half-input's Y of 0.55 has the profile's
+    /// own black Y of 0.1 taken out and the span 0.9 divided in, (0.55 − 0.1) / 0.9 = 0.5, which
+    /// the sRGB transfer function writes as 187.5. Without compensation the same input would be
+    /// 195.7, which is eight levels above that and not the quantity asserted.
     #[test]
     #[expect(
         clippy::cast_possible_truncation,
@@ -3509,8 +3513,9 @@ mod tests {
         );
         let (r, g, b) = bytes(profile.to_rgb(&[0.5]));
         assert!(
-            (186..=190).contains(&r) && r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2,
-            "a half-input is the profile's own mid-tone, unstretched, got {r},{g},{b}"
+            (187..=188).contains(&r) && r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2,
+            "a half-input is the compensated mid-tone, 187.5 of 255 (the wrong vertex gives \
+             178.6 and no compensation 195.7), got {r},{g},{b}"
         );
     }
 

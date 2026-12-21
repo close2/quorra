@@ -484,6 +484,10 @@ pub(crate) struct Record {
     pub(crate) rejected: Vec<boa_engine::JsObject>,
     /// How many rejections past [`MAX_REJECTIONS`] were counted and not followed.
     pub(crate) rejections_unfollowed: u32,
+    /// How many guarded `join` and `toLocaleString` calls are under way, one inside another: an
+    /// array's elements are joined by calling each one's own, so this is how deep a value's arrays
+    /// have been followed (ADR 9218).
+    pub(crate) joining: u32,
 }
 
 impl State {

@@ -4833,6 +4833,7 @@ version = "0.1.0"
 dependencies = [
  "confined-transport",
  "inherited-descriptors",
+ "libc",
  "pdf-archive",
  "pdf-archive-convert",
  "pdf-font",
