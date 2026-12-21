@@ -338,6 +338,17 @@ impl Interpreter<'_> {
     ///
     /// Returns the glyph-to-device and the glyph-to-user transforms the painting step places
     /// the glyph by; `position` is §9.7.4.3's position vector `v`.
+    ///
+    /// **Inlined on request, and a measurement is why** (ADR 9246). `show_text` and the refused
+    /// font's readback both call it, and the second caller made it an out-of-line call where
+    /// `show_text` had been its only caller and the compiler folded it in. Out of line, it and the
+    /// four helpers in `readback.rs` marked the same way cost the launch rows' first frames 33 to
+    /// 40 thousand instructions more under callgrind, 1.2 % on `xfa_filled_imm1344e`.
+    #[expect(
+        clippy::inline_always,
+        reason = "measured: out of line, the launch rows' first frames cost up to 1.2% more"
+    )]
+    #[inline(always)]
     fn place_in_text_layer(
         &mut self,
         show: &mut ShowString<'_>,

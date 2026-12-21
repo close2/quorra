@@ -95,6 +95,13 @@ impl Interpreter<'_> {
     /// One show string lies wholly inside or wholly outside a hidden section, since no
     /// marked-content operator can open or close inside it, so the presence asked here is every
     /// piece's.
+    ///
+    /// Inlined on request for [`Self::place_in_text_layer`]'s measured reason (ADR 9246).
+    #[expect(
+        clippy::inline_always,
+        reason = "measured: out of line, the launch rows' first frames cost up to 1.2% more"
+    )]
+    #[inline(always)]
     pub(super) fn append_reversed(&mut self, pieces: &[String], quads: Vec<[f32; 8]>) {
         let presence = Presence::of(self.is_hidden());
         for (piece, quad) in pieces.iter().zip(quads).rev() {
@@ -119,6 +126,13 @@ impl Interpreter<'_> {
     /// not the page's text* — a code inside a Type 3 glyph description, below. That is a
     /// different thing from [`Readback::Nothing`], which is a code the page showed and §9.10.2
     /// could not name, and the caller counts only the second.
+    ///
+    /// Inlined on request for [`Self::place_in_text_layer`]'s measured reason (ADR 9246).
+    #[expect(
+        clippy::inline_always,
+        reason = "measured: out of line, the launch rows' first frames cost up to 1.2% more"
+    )]
+    #[inline(always)]
     pub(super) fn read_back(
         &mut self,
         font: &Font,
@@ -183,6 +197,13 @@ impl Interpreter<'_> {
     /// and is read with [`NOMINAL_SPACE_EM`]. Asked of such a font as a one-byte code, the advance
     /// would be whatever CID the partial code fell to, usually CID 0's `/DW` of a whole em, and
     /// every word gap under half an em would have read as kerning.
+    ///
+    /// Inlined on request for [`Self::place_in_text_layer`]'s measured reason (ADR 9246).
+    #[expect(
+        clippy::inline_always,
+        reason = "measured: out of line, the launch rows' first frames cost up to 1.2% more"
+    )]
+    #[inline(always)]
     pub(super) fn space(font: &Font, size: f32) -> f32 {
         // One decode of one byte per show operator: the font's code map is what knows whether
         // the byte is a whole code, and the show already decodes its own string the same way.
@@ -269,6 +290,13 @@ impl Interpreter<'_> {
     /// width, a mark on its neighbour, states no gap; and inside a `/ReversedChars` sequence a
     /// break is stated by the producer (§14.8.2.5.3's example writes it into the strings), so
     /// none is inferred.
+    ///
+    /// Inlined on request for [`Self::place_in_text_layer`]'s measured reason (ADR 9246).
+    #[expect(
+        clippy::inline_always,
+        reason = "measured: out of line, the launch rows' first frames cost up to 1.2% more"
+    )]
+    #[inline(always)]
     pub(super) fn separate_text(
         &mut self,
         font: &Font,
