@@ -169,6 +169,27 @@ fn an_issuing_distribution_point_states_its_scope() {
     );
 }
 
+/// X.690 clause 11.2.1: "Each unused bit in the final octet of the encoding of a bit string value
+/// shall be set to zero." `onlySomeReasons` `03 02 01 03` states one unused bit and sets it: that
+/// padding bit stands where privilegeWithdrawn (7) would, so read whole the partition would look
+/// wider than certificateHold (6) alone. It is refused under the rule's name, and the same octets
+/// with the padding clear are read.
+#[test]
+fn a_reason_set_in_the_unused_bits_is_refused_by_name() {
+    assert_eq!(
+        issuing_distribution_point(&[0x30, 0x04, 0x83, 0x02, 0x01, 0x03]),
+        Err(X509Error::NotDistinguished(
+            crate::der::NotCanonical::BitStringUnusedBitSet
+        )),
+    );
+    let scope = issuing_distribution_point(&[0x30, 0x04, 0x83, 0x02, 0x01, 0x02])
+        .expect("the padding is clear");
+    assert_eq!(
+        scope.only_some_reasons,
+        Some(ReasonFlags::from_bits(1 << 6))
+    );
+}
+
 /// Section 5.3.3's `certificateIssuer` names the entry's authority, and a list of names past the
 /// bound is refused rather than cut: the name cut off could be the one the entry is attributed by.
 #[test]

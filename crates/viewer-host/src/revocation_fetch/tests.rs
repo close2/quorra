@@ -11,6 +11,7 @@ fn locations() -> RevocationLocations {
             "http://ocsp.example.test/responder/MEMw".to_owned(),
         ],
         beyond: 0,
+        from_unverified_lists: 0,
     }
 }
 
@@ -69,6 +70,46 @@ fn every_location_is_fetched_once_and_at_most_sixteen_at_a_time() {
         !question.reasons.contains(named[16]),
         "{}",
         question.reasons
+    );
+}
+
+/// Review 2468's S05: a location an indirect list's `authorityInfoAccess` names (RFC 5280 section
+/// 5.2.7) is fetched, but no certificate named it and nothing has verified the list, so the
+/// question does not say the certificates name it. Planted: with `from_unverified_lists` left at
+/// zero, the question credits the certificates with the list's location.
+#[test]
+fn a_location_only_an_unverified_list_names_is_not_credited_to_the_certificates() {
+    let signer = "http://ca.example.test/list-signer.cer";
+    let mut carried = wanted(0, &["http://crl.example.test/root.crl"]);
+    carried.certificates = vec![signer.to_owned()];
+    let both = RevocationLocations::of(&[carried]);
+    assert_eq!(both.urls.len(), 3);
+    assert_eq!(both.from_unverified_lists, 1);
+    let Sending::Ask(question) = may_fetch_revocation(&both, Submissions::Ask) else {
+        panic!("ask puts the question");
+    };
+    assert!(
+        question
+            .reasons
+            .contains("and revocation lists it carries, name 3 location(s)")
+            && question.reasons.contains(
+                "1 of them no certificate names: each is named by a revocation list whose signer \
+                 nothing has verified"
+            ),
+        "{}",
+        question.reasons
+    );
+
+    let Sending::Ask(plain) = may_fetch_revocation(&locations(), Submissions::Ask) else {
+        panic!("ask puts the question");
+    };
+    assert!(
+        plain
+            .reasons
+            .starts_with("The certificates of this document's signers name 2 location(s)")
+            && !plain.reasons.contains("no certificate names"),
+        "{}",
+        plain.reasons
     );
 }
 

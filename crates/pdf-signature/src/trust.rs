@@ -634,6 +634,11 @@ struct AnchorRevocation {
 /// version 3 certification authority whose key usage permits signing certificates, current at the
 /// instant asked about. The first such certificate is asked; with none, or with no material, the
 /// status is [`Revocation::NotChecked`] and a reader is told which of the two it was.
+///
+/// Only the key binding is verified: the issuer certificate's validity, `cA` and key usage are its
+/// own claims and serve to narrow, and its own path and status are not asked, because section
+/// 6.3.3 (f) wants a list's issuer to reach the target's anchor and no path ends at an end entity.
+/// The notes say that limit wherever a status came this way (ADR 9238).
 fn anchor_revocation(
     target: &Certificate<'_>,
     others: &[Certificate<'_>],

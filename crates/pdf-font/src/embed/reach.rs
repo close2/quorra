@@ -340,10 +340,11 @@ impl<'a> Reached<'a> {
                     if let Flow::Ended = flow {
                         // Section 4.7 ends the glyph here; the dependency's interpreter returns to
                         // this caller and runs what follows the call, so bytes there are drawn by
-                        // it and by no reading of the note. A lone `return` is the one tail that
-                        // changes nothing (2345-T04).
+                        // it and by no reading of the note (2345-T04). A tail that opens with
+                        // `return` or `endchar` stops this run before it draws, and a caller above
+                        // is asked of its own tail the same way (2471-M03).
                         let rest = code.get(at..).unwrap_or_default();
-                        if !rest.is_empty() && rest != [11] {
+                        if !matches!(rest.first(), None | Some(11 | 14)) {
                             self.defect.get_or_insert(Defect::EndcharInsideCall);
                         }
                         return Ok(Flow::Ended);
@@ -536,6 +537,31 @@ mod tests {
         let global: Vec<&[u8]> = global.iter().map(Vec::as_slice).collect();
         let local: Vec<&[u8]> = Vec::new();
         Reached::new(&global, &local).walk(&[32, 29, 14])
+    }
+
+    /// Review 2471-M03: after a subroutine's `endchar` the dependency's interpreter runs the
+    /// caller's tail, so a tail that draws is T04's defect; one that opens with `endchar` or
+    /// `return` stops before it draws and is none. Global subroutine 0 is `endchar`, called by
+    /// its biased number `-107` (byte 32).
+    #[test]
+    fn a_tail_after_an_ending_subroutine_is_a_defect_only_where_it_draws() {
+        use crate::upstream_defect::Defect;
+        let ending: &[u8] = &[14];
+        let global: Vec<&[u8]> = vec![ending];
+        let local: Vec<&[u8]> = Vec::new();
+        let defect = |charstring: &[u8]| {
+            let mut reached = Reached::for_defects(&global, &local);
+            reached.walk(charstring);
+            reached.defect
+        };
+        assert_eq!(defect(&[32, 29]), None, "no tail");
+        assert_eq!(defect(&[32, 29, 11]), None, "a lone return");
+        assert_eq!(defect(&[32, 29, 14]), None, "a tail of endchar alone");
+        // `100 100 rmoveto 50 hlineto endchar`, the reproducer's drawn tail.
+        assert_eq!(
+            defect(&[32, 29, 239, 239, 21, 189, 6, 14]),
+            Some(Defect::EndcharInsideCall)
+        );
     }
 
     #[test]

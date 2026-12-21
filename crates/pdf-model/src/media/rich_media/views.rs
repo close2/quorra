@@ -182,7 +182,16 @@ pub(super) fn view(
             views.iter().filter_map(Object::as_reference).collect()
         });
     let mut notes = Vec::new();
-    let named = activation.and_then(|activation| activation.get("View"));
+    // ISO 32000-2 §7.3.10: "An indirect reference to an undefined object shall not be
+    // considered an error by a PDF processor; it shall be treated as a reference to the null
+    // object." A /View naming no object is therefore the null /View, and the first of /Views is
+    // taken exactly as for an absent one.
+    let named = activation
+        .and_then(|activation| activation.get("View"))
+        .filter(|named| match named {
+            Object::Reference(id) => !matches!(document.get(*id), Object::Null),
+            _ => true,
+        });
     let (reference, object) = match named {
         Some(Object::Reference(id)) => {
             if !views.contains(id) {
@@ -378,6 +387,7 @@ mod tests {
              /BitsPerComponent 8 /Length 1 >>\nstream\n\u{0}\nendstream",
             "<< /Type /RichMediaInstance /Subtype /Video >>",
             "<< /Length 1 >>\nstream\n\u{0}\nendstream",
+            "<< /View 99 0 R >>",
         ]);
         let activation = dictionary(&doc, 2);
         let content = dictionary(&doc, 3);
@@ -407,6 +417,10 @@ mod tests {
         let first = view(&doc, None, &content, false).expect("the first view is the default");
         assert_eq!(first.snapshot, None);
         assert!(first.notes[0].contains("is not a stream holding an image XObject"));
+        // §7.3.10: a /View naming an object the file does not define is the null /View, so the
+        // first of /Views is taken and nothing is said of the reference (review 2467-L02).
+        let undefined = dictionary(&doc, 9);
+        assert_eq!(view(&doc, Some(&undefined), &content, false), Some(first));
         let none = document(&["<< /Type /Catalog >>", "<< >>"]);
         assert_eq!(view(&none, None, &dictionary(&none, 2), false), None);
     }

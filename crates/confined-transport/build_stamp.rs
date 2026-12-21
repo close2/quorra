@@ -10,14 +10,17 @@
 //! changes with the sources can tell them apart.
 //!
 //! **What it covers**: every `.rs` file of the crate's own `src`, where its encoders and
-//! decoders and both its ends are, and of `confined-transport`'s `src`, the framing under every
-//! protocol — and, through `emit_with`, of a sibling crate that holds one end of the pipe (ADR
-//! 5829). A comment edited in any of them changes the stamp too, which costs one rebuild of the
-//! worker beside the host and is the price of not asking a person to decide which edits change
-//! a wire. **What it does not cover**: the compiler and the profile, as in ADR 0458, and the
-//! crates whose types a protocol carries, whose changes reach the wire only through an edit to
-//! its encoders. **It is not a security control**: a subverted worker can send any stamp; what
-//! it detects is a stale binary.
+//! decoders and both its ends are; of `confined-transport`'s `src`, the framing under every
+//! protocol; and `pdf-font`'s `provider.rs`, whose face-request encoding that framing carries on
+//! every pipe — and, through `emit_with`, of a sibling crate that holds one end of the pipe (ADR
+//! 5829) or of one file in another crate that holds an encoding the protocol carries whole, as
+//! `pdf-script`'s `wire.rs` is to the script worker's (ADR 9239). A comment edited in any of them
+//! changes the stamp too, which costs one rebuild of the worker beside the host and is the price
+//! of not asking a person to decide which edits change a wire. **What it does not cover**: the
+//! compiler and the profile, as in ADR 0458, and the crates whose types a protocol carries
+//! through an encoder named above, whose changes reach the wire only through an edit to that
+//! encoder. **It is not a security control**: a subverted worker can send any stamp; what it
+//! detects is a stale binary.
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +42,11 @@ fn fold(mut hash: u64, bytes: &[u8]) -> u64 {
 /// Every `.rs` file under `root`, sorted, so that the stamp does not depend on the order a
 /// filesystem lists a directory in.
 fn sources(root: &Path) -> Result<Vec<PathBuf>, String> {
+    // A root that is one file is that file: an encoding held in a crate whose other sources the
+    // protocol does not carry.
+    if root.is_file() {
+        return Ok(vec![root.to_path_buf()]);
+    }
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -70,32 +78,56 @@ pub(crate) fn emit(manifest: &Path) -> Result<(), String> {
     emit_with(manifest, &[])
 }
 
-/// As [`emit`], and over the `src` of each sibling crate `also` names as well: where one end of
-/// the pipe lives in a crate above the one whose protocol it speaks — `quorra-transform`'s worker
-/// over `pdf-transform::confined` — that end's sources are as much the build as the encoders are
-/// (ADR 5829). The crate's own two roots go in first and under the same names, so a crate that
-/// names no sibling has the stamp it had.
+/// As [`emit`], and over each entry of `also` as well: a bare name is a sibling crate whose `src`
+/// holds one end of the pipe — `quorra-transform`'s worker over `pdf-transform::confined` (ADR
+/// 5829) — and a path ending in `.rs`, relative to the crates' directory, is one file of another
+/// crate whose encoding the protocol carries whole — `pdf-script/src/wire.rs` for the script
+/// worker's (ADR 9239). The crate's own roots go in first and under the same names, so the entries
+/// add to the stamp a crate has without them.
 ///
 /// # Errors
 ///
 /// As [`emit`]'s.
 pub(crate) fn emit_with(manifest: &Path, also: &[&str]) -> Result<(), String> {
+    let (hash, roots) = stamp(manifest, also)?;
+    for root in roots {
+        println!("cargo::rerun-if-changed={}", root.display());
+    }
+    println!("cargo::rustc-env=CONFINED_BUILD={hash:016x}");
+    Ok(())
+}
+
+/// The stamp of the crate at `manifest` with `also`'s entries, as [`emit_with`] reads them, and
+/// every root it read, for a build script to be run again when one changes.
+///
+/// # Errors
+///
+/// As [`emit`]'s.
+pub(crate) fn stamp(manifest: &Path, also: &[&str]) -> Result<(u64, Vec<PathBuf>), String> {
+    let crates = manifest.join("..");
     let mut roots = vec![
         ("src".to_owned(), manifest.join("src")),
         (
             "confined-transport/src".to_owned(),
-            manifest.join("../confined-transport/src"),
+            crates.join("confined-transport/src"),
+        ),
+        (
+            "pdf-font/src/provider.rs".to_owned(),
+            crates.join("pdf-font/src/provider.rs"),
         ),
     ];
-    roots.extend(also.iter().map(|sibling| {
-        (
-            format!("{sibling}/src"),
-            manifest.join("..").join(sibling).join("src"),
-        )
+    roots.extend(also.iter().map(|entry| {
+        if Path::new(entry)
+            .extension()
+            .is_some_and(|suffix| suffix == "rs")
+        {
+            ((*entry).to_owned(), crates.join(entry))
+        } else {
+            (format!("{entry}/src"), crates.join(entry).join("src"))
+        }
     }));
     let mut hash = FNV_OFFSET;
     for (name, root) in &roots {
-        println!("cargo::rerun-if-changed={}", root.display());
         let files = sources(root)?;
         if files.is_empty() {
             return Err(format!("{} holds no Rust source", root.display()));
@@ -112,6 +144,5 @@ pub(crate) fn emit_with(manifest: &Path, also: &[&str]) -> Result<(), String> {
             hash = fold(hash, &bytes);
         }
     }
-    println!("cargo::rustc-env=CONFINED_BUILD={hash:016x}");
-    Ok(())
+    Ok((hash, roots.into_iter().map(|(_, root)| root).collect()))
 }

@@ -1027,7 +1027,6 @@ fn asset_type(data: &Data, video: bool) -> Option<(String, bool)> {
     Some((kind.to_owned(), true))
 }
 
-/// Whether `annotation` is Table 333's `RichMedia` annotation.
 /// The view a rich media annotation's activation invokes — Table 335's `/View`, else the first of
 /// Table 341's `/Views` — read for the configuration activation loads (ADR 3881);
 /// `None` for an annotation of another subtype, with no content, or stating no view.
@@ -1044,6 +1043,7 @@ pub fn invoked_view(document: &Document, annotation: &Dictionary) -> Option<View
     views::view(document, activation.as_ref(), content.as_dict()?, three_d)
 }
 
+/// Whether `annotation` is Table 333's `RichMedia` annotation.
 fn is_rich_media(document: &Document, annotation: &Dictionary) -> bool {
     document
         .get_key(annotation, "Subtype")

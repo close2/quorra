@@ -207,11 +207,14 @@ impl<'f> Walk<'f> {
                     let subr = subr.ok_or(Stop)?;
                     if let Flow::Ended = self.run(subr, depth.saturating_add(1))? {
                         // The format ends the glyph at `endchar` wherever it runs; the interpreter
-                        // returns to this caller and runs what follows the call. A lone `return`
-                        // is the one tail that changes nothing (2345-T04).
+                        // returns to this caller and runs what follows the call (2345-T04). A
+                        // tail that opens with `return` or `endchar` stops this run before it
+                        // draws, and a caller above is asked of its own tail the same way
+                        // (2471-M03).
                         // not a repair: `at` is never past the end, so the slice always exists.
                         let rest = code.get(at..).unwrap_or_default();
-                        if !rest.is_empty() && rest != [11] {
+                        let tail = rest.first().copied().map(u16::from);
+                        if !matches!(tail, None | Some(RETURN | ENDCHAR)) {
                             self.found(Defect::EndcharInsideCall);
                         }
                         return Ok(Flow::Ended);
@@ -371,7 +374,33 @@ const SETCURRENTPOINT: u16 = 0x0c21;
 mod tests {
     use skrifa::raw::ps::type1::Type1Font;
 
-    use super::{EVALUATOR_STACK, Walk};
+    use super::{EVALUATOR_STACK, Walk, defect};
+    use crate::cff::ProgramBudget;
+    use crate::upstream_defect::Defect;
+
+    /// Review 2471-M03: `Subrs 0` is `closepath endchar`; after it the interpreter runs the
+    /// caller's tail, so a tail that draws is T04's defect and one that opens with `endchar` or
+    /// `return` is none.
+    #[test]
+    fn a_tail_after_an_ending_subroutine_is_a_defect_only_where_it_draws() {
+        let data =
+            crate::type1::tests::program_with(&[(".notdef", &[139, 139, 13, 14])], &[vec![9, 14]]);
+        let font = Type1Font::new(&data).expect("the fixture parses");
+        // `0 600 hsbw 0 0 rmoveto 100 0 rlineto 0 callsubr`, then the tail.
+        let glyph = |tail: &[u8]| {
+            let mut charstring = vec![139, 248, 236, 13, 139, 139, 21, 239, 139, 5, 139, 10];
+            charstring.extend_from_slice(tail);
+            defect(&charstring, &font, &mut ProgramBudget::new())
+        };
+        assert_eq!(glyph(&[]), None, "no tail");
+        assert_eq!(glyph(&[11]), None, "a lone return");
+        assert_eq!(glyph(&[14]), None, "a tail of endchar alone");
+        // `0 100 rlineto closepath endchar`, the reproducer's drawn tail.
+        assert_eq!(
+            glyph(&[139, 239, 5, 9, 14]),
+            Some(Defect::EndcharInsideCall)
+        );
+    }
 
     /// Review 2492's U12: a charstring of a hundred thousand operands and a `callsubr` is held
     /// only as far as the evaluator's stack, where the walk stops as the evaluator does, rather

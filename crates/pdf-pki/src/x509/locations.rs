@@ -16,7 +16,7 @@
 //! [`MAX_LOCATIONS`] for the same reason: the remainder are more places to ask, not a part of an
 //! answer, and a certificate naming hundreds of them asks this program for nothing it owes.
 
-use crate::der::{OBJECT_IDENTIFIER, Reader, SEQUENCE, Value};
+use crate::der::{OBJECT_IDENTIFIER, Reader, SEQUENCE, Value, bit_string_departure};
 
 use super::X509Error;
 
@@ -157,6 +157,11 @@ impl ReasonFlags {
             .ok_or(X509Error::MalformedLocations)?;
         if unused > 7 || (octets.is_empty() && unused != 0) {
             return Err(X509Error::MalformedLocations);
+        }
+        // X.690 clause 11.2.1: "Each unused bit in the final octet of the encoding of a bit string
+        // value shall be set to zero." Read whole, a set padding bit would count as a reason.
+        if let Some(departure) = bit_string_departure(contents) {
+            return Err(X509Error::NotDistinguished(departure));
         }
         // The first two octets hold bits 0 to 15, most significant first; reversing the word puts
         // bit `n` of the string at bit `n` of the number. Bits past 15 name no reason.

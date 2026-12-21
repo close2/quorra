@@ -36,8 +36,8 @@ use pdf_signature::revocation::wanted::Wanted;
 /// is no longer asked, so the next request reaches the ones after them.
 pub const MOST_REVOCATION_FETCHES: usize = 16;
 
-/// The locations one request fetches, and how many more the certificates named past
-/// [`MOST_REVOCATION_FETCHES`].
+/// The locations one request fetches, how many more were named past [`MOST_REVOCATION_FETCHES`],
+/// and how many of them only an unverified list names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RevocationLocations {
     /// Each location once, in the order the certificates name them: CRLs before responders
@@ -45,6 +45,10 @@ pub struct RevocationLocations {
     pub urls: Vec<String>,
     /// The distinct locations past the bound, which this request does not fetch.
     pub beyond: usize,
+    /// How many of [`Self::urls`] no certificate names: each is the `id-ad-caIssuers` location of
+    /// an indirect list the document carries whose signer nothing has validated (RFC 5280 section
+    /// 5.2.7, ADR 4247), so the question says who named it rather than crediting the certificates.
+    pub from_unverified_lists: usize,
 }
 
 impl RevocationLocations {
@@ -61,9 +65,19 @@ impl RevocationLocations {
         }
         let beyond = distinct.len().saturating_sub(MOST_REVOCATION_FETCHES);
         distinct.truncate(MOST_REVOCATION_FETCHES);
+        let named_by_a_certificate = |url: &String| {
+            wanted
+                .iter()
+                .any(|one| one.crls.contains(url) || one.ocsp.contains(url))
+        };
+        let from_unverified_lists = distinct
+            .iter()
+            .filter(|url| !named_by_a_certificate(url))
+            .count();
         Self {
             urls: distinct,
             beyond,
+            from_unverified_lists,
         }
     }
 
@@ -126,8 +140,9 @@ pub fn may_fetch_revocation(locations: &RevocationLocations, level: Submissions)
 }
 
 /// What a window puts in front of a person when [`may_fetch_revocation`] answers
-/// [`Submissions::Ask`]: each URL whole, since the certificates name them and a person is owed a
-/// server's name before it is asked (ADR 1728's question), and what fetching does.
+/// [`Submissions::Ask`]: each URL whole, since a person is owed a server's name before it is asked
+/// (ADR 1728's question), who named it — a certificate, or a list nothing has verified — and what
+/// fetching does.
 #[must_use]
 pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::restriction::Question {
     let beyond = if locations.beyond > 0 {
@@ -138,11 +153,24 @@ pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::rest
     } else {
         String::new()
     };
+    let (named_by, unverified) = match locations.from_unverified_lists {
+        0 => (
+            "The certificates of this document's signers name",
+            String::new(),
+        ),
+        some => (
+            "The certificates of this document's signers, and revocation lists it carries, name",
+            format!(
+                " {some} of them no certificate names: each is named by a revocation list whose \
+                 signer nothing has verified (RFC 5280 section 5.2.7)."
+            ),
+        ),
+    };
     crate::restriction::Question {
         reasons: format!(
-            "The certificates of this document's signers name {} location(s) where their \
-             revocation status is published, which the document itself does not carry (RFC 5280 \
-             sections 4.2.1.13 and 4.2.2.1): {}.{beyond} Fetching them tells those servers this \
+            "{named_by} {} location(s) where the signers' revocation status is published, which \
+             the document itself does not carry (RFC 5280 sections 4.2.1.13 and 4.2.2.1): \
+             {}.{unverified}{beyond} Fetching them tells those servers this \
              signature is being validated here; what comes back counts only where the authority \
              that issued the certificate signed it, and it is kept beside the document, not \
              written into it.",

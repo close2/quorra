@@ -340,7 +340,11 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    (`EndEntityAnchors::Current`, refused otherwise with `PathRefusal::NotCurrent`), and its
    revocation is still owed to a host that requires good revocation: the reader's verdict is
    §12.8.3.4.5 (b)'s RFC 5280 validation, which asks the signer's validity whoever lists it (ADR
-   4059).
+   4059). That revocation is asked through the certificate the document carries whose key signed
+   the signer's (`trust.rs::anchor_revocation`, ADR 4160), and the key is all that binds it: RFC
+   5280 section 6.3.3 (f) wants a list's issuer to reach the signer's anchor, no path ends at an end
+   entity, so nothing validates that issuer's own certificate or asks its status — and the
+   sentence a reader is shown says so (ADR 9238).
 2. **The path is built and validated, under bounds.** `crates/pdf-signature/src/trust.rs::validate_constrained`,
    which the signer's path reaches through `Signature::trust_beside`, searches depth-first from the signer's certificate upwards through the certificates the file
    carries — the signature's own, then §12.8.4's store's `/Certs` (ADR 4160), which
@@ -390,7 +394,9 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    ADR 6007)
    and from the signature's own `adbe-revocationInfoArchival` attribute
    (`crates/pdf-signature/src/revocation.rs::archived`) — and, where a reader asked a host to fetch
-   it, from what the locations the certificates name answered, handed in as
+   it, from what the locations answered that the certificates name — and, for an indirect list
+   whose signer nothing has validated, that list's own `authorityInfoAccess` names, which the
+   host's question tells apart (ADR 4247) — handed in as
    `Command::RevocationMaterial` and kept beside the document only where it reads as the CRL, the
    OCSP response or the certificates its location names (`crates/viewer-core/src/viewer/navigation.rs`,
    `notes.rs`'s `RevocationKind::reads`; ADRs 4201, 8366), and written into the document's store
@@ -455,7 +461,7 @@ flowchart TD
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-signature/src/trust.rs` (`validate_constrained`,
-`issuers_by_name`, `reach`, `SearchBound`), `crates/pdf-signature/src/trust/policies.rs`, `crates/pdf-signature/src/trust/names.rs`,
+`issuers_by_name`, `reach`, `SearchBound`, `anchor_revocation`), `crates/pdf-signature/src/trust/policies.rs`, `crates/pdf-signature/src/trust/names.rs`,
 `crates/pdf-signature/src/revocation.rs`, `crates/pdf-signature/src/certificate_signature.rs`,
 `crates/pdf-signature/src/signature/security_store.rs`, `crates/pdf-signature/src/timestamp.rs`,
 `crates/pdf-signature/src/trusted_list.rs` (`listed_anchors`),
@@ -466,7 +472,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
 `crates/pdf-signature/src/verdict.rs` (`Anchored::listed`), ADR 1039, ADR 1067, ADR 1071, ADR 2724,
-ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039 and ADR 9198. Redraw
+ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 4247, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039, ADR 9198 and ADR 9238. Redraw
 it when anything here opens a socket, when a default anchor set appears, when the store or its
 certificates start being read more than once per document, when the candidates stop being chosen
 by name before their bound or a cut search stops saying so, when name chaining stops being byte comparison, when the defaults the signer's path is

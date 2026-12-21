@@ -669,7 +669,7 @@ fn minimum_length_octets(length: usize) -> usize {
 /// The initial octet counts the unused bits in the final octet and clause 8.6.2.2 puts it in the
 /// range zero to seven; clause 8.6.2.3 makes an empty bit string a lone zero octet. A count
 /// outside the range is a departure from BER, which DER inherits whole.
-fn bit_string_departure(contents: &[u8]) -> Option<NotCanonical> {
+pub(crate) fn bit_string_departure(contents: &[u8]) -> Option<NotCanonical> {
     let (&unused, rest) = contents.split_first()?;
     if unused > 7 || (unused != 0 && rest.is_empty()) {
         return Some(NotCanonical::BitStringUnusedBitSet);

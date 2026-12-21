@@ -3768,7 +3768,8 @@ fn valid_sentence(
 /// Where the signer's certificate is itself the listed identity, which revocation was asked and
 /// through what (ADR 4160): a path of no certificates has no issuer on it, so the status is asked
 /// through the certificate the document carries that issued it, from the CRLs and OCSP responses
-/// the document holds — this program fetches none. `issuer_carried` is whether the document
+/// the document holds — this program fetches none — and what that issuer leaves unvalidated is
+/// said beside it (ADR 9238). `issuer_carried` is whether the document
 /// carries that certificate ([`pdf_signature::verdict::Valid::revocation_issuer`]). `None` on a
 /// path of one or more certificates, whose revocation is the path's.
 fn anchor_revocation_sentence(
@@ -3779,6 +3780,11 @@ fn anchor_revocation_sentence(
     use pdf_signature::revocation::{Evidence, Revocation};
     const ANCHOR: &str = "The signer's own certificate is the identity the list publishes";
     const CLAUSE: &str = "(RFC 5280 section 6.1.3 (a)(3), ETSI EN 319 102-1 clause 5.2.6.4)";
+    // What the route cannot vouch for, said wherever it was taken (ADR 9238).
+    const UNVALIDATED: &str = ". That certificate is the one whose key signed the signer's, but \
+        nothing validated its own certificate or asked its own status: section 6.3.3 (f) wants \
+        the list's issuer to reach the signer's anchor, and no path can end at an end-entity \
+        certificate";
     if path_length != 0 {
         return None;
     }
@@ -3799,18 +3805,21 @@ fn anchor_revocation_sentence(
         ),
         (true, Revocation::Good { from, .. }) => format!(
             "{ANCHOR}, and its revocation was asked through the certificate that issued it, which \
-             the document carries: {} the document holds says it is not revoked {CLAUSE}",
+             the document carries: {} the document holds says it is not revoked {CLAUSE}\
+             {UNVALIDATED}",
             evidence(from)
         ),
         (true, Revocation::Unknown { why, .. }) => format!(
             "{ANCHOR}, and its revocation was asked through the certificate that issued it, which \
-             the document carries, and the document's material does not answer: {why} {CLAUSE}"
+             the document carries, and the document's material does not answer: {why} {CLAUSE}\
+             {UNVALIDATED}"
         ),
         // A revocation after the instant the signature was validated at (EN 319 102-1 clause
         // 5.5.4 step 4) a)), and any answer a later build adds.
         (true, _) => format!(
             "{ANCHOR}, and its revocation was asked through the certificate that issued it, which \
-             the document carries, from the CRLs and OCSP responses the document holds {CLAUSE}"
+             the document carries, from the CRLs and OCSP responses the document holds {CLAUSE}\
+             {UNVALIDATED}"
         ),
     })
 }
@@ -5291,6 +5300,14 @@ mod tests {
             said.contains(
                 "asked through the certificate that issued it, which the document carries: an \
                  OCSP response the document holds says it is not revoked"
+            ),
+            "{said}"
+        );
+        // Review 2468's S06: the issuer is bound to the signer by its key alone, and the sentence
+        // says what that leaves unvalidated (ADR 9238).
+        assert!(
+            said.contains(
+                "nothing validated its own certificate or asked its own status: section 6.3.3 (f)"
             ),
             "{said}"
         );

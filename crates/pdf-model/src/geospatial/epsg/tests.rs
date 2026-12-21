@@ -167,9 +167,10 @@ fn epsg_2278_reads_sexagesimal_parameters_and_us_survey_feet() {
 fn no_system_the_table_carries_is_refused_by_its_method() {
     // `doc/todo/79`'s list is done: every method a carried projected system states is built
     // (ADR 3823's count is zero). Every method whose formulas Guidance Note 7-2 v74 prints is
-    // built too, the six no carried system states among them (ADR 4091); 9814, which the Note
-    // names only as the code 9815 replaced and prints no formulas for, is refused by its number
-    // and its name.
+    // built too, the six no carried system states among them (ADR 4091). Two codes are excluded
+    // by name (ADR 4091, §12.10.4's ledger row): 9814, which the Note names only as the code 9815
+    // replaced and prints no formulas for, and 9821, the deprecated spherical Lambert azimuthal
+    // code whose equations the Dataset points outside itself for.
     for record in dataset::PROJECTED {
         let refused = matches!(system(i64::from(record.0)), Err(Refusal::EpsgMethod { .. }));
         assert!(!refused, "EPSG {}", record.0);
@@ -177,7 +178,18 @@ fn no_system_the_table_carries_is_refused_by_its_method() {
     for code in [1108, 1119, 9825, 9838, 9839, 9840] {
         assert!(method(code).is_some(), "method {code}");
     }
-    assert!(method(9814).is_none());
+    // The exclusion holds only while no carried conversion states either code: one that did would
+    // reach `projected`'s refusal with a method its METHODS table does not name, so a Dataset
+    // regenerated with one fails here first (review 2467-L05).
+    for excluded in [9814, 9821] {
+        assert!(method(excluded).is_none(), "method {excluded} is excluded");
+        assert!(
+            !dataset::CONVERSIONS
+                .iter()
+                .any(|conversion| conversion.1 == excluded),
+            "a carried conversion states the excluded method {excluded}"
+        );
+    }
 }
 
 #[test]

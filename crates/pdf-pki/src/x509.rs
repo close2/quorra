@@ -40,7 +40,9 @@
 //! the file, and showing one beside the words "verifies" is how a viewer says *valid* without
 //! using the word.
 
-use crate::der::{DerError, INTEGER, OBJECT_IDENTIFIER, OCTET_STRING, Reader, SEQUENCE, Value};
+use crate::der::{
+    DerError, INTEGER, NotCanonical, OBJECT_IDENTIFIER, OCTET_STRING, Reader, SEQUENCE, Value,
+};
 
 mod keys;
 mod locations;
@@ -208,6 +210,15 @@ pub enum X509Error {
     /// what sections 5.2.5 and 5.3.3 give it ([`issuing_distribution_point`], [`general_names`]).
     #[error("the certificate's revocation or issuer locations are malformed")]
     MalformedLocations,
+    /// A value a certificate or list is required to write in DER departs from it, under the rule
+    /// named — a `ReasonFlags` that leaves a bit set past its unused-bit count is X.690 clause
+    /// 11.2.1's [`NotCanonical::BitStringUnusedBitSet`].
+    ///
+    /// RFC 5280 section 4.1.1.3 has the certificate "encoded using the ASN.1 distinguished
+    /// encoding rules (DER)", and section 5.1.1.3 says the same of a CRL; a padding bit read as a
+    /// reason would make a partition look wider than its issuer wrote it.
+    #[error("the certificate or list departs from DER: {0}")]
+    NotDistinguished(NotCanonical),
 }
 
 /// A point in time, as seconds before or after 1970-01-01T00:00:00Z.
