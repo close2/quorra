@@ -27,8 +27,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use pdf_syntax::Document;
 use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::{Document, Site};
 
 use pdf_syntax::serialize::MAX_FIELD_DEPTH;
 
@@ -42,8 +42,9 @@ pub(crate) struct FormSubset {
     pruned: BTreeSet<ObjectId>,
     /// The fields that cross with fewer `/Kids` than the source states, and the kids that stay.
     kids: BTreeMap<ObjectId, Vec<Object>>,
-    /// The fully qualified name of every field that does not cross, in walk order.
-    names: Vec<Vec<u8>>,
+    /// The fully qualified name of every field that does not cross, in walk order, decoded as
+    /// [`pdf_syntax::serialize::FormField::name`] is.
+    names: Vec<String>,
     /// How many references outside the field tree named a field or widget that did not cross.
     nulls: u64,
 }
@@ -78,7 +79,7 @@ impl FormSubset {
             subset: &mut subset,
         };
         for root in roots {
-            walk.field(root, &[], 0);
+            walk.field(root, "", 0);
         }
         let verdict = walk.verdict;
         subset.pruned = verdict
@@ -89,7 +90,7 @@ impl FormSubset {
     }
 
     /// The fully qualified name of every field that does not cross, in walk order.
-    pub(crate) fn names(&self) -> &[Vec<u8>] {
+    pub(crate) fn names(&self) -> &[String] {
         &self.names
     }
 
@@ -128,7 +129,7 @@ impl FormSubset {
         let named = self
             .names
             .iter()
-            .map(|name| format!("\"{}\"", printable(name)))
+            .map(|name| format!("\"{}\"", printable(name.as_bytes())))
             .collect::<Vec<_>>()
             .join(", ");
         let mut line = format!(
@@ -179,7 +180,7 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     /// Whether one entry of a `/Fields` or `/Kids` array crosses, deciding its descendants too.
-    fn field(&mut self, entry: &Object, prefix: &[u8], depth: usize) -> bool {
+    fn field(&mut self, entry: &Object, prefix: &str, depth: usize) -> bool {
         // A direct entry is carried as stated (`FormSubset::filter`), and so is anything this
         // walk cannot read as a field or a widget.
         let Some(id) = entry.as_reference() else {
@@ -206,11 +207,12 @@ impl Walk<'_> {
         if depth >= MAX_FIELD_DEPTH {
             return true;
         }
-        let mut name = prefix.to_vec();
+        // Decoded by §7.9.2.2, as the merge's collision test decodes it (ADR 9496).
+        let mut name = prefix.to_owned();
         if !name.is_empty() {
-            name.push(b'.');
+            name.push('.');
         }
-        name.extend_from_slice(partial);
+        name.push_str(&self.document.text_string(partial, Site::Object(id)));
 
         let kids = self.document.get_key(dict, "Kids");
         let kids = kids.as_array().unwrap_or_default();

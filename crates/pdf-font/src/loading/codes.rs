@@ -356,11 +356,10 @@ impl LoadedFont {
     /// they are read. The `post` table is applied second so that it overwrites the inverted
     /// `cmap`, which is that order.
     ///
-    /// **Both are read at once, where the `cmap` used to be inverted only for a glyph the `post`
-    /// table left unanswered.** The laziness was worth having while only a simple font arrived
-    /// here and its `post` usually answered; a subset embedded for a composite font is normally
-    /// `post` version 3.0, which holds no names at all, so the second source is needed for
-    /// essentially every glyph and deferring it buys a branch rather than a table walk. The walk
+    /// **Both are read at once, rather than inverting the `cmap` only for a glyph the `post`
+    /// table left unanswered.** A subset embedded for a composite font is normally `post`
+    /// version 3.0, which holds no names at all, so the second source is needed for essentially
+    /// every glyph and deferring it would buy a branch rather than a table walk. The walk
     /// is one pass over the mappings the font states, once per font, and only for a font that
     /// got this far.
     fn program_characters(&self) -> &BTreeMap<u16, char> {

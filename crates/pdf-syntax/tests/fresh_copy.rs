@@ -146,7 +146,7 @@ fn a_fresh_copy_of_a_signed_document_states_no_signature() {
     assert_eq!(
         copy.unsigning.signed(),
         [SignedField {
-            name: b"Approval".to_vec(),
+            name: "Approval".to_owned(),
             removed: true,
         }],
         "the copy says which field it unsigned"

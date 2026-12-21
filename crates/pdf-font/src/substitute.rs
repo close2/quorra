@@ -21,9 +21,9 @@
 //! with the substitute's own metrics drifts out of alignment with the document's own
 //! positioning.
 //!
-//! # This module used to describe itself as the only machine-dependent code in the tree
+//! # Machine-dependent for every font but the standard fourteen
 //!
-//! It no longer is, for the fourteen faces where it matters. [`crate::standard`] compiles
+//! [`crate::standard`] compiles
 //! §9.6.2.2's fourteen font programs into the binary, and [`find`] consults them **first**
 //! for a request whose `/BaseFont` names one of them — see [`Request::standard`] — so those
 //! pages render identically on every machine. The machine's own fonts still serve every

@@ -70,7 +70,7 @@ pub(super) struct Referrers {
     /// Link annotations given back the URI action their `/PA` kept: the replacement objects.
     restored: BTreeMap<ObjectId, Object>,
     /// The fully qualified names of the fields whose every widget was on the page.
-    fields: Vec<Vec<u8>>,
+    fields: Vec<String>,
 }
 
 impl Referrers {
@@ -140,7 +140,7 @@ impl Referrers {
         // A field left behind by the pages that stay and kept by the deleted page alone is one
         // whose widgets were all on the deleted page; a field with no widget anywhere is left
         // behind by both, and it lost nothing.
-        let elsewhere: BTreeSet<&Vec<u8>> = only_it.names().iter().collect();
+        let elsewhere: BTreeSet<&String> = only_it.names().iter().collect();
         found.fields = without
             .names()
             .iter()
@@ -220,7 +220,7 @@ impl Referrers {
             let names = self
                 .fields
                 .iter()
-                .map(|name| format!("\"{}\"", printable(name)))
+                .map(|name| format!("\"{}\"", printable(name.as_bytes())))
                 .collect::<Vec<_>>()
                 .join(", ");
             warnings.push(Warning {

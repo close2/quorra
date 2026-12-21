@@ -513,8 +513,7 @@ impl LoadedFont {
     /// The interpreter instance for a hint-reliant font program, built on first use.
     ///
     /// `None` for every font the library does not place in that family, and for a family
-    /// member whose `fpgm`/`prep` programs fail — both of which draw unhinted, exactly as
-    /// every font did before ADR 0727.
+    /// member whose `fpgm`/`prep` programs fail — both of which draw unhinted (ADR 0727).
     ///
     /// The size is one pixel per design unit, and that is the decision this method exists to
     /// hold: an instruction that rounds to the pixel grid then rounds to the grid the outline

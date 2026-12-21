@@ -68,10 +68,9 @@ fn run(compute: &Compute, witness: &Witness, points: &[(f32, f32)]) -> Vec<[f32;
 /// operator at all the two sides should land on the same bits.
 #[test]
 fn the_device_computes_what_the_host_computes() {
-    let Some(compute) = Compute::new() else {
-        eprintln!("no adapter available; the device half of the function tests did not run");
-        return;
-    };
+    let compute = Compute::new().expect(
+        "an adapter is present wherever this suite runs: lavapipe on CI's Linux job (ADR 9302)",
+    );
     let adapter = &compute.adapter;
     let points = programs::sample_points();
     let mut checked = 0usize;
@@ -146,10 +145,9 @@ fn uses_an_inexact_operator(program: &[raster_scene::FnOp]) -> bool {
 /// coverage, and a background paints exactly itself there.
 #[test]
 fn the_domain_rule_survives_the_shader() {
-    let Some(compute) = Compute::new() else {
-        eprintln!("no adapter available; the device half of the function tests did not run");
-        return;
-    };
+    let compute = Compute::new().expect(
+        "an adapter is present wherever this suite runs: lavapipe on CI's Linux job (ADR 9302)",
+    );
     let adapter = &compute.adapter;
     let inside = (0.25_f32, 0.5_f32);
     let outside = (0.75_f32, 0.5_f32);
@@ -180,10 +178,9 @@ fn the_domain_rule_survives_the_shader() {
 fn the_specified_values_survive_the_shader() {
     use raster_scene::FnOp;
 
-    let Some(compute) = Compute::new() else {
-        eprintln!("no adapter available; the device half of the function tests did not run");
-        return;
-    };
+    let compute = Compute::new().expect(
+        "an adapter is present wherever this suite runs: lavapipe on CI's Linux job (ADR 9302)",
+    );
     let adapter = &compute.adapter;
 
     let cases: [(&'static str, Vec<FnOp>, f32); 4] = [

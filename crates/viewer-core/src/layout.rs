@@ -156,8 +156,12 @@ pub(crate) fn rows(layout: PageLayout, page_count: usize) -> usize {
 struct Row {
     /// Each page of the row with the raster it occupies, left to right.
     pages: Vec<(usize, (u32, u32))>,
-    /// The row's width in device pixels, gaps between its pages included.
+    /// The row's width in device pixels, gaps between its pages included, and the empty slot of
+    /// a lone page in a two-column row.
     width: f32,
+    /// How far the row's first page stands from the row's left edge: the empty slot's width
+    /// where a lone page stands in the right-hand column, and zero otherwise.
+    leading: f32,
     /// The row's height in device pixels, which is its tallest page's.
     height: f32,
 }
@@ -176,6 +180,21 @@ fn measure(open: &Open, row: usize, magnification: f32, gap: f32) -> Row {
         measured.width += px(raster.0);
         measured.height = measured.height.max(px(raster.1));
         measured.pages.push((page, raster));
+    }
+    // **A lone page in a two-column row keeps its column.** Table 29 puts odd-numbered pages on
+    // one side and even-numbered ones on the other, so page one of `TwoColumnRight` stands on the
+    // right with the empty place of a bound book in front of it, and the last page of an odd
+    // count stands on the left; centring either would put it in neither column. How wide the
+    // empty place is the standard does not say: it is taken as the page's own width, the facing
+    // page of a book being the same size, which is a choice (ADR 9498).
+    if columns(open.layout) == 2
+        && let [(_, raster)] = measured.pages.as_slice()
+    {
+        let slot = px(raster.0) + gap;
+        measured.width += slot;
+        if odd_on_the_right(open.layout) && row == 0 {
+            measured.leading = slot;
+        }
     }
     measured
 }
@@ -224,7 +243,7 @@ fn anchor_top(open: &Open, viewport: (u32, u32), row: &Row) -> f32 {
 
 /// Lays one row into the viewport at a given top edge.
 fn lay(open: &Open, viewport: (u32, u32), row: &Row, top: f32, gap: f32, out: &mut Vec<Placement>) {
-    let mut x = along(viewport.0, row.width, open.scroll.0);
+    let mut x = along(viewport.0, row.width, open.scroll.0) + row.leading;
     for (page, raster) in &row.pages {
         out.push(Placement {
             page: *page,
@@ -320,7 +339,7 @@ pub(crate) fn origin_of(
 pub(crate) fn left_in_row(open: &Open, page: usize, magnification: f32, scale: f32) -> f32 {
     let gap = gap_at(scale);
     let row = measure(open, row_of(open.layout, page), magnification, gap);
-    let mut left = 0.0;
+    let mut left = row.leading;
     for (earlier, raster) in &row.pages {
         if *earlier == page {
             break;

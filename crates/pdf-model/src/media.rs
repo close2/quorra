@@ -46,7 +46,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pdf_syntax::{Dictionary, Document, Object, ObjectId, Stream};
+use pdf_syntax::{Dictionary, Document, Object, ObjectId, Stream, Version};
 
 use crate::attachment::Attachment;
 use crate::file_spec::FileSpec;
@@ -67,6 +67,16 @@ pub use screen::{
     Floating, MonitorSpecifier, Offscreen, Position, Relative, Resize, Screens, Window, WindowKind,
 };
 pub use wave::{Encoding, SampleFormat, Samples, Wave, wave};
+
+/// The version of multimedia constructs this processor fully supports, which Table 279's `/P`
+/// judges a rendition by (§13.2.3.1).
+///
+/// The last version before the first construct of clause 13 this program does not fully support:
+/// §13.4's movies, introduced by PDF 1.2, are partial on the magnitude of Table 307's `/Rate`.
+/// The constructs the clause adds later are not all supported either — §13.5's alternate
+/// presentations (PDF 1.4) and §13.6's 3D artwork (PDF 1.6) stand on `CLAUDE.md`'s clause 13
+/// exclusion — so completing the movie raises this only to 1.3 (ADR 9497).
+const MULTIMEDIA_FULLY_SUPPORTED: Version = Version { major: 1, minor: 1 };
 
 /// Most renditions one walk of §13.2.3.3's tree visits.
 ///
@@ -1476,14 +1486,7 @@ impl Walk<'_> {
             "V" => "Table 279's /V names the processors that may play it, and this program is \
                     identified by no software name"
                 .to_owned(),
-            // "the version of multimedia constructs fully supported by the interactive PDF
-            // processor shall be within the specified range". This program plays §13.2's
-            // renditions, sounds and movies, but supports no version of them fully (the 13.2.5 row
-            // is partial), so no range is met.
-            "P" => "Table 279's /P asks for a processor that fully supports a version of the \
-                    multimedia constructs, and this program plays them but supports no version \
-                    of them fully"
-                .to_owned(),
+            "P" => return self.version_criterion(value, must),
             "L" => return self.language_criterion(value, must),
             _ if must => {
                 format!("its media criteria's MH holds /{entry}, which Table 279 does not define")
@@ -1538,6 +1541,55 @@ impl Walk<'_> {
             format!(
                 "Table 279's /L asks for a processor running in {}, and this one runs in {running}",
                 tags.join(" or ")
+            )
+        })
+    }
+
+    /// Table 279's `/P`, a non-empty array: "the version of multimedia constructs fully supported
+    /// by the interactive PDF processor shall be within the specified range", stated as "one or
+    /// two name objects specifying a minimum and optionally a maximum PDF language version, in
+    /// the same format as the Version entry in the document catalog dictionary".
+    ///
+    /// An element that is no such name, or a third one, is §13.2.2's unrecognised value: in `MH`
+    /// (`must`) the rendition is non-viable, in `BE` it is read past and logged. The version met
+    /// is [`MULTIMEDIA_FULLY_SUPPORTED`].
+    fn version_criterion(&self, value: &Object, must: bool) -> Option<String> {
+        // not a repair: the caller has judged a /P that is no array (§13.2.2).
+        let items = value.as_array().unwrap_or_default();
+        let versions: Option<Vec<Version>> = items
+            .iter()
+            .map(|item| {
+                let name = self.document.resolve(item);
+                let bytes = name.as_name()?.as_bytes();
+                Version::parse(bytes).filter(|_| bytes.len() == 3)
+            })
+            .collect();
+        let (minimum, maximum) = match versions.as_deref() {
+            Some([minimum]) => (*minimum, None),
+            Some([minimum, maximum]) => (*minimum, Some(*maximum)),
+            _ if must => {
+                return Some(
+                    "its media criteria's MH holds a /P that is not one or two version names, an \
+                     unrecognised value §13.2.2 makes non-viable"
+                        .to_owned(),
+                );
+            }
+            _ => {
+                self.media_criterion_unusable();
+                return None;
+            }
+        };
+        let supported = MULTIMEDIA_FULLY_SUPPORTED;
+        let within = minimum <= supported && maximum.is_none_or(|maximum| supported <= maximum);
+        (!within).then(|| {
+            let range = maximum.map_or_else(
+                || format!("{minimum} or later"),
+                |maximum| format!("{minimum} to {maximum}"),
+            );
+            format!(
+                "Table 279's /P asks for multimedia constructs fully supported to a version of \
+                 {range}, and this program's are to {supported}: §13.4's movies, which PDF 1.2 \
+                 introduced, are partial on Table 307's /Rate"
             )
         })
     }

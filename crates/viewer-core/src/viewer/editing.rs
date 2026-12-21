@@ -1949,7 +1949,7 @@ fn unsigned_notes(unsigning: &pdf_syntax::serialize::Unsigning) -> Vec<String> {
                 "the copy states no signature on the field \"{}\": it was computed over this \
                  document's bytes, which the copy does not hold where they were (ISO 32000-2 \
                  §12.8.1)",
-                pdf_syntax::text_string::text_string(&field.name)
+                field.name
             )
         })
         .collect();

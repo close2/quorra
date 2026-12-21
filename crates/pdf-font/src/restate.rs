@@ -691,8 +691,8 @@ fn charstring_advance(cff: &[u8], glyph: u16) -> Option<f32> {
 /// It is not silent: [`with_widths`] has already checked the width against the em,
 /// [`sfnt_advance`] refuses one past the `uint16` an sfnt states it in, and
 /// [`cff::with_advances`] refuses a difference that will not fit its operand. **The upper bound
-/// used to be silent**, clamped with an `unwrap_or(0)` on the sfnt path that turned a width past
-/// 65 535 design units into an advance of zero; `RestateError::OutOfRange` is that bound named.
+/// is named**: a width past 65 535 design units is `RestateError::OutOfRange`, never clamped to
+/// an advance of zero.
 fn whole(units: f32) -> i64 {
     #[expect(
         clippy::cast_possible_truncation,

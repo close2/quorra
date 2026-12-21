@@ -664,10 +664,11 @@ impl Interpreter<'_> {
             // `None` — a code inside a Type 3 glyph description — is here for a
             // second reason: what such a code is, and whether it drew, are
             // §9.6.4's questions about the glyph rather than this page's. The
-            // test used to be `self.text[start..]` all whitespace, which an
-            // empty slice satisfies vacuously, so a code with no readback at
-            // all sat here too *and was blind inside §14.8.2.5.3's reversal*,
-            // where a code's readback never lands in that slice at all.
+            // test is the readback, not `self.text[start..]` all whitespace:
+            // an empty slice satisfies that vacuously, so a code with no
+            // readback at all would sit here too *and be blind inside
+            // §14.8.2.5.3's reversal*, where a code's readback never lands in
+            // that slice at all.
         }
     }
 

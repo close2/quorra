@@ -16,7 +16,7 @@
 use std::fmt::Write as _;
 
 use pdf_model::viewer_preferences::PageLayout;
-use viewer_core::{Answer, Command, DocumentId, PageGeometry, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, PageGeometry, Query, Viewer, Zoom};
 
 const DOCUMENT: DocumentId = DocumentId(93);
 
@@ -255,4 +255,131 @@ fn fit_bv_puts_the_whole_bounding_box_height_in_the_window() {
         "y 300 at {bottom}; {geometry:?}"
     );
     at_corner(&geometry, (100.0, 600.0), "/FitBV's stated left");
+}
+
+/// The geometry of each of `pages` after `follow`'s jump, for a comparison across rows.
+fn geometries(
+    bytes: &[u8],
+    layout: PageLayout,
+    links: &[u32],
+    pages: &[usize],
+) -> Vec<PageGeometry> {
+    pages
+        .iter()
+        .map(|page| follow(bytes.to_vec(), layout, links, *page))
+        .collect()
+}
+
+/// Table 29: `TwoColumnRight` displays "the pages in two columns, with odd-numbered pages on the
+/// right", and `TwoColumnLeft` "with odd-numbered pages on the left". Page one of the first stands
+/// alone in row zero, and page three of the second alone in row one; each keeps its column, so its
+/// left edge is the left edge of the page of the same parity in the other row. At magnification
+/// 0.25 two 612-unit pages are 306 pixels and a gap, well inside the 600-pixel window, so the row
+/// has slack and nothing else decides where the page stands.
+#[test]
+fn a_lone_page_in_a_two_column_row_stands_in_its_column() {
+    let bytes = linked(3, &["[3 0 R /XYZ null null 0.25]"]);
+    // Right: page one (index 0) over page three (index 2), both odd-numbered.
+    let right = geometries(&bytes, PageLayout::TwoColumnRight, &[6], &[0, 2]);
+    // Left: page one (index 0) over page three (index 2), both odd-numbered.
+    let left = geometries(&bytes, PageLayout::TwoColumnLeft, &[6], &[0, 2]);
+    for (layout, pair) in [("TwoColumnRight", &right), ("TwoColumnLeft", &left)] {
+        let [above, below] = pair.as_slice() else {
+            panic!("two geometries");
+        };
+        assert!((above.scale - 0.25).abs() < 1e-3, "{layout}: {above:?}");
+        assert!(
+            (above.origin.0 - below.origin.0).abs() < 1.0,
+            "{layout}: pages one and three stand at x {} and {}, not in one column",
+            above.origin.0,
+            below.origin.0
+        );
+    }
+    assert!(
+        right.first().map(|page| page.origin.0) > left.first().map(|page| page.origin.0),
+        "page one is the right-hand column's under TwoColumnRight and the left's under \
+         TwoColumnLeft: {right:?} {left:?}"
+    );
+}
+
+/// Table 149's `/XYZ`: "A null value for any of the parameters left, top, or zoom specifies that
+/// the current value of that parameter shall be retained unchanged." Under fit-width the 612-unit
+/// first page is drawn at 600 / 612; a `/XYZ null null null` to the 1224-unit second page keeps
+/// that factor, where refitting the new page would halve it to 600 / 1224.
+#[test]
+fn a_null_zoom_keeps_the_factor_across_pages_of_two_sizes() {
+    let body = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> \
+         /Annots [5 0 R] >>\nendobj\n\
+         4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1224 792] /Resources << >> >>\n\
+         endobj\n\
+         5 0 obj\n<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Border [0 0 0] \
+         /Dest [4 0 R /XYZ null null null] >>\nendobj\n";
+    let bytes = assemble(body);
+    let mut viewer = Viewer::new(VIEWPORT.0, VIEWPORT.1, 1.0);
+    let _ = viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .count();
+    let _ = viewer
+        .handle(Command::Zoom {
+            zoom: Zoom::FitWidth,
+            at: None,
+        })
+        .count();
+    let Answer::Geometry(before) = viewer.query(Query::PageGeometry(0)) else {
+        panic!("page one is shown");
+    };
+    assert!(
+        (before.scale - 600.0 / 612.0).abs() < 1e-3,
+        "fit-width on the first page: {before:?}"
+    );
+    let _ = viewer
+        .handle(Command::Activate(pdf_syntax::ObjectId::new(5, 0)))
+        .count();
+    let Answer::Geometry(after) = viewer.query(Query::PageGeometry(1)) else {
+        panic!("page two is shown after the jump");
+    };
+    assert!(
+        (after.scale - before.scale).abs() < 1e-3,
+        "the null zoom kept {} and drew the new page at {}",
+        before.scale,
+        after.scale
+    );
+}
+
+/// One 612 by 792 page turned by `/Rotate 90` (§7.7.3.3), so it is shown 792 wide and 612 tall,
+/// opened by `action`.
+fn rotated(action: &str) -> PageGeometry {
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction {action} >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 \
+         /Resources << >> >>\nendobj\n"
+    );
+    follow(assemble(&body), PageLayout::SinglePage, &[], 0)
+}
+
+/// Table 149's `/FitV left` states a coordinate of default user space, and `/Rotate 90` turns
+/// that space's x axis to run down the shown page: "the horizontal coordinate left" is a vertical
+/// place on the screen. `/FitV` fits the shown height, 612 units into 800 pixels, so nothing is
+/// left to scroll vertically; the shown width is 792 · 800 / 612 ≈ 1035 pixels, wider than the
+/// window, and `left` says nothing about that axis, so the page stands where it opened, its
+/// left edge at the window's.
+#[test]
+fn a_lone_left_on_a_rotated_page_moves_only_the_axis_left_names() {
+    let geometry = rotated("[3 0 R /FitV 200]");
+    assert!(
+        (geometry.scale - 800.0 / 612.0).abs() < 1e-3,
+        "{geometry:?}"
+    );
+    assert!(
+        geometry.origin.0.abs() < 1.0,
+        "the horizontal scroll moved for a coordinate that runs vertically: {geometry:?}"
+    );
 }

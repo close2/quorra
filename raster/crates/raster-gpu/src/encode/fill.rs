@@ -658,7 +658,7 @@ impl<'a> Encoder<'a> {
             // asking them in this order rather than before the conversion changes which
             // test answers first and not what the conjunction answers.
             if !quads.is_empty()
-                && Self::triangles_under_coverage(tile_width, tile_height, quads.triangle_count())
+                && Self::triangles_admissible(tile_width, tile_height, quads.triangle_count())
             {
                 let Some(tile) = self.visible_tile(fill.bounds, resolved) else {
                     return Ok(());

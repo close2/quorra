@@ -18,7 +18,7 @@ use crate::loading::FontError;
 /// Borrowed for a name a base encoding supplies and owned for one a `/Differences` array
 /// writes — a subsetter's `/gid2436`, say. Both have to be kept: an unrecognised name is *not* an
 /// unencoded code, and the font's own `post` table or CFF charset may hold the glyph under
-/// exactly that spelling. Dropping them was a defect; see [`apply_differences`].
+/// exactly that spelling; see [`apply_differences`].
 pub(crate) type GlyphNames = Box<[Cow<'static, str>; 256]>;
 
 /// A table of 256 unencoded codes, which every encoding starts from.

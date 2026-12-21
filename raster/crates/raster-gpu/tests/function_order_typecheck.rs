@@ -99,10 +99,9 @@ fn answer(compute: &Compute, tail: &[FnOp]) -> f32 {
 /// the second column is the one the numeric reading produces.
 #[test]
 fn an_order_comparison_on_booleans_is_answered_numerically_today() {
-    let Some(compute) = Compute::new() else {
-        eprintln!("no adapter available; the order-comparison pin did not run");
-        return;
-    };
+    let compute = Compute::new().expect(
+        "an adapter is present wherever this suite runs: lavapipe on CI's Linux job (ADR 9302)",
+    );
     let adapter = &compute.adapter;
     let t = FnOp::PushBool(true);
     let f = FnOp::PushBool(false);
@@ -136,10 +135,9 @@ fn an_order_comparison_on_booleans_is_answered_numerically_today() {
 /// reader can see which of the four rows carries a clause and which carry only a behaviour.
 #[test]
 fn a_boolean_against_a_number_compares_by_type_for_eq_and_by_value_for_the_rest() {
-    let Some(compute) = Compute::new() else {
-        eprintln!("no adapter available; the order-comparison pin did not run");
-        return;
-    };
+    let compute = Compute::new().expect(
+        "an adapter is present wherever this suite runs: lavapipe on CI's Linux job (ADR 9302)",
+    );
     let adapter = &compute.adapter;
     let t = FnOp::PushBool(true);
     let one = FnOp::PushInt(1);

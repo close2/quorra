@@ -1128,14 +1128,13 @@ pub struct LoadedFont {
     /// never reaches the list at all, and 256 AGL searches is not a cost to pay on the page-one
     /// path for nothing (`CLAUDE.md` principle 2).
     ///
-    /// **And the same sentence applies one level down, which is why there are two cells.** The
-    /// laziness used to be the table's alone: the first code that reached this route resolved
-    /// all 256, and a page shows a few dozen of them — so the cost the paragraph above declines
-    /// to pay on the page-one path was paid in full by the first character extracted from the
-    /// font. Each cell now declines a different one. The outer declines the array itself for a
-    /// font that never extracts text; the inner declines the Adobe Glyph List search for a code
-    /// the page does not show. Neither changes an answer: the function and its argument are
-    /// what they were, so the table this converges to is the one it used to build in one go.
+    /// **And the same sentence applies one level down, which is why there are two cells.** A
+    /// page shows a few dozen of the 256 codes, so a table resolved whole by the first code to
+    /// reach this route would pay, on the first character extracted from the font, the cost the
+    /// paragraph above declines to pay on the page-one path. Each cell declines a different one.
+    /// The outer declines the array itself for a font that never extracts text; the inner declines
+    /// the Adobe Glyph List search for a code the page does not show. Neither changes an answer:
+    /// the table this converges to is the one a single pass over all 256 would build.
     /// Page 101 of ISO 32000-2 asked [`encoding::text_for`] 67 200 times over fifty
     /// interpretations and asks it **8 850** — the codes it shows — which is **5.10%** of the
     /// whole of interpretation (ADR 0694). The outer cell's own price is one check per glyph,
@@ -1275,11 +1274,11 @@ impl LoadedFont {
 
         // A Type 3 font has no font program at all: each glyph is a content stream in
         // `/CharProcs`, run by the interpreter (§9.6.4), so nothing in this crate can draw
-        // one. It is refused here rather than falling into the substitution path below,
-        // where it used to arrive silently — a Type 3 `/Differences` array names
-        // *procedures*, and `french_diacritics.pdf` names them `/a192`, `/a199`, `/a224`,
-        // which are also ZapfDingbats glyph names, so a substitute drew whatever those
-        // reached and reported nothing.
+        // one. It is refused here rather than falling silently into the substitution path
+        // below — a Type 3 `/Differences` array names *procedures*, and
+        // `french_diacritics.pdf` names them `/a192`, `/a199`, `/a224`, which are also
+        // ZapfDingbats glyph names, so a substitute would draw whatever those reach and report
+        // nothing.
         if subtype == b"Type3" {
             return Err(FontError::Type3 {
                 name: name.to_owned(),

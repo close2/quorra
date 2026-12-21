@@ -66,6 +66,10 @@ impl Open {
             self.magnification(viewport, scale)
                 .and_then(|magnification| self.window_corner(magnification, scale))
         });
+        let current_magnification = self
+            .retained_magnification
+            .take()
+            .or_else(|| self.magnification(viewport, scale));
         // The box each form fits: the page for five of them, its contents for the `/FitB`
         // family. A `/FitB` on a page whose contents cover nothing falls back to the page,
         // because the alternative is a magnification of infinity.
@@ -82,6 +86,17 @@ impl Open {
             View::Xyz { zoom, .. } => {
                 if let Some(zoom) = zoom.filter(|zoom| zoom.is_finite() && *zoom > 0.0) {
                     self.zoom = Zoom::Scale(zoom);
+                } else if !matches!(self.zoom, Zoom::Scale(_))
+                    && let Some(magnification) = current_magnification
+                {
+                    // Table 149: "A null value for any of the parameters left, top, or zoom
+                    // specifies that the current value of that parameter shall be retained
+                    // unchanged. A zoom value of 0 has the same meaning as a null value." The
+                    // current value is the factor the page was drawn at, not the mode that
+                    // chose it: a fitting mode kept across a turn to a page of another size
+                    // would change the factor the destination keeps. A factor already stated
+                    // is kept as stated, without a round trip through the display's scale.
+                    self.zoom = Zoom::Scale(magnification / scale);
                 }
             }
             View::Fit | View::FitB => {
@@ -132,7 +147,7 @@ impl Open {
             View::FitB => Some(content.map_or(((0.0, size.height), (true, true)), |box_| {
                 (centred_corner(box_, viewport, magnification), (true, true))
             })),
-            View::Xyz { left, top, .. } => self.user_corner((left, top), current, size.height),
+            View::Xyz { left, top, .. } => self.user_corner((left, top), current),
             // Table 149 lets a null `top` (or `left`) keep its current value and says nothing of
             // the other direction, because the row's own words decide it: the magnification fits
             // "the entire width of the page" (or of its bounding box) "within the window", and
@@ -140,19 +155,19 @@ impl Open {
             // at the window's. So the free direction is the fitted box's edge, never a value
             // retained from the view before (ADR 7694).
             View::FitH { top } => Some(edge_corner(
-                self.user_corner((None, top), current, size.height),
+                self.user_corner((None, top), current),
                 Edge::Left(0.0),
             )),
             View::FitBH { top } => Some(edge_corner(
-                self.user_corner((None, top), current, size.height),
+                self.user_corner((None, top), current),
                 Edge::Left(content.map_or(0.0, |box_| box_.min.x)),
             )),
             View::FitV { left } => Some(edge_corner(
-                self.user_corner((left, None), current, size.height),
+                self.user_corner((left, None), current),
                 Edge::Top(size.height),
             )),
             View::FitBV { left } => Some(edge_corner(
-                self.user_corner((left, None), current, size.height),
+                self.user_corner((left, None), current),
                 Edge::Top(content.map_or(size.height, |box_| box_.max.y)),
             )),
             // Table 149's `/FitR`: if the required horizontal and vertical magnification factors
@@ -183,8 +198,9 @@ impl Open {
         if self.pending_views.is_empty() {
             return;
         }
+        self.retained_magnification = self.magnification(viewport, scale);
         self.retained_corner = self
-            .magnification(viewport, scale)
+            .retained_magnification
             .and_then(|magnification| self.window_corner(magnification, scale));
     }
 
@@ -207,25 +223,33 @@ impl Open {
     /// the display list's space through the page's transform (§7.7.3.3's rotation, the crop
     /// box's origin, `/UserUnit`).
     ///
-    /// Answers which components were decided — stated or retained — beside the point; `None`
-    /// where neither was, which leaves the scroll as it is.
+    /// Answers which components of the display list's space were decided — stated or retained —
+    /// beside the point; `None` where neither was, which leaves the scroll as it is.
+    ///
+    /// **Decided axes are the display's, not the user space's.** §7.7.3.3's `/Rotate 90` or `270`
+    /// turns user space's x axis to run up or down the shown page, so a lone `left` decides the
+    /// vertical scroll there. Where one component is decided the other is undetermined, and
+    /// whatever value stands in for it only says which display axis it would have moved: the
+    /// axis a unit step of it moves is the one left alone (ADR 9499).
     fn user_corner(
         &self,
         stated: (Option<f32>, Option<f32>),
         current: Option<(f32, f32)>,
-        page_height: f32,
     ) -> Option<((f32, f32), (bool, bool))> {
         let left = stated.0.or(current.map(|corner| corner.0));
         let top = stated.1.or(current.map(|corner| corner.1));
-        if left.is_none() && top.is_none() {
-            return None;
-        }
-        let (x, y) = (left.unwrap_or(0.0), top.unwrap_or(page_height));
-        let point = match self.shown_page() {
+        let at = |x: f32, y: f32| match self.shown_page() {
             Some(page) => pdf_model::content::page_space_at(page, x, y),
             None => (x, y),
         };
-        Some((point, (left.is_some(), top.is_some())))
+        let point = at(left.unwrap_or(0.0), top.unwrap_or(0.0));
+        let decided = match (left, top) {
+            (None, None) => return None,
+            (Some(_), Some(_)) => (true, true),
+            (Some(x), None) => free_axis(point, at(x, 1.0)),
+            (None, Some(y)) => free_axis(point, at(1.0, y)),
+        };
+        Some((point, decided))
     }
 
     /// Table 149's `/FitR` rectangle, stated in default user space, as the box it covers in the
@@ -264,6 +288,13 @@ impl Open {
             self.scroll.1 = ((page_height - y) * magnification).max(0.0);
         }
     }
+}
+
+/// Which display axes a corner with one undetermined component decides: `point` and `moved`
+/// differ only by a unit step of that component, and the axis it moves along is the free one.
+fn free_axis(point: (f32, f32), moved: (f32, f32)) -> (bool, bool) {
+    let free_across = (moved.0 - point.0).abs() > (moved.1 - point.1).abs();
+    (!free_across, free_across)
 }
 
 /// The edge of the box a `/FitH`, `/FitV`, `/FitBH` or `/FitBV` fits, in the direction its

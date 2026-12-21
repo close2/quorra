@@ -552,6 +552,30 @@ fn a_field_name_two_sources_disagree_about_is_refused_by_name() {
     }
 }
 
+/// §12.7.4.2's fully qualified name is made of Table 226's `/T`, "(Optional) The partial field
+/// name", whose type is text string, and §7.9.2.2 makes a text string's encoding a representation
+/// of its characters. `(Name)` in `PDFDocEncoding` and `<FEFF004E0061006D0065>` in UTF-16BE are
+/// therefore one name, and two sources stating it with different values are the collision the
+/// clause forbids, refused by the name a person reads.
+#[test]
+fn one_field_name_in_two_encodings_is_one_name() {
+    let pdf_doc = named_form_document("(Name)", "(a)");
+    let utf16 = named_form_document("<FEFF004E0061006D0065>", "(b)");
+    let utf8 = named_form_document("<EFBBBF4E616D65>", "(c)");
+    for (other, encoding) in [(&utf16, "UTF-16BE"), (&utf8, "UTF-8")] {
+        match merge(&[(&pdf_doc, "1"), (other, "1")], false) {
+            Err(Refusal::FieldCollision { fields }) => {
+                assert!(fields.starts_with("Name ("), "{encoding}: {fields}");
+            }
+            Err(refused) => panic!("{encoding}: refused for the wrong reason: {refused}"),
+            Ok(_) => panic!(
+                "{encoding}: one field name written in two encodings, with two values, was \
+                 written into one document"
+            ),
+        }
+    }
+}
+
 /// §12.7.4.1: "[a]n interactive PDF processor shall not limit the range of inheritance for field
 /// dictionaries".
 ///
@@ -679,12 +703,18 @@ fn the_file_structure_check_names_an_offset_that_misses_its_object() {
 /// Table 224's minimum — an `/AcroForm` with `/Fields` — and Table 226's, with the field and its
 /// single widget merged into one dictionary as §12.7.2 permits.
 fn form_document(value: &str) -> Vec<u8> {
+    named_form_document("(Name)", value)
+}
+
+/// [`form_document`], its field's `/T` written as `name`, a string token in any of §7.9.2.2's
+/// encodings.
+fn named_form_document(name: &str, value: &str) -> Vec<u8> {
     let body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 0 Tf 0 g) >> >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>\nendobj\n\
          4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n\
-         5 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /V {value} /Rect [10 10 190 40] /F 4 /P 3 0 R >>\nendobj\n"
+         5 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T {name} /V {value} /Rect [10 10 190 40] /F 4 /P 3 0 R >>\nendobj\n"
     );
     with_cross_reference(&body)
 }

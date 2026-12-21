@@ -125,6 +125,49 @@ fn a_media_criterion_binds_from_either_dictionary_and_an_unknown_one_only_from_m
     )));
 }
 
+/// §13.2.3.1's Table 279 `/P`: "If this entry is present and non-empty, the version of
+/// multimedia constructs fully supported by the interactive PDF processor shall be within the
+/// specified range in order for this object to be viable."
+///
+/// The version this program fully supports is the last before a construct it does not: §13.4's
+/// movies arrive with PDF 1.2 and are partial on Table 307's `/Rate`, so it is 1.1 (ADR 9497). A
+/// range that holds 1.1 is met, one that starts after it is not, and the reason names the
+/// construct rather than any §13.2 row, every one of which is implemented. A name that is no
+/// version is §13.2.2's unrecognised value, non-viable in MH and read past in BE.
+#[test]
+fn a_version_criterion_is_judged_against_the_constructs_supported() {
+    let clip = clip();
+    let at =
+        |range: &str, key: &str| format!("<< /S /MR /{key} << /C << /P {range} >> >> /C {clip} >>");
+    assert!(viable(&at("[/1.0]", "MH")), "1.1 is at least 1.0");
+    assert!(viable(&at("[/1.0 /1.4]", "MH")), "1.1 is inside 1.0 to 1.4");
+    assert!(viable(&at("[/1.1 /1.1]", "MH")));
+    let later = judged(&at("[/1.5]", "MH"), Processor::default());
+    assert!(later.chosen().is_none(), "1.1 is before 1.5: {later:?}");
+    let reason = format!("{later:?}");
+    assert!(
+        reason.contains("§13.4") && !reason.contains("13.2.5"),
+        "the reason names the construct not supported: {reason}"
+    );
+    assert!(
+        !viable(&at("[/1.2 /2.0]", "BE")),
+        "the criterion binds from BE too"
+    );
+    assert!(
+        !viable(&at("[/1.0 /1.0]", "MH")),
+        "a range ending before 1.1"
+    );
+    assert!(!viable(&at("[(1.0)]", "MH")), "a string is no name");
+    assert!(
+        viable(&at("[/one]", "BE")),
+        "an unrecognised value in BE is read past"
+    );
+    assert!(
+        !viable(&at("[/1.0 /1.4 /2.0]", "MH")),
+        "three names are no range"
+    );
+}
+
 /// §13.2.3.2: "A media rendition object shall be viable if and only if the objects referenced by
 /// its C , P , and SP entries are viable", and a rendition with no clip names a player that takes
 /// no input, which the hand-off is not.

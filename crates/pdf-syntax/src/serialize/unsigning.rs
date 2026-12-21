@@ -51,8 +51,10 @@ pub const MAX_FIELD_DEPTH: usize = 256;
 /// One field of §12.7.4.1's hierarchy, with the entries a whole-file writer asks of it.
 #[derive(Debug, Clone)]
 pub struct FormField {
-    /// §12.7.4.2's fully qualified field name.
-    pub name: Vec<u8>,
+    /// §12.7.4.2's fully qualified field name: each ancestor's Table 226 `/T`, a text string,
+    /// decoded by §7.9.2.2 and joined by periods, so that one name written in two of the
+    /// clause's encodings is one name.
+    pub name: String,
     /// The object it is, where it is one (§12.7.4.1: "shall be an indirect object").
     pub id: Option<ObjectId>,
     /// Table 226's `/FT`, inherited where the field omits it.
@@ -71,7 +73,7 @@ pub struct FormFields {
     /// Every field reached, with its fully qualified name.
     pub entries: Vec<FormField>,
     /// The fully qualified names whose children lie past [`MAX_FIELD_DEPTH`] links.
-    pub cut: BTreeSet<Vec<u8>>,
+    pub cut: BTreeSet<String>,
     /// The field objects already walked, which is what stops a cycle.
     seen: BTreeSet<ObjectId>,
 }
@@ -152,7 +154,7 @@ pub fn form_fields(document: &Document, edits: &Edits) -> FormFields {
         return fields;
     };
     for root in roots {
-        walk_field(&edited, root, &[], &Inherited::default(), 0, &mut fields);
+        walk_field(&edited, root, "", &Inherited::default(), 0, &mut fields);
     }
     fields
 }
@@ -184,7 +186,7 @@ impl Default for Inherited {
 fn walk_field(
     edited: &Edited<'_>,
     entry: &Object,
-    prefix: &[u8],
+    prefix: &str,
     inherited: &Inherited,
     depth: usize,
     fields: &mut FormFields,
@@ -206,14 +208,22 @@ fn walk_field(
     // Tested once the entry is known to be a field, so that a terminal field at the bound whose
     // widgets are its kids is not reported as cut.
     if depth >= MAX_FIELD_DEPTH {
-        fields.cut.insert(prefix.to_vec());
+        fields.cut.insert(prefix.to_owned());
         return;
     }
-    let mut name = prefix.to_vec();
+    // §12.7.4.2 compares fully qualified names, and Table 226 makes each `/T` a text string,
+    // whose bytes §7.9.2.2 makes one representation of its characters among three: the name is
+    // the decoded text, so that a `(Name)` in PDFDocEncoding and a `<FEFF004E0061006D0065>` in
+    // UTF-16BE are one field (ADR 9496).
+    let mut name = prefix.to_owned();
     if !name.is_empty() {
-        name.push(b'.');
+        name.push('.');
     }
-    name.extend_from_slice(partial);
+    name.push_str(
+        &edited
+            .document
+            .text_string(partial, id.map_or(Site::WholeFile, Site::Object)),
+    );
 
     let mine = Inherited {
         kind: dict
@@ -250,8 +260,8 @@ fn walk_field(
 /// One signed field, as a whole file crosses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedField {
-    /// §12.7.4.2's fully qualified field name.
-    pub name: Vec<u8>,
+    /// §12.7.4.2's fully qualified field name, decoded as [`FormField::name`] is.
+    pub name: String,
     /// Whether its `/V` is removed: false for a field stated directly, which §12.7.4.1 makes "an
     /// indirect object" and no object number can name, so it crosses signed.
     pub removed: bool,
@@ -266,7 +276,7 @@ pub struct Unsigning {
     signed: Vec<SignedField>,
     /// The fully qualified names whose children lie past [`MAX_FIELD_DEPTH`] links, below which
     /// a signature was not looked for (ADR 2154).
-    cut: BTreeSet<Vec<u8>>,
+    cut: BTreeSet<String>,
     /// Whether the catalog states a `/Perms` (§12.8.2.2, §12.8.2.3, Table 263).
     permissions: bool,
 }
@@ -319,7 +329,7 @@ impl Unsigning {
 
     /// The fully qualified names whose children were not looked into for a signature.
     #[must_use]
-    pub const fn cut(&self) -> &BTreeSet<Vec<u8>> {
+    pub const fn cut(&self) -> &BTreeSet<String> {
         &self.cut
     }
 

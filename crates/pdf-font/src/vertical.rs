@@ -100,12 +100,11 @@ impl Downward {
     /// includes every `Identity` ordering. In all three the *question* does not arise, which is
     /// what separates them from the fourth thing that can happen.
     ///
-    /// **A face that states no vertical form of any glyph is not one of them, and used to be.**
-    /// It is an answer rather than an absence of one — the collection still says which CIDs are
-    /// vertical forms, and a page drawing one of them through such a face loses the shape its
-    /// producer chose. Returning `None` there made that loss unaskable, so the route is now kept
-    /// and [`Form::Unsupplied`] is what it says (ADR 0764). Nothing about the picture changed:
-    /// the caller drew the glyph it had then and draws it now.
+    /// **A face that states no vertical form of any glyph is not one of them.** It is an answer
+    /// rather than an absence of one — the collection still says which CIDs are vertical forms,
+    /// and a page drawing one of them through such a face loses the shape its producer chose.
+    /// Returning `None` there would make that loss unaskable, so the route is kept and
+    /// [`Form::Unsupplied`] is what it says (ADR 0764); the caller draws the glyph it has.
     ///
     /// The writing mode is a parameter rather than the caller's `if` so that every one of the
     /// three sits in one place, which is what makes the list above checkable.

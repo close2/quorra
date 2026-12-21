@@ -1060,10 +1060,10 @@ pub fn measured_extent(ascent: f32, descent: f32) -> Option<(f32, f32)> {
 /// could invent a number.
 ///
 /// **A stated pair is believed only where it could be a measurement**, which is
-/// [`measured_extent`] and which the em box is also the answer to. The guard used to be
-/// `ascent > descent` — an ordering rather than a plausibility — and it accepted three shapes a
-/// scanned page's OCR layer routinely states, each of which puts a selection highlight where the
-/// text is not (ADR 0216).
+/// [`measured_extent`] and which the em box is also the answer to. A guard of `ascent > descent`
+/// would be an ordering rather than a plausibility, and would accept three shapes a scanned page's
+/// OCR layer routinely states, each of which puts a selection highlight where the text is not
+/// (ADR 0216).
 ///
 /// A stated pair read as the em box is logged as `DESCRIPTOR_EXTENT_IMPLAUSIBLE`, which a
 /// validator maps to no requirement: the band is this reader's, and the extent places no mark

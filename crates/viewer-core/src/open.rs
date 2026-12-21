@@ -168,6 +168,10 @@ pub(crate) struct Open {
     /// the scroll that held the reader's position is gone; this keeps it, in the units a
     /// destination's `left` and `top` are stated in, for `apply_view` to take.
     pub(crate) retained_corner: Option<(f32, f32)>,
+    /// The magnification, in device pixels per unit, when the same turn discarded the scroll:
+    /// the "current value" of the zoom Table 149's null retains, read under the page it was
+    /// chosen for, since a fitting mode answers another number on a page of another size.
+    pub(crate) retained_magnification: Option<f32>,
     /// The pages Table 197's `/PV` has been raised for and `/PI` not since, in page order: the
     /// pages the window's arrangement shows, as of the last time it was settled.
     pub(crate) visible: Vec<usize>,
@@ -1513,6 +1517,7 @@ impl Open {
             scripts_said: 0,
             pending_views: open_view.into_iter().collect(),
             retained_corner: None,
+            retained_magnification: None,
             visible: Vec::new(),
             posters_raised: std::collections::BTreeSet::new(),
             history: crate::history::History::default(),

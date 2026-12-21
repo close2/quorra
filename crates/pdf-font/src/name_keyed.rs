@@ -357,8 +357,7 @@ mod cff_encoding_tests {
     ///
     /// The second half is the control, and it is what keeps the first from being a licence:
     /// **every name the table permits is a name this crate has a table for**, so a font naming
-    /// one means it and gets it. `MacExpertEncoding` used to be the exception and used to be
-    /// refused by name; Annex D.4's table arrived and it is not.
+    /// one means it and gets it, `MacExpertEncoding` included through Annex D.4's table.
     ///
     /// The two lists still answer different questions — *may a font say this* and *does this
     /// crate have the table* — and this asserts that every name the first holds the second has,

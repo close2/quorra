@@ -31,7 +31,7 @@
 
 use raster_gpu::{Device, Options};
 use raster_scene::{
-    Affine, BlendMode, Color, Compose, FillRule, GroupSpec, MaskKind, Paint, Point, Rect,
+    Affine, BlendMode, Color, Compose, FillRule, GroupSpec, MaskKind, Paint, Point, Rect, Scene,
     SceneBuilder, Segment, Transfer,
 };
 
@@ -484,102 +484,101 @@ fn groups_composite_as_a_unit_not_per_element() {
     );
 }
 
-/// Compositor frames are deterministic on one adapter (brief section 4.6), and the layered path
-/// reports itself truthfully: a masked, blended, nested scene renders identically
-/// twice, and still within ADR 0006's bound across adapters.
-#[test]
-fn compositor_frames_are_deterministic_and_bounded_cross_adapter() {
-    let build = || {
-        let mut builder = SceneBuilder::new();
-        let mask = builder
-            .mask(
-                MaskKind::Luminosity {
-                    backdrop: Color::new(0.0, 0.0, 0.0, 1.0),
-                },
-                None,
-                |body| {
-                    body.rect(
-                        Rect::new(Point::new(0.0, 0.0), Point::new(24.0, 32.0)),
+/// A masked, blended, nested scene: the layered path's frame.
+fn layered_scene() -> Scene {
+    let mut builder = SceneBuilder::new();
+    let mask = builder
+        .mask(
+            MaskKind::Luminosity {
+                backdrop: Color::new(0.0, 0.0, 0.0, 1.0),
+            },
+            None,
+            |body| {
+                body.rect(
+                    Rect::new(Point::new(0.0, 0.0), Point::new(24.0, 32.0)),
+                    Affine::IDENTITY,
+                    Color::new(0.8, 0.8, 0.8, 1.0),
+                    None,
+                    None,
+                )
+            },
+        )
+        .unwrap();
+    builder
+        .rect(
+            Rect::new(Point::new(0.0, 0.0), Point::new(32.0, 32.0)),
+            Affine::IDENTITY,
+            Color::new(0.2, 0.6, 0.4, 1.0),
+            None,
+            None,
+        )
+        .unwrap();
+    builder
+        .group(
+            GroupSpec {
+                alpha: 0.7,
+                blend: BlendMode::Screen,
+                mask: Some(mask),
+                ..plain_group()
+            },
+            |body| {
+                body.rect(
+                    Rect::new(Point::new(4.0, 4.0), Point::new(28.0, 28.0)),
+                    Affine::IDENTITY,
+                    Color::new(0.9, 0.1, 0.5, 0.8),
+                    None,
+                    None,
+                )?;
+                body.group(plain_group(), |inner| {
+                    inner.rect(
+                        Rect::new(Point::new(10.0, 10.0), Point::new(20.0, 20.0)),
                         Affine::IDENTITY,
-                        Color::new(0.8, 0.8, 0.8, 1.0),
+                        Color::new(0.1, 0.9, 0.9, 0.5),
                         None,
                         None,
                     )
-                },
-            )
-            .unwrap();
-        builder
-            .rect(
-                Rect::new(Point::new(0.0, 0.0), Point::new(32.0, 32.0)),
-                Affine::IDENTITY,
-                Color::new(0.2, 0.6, 0.4, 1.0),
-                None,
-                None,
-            )
-            .unwrap();
-        builder
-            .group(
-                GroupSpec {
-                    alpha: 0.7,
-                    blend: BlendMode::Screen,
-                    mask: Some(mask),
-                    ..plain_group()
-                },
-                |body| {
-                    body.rect(
-                        Rect::new(Point::new(4.0, 4.0), Point::new(28.0, 28.0)),
-                        Affine::IDENTITY,
-                        Color::new(0.9, 0.1, 0.5, 0.8),
-                        None,
-                        None,
-                    )?;
-                    body.group(plain_group(), |inner| {
-                        inner.rect(
-                            Rect::new(Point::new(10.0, 10.0), Point::new(20.0, 20.0)),
-                            Affine::IDENTITY,
-                            Color::new(0.1, 0.9, 0.9, 0.5),
-                            None,
-                            None,
-                        )
-                    })
-                },
-            )
-            .unwrap();
-        builder.finish()
-    };
+                })
+            },
+        )
+        .unwrap();
+    builder.finish()
+}
 
+/// Compositor frames are deterministic on one adapter (brief section 4.6), and the layered path
+/// reports itself truthfully: a masked, blended, nested scene renders identically twice.
+#[test]
+fn compositor_frames_are_deterministic_on_one_adapter() {
     let mut first = device();
-    let scene = build();
+    let scene = layered_scene();
     let a = render(&mut first, &scene, 32, 32);
     let b = render(&mut first, &scene, 32, 32);
     assert_eq!(a, b, "the same compositor frame must be byte-identical");
+}
 
+/// The same frame within ADR 0006's bound across adapters: lavapipe against RADV, an adapter no CI
+/// job has, so the test is ignored by name and fails where it is run without one (ADR 9302).
+#[test]
+#[ignore = "needs a RADV adapter, which no CI job has"]
+fn compositor_frames_are_bounded_cross_adapter() {
+    let mut first = device();
+    let a = render(&mut first, &layered_scene(), 32, 32);
     common::gpu_lock_hook::install();
-    if Device::headless(&Options {
+    let mut radv = Device::headless(&Options {
         adapter: Some("RADV".into()),
         ..Options::default()
     })
-    .is_ok()
-    {
-        common::gpu_lock_hook::install();
-        let mut radv = Device::headless(&Options {
-            adapter: Some("RADV".into()),
-            ..Options::default()
-        })
+    .expect("this test is run by name on a machine with a RADV adapter");
+    let c = render(&mut radv, &layered_scene(), 32, 32);
+    let diff = a
+        .iter()
+        .zip(&c)
+        .map(|(x, y)| (i32::from(*x) - i32::from(*y)).abs())
+        .max()
         .unwrap();
-        let scene = build();
-        let c = render(&mut radv, &scene, 32, 32);
-        let diff = a
-            .iter()
-            .zip(&c)
-            .map(|(x, y)| (i32::from(*x) - i32::from(*y)).abs())
-            .max()
-            .unwrap();
-        // Layered frames pass through more blended stores than flat ones; the
-        // bound is ADR 0006's per-stage step times the stage count of this scene.
-        assert!(
-            diff <= 6,
-            "compositor output diverged across adapters by {diff} unorm steps"
-        );
-    }
+    // Layered frames pass through more blended stores than flat ones; the
+    // bound is ADR 0006's per-stage step times the stage count of this scene.
+    assert!(
+        diff <= 6,
+        "compositor output diverged across adapters by {diff} unorm steps"
+    );
 }

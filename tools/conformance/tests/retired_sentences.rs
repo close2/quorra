@@ -178,7 +178,7 @@ const NOT_HISTORY: [(&str, &str); 23] = [
 ];
 
 /// The files whose sites are their owners' to rewrite, with the count of comment lines each holds.
-const HELD: [(&str, usize); 156] = [
+const HELD: [(&str, usize); 149] = [
     ("crates/confined-transport/src/supervision.rs", 1),
     ("crates/inherited-descriptors/src/lib.rs", 1),
     ("crates/pdf-archive-convert/src/to_unicode.rs", 1),
@@ -202,12 +202,6 @@ const HELD: [(&str, usize); 156] = [
     ("crates/pdf-colour/src/colour/separation.rs", 1),
     ("crates/pdf-colour/src/function.rs", 2),
     ("crates/pdf-colour/src/shading.rs", 1),
-    ("crates/pdf-font/src/loading.rs", 3),
-    ("crates/pdf-font/src/loading/codes.rs", 1),
-    ("crates/pdf-font/src/metrics.rs", 1),
-    ("crates/pdf-font/src/name_keyed.rs", 1),
-    ("crates/pdf-font/src/restate.rs", 1),
-    ("crates/pdf-font/src/vertical.rs", 1),
     ("crates/pdf-fuse/src/kernel.rs", 1),
     ("crates/pdf-fuse/src/lib.rs", 1),
     ("crates/pdf-model/src/action.rs", 2),
@@ -222,7 +216,6 @@ const HELD: [(&str, usize); 156] = [
     ("crates/pdf-model/src/content/reader.rs", 1),
     ("crates/pdf-model/src/content/report.rs", 1),
     ("crates/pdf-model/src/content/run/operands.rs", 1),
-    ("crates/pdf-model/src/content/text/show.rs", 1),
     ("crates/pdf-model/src/content/transparency/commands.rs", 1),
     ("crates/pdf-model/src/content/transparency/group_runs.rs", 1),
     ("crates/pdf-model/src/content/transparency/press.rs", 1),

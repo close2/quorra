@@ -214,10 +214,9 @@ fn names_the_ground(refusal: &FunctionProblem, ground: Refusal) -> bool {
 /// produced.
 #[test]
 fn the_device_computes_what_the_corpus_evaluator_computes() {
-    let Some(compute) = Compute::new() else {
-        eprintln!("no adapter available; the conformance corpus did not run on a device");
-        return;
-    };
+    let compute = Compute::new().expect(
+        "an adapter is present wherever this suite runs: lavapipe on CI's Linux job (ADR 9302)",
+    );
     let adapter = &compute.adapter;
     let mut compared = 0usize;
     let mut compared_bitwise = 0usize;

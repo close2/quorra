@@ -2876,7 +2876,7 @@ struct Gathered {
     /// Table 224's `/DA` and `/Q`, and the source each was taken from.
     singles: BTreeMap<&'static str, (usize, Object)>,
     /// Every fully qualified field name already claimed, and the document that claimed it.
-    claimed: BTreeMap<Vec<u8>, (usize, FormField)>,
+    claimed: BTreeMap<String, (usize, FormField)>,
     /// §12.7.4.2's collisions, worded.
     collisions: Vec<String>,
 }
@@ -3150,7 +3150,7 @@ fn claim_field_names(
                      same /FT, /V and /DV, which the clause permits — the two are \
                      representations of one field and the merged form holds both",
                     scope.source(*first_at).saturating_add(1),
-                    printable(&field.name)
+                    printable(field.name.as_bytes())
                 ),
             });
         } else if *first_at == at {
@@ -3167,13 +3167,13 @@ fn claim_field_names(
                      with a different /FT, /V or /DV, which the clause forbids one document to \
                      do; the merge carries what the producer wrote rather than inventing an \
                      answer",
-                    printable(&field.name)
+                    printable(field.name.as_bytes())
                 ),
             });
         } else {
             form.collisions.push(format!(
                 "{} (inputs {} and {})",
-                printable(&field.name),
+                printable(field.name.as_bytes()),
                 scope.source(*first_at).saturating_add(1),
                 source.saturating_add(1)
             ));

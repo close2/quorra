@@ -5,7 +5,7 @@
 //! one and they are not alternatives a caller picks: the CPU rasteriser computes the
 //! tile ([`Encoder::coverage_tile`]), or the device draws it from the outline's
 //! triangles into the same sheet ([`Encoder::push_gpu_tile`]) — and
-//! [`Encoder::take_gpu_lane`] is the four conditions that choose between them, each one
+//! [`Encoder::take_gpu_lane`] is the conditions that choose between them, each one
 //! a measurement rather than a taste.
 //!
 //! The choice and both of its branches are one module deliberately. Splitting the
@@ -313,6 +313,18 @@ impl Encoder<'_> {
         triangles: usize,
     ) -> bool {
         self.gpu_lane_admissible(resolved, cache, thin)
+            && Self::triangles_admissible(width, height, triangles)
+    }
+
+    /// The two tests a shape's triangle count answers: whether every partial sum of its fan
+    /// stays exact in the winding texture, which is [`crate::winding::EXACT_TRIANGLES`]'s bound
+    /// and its argument, and whether the triangles cost less than the coverage
+    /// ([`Encoder::triangles_under_coverage`]).
+    ///
+    /// The first is a correctness test rather than a price: a shape past it is drawn by the
+    /// processor, never by a sum that has rounded.
+    pub(super) fn triangles_admissible(width: u32, height: u32, triangles: usize) -> bool {
+        triangles <= crate::winding::EXACT_TRIANGLES
             && Self::triangles_under_coverage(width, height, triangles)
     }
 

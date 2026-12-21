@@ -211,9 +211,9 @@ fn fill_dictionary_gaps_from_standard(
 /// names it used are the only ones a symbolic font keeps for §9.10.2's second method.
 ///
 /// The third treats the code as a glyph index, and applies **only to a font with no
-/// readable `cmap` at all**. That restriction is the point: the old code fell through to it
-/// per *code*, so a font with a perfectly good `cmap` that simply did not cover a code drew
-/// glyph number `code` instead — a wrong glyph, confidently, in place of nothing. A
+/// readable `cmap` at all**. That restriction is the point: a route taken per *code* would
+/// draw glyph number `code` for a font with a perfectly good `cmap` that simply did not cover a
+/// code — a wrong glyph, confidently, in place of nothing. A
 /// document using a simple font is required to embed a `cmap` (§9.9.1), so a program
 /// without one is malformed, and a subset really is often ordered by code.
 pub(crate) fn truetype_code_table(

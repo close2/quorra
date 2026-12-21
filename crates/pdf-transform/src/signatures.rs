@@ -29,7 +29,7 @@ pub(crate) fn warnings(unsigning: &Unsigning, source: usize, output: &str) -> Ve
             "§12.7.4.1: the field hierarchy under {} runs past {MAX_FIELD_DEPTH} links, so the \
              fields below it were not tested for a §12.7.4.2 name collision and a signature \
              among them crosses with its /V",
-            printable(name)
+            printable(name.as_bytes())
         ),
     });
     let signed = unsigning.signed().iter().map(|field| Warning {
@@ -42,7 +42,7 @@ pub(crate) fn warnings(unsigning: &Unsigning, source: usize, output: &str) -> Ve
                 "§12.7.4.1: the signature field {} is a direct object where the clause makes a \
                  field \"an indirect object\", so no object number names it and it crosses with \
                  a /V that {output} invalidates",
-                printable(&field.name)
+                printable(field.name.as_bytes())
             )
         },
     });
@@ -50,10 +50,10 @@ pub(crate) fn warnings(unsigning: &Unsigning, source: usize, output: &str) -> Ve
 }
 
 /// The one sentence a removed signature gets, whichever verb removed it.
-pub(crate) fn signature_removed(name: &[u8], output: &str) -> String {
+pub(crate) fn signature_removed(name: &str, output: &str) -> String {
     format!(
         "§12.8.1: the signature on field {} was computed over this source's bytes, which {output} \
          is not, so the field crosses without its /V and the output states no signature",
-        printable(name)
+        printable(name.as_bytes())
     )
 }

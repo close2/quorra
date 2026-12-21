@@ -39,10 +39,22 @@ pub(crate) use passes::WindingTexture;
 pub use pattern::{EdgeError, SamplePattern};
 pub(crate) use sheet::Sheet;
 
-/// The winding texture's format. `f16` is exact on integers to 2048, which bounds the
-/// winding number this lane can represent — four hundred times any winding a real page
-/// produces, and stated here because the format is where the bound comes from.
+/// The winding texture's format. `f16` is exact on integers to 2048
+/// ([`EXACT_TRIANGLES`]), and stated here because the format is where that bound comes from.
 const WINDING_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// The most triangles one tile may hand this lane: 2048, the largest integer below which
+/// every integer is exact in `f16`'s 11-bit significand.
+///
+/// **The bound is on every partial sum, not on the winding number the fan ends at.** The
+/// blend adds each triangle's ±1 to every sample it covers in draw order, so a sample's
+/// running total is bounded only by the triangles over it. Past 2048 the next +1 rounds to
+/// even and is lost — 2049 is stored as 2048 — and the run of −1s that follows ends nonzero
+/// where §8.5.3.3's true winding number is 0, which paints the sample under both rules. A
+/// tile of at most this many triangles cannot reach that: no sample's total, at any point of
+/// the draw, exceeds the count of triangles drawn. A tile past it takes the processor's
+/// lane, where the winding is an integer (ADR 9495).
+pub(crate) const EXACT_TRIANGLES: usize = 2048;
 
 /// Samples per pass: one per channel of the winding texel.
 pub(crate) const SAMPLES_PER_PASS: u32 = 4;
