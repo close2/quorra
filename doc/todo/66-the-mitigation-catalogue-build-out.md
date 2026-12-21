@@ -50,11 +50,11 @@ longer among them: by the owner's A2608 `keep-everything` answers it with `stop`
 built for an attachment. The widget-action row's 4f `preserve` is built as ISO 19005-4 section 6.4.1's XFDF file of
 the form's values (ADR 9407). The transfer-function rows' 4f and 4e `keep = "attach"` is built (ADR 9431), and the
 shipped profiles' rows stay unbuilt for their `evidence` key, the rendered comparison nothing draws, until the owner
-answers `doc/questions/Q2654`. The halftone-name row's 4f and 4e `keep = "attach"` is built (ADR 9447). Past the
-answers waiting on an operator's own value (`supply` with an empty map or tag, ADR 9294's container fields) and on
-the owner (Q2637, Q2645, Q2654), the next is `graphics/destination-profile-class-and-colour-space`'s `preserve` with
-`replacement` and `keep-rejected`, where this reader draws through the profile, so the replacement moves colour
-(three veraPDF witnesses); then the other two halftone rows' `keep = "attach"`.
+answers `doc/questions/Q2654`. The three halftone rows' 4f and 4e `keep = "attach"` is built (ADRs 9447, 9471).
+`graphics/destination-profile-class-and-colour-space`'s `preserve`, where this reader draws through the profile,
+waits on `doc/questions/Q2659`: the replacement moves a colour a reader sees on two of its three veraPDF witnesses.
+Past the answers waiting on an operator's own value (`supply` with an empty map or tag, ADR 9294's container fields)
+and on the owner (Q2637, Q2645, Q2654, Q2659), the next is whatever `--remedy-sites` and `--who` rank first.
 
 **The profile half needs no corpus, which is a property of the question rather than a shortcut.**
 The note comes from `Configuration::unbuilt`, which reads the answers a profile gives and asks which

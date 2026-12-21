@@ -49,6 +49,15 @@
 //! statement (`doc/adr/2035`). `HTO` is ISO 32000-2's own (Table 57, PDF 2.0), which ISO 19005-4
 //! section 6.2.5 forbids: a press places its screen at its own origin without it, and that is
 //! [`super::Loss::Halftone`] again.
+//!
+//! # What a `preserve` by attachment keeps
+//!
+//! At PDF/A-4f and PDF/A-4e each of the three rows can keep what its removal takes as an embedded
+//! file ([`file_for`]): the names, the halftones a graphics state stops naming, the origins. No
+//! text this tree holds defines a file format for any of them — ISO 32000-2 states a halftone and
+//! a graphics state only as PDF objects — so each file holds the entries in clause 7's own syntax
+//! beside the object that stated them, the choice `doc/adr/9431` made for a transfer function
+//! (`doc/adr/9447`, `doc/adr/9471`). The removal still happens, and each file's sentence says so.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -59,17 +68,111 @@ use pdf_syntax::object::{Object, ObjectId};
 
 use super::decision::Because;
 use super::sites::Sites;
+use super::transfer::{Bounds, Budget, entry_and_reach};
 
 /// The requirement this module answers, by the identifier the validator reports it under.
 const SITE: &str = "graphics/no-halftone-name";
 
-/// [`SITE`], for the configuration, whose `preserve` can keep the names it removes as a file
-/// ([`name_file`], `doc/adr/9447`).
-pub(super) const NAME_SITE: &str = SITE;
-
 /// The §7.9.6 key and §7.11.2 file name the kept names are filed under: a name this converter
 /// chooses, never a claim about the bytes, which the media type states.
-pub(super) const NAME_FILE: &str = "halftone-names.txt";
+const NAME_FILE: &str = "halftone-names.txt";
+
+/// The file names the three rows' kept entries are filed under, by row.
+///
+/// Names this converter chooses, one per row so that a document failing two of them files two
+/// files: a convention, never a claim about the bytes, which the media type states.
+pub(super) fn file_name(row: &str) -> &'static str {
+    match row {
+        TYPE_SITE => "threshold-screens.txt",
+        ORIGIN_SITE => "halftone-origins.txt",
+        _ => NAME_FILE,
+    }
+}
+
+/// The three rows whose `preserve` can keep what its removal takes as a file ([`file_for`]).
+pub(super) const ROWS: [&str; 3] = [SITE, TYPE_SITE, ORIGIN_SITE];
+
+/// The decoded stream data a file of replaced halftones holds, across every object it states.
+///
+/// A bound rather than a reading (principle 3): every byte is the producer's, and the file is
+/// about twice the bound, two hexadecimal digits a byte. A threshold array has no size the
+/// standard limits — §10.6.5.3 to §10.6.5.5 make it `Width` × `Height` cells, one or two bytes
+/// each — and a type 16 halftone of two 1 024 × 1 024 rectangles of sixteen-bit thresholds is
+/// 4 MiB, so this holds four of them.
+const MOST_SCREEN_BYTES: usize = 16 * 1024 * 1024;
+
+/// The objects a file of replaced halftones states: a type 5 halftone's colourants are at most
+/// a few dozen, each with a transfer function, so this is far past any screen a producer writes.
+const MOST_SCREEN_OBJECTS: usize = 1024;
+
+/// Why a halftone whose data cannot be decoded is not replaced where its file is asked for.
+const SCREEN_NOT_DECODED: &str = "a halftone this conversion would replace by Default is a \
+     stream whose data this tree cannot decode, so the file keeping it cannot be written, and the \
+     halftone is not replaced either (doc/adr/9471)";
+
+/// Why halftones past the file's bound are not replaced where their file is asked for.
+const SCREEN_PAST_THE_BOUND: &str = "the halftones this conversion would replace by Default are \
+     larger than the file it keeps them in (16 MiB of decoded data across 1 024 objects), so they \
+     are not replaced rather than replaced without their file (doc/adr/9471)";
+
+/// The bounds of the file [`file_for`] writes.
+const FILE_BOUNDS: Bounds = Bounds {
+    most_bytes: MOST_SCREEN_BYTES,
+    most_objects: MOST_SCREEN_OBJECTS,
+    not_decoded: SCREEN_NOT_DECODED,
+    past: SCREEN_PAST_THE_BOUND,
+};
+
+/// The sentence a `preserve` by attachment at `row` is owed, where `row` is one of [`ROWS`].
+pub(super) fn preserved(row: &str) -> Option<&'static str> {
+    match row {
+        SITE => Some(PRESERVED_HALFTONE_NAME),
+        TYPE_SITE => Some(PRESERVED_THRESHOLD_SCREEN),
+        ORIGIN_SITE => Some(PRESERVED_HALFTONE_ORIGIN),
+        _ => None,
+    }
+}
+
+/// The file a `preserve` by attachment keeps for `row`, or `None` where its removal takes nothing
+/// or `row` is none of [`ROWS`].
+///
+/// The name row's is [`name_file`]. The other two hold one line for each graphics state the
+/// removal writes: its `HT` or `HTO` as stated, then every object that reaches, as
+/// `graphics state 6 0 R: /HT 7 0 R, where 7 0 obj << … >> decoded data <…>`. An object two
+/// states reach is written once, under the first. **The format is `doc/adr/9431`'s choice**, made
+/// again by `doc/adr/9471`: no held text defines a file format for a halftone or an origin.
+pub(super) fn file_for(
+    row: &str,
+    document: &Document,
+    input: &pdf_archive::Report,
+) -> Result<Option<Vec<u8>>, Because> {
+    let (states, key, refused) = match row {
+        SITE => return name_file(document, input),
+        TYPE_SITE => (defaults(document, input)?, "HT", TYPE_NOT_REACHED),
+        ORIGIN_SITE => (origins(document, input)?, "HTO", KEY_NOT_REACHED),
+        _ => return Ok(None),
+    };
+    let mut out = String::new();
+    let mut seen = BTreeSet::new();
+    let mut budget = Budget::default();
+    for id in &states.at {
+        let object = document.get(*id);
+        let state = match &object {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            _ => return Err(Because::NotBuiltYet(refused)),
+        };
+        let value = state.get(key).ok_or(Because::NotBuiltYet(refused))?;
+        let statement =
+            entry_and_reach(document, key, value, &mut seen, &mut budget, &FILE_BOUNDS)?;
+        let _ = writeln!(
+            out,
+            "graphics state {} {} R: {statement}",
+            id.number, id.generation
+        );
+    }
+    Ok((!out.is_empty()).then(|| out.into_bytes()))
+}
 
 /// Why a halftone's name is not removed.
 const HALFTONE_NOT_REACHED: &str = "a halftone in this file states a HalftoneName where this \
@@ -127,6 +230,26 @@ pub const PRESERVED_HALFTONE_NAME: &str = "a halftone's HalftoneName is removed 
      parameter it defines is kept, so a press holding a halftone of that name screens with the \
      dictionary's own parameters instead; the name itself, in ISO 32000-2 clause 7's syntax beside \
      the halftone it stood in, is kept as a file embedded in the archive and in its xmpMM:History";
+
+/// The sentence a person is owed where a halftone of another type went and was kept as a file.
+///
+/// It states a loss, as [`PRESERVED_HALFTONE_NAME`] does: the screen is kept as data, and the
+/// graphics states that named it name the device's own halftone (`doc/adr/9471`).
+pub const PRESERVED_THRESHOLD_SCREEN: &str = "a graphics state's halftone of a type other than 1 \
+     or 5 is replaced by Default, the device's own halftone, so a press screens those marks with \
+     its own halftone instead of the producer's and nothing a screen shows moves; the halftone \
+     itself, every object it reaches in ISO 32000-2 clause 7's syntax with a stream's data \
+     decoded, beside the graphics state that named it, is kept as a file embedded in the archive";
+
+/// The sentence a person is owed where a graphics state's halftone origin went and was kept as a
+/// file.
+///
+/// It states a loss: the origin is kept as data, and a press places its screen at its own origin
+/// (`doc/adr/9471`).
+pub const PRESERVED_HALFTONE_ORIGIN: &str = "a graphics state's HTO is removed, so a press places \
+     its halftone screen at its own origin instead of the producer's and nothing a screen shows \
+     moves; the entry itself, in ISO 32000-2 clause 7's syntax beside the graphics state it stood \
+     in, is kept as a file embedded in the archive";
 
 /// How many halftones the history entry names before it counts the rest.
 const MOST_NAMED: usize = 20;
@@ -250,7 +373,7 @@ fn written_name(name: &Object) -> String {
 }
 
 /// The requirement [`defaults`] answers.
-const TYPE_SITE: &str = "graphics/halftone-type-is-one-or-five";
+pub(super) const TYPE_SITE: &str = "graphics/halftone-type-is-one-or-five";
 
 /// The requirement whose rewrite removes a halftone's transfer function under
 /// [`super::Loss::TransferFunction`], part 2's; ISO 19005-4's erratum 314 withdraws it from part 4.

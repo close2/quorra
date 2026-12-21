@@ -374,50 +374,85 @@ fn halftone_removal(
     Ok(())
 }
 
-/// What the record has spent of its two bounds.
+/// What a statement has spent of its two bounds.
 #[derive(Debug, Default)]
-struct Budget {
+pub(super) struct Budget {
     /// Decoded stream bytes written.
     bytes: usize,
     /// Objects written.
     objects: usize,
 }
 
+/// The two bounds a statement is written under, and why it is refused past either.
+pub(super) struct Bounds {
+    /// The decoded stream data it holds, across every object it states.
+    pub(super) most_bytes: usize,
+    /// The objects it states.
+    pub(super) most_objects: usize,
+    /// Why a stream whose data this tree cannot decode is not stated.
+    pub(super) not_decoded: &'static str,
+    /// Why a statement past either bound is not written.
+    pub(super) past: &'static str,
+}
+
+/// The bounds of the record in `xmpMM:History`, which every file of functions repeats.
+const RECORD: Bounds = Bounds {
+    most_bytes: MOST_BYTES,
+    most_objects: MOST_OBJECTS,
+    not_decoded: FUNCTION_NOT_DECODED,
+    past: FUNCTION_PAST_THE_BOUND,
+};
+
 /// `/TR` — or `/TR2`, as `key` says — as the graphics state states it, then every object it
-/// reaches, once each.
-///
-/// Breadth first from the value, so the record reads in the order a reader resolves it: a
-/// stitching function's own entry before the functions it stitches. A reference already written
-/// is not written twice, which is also what ends a cycle.
+/// reaches, once each, under the record's bounds.
 fn statement(
     document: &Document,
     key: &str,
     value: &Object,
     budget: &mut Budget,
 ) -> Result<String, Because> {
+    entry_and_reach(document, key, value, &mut BTreeSet::new(), budget, &RECORD)
+}
+
+/// One entry, `/key value`, as a dictionary states it, then every object it reaches that `seen`
+/// does not already hold, in ISO 32000-2 clause 7's syntax with a stream's data decoded.
+///
+/// Breadth first from the value, so the statement reads in the order a reader resolves it: a
+/// stitching function's own entry before the functions it stitches. A reference already written
+/// is not written twice, which is also what ends a cycle; a caller stating several entries in one
+/// file passes one `seen` across them, so an object two entries reach is written once.
+pub(super) fn entry_and_reach(
+    document: &Document,
+    key: &str,
+    value: &Object,
+    seen: &mut BTreeSet<ObjectId>,
+    budget: &mut Budget,
+    bounds: &Bounds,
+) -> Result<String, Because> {
     let mut out = format!("/{key} {}", written(value)?);
     let mut queue = VecDeque::new();
-    let mut seen = BTreeSet::new();
+    let mut first = true;
     references(value, &mut queue);
     while let Some(id) = queue.pop_front() {
         if !seen.insert(id) {
             continue;
         }
         budget.objects = budget.objects.saturating_add(1);
-        if budget.objects > MOST_OBJECTS {
-            return Err(Because::NotBuiltYet(FUNCTION_PAST_THE_BOUND));
+        if budget.objects > bounds.most_objects {
+            return Err(Because::NotBuiltYet(bounds.past));
         }
         let object = document.get(id);
         references(&object, &mut queue);
-        let separator = if seen.len() == 1 { ", where" } else { "," };
+        let separator = if first { ", where" } else { "," };
+        first = false;
         let _ = write!(out, "{separator} {} {} obj ", id.number, id.generation);
         if let Object::Stream(stream) = &object {
             let data = document
                 .decoded_stream_data(stream)
-                .ok_or(Because::NotBuiltYet(FUNCTION_NOT_DECODED))?;
+                .ok_or(Because::NotBuiltYet(bounds.not_decoded))?;
             budget.bytes = budget.bytes.saturating_add(data.len());
-            if budget.bytes > MOST_BYTES {
-                return Err(Because::NotBuiltYet(FUNCTION_PAST_THE_BOUND));
+            if budget.bytes > bounds.most_bytes {
+                return Err(Because::NotBuiltYet(bounds.past));
             }
             // The entries that say how the data was stored rather than what it is: the data
             // below is decoded, so they would describe bytes the record does not hold.

@@ -1196,9 +1196,9 @@ pub(super) fn the_attached_files(
 }
 
 /// The file each asked transfer-function row keeps, by
-/// [`super::super::transfer::TransferFunctions::file_for`], and the halftone-name row's, by
-/// [`super::super::halftones::name_file`]: each the producer's own entries in clause 7's syntax
-/// (ADRs 9431, 9447).
+/// [`super::super::transfer::TransferFunctions::file_for`], and each asked halftone row's, by
+/// [`super::super::halftones::file_for`]: each the producer's own entries in clause 7's syntax
+/// (ADRs 9431, 9447, 9471).
 fn statement_files(
     asked: &impl Fn(&'static str) -> bool,
     transfers: Result<&super::super::transfer::TransferFunctions, &Because>,
@@ -1206,11 +1206,13 @@ fn statement_files(
     input: &pdf_archive::Report,
 ) -> Result<Vec<(&'static str, Vec<u8>)>, Because> {
     let mut out = Vec::new();
-    let names = super::super::halftones::NAME_SITE;
-    if asked(names) {
-        out.extend(
-            super::super::halftones::name_file(document, input)?.map(|bytes| (names, bytes)),
-        );
+    for site in super::super::halftones::ROWS {
+        if asked(site) {
+            out.extend(
+                super::super::halftones::file_for(site, document, input)?
+                    .map(|bytes| (site, bytes)),
+            );
+        }
     }
     for site in super::super::transfer::ROWS {
         if asked(site) {
@@ -1240,22 +1242,36 @@ fn transfer_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::at
 
 /// The keeping for one of [`statement_files`]'s files, by the row it is filed under.
 fn statement_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::attach::Keeping<'a> {
-    if site == super::super::halftones::NAME_SITE {
-        halftone_name_keeping(bytes)
+    if super::super::halftones::ROWS.contains(&site) {
+        halftone_keeping(site, bytes)
     } else {
         transfer_keeping(site, bytes)
     }
 }
 
-/// The halftone names the halftone-name row's removal took, kept under it as the producer's
-/// original of what the archive no longer states (`doc/adr/9447`).
-fn halftone_name_keeping(bytes: &[u8]) -> super::super::attach::Keeping<'_> {
+/// What one halftone row's removal took — the names, the halftones a graphics state stops naming,
+/// or the origins — kept under it as the producer's original of what the archive no longer states
+/// (`doc/adr/9447`, `doc/adr/9471`).
+fn halftone_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::attach::Keeping<'a> {
+    let taken = match site {
+        super::super::halftones::TYPE_SITE => {
+            "the halftones this requirement's removal stopped the graphics states naming, each \
+             as the producer stated it with every object it reaches, in ISO 32000-2 clause 7's \
+             syntax with its data decoded, beside the graphics state that named it"
+        }
+        super::super::halftones::ORIGIN_SITE => {
+            "the halftone origins this requirement's removal took, each as the producer stated \
+             it, in ISO 32000-2 clause 7's syntax beside the graphics state it stood in"
+        }
+        _ => {
+            "the halftone names this requirement's removal took, each as the producer stated it, \
+             in ISO 32000-2 clause 7's syntax beside the halftone it stood in"
+        }
+    };
     super::super::attach::Keeping {
-        site: super::super::halftones::NAME_SITE,
-        name: super::super::halftones::NAME_FILE.to_owned(),
-        description: "the halftone names this requirement's removal took, each as the producer \
-                      stated it, in ISO 32000-2 clause 7's syntax beside the halftone it stood in"
-            .to_owned(),
+        site,
+        name: super::super::halftones::file_name(site).to_owned(),
+        description: taken.to_owned(),
         bytes,
         media_type: super::super::attach::MEDIA_TYPE,
         relationship: super::super::attach::RELATIONSHIP,

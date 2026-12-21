@@ -257,7 +257,20 @@ remedy = "preserve"
 keep = "attach"
 on-failure = "stop"
 
+# A halftone of a type other than 1 or 5 is a whole threshold screen a press uses (ISO 32000-2
+# 10.6.5.3 to 10.6.5.5), and a graphics state's HTO places a press's screen (Table 57), so writing
+# the state's HT Default or taking HTO off changes what a press does, and this profile never
+# discards. Both are data PDF/A-4f and PDF/A-4e can hold as an attached file (doc/adr/9471); ISO
+# 19005-2 section 6.8 and ISO 19005-4 section 6.9 hold no such file, so everywhere else they stop.
 [site."graphics/halftone-type-is-one-or-five"]
+remedy = "stop"
+
+[site."graphics/halftone-type-is-one-or-five".target."4f"]
+remedy = "preserve"
+keep = "attach"
+on-failure = "stop"
+
+[site."graphics/halftone-type-is-one-or-five".target."4e"]
 remedy = "preserve"
 keep = "attach"
 on-failure = "stop"
@@ -284,6 +297,14 @@ on-failure = "stop"
 # stated rather than asked (ADR 2035) - a `preserve` here answered a question nobody is asked.
 
 [site."graphics/no-halftone-origin-in-a-graphics-state"]
+remedy = "stop"
+
+[site."graphics/no-halftone-origin-in-a-graphics-state".target."4f"]
+remedy = "preserve"
+keep = "attach"
+on-failure = "stop"
+
+[site."graphics/no-halftone-origin-in-a-graphics-state".target."4e"]
 remedy = "preserve"
 keep = "attach"
 on-failure = "stop"

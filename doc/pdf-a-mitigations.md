@@ -858,6 +858,9 @@ other two **built** where the profile's header alone fails them (ADR 2021)
   draw through, an `/N` other than 3, two objects, an inline profile and a page-level array are
   each refused by name. Isartor `6-2-2-t02-fail-a` and veraPDF `6-2-2-t03-fail-b`,
   `6-2-3-t01-fail-b` and `6-2-3-t03-fail-b` convert to 2b, pages identical, veraPDF compliant.
+  Where this reader does draw through the profile, `preserve` waits on `doc/questions/Q2659`: on
+  `6-2-3-t03-fail-a`, whose Adobe RGB profile is of class `scnr`, the shipped sRGB in its place moves
+  the page's one colour 48 levels in red, and the same profile as the page's `DefaultRGB` moves nothing.
 - **What is built for the other two** — a statement as well (ADR 2021). Where the header names
   ICC.2:2023 and every tag ICC.1:1998-09 defines carries the type that edition gives it, with
   the tags its class requires, the version is restated 2.2.0 and the reserved bytes 84 to 99
@@ -1261,10 +1264,10 @@ answers both losses `discard` (the window does not halftone); `as-if-printed` le
 `stop` and answers `halftone-name` `discard` (ADR 2693: a print scanned back in was screened by the
 printer that made it), and the output's own `xmpMM:History` names each halftone and the name it
 stated.
-At 4f and 4e, **`preserve` with `keep = "attach"` built at the name row** (ADR 9447): the name goes as
-the loss's rewrite takes it, and `halftone-names.txt` keeps each halftone's entry in clause 7's syntax beside
-the halftone it stood in, the format ADR 9431 chose because no held text defines one; the other two rows'
-`keep = "attach"` (a whole threshold screen, a graphics state's origin) is not built.
+At 4f and 4e, **`preserve` with `keep = "attach"` built at all three rows** (ADRs 9447, 9471): each entry goes
+as the loss's rewrite takes it, and a file keeps it in clause 7's syntax beside the object that stated it, the
+format ADR 9431 chose because no held text defines one — `halftone-names.txt`, `threshold-screens.txt` (the
+halftone and every object it reaches, its thresholds decoded, bounded at 16 MiB) and `halftone-origins.txt`.
 
 - **Mitigation** — `discard`: remove the key or the halftone. Nothing this renderer draws changes,
   which is what makes the loss narrow and nameable — what changes is what a **press** does with the
