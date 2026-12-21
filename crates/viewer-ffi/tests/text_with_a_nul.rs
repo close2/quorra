@@ -1,10 +1,12 @@
-//! A document's text that holds U+0000 reaches a C caller whole: `strlen` and `needed` agree
-//! (review 2313's S10, ADR 9030).
+//! A document's text that holds U+0000 reaches a C caller as one C string: `strlen` and `needed`
+//! agree (review 2313's S10, ADR 9030).
 //!
 //! The header promises NUL-terminated strings, and a C host reads one with `strlen`. A title
-//! `a`, U+0000, `b` copied verbatim would show that host `a` while the viewer holds `a\0b`; the copy
-//! writes U+001A SUBSTITUTE in the NUL's place, one byte for one, so the host is shown that a
-//! character stood there and every byte offset the header hands out elsewhere still holds.
+//! `a`, U+0000, `b` is escaped upstream, where the title bar's text is made (ADR 4040, review
+//! 2501-I04), so the title that reaches the ABI holds the escape's characters and no zero byte.
+//! ADR 9030's U+001A copy in `abi/shared.rs` stands behind that for any text that still carries
+//! U+0000. This test checks that the C string is the whole title: its `strlen` plus one is
+//! `needed`, and no zero byte lies inside it.
 
 #![expect(
     clippy::expect_used,
@@ -102,9 +104,12 @@ fn a_title_holding_a_nul_reaches_c_whole_with_strlen_and_needed_agreeing() {
         "strlen + 1 is needed: the C string is the whole title"
     );
     assert!(
-        text.to_bytes().starts_with(b"a\x1Ab"),
-        "the NUL is written as U+001A SUBSTITUTE, one byte for one: {text:?}"
+        text.to_bytes().starts_with(br"a\u{0}b"),
+        "the document's U+0000 is written as its escape before it reaches the ABI, ADR 4040: {text:?}"
     );
+    let inside = needed.checked_sub(1).expect("needed counts the terminator");
+    let string = room.get(..inside).expect("room holds what needed counted");
+    assert!(!string.contains(&0), "no zero byte inside the C string");
     drop(window);
     std::fs::remove_dir_all(directory).expect("remove fixtures");
 }

@@ -253,3 +253,18 @@ pub(super) unsafe fn copy_out(
     }
     Status::Ok.code()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{SUBSTITUTE, substitute_nul};
+
+    /// ADR 9030: each zero byte of the text becomes U+001A, one byte for one, so the length — and
+    /// with it `needed` and every byte offset into the same text — is unchanged.
+    #[test]
+    fn a_zero_byte_becomes_the_substitute_and_the_length_stays() {
+        let mut text = *b"a\0b";
+        substitute_nul(&mut text);
+        assert_eq!(&text, b"a\x1Ab");
+        assert_eq!(SUBSTITUTE, 0x1A);
+    }
+}
