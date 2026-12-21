@@ -260,11 +260,12 @@ pub use policy::{
     chosen_reads, embedded_declined, embedded_documents, embedded_note, fetch_note,
     guidelines_note, handable_uri, import_is_fetched, link, link_through, links, may_choose_file,
     may_fetch_import, may_open_extracted, may_open_uri, may_submit, may_write_extracted,
-    offers_machine_fonts, open_chosen, open_uri, opening_embedded, opens_as_document, read_import,
-    reference_files, refused, remote, remote_declined, remote_documents, remote_note,
-    resolve_import, resolve_uri, restrictions, scripting, scripting_held_to, scripts,
-    scripts_answered, separations, separations_note, shown_in_a_question, submissions, supply_note,
-    trust_anchors, trusted_lists, unanswerable, under_remote_documents, uri_note, warned,
+    offers_machine_fonts, open_chosen, open_uri, open_uri_telling, opening_embedded,
+    opens_as_document, read_import, reference_files, refused, remote, remote_declined,
+    remote_documents, remote_note, resolve_import, resolve_uri, restrictions, scripting,
+    scripting_held_to, scripts, scripts_answered, separations, separations_note,
+    shown_in_a_question, submissions, supply_note, trust_anchors, trusted_lists, unanswerable,
+    under_remote_documents, uri_note, warned,
 };
 pub use policy::{
     Entering, FULL_SCREEN, FullScreen, IMPORT_DATA, ImportedData, Importing, LAUNCHED_DOCUMENTS,

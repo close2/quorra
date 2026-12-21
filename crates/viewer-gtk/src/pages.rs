@@ -74,7 +74,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(1);
 /// — dispatches the idle queue while it is still held, and a retry that re-queued itself on idle
 /// would then spin a processor for as long as the question stood open. Doubling to a ceiling costs
 /// a handful of wakeups to reach the ceiling and one a second after it, whatever the wait.
-fn wait_before(retry: u32) -> Option<Duration> {
+pub(crate) fn wait_before(retry: u32) -> Option<Duration> {
     let doublings = retry.checked_sub(1)?;
     // not a repair: the doubling saturates at the ceiling, so a long wait costs nothing more.
     Some(

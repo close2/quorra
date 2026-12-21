@@ -6,7 +6,8 @@
 //! pointer lives here too: whether it is over the panel or over the page is the first question
 //! every gesture asks, and answering it twice in two modules is how the two would come apart.
 
-use viewer_core::{Answer, Command, Layer, PageTarget, PointerAction, Query, Zoom};
+use viewer_core::{Answer, Command, Layer, PageTarget, PointerAction, Query};
+use viewer_host::ZoomTravel;
 use viewer_ui::chrome::{Content, Hit};
 
 use crate::app::{App, at};
@@ -388,52 +389,44 @@ impl App {
         if self.held().is_some() {
             return;
         }
-        // A line is not a pixel and winit reports whichever the device produced. Sixteen logical
-        // pixels a line is about one row of this program's own text, which is what a line means
-        // on a list; a touchpad reports pixels and needs no conversion. **Both axes**, because a
-        // touchpad's two fingers move across as readily as down, and a page wider than the window
-        // is scrolled across by them (ADR 2856); a list scrolls down only, and takes `by`.
-        let (across, by) = match delta {
-            winit::event::MouseScrollDelta::LineDelta(columns, lines) => {
-                (-columns * 16.0, -lines * 16.0)
-            }
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a scroll delta in pixels, which is tens"
-            )]
-            winit::event::MouseScrollDelta::PixelDelta(position) => {
-                (-(position.x as f32), -(position.y as f32))
-            }
-        };
+        // A window not yet up — or none, headless — has no height for a list to scroll in, and
+        // the page's scroll is in device pixels at scale 1 there.
+        let window = self.window();
+        let scale = window.map_or(1.0, |(_, _, scale)| scale);
+        // The shared row's travel, so a notch and a finger's travel move the page as far here as
+        // in the other two windows (ADR 2274). **Both axes**, because a touchpad's two fingers
+        // move across as readily as down, and a page wider than the window is scrolled across by
+        // them (ADR 2856); a list scrolls down only, and takes `by`.
+        let travel = wheel_travel(delta, scale);
+        let (across, by) = travel.distance();
+        let (across, by) = (-across, -by);
         if self.about.shown {
-            let Some((_, height, scale)) = self.window() else {
+            let Some((_, height, _)) = window else {
                 return;
             };
-            self.about.scroll(by / scale, crate::NOTICE, height, scale);
+            self.about.scroll(by, crate::NOTICE, height, scale);
             self.redraw();
             return;
         }
         // Ctrl is a magnification of the *page*, and the sidebar has no scale to change — so a
         // notch over the sidebar still zooms the page, with **no anchor**: there is no point of
-        // the page under the pointer to hold, and `None` is the core's word for that. How far a
-        // device has to travel for one step is `zoom_steps`'s; the sixteen-pixels-a-line
-        // conversion above is a distance on a list and says nothing about a magnification.
+        // the page under the pointer to hold, and `None` is the core's word for that. A whole
+        // notch is a step and a part of one a proportion of a step, `viewer_host::ZoomTravel`'s
+        // rule for every window.
         if self.control {
-            let steps = zoom_steps(&mut self.zoom_carry, delta);
-            let zoom = if steps > 0 { Zoom::In } else { Zoom::Out };
             let at = (!self.over_panel()).then(|| self.on_page(self.cursor));
-            for _ in 0..steps.unsigned_abs() {
-                self.dispatch(Command::Zoom { zoom, at });
+            for command in ZoomTravel::of(travel).commands(&self.viewer, scale, at) {
+                self.dispatch(command);
             }
             return;
         }
         if self.over_panel() {
-            let Some((_, height, scale)) = self.window() else {
+            let Some((_, height, _)) = window else {
                 return;
             };
             let layers = self.layers();
             self.panel.scroll(
-                by / scale,
+                by,
                 Content {
                     outline: &self.outline,
                     layers: &layers,
@@ -469,6 +462,7 @@ impl App {
             let at = (self.cursor.0 as f32, self.cursor.1 as f32);
             // Over an `/F 3` picture that overflows its rectangle the wheel is the picture's
             // scrolling interface (ADR 3901).
+            let (across, by) = (across * scale, by * scale);
             if !self.scroll_the_picture(at, (across, by)) {
                 self.dispatch(Command::Scroll { dx: across, dy: by });
             }
@@ -513,19 +507,26 @@ impl App {
     }
 }
 
-/// How many whole zoom steps a Ctrl + wheel delta is worth, given what earlier deltas left
-/// unspent in `carry`.
+/// What one `winit` wheel event travelled, as the shared row counts it: turned away from the
+/// person positive, a wheel in notches and a touchpad in logical pixels (ADR 2274).
 ///
-/// `winit` reports lines or pixels; the arithmetic — the fraction carried, nonsense refused — is
-/// `viewer_host::ZoomWheel`'s, so that the three windows spend a gesture alike (ADR 1118).
-fn zoom_steps(carry: &mut viewer_host::ZoomWheel, delta: winit::event::MouseScrollDelta) -> i32 {
+/// `winit` reports a wheel in lines, which are its notches, and a touchpad in physical pixels,
+/// which the window's `scale` turns into the logical pixels `viewer_host::WheelTravel` counts —
+/// so a notch here moves the page as far as it does in the GTK and Qt windows, and a finger's
+/// travel is the same distance at every scale.
+fn wheel_travel(delta: winit::event::MouseScrollDelta, scale: f32) -> viewer_host::WheelTravel {
     match delta {
-        winit::event::MouseScrollDelta::LineDelta(_, lines) => carry.lines(lines),
+        winit::event::MouseScrollDelta::LineDelta(x, y) => {
+            viewer_host::WheelTravel::Notches { x, y }
+        }
         #[expect(
             clippy::cast_possible_truncation,
             reason = "a scroll delta in pixels, which is tens"
         )]
-        winit::event::MouseScrollDelta::PixelDelta(position) => carry.pixels(position.y as f32),
+        winit::event::MouseScrollDelta::PixelDelta(position) => viewer_host::WheelTravel::Pixels {
+            x: position.x as f32 / scale,
+            y: position.y as f32 / scale,
+        },
     }
 }
 
@@ -552,106 +553,48 @@ mod tests {
     use winit::dpi::PhysicalPosition;
     use winit::event::MouseScrollDelta;
 
-    use super::zoom_steps;
-    use viewer_host::ZOOM_PIXELS as WHEEL_ZOOM_PIXELS;
+    use super::wheel_travel;
+    use viewer_host::{SCROLL_NOTCH, ZOOM_PIXELS, ZoomTravel};
 
-    /// The quantum the mouse in the trace of 2026-09-15 reported, in lines. Every Ctrl + wheel
-    /// delta in that file is a multiple of it.
-    const TRACE_QUANTUM: f32 = 0.026_981_818;
-
-    /// The measurement, before and after, on the trace's own device.
-    ///
-    /// Four lines of travel arrive as 149 events of a thirty-seventh of a line each. The old
-    /// arithmetic truncated each event alone; this replays that here so the two numbers stand
-    /// beside each other in the tree rather than in a record.
+    /// One notch scrolls the shared distance, at every scale: `viewer_host::SCROLL_NOTCH` logical
+    /// pixels, the row the GTK and Qt windows spend (ADR 2274).
     #[test]
-    fn a_high_resolution_wheel_spends_every_line_it_travels() {
-        let events = 149;
-        let truncated_per_event: i32 = (0..events)
-            .map(|_| {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "the old arithmetic, reproduced: a fraction truncates to zero"
-                )]
-                let whole = TRACE_QUANTUM.trunc() as i32;
-                whole
-            })
-            .sum();
-        assert_eq!(truncated_per_event, 0, "before: 4.0 lines bought nothing");
-
-        let mut carry = viewer_host::ZoomWheel::default();
-        let carried: i32 = (0..events)
-            .map(|_| zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, TRACE_QUANTUM)))
-            .sum();
-        assert_eq!(carried, 4, "after: four lines of travel, four steps");
+    fn a_wheel_notch_scrolls_the_shared_distance() {
+        for scale in [1.0, 2.0] {
+            let travel = wheel_travel(MouseScrollDelta::LineDelta(0.0, -1.0), scale);
+            assert_eq!(travel.distance(), (0.0, -SCROLL_NOTCH));
+        }
     }
 
-    /// A whole notch is still one step on the event that carries it — a classic wheel is not
-    /// made to wait for a second notch.
+    /// A touchpad's physical pixels are logical ones before they are spent: ninety-six device
+    /// pixels at scale 2 are forty-eight logical ones, one notch's worth.
     #[test]
-    fn a_whole_notch_is_still_one_step() {
-        let mut carry = viewer_host::ZoomWheel::default();
-        assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, 1.0)),
-            1
+    fn a_touchpads_pixels_are_counted_at_the_windows_scale() {
+        let travel = wheel_travel(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 96.0)),
+            2.0,
         );
+        assert_eq!(travel.distance(), (0.0, 48.0));
         assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, -3.0)),
-            -3
+            ZoomTravel::of(wheel_travel(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(ZOOM_PIXELS))),
+                1.0
+            )),
+            ZoomTravel::Factor(viewer_core::ZOOM_STEP)
         );
     }
 
-    /// `WHEEL_ZOOM_PIXELS` of touchpad travel is one step, as it was before the accumulator
-    /// changed units.
+    /// An eighth of a notch under Control zooms by an eighth of a step at once, rather than being
+    /// held back and spent as a whole click on the eighth eighth.
     #[test]
-    fn a_touchpad_still_takes_fifty_pixels_a_step() {
-        let mut carry = viewer_host::ZoomWheel::default();
-        let tenth = f64::from(WHEEL_ZOOM_PIXELS) / 10.0;
-        let steps: i32 = (0..25)
-            .map(|_| {
-                zoom_steps(
-                    &mut carry,
-                    MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, tenth)),
-                )
-            })
-            .sum();
-        assert_eq!(steps, 2, "two and a half notches of travel is two steps");
-    }
-
-    /// Reversing cancels rather than banking, and a device reporting nonsense neither runs away
-    /// nor poisons the carry for the rest of the session.
-    #[test]
-    fn a_reversal_cancels_and_nonsense_does_not_poison_the_carry() {
-        let mut carry = viewer_host::ZoomWheel::default();
+    fn an_eighth_of_a_notch_under_control_zooms_by_an_eighth_of_a_step() {
         assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, 0.9)),
-            0
+            ZoomTravel::of(wheel_travel(MouseScrollDelta::LineDelta(0.0, 0.125), 1.0)),
+            ZoomTravel::Factor(viewer_core::ZOOM_STEP.powf(0.125))
         );
         assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, -0.9)),
-            0
-        );
-        assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, 1.0)),
-            1
-        );
-
-        assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, 1e9)),
-            64
-        );
-        assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, f32::NAN)),
-            0
-        );
-        assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, f32::INFINITY)),
-            0
-        );
-        assert_eq!(
-            zoom_steps(&mut carry, MouseScrollDelta::LineDelta(0.0, 1.0)),
-            1,
-            "the carry survived the nonsense"
+            ZoomTravel::of(wheel_travel(MouseScrollDelta::LineDelta(0.0, -3.0), 1.0)),
+            ZoomTravel::Steps(-3)
         );
     }
 }

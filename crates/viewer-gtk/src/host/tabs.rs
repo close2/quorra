@@ -227,14 +227,11 @@ impl Host {
         dialog.open(
             Some(&self.ui.window),
             gio::Cancellable::NONE,
-            move |chosen| {
-                // A person who dismissed the chooser has asked for nothing: `Err` here is that
-                // dismissal as much as it is a failure, and either way there is no path.
-                if let Ok(file) = chosen
-                    && let Some(path) = file.path()
-                {
-                    with(&me, |host| host.chose(path));
-                }
+            move |chosen| match crate::controls::chooser_answered(chosen) {
+                Ok(Some(path)) => with(&me, |host| host.chose(path)),
+                // A person who dismissed the chooser has asked for nothing.
+                Ok(None) => {}
+                Err(said) => with(&me, |host| host.say(&said)),
             },
         );
     }

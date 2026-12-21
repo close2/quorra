@@ -221,6 +221,7 @@ impl Host {
                     let fields = viewer_host::form::fields(&host.state.viewer);
                     host.place_fields(&fields);
                 }
+                FieldChange::Said(said) => host.say(&said),
             });
         })
     }

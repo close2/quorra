@@ -572,12 +572,18 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
 
     /// <summary>The marks over the page shown, read through the handles the window hands over.</summary>
     /// <remarks>QUORRA_NO_ANSWER, a window with no document in front yet, is no marks.</remarks>
+    /// <remarks>
+    /// Each owning handle is read and freed by <see cref="Shapes"/> before the next is taken, so a
+    /// check that throws after one has been taken leaks none (review 2396, I07).
+    /// </remarks>
     internal Marks Marks()
     {
         nint selection = 0;
-        int selected = Native.quorra_window_selection_quads(handle, &selection);
+        List<float[]> selected = Shapes(
+            "quorra_window_selection_quads", Native.quorra_window_selection_quads(handle, &selection), selection);
         nint highlight = 0;
-        int highlighted = Native.quorra_window_highlight_quads(handle, &highlight);
+        List<float[]> highlighted = Shapes(
+            "quorra_window_highlight_quads", Native.quorra_window_highlight_quads(handle, &highlight), highlight);
         var corners = new float[8];
         int focused;
         fixed (float* quad = corners)
@@ -599,9 +605,9 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             Library.Check("quorra_window_held_annotation", holding);
         }
         return new Marks(
-            Shapes("quorra_window_selection_quads", selected, selection),
+            selected,
             Occurrences(),
-            Shapes("quorra_window_highlight_quads", highlighted, highlight),
+            highlighted,
             focused == Native.QUORRA_OK ? corners : null,
             Traced(),
             holding == Native.QUORRA_OK ? outline : null);
@@ -865,9 +871,10 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         {
             return shapes;
         }
-        Library.Check(entryPoint, status);
+        // The check inside the try: a handle the call answered beside a refusal is freed too.
         try
         {
+            Library.Check(entryPoint, status);
             nuint count = Native.quorra_quads_len(quads);
             for (nuint index = 0; index < count; index++)
             {

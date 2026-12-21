@@ -294,17 +294,16 @@ impl Host {
         let me = self.me.clone();
         let held = Rc::clone(&self.previews);
         Rc::new(move |name: &str| {
-            let host = me.upgrade()?;
-            // Trap 5 rather than a blank picture, exactly as `page_sink` says: a toolkit's
-            // scheduling is a claim, and one that failed silently would be a thumbnail nobody
-            // could account for.
-            let host = host
-                .try_borrow()
-                .inspect_err(|_| {
-                    eprintln!("note: the host was busy, so {name:?} was drawn without its preview");
-                })
-                .ok()?;
-            held.borrow_mut()
+            let Some(host) = me.upgrade() else {
+                return tree::Preview::Drawn(None);
+            };
+            // Asked again once the host is free, as `page_sink`'s rows are: GTK binds a row once,
+            // and a preview answered `Busy` is fetched by `tree`'s retry rather than lost.
+            let Ok(host) = host.try_borrow() else {
+                return tree::Preview::Busy;
+            };
+            let picture = held
+                .borrow_mut()
                 .picture(name, || {
                     panel::attachment_preview(&host.state.viewer, name).and_then(|image| {
                         page::thumbnail(&image)
@@ -314,7 +313,8 @@ impl Host {
                             .ok()
                     })
                 })
-                .cloned()
+                .cloned();
+            tree::Preview::Drawn(picture)
         })
     }
 

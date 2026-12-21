@@ -307,6 +307,13 @@ impl App {
         let began = std::time::Instant::now();
         let expected = self.stale.expected();
         let period = self.cadence.period();
+        // winit's contract for a window that presents: `pre_present_notify` right before the
+        // present, so that on Wayland the frame callback is requested with the commit and the
+        // next redraw is paced by the compositor rather than by a FIFO acquire blocking this,
+        // the event thread (review 2394, U10). Elsewhere it does nothing.
+        if let Some(state) = self.state.as_ref() {
+            state.window.pre_present_notify();
+        }
         let (outcome, cost, retained, said) = {
             let window = self.device_window()?;
             (

@@ -23,18 +23,18 @@ pub struct Told {
 impl Told {
     /// A call is about to be waited for: counted before its thread starts, so that the count is
     /// never behind the answers.
-    pub(super) fn waiting(&self) {
+    pub(crate) fn waiting(&self) {
         self.out.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The thread [`Self::waiting`] counted could not be started, so no answer will come.
-    pub(super) fn not_waiting(&self) {
+    pub(crate) fn not_waiting(&self) {
         self.out.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// What became of the call. A window that has closed has no receiver, and an answer nobody can
     /// read is one nobody is owed, as [`crate::submit::Submitter`]'s.
-    pub(super) fn finished(&self, failure: Option<String>) {
+    pub(crate) fn finished(&self, failure: Option<String>) {
         let _ = self.sender.send(failure);
     }
 }
@@ -77,6 +77,13 @@ impl PortalCalls {
             program: Some(program),
             ..Self::new()
         }
+    }
+
+    /// Where a call this window starts says what became of it, to be collected here: a link's or a
+    /// launched file's handler, as a portal call's (review 2393, H07).
+    #[must_use]
+    pub fn told(&self) -> Told {
+        self.told.clone()
     }
 
     /// The desktop portal, its calls' failures brought back here.

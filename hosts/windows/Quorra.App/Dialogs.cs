@@ -124,6 +124,10 @@ internal sealed class WindowDialogs
                 var password = new PasswordBox { Header = "Password" };
                 card.Content = password;
                 card.PrimaryButtonText = "Open";
+                // Enter sends what was typed: a password card whose Enter cancelled would count an
+                // empty attempt against the bound (review 2396, I05). QUESTION keeps Close, where
+                // declining is the safe answer.
+                card.DefaultButton = ContentDialogButton.Primary;
                 answer = (open, result) => open.Password(record.Document,
                     result == ContentDialogResult.Primary ? password.Password : null);
                 break;
@@ -165,6 +169,8 @@ internal sealed class WindowDialogs
                     var secret = new PasswordBox { Header = script.Label ?? "Response", Password = script.Default };
                     card.Content = Stack(Text(script.Message), script.Password ? secret : input);
                     card.PrimaryButtonText = "OK";
+                    // Enter answers with what was typed, as the password card's does (review 2396, I05).
+                    card.DefaultButton = ContentDialogButton.Primary;
                     answer = (open, result) => open.AnswerScript(record.Document, Native.QUORRA_SCRIPT_ANSWER_TYPED,
                         0, result == ContentDialogResult.Primary ? (script.Password ? secret.Password : input.Text) : null);
                 }

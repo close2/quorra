@@ -198,6 +198,9 @@ pub(crate) struct Showing {
     /// Table 29's `FullScreen`, §12.2's chrome flags and the way back out, for this document: each
     /// tab's own, so a document brought forward presents under its own mode (ADRs 2200, 2300).
     pub(crate) presenting: viewer_host::Presenting,
+    /// Whether this document's §12.2 `/CenterWindow` was asked of a platform that places windows
+    /// itself, which the title says while the document is in front.
+    pub(crate) uncentred: bool,
     /// The pages of this document the core asked this window to draw, which is what its tab shows
     /// when it comes back to the front.
     ///
@@ -391,6 +394,10 @@ pub(crate) struct App {
     /// [`viewer_host::Presenting`], shared with the other two hosts because none of it is a fact
     /// about winit; what is this host's is `set_fullscreen` and the key that asks for it. ADR 0470.
     pub(crate) presenting: viewer_host::Presenting,
+    /// Whether the document in front asked §12.2's `/CenterWindow` of a platform that places
+    /// windows itself — a Wayland compositor — so the title says the window is not centred, as
+    /// `viewer_host::native_window`'s windows say it (`NOT_CENTRED_TITLE`).
+    pub(crate) uncentred: bool,
     /// Table 29's arrangement as this window last asked for it — what `l` cycles from.
     ///
     /// The *document's* value until somebody presses the key, because §7.7.2 states the layout a
@@ -495,14 +502,6 @@ pub(crate) struct App {
     /// Whether shift is held, which is the only thing that distinguishes §12.5.1's tab from
     /// its shift-tab: winit reports one key for both.
     pub(crate) shift: bool,
-    /// The fraction of a zoom step a wheel or a touchpad has travelled and not yet spent.
-    ///
-    /// Counted in **lines**, because neither device delivers a step per event: a touchpad sends a
-    /// stream of pixels, and a high-resolution wheel sends a fraction of a line (sixteen pixels is
-    /// one of this program's own text rows and means nothing to a magnification, so the pixel arm
-    /// converts at `viewer_host::ZOOM_PIXELS` instead). Carried rather than discarded — a truncation per
-    /// event threw away every sub-line notch a high-resolution wheel ever sent (ADR 1118).
-    pub(crate) zoom_carry: viewer_host::ZoomWheel,
     /// Where the touchpad's two-finger double tap goes back to, once it has gone in (ADR 2856).
     pub(crate) smart_zoom: viewer_host::SmartZoom,
     /// Whether anything a person did is unsaved.
@@ -994,6 +993,7 @@ impl App {
             // Table 147's and Table 29's own defaults — a window showing all of its chrome — replaced
             // by whatever the catalog states the moment the document opens (`App::obey_page_mode`).
             presenting: viewer_host::Presenting::default(),
+            uncentred: false,
             // Table 29's own default, replaced by whatever the catalog states the moment the document
             // opens (`App::obey_page_mode`).
             layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
@@ -1011,7 +1011,6 @@ impl App {
             dragging: false,
             control: false,
             shift: false,
-            zoom_carry: viewer_host::ZoomWheel::default(),
             smart_zoom: viewer_host::SmartZoom::default(),
             dirty: false,
             asking: viewer_host::Asking::new(),
@@ -1207,6 +1206,7 @@ impl App {
             report_due: std::mem::take(&mut self.report_due),
             catalog_due: std::mem::take(&mut self.catalog_due),
             presenting: self.presenting,
+            uncentred: std::mem::take(&mut self.uncentred),
             layout: self.layout,
             departures: self.restrictions.document(),
             requests: std::mem::take(&mut self.requests),
@@ -1228,11 +1228,13 @@ impl App {
             report_due,
             catalog_due,
             presenting,
+            uncentred,
             layout,
             departures,
             requests,
         } = showing;
         self.presenting = presenting;
+        self.uncentred = uncentred;
         self.title = title;
         self.path = path;
         self.fragment = fragment;
@@ -1376,6 +1378,7 @@ impl App {
             report_due: viewer_host::report::Due::default(),
             catalog_due: false,
             presenting: viewer_host::Presenting::default(),
+            uncentred: false,
             layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
             departures: viewer_core::RestrictionOverride::NONE,
             requests: Vec::new(),
@@ -1479,6 +1482,10 @@ impl App {
         if let Some(said) = crate::title::lane(no_device, self.on_the_processor.as_deref()) {
             drawing.push_str(" — ");
             drawing.push_str(said);
+        }
+        if self.uncentred {
+            drawing.push_str(" — ");
+            drawing.push_str(viewer_host::native_window::NOT_CENTRED_TITLE);
         }
         if let Some(said) = viewer_host::status::function_shadings(&self.function_refusals) {
             drawing.push_str(" — ");

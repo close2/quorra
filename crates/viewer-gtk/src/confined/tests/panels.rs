@@ -324,7 +324,10 @@ fn the_files_panel_through_the_worker_is_the_in_process_panel() {
         "inner.pdf's first page states a /Thumb"
     );
     assert_eq!(
-        preview("inner.pdf").as_ref().map(samples_of),
+        match preview("inner.pdf") {
+            crate::tree::Preview::Drawn(picture) => picture.as_ref().map(samples_of),
+            crate::tree::Preview::Busy => None,
+        },
         in_process,
         "inner.pdf's preview"
     );

@@ -226,7 +226,7 @@ impl ConfinedWindow {
         }
         let act = self.row_sink();
         // Only §7.11.4's files have pictures; the four panels of rows ask for none.
-        let pictures: crate::tree::Previews = Rc::new(|_| None);
+        let pictures: crate::tree::Previews = Rc::new(|_| crate::tree::Preview::Drawn(None));
         let count = self.at.as_ref().map_or(0, |(_, _, of)| *of);
         self.side.miniatures.borrow_mut().clear();
         self.side.wanted_pages.clear();
@@ -317,7 +317,7 @@ impl ConfinedWindow {
         let wanted = Rc::clone(&self.side.wanted_previews);
         Rc::new(move |name: &str| {
             if let Some(picture) = held.borrow().get(name) {
-                return picture.clone();
+                return crate::tree::Preview::Drawn(picture.clone());
             }
             if wanted.borrow_mut().insert(name.to_owned()) {
                 // From the idle queue, because GTK binds a row inside whatever laid the list out,
@@ -333,7 +333,7 @@ impl ConfinedWindow {
                     }
                 });
             }
-            None
+            crate::tree::Preview::Drawn(None)
         })
     }
 

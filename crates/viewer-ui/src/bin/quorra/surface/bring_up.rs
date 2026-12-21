@@ -25,9 +25,7 @@ impl App {
     /// page past.
     pub(crate) fn bring_up(&mut self, window: &Arc<Window>) -> Option<Surface> {
         if self.processor {
-            let surface = self.software(window);
-            self.launch.mark("software surface");
-            return surface;
+            return self.software_marked(window);
         }
 
         // Shaders compile on a background thread and nothing here waits for them —
@@ -35,10 +33,10 @@ impl App {
         // device up costs is part of time-to-first-page, so it is measured rather than
         // assumed. The presenter reports uncaptured device errors itself, for the same
         // silent-window reason the Vello host did.
-        let mut instance = self
-            .instancing
-            .take()
-            .map(|thread| thread.join().expect("the thread creating the instance"));
+        let Ok(mut instance) = joined(self.instancing.take()) else {
+            eprintln!("{INSTANCE_PANICKED}");
+            return self.software_marked(window);
+        };
         self.launch.mark("graphics instance");
         let began = std::time::Instant::now();
         let mut attempt = match instance.as_ref() {
@@ -207,6 +205,13 @@ impl App {
     /// asked and starting on the stack they were avoiding is not. A device that failed with no
     /// backend named is a broken machine rather than a mistaken command line, so the page is
     /// drawn on the processor and the note says so.
+    /// The processor's surface, its launch milestone marked.
+    fn software_marked(&mut self, window: &Arc<Window>) -> Option<Surface> {
+        let surface = self.software(window);
+        self.launch.mark("software surface");
+        surface
+    }
+
     fn no_device(
         &self,
         window: &Arc<Window>,
@@ -253,5 +258,34 @@ impl App {
             "Drawing on the processor instead, which opens no graphics driver. Pages will be slower."
         );
         self.software(window)
+    }
+}
+
+/// What the window says when the thread creating the graphics instance panicked: the driver's
+/// load is the one place ADR 0221 expects a fault, and every other failure on this path already
+/// falls to the processor out loud, so this one does too rather than taking the window down.
+const INSTANCE_PANICKED: &str =
+    "the thread creating the graphics instance panicked; drawing on the processor instead";
+
+/// The instance thread's result, if one was started: `Err` where it panicked.
+///
+/// A function of the handle alone so that the panic's path is testable without a window.
+fn joined<T>(thread: Option<std::thread::JoinHandle<T>>) -> Result<Option<T>, ()> {
+    thread
+        .map(std::thread::JoinHandle::join)
+        .transpose()
+        .map_err(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::joined;
+
+    #[test]
+    fn an_instance_thread_that_panicked_falls_to_the_processor() {
+        let panicked = std::thread::spawn(|| -> u8 { panic!("a driver faulting while it loads") });
+        assert_eq!(joined(Some(panicked)), Err(()));
+        assert_eq!(joined(Some(std::thread::spawn(|| 7_u8))), Ok(Some(7)));
+        assert_eq!(joined::<u8>(None), Ok(None));
     }
 }

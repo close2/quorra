@@ -107,7 +107,7 @@ pub use errors::{
 pub(crate) use launched::begins_as_a_program;
 pub use launched::{
     LAUNCHED_DOCUMENTS, Launched, LaunchedDocuments, RUN_BY_HANDLERS, asked_to_hand_over,
-    hand_over, handed, handed_to, launched, launched_documents,
+    hand_over, hand_over_telling, handed, handed_to, launched, launched_documents,
 };
 pub use media::{
     Handed, Handing, MEDIA_DIRECTORY_PREFIX, MEDIA_ENDINGS, MEDIA_FILES, MEDIA_SCHEMES, MediaFiles,
@@ -1574,7 +1574,18 @@ pub fn asked_to_open(uri: &str) -> crate::restriction::Question {
 /// reader does not hand over, or a machine with no [`URI_HANDLER`] on its path.
 pub fn open_uri(uri: &str) -> Result<(), HandOverError> {
     handable_uri(uri)?;
-    start_handler(std::ffi::OsStr::new(uri), uri.to_owned())
+    start_handler(std::ffi::OsStr::new(uri), uri.to_owned(), None)
+}
+
+/// [`open_uri`], the handler's failure after it started brought back through `told` to the window
+/// that asked, to be said there rather than only on the terminal (ADR 3219; review 2393, H07).
+///
+/// # Errors
+///
+/// [`open_uri`]'s.
+pub fn open_uri_telling(uri: &str, told: &Told) -> Result<(), HandOverError> {
+    handable_uri(uri)?;
+    start_handler(std::ffi::OsStr::new(uri), uri.to_owned(), Some(told))
 }
 
 /// Whether `uri` names a scheme in [`LINK_SCHEMES`], the ones this reader hands to another
@@ -1596,28 +1607,63 @@ pub fn handable_uri(uri: &str) -> Result<(), HandOverError> {
 /// Starts [`URI_HANDLER`] on one argument, and waits for it on a thread of its own so that its
 /// exit is said rather than left a zombie — [`open_uri`]'s URI and [`hand_over`]'s path alike.
 ///
-/// `handled` is how the argument is named in what is said about it.
-fn start_handler(argument: &std::ffi::OsStr, handled: String) -> Result<(), HandOverError> {
-    let mut child = std::process::Command::new(URI_HANDLER)
+/// `handled` is how the argument is named in what is said about it. A failure after the start goes
+/// to `told` where a window gave one, and to the terminal where none did.
+fn start_handler(
+    argument: &std::ffi::OsStr,
+    handled: String,
+    told: Option<&Told>,
+) -> Result<(), HandOverError> {
+    start_program(std::ffi::OsStr::new(URI_HANDLER), argument, handled, told)
+}
+
+/// [`start_handler`] with the program named, which a test points at a stand-in.
+fn start_program(
+    program: &std::ffi::OsStr,
+    argument: &std::ffi::OsStr,
+    handled: String,
+    told: Option<&Told>,
+) -> Result<(), HandOverError> {
+    let mut child = std::process::Command::new(program)
         .arg(argument)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|source| HandOverError::NotStarted { source })?;
-    std::thread::Builder::new()
+    if let Some(told) = told {
+        told.waiting();
+    }
+    let waiting = told.cloned();
+    let waited = std::thread::Builder::new()
         .name("uri-handler".to_owned())
-        .spawn(move || match child.wait() {
-            Ok(status) if status.success() => {}
-            Ok(status) => eprintln!("note: {URI_HANDLER} {}: {status}", said(&handled)),
-            Err(error) => {
-                eprintln!(
-                    "note: {URI_HANDLER} {} could not be waited for: {error}",
+        .spawn(move || {
+            let failure = match child.wait() {
+                Ok(status) if status.success() => None,
+                Ok(status) => Some(format!(
+                    "{URI_HANDLER} could not open {}: {status}",
                     said(&handled)
-                );
+                )),
+                Err(error) => Some(format!(
+                    "{URI_HANDLER} {} could not be waited for: {error}",
+                    said(&handled)
+                )),
+            };
+            match waiting {
+                Some(told) => told.finished(failure),
+                None => {
+                    if let Some(failure) = failure {
+                        eprintln!("note: {failure}");
+                    }
+                }
             }
-        })
-        .map_err(|source| HandOverError::NoWaiter { source })?;
+        });
+    if let Err(source) = waited {
+        if let Some(told) = told {
+            told.not_waiting();
+        }
+        return Err(HandOverError::NoWaiter { source });
+    }
     Ok(())
 }
 
@@ -3302,4 +3348,37 @@ fn base64(text: &str) -> Option<Vec<u8>> {
     // whose final group carries bits nobody encoded is not base64 this reader will act on.
     let mask = 1_u32.checked_shl(bits).unwrap_or(1).saturating_sub(1);
     (bits == 0 || accumulator & mask == 0).then_some(out)
+}
+
+#[cfg(all(test, unix))]
+mod handler_tests {
+    use super::{PortalCalls, start_program};
+
+    /// A handler that exits unsuccessfully after it started — `xdg-open` with no program for the
+    /// scheme — is said in the window that handed the link over, through the calls it collects,
+    /// not only on the terminal (review 2393, H07).
+    #[test]
+    fn a_handler_that_fails_after_it_started_is_said_in_the_window() {
+        let mut calls = PortalCalls::new();
+        start_program(
+            std::ffi::OsStr::new("false"),
+            std::ffi::OsStr::new("mailto:nobody@example.org"),
+            "mailto:nobody@example.org".to_owned(),
+            Some(&calls.told()),
+        )
+        .expect("the stand-in starts");
+        assert!(calls.interval().is_some(), "the call is counted out");
+        let began = std::time::Instant::now();
+        let mut failed = Vec::new();
+        while failed.is_empty() && began.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            failed = calls.collect();
+        }
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(
+            failed[0].contains("could not open mailto:nobody@example.org"),
+            "{failed:?}"
+        );
+        assert!(calls.interval().is_none(), "nothing is out any more");
+    }
 }

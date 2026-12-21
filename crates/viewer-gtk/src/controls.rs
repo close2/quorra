@@ -72,6 +72,11 @@ pub(crate) enum FieldChange {
         /// Whether the arrow is down.
         held: bool,
     },
+    /// A sentence for the window to say: a person's click the field refused — Table 227 bit 1's
+    /// read-only field, Table 229 bit 15's `NoToggleToOff` — so that the click undone on the
+    /// screen comes with its reason where the person is looking, as `viewer-qt` says it (review
+    /// 2393, H05).
+    Said(String),
 }
 
 /// A control on the screen, and enough to know whether the next frame may keep it.
@@ -561,22 +566,51 @@ fn offer_a_chooser(entry: &gtk4::Entry, field: &QualifiedName, change: &Rc<dyn F
         dialog.open(
             parent.as_ref(),
             gtk4::gio::Cancellable::NONE,
-            move |chosen| {
-                // A person who dismissed the chooser has said nothing, so the field keeps whatever
-                // it held: `Err` here is that dismissal as much as it is a failure, and either way
-                // there is no path to put in.
-                if let Ok(file) = chosen
-                    && let Some(path) = file.path()
-                {
+            move |chosen| match chooser_answered(chosen) {
+                Ok(Some(path)) => {
                     filled.set_text(&path.to_string_lossy());
                     change(FieldChange::Commit {
                         field: field.clone(),
                         enter: false,
                     });
                 }
+                // A person who dismissed the chooser has said nothing, so the field keeps
+                // whatever it held.
+                Ok(None) => {}
+                Err(said) => change(FieldChange::Said(said)),
             },
         );
     });
+}
+
+/// What a `GtkFileDialog`'s answer is: a local path, nothing where the person dismissed it, or the
+/// sentence to say where it failed or answered a file with no path on this machine (review 2393,
+/// H12).
+///
+/// **A dismissal and a failure are two answers.** `gtk::DialogError::Dismissed` and `Cancelled`
+/// are a person saying no, and are said nowhere; `Failed` is a portal or backend that did not
+/// answer, which a person who picked a file would otherwise see as nothing happening. A remote
+/// location with no FUSE mount answers a file whose `path()` is `None`, and nothing on this
+/// machine can open it, so that is said too.
+pub(crate) fn chooser_answered(
+    chosen: Result<gtk4::gio::File, gtk4::glib::Error>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    match chosen {
+        Ok(file) => file.path().map(Some).ok_or_else(|| {
+            format!(
+                "the chooser answered {}, which is not a file on this machine, so nothing was \
+                 opened",
+                file.uri()
+            )
+        }),
+        Err(error)
+            if error.matches(gtk4::DialogError::Dismissed)
+                || error.matches(gtk4::DialogError::Cancelled) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(format!("the file chooser failed: {}", error.message())),
+    }
 }
 
 /// §12.7.5.2.3's check box and §12.7.5.2.4's radio button, which are one control with two rules.
@@ -621,7 +655,7 @@ fn toggle(
         // `false`: the click reached the control — it *is* the control's signal — so there is
         // nothing about a page coordinate to report.
         if let Some(said) = clicked.note() {
-            eprintln!("note: {said}");
+            change(FieldChange::Said(said));
         }
         match clicked {
             Clicked::Toggles { name, entered, .. } => change(FieldChange::Set {
@@ -1430,4 +1464,8 @@ mod max_len_audit;
 mod selection_commits;
 
 #[cfg(test)]
+mod chooser_answers;
+#[cfg(test)]
 mod read_only;
+#[cfg(test)]
+mod refusal_said;

@@ -369,6 +369,12 @@ impl App {
         if !placing.centre {
             return;
         }
+        if !positions(&state.window) {
+            println!("note: {}", viewer_host::native_window::NOT_CENTRED);
+            self.uncentred = true;
+            self.retitle();
+            return;
+        }
         let Some(monitor) = monitor else {
             println!(
                 "note: this document asks for its window in the centre of the screen (§12.2's \
@@ -661,4 +667,13 @@ impl App {
         self.presented = Some((Arc::clone(list), target));
         (None, target)
     }
+}
+
+/// Whether this platform lets a client place its own window: not a Wayland compositor, which
+/// gives no client its position, and where winit ignores `set_outer_position` without a word.
+fn positions(window: &winit::window::Window) -> bool {
+    use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    !window
+        .window_handle()
+        .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
 }

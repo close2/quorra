@@ -1586,11 +1586,16 @@ pub trait NativeWindow {
     /// reason where it could not be (ADR 2171). The C ABI's window
     /// hands it to the program hosting it instead (ADR 3217).
     fn hand_launched_over(&mut self, name: &str, path: &Path, warning: Option<&crate::Warning>) {
-        match crate::policy::hand_over(path) {
+        let told = self.state().portal_calls.told();
+        let first = !self.state().looking();
+        match crate::policy::hand_over_telling(path, &told) {
             Ok(()) => self.speak(&crate::Said::with(crate::policy::handed(name), warning)),
             Err(error) => self.say(&format!(
                 "Launch: {name} could not be handed over — {error}"
             )),
+        }
+        if first && self.state().looking() {
+            self.look_for_answers();
         }
     }
 
@@ -1602,7 +1607,13 @@ pub trait NativeWindow {
     ///
     /// The [`crate::HandOverError`] to say where nothing was handed over.
     fn hand_link_over(&mut self, uri: &str) -> Result<(), crate::HandOverError> {
-        crate::open_uri(uri)
+        let told = self.state().portal_calls.told();
+        let first = !self.state().looking();
+        crate::policy::open_uri_telling(uri, &told)?;
+        if first && self.state().looking() {
+            self.look_for_answers();
+        }
+        Ok(())
     }
 
     /// Takes whatever the drawing thread has finished and answers the viewer for it.

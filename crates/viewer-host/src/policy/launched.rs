@@ -259,7 +259,17 @@ pub fn asked_to_hand_over(name: &str, path: &Path) -> crate::restriction::Questi
 ///
 /// [`super::HandOverError`]'s variant for a handler that could not be started.
 pub fn hand_over(path: &Path) -> Result<(), super::HandOverError> {
-    super::start_handler(path.as_os_str(), path.display().to_string())
+    super::start_handler(path.as_os_str(), path.display().to_string(), None)
+}
+
+/// [`hand_over`], the handler's failure after it started brought back through `told` to the
+/// window that asked (ADR 3219; review 2393, H07).
+///
+/// # Errors
+///
+/// [`hand_over`]'s.
+pub fn hand_over_telling(path: &Path, told: &super::Told) -> Result<(), super::HandOverError> {
+    super::start_handler(path.as_os_str(), path.display().to_string(), Some(told))
 }
 
 #[cfg(test)]

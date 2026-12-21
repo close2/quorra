@@ -434,6 +434,7 @@ impl ConfinedWindow {
             FieldChange::ListShown { field } => self.list_shown(field),
             FieldChange::Arrows { held } => self.tell_keys(held),
             FieldChange::Holds { .. } => self.place_fields(),
+            FieldChange::Said(said) => self.say(&said),
         }
     }
 

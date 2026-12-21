@@ -28,8 +28,18 @@ use viewer_host::panel::{PanelRow, Picture, RowAction};
 ///
 /// §12.3.6's `FilmStrip`, `FreeForm` and `Linear` are built out of pictures of the *attachments*,
 /// and this is how one reaches a row: the `/EmbeddedFiles` key in, the attachment's own first
-/// page's §12.3.4 `/Thumb` out. `None` is most files and is not a defect (ADR 1251).
-pub(crate) type Previews = Rc<dyn Fn(&str) -> Option<gtk4::gdk::MemoryTexture>>;
+/// page's §12.3.4 `/Thumb` out. No picture is most files and is not a defect (ADR 1251).
+pub(crate) type Previews = Rc<dyn Fn(&str) -> Preview>;
+
+/// What [`Previews`] answers for one file.
+#[derive(Debug, Clone)]
+pub(crate) enum Preview {
+    /// The file's own picture, or `None` where it has none or never will.
+    Drawn(Option<gtk4::gdk::MemoryTexture>),
+    /// The host is held by a command and can answer later, so the row is asked again once it is
+    /// free (review 2393, H13).
+    Busy,
+}
 
 /// A scrollable tree over these rows, with `act` called for every row a person acts on.
 ///
@@ -287,19 +297,66 @@ pub(crate) fn picture_for(row: &PanelRow, picture: Picture, pictures: &Previews)
     };
     if picture.wants_the_files_own_picture()
         && let RowAction::Extract { name } = &row.action
-        && let Some(texture) = pictures(name)
     {
-        let image = gtk4::Image::from_paintable(Some(&texture));
-        image.set_pixel_size(side);
-        return image.upcast();
+        match pictures(name) {
+            Preview::Drawn(Some(texture)) => {
+                let image = gtk4::Image::from_paintable(Some(&texture));
+                image.set_pixel_size(side);
+                return image.upcast();
+            }
+            Preview::Drawn(None) => {}
+            Preview::Busy => {
+                let image = icon(picture, side);
+                ask_again(&image, name.clone(), side, Rc::clone(pictures), 0);
+                return image.upcast();
+            }
+        }
     }
+    icon(picture, side).upcast()
+}
+
+/// The icon theme's picture for `picture`'s kind, at `side` pixels, or the theme's large size
+/// where `side` is zero.
+fn icon(picture: Picture, side: i32) -> gtk4::Image {
     let image = gtk4::Image::from_icon_name(picture.kind().theme_name());
     if side == 0 {
         image.set_icon_size(gtk4::IconSize::Large);
     } else {
         image.set_pixel_size(side);
     }
-    image.upcast()
+    image
+}
+
+/// Asks for `name`'s preview again once the host is free, and puts it in `image` in place of the
+/// icon: GTK binds a row once, when it lays it out, and a row laid out inside a command would
+/// otherwise keep its icon until it scrolled away and back (review 2393, H13).
+///
+/// `crate::pages`'s retry, at its waits: the idle queue first, then doubling to a ceiling, so a
+/// host held by a modal question costs a wakeup a second and not a spinning processor. Held
+/// weakly, so a row that is gone is not asked for again; `retry` counts the times it has been.
+fn ask_again(image: &gtk4::Image, name: String, side: i32, pictures: Previews, retry: u32) {
+    let weak = image.downgrade();
+    let ask = move || {
+        let Some(image) = weak.upgrade() else {
+            return;
+        };
+        match pictures(&name) {
+            Preview::Drawn(Some(texture)) => {
+                image.set_paintable(Some(&texture));
+                image.set_pixel_size(side);
+            }
+            Preview::Drawn(None) => {}
+            Preview::Busy => ask_again(&image, name, side, pictures, retry.saturating_add(1)),
+        }
+    };
+    match crate::pages::wait_before(retry) {
+        None => {
+            glib::idle_add_local_once(ask);
+        }
+        Some(wait) => {
+            glib::timeout_add_local_once(wait, ask);
+        }
+    }
 }
 
 /// §12.3.6's `FreeForm`, which is a surface rather than a list.
@@ -369,9 +426,66 @@ const SCATTER_ITEM: i32 = 96;
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gtk4::prelude::*;
+    use viewer_host::panel::{Icon, Picture};
     use viewer_host::{ItemStyle, PanelRow, RowAction};
 
-    use super::item_style;
+    use super::{Preview, Previews, item_style, picture_for};
+
+    /// A preview asked for while the host is held is drawn once the host is free: the row starts
+    /// with the kind's icon and the retry puts the file's own picture in its place (review 2393,
+    /// H13). Run under a display.
+    #[gtk4::test]
+    fn a_preview_asked_while_the_host_is_busy_is_drawn_once_it_is_free() {
+        let busy = Rc::new(Cell::new(true));
+        let asked = Rc::new(Cell::new(0_u32));
+        let texture = gtk4::gdk::MemoryTexture::new(
+            1,
+            1,
+            gtk4::gdk::MemoryFormat::R8g8b8a8,
+            &gtk4::glib::Bytes::from_static(&[255, 0, 0, 255]),
+            4,
+        );
+        let pictures: Previews = {
+            let (busy, asked) = (Rc::clone(&busy), Rc::clone(&asked));
+            Rc::new(move |_| {
+                asked.set(asked.get().saturating_add(1));
+                if busy.get() {
+                    Preview::Busy
+                } else {
+                    Preview::Drawn(Some(texture.clone()))
+                }
+            })
+        };
+        let row = PanelRow {
+            action: RowAction::Extract {
+                name: "a.pdf".to_owned(),
+            },
+            ..PanelRow::item("a.pdf".to_owned())
+        };
+        let image = picture_for(&row, Picture::Thumbnail(Icon::Image), &pictures)
+            .downcast::<gtk4::Image>()
+            .expect("an image");
+        assert_eq!(image.storage_type(), gtk4::ImageType::IconName);
+        // The host is held through the first retry, and free by the next.
+        let context = gtk4::glib::MainContext::default();
+        while asked.get() < 2 {
+            context.iteration(true);
+        }
+        assert_eq!(image.storage_type(), gtk4::ImageType::IconName);
+        busy.set(false);
+        while image.storage_type() != gtk4::ImageType::Paintable {
+            context.iteration(true);
+        }
+        assert_eq!(
+            asked.get(),
+            3,
+            "asked once more, and no more after it was drawn"
+        );
+    }
 
     /// Table 151's `/C` and Table 152's flags reach the label as Pango attributes, and a row that
     /// states none of them is left to the theme.

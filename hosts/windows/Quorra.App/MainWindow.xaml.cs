@@ -216,7 +216,7 @@ public sealed partial class MainWindow : Window
         probe?.Told();
         window.Resize(width, height, (float)now);
         // The display's own refresh is how long a zoom command's old picture is held (ADR 2510).
-        window.Refresh(DisplayRefresh.Millihertz());
+        window.Refresh(DisplayRefresh.Millihertz(WinRT.Interop.WindowNative.GetWindowHandle(this)));
         resizing = false;
         if (!sized)
         {
