@@ -16689,6 +16689,97 @@ fn a_threshold_screen_or_origin_kept_as_a_file_is_refused_where_the_target_holds
     }
 }
 
+/// A part 4 identification packet that also states `xmp:ModifyDate`, spelled as `date`.
+fn a_packet_modified_at(date: &str) -> String {
+    let mut packet = String::new();
+    packet.push_str("<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n");
+    packet.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n");
+    packet.push_str("<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
+    packet.push_str("<rdf:Description rdf:about=\"\" ");
+    packet.push_str("xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" ");
+    packet.push_str("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n");
+    packet.push_str("<pdfaid:part>4</pdfaid:part>\n<pdfaid:rev>2020</pdfaid:rev>\n");
+    let _ = writeln!(packet, "<xmp:ModifyDate>{date}</xmp:ModifyDate>");
+    packet.push_str("</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>");
+    packet
+}
+
+/// A halftone origin, which `THE_HALFTONE_ORIGINS_KEPT_AS_A_FILE` keeps as a file, in a document
+/// stating no document information dictionary and the packet given.
+fn an_origin_beside(packet: String) -> Vec<u8> {
+    Conforming {
+        resources: "/ExtGState << /G0 6 0 R >>".to_owned(),
+        objects: vec!["<< /Type /ExtGState /HTO [0 1] >>".to_owned()],
+        contents: Some((String::new(), b"/G0 gs 0.5 g 10 10 50 50 re f".to_vec())),
+        metadata: Packet::Stated(packet),
+        ..Conforming::default()
+    }
+    .build()
+}
+
+/// Table 45's `/ModDate` in the `/Params` of the one file the output embeds.
+fn the_one_embedded_files_modification_date(output: &[u8]) -> Option<pdf_syntax::Date> {
+    let document =
+        Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("the output parses");
+    let catalog = document.catalog().expect("a catalog");
+    let names = document.get_key(&catalog, "Names");
+    let tree = document.get_key(names.as_dict()?, "EmbeddedFiles");
+    let entries = document.get_key(tree.as_dict()?, "Names");
+    let specification = document.resolve(entries.as_array()?.get(1)?);
+    let files = document.get_key(specification.as_dict()?, "EF");
+    let embedded = document.get_key(files.as_dict()?, "F");
+    let params = document.get_key(&embedded.as_stream()?.dict, "Params");
+    stated_date(&document, params.as_dict()?, "ModDate")
+}
+
+#[test]
+fn a_file_kept_from_a_document_whose_packet_alone_dates_it_carries_the_packets_date() {
+    // ISO 32000-2 §7.11.4.1's Table 45 requires /ModDate of an associated file's stream and
+    // §14.13.2 makes it "the latest modification date of the source file", here this document.
+    // Table 349's NOTE 8 says where the document states that date beside /ModDate: "The
+    // xmp:ModifyDate entry in the document's metadata stream can be used to represent the date and
+    // time the document was most recently modified". A packet naming an instant answers it.
+    for target in [Target::Four(Flavour::F), Target::Four(Flavour::E)] {
+        let source = an_origin_beside(a_packet_modified_at("2020-12-20T18:07:32+03:00"));
+        let plan = plan_from(THE_HALFTONE_ORIGINS_KEPT_AS_A_FILE, target);
+        let (report, output) = convert_with_plan(&source, &plan);
+        let output = output.unwrap_or_else(|| {
+            panic!(
+                "at {target}, the packet's date answers Table 45: {:?}",
+                decision(&report, "graphics/no-halftone-origin-in-a-graphics-state")
+            )
+        });
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        assert_eq!(
+            the_one_embedded_files_modification_date(&output),
+            pdf_syntax::Date::parse("D:20201220180732+03'00'"),
+            "at {target}, the instant the producer's packet states, in §7.9.4's form"
+        );
+    }
+}
+
+#[test]
+fn a_packet_date_naming_no_instant_does_not_date_a_kept_file() {
+    // ISO 16684-1 leaves a date stating no zone unknown, so it names no instant (`doc/adr/4145`),
+    // and §7.9.4 would read the same fields as Greenwich time: writing it would state an instant
+    // the producer did not. The refusal names both places the date was looked for.
+    let target = Target::Four(Flavour::F);
+    let source = an_origin_beside(a_packet_modified_at("2020-12-20T18:07:32"));
+    let plan = plan_from(THE_HALFTONE_ORIGINS_KEPT_AS_A_FILE, target);
+    let (report, output) = convert_with_plan(&source, &plan);
+    assert!(output.is_none(), "nothing is written");
+    let decided = decision(&report, "graphics/no-halftone-origin-in-a-graphics-state");
+    let Decision::Refused(because) = decided else {
+        panic!("refused by name: {decided:?}");
+    };
+    assert!(
+        because.sentence().contains("xmp:ModifyDate"),
+        "{}",
+        because.sentence()
+    );
+}
+
 /// A type 6 threshold halftone of two by two device pixels, a stream as §10.6.5.3 has it.
 const THRESHOLD_HALFTONE: &str = "<< /Type /Halftone /HalftoneType 6 /Width 2 /Height 2 \
      /Length 4 >>\nstream\n@P`p\nendstream";

@@ -635,7 +635,12 @@ The remedies come in five shapes, and they differ by what happens to the documen
    as `signed-original.pdf`, `application/pdf`, with §14.13's relationship `Source` and named from
    the catalog's `/AF` — at PDF/A-4f and PDF/A-4e only, the targets holding an embedded file
    unchanged (ADR 9166). The permissions row's `attach-source` files the same source where its row
-   failed, under its own site, and one file serves both rows where both ask (ADR 9167). It is bounded in objects, bytes and pages,
+   failed, under its own site, and one file serves both rows where both ask (ADR 9167). Every file
+   that machinery files is associated with the catalog, so its stream carries Table 45's `/ModDate`,
+   the source's own: its document information dictionary's, or where that states none its packet's
+   `xmp:ModifyDate` naming an instant, which Table 349's NOTE 8 names as the same date; a source
+   stating neither has nothing attached, and the row is refused (ADRs 2820, 9487).
+   The statement page is bounded in objects, bytes and pages,
    and where it cannot be composed the row's objects pass to the next step; the report names it as
    `Conversion.statement` (ADRs 2562, 2600).
 
@@ -720,7 +725,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601 and ADR 9471, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820 and ADR 9487, `crates/pdf-archive-convert/src/attach.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.

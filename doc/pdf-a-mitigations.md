@@ -1268,6 +1268,8 @@ At 4f and 4e, **`preserve` with `keep = "attach"` built at all three rows** (ADR
 as the loss's rewrite takes it, and a file keeps it in clause 7's syntax beside the object that stated it, the
 format ADR 9431 chose because no held text defines one — `halftone-names.txt`, `threshold-screens.txt` (the
 halftone and every object it reaches, its thresholds decoded, bounded at 16 MiB) and `halftone-origins.txt`.
+Each file's Table 45 `/ModDate` is the document's own: its Info `/ModDate`, or where it states none its
+packet's `xmp:ModifyDate` naming an instant, Table 349's NOTE 8 (ADR 9487); a document stating neither is refused.
 
 - **Mitigation** — `discard`: remove the key or the halftone. Nothing this renderer draws changes,
   which is what makes the loss narrow and nameable — what changes is what a **press** does with the

@@ -85,7 +85,7 @@ pub(super) use metadata::{
     CONTROL_NOT_SET, DEFAULT_CMYK_ACTION, DescribedField, DescribedSchema, FieldsDescribed,
     HEADER_ACTION, Headers, Metadata, MovedEntry, OmittedCharacter, RemovedInformation,
     RemovedPacket, ReplacedPacket, Respelled, SUBSTITUTED_FONTS_ACTION, SchemasDescribed,
-    field_key, metadata_stream, names_a_field, undescribed_fields_in,
+    field_key, metadata_stream, names_a_field, undescribed_fields_in, xmp_date,
 };
 use metadata::{
     Edited, Framing, Gained, Information, NotCarried, Recording, document_packet,

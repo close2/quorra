@@ -126,8 +126,9 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   so no profile read at all six states it. `file-structure/permissions-dictionary-keys`'s answer is
   `Mechanical`, and its `preserve` is **built** (ADR 9167): `history` names each removed key, `page`
   is refused (the removal takes no loss to state), and `attach-source` files the source as above.
-  Left at this row: the attachment's refusal for a source stating no Info `/ModDate` (three of the
-  five signed witnesses), ADR 2820's to reopen.
+  Left at this row: the attachment's refusal for a source stating neither an Info `/ModDate` nor an
+  `xmp:ModifyDate` naming an instant, which Table 349's NOTE 8 makes the other place the date is written
+  (ADR 9487).
 - **Colour** (`graphics/separations-of-one-name-agree`): **built** as a `supply` —
   `winner = "first" | "most-used"` names which of the file's own definitions of an ink the archive
   keeps, so every byte written is the producer's (ADR 1188). `no-overprint-mode-one-under-icc-cmyk`'s

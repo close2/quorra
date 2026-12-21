@@ -3502,7 +3502,7 @@ fn names_the_same_instant(kept: pdf_syntax::Date, packet: &str) -> bool {
 
 /// An XMP Date (ISO 16684-1, the W3C note's forms) in §7.9.4's fields, or `None` for text that is
 /// not one or that names a fraction of a second.
-fn xmp_date(text: &str) -> Option<pdf_syntax::Date> {
+pub(crate) fn xmp_date(text: &str) -> Option<pdf_syntax::Date> {
     /// `width` ASCII digits at the front of `text`, and what follows them.
     fn digits(text: &str, width: usize) -> Option<(u32, &str)> {
         let (head, rest) = (text.get(..width)?, text.get(width..)?);
