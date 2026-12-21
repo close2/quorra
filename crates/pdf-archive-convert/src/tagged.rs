@@ -50,12 +50,25 @@
 //! `Part` inside a `Document` and a `P` inside a `Part`, so the elements state the `Document`'s
 //! `/NS` and answer to the same table it does.
 //!
-//! Anywhere else these elements state no `/NS`, and Annex L's Table L.2 is not the nesting rule
-//! they answer to, for §14.8.6.1's reason: the annex governs "the standard structure namespace for
-//! PDF 2.0", an element with no `/NS` entry is in the *default* standard structure namespace, and
-//! that clause makes the default namespace the PDF 1.7 one. They are read under ISO 32000-1:2008
-//! clause 14.8 — which is the edition ISO 19005-2 section 6.7.2.1 requires a Level A file to meet
-//! anyway.
+//! Anywhere else these elements are in the PDF 1.7 namespace, and Annex L's Table L.2 is not the
+//! nesting rule they answer to, for §14.8.6.1's reason: the annex governs "the standard structure
+//! namespace for PDF 2.0", an element with no `/NS` entry is in the *default* standard structure
+//! namespace, and that clause makes the default namespace the PDF 1.7 one. They are read under ISO
+//! 32000-1:2008 clause 14.8 — which is the edition ISO 19005-2 section 6.7.2.1 requires a Level A
+//! file to meet anyway.
+//!
+//! **Where the root's `/RoleMap` maps `Part` or `P`, they state that namespace explicitly** (ADR
+//! 9512). ISO 32000-2 §14.7.3 binds a role map to a standard name as to any other:
+//!
+//! > A structure type shall always be mapped to its corresponding name in the role map, if there is
+//! > one, even if the original name is one of the standard types.
+//!
+//! so an element stating no `/NS` would read as whatever the producer meant by its own `P`. §14.8.6.2
+//! maps an element in an explicit namespace by that namespace's `/RoleMapNS` instead, and the
+//! namespace dictionary this conversion writes, listed in the root's `/Namespaces`, states none. An
+//! element in the `Document`'s explicit namespace whose `/RoleMapNS` maps either name is refused by
+//! name: no namespace this edit could state reads them as themselves without a dictionary of the
+//! producer's being rewritten.
 
 use pdf_model::structure::{
     DEFAULT_STANDARD_NAMESPACE, STANDARD_NAMESPACE_2_0, StandardType, Tree,
@@ -374,8 +387,9 @@ impl Planned {
     ) -> Result<(Described, Vec<(ObjectId, Object)>), Because> {
         let mut written: Vec<(ObjectId, Object)> = Vec::new();
         let mut tops: Vec<Object> = Vec::new();
-        let (holder, namespace) =
-            the_one_document(document, self.root).unwrap_or((self.root, None));
+        let (holder, implied) = the_one_document(document, self.root).unwrap_or((self.root, None));
+        let (namespace, declared) =
+            namespace_of_the_appended(document, self.root, implied, spare, &mut written)?;
         // The element each line was written as, in the layout's own shape, so that the parent-tree
         // arrays below can be indexed by the same two positions the layout used. A line that set
         // no marks — a blank one the producer wrote — has no element, because there is no content
@@ -428,6 +442,7 @@ impl Planned {
                 site: self.site,
                 tree,
                 carries_rebuilt,
+                declared,
             },
             written,
         ))
@@ -464,6 +479,70 @@ fn take(document: &Document, spare: &mut Spare) -> Result<ObjectId, Because> {
     spare
         .take(document)
         .ok_or(Because::NotBuiltYet(super::preserve::NO_SPARE_OBJECT))
+}
+
+/// Why a document whose `Document` element's own namespace maps `Part` or `P` gets no appended
+/// page described in its tree.
+pub(super) const NAMESPACE_MAPS_THE_APPENDED_TYPES: &str = "this document's structure tree holds \
+     one Document element, whose namespace dictionary's RoleMapNS maps Part or P to another type, \
+     so the grouping element and the lines an appended page is described by would read as that \
+     type in it (ISO 32000-2 \u{a7}14.8.6.2), and stating them in another namespace would set \
+     them outside the one Document the producer's root holds; the structure tree is left as the \
+     producer wrote it, and the page with it (doc/adr/9512)";
+
+/// The two types this module writes, which a role map that names either would read as another.
+const APPENDED_TYPES: [&[u8]; 2] = [b"Part", b"P"];
+
+/// Whether `map`, a role map, names either of [`APPENDED_TYPES`] as a key.
+fn maps_the_appended_types(document: &Document, map: &Object) -> bool {
+    document.resolve(map).as_dict().is_some_and(|map| {
+        APPENDED_TYPES
+            .iter()
+            .any(|name| !document.get_key_by_name(map, &Name::new(*name)).is_null())
+    })
+}
+
+/// The namespace the appended elements state, given the one the holder implies: unchanged where no
+/// role map reads `Part` or `P` as another type, a namespace dictionary for the PDF 1.7 namespace
+/// written among `written` where the root's `/RoleMap` does, and the refusal where the holder's
+/// explicit namespace maps either (ADR 9512).
+fn namespace_of_the_appended(
+    document: &Document,
+    root: ObjectId,
+    implied: Option<Object>,
+    spare: &mut Spare,
+    written: &mut Vec<(ObjectId, Object)>,
+) -> Result<(Option<Object>, Option<ObjectId>), Because> {
+    if let Some(stated) = &implied {
+        let namespace = document.resolve(stated);
+        let maps = namespace.as_dict().is_some_and(|namespace| {
+            maps_the_appended_types(document, &document.get_key(namespace, "RoleMapNS"))
+        });
+        return if maps {
+            Err(Because::NotBuiltYet(NAMESPACE_MAPS_THE_APPENDED_TYPES))
+        } else {
+            Ok((implied, None))
+        };
+    }
+    let root = document.get(root);
+    let mapped = root
+        .as_dict()
+        .is_some_and(|root| maps_the_appended_types(document, &document.get_key(root, "RoleMap")));
+    if !mapped {
+        return Ok((None, None));
+    }
+    let at = take(document, spare)?;
+    let mut declared = Dictionary::new();
+    declared.insert(
+        Name::new(&b"Type"[..]),
+        Object::Name(Name::new(&b"Namespace"[..])),
+    );
+    declared.insert(
+        Name::new(&b"NS"[..]),
+        Object::String(DEFAULT_STANDARD_NAMESPACE.as_bytes().to_vec().into()),
+    );
+    written.push((at, Object::Dictionary(declared)));
+    Ok((Some(Object::Reference(at)), Some(at)))
 }
 
 /// The root's one child where it is a `Document` element, and the `/NS` it states, if any.
@@ -599,6 +678,9 @@ pub(super) struct Described {
     /// Whether the tree also holds [`super::parent_tree::Rebuilt`]'s entries, which then need no
     /// edit of their own at the same two dictionaries.
     pub(super) carries_rebuilt: bool,
+    /// The namespace dictionary the appended elements state, where this conversion wrote one: the
+    /// root's `/Namespaces` gains it, as §14.8.6.2 requires of an explicit namespace (ADR 9512).
+    declared: Option<ObjectId>,
 }
 
 impl Described {
@@ -642,6 +724,18 @@ impl Described {
                     Name::new(&b"ParentTree"[..]),
                     Object::Dictionary(self.tree.clone()),
                 );
+            }
+            // Table 354's `/Namespaces`: "An array of namespace dictionaries", which an element in
+            // an explicit namespace has its namespace identified in (§14.8.6.2). The producer's
+            // members are kept, resolved where the array was an object of its own.
+            if let Some(declared) = self.declared {
+                let mut spaces = match out.get("Namespaces").map(|stated| document.resolve(stated))
+                {
+                    Some(Object::Array(items)) => items.to_vec(),
+                    _ => Vec::new(),
+                };
+                spaces.push(Object::Reference(declared));
+                out.insert(Name::new(&b"Namespaces"[..]), Object::Array(spaces.into()));
             }
             changed = true;
         }

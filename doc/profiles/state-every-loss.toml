@@ -548,6 +548,12 @@ source = "shipped-cmaps"
 
 on-missing = "stop"
 
+# An embedded CMap building on one the base standard does not predefine (ISO 19005-2 section
+# 6.2.11.3.3, ISO 19005-4 section 6.2.10.3.3) stops, and not for want of trying: no answer at the
+# CMap can be built. The shipped program leaves the reference in place (ADR 1286, refused by name in
+# configuration), and discarding or rewriting the CMap writes the font's encoding, ADR 0816's fence,
+# so there is no loss this page could state. ADR 3996 lists the row among the faults a photograph
+# answers at 2b and part 4; a conversion that photographs such a page is not built yet (ADR 9513).
 [site."fonts/cmap-uses-only-predefined-cmaps"]
 remedy = "stop"
 

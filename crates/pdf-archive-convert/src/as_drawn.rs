@@ -160,15 +160,17 @@ const NOT_DRAWN_THE_SAME: &str = "writing out the operators this reader repaired
 /// front of an operator's own are written out without it where they are its only repair, and with
 /// it where it needs another (§7.8.2, `doc/adr/3641`), and an `EMC` with no section open is written
 /// out alone (Table 352), and a section left open at its stream's end is closed there
-/// (`doc/adr/3734`), each only where the page draws the same. An inline image's key stated twice
+/// (`doc/adr/3734`), and so is a `q` its stream left open, by a `Q` there (ADR 9511), each only where
+/// the page draws the same. An inline image's key stated twice
 /// is not an operator's, but its entry this reader did not read is written out under the same
 /// proof (`doc/adr/3678`); so are inline image data this reader never decoded and a byte of a
 /// hexadecimal string it skipped (`doc/adr/3735`). A class the write left at a page or form is
 /// answered nowhere in it (`doc/adr/3733`).
-pub(super) const WRITTEN_OUT_WHERE_DRAWN_THE_SAME: [&str; 11] = [
+pub(super) const WRITTEN_OUT_WHERE_DRAWN_THE_SAME: [&str; 12] = [
     "model/operator-short-of-operands",
     "model/operand-of-the-wrong-type",
     "model/restore-with-nothing-saved",
+    "model/save-left-open",
     "model/text-operator-outside-a-text-object",
     "model/colour-operands-do-not-fit-the-space",
     "model/property-list-unresolved",
@@ -260,6 +262,9 @@ pub(super) struct Drawn {
     /// How many marked-content sections left open at their content stream's end were closed there
     /// (`doc/adr/3734`).
     pub(super) sections_closed: usize,
+    /// How many `q`s left open at their content stream's end were balanced there by a `Q`
+    /// (ADR 9511).
+    pub(super) saves_closed: usize,
     /// How many inline images had the data this reader never decoded cut (`doc/adr/3735`).
     pub(super) data_cut: usize,
     /// Whether every hexadecimal string inside a content stream holding a byte this reader
@@ -368,6 +373,11 @@ impl Drawn {
             .filter(|window| *window == CLOSES_A_SECTION)
             .count();
         self.sections_closed = self.sections_closed.saturating_add(closed);
+        let restored = added
+            .windows(RESTORES.len())
+            .filter(|window| *window == RESTORES)
+            .count();
+        self.saves_closed = self.saves_closed.saturating_add(restored);
     }
 
     /// Whether the repair of `class` at the page or form `holder` is one this write answers: every
@@ -564,6 +574,7 @@ fn write_places(
         // stream, ends is closed there (`doc/adr/3734`).
         if operators && !followed.contains(&id) {
             places.extend(walk.sections_left_open(data.len()));
+            places.extend(walk.saves_left_open(data.len()));
         }
         if places.is_empty() {
             continue;
@@ -854,6 +865,15 @@ pub(super) fn history(drawn: &Drawn, citation: &str) -> String {
              closed there by an EMC, where this reader ended them (ISO 32000-2 §14.6.1, \
              doc/adr/3734)",
             drawn.sections_closed
+        );
+    }
+    if drawn.saves_closed > 0 {
+        let _ = write!(
+            out,
+            "; {} q operator(s) left open at the end of their content stream were balanced \
+             there by a Q, where this reader discarded the state they saved (ISO 32000-2 §8.4.2, \
+             ADR 9511)",
+            drawn.saves_closed
         );
     }
     out
@@ -1298,6 +1318,10 @@ enum Moved {
 /// an end-of-line marker first, so that a comment the stream ends in cannot take the operator.
 const CLOSES_A_SECTION: &[u8] = b"\nEMC";
 
+/// The bytes that balance one `q` left open at its stream's end (ADR 9511), after an end-of-line
+/// marker for the same reason as [`CLOSES_A_SECTION`]'s.
+const RESTORES: &[u8] = b"\nQ";
+
 /// The bytes that open a text object this write adds (`doc/adr/3661`).
 const OPENS: &[u8] = b" BT ";
 
@@ -1633,6 +1657,24 @@ impl Walk {
             && self.sections.len() < MOST_SECTIONS;
         self.sections.clear();
         closable.then(|| Place::text_object(end, CLOSES_A_SECTION.repeat(open)))
+    }
+
+    /// The `Q` balancing each `q` this reader left open where its content stream ended at `end`, a
+    /// place of no bytes with the bytes added, or `None` where none is open or one cannot be added
+    /// there (ADR 9511).
+    ///
+    /// ISO 32000-2 §8.4.2 has the two "balanced within a given content stream (or within the
+    /// sequence of streams specified in a page dictionary's Contents array)", so the place is the
+    /// end of a form's stream or of the last stream of a page's `/Contents`. This reader discards
+    /// the saved states there, and a `Q` restores a state nothing after it draws in, so the page
+    /// draws the same; the proof holds it to that. None is added inside a text object the producer
+    /// left open (Figure 9 admits no `Q` there), after operands no operator took (they would be
+    /// left over in front of it), or past the saves the grammar follows. The sections closed at
+    /// the same end come first, being the later opened as far as this walk knows.
+    fn saves_left_open(&self, end: usize) -> Option<Place> {
+        let open = self.grammar.saves_open()?;
+        (open > 0 && !self.in_text && self.has_no_operands())
+            .then(|| Place::text_object(end, RESTORES.repeat(open)))
     }
 
     /// An inline image ends the operands before it, and §9.4.1 keeps it out of a text object, so

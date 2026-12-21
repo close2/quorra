@@ -308,3 +308,75 @@ fn an_unknown_intent_is_photographed_at_2b_without_content_as_drawn_and_refused_
         );
     }
 }
+
+/// ISO 19005-2 section 6.2.11.3.3, ISO 19005-4 section 6.2.10.3.3: an embedded `CMap` whose
+/// `/UseCMap` builds on one neither embedded nor among §9.7.5.2's predefined ones.
+fn a_cmap_building_on_an_unknown_one(target: Target) -> Vec<u8> {
+    let base = match target {
+        Target::Two(_) => Conforming::part_two(),
+        Target::Four(_) => Conforming::default(),
+    };
+    let program = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+        /CIDSystemInfo 3 dict dup begin\n/Registry (Adobe) def\n/Ordering (Identity) def\n\
+        /Supplement 0 def\nend def\n/CMapName /Built-H def\n/CMapType 1 def\n/WMode 0 def\n\
+        /Foo-H usecmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+        1 begincidrange\n<0000> <FFFF> 0\nendcidrange\nendcmap\n\
+        CMapName currentdict /CMap defineresource pop\nend\nend\n";
+    Conforming {
+        target,
+        resources: "/Font << /F1 6 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"0 0 1 rg 10 10 50 50 re f BT /F1 12 Tf 10 30 Td <0001> Tj ET".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Unshipped /Encoding 9 0 R \
+             /DescendantFonts [7 0 R] >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Unshipped /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Unshipped /Flags 4 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![stream(
+            &format!(
+                "/Type /CMap /CMapName /Built-H /CIDSystemInfo << /Registry (Adobe) \
+                 /Ordering (Identity) /Supplement 0 >> /WMode 0 /UseCMap /Foo-H /Length {}",
+                program.len()
+            ),
+            program,
+        )],
+        ..base
+    }
+    .build()
+}
+
+/// `state-every-loss` stops at the chain's own row, and the stop is the fence's: no answer at the
+/// `CMap` can be built — the shipped program leaves the reference in place (`doc/adr/1286`), and
+/// rewriting the `CMap` writes the font's encoding (ADR 0816) — and no photograph of a page reaching
+/// it is built yet (review 2388 finding Y07, ADR 9513). The file is refused by the row at every
+/// target, the refusal naming the fence.
+#[test]
+fn state_every_loss_refuses_a_cmap_chain_by_the_fence_at_every_target() {
+    const CHAIN: &str = "fonts/cmap-uses-only-predefined-cmaps";
+    for target in PHOTOGRAPHED_AT.into_iter().chain(REFUSED_AT) {
+        let source = a_cmap_building_on_an_unknown_one(target);
+        assert!(
+            fails(&source, target, CHAIN),
+            "{target}: the fixture fails {CHAIN}"
+        );
+        let plan = every_loss_stated::state_every_loss(target);
+        let (report, output) = convert_with_plan(&source, &plan);
+        assert!(output.is_none(), "{target}");
+        assert!(
+            matches!(
+                decision(&report, CHAIN),
+                Decision::Refused(Because::TheFence(_))
+            ),
+            "{target}: {:?}",
+            decision(&report, CHAIN)
+        );
+    }
+}

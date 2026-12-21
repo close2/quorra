@@ -137,6 +137,23 @@ fn a_restore_with_nothing_saved_is_logged_at_the_content() {
     );
 }
 
+/// §8.4.2's balance, the other half: a `q` the page's content ends without balancing is logged at
+/// the content and said in the page's report (ADR 9511), as the grammar a validator walks reads
+/// it at the stream's end.
+#[test]
+fn a_save_left_open_is_logged_at_the_content() {
+    let open = page("q 0 0 10 10 re f", "");
+    has(&open, &repair::SAVE_LEFT_OPEN, Site::Content(Some(PAGE)));
+    said(&open, &repair::SAVE_LEFT_OPEN);
+    let balanced = page("q 0 0 10 10 re f Q", "");
+    assert!(
+        !logged(&balanced)
+            .iter()
+            .any(|(name, _)| *name == repair::SAVE_LEFT_OPEN.name),
+        "a balanced q is no repair"
+    );
+}
+
 /// §8.6.8: three `sc` operands under `DeviceGray`.
 #[test]
 fn colour_operands_that_do_not_fit_are_logged_at_the_content() {

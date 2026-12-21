@@ -639,10 +639,11 @@ impl Interpreter<'_> {
         self.note_alpha_source(initial.alpha_is_shape);
     }
 
-    /// What a stream's end says about what it left open: a text object, a pending clip, a
-    /// marked-content sequence.
+    /// What a stream's end says about what it left open: a saved state, a text object, a pending
+    /// clip, a marked-content sequence.
     pub(super) fn report_leftover(&mut self, left: Leftover) {
         let Leftover {
+            composed,
             in_text,
             mut text_object,
             pending_clip,
@@ -650,6 +651,15 @@ impl Interpreter<'_> {
             compatibility,
             ..
         } = left;
+        // §8.4.2's balance: "Occurrences of the q and Q operators shall be balanced within a given
+        // content stream". A state still saved here is discarded with the stream — a form's
+        // caller restores its own at the `Do` (§8.10.1), a page's ends with it — so nothing
+        // draws otherwise, and the repair is said rather than left invisible (ADR 9511). The
+        // stack a divided read's last piece ends with holds the spine's saves, which are this
+        // same stream's.
+        if !composed.stack.is_empty() {
+            self.say_repair(&crate::repair::SAVE_LEFT_OPEN);
+        }
         // An unclosed `BT` is malformed but harmless here; noted so it is not invisible.
         // Any glyph outlines a clipping render mode accumulated are discarded with it —
         // §9.3.6 makes `ET` the moment they become a clip, and a text object that never

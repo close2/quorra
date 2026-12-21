@@ -20,7 +20,7 @@
 //!   does not state; and its "operands shall not be left over when an operator finishes
 //!   execution" — operands in front of the operator's own, which the interpreter drops;
 //! - §8.4.2: "Occurrences of the q and Q operators shall be balanced within a given content
-//!   stream" — a `Q` with nothing saved;
+//!   stream" — a `Q` with nothing saved, and a `q` the stream ends without balancing;
 //! - §9.4.1, Figure 9: text-showing and text-positioning operators appear inside a text object;
 //! - §8.6.8, Table 73: `sc` takes as many operands as the current colour space has components;
 //! - §14.6.1, Table 352: `BMC` and `BDC` each begin a sequence "terminated by a balancing EMC
@@ -33,8 +33,9 @@
 //! [`COVERAGE`] says, for every class of repair logged inside content, whether this grammar, the
 //! reader the validator's walk shares with the interpreter, or the interpreter alone reads it.
 //!
-//! The last two are what a stream leaves open as much as what one operator does, so
-//! [`Grammar::end`] answers them at the stream's end, where the interpreter makes the same repair.
+//! The last two, and §8.4.2's `q` left open, are what a stream leaves open as much as what one
+//! operator does, so [`Grammar::end`] answers them at the stream's end, where the interpreter makes
+//! the same repair.
 
 use pdf_syntax::{Document, Object, RepairClass};
 
@@ -489,6 +490,14 @@ impl Grammar {
         Found { decides, left_over }
     }
 
+    /// How many `q`s are open after the last operator, so that a write can balance each where the
+    /// stream ends (ISO 32000-2 §8.4.2); `None` once more were open than the grammar follows.
+    #[must_use]
+    pub fn saves_open(&self) -> Option<usize> {
+        let open = self.saved.len();
+        (open < MAX_SAVED).then_some(open)
+    }
+
     /// Whether the operator just answered was a `BDC` naming its property list, which the walk
     /// resolves in the resources' `/Properties` (§14.6.2) and answers with [`Self::property_list`].
     #[must_use]
@@ -601,11 +610,13 @@ impl Grammar {
 
     /// What the stream left open at its end: a marked-content section and a compatibility
     /// section each read as if closed there, which the interpreter repairs at the end of the same
-    /// stream (`doc/adr/3614`).
+    /// stream (`doc/adr/3614`), and a `q` no `Q` balanced, whose saved state the interpreter
+    /// discards there (ADR 9511).
     pub fn end(&self) -> impl Iterator<Item = &'static RepairClass> {
         [
             (self.marked > 0).then_some(&repair::MARKED_CONTENT_UNBALANCED),
             (self.compatibility > 0).then_some(&repair::COMPATIBILITY_SECTIONS_UNBALANCED),
+            (!self.saved.is_empty()).then_some(&repair::SAVE_LEFT_OPEN),
         ]
         .into_iter()
         .flatten()
@@ -666,6 +677,7 @@ pub static COVERAGE: &[(&RepairClass, Reading)] = &[
     (&repair::OPERATOR_SHORT_OF_OPERANDS, Reading::Grammar),
     (&repair::OPERANDS_LEFT_OVER, Reading::Grammar),
     (&repair::RESTORE_WITH_NOTHING_SAVED, Reading::Grammar),
+    (&repair::SAVE_LEFT_OPEN, Reading::Grammar),
     (
         &repair::TEXT_OPERATOR_OUTSIDE_A_TEXT_OBJECT,
         Reading::Grammar,
@@ -976,6 +988,35 @@ mod tests {
             ]
         );
         assert_eq!(ended(&["BMC", "EMC", "BX", "EX"]), Vec::<&str>::new());
+    }
+
+    /// ISO 32000-2 §8.4.2: "Occurrences of the q and Q operators shall be balanced within a given
+    /// content stream". A `q` the stream ends inside is the class at its end, once however many are
+    /// open, and the count a write balances them by is the grammar's (ADR 9511).
+    #[test]
+    fn a_save_left_open_is_the_class_at_the_streams_end() {
+        let ended = |tokens: &[&str]| {
+            let mut grammar = Grammar::default();
+            for token in tokens {
+                let signature = signature(token.as_bytes()).expect("Table 50 operators");
+                let _ = grammar.operator(signature);
+            }
+            (
+                grammar.end().map(|class| class.name).collect::<Vec<_>>(),
+                grammar.saves_open(),
+            )
+        };
+        assert_eq!(
+            ended(&["q", "q", "Q"]),
+            (vec![repair::SAVE_LEFT_OPEN.name], Some(1))
+        );
+        assert_eq!(
+            ended(&["q", "q", "S"]),
+            (vec![repair::SAVE_LEFT_OPEN.name], Some(2))
+        );
+        assert_eq!(ended(&["q", "Q"]), (Vec::<&str>::new(), Some(0)));
+        let deep = vec!["q"; super::MAX_SAVED];
+        assert_eq!(ended(&deep).1, None, "past what the grammar follows");
     }
 
     /// §7.8.2's "operands shall not be left over": the interpreter gives the operator the last of

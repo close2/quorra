@@ -358,3 +358,29 @@ fn state_every_loss_photographs_a_page_of_a_layered_document_where_as_if_printed
         );
     }
 }
+
+#[test]
+fn state_every_loss_says_why_it_stops_at_a_cmap_chain() {
+    // The profile's sentence is to keep what can be kept and state every loss; a row of it that
+    // stops says why, beside the row (review 2388 finding Y07, ADR 9513).
+    let text = profile("state-every-loss");
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| *line == "[site.\"fonts/cmap-uses-only-predefined-cmaps\"]")
+        .expect("the profile answers the chain row");
+    assert_eq!(lines.get(at + 1).copied(), Some("remedy = \"stop\""));
+    let reason: Vec<&str> = lines
+        .get(..at)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .take_while(|line| line.starts_with('#'))
+        .copied()
+        .collect();
+    let reason = reason.join(" ");
+    assert!(
+        reason.contains("ADR 1286") && reason.contains("fence") && reason.contains("ADR 9513"),
+        "the stop states its reason above the row: {reason:?}"
+    );
+}

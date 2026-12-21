@@ -153,6 +153,10 @@ classes! {
     /// A `Q` with no `q` before it in the same stream.
     RESTORE_WITH_NOTHING_SAVED = "model/restore-with-nothing-saved", "ISO 32000-2 §8.4.2",
         "a Q with no q before it in the same content stream was ignored";
+    /// A `q` its stream ends with no `Q` to balance.
+    SAVE_LEFT_OPEN = "model/save-left-open", "ISO 32000-2 §8.4.2",
+        "a q with no Q after it in the same content stream was read as if balanced where the \
+         stream ended, the state it saved discarded there";
     /// A text-showing or text-positioning operator outside `BT` … `ET`.
     TEXT_OPERATOR_OUTSIDE_A_TEXT_OBJECT = "model/text-operator-outside-a-text-object",
         "ISO 32000-2 §9.4.1",

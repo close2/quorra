@@ -313,6 +313,46 @@ fn a_section_left_open_is_closed_where_its_stream_ends() {
     }
 }
 
+/// ISO 32000-2 §8.4.2: "Occurrences of the q and Q operators shall be balanced within a given
+/// content stream". This reader discards a state its stream left saved where the stream ends, so a
+/// `Q` written there for each draws the same page, and both profiles write them rather than
+/// photograph the page (ADR 9511). The loss is `content-as-drawn`, as for a section closed at the
+/// same place (`doc/adr/3734`); the report counts the `Q`s.
+#[test]
+fn a_save_left_open_is_balanced_where_its_stream_ends() {
+    let source = a_page_whose_stream_is(b"q 0 0 10 10 re f q 1 0 0 rg 0 0 5 5 re f % ends");
+    for profile in ["as-shown", "as-if-printed"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let (report, output) = convert_with_plan(&source, &under(profile, target));
+            let Decision::Authorised { losses, .. } = decision(&report, BASE_STANDARD) else {
+                panic!("{profile}: {:?}", decision(&report, BASE_STANDARD));
+            };
+            assert!(
+                losses.iter().eq([Loss::ContentAsDrawn]),
+                "{profile}: {}",
+                losses.words()
+            );
+            assert!(conversion(&report).photographed.is_empty(), "{profile}");
+            let output = output.expect("a file is written");
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            let text = contents_text(&output);
+            assert!(text.ends_with("0 0 5 5 re f % ends Q Q"), "{text}");
+        }
+    }
+    // A text object the producer left open around it keeps the `Q`s out, and the refusal names
+    // the class.
+    let open_text = a_page_whose_stream_is(b"q 0 0 10 10 re f BT /F1 12 Tf (a) Tj");
+    let (report, output) = convert_with_plan(&open_text, &under("as-shown", Target::Two(Level::B)));
+    assert!(output.is_none(), "as-shown writes no file");
+    let refused = refusals(&report);
+    assert!(
+        refused
+            .iter()
+            .any(|sentence| sentence.contains("model/save-left-open")),
+        "{refused:?}"
+    );
+}
+
 /// **A write that answers one class on a page answers none it left** (`doc/adr/3733`). The page's
 /// `/Contents` is two streams, which §7.8.2 reads as one: the first opens a section and ends with
 /// an operand the `Q` opening the second takes, so that `Q` restores nothing (§8.4.2) and has an

@@ -189,6 +189,7 @@ pub static MAPPING: &[Mapped] = &[
     base("model/operand-of-the-wrong-type"),
     base("model/operator-short-of-operands"),
     base("model/restore-with-nothing-saved"),
+    base("model/save-left-open"),
     base("model/text-operator-outside-a-text-object"),
     // Section 5.1 alone, and section 6.2.4.3's device-space rows by name not: those rows judge
     // the space the stream *selected*, which is what the file says, and the device space the

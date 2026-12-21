@@ -12507,6 +12507,12 @@ fn a_document_that_claims_tagged_conventions_with_no_tree_is_refused_by_name() {
 /// parent tree keyed by the `/StructParents` the page states. The page's own content is bracketed
 /// between `BDC` and `EMC` with an `/MCID` of zero, which is what makes the tree describe it.
 fn a_packet_a_predefined_schema_rejects_in_a_tagged_document() -> Vec<u8> {
+    a_packet_rejected_in_a_tagged_document_whose_root_also_states("")
+}
+
+/// [`a_packet_a_predefined_schema_rejects_in_a_tagged_document`], its structure tree root also
+/// stating `entries`.
+fn a_packet_rejected_in_a_tagged_document_whose_root_also_states(entries: &str) -> Vec<u8> {
     let cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
          /CMapName /Test def\n/CMapType 2 def\n\
          1 begincodespacerange\n<00> <FF>\nendcodespacerange\n\
@@ -12539,8 +12545,11 @@ fn a_packet_a_predefined_schema_rejects_in_a_tagged_document() -> Vec<u8> {
                 LIBERATION_SANS,
             ),
             // 10: Table 354's structure tree root.
-            b"<< /Type /StructTreeRoot /K [11 0 R] /ParentTree 13 0 R /ParentTreeNextKey 1 >>"
-                .to_vec(),
+            format!(
+                "<< /Type /StructTreeRoot /K [11 0 R] /ParentTree 13 0 R /ParentTreeNextKey 1 \
+                 {entries}>>"
+            )
+            .into_bytes(),
             // 11 and 12: Table 355's elements, the second holding the page's own sequence.
             b"<< /Type /StructElem /S /Document /P 10 0 R /K [12 0 R] >>".to_vec(),
             b"<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K 0 >>".to_vec(),
@@ -12683,6 +12692,57 @@ fn a_page_appended_to_a_tagged_document_is_described_in_its_structure_tree() {
         next > key,
         "the next key is past the one this conversion used: {next} against {key}"
     );
+}
+
+#[test]
+fn a_page_appended_under_a_role_map_of_standard_names_keeps_its_part_and_p() {
+    // ISO 32000-2 §14.7.3: "A structure type shall always be mapped to its corresponding name in
+    // the role map, if there is one, even if the original name is one of the standard types." A
+    // root `/RoleMap` mapping `P` and `Part` would read the appended lines as whatever the
+    // producer meant by them, so the appended elements state the PDF 1.7 namespace explicitly,
+    // and §14.8.6.2 maps an element in an explicit namespace by that namespace's `/RoleMapNS`,
+    // which this one states none of (review 2370 finding T10).
+    let mapped = a_packet_rejected_in_a_tagged_document_whose_root_also_states(
+        "/RoleMap << /P /Span /Part /Div >> ",
+    );
+    let target = Target::Two(Level::B);
+    let plan = plan_from(&a_preserve_configuration(), target);
+    let (_, output) = convert_with_plan(&mapped, &plan);
+    let output = output.expect("the preservation converts");
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let document = Document::open_with_limits(output, Limits::DEFAULT).expect("the output opens");
+    let tree = pdf_model::structure::Tree::of(&document).expect("the output carries the tree");
+    let tops = tree.children(&document, None);
+    let [pdf_model::structure::Child::Element(producers)] = tops.as_slice() else {
+        panic!("the root keeps its one child: {tops:?}");
+    };
+    let inside = tree.children(&document, Some(producers));
+    // The producer's own `P` is still read through the producer's map.
+    let Some(pdf_model::structure::Child::Element(own)) = inside.first() else {
+        panic!("the Document's first child is the producer's: {inside:?}");
+    };
+    assert_eq!(
+        tree.standard_role(&document, own),
+        Some(pdf_model::structure::StandardType::Span)
+    );
+    let Some(pdf_model::structure::Child::Element(group)) = inside.last() else {
+        panic!("the Document's last child is a structure element: {inside:?}");
+    };
+    assert_eq!(
+        tree.standard_role(&document, group),
+        Some(pdf_model::structure::StandardType::Part)
+    );
+    let lines = tree.children(&document, Some(group));
+    assert_ne!(lines.len(), 0, "the group holds the lines");
+    for child in lines {
+        let pdf_model::structure::Child::Element(line) = &child else {
+            panic!("a group's children are elements: {child:?}");
+        };
+        assert_eq!(
+            tree.standard_role(&document, line),
+            Some(pdf_model::structure::StandardType::Paragraph)
+        );
+    }
 }
 
 /// A document that describes its content, carrying an annotation ISO 19005 does not admit.

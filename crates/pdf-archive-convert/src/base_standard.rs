@@ -850,6 +850,15 @@ const IN_CONTENT_BY_CLASS: &[(&str, &str, &str)] = &[
     in_content_operator!("model/operand-of-the-wrong-type", "ISO 32000-2 §7.8.2"),
     in_content_operator!("model/operator-short-of-operands", "ISO 32000-2 §7.8.2"),
     in_content_operator!("model/restore-with-nothing-saved", "ISO 32000-2 §8.4.2"),
+    // Answered where a `Q` balancing it is added at its stream's end (ADR 9511).
+    in_content_because!(
+        "model/save-left-open",
+        "ISO 32000-2 §8.4.2",
+        "a q left open where its content stream ends is balanced there by a Q (ADR 9511) only \
+         where the profile grants content-as-drawn, the stream ends after a whole operator \
+         outside any text object, and this reader draws the page the same; here one of those \
+         does not hold"
+    ),
     // Answered where a text object is added around the operators, starting with the matrices this
     // reader drew them by (ADR 3661).
     (
