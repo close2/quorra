@@ -37,6 +37,13 @@ SHA-256 of its parameter list (one `code value unit` line each, in the record's 
 number as the API's text spells it) is the one `REGISTRY_SHA256` pins, and unless its first
 seven parameters are PROJ's seven, code, value and unit. A used conversion of either method that
 `REGISTRY_SHA256` does not name stops the generator by its code.
+
+**Other names for a datum.** A WKT string names its datum and states no code, and ESRI's spelling
+of one -- section 12.10.4's own EXAMPLE 1 writes `D_North_American_1983` -- is not the Dataset's.
+So each datum taken is written with its aliases: the Dataset's own (`alias_name.sql`, source
+`EPSG`) and Esri's (`esri.sql`'s `alias_name` rows, source `ESRI`, which PROJ generates from Esri's
+projection-engine tables, `scripts/build_db_from_esri.py`). Names only, nothing else of Esri's
+(ADR 9406).
 """
 
 import argparse
@@ -289,9 +296,10 @@ def generate(source: Path, registry: Path) -> str:
     w(f"// {metadata.get('EPSG.DATE')}). Generated: edit the script, never this file (ADR 3821).\n")
     w("//\n// The EPSG Dataset is owned by the International Association of Oil & Gas Producers (IOGP)\n")
     w("// and is used here under its terms of use, which LICENSE-EPSG carries; its values are\n")
-    w("// unchanged.\n\n")
-    w("use super::{\n    Conversion, Datum, Figure, Geographic, Meridian, Method, Parameter, Projected,\n")
-    w("    Spheroid, Unit, UnitKind,\n};\n\n")
+    w("// unchanged.\n//\n// The datum aliases of source ESRI are Esri's names for those datums, from PROJ's esri.sql,\n")
+    w("// which PROJ generates from Esri's projection-engine tables (Apache License 2.0); names only.\n\n")
+    w("use super::{\n    Conversion, Datum, DatumAlias, Figure, Geographic, Meridian, Method, Parameter,\n")
+    w("    Projected, Spheroid, Unit, UnitKind,\n};\n\n")
     w(f"/// The EPSG Dataset version this table was written from, as PROJ's metadata states it.\npub const VERSION: &str = {rust_str(EPSG_VERSION)};\n\n")
 
     w("/// Units of measure, by code.\npub(super) static UNITS: &[Unit] = &[\n")
@@ -327,6 +335,22 @@ def generate(source: Path, registry: Path) -> str:
         w(f"    Datum({c}, {rust_str(r[2])}, {code(r[5])}, {code(r[7])}),\n")
     w("];\n\n")
 
+    aliases = set()
+    for r in rows(source, "alias_name.sql", "alias_name", 5):
+        if r[0] == "geodetic_datum" and r[1] == "EPSG" and code(r[2]) in used_datums:
+            aliases.add((code(r[2]), r[3]))
+    esri_marker = "INSERT INTO alias_name VALUES("
+    for line in (source / "esri.sql").read_text(encoding="utf-8").splitlines():
+        if line.startswith(esri_marker):
+            r = values(line)
+            if r[0] == "geodetic_datum" and r[1] == "EPSG" and r[4] == "ESRI" and code(r[2]) in used_datums:
+                aliases.add((code(r[2]), r[3]))
+    w("/// Other names for those datums, by code: the Dataset's aliases and Esri's (ADR 9406).\n")
+    w("pub(super) static DATUM_ALIASES: &[DatumAlias] = &[\n")
+    for c, name in sorted(aliases):
+        w(f"    DatumAlias({c}, {rust_str(name)}),\n")
+    w("];\n\n")
+
     w("/// Geographic 2D and 3D systems, by code: the datum and the angular unit.\n")
     w("pub(super) static GEOGRAPHIC: &[Geographic] = &[\n")
     for c in sorted(geographic):
@@ -355,7 +379,7 @@ def generate(source: Path, registry: Path) -> str:
 
     print(
         f"units {len(used_units)} ellipsoids {len(used_ellipsoids)} meridians {len(used_meridians)} "
-        f"datums {len(used_datums)} geographic {len(geographic)} methods {len(methods)} "
+        f"datums {len(used_datums)} aliases {len(aliases)} geographic {len(geographic)} methods {len(methods)} "
         f"conversions {len(used_conversions)} projected {len(projected)}",
         file=sys.stderr,
     )

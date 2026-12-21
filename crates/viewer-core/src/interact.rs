@@ -929,11 +929,11 @@ fn resolve(
                 threaded = Some(thread.clone());
             }
             Request::Thread(thread) => {
-                // §12.4.3's threads are read *here* rather than when the document opens: an
-                // article is a list nothing else consults, and principle 2's "nothing eager"
-                // applies to the two documents in a thousand that would pay for it at launch.
-                let articles = pdf_model::article::Articles::read(&open.document);
-                let bead = thread.bead_in(&articles);
+                // §12.4.3's threads are read at first use (`Open::articles`), never when the
+                // document opens: principle 2's "nothing eager" applies to the two documents in a
+                // thousand that would pay for them at launch.
+                let articles = open.articles();
+                let bead = thread.bead_in(articles);
                 // **Table 163's `/R` is where the window goes**, not merely the bead's *page*.
                 // The entry is "[a] rectangle specifying the location of this
                 // bead on the page in default user space", which is the same kind of statement

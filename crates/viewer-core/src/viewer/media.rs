@@ -335,16 +335,19 @@ fn media_of(
             let name = file.file_name.clone().unwrap_or_else(|| file.name.clone());
             // Trap 5, as `hand_over` has it: a stream that will not decode is said, never handed
             // over empty.
-            let Some(bytes) = document.decoded_stream_data(&file.stream) else {
-                events.push(Event::Reported {
-                    document: id,
-                    page: None,
-                    notes: vec![format!(
-                        "the media clip {name:?} states a filter or an encryption this program \
-                         cannot undo, so nothing was handed over"
-                    )],
-                });
-                return None;
+            let bytes = match document.decoded_stream_data_reported(&file.stream) {
+                Ok(decoded) => decoded.data,
+                Err(refusal) => {
+                    events.push(Event::Reported {
+                        document: id,
+                        page: None,
+                        notes: vec![format!(
+                            "the media clip {name:?} {}, so nothing was handed over",
+                            refused(&refusal)
+                        )],
+                    });
+                    return None;
+                }
             };
             if clip.played_here {
                 // Judged for this program's own player (ADR 3350): the file goes to the window's
@@ -496,7 +499,7 @@ pub(super) fn hand_over(
             {
                 return Handed::Withheld(credential);
             }
-            events.push(undecodable(id, file));
+            events.push(undecodable(id, file, &refusal));
             return Handed::Done;
         }
     };
@@ -528,17 +531,80 @@ pub(super) fn hand_over(
             )],
         });
     }
+    // Table 44's `/Size` is "the size of the uncompressed embedded file, in bytes", the integrity
+    // statement producers write most often; said beside the bytes, for `/CheckSum`'s reason.
+    if let Some(stated) = file.size
+        && usize::try_from(stated).ok() != Some(bytes.len())
+    {
+        events.push(Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![format!(
+                "the embedded file {name:?} decoded to {} byte(s), and the document states its \
+                 size as {stated} (§7.11.4, Table 44's /Size)",
+                bytes.len()
+            )],
+        });
+    }
     events.push(Event::Extracted {
         document: id,
         asked,
         // Table 43's own name for the file where it states one, because that is what a person
         // would call it; the tree's key otherwise, which is all there is.
-        name,
+        name: name.clone(),
         bytes: bytes.to_vec(),
         // §O.2.1's remaining parameters, for the one caller that has a URI behind it.
         fragment,
     });
+    hand_over_related(id, asked, document, &name, file, events);
     Handed::Done
+}
+
+/// Hands over §7.11.4.2's related files beside the file they belong to, each under its own name.
+///
+/// > In some circumstances, a PDF file can refer to a group of related files, such as the set of
+/// > five files that make up a DCS 1.0 colour-separated image.
+///
+/// The set is one file to the clause, so the file named alone would be a fifth of the image; each
+/// related file goes to the host as the named one did, and one that will not decode is said by
+/// its name and its cause.
+fn hand_over_related(
+    id: DocumentId,
+    asked: Extraction,
+    document: &pdf_syntax::Document,
+    name: &str,
+    file: &pdf_model::attachment::Attachment,
+    events: &mut Vec<Event>,
+) {
+    for (related, stream) in &file.related {
+        match document.decoded_stream_data_reported(stream) {
+            Ok(decoded) => {
+                if let Some(damage) = decoded.damage {
+                    events.push(Event::Reported {
+                        document: id,
+                        page: None,
+                        notes: vec![damaged_attachment(related, damage, decoded.data.len())],
+                    });
+                }
+                events.push(Event::Extracted {
+                    document: id,
+                    asked,
+                    name: related.clone(),
+                    bytes: decoded.data.to_vec(),
+                    fragment: None,
+                });
+            }
+            Err(refusal) => events.push(Event::Reported {
+                document: id,
+                page: None,
+                notes: vec![format!(
+                    "the file {related:?}, related to the embedded file {name:?} (§7.11.4.2), {}, \
+                     so it was not handed over beside it",
+                    refused(&refusal)
+                )],
+            }),
+        }
+    }
 }
 
 /// What [`hand_over`] did with one file.
@@ -551,14 +617,84 @@ pub(super) enum Handed {
     Withheld(pdf_syntax::Credential),
 }
 
-/// The sentence for an embedded file whose stream this program cannot decode.
-pub(super) fn undecodable(id: DocumentId, file: &pdf_model::attachment::Attachment) -> Event {
+/// The sentence for an embedded file whose stream this program did not decode, by its cause.
+pub(super) fn undecodable(
+    id: DocumentId,
+    file: &pdf_model::attachment::Attachment,
+    refusal: &pdf_syntax::StreamRefusal,
+) -> Event {
     let name = file.file_name.as_ref().unwrap_or(&file.name);
     Event::Reported {
         document: id,
         page: None,
-        notes: vec![format!(
-            "the embedded file {name:?} states a filter or an encryption this program cannot undo"
-        )],
+        notes: vec![format!("the embedded file {name:?} {}", refused(refusal))],
+    }
+}
+
+/// What a stream's refusal says about the file, as the end of a sentence whose subject is the
+/// file: each of [`pdf_syntax::StreamRefusal`]'s causes in its own words, because a budget this
+/// program set and a filter it lacks are opposite statements about the same bytes (trap 5).
+fn refused(refusal: &pdf_syntax::StreamRefusal) -> String {
+    use pdf_syntax::{FilterRefusal, StreamRefusal};
+    match refusal {
+        StreamRefusal::DecryptionFailed => {
+            "is encrypted, and §7.6's decryption gave no plaintext for it".to_owned()
+        }
+        StreamRefusal::External => {
+            "keeps its bytes in an external file (§7.3.8.1), which this program does not open"
+                .to_owned()
+        }
+        StreamRefusal::Chain(malformed) => format!(
+            "states a /Filter or /DecodeParms in no form Table 5 admits ({malformed:?}), so no \
+             filter was run"
+        ),
+        StreamRefusal::Filter {
+            name,
+            why: FilterRefusal::TooLarge { limit },
+        } => format!(
+            "decodes through /{name} past this program's stream budget of {limit} byte(s), so it \
+             was declined rather than cut short"
+        ),
+        StreamRefusal::Filter {
+            name,
+            why: FilterRefusal::Unsupported,
+        } => format!("states the filter /{name}, which this program does not decode"),
+        StreamRefusal::Filter {
+            name,
+            why: FilterRefusal::Corrupt,
+        } => format!("is not data /{name} can decode, and nothing of it survived"),
+        StreamRefusal::Filter { name, why } => {
+            format!("was refused by its filter /{name}: {why:?}")
+        }
+        StreamRefusal::Cut(cut) => format!(
+            "was not decoded: this document's refused streams had already reached the bound {} \
+             ({} of {})",
+            cut.bound.name, cut.spent, cut.limit
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_syntax::{FilterRefusal, StreamRefusal};
+
+    /// Review 2378's A08: a stream declined at this program's budget is said as that budget, and
+    /// not as a filter or an encryption this program lacks — `FilterRefusal::TooLarge` is a stream
+    /// that had more to give.
+    #[test]
+    fn a_stream_past_the_budget_is_said_as_the_budget() {
+        let sentence = super::refused(&StreamRefusal::Filter {
+            name: "FlateDecode".to_owned(),
+            why: FilterRefusal::TooLarge { limit: 1024 },
+        });
+        assert!(
+            sentence.contains("stream budget of 1024 byte(s)"),
+            "{sentence}"
+        );
+        assert!(!sentence.contains("does not decode"), "{sentence}");
+        assert!(
+            super::refused(&StreamRefusal::DecryptionFailed).contains("decryption"),
+            "the encryption is its own cause"
+        );
     }
 }

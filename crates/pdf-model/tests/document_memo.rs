@@ -311,3 +311,60 @@ fn a_memo_budget_of_zero_holds_nothing() {
     );
     assert!(emptied.evicted > 0);
 }
+
+/// A page of `count` distinct 1×1 `DeviceGray` images, each its own object.
+fn distinct_images(count: usize) -> Document {
+    let mut names = String::from("<< /XObject <<");
+    let mut content = String::new();
+    for at in 0..count {
+        let _ = write!(names, " /I{at} {} 0 R", at.saturating_add(6));
+        let _ = writeln!(content, "q 1 0 0 1 {} 0 cm /I{at} Do Q", at % 200);
+    }
+    names.push_str(" >> >>");
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R /Contents 5 0 R >>"
+            .to_owned(),
+        names,
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    for at in 0..count {
+        objects.push(stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray",
+            &[u8::try_from(at % 256).expect("a byte")],
+        ));
+    }
+    assembled(&objects)
+}
+
+/// The memo files its entries by stream (review 2388's Y08, ADR 9403): every one of a page's
+/// distinct images is found again on the turn back, each by its raster and by its reports, and
+/// a lowered budget still evicts down to its bound.
+#[test]
+fn every_distinct_image_is_found_again_and_a_lowered_budget_still_holds() {
+    let count = 300;
+    let document = distinct_images(count);
+    let fonts = FontCache::new();
+    drop(page(&document, 0, &fonts));
+    let first = fonts.memo_report().expect("made");
+    assert_eq!(first.rasters, count, "{first:?}");
+    drop(page(&document, 0, &fonts));
+    let again = fonts.memo_report().expect("made");
+    assert_eq!(
+        again.hits.saturating_sub(first.hits),
+        u64::try_from(count.saturating_mul(2)).expect("small"),
+        "each image's raster and its reports: {again:?}"
+    );
+    fonts.set_memo_budget(again.bytes / 3);
+    let lowered = fonts.memo_report().expect("made");
+    assert!(lowered.bytes <= again.bytes / 3, "{lowered:?}");
+    assert!(
+        lowered.evicted > 0 && lowered.rasters < count,
+        "{lowered:?}"
+    );
+}

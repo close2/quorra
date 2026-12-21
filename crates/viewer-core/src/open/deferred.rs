@@ -55,6 +55,12 @@ impl Open {
         self.sections().at(index).map(ToOwned::to_owned)
     }
 
+    /// §12.4.3's threads and their beads, read now if nothing has read them yet (ADR 9402).
+    pub(crate) fn articles(&self) -> &pdf_model::article::Articles {
+        self.articles
+            .get_or_init(|| pdf_model::article::Articles::read(&self.document))
+    }
+
     /// The outline's items by page, resolved once (ADR 4460).
     pub(crate) fn sections(&self) -> &Sections {
         self.sections

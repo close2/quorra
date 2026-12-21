@@ -64,7 +64,11 @@ pub(super) fn deliver(
         return;
     };
     if frame.is_some() {
-        events.push(undecodable(id, file));
+        events.push(undecodable(
+            id,
+            file,
+            &pdf_syntax::StreamRefusal::DecryptionFailed,
+        ));
         return;
     }
     // One prompt for the lot: a second file reached while the first waits joins it.
@@ -159,6 +163,9 @@ impl Viewer {
             return;
         }
         open.document = Arc::new(document);
+        // What was read of the document before the credential is read again from the one it
+        // opened: the threads' strings may be under the key that was withheld.
+        open.articles = std::sync::OnceLock::new();
         for held in std::mem::take(&mut open.authorizing) {
             replay(id, open, held, events);
         }

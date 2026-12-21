@@ -378,15 +378,17 @@ pub(super) fn encode_attachments(writer: &mut Writer, attachments: &[FileAttachm
             checksum,
             relationship,
             stream,
-            // The two fields this encoding does not carry, named so that the pattern stays
+            // The fields this encoding does not carry, named so that the pattern stays
             // exhaustive: a field added to `Attachment` still fails to compile here. The stream
             // is the payload, which crosses one file at a time by `Command::Extract`, and only its
             // Table 155 `CompressedSize` crosses with the list; Table 43's
             // `/Thumb` is a second stream and would cross the same way for the same reason; and
             // `/EP` is read by nothing on this side of the pipe, because §7.6.7's answer for a
-            // handler this program does not have is to name it where a person is looking.
+            // handler this program does not have is to name it where a person is looking. §7.11.4.2's
+            // related files are streams too, and cross beside the file when it is extracted.
             thumbnail: _,
             payload: _,
+            related: _,
         } = attachment;
         writer
             .str(name)

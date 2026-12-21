@@ -39,11 +39,8 @@
 //! information specified in the viewport of the *first* point" — which is why
 //! [`Viewports::at`] takes one point.
 //!
-//! **This module used to leave that sentence to "callers with two points", and there were
-//! none**, so the rule was stated here and executed by nobody — a `shall` delegated to a layer
-//! that did not exist. [`Viewports::distance`] carries it out: it needs two points and a page
-//! and no user interface at all, and Table 267's `/D` cell is what makes it more than a
-//! hypotenuse — each axis is converted by its own array's first factor *before* the distance
+//! [`Viewports::distance`] carries it out: it needs two points and a page and no user interface
+//! at all, and Table 267's `/D` cell is what makes it more than a hypotenuse — each axis is converted by its own array's first factor *before* the distance
 //! function is applied. [`Viewports::traced`] is the same rule over a whole path a person traced,
 //! because *such as* makes two points the clause's example of a measurement involving several
 //! viewports rather than its definition.
@@ -113,11 +110,13 @@ pub struct Viewport {
     pub name: Option<String>,
     /// Table 265's `/Measure`, the scale and units inside this rectangle.
     pub measure: Option<Measure>,
-    /// Whether Table 265's `/PtData` is present.
+    /// Whether this region states §12.10.5's point data: Table 265's `/PtData` for a viewport,
+    /// Table 87's or Table 95's for an image or a form, in either of the clause's spellings —
+    /// "a point data dictionary or an array of point data dictionaries".
     ///
-    /// §12.10.5's point data is geospatial and is not read; the flag exists so that a caller
-    /// can say a viewport carries data this program does not use rather than implying it has
-    /// none.
+    /// [`point_data`] reads the dictionaries themselves; nothing a person sees uses their
+    /// `/LAT /LON /ALT` columns yet, and the flag lets a caller say a region carries data this
+    /// program does not show rather than implying it has none.
     pub has_point_data: bool,
     /// Where this measuring region is an image's or a form's own rather than a `/VP` entry's.
     ///
@@ -444,16 +443,14 @@ impl Viewports {
 
     /// The distance between two points on the page, in the units the document states.
     ///
-    /// **§12.9.1's second selection sentence, carried out rather than delegated.** The clause
+    /// **§12.9.1's second selection sentence, carried out.** The clause
     /// says which viewport a two-point measurement belongs to:
     ///
     /// > Any measurement that potentially involves multiple viewports, such as one specifying
     /// > the distance between two points, shall use the information specified in the viewport of
     /// > the first point.
     ///
-    /// This module said that sentence and left it to "callers with two points", of which this
-    /// tree had none — so the rule was stated and executed by nobody. It needs no user interface:
-    /// two points and a page are all of its inputs.
+    /// It needs no user interface: two points and a page are all of its inputs.
     ///
     /// **The arithmetic is Table 267's `/D` cell and not a `hypot` of the page.** That cell says
     /// the array's first element converts "from units represented by the first element in `X`",
@@ -1714,7 +1711,8 @@ fn matrix(document: &Document, dict: &Dictionary) -> Option<[f64; 12]> {
     Some(out)
 }
 
-/// Reads Table 272's point data, from a dictionary or an array of them.
+/// Reads Table 272's point data, from a dictionary or an array of them, of a viewport (Table 265)
+/// or of an image or form `XObject` (Table 87, Table 95).
 ///
 /// §12.10.5 states two spellings — the value of a `/PtData` entry "is a point data dictionary or
 /// an array of point data dictionaries" — and both answer with a list.
@@ -1777,6 +1775,8 @@ pub struct MeasuredXObject {
     pub bounds: [f32; 4],
     /// The object's `/Measure`.
     pub measure: Measure,
+    /// Whether the object states point data (Table 87's and Table 95's `/PtData`, §12.10.5).
+    pub has_point_data: bool,
 }
 
 impl MeasuredXObject {
@@ -1794,6 +1794,7 @@ impl MeasuredXObject {
             matrix,
             bounds,
             measure: measure_dictionary(document, measure),
+            has_point_data: !point_data(document, xobject).is_empty(),
         })
     }
 
@@ -1846,7 +1847,7 @@ impl MeasuredXObject {
             bbox,
             name: None,
             measure: Some(self.measure.clone()),
-            has_point_data: false,
+            has_point_data: self.has_point_data,
             placement: Some(Placement {
                 square,
                 bounds: self.bounds.map(f64::from),
@@ -1869,7 +1870,7 @@ fn viewport(document: &Document, entry: &Object) -> Option<Viewport> {
         measure: measure
             .as_dict()
             .map(|dict| measure_dictionary(document, dict)),
-        has_point_data: document.get_key(dict, "PtData").as_dict().is_some(),
+        has_point_data: !point_data(document, dict).is_empty(),
         placement: None,
     })
 }
@@ -2482,7 +2483,61 @@ mod tests {
         );
         assert!(
             viewports.viewports[1].has_point_data,
-            "a /PtData is recorded even though §12.10 is not read"
+            "a /PtData dictionary marks its viewport"
+        );
+    }
+
+    /// §12.10.5 gives an image (Table 87) and a form (Table 95) `/PtData` as it gives a viewport,
+    /// and the region the image's `Do` makes carries the mark.
+    #[test]
+    fn an_images_point_data_marks_its_measuring_region() {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 \
+             /Measure << /Type /Measure /Subtype /RL /X [<< /U (m) /C 1 >>] >> \
+             /PtData << /Type /PtData /Subtype /Cloud /Names [/LAT /LON] /XPTS [[1 2]] >> >>",
+        ]);
+        let image = doc
+            .resolve(&pdf_syntax::Object::Reference(pdf_syntax::ObjectId::new(
+                4, 0,
+            )))
+            .as_dict()
+            .cloned()
+            .expect("the image dictionary");
+        let drawn = super::MeasuredXObject::of(
+            &doc,
+            &image,
+            [100.0, 0.0, 0.0, 100.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 1.0],
+        )
+        .expect("a /Measure");
+        assert!(drawn.has_point_data, "Table 87's /PtData");
+        let page = crate::Pages::new(&doc).get(0).expect("a page");
+        let regions = Viewports::on_page(&doc, &page, std::slice::from_ref(&drawn));
+        assert!(regions.viewports.iter().any(|region| region.has_point_data));
+    }
+
+    /// §12.10.5: "\[t]he value of a `PtData` entry is a point data dictionary or an array of point
+    /// data dictionaries" — the array spelling marks its viewport as the dictionary does, and an
+    /// array holding no dictionary marks nothing.
+    #[test]
+    fn a_point_data_array_marks_its_viewport() {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+            "<< /Type /Page /Parent 2 0 R /VP [4 0 R 5 0 R] >>",
+            "<< /Type /Viewport /BBox [0 0 600 700] /PtData [<< /Type /PtData /Subtype /Cloud \
+             /Names [/LAT /LON /ALT] /XPTS [[1 2 3]] >>] >>",
+            "<< /Type /Viewport /BBox [0 0 600 700] /PtData [1 2] >>",
+        ]);
+        let page = crate::Pages::new(&doc).get(0).expect("a page");
+        let viewports = Viewports::read(&doc, &page.dict);
+        assert!(viewports.viewports[0].has_point_data, "the array spelling");
+        assert!(
+            !viewports.viewports[1].has_point_data,
+            "an array of no point data dictionary states no point data"
         );
     }
 

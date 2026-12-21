@@ -172,6 +172,12 @@ pub struct Attachment {
     pub payload: Option<crate::file_spec::EncryptedPayload>,
     /// The stream the bytes are in, for a caller that has decided to extract them.
     pub stream: Arc<Stream>,
+    /// §7.11.4.2's related files, read by [`related`]: the other files of a set this file is one
+    /// of, each named and with its own embedded file stream. Empty where `/RF` states none.
+    ///
+    /// Carried here because the clause makes them one file with this one — a DCS 1.0 image is
+    /// "the set of five files" — so a caller that extracts this file extracts them beside it.
+    pub related: Vec<(String, Arc<Stream>)>,
 }
 
 impl Attachment {
@@ -796,6 +802,7 @@ pub fn read(document: &Document, specification: &Dictionary, name: String) -> Op
             Object::String(bytes) => Some(bytes.to_vec()),
             _ => None,
         },
+        related: related(document, specification),
         stream,
     })
 }

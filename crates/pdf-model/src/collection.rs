@@ -754,35 +754,62 @@ fn view(name: Option<&[u8]>) -> View {
 }
 
 /// Table 156's sort dictionary.
+///
+/// Table 156 pairs `/S` and `/A` by position — the `/A` entry at an index is the direction of the
+/// `/S` field at the same index — so a wrong-typed element of either array keeps its slot while the
+/// two are paired, and only then is the field it named dropped. Removing it first would shift
+/// every later direction onto the wrong field. A wrong-typed `/A` element is read as Table 156's
+/// default, ascending; each is logged as `COLLECTION_ENTRY_UNUSABLE`.
 fn sort(document: &Document, dict: &Dictionary) -> Option<Sort> {
     let sort = document.get_key(dict, "Sort");
     let sort = sort.as_dict()?;
-    let fields = match document.get_key(sort, "S") {
-        Object::Name(name) => vec![String::from_utf8_lossy(name.as_bytes()).into_owned()],
+    let named: Vec<Option<String>> = match document.get_key(sort, "S") {
+        Object::Name(name) => vec![Some(String::from_utf8_lossy(name.as_bytes()).into_owned())],
         Object::Array(items) => items
             .iter()
-            .filter_map(|entry| {
-                document
+            .map(|entry| {
+                let name = document
                     .resolve(entry)
                     .as_name()
-                    .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+                    .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned());
+                if name.is_none() {
+                    collection_entry_unusable(document);
+                }
+                name
             })
             .collect(),
         _ => Vec::new(),
     };
-    let ascending = match document.get_key(sort, "A") {
+    let directions: Vec<bool> = match document.get_key(sort, "A") {
         // "If the value is a boolean, it specifies whether the interactive PDF processor shall
         // sort the items in the collection in ascending order": every field, so once per field.
-        Object::Boolean(value) => vec![value; fields.len().max(1)],
+        Object::Boolean(value) => vec![value; named.len().max(1)],
         Object::Array(items) => items
             .iter()
-            .filter_map(|entry| match document.resolve(entry) {
-                Object::Boolean(value) => Some(value),
-                _ => None,
+            .map(|entry| {
+                if let Object::Boolean(value) = document.resolve(entry) {
+                    value
+                } else {
+                    collection_entry_unusable(document);
+                    true
+                }
             })
             .collect(),
         _ => Vec::new(),
     };
+    let mut fields = Vec::new();
+    let mut ascending = Vec::new();
+    for (index, field) in named.into_iter().enumerate() {
+        if let Some(field) = field {
+            fields.push(field);
+            // not a repair: ISO 32000-2 §12.3.5.2 (Table 156) — "the missing entries in the A
+            // array shall be assumed to be true".
+            ascending.push(directions.get(index).copied().unwrap_or(true));
+        }
+    }
+    if fields.is_empty() && !directions.is_empty() {
+        ascending = directions;
+    }
     Some(Sort { fields, ascending })
 }
 
@@ -1350,6 +1377,27 @@ mod tests {
         assert_eq!(directions("false"), [false, false]);
         assert_eq!(directions("[false]"), [false, true]);
         assert_eq!(directions("[false true false]"), [false, true]);
+    }
+
+    /// Table 156 pairs `/S` and `/A` by position, so a wrong-typed element keeps its slot: under
+    /// `/S [/a 5 /b] /A [true true false]` the field `/b` is the third `/S` entry and sorts by the
+    /// third `/A` entry, descending, and `/S [/a /b] /A [5 false]` sorts `/b` by its own `false`,
+    /// the unusable `5` read as the default, ascending.
+    #[test]
+    fn a_wrong_typed_entry_keeps_its_position_in_the_pairing() {
+        let read = |s: &str, a: &str| {
+            let document = document(&[&format!(
+                "<< /Type /Catalog /Collection << /Sort << /S {s} /A {a} >> >> >>"
+            )]);
+            let catalog = document.catalog().expect("a catalog");
+            let collection = document.get_key(&catalog, "Collection");
+            super::sort(&document, collection.as_dict().expect("a collection")).expect("a /Sort")
+        };
+        let sort = read("[/a 5 /b]", "[true true false]");
+        assert_eq!(sort.fields, ["a", "b"]);
+        assert_eq!([sort.ascending(0), sort.ascending(1)], [true, false]);
+        let sort = read("[/a /b]", "[5 false]");
+        assert_eq!([sort.ascending(0), sort.ascending(1)], [true, false]);
     }
 
     #[test]

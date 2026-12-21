@@ -177,9 +177,13 @@ impl DatumShift {
     }
 }
 
-/// A datum as it is compared: its name reduced to letters and digits, lower-cased, with ESRI's
-/// `D_` prefix taken off — ESRI writes a datum `D_WGS_1984` where its ellipsoid is `WGS_1984`, and
-/// the prefix is the spelling's and not the datum's — and its ellipsoid.
+/// A datum as it is compared: its name, [`reduced`], and its ellipsoid.
+///
+/// **A name the EPSG Dataset knows is the Dataset's datum**, by its code: the name of one carried
+/// datum or one of its aliases, the Dataset's own or Esri's, on that datum's ellipsoid
+/// ([`super::epsg::datum_named`], ADR 9406). So §12.10.4's EXAMPLE 1, whose `/GCS` names
+/// `D_North_American_1983`, is on the datum a `/DCS` of `/EPSG 4269` names "North American Datum
+/// 1983": one datum written two ways, which §12.10.3 gives no reason to refuse.
 ///
 /// **WGS 84 is the one datum known by name**, because it is the one every `TOWGS84` clause is
 /// stated into: the three spellings the census's strings and ISO 19162's examples write it —
@@ -196,18 +200,25 @@ struct Datum {
     ellipsoid: Ellipsoid,
 }
 
+/// A datum's name as it is compared: letters and digits only, lower-cased, with ESRI's `D_` prefix
+/// taken off — ESRI writes a datum `D_WGS_1984` where its ellipsoid is `WGS_1984`, and the prefix is
+/// the spelling's and not the datum's.
+pub(super) fn reduced(name: &str) -> String {
+    let plain: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    plain
+        .strip_prefix('d')
+        .filter(|_| name.starts_with("D_"))
+        .map_or_else(|| plain.clone(), str::to_owned)
+}
+
 impl Datum {
     /// The datum a name and an ellipsoid state.
     fn of(name: &str, ellipsoid: Ellipsoid) -> Self {
-        let plain: String = name
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
-        let plain = plain
-            .strip_prefix('d')
-            .filter(|_| name.starts_with("D_"))
-            .map_or_else(|| plain.clone(), str::to_owned);
+        let plain = reduced(name);
         let (axis, inverse_flattening) = WGS84_FIGURE;
         #[expect(
             clippy::float_cmp,
@@ -220,10 +231,15 @@ impl Datum {
                 plain.as_str(),
                 "wgs1984" | "wgs84" | "worldgeodeticsystem1984" | "worldgeodeticsystem1984ensemble"
             );
-        Self {
-            name: if wgs84 { "wgs84".to_owned() } else { plain },
-            ellipsoid,
-        }
+        let name = if wgs84 {
+            "wgs84".to_owned()
+        } else if let Some(code) = super::epsg::datum_named(&plain, ellipsoid) {
+            // `:` is no letter or digit, so no reduced name can be this one.
+            format!("epsg:{code}")
+        } else {
+            plain
+        };
+        Self { name, ellipsoid }
     }
 
     /// A system's own datum.

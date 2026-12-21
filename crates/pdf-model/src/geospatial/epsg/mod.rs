@@ -89,6 +89,9 @@ struct Meridian(u32, f64, u32);
 /// A geodetic datum or datum ensemble: code, name, ellipsoid code, prime meridian code.
 struct Datum(u32, &'static str, u32, u32);
 
+/// Another name for a datum: the datum's code and the name, the Dataset's alias or Esri's.
+struct DatumAlias(u32, &'static str);
+
 /// A geographic 2D or 3D system: code, name, datum code, the angular unit's code. A 3D system's
 /// third axis is a height, which §12.10's positions do not carry.
 struct Geographic(u32, &'static str, u32, u32);
@@ -203,10 +206,21 @@ pub fn system(code: i64) -> Result<ReferenceSystem, Refusal> {
 fn geographic(record: &Geographic) -> Result<GeographicSystem, Refusal> {
     let &Geographic(code, name, datum_code, angle_unit) = record;
     let datum = referenced(dataset::DATUMS, |d| d.0, datum_code, code)?;
-    let spheroid = referenced(dataset::ELLIPSOIDS, |e| e.0, datum.2, code)?;
     let meridian = referenced(dataset::PRIME_MERIDIANS, |m| m.0, datum.3, code)?;
+    Ok(GeographicSystem {
+        name: name.to_owned(),
+        datum: datum.1.to_owned(),
+        ellipsoid: datum_ellipsoid(datum, code)?,
+        prime_meridian: base_value(meridian.1, meridian.2, UnitKind::Angle, code)?.to_degrees(),
+        angular_unit: base_value(1.0, angle_unit, UnitKind::Angle, code)?,
+        datum_shift: None,
+    })
+}
 
-    let axis = base_value(spheroid.1, spheroid.2, UnitKind::Length, code)?;
+/// The ellipsoid of a datum's record, refused by `from`, the code that named the datum.
+fn datum_ellipsoid(datum: &Datum, from: u32) -> Result<Ellipsoid, Refusal> {
+    let spheroid = referenced(dataset::ELLIPSOIDS, |e| e.0, datum.2, from)?;
+    let axis = base_value(spheroid.1, spheroid.2, UnitKind::Length, from)?;
     let inverse_flattening = match spheroid.3 {
         Figure::InverseFlattening(value) => value,
         // A semi-minor axis equal to the semi-major one is a sphere, which `Ellipsoid` writes as an
@@ -220,14 +234,51 @@ fn geographic(record: &Geographic) -> Result<GeographicSystem, Refusal> {
             }
         }
     };
-    Ok(GeographicSystem {
-        name: name.to_owned(),
-        datum: datum.1.to_owned(),
-        ellipsoid: Ellipsoid::new(axis, inverse_flattening)?,
-        prime_meridian: base_value(meridian.1, meridian.2, UnitKind::Angle, code)?.to_degrees(),
-        angular_unit: base_value(1.0, angle_unit, UnitKind::Angle, code)?,
-        datum_shift: None,
-    })
+    Ellipsoid::new(axis, inverse_flattening)
+}
+
+/// The one datum of the Dataset a name names on `ellipsoid`, by its code: the name reduced as
+/// [`super::datum::reduced`] reduces it and compared with every carried datum's name and its
+/// aliases, the Dataset's and Esri's (ADR 9406).
+///
+/// `None` where no datum is so named, where more than one is — a name two datums share says
+/// neither — or where the one named is on another ellipsoid, because a string that states a
+/// datum's name with a figure the datum does not have has not stated that datum (ADR 1958).
+pub(crate) fn datum_named(reduced: &str, ellipsoid: Ellipsoid) -> Option<u32> {
+    static INDEX: std::sync::OnceLock<std::collections::HashMap<String, Vec<u32>>> =
+        std::sync::OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let mut index: std::collections::HashMap<String, Vec<u32>> =
+            std::collections::HashMap::new();
+        let names = dataset::DATUMS
+            .iter()
+            .map(|datum| (datum.0, datum.1))
+            .chain(
+                dataset::DATUM_ALIASES
+                    .iter()
+                    .map(|alias| (alias.0, alias.1)),
+            );
+        for (code, name) in names {
+            let codes = index.entry(super::datum::reduced(name)).or_default();
+            if !codes.contains(&code) {
+                codes.push(code);
+            }
+        }
+        index
+    });
+    let [code] = index.get(reduced)?.as_slice() else {
+        return None;
+    };
+    let datum = find(dataset::DATUMS, |d| d.0, *code)?;
+    // not a repair: a Dataset record this program carries whose ellipsoid it cannot build names
+    // no datum for the comparison; the table is compiled in, not a value the file states.
+    let stated = datum_ellipsoid(datum, *code).ok()?;
+    // The tolerances are the WGS 84 test's (`super::datum`): an axis a string states in metres
+    // and the Dataset in metres differ by no float noise worth a millimetre, and `1/f` is the
+    // Dataset's to nine significant digits.
+    let same_figure = (stated.semi_major_axis - ellipsoid.semi_major_axis).abs() < 1e-3
+        && (stated.inverse_flattening - ellipsoid.inverse_flattening).abs() < 1e-6;
+    same_figure.then_some(*code)
 }
 
 /// The method of this program's an EPSG method code names, where it evaluates one.

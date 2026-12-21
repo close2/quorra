@@ -404,6 +404,10 @@ internal static partial class Native
     internal const uint QUORRA_STRUCTURE_CUT_PAGE_ROUTE = 8;
     internal const uint QUORRA_STRUCTURE_CUT_RECOVERED = 16;
 
+    internal const int QUORRA_DRAWN_NONE = 0;
+    internal const int QUORRA_DRAWN_PAGE_CONTENT = 1;
+    internal const int QUORRA_DRAWN_ARTICLE_THREADS = 2;
+
     internal const uint QUORRA_COLLECTION_DETAILS = 0;
     internal const uint QUORRA_COLLECTION_TILE = 1;
     internal const uint QUORRA_COLLECTION_HIDDEN = 2;

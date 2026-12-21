@@ -685,6 +685,13 @@ extern "C" {
 #define QUORRA_STRUCTURE_CUT_PAGE_ROUTE  8u  /* a route from the page to its elements, cut */
 #define QUORRA_STRUCTURE_CUT_RECOVERED  16u  /* read from the whole tree: the two chains disagree */
 
+/* Which order quorra_structure_drawn's text is in. NONE is a page its structure reaches, a page not
+ * yet read, or one that drew no text; PAGE_CONTENT is §14.8.2.5.1's order of the content stream;
+ * ARTICLE_THREADS is §12.4.3's beads on the page thread by thread, then what no bead covers. */
+#define QUORRA_DRAWN_NONE             0
+#define QUORRA_DRAWN_PAGE_CONTENT     1
+#define QUORRA_DRAWN_ARTICLE_THREADS  2
+
 /* Table 153's /View: how §12.3.5's collection is first presented. HIDDEN is the one value that is
  * load-bearing rather than a preference — §7.6.7's unencrypted wrapper requires it, because the
  * wrapper's own page says the payload is encrypted and a file browser over it would hide that. */
@@ -2151,6 +2158,14 @@ int32_t quorra_structure_line(const quorra_structure *structure, size_t entry, s
  * the file does not state. */
 int32_t quorra_structure_character(const quorra_structure *structure, size_t entry, size_t node,
                                  size_t line, size_t character, size_t *bytes, float *into);
+/* An untagged page's text — or a page the document's structure does not reach — which is what a
+ * host reads to a person where quorra_structure_page answers zero nodes: its order as a
+ * QUORRA_DRAWN_*, and how many lines. Either out-parameter may be NULL. (ADRs 3993, 4464, 9401.) */
+int32_t quorra_structure_drawn(const quorra_structure *structure, size_t entry, int32_t *order,
+                             size_t *lines);
+/* One line of that text, under quorra_structure_line's convention. */
+int32_t quorra_structure_drawn_line(const quorra_structure *structure, size_t entry, size_t line,
+                                  size_t *characters, char *out, size_t cap, size_t *needed);
 /* Table 380's decoration and position as they reach the element's own text: a QUORRA_DECORATION_*,
  * a QUORRA_POSITION_*, and /TextDecorationColor as three floats in 0..1 where the element or an
  * ancestor states one. `has_colour` false writes nothing into `colour`: the entry's default is "the

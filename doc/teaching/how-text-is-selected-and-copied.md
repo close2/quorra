@@ -473,6 +473,14 @@ The walk is bounded, and §14.7.2 bounds nothing, so a page whose structure was 
 this reader's bounds — its depth, its node count, an element's fan-out, a route from the page to its
 elements — or from the whole tree, because the parent tree and the `/K` chain disagree, says which in
 `PageStructure::cut`, and the page's status group tells the person (ADR 8974).
+A page with no structure to walk — untagged, or one its document's structure does not reach — has
+no nodes, and what a screen reader reads there is the text as the page drew it
+(`PageStructure::drawn`, built by `crates/viewer-core/src/viewer/accessibility.rs::drawn_text`):
+§12.4.3's article threads bead by bead where a thread has beads on the page, then what no bead
+covers, and otherwise §14.8.2.5.1's page content order, with only the artifacts the producer
+declared left out. The threads are read once for the document (`Open::articles`, ADR 9402), not at
+every tree build. A host over the C ABI reads the same text with `quorra_structure_drawn` and
+`quorra_structure_drawn_line` (ADR 9401).
 
 ```mermaid
 flowchart TD
@@ -502,9 +510,10 @@ flowchart TD
 `crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
-`crates/viewer-core/src/accessibility.rs`, ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
+`crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
+ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950 and ADR 8974. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401 and ADR 9402. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

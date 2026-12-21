@@ -835,6 +835,42 @@ mod tests {
         assert_eq!(none.display_position(position), Ok(position));
     }
 
+    /// Review 2377's M04: §12.10.4's EXAMPLE 1 names its datum `D_North_American_1983`, ESRI's
+    /// spelling, and a `/DCS` of `/EPSG 4269` names the same datum as the Dataset spells it, "North
+    /// American Datum 1983". One datum on one ellipsoid, GRS 1980, so the latitude shown is the
+    /// latitude stated — where two spellings were read as two datums and refused. A datum of the
+    /// same spelling on another figure is still not taken for it (ADR 9406).
+    #[test]
+    fn the_clauses_own_nad83_is_one_datum_by_either_spelling() {
+        let example = r#"GEOGCS["GCS_North_American_1983", DATUM[ "D_North_American_1983", SPHEROID["GRS_1980",6378137.0,298.257222101] ], PRIMEM["Greenwich",0.0], UNIT["Degree",0.0174532925199433] ]"#;
+        let position = GeographicPosition {
+            latitude: 40.0,
+            longitude: -100.0,
+        };
+        let shown = |wkt: &str| {
+            Geospatial {
+                coordinate_system: Some(CoordinateSystem {
+                    projected: false,
+                    epsg: None,
+                    wkt: Some(wkt.to_owned()),
+                }),
+                display_system: Some(CoordinateSystem {
+                    projected: false,
+                    epsg: Some(4269),
+                    wkt: None,
+                }),
+                ..Geospatial::default()
+            }
+            .display_position(position)
+        };
+        assert_eq!(shown(example), Ok(position));
+        let elsewhere = example.replace("6378137.0,298.257222101", "6378206.4,294.9786982");
+        assert!(
+            matches!(shown(&elsewhere), Err(Refusal::DatumTransformation { .. })),
+            "NAD83's name on Clarke 1866 is not NAD83"
+        );
+    }
+
     #[test]
     fn a_display_system_on_another_datum_is_reached_through_the_parameters_the_file_states() {
         // §12.10.2's illustration, a map on a 1927 datum displayed in WGS84 "corresponding to

@@ -101,12 +101,10 @@ impl Viewer {
             // one detached is out of it. `ViewState::attachments` says which home the list is.
             Query::Attachments => Answer::Attachments(attachments_in_view(open)),
             Query::ExternalFiles => Answer::ExternalFiles(external_files_in_view(open)),
-            // Read here rather than held on `Open`: see `Query::Articles`. Two of the 974 corpus
+            // Read at first use rather than at launch (`Open::articles`). Two of the 974 corpus
             // documents state a `/Threads` entry at all, one of them an empty array and one a
             // null, so a list built at launch would be empty 999 times in a thousand.
-            Query::Articles => {
-                Answer::Articles(pdf_model::article::Articles::read(&open.document).threads)
-            }
+            Query::Articles => Answer::Articles(open.articles().threads.clone()),
             // Read on demand for the same reason: not one of the 974 corpus documents states a
             // `/Collection`, and a read at launch would walk a folder tree that is never there.
             Query::Collection => collection(open),

@@ -536,6 +536,14 @@ pub const STRUCTURE_CUT_PAGE_ROUTE: u32 = 1 << 3;
 /// page was read from the whole tree — a recovery, not a cut.
 pub const STRUCTURE_CUT_RECOVERED: u32 = 1 << 4;
 
+/// `viewer_core::DrawnText` is absent: the page's structure reaches it, or it drew no text.
+pub const DRAWN_NONE: i32 = 0;
+/// `viewer_core::DrawnOrder::PageContent`: §14.8.2.5.1's page content order.
+pub const DRAWN_PAGE_CONTENT: i32 = 1;
+/// `viewer_core::DrawnOrder::ArticleThreads`: §12.4.3's beads on the page, thread by thread, and
+/// then what no bead covers in page content order.
+pub const DRAWN_ARTICLE_THREADS: i32 = 2;
+
 /// §14.7's logical structure for every page the arrangement is showing.
 ///
 /// **Two indices, and the standard is why.** [`viewer_core::PageStructure`] carries one tree per
@@ -783,6 +791,43 @@ impl Structure {
         self.node(entry, index)?
             .lines
             .get(line)
+            .map(|line| (line.text.as_str(), line.characters.len()))
+            .ok_or(Status::OutOfRange)
+    }
+
+    /// An untagged page's text, or that of a page its document's structure does not reach: which
+    /// order it is in, as a `QUORRA_DRAWN_*`, and how many lines (`viewer_core::DrawnText`, ADRs
+    /// 3993, 4464 and 9401).
+    ///
+    /// [`DRAWN_NONE`] and no lines where the page has a structure that reaches it, where it is not
+    /// yet read, or where it drew no text: an empty node list says the page is untagged, and this
+    /// is what a host reads to a person instead.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such entry.
+    pub fn drawn(&self, entry: usize) -> Result<(i32, usize), Status> {
+        let page = self.pages.get(entry).ok_or(Status::OutOfRange)?;
+        Ok(page.drawn.as_ref().map_or((DRAWN_NONE, 0), |drawn| {
+            let order = match drawn.order {
+                viewer_core::DrawnOrder::PageContent => DRAWN_PAGE_CONTENT,
+                viewer_core::DrawnOrder::ArticleThreads => DRAWN_ARTICLE_THREADS,
+            };
+            (order, drawn.lines.len())
+        }))
+    }
+
+    /// One line of [`Self::drawn`]'s text, and how many character codes produced it, as
+    /// [`Self::line`] answers an element's.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such entry, or no such line of its drawn text.
+    pub fn drawn_line(&self, entry: usize, line: usize) -> Result<(&str, usize), Status> {
+        self.pages
+            .get(entry)
+            .and_then(|page| page.drawn.as_ref())
+            .and_then(|drawn| drawn.lines.get(line))
             .map(|line| (line.text.as_str(), line.characters.len()))
             .ok_or(Status::OutOfRange)
     }

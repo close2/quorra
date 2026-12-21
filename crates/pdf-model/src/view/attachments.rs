@@ -153,9 +153,11 @@ impl ViewState {
                 relationship: crate::attachment::Relationship::Unspecified,
                 // A file this session attached carries neither: Table 43's `/Thumb` is a
                 // miniature a producer made of a file it already had, and `/EP` says the payload
-                // is encrypted with a handler this program does not have. Filing writes neither.
+                // is encrypted with a handler this program does not have. Filing writes neither,
+                // nor §7.11.4.2's `/RF`: a file a person attached is one file.
                 thumbnail: None,
                 payload: None,
+                related: Vec::new(),
                 stream,
             });
         }

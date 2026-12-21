@@ -134,6 +134,9 @@ fn entry_points(query: &Query<'_>) -> &'static [&'static str] {
             "quorra_structure_line_language_run",
             // The bounds that cut a page's tree (ADR 8974).
             "quorra_structure_cut",
+            // An untagged page's drawn text and its order (ADRs 3993, 4464, 9401).
+            "quorra_structure_drawn",
+            "quorra_structure_drawn_line",
         ],
         Query::Reports => &[
             "quorra_reported_pages",

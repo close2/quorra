@@ -891,6 +891,7 @@ fn attachment(name: &str, size: i64) -> pdf_model::attachment::Attachment {
         }),
         thumbnail: None,
         payload: None,
+        related: Vec::new(),
     }
 }
 

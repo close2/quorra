@@ -525,3 +525,128 @@ fn a_second_question_while_one_waits_is_refused_and_the_yes_answers_the_first() 
         "the yes answers the question it was asked"
     );
 }
+
+/// A document of one page whose `/AF` names object 4, with `bodies` as objects 4 onwards.
+fn one_page_carrying(bodies: &[String]) -> Vec<u8> {
+    let mut objects: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /AF [4 0 R] >>".to_owned(),
+    ];
+    objects.extend(bodies.iter().cloned());
+    let mut out = String::from("%PDF-2.0\n");
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        let _ = write!(out, "{} 0 obj\n{body}\nendobj\n", index + 1);
+    }
+    let xref_at = out.len();
+    let _ = write!(out, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for offset in &offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n",
+        objects.len() + 1
+    );
+    out.into_bytes()
+}
+
+/// Whether any report among `events` has a note containing every one of `parts`.
+fn said(events: &[Event], parts: &[&str]) -> bool {
+    events.iter().any(|event| {
+        matches!(event, Event::Reported { notes, .. }
+            if notes.iter().any(|note| parts.iter().all(|part| note.contains(part))))
+    })
+}
+
+/// Review 2378's A08: a file that will not decode is said by its cause. A filter this program does
+/// not decode is named as that, not as an encryption, and nothing is handed over (trap 5).
+#[test]
+fn an_attachment_that_will_not_decode_is_said_by_its_cause() {
+    let mut viewer = open_bytes(one_page_carrying(&[
+        "<< /Type /Filespec /F (odd.bin) /UF (odd.bin) /EF << /F 5 0 R >> >>".to_owned(),
+        "<< /Type /EmbeddedFile /Filter /NoSuchDecode /Length 2 >>\nstream\nhi\nendstream"
+            .to_owned(),
+    ]));
+    let events: Vec<Event> = viewer
+        .handle(Command::Extract {
+            name: "odd.bin".to_owned(),
+        })
+        .collect();
+    assert!(extracted(&events).is_empty(), "{events:?}");
+    assert!(
+        said(
+            &events,
+            &["\"odd.bin\"", "/NoSuchDecode", "does not decode"]
+        ),
+        "{events:?}"
+    );
+    assert!(!said(&events, &["encryption"]), "{events:?}");
+}
+
+/// Review 2378's A09: Table 44's `/Size` is "[t]he size of the uncompressed embedded file, in
+/// bytes", and a file decoding to fewer is handed over with both numbers said beside it.
+#[test]
+fn an_attachment_shorter_than_its_stated_size_is_said() {
+    let mut viewer = open_bytes(one_page_carrying(&[
+        "<< /Type /Filespec /F (short.txt) /UF (short.txt) /EF << /F 5 0 R >> >>".to_owned(),
+        "<< /Type /EmbeddedFile /Params << /Size 10 >> /Length 5 >>\nstream\nhello\nendstream"
+            .to_owned(),
+    ]));
+    let events: Vec<Event> = viewer
+        .handle(Command::Extract {
+            name: "short.txt".to_owned(),
+        })
+        .collect();
+    assert_eq!(
+        extracted(&events),
+        [("short.txt".to_owned(), Extraction::Asked, b"hello".to_vec())],
+        "{events:?}"
+    );
+    assert!(
+        said(&events, &["\"short.txt\"", "5 byte(s)", "as 10"]),
+        "{events:?}"
+    );
+}
+
+/// Review 2378's A10, from §7.11.4.2's own EXAMPLE: a DCS 1.0 image is "the set of five files",
+/// and `/RF` names the four the specification does not. Each is handed over beside the one asked
+/// for, under its own name.
+#[test]
+fn a_file_with_related_files_hands_them_over_beside_it() {
+    let mut bodies = vec![
+        "<< /Type /Filespec /F (Sunset.eps) /UF (Sunset.eps) /EF << /F 5 0 R >> \
+         /RF << /F 6 0 R >> >>"
+            .to_owned(),
+        "<< /Type /EmbeddedFile /Length 4 >>\nstream\nmain\nendstream".to_owned(),
+        "[(Sunset.cyn) 7 0 R (Sunset.mgn) 8 0 R (Sunset.yel) 9 0 R (Sunset.blk) 10 0 R]".to_owned(),
+    ];
+    for plate in ["cyan", "mage", "yell", "blak"] {
+        bodies.push(format!(
+            "<< /Type /EmbeddedFile /Length 4 >>\nstream\n{plate}\nendstream"
+        ));
+    }
+    let mut viewer = open_bytes(one_page_carrying(&bodies));
+    let events: Vec<Event> = viewer
+        .handle(Command::Extract {
+            name: "Sunset.eps".to_owned(),
+        })
+        .collect();
+    let names: Vec<String> = extracted(&events)
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Sunset.eps",
+            "Sunset.cyn",
+            "Sunset.mgn",
+            "Sunset.yel",
+            "Sunset.blk"
+        ],
+        "{events:?}"
+    );
+}

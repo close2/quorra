@@ -43,6 +43,7 @@
 //! (`doc/questions/A1283`, ADR 4171). The budget is shared with the cache that made the memo, so
 //! a host's change reaches a memo already made, and a lowered budget evicts at once.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -106,12 +107,29 @@ pub struct DocumentMemoReport {
     pub evicted: u64,
 }
 
+/// The memo's entries and their order of use.
+///
+/// **Rasters and reports are found by their stream's address**, each address holding the short
+/// list of entries kept under it, and the order eviction reads is an index of its own. A list
+/// scanned at every image `Do` made a page of n distinct images cost n² under the memo's lock,
+/// three scans for every image the memo had not seen. Measured as user-space instructions over a
+/// page of n distinct 1×1 images drawn twice against one `FontCache` (`--profile gates`, review
+/// 2388's Y08, ADR 9403): 12.20 G with the list and 8.33 G with this at n = 20 000, 56.2 G and
+/// 40.3 G at n = 40 000 — the list's share growing four times for twice the images. What this
+/// costs is a second structure to keep in step, which [`Held::enter`], [`used_again`] and
+/// [`Held::make_room`] are the only writers of. The address is a key that cannot be reused while
+/// it stands, because the entry holds the `Arc` it was taken from.
 #[derive(Debug, Default)]
 struct Held {
     document: Option<pdf_syntax::FileBytes>,
-    rasters: Vec<Raster>,
+    rasters: HashMap<usize, Vec<Raster>>,
     profiles: Vec<Profiled>,
-    reported: Vec<Reported>,
+    reported: HashMap<usize, Vec<Reported>>,
+    /// Every entry by when it was last used and then by its serial, least recently used first:
+    /// what [`Held::make_room`] evicts from the front of.
+    order: BTreeMap<(u64, u64), Slot>,
+    /// The serial the next entry is given, which tells two entries marked with one clock apart.
+    serial: u64,
     bytes: usize,
     clock: u64,
     hits: u64,
@@ -119,10 +137,30 @@ struct Held {
     evicted: u64,
 }
 
+/// Where an entry of [`Held::order`] is kept: its kind, and for a raster or a report the address
+/// of the stream it is filed under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Raster(usize),
+    Profile,
+    Reported(usize),
+}
+
+/// The address a stream's entries are filed under.
+fn address(stream: &Arc<Stream>) -> usize {
+    Arc::as_ptr(stream).addr()
+}
+
 /// A raster, under `RasterCache`'s key less its inline-image half: only a stream an object names
 /// is kept across pages, because an inline image is a page's own.
 #[derive(Debug)]
 struct Raster {
+    /// The stream whose address the entry is filed under, held so that no other stream can come
+    /// to sit at that address while the entry stands; never read.
+    #[expect(
+        dead_code,
+        reason = "held for its allocation, which is the entry's key"
+    )]
     stream: Arc<Stream>,
     colour_spaces: Object,
     fill: [u32; 4],
@@ -130,6 +168,7 @@ struct Raster {
     parts: Parts,
     bytes: usize,
     used: u64,
+    serial: u64,
 }
 
 /// What is said of an image before it is drawn (`Interpreter::image_reports`).
@@ -145,11 +184,17 @@ pub(crate) struct ImageReports {
 /// An image's reports, under the stream and the `/ColorSpace` entry they were read through.
 #[derive(Debug)]
 struct Reported {
+    /// As [`Raster::stream`].
+    #[expect(
+        dead_code,
+        reason = "held for its allocation, which is the entry's key"
+    )]
     stream: Arc<Stream>,
     colour_spaces: Object,
     reports: ImageReports,
     bytes: usize,
     used: u64,
+    serial: u64,
 }
 
 /// What a profile is kept as, under the key its in-page memo uses.
@@ -159,6 +204,7 @@ struct Profiled {
     space: ColourSpace,
     bytes: usize,
     used: u64,
+    serial: u64,
 }
 
 /// The key of a kept profile.
@@ -213,7 +259,7 @@ impl DocumentMemo {
     pub(crate) fn report(&self) -> DocumentMemoReport {
         let held = self.held();
         DocumentMemoReport {
-            rasters: held.rasters.len(),
+            rasters: held.rasters.values().map(Vec::len).sum(),
             profiles: held.profiles.len(),
             bytes: held.bytes,
             budget: self.budget(),
@@ -235,16 +281,21 @@ impl DocumentMemo {
         let mut held = self.held();
         held.bind(document);
         let clock = held.touch();
-        let found = held.rasters.iter_mut().find(|entry| {
-            Arc::ptr_eq(&entry.stream, stream)
-                && entry.fill == fill
-                && entry.into == *into
-                && entry.colour_spaces == *colour_spaces
+        let key = address(stream);
+        let Held { rasters, order, .. } = &mut *held;
+        let found = rasters.get_mut(&key).and_then(|entries| {
+            entries.iter_mut().find(|entry| {
+                entry.fill == fill && entry.into == *into && entry.colour_spaces == *colour_spaces
+            })
         });
         let parts = found.map(|entry| {
-            if let Some(clock) = clock {
-                entry.used = clock;
-            }
+            used_again(
+                order,
+                &mut entry.used,
+                entry.serial,
+                clock,
+                Slot::Raster(key),
+            );
             entry.parts.clone()
         });
         held.count(parts.is_some());
@@ -263,10 +314,10 @@ impl DocumentMemo {
     ) -> bool {
         let mut held = self.held();
         held.bind(document);
-        held.rasters.iter().any(|entry| {
-            Arc::ptr_eq(&entry.stream, stream)
-                && entry.into == *into
-                && entry.colour_spaces == *colour_spaces
+        held.rasters.get(&address(stream)).is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry.into == *into && entry.colour_spaces == *colour_spaces)
         })
     }
 
@@ -285,25 +336,27 @@ impl DocumentMemo {
         if !admits(bytes, budget) {
             return;
         }
-        let at = held.rasters.iter().position(|entry| {
-            Arc::ptr_eq(&entry.stream, stream)
-                && entry.fill == fill
-                && entry.into == *into
-                && entry.colour_spaces == *colour_spaces
+        let key = address(stream);
+        let at = held.rasters.get(&key).and_then(|entries| {
+            entries.iter().position(|entry| {
+                entry.fill == fill && entry.into == *into && entry.colour_spaces == *colour_spaces
+            })
         });
         // A read ahead replaces nothing the reader's own pages kept.
         if at.is_some() && crate::progress::speculating() {
             return;
         }
-        if let Some(at) = at {
-            let previous = held.rasters.remove(at);
+        if let Some(at) = at
+            && let Some(previous) = held.rasters.get_mut(&key).map(|entries| entries.remove(at))
+        {
+            held.order.remove(&(previous.used, previous.serial));
             held.bytes = held.bytes.saturating_sub(previous.bytes);
         }
         let Some(clock) = held.admit(bytes, budget) else {
             return;
         };
-        held.bytes = held.bytes.saturating_add(bytes);
-        held.rasters.push(Raster {
+        let serial = held.enter(clock, bytes, Slot::Raster(key));
+        held.rasters.entry(key).or_default().push(Raster {
             stream: Arc::clone(stream),
             colour_spaces: colour_spaces.clone(),
             fill,
@@ -311,6 +364,7 @@ impl DocumentMemo {
             parts: parts.clone(),
             bytes,
             used: clock,
+            serial,
         });
     }
 
@@ -324,16 +378,25 @@ impl DocumentMemo {
         let mut held = self.held();
         held.bind(document);
         let clock = held.touch();
-        let reports = held
-            .reported
-            .iter_mut()
-            .find(|entry| {
-                Arc::ptr_eq(&entry.stream, stream) && entry.colour_spaces == *colour_spaces
+        let key = address(stream);
+        let Held {
+            reported, order, ..
+        } = &mut *held;
+        let reports = reported
+            .get_mut(&key)
+            .and_then(|entries| {
+                entries
+                    .iter_mut()
+                    .find(|entry| entry.colour_spaces == *colour_spaces)
             })
             .map(|entry| {
-                if let Some(clock) = clock {
-                    entry.used = clock;
-                }
+                used_again(
+                    order,
+                    &mut entry.used,
+                    entry.serial,
+                    clock,
+                    Slot::Reported(key),
+                );
                 entry.reports.clone()
             });
         held.count(reports.is_some());
@@ -369,13 +432,15 @@ impl DocumentMemo {
         let Some(clock) = held.admit(bytes, budget) else {
             return;
         };
-        held.bytes = held.bytes.saturating_add(bytes);
-        held.reported.push(Reported {
+        let key = address(stream);
+        let serial = held.enter(clock, bytes, Slot::Reported(key));
+        held.reported.entry(key).or_default().push(Reported {
             stream: Arc::clone(stream),
             colour_spaces,
             reports: reports.clone(),
             bytes,
             used: clock,
+            serial,
         });
     }
 
@@ -384,14 +449,14 @@ impl DocumentMemo {
         let mut held = self.held();
         held.bind(document);
         let clock = held.touch();
-        let space = held
-            .profiles
+        let Held {
+            profiles, order, ..
+        } = &mut *held;
+        let space = profiles
             .iter_mut()
             .find(|entry| entry.key == key)
             .map(|entry| {
-                if let Some(clock) = clock {
-                    entry.used = clock;
-                }
+                used_again(order, &mut entry.used, entry.serial, clock, Slot::Profile);
                 entry.space.clone()
             });
         held.count(space.is_some());
@@ -415,12 +480,13 @@ impl DocumentMemo {
         let Some(clock) = held.admit(bytes, budget) else {
             return;
         };
-        held.bytes = held.bytes.saturating_add(bytes);
+        let serial = held.enter(clock, bytes, Slot::Profile);
         held.profiles.push(Profiled {
             key,
             space: space.clone(),
             bytes,
             used: clock,
+            serial,
         });
     }
 }
@@ -436,7 +502,18 @@ impl Held {
         self.rasters.clear();
         self.profiles.clear();
         self.reported.clear();
+        self.order.clear();
         self.bytes = 0;
+    }
+
+    /// Charges a new entry marked `used` with `bytes`, files it in the order of use under `slot`,
+    /// and answers the serial it is to carry.
+    fn enter(&mut self, used: u64, bytes: usize, slot: Slot) -> u64 {
+        let serial = self.serial;
+        self.serial = self.serial.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.order.insert((used, serial), slot);
+        serial
     }
 
     fn tick(&mut self) -> u64 {
@@ -476,14 +553,11 @@ impl Held {
 
     /// Evicts every entry, counting each: a budget of zero holds nothing, whatever it is charged.
     fn empty(&mut self) {
-        let entries = self
-            .rasters
-            .len()
-            .saturating_add(self.profiles.len())
-            .saturating_add(self.reported.len());
+        let entries = self.order.len();
         self.rasters.clear();
         self.profiles.clear();
         self.reported.clear();
+        self.order.clear();
         self.bytes = 0;
         // not a repair: a count of this reader's own entries, which no `usize` this target holds
         // exceeds `u64`; the ceiling is a bound, not a value the file states.
@@ -494,29 +568,54 @@ impl Held {
     /// Evicts the least recently used entries, of any kind, until `bytes` more fit `budget`.
     fn make_room(&mut self, bytes: usize, budget: usize) {
         while self.bytes.saturating_add(bytes) > budget {
-            let oldest = |used: &mut dyn Iterator<Item = u64>| {
-                used.enumerate().min_by_key(|&(_, used)| used)
-            };
-            let candidates = [
-                oldest(&mut self.rasters.iter().map(|entry| entry.used)),
-                oldest(&mut self.profiles.iter().map(|entry| entry.used)),
-                oldest(&mut self.reported.iter().map(|entry| entry.used)),
-            ];
-            let Some((kind, (at, _))) = candidates
-                .iter()
-                .enumerate()
-                .filter_map(|(kind, found)| found.map(|found| (kind, found)))
-                .min_by_key(|&(_, (_, used))| used)
-            else {
+            let Some(((_, serial), slot)) = self.order.pop_first() else {
                 return;
             };
-            let freed = match kind {
-                0 => self.rasters.remove(at).bytes,
-                1 => self.profiles.remove(at).bytes,
-                _ => self.reported.remove(at).bytes,
+            let freed = match slot {
+                Slot::Raster(key) => take(&mut self.rasters, key, |entry| entry.serial == serial)
+                    .map(|entry| entry.bytes),
+                Slot::Reported(key) => {
+                    take(&mut self.reported, key, |entry| entry.serial == serial)
+                        .map(|entry| entry.bytes)
+                }
+                Slot::Profile => self
+                    .profiles
+                    .iter()
+                    .position(|entry| entry.serial == serial)
+                    .map(|at| self.profiles.remove(at).bytes),
             };
-            self.bytes = self.bytes.saturating_sub(freed);
+            // not a repair: an order entry whose record is already gone frees nothing; the memo's
+            // own bookkeeping, not a value the file states.
+            self.bytes = self.bytes.saturating_sub(freed.unwrap_or(0));
             self.evicted = self.evicted.saturating_add(1);
         }
     }
+}
+
+/// Removes the entry under `key` that `which` picks, and the list it leaves empty.
+fn take<T>(map: &mut HashMap<usize, Vec<T>>, key: usize, which: impl Fn(&T) -> bool) -> Option<T> {
+    let entries = map.get_mut(&key)?;
+    let at = entries.iter().position(which)?;
+    let entry = entries.remove(at);
+    if entries.is_empty() {
+        map.remove(&key);
+    }
+    Some(entry)
+}
+
+/// Marks an entry found by a lookup as used at `clock`, moving it in the order of use; `None`, a
+/// read ahead's lookup, marks nothing (ADR 4228).
+fn used_again(
+    order: &mut BTreeMap<(u64, u64), Slot>,
+    used: &mut u64,
+    serial: u64,
+    clock: Option<u64>,
+    slot: Slot,
+) {
+    let Some(clock) = clock else {
+        return;
+    };
+    order.remove(&(*used, serial));
+    *used = clock;
+    order.insert((clock, serial), slot);
 }

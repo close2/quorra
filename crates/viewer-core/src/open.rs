@@ -111,6 +111,11 @@ pub(crate) struct Open {
     /// [`Self::page_indices`]: a page turn's section is then a lookup, where it resolved every
     /// item's destination on every turn (review 2497, D11; ADR 4460).
     pub(crate) sections: OnceLock<Sections>,
+    /// §12.4.3's threads and beads, read at the first use: a thread followed, the threads asked
+    /// for, or an untagged page's drawn text, which the accessibility tree asks for at every build
+    /// (review 2388's Y04). A function of the file alone, so one walk serves every turn; read
+    /// again where [`Self::document`] is replaced.
+    pub(crate) articles: OnceLock<pdf_model::article::Articles>,
     /// How many pages, counting §12.7.8.3.3's imported template pages after the document's own.
     pub(crate) page_count: usize,
     /// Which page is showing, zero-based.
@@ -1497,6 +1502,7 @@ impl Open {
             outline: OnceLock::new(),
             page_indices: OnceLock::new(),
             sections: OnceLock::new(),
+            articles: OnceLock::new(),
             page_count,
             page_index,
             layout,

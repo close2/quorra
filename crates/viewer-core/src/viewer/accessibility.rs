@@ -108,11 +108,32 @@ impl Viewer {
         // §14.8 — which is the whole of this page, and is the defect ADR 1393's sentence names
         // before the text. The owner's `doc/questions/A1675` publishes that text under that
         // sentence (ADR 4464); an untagged document has no artifact by absence at all.
-        let authored = |start: usize| {
-            !readback.artifacts.iter().any(|artifact| {
-                artifact.found == pdf_model::content::ArtifactSource::Declared
-                    && artifact.range.contains(&start)
+        //
+        // The declared ranges are sorted once and each glyph found among them by a binary search,
+        // because a glyph scanning every artifact made a page's tree build cost its glyphs times
+        // its artifacts at every turn (review 2388's Y04, ADR 9402). Overlapping ranges are kept
+        // as they are: the search finds the last range starting at or before the glyph, and the
+        // running end is what says whether any range before it still covers the glyph.
+        let mut declared: Vec<std::ops::Range<usize>> = readback
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.found == pdf_model::content::ArtifactSource::Declared)
+            .map(|artifact| artifact.range.clone())
+            .collect();
+        declared.sort_by_key(|range| range.start);
+        let reach: Vec<usize> = declared
+            .iter()
+            .scan(0, |reach, range| {
+                *reach = (*reach).max(range.end);
+                Some(*reach)
             })
+            .collect();
+        let authored = |start: usize| {
+            let before = declared.partition_point(|range| range.start <= start);
+            before
+                .checked_sub(1)
+                .and_then(|last| reach.get(last))
+                .is_none_or(|&end| end <= start)
         };
         let glyphs: Vec<(usize, usize, (f32, f32))> = readback
             .placed
@@ -124,7 +145,7 @@ impl Viewer {
             return None;
         }
         let beads: Vec<[f32; 4]> = on_screen.object.id.map_or_else(Vec::new, |id| {
-            pdf_model::article::Articles::read(&open.document)
+            open.articles()
                 .beads_on_page(id)
                 .into_iter()
                 .filter_map(|bead| bead.rect)

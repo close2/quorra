@@ -115,6 +115,9 @@ pub struct Session {
     output: Option<(u32, u16)>,
     /// Samples a channel of the last access unit decoded: a concealed unit's length.
     last_frames: usize,
+    /// Access units refused before the first one decoded, whose silence waits for that unit to
+    /// state the format and the length it is to be in.
+    unplaced: usize,
     /// The channel mask of the configuration's output order, before it is checked against the
     /// channels a unit decodes to ([`speakers`]).
     layout: u64,
@@ -126,6 +129,7 @@ impl std::fmt::Debug for Session {
             .debug_struct("Session")
             .field("output", &self.output)
             .field("last_frames", &self.last_frames)
+            .field("unplaced", &self.unplaced)
             .field("layout", &self.layout)
             .finish_non_exhaustive()
     }
@@ -157,6 +161,7 @@ impl Session {
             decoder,
             output: None,
             last_frames: frames.min(MAX_FRAMES_PER_UNIT),
+            unplaced: 0,
             layout,
         })
     }
@@ -175,12 +180,18 @@ impl Session {
         for unit in units {
             let Ok(audio) = self.decoder.decode(unit, None) else {
                 concealed = concealed.saturating_add(1);
-                // Before the first decoded unit there is no format to be silent in, and the host
-                // says the count either way.
-                if let Some((_, channels)) = self.output {
-                    let silence = self.last_frames.saturating_mul(usize::from(channels));
-                    bounded(samples.len(), silence, max_samples)?;
-                    samples.resize(samples.len().saturating_add(silence), 0);
+                // Before the first decoded unit the output's format is not yet known — implicit
+                // SBR and parametric stereo decide it in the stream, not in the configuration —
+                // so the unit's silence waits for that unit and goes in front of it. Left out, the
+                // edit list's priming skip, which counts decoded samples, would cut real sound and
+                // start the clip, and the pictures on its clock, a unit early (review 2389's S07).
+                match self.output {
+                    Some((_, channels)) => {
+                        let silence = self.last_frames.saturating_mul(usize::from(channels));
+                        bounded(samples.len(), silence, max_samples)?;
+                        samples.resize(samples.len().saturating_add(silence), 0);
+                    }
+                    None => self.unplaced = self.unplaced.saturating_add(1),
                 }
                 continue;
             };
@@ -205,6 +216,15 @@ impl Session {
                 return Err(AacError::UnitTooLong(frames));
             }
             self.last_frames = frames;
+            if self.unplaced > 0 {
+                let silence = self
+                    .unplaced
+                    .saturating_mul(frames)
+                    .saturating_mul(usize::from(format.1));
+                bounded(samples.len(), silence, max_samples)?;
+                samples.resize(samples.len().saturating_add(silence), 0);
+                self.unplaced = 0;
+            }
             bounded(samples.len(), audio.samples.len(), max_samples)?;
             samples.extend(audio.samples.iter().map(|&sample| top_aligned(sample)));
         }
@@ -305,6 +325,72 @@ mod tests {
         let pcm = session.decode(&[&[], &[0x00]], 1 << 20).expect("a run");
         assert_eq!(pcm.concealed, 2);
         assert_eq!(pcm.samples, Vec::<i32>::new());
+    }
+
+    /// Review 2389's S07: a unit refused before the first one decoded is a unit of silence in front
+    /// of it, in the format that unit states — in the same run or a later one — so the clip's
+    /// timeline, and the priming skip that counts its samples, is a unit long per refused unit
+    /// exactly as it is after the first.
+    #[test]
+    fn a_refused_first_unit_is_a_frame_of_silence() {
+        let rate = 48_000;
+        let input: Vec<f32> = (0..4096_u16)
+            .flat_map(|n| {
+                let value = (f32::from(n) * 0.05).sin() * 0.5;
+                [value, value]
+            })
+            .collect();
+        let mut encoder = rusty_aac::AacEncoder::new(rusty_aac::AacEncoderConfig::default());
+        encoder.push_pcm(&input, 2, rate).expect("encoded");
+        encoder.finish();
+        let mut units = Vec::new();
+        while let Ok(packet) = encoder.next_packet() {
+            units.push(packet.data);
+        }
+        let config = rusty_aac::audio_specific_config_bytes(rate, 2);
+        let whole: Vec<&[u8]> = units.iter().map(Vec::as_slice).collect();
+        let alone = Session::new(OBJECT_TYPE_MPEG4_AUDIO, &config)
+            .expect("LC")
+            .decode(&whole, 1 << 22)
+            .expect("the run");
+        // One unit of silence is 1024 frames of two channels; what follows it is the clip's own
+        // units, whose samples need not equal a clean session's bit for bit, because a refused
+        // unit may leave its mark on the decoder's state.
+        let silence = 1024 * 2;
+        let timeline = |samples: &[i32]| {
+            (
+                samples.len(),
+                samples.iter().take(silence).all(|&sample| sample == 0),
+            )
+        };
+        let expected = (silence + alone.samples.len(), true);
+
+        let mut damaged: Vec<&[u8]> = vec![&[0x00]];
+        damaged.extend(&whole);
+        let pcm = Session::new(OBJECT_TYPE_MPEG4_AUDIO, &config)
+            .expect("LC")
+            .decode(&damaged, 1 << 22)
+            .expect("the run");
+        assert_eq!(pcm.concealed, 1);
+        assert_eq!(
+            timeline(&pcm.samples),
+            expected,
+            "one unit of silence, then the clip"
+        );
+
+        let mut session = Session::new(OBJECT_TYPE_MPEG4_AUDIO, &config).expect("LC");
+        let first = session.decode(&[&[0x00]], 1 << 22).expect("a run");
+        assert_eq!(
+            first.samples,
+            Vec::<i32>::new(),
+            "no format to be silent in yet"
+        );
+        let then = session.decode(&whole, 1 << 22).expect("the run after");
+        assert_eq!(
+            timeline(&then.samples),
+            expected,
+            "the silence waits for the next run's first unit"
+        );
     }
 
     /// The speakers each channel configuration's output order names (ADR 3405): mono is the front

@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        474,
+        476,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1276,6 +1276,19 @@ fn the_other_half_of_the_queries(expected: &mut BTreeMap<String, i64>) {
         ),
     ] {
         expected.insert(name.to_owned(), i64::from(bit));
+    }
+    for (name, order) in [
+        ("QUORRA_DRAWN_NONE", viewer_ffi::answers::DRAWN_NONE),
+        (
+            "QUORRA_DRAWN_PAGE_CONTENT",
+            viewer_ffi::answers::DRAWN_PAGE_CONTENT,
+        ),
+        (
+            "QUORRA_DRAWN_ARTICLE_THREADS",
+            viewer_ffi::answers::DRAWN_ARTICLE_THREADS,
+        ),
+    ] {
+        expected.insert(name.to_owned(), i64::from(order));
     }
     for (name, kind) in [
         ("QUORRA_COLLECTION_DETAILS", CollectionViewKind::Details),

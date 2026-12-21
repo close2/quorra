@@ -391,6 +391,70 @@ pub unsafe extern "C" fn quorra_structure_line(
     }
 }
 
+/// An untagged page's text, or that of a page the document's structure does not reach: which order
+/// it is in, a `QUORRA_DRAWN_*`, and how many lines (ADRs 3993, 4464, 9401).
+///
+/// An empty node list says the page is untagged; this is what a host reads to a person then, in
+/// §14.8.2.5.1's page content order or §12.4.3's article order where a thread has beads on the
+/// page. `QUORRA_DRAWN_NONE` and zero lines where the structure reaches the page, where the page
+/// is not yet read, or where it drew no text. Either out-parameter may be null. A new function, so
+/// `QUORRA_ABI_VERSION` does not move.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_structure_drawn(
+    structure: *const Structure,
+    entry: usize,
+    order: *mut i32,
+    lines: *mut usize,
+) -> c_int {
+    let Some(structure) = structure.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match structure.drawn(entry) {
+        Ok((kind, count)) => {
+            if let Some(order) = order.as_mut() {
+                *order = kind;
+            }
+            if let Some(lines) = lines.as_mut() {
+                *lines = count;
+            }
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
+/// One line of `quorra_structure_drawn`'s text, with the number of character codes that produced
+/// it, under `quorra_structure_line`'s string convention.
+///
+/// # Safety
+///
+/// See the module documentation. `out` is writable for `cap` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_structure_drawn_line(
+    structure: *const Structure,
+    entry: usize,
+    line: usize,
+    characters: *mut usize,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let (Some(structure), Some(characters)) = (structure.as_ref(), characters.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match structure.drawn_line(entry, line) {
+        Ok((text, codes)) => {
+            *characters = codes;
+            copy_out(text, out, cap, needed)
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// One character code's share of a line: its byte count, and where its glyph is.
 ///
 /// `bytes` is how much of the line's text this code produced — **the unit is the code and not the
