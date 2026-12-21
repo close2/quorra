@@ -3620,21 +3620,23 @@ fn run_length(data: &[u8], limits: Limits) -> Result<Decoded, FilterRefusal> {
     }
 }
 
-/// Four tests here decline to run under Miri, and each says so itself.
+/// Two tests here decline to run under Miri, each for its own size, and each says so itself.
 ///
-/// **Three of the four name `zlib-rs`. The fourth names its own input**, and the difference is
-/// worth keeping: [`an_lzw_bomb_costs_the_window_rather_than_its_decode`] interprets correctly
-/// and cost 50 minutes 45 seconds of the `nightly` job's one-hour ceiling doing it, on 7 MB of
-/// decoded bomb that the neighbouring tests already put through the same decoder at a
-/// hundredth of the size. A declination for *cost* is a weaker thing than one for a
-/// dependency's unsafe, so it says what it gives up in its own doc comment rather than here.
-/// ADR 0463.
+/// [`an_lzw_bomb_costs_the_window_rather_than_its_decode`] interprets correctly and cost 50
+/// minutes 45 seconds of the `nightly` job's one-hour ceiling doing it, on 7 MB of decoded bomb
+/// that the neighbouring tests already put through the same decoder at a hundredth of the size,
+/// and `a_bomb_behind_an_ascii_armour_costs_the_window` inflates 8 MiB. A declination for *cost*
+/// is a weaker thing than one for a dependency's unsafe, so each says what it gives up in its own
+/// doc comment rather than here. ADR 0463.
 ///
-/// **The defect is `zlib-rs` 0.6.6's and not this tree's**: it deallocates through a pointer other
-/// than the one its allocation was made through, which *both* of Miri's aliasing models reject —
-/// Stacked Borrows with "deallocating while item is strongly protected", Tree Borrows with
-/// "deallocation through the root of the allocation is forbidden". `doc/todo/52` holds the
-/// reduction and the report owed upstream, and says what to delete when a fixed version lands.
+/// **Every other test here drives `zlib-rs` under the interpreter**, and seven of them on smaller
+/// inputs than they use on the processor. Their payloads were sized for the processor, and the
+/// interpreter's cost grows with two things in them: the turns of a pump, which a one-byte
+/// window makes one a byte, and the bytes `zlib-rs`'s encoder compares, which it does a byte at a
+/// time where the processor uses vector instructions. At full size one of the seven ran past a
+/// minute alone and six past five, against `miri (pdf-syntax)`'s thirty for the whole crate.
+/// Each takes, under `cfg!(miri)`, an input that still has the shape its claim rests on, and its
+/// doc comment names that shape and what it gives up. ADR 9230.
 ///
 /// **Why the declination is here rather than in the workflow.** It used to be `--skip flate` on
 /// CI's Miri line, and a name-substring filter turned out to be a poor instrument twice over: it
@@ -3959,10 +3961,6 @@ mod tests {
         }
     }
 
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
     #[test]
     fn flate_round_trips() {
         use std::io::Write as _;
@@ -3976,10 +3974,6 @@ mod tests {
 
     /// Streams missing the two-byte zlib header are common; the raw fallback decodes them and
     /// says so: §7.4.4.1 names RFC 1950's format, and bare deflate is not it (ADR 3290).
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
     #[test]
     fn flate_falls_back_to_raw_deflate() {
         use std::io::Write as _;
@@ -4046,25 +4040,34 @@ mod tests {
     /// the same refusal — which is why the defect survived the round that wrote the loop and the
     /// round that measured its output. Reading `capacity()` is the only instrument that sees it,
     /// and [`inflate_buffer`] exists to hand it over. ADR 0354.
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
+    ///
+    /// **Under Miri the bound is 8 KiB rather than 64 KiB and the bomb twice the bound, deflated
+    /// at zlib's fastest level.** The subject is a capacity, a memory question the interpreter
+    /// is pointed at (ADR 0450), and what it needs is only that the ladder of doublings from the
+    /// 4 KiB floor reaches the bound before the input ends, so that its last step is the one
+    /// `reserve` doubled past: it does at 8 KiB as at 64. The encoder compares a match a byte at
+    /// a time under the interpreter, and 128 KiB of one byte ran past eight minutes there even at
+    /// the fastest level (ADR 0463, ADR 9230).
     #[test]
     fn an_inflate_never_buys_a_buffer_past_the_bound() {
         use std::io::Write as _;
-        // 4 MiB of one byte deflates to a few kilobytes: a bomb in the small, so that the test
-        // costs a bound's worth of memory rather than a bomb's.
-        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        let limits = Limits {
+            max_stream_len: if cfg!(miri) { 1 << 13 } else { 1 << 16 },
+            ..Limits::DEFAULT
+        };
+        // A run of one byte deflates to under one per cent of itself: a bomb in the small, so that
+        // the test costs a bound's worth of memory rather than a bomb's.
+        let (bomb, level) = if cfg!(miri) {
+            (limits.max_stream_len * 2, flate2::Compression::fast())
+        } else {
+            (4 << 20, flate2::Compression::best())
+        };
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), level);
         encoder
-            .write_all(&vec![b'n'; 4 << 20])
+            .write_all(&vec![b'n'; bomb])
             .expect("in-memory write");
         let compressed = encoder.finish().expect("finish");
 
-        let limits = Limits {
-            max_stream_len: 1 << 16,
-            ..Limits::DEFAULT
-        };
         let ceiling = limits.max_stream_len + 1;
         let (out, stopped) = inflate_buffer(&compressed, true, limits);
 
@@ -4509,18 +4512,23 @@ mod tests {
     /// base-85 group four, so the smallest window is what exercises handing a sequence over in
     /// pieces across turns, and the eight-kilobyte link between two stages is what exercises the
     /// opposite.
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
+    ///
+    /// **Under Miri the payload is 7 entries rather than 40 000**, one of each kind and about
+    /// 350 bytes, and every arrangement and every window stays. The interpreter's cost grows with
+    /// the turns of the pump, and a one-byte window is one turn a byte: two megabytes through
+    /// one, nine times over, would take it days. What the small payload gives up is
+    /// crossing a link and filling `LZWDecode`'s table, two claims about lengths rather than
+    /// about memory, which this test still makes at full size everywhere else (ADR 0463, ADR
+    /// 9230).
     #[test]
     fn every_pumpable_chain_agrees_with_the_whole_decode() {
         use super::Stage::{Ascii85, AsciiHex, Inflate, Lzw, RunLength};
 
         // Long enough to cross a link buffer several times, with a run for `RunLengthDecode`
         // and a zero group for §7.4.3's `z`.
+        let entries = if cfg!(miri) { 7u32 } else { 40_000 };
         let mut payload = Vec::new();
-        for index in 0..40_000u32 {
+        for index in 0..entries {
             match index % 7 {
                 0 => payload.extend_from_slice(&[0, 0, 0, 0]),
                 1 => payload.extend_from_slice(b"BT /F1 12 Tf (chain) Tj ET "),
@@ -4726,15 +4734,23 @@ mod tests {
     /// A deflate stream cut short behind a hex armour: the hex stage decodes everything it was
     /// given, the inflate stops where the encoder's bytes stop, and both routes report
     /// [`super::Damage::Truncated`] over the same prefix. ADR 0343's rule, through two stages.
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
+    ///
+    /// **Under Miri the payload is 500 words rather than 20 000**, because a one-byte window
+    /// is one turn of the pump a byte, and the interpreter's cost grows with the turns (see
+    /// [`every_pumpable_chain_agrees_with_the_whole_decode`]). The cut stream is then shorter
+    /// than the [`super::LINK`] the hex stage hands it to the inflate through, so the damage is
+    /// met inside the link's first fill; the turn of the link is asserted at full size
+    /// everywhere else (ADR 0463, ADR 9230).
     #[test]
     fn a_chain_reports_the_damage_the_whole_decode_does() {
-        let payload: Vec<u8> = (0..20_000u32).flat_map(u32::to_be_bytes).collect();
+        let words = if cfg!(miri) { 500u32 } else { 20_000 };
+        let payload: Vec<u8> = (0..words).flat_map(u32::to_be_bytes).collect();
         let mut deflate = deflated(&payload);
         deflate.truncate(deflate.len() / 2);
+        assert!(
+            cfg!(miri) || deflate.len() > super::LINK,
+            "the cut stream fits in one link"
+        );
         let encoded = hex_encoded(&deflate);
 
         let whole = super::decode_reported(
@@ -4775,13 +4791,16 @@ mod tests {
     /// Both compression levels are here for the same reason the flush test has them: `best`
     /// ends in a Huffman block and `none` in a stored one, and the replay has to reach the final
     /// block of either.
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
+    ///
+    /// **Under Miri the payload is 150 words rather than 9 000.** Its claim is about the last
+    /// block and the four bytes after it, which a 600-byte stream ends in as surely as a 36 KB
+    /// one, and a 512-byte window still takes it in two turns. A one-byte window is one turn of
+    /// the pump a byte, and the interpreter's cost grows with the turns (see
+    /// [`every_pumpable_chain_agrees_with_the_whole_decode`]; ADR 0463, ADR 9230).
     #[test]
     fn a_whole_stream_under_a_wrong_check_value_is_not_a_prefix() {
-        let payload: Vec<u8> = (0..9_000u32).flat_map(u32::to_be_bytes).collect();
+        let words = if cfg!(miri) { 150u32 } else { 9_000 };
+        let payload: Vec<u8> = (0..words).flat_map(u32::to_be_bytes).collect();
         for level in [flate2::Compression::best(), flate2::Compression::none()] {
             let mut encoded = {
                 use std::io::Write as _;
@@ -4827,13 +4846,13 @@ mod tests {
     /// stream. A stored block whose `LEN` and `NLEN` are not complements is RFC 1951 section
     /// 3.2.4's own contradiction, at a definite bit, and the replay breaks over it exactly as the
     /// framed decode did.
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
+    ///
+    /// **Under Miri the payload is 900 words rather than 9 000**: the contradiction is in the
+    /// first block's header, five bytes in, and nothing after it is read (ADR 0463, ADR 9230).
     #[test]
     fn a_deflate_stream_that_broke_is_still_corrupt() {
-        let payload: Vec<u8> = (0..9_000u32).flat_map(u32::to_be_bytes).collect();
+        let words = if cfg!(miri) { 900u32 } else { 9_000 };
+        let payload: Vec<u8> = (0..words).flat_map(u32::to_be_bytes).collect();
         let mut encoded = deflated_stored(&payload);
         // Past RFC 1950's two-byte header: the block header byte, then `LEN` and `NLEN`. Flipping
         // a bit of `NLEN` alone leaves the length the decoder reads and contradicts its check.
@@ -4863,13 +4882,16 @@ mod tests {
     ///
     /// Both compression levels are here because they are two different last blocks: `best`
     /// leaves a Huffman block to be terminated by the flush, `none` a stored one.
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
+    ///
+    /// **Under Miri the payload is 150 words rather than 9 000.** Its claim is about the last
+    /// block and the four bytes after it, which a 600-byte stream ends in as surely as a 36 KB
+    /// one, and a 512-byte window still takes it in two turns. A one-byte window is one turn of
+    /// the pump a byte, and the interpreter's cost grows with the turns (see
+    /// [`every_pumpable_chain_agrees_with_the_whole_decode`]; ADR 0463, ADR 9230).
     #[test]
     fn a_stream_flushed_and_never_finished_is_whole() {
-        let payload: Vec<u8> = (0..9_000u32).flat_map(u32::to_be_bytes).collect();
+        let words = if cfg!(miri) { 150u32 } else { 9_000 };
+        let payload: Vec<u8> = (0..words).flat_map(u32::to_be_bytes).collect();
         for level in [flate2::Compression::best(), flate2::Compression::none()] {
             let encoded = flushed(&payload, level);
             assert!(
@@ -4909,10 +4931,6 @@ mod tests {
     /// Anything deciding on those five bytes calls this whole; the probe hands the decoder RFC
     /// 1951's final empty block, the decoder reads it as five more literal bytes of the stored
     /// block it is inside, and output moves — which is the answer.
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
     #[test]
     fn a_stream_cut_inside_a_block_that_ends_in_the_marker_is_still_truncated() {
         let mut payload: Vec<u8> = (0..200u32)
@@ -4960,18 +4978,27 @@ mod tests {
     /// **This is the one thing a chain has that a single stage did not**: the retry re-reads the
     /// stage's input, which for a later stage lives in a link that the driver has to hold back
     /// from compaction. See [`super::Pump::pump`].
-    #[cfg_attr(
-        miri,
-        ignore = "zlib-rs's deallocation, not this tree's — see the note above"
-    )]
+    ///
+    /// **Under Miri the payload is 500 words rather than 30 000**, because a one-byte window
+    /// is one turn of the pump a byte, and the interpreter's cost grows with the turns (see
+    /// [`every_pumpable_chain_agrees_with_the_whole_decode`]). The rewind is asked for at the
+    /// stream's first two bytes, before the inflate has produced anything, so the retry
+    /// re-reads the link from its start at either size; a link that filled before the rewind is
+    /// asserted at full size everywhere else (ADR 0463, ADR 9230).
     #[test]
     fn a_raw_deflate_stream_behind_an_armour_still_falls_back() {
         use std::io::Write as _;
-        let payload: Vec<u8> = (0..30_000u32).flat_map(u32::to_le_bytes).collect();
+        let words = if cfg!(miri) { 500u32 } else { 30_000 };
+        let payload: Vec<u8> = (0..words).flat_map(u32::to_le_bytes).collect();
         let mut deflating =
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         deflating.write_all(&payload).expect("in-memory write");
-        let armoured = base85_encoded(&deflating.finish().expect("finish"));
+        let deflate = deflating.finish().expect("finish");
+        assert!(
+            cfg!(miri) || deflate.len() > super::LINK,
+            "the deflate stream fits in one link"
+        );
+        let armoured = base85_encoded(&deflate);
 
         let whole = whole_chain(
             &[b"ASCII85Decode", b"FlateDecode"],

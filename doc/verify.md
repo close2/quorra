@@ -118,8 +118,8 @@ tools/dotnet-check.sh
 #     the whole run**, so a few file-system tests in `pdf-syntax::file` took every passing one down
 #     with them and the job reported nothing about aliasing at all. Miri is here for undefined
 #     behaviour in the parsers; a test whose subject is the file system has nothing for it to check,
-#     so it carries `#[cfg_attr(miri, ignore = …)]` — the idiom `filter.rs` already uses for
-#     zlib-rs — and `file.rs`'s `scratch()` says so once for the tests that share it. **A round
+#     so it carries `#[cfg_attr(miri, ignore = …)]` — the idiom `filter.rs` uses for its two
+#     bombs — and `file.rs`'s `scratch()` says so once for the tests that share it. **A round
 #     that adds a test which opens, creates or removes a file owes that attribute**, and nothing
 #     local will tell it so.
 # And the Windows *read path* runs here, which is the only way to test it from Linux: the two

@@ -349,14 +349,15 @@ jobs:
       # job simply failed, for weeks, and this file could not say why.
       #
       # Each test that must not run under the interpreter now declines by itself, with the
-      # dependency and the aliasing rule named beside it: `filter.rs`'s `mod tests` for
-      # zlib-rs (doc/todo/52) and `paint.rs` for crossbeam-epoch. ADR 0450.
+      # dependency and the aliasing rule named beside it: `display_list.rs` for crossbeam-epoch
+      # (ADR 0450).
       #
       # A test whose subject is a count bound rather than memory declines the same way, by itself
       # and with its reason: `tree.rs`'s walks to `MAX_TREE_PAIRS` and `MAX_TREE_KEY_BYTES`, one
       # of which ran past `pdf-syntax`'s ceiling alone; a plant whose size is not its claim is made
-      # smaller under `cfg!(miri)` instead, as `lexer.rs`'s sampled sweep is (ADR 0463). The ceiling
-      # is not raised to hold such a test: it stays about twice a healthy run (ADR 6061).
+      # smaller under `cfg!(miri)` instead, as `lexer.rs`'s sampled sweep and `filter.rs`'s deflate
+      # payloads are (ADRs 0463, 9230). The ceiling is not raised to hold such a test: it stays
+      # about twice a healthy run (ADR 6061).
       - name: Miri on the pure-Rust core
         run: cargo +nightly miri test -p ${{ matrix.crate }} --lib
 
