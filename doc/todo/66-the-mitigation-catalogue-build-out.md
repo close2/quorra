@@ -47,7 +47,9 @@ PDF/A (ADR 1285). What it still answers there with a remedy this version does no
 --who <site>` (and again over `doc/veraPDF-corpus`) names every document failing the site at each target, for
 each site the `--remedy-sites` notes above name. The most reached, `keep-everything`'s 4f and 4e `preserve` at
 `annotations/appearance-dictionary-holds-only-normal`, waits on `doc/questions/Q2608`: its catalogue entry
-calls the attachment almost certainly not worth doing, and the profile asks for it.
+calls the attachment almost certainly not worth doing, and the profile asks for it. The 4f and 4e `preserve`s
+of the transfer-function and widget-action rows reach more documents than any other, and each needs the same
+choice of a file format for objects Q2608 weighs.
 
 **The profile half needs no corpus, which is a property of the question rather than a shortcut.**
 The note comes from `Configuration::unbuilt`, which reads the answers a profile gives and asks which
@@ -86,6 +88,10 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   media type — the clause names that value for a type the writer does not know. The last of this
   family, `metadata/provenance-recorded-action-fields-four`, has its `discard` built (ADR 8501);
   its catalogue entry still recommends a departure over it.
+  `metadata/extension-schema-container-fields`' discard takes only what the cut leaves undescribed,
+  so a predefined schema's property stays (ADR 9294); its `supply`, the most reached answer left
+  that no owner's word holds, is not built, and every shipped profile naming it states
+  `schemas = { }`.
 - **The document information dictionary** (`file-structure/document-information-dictionary-*`,
   two sites at part 4 only): **built** (ADR 1269). §14.3.3 deprecates the dictionary and Table
   349's NOTEs name the XMP counterpart of every key, so the values move and the dictionary goes;

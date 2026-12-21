@@ -7,10 +7,17 @@
 //! without asking anyone; a field the packet does not state at all — a schema's name, a
 //! property's description, a value's category — is in no part of the file, so writing one would
 //! be this converter inventing metadata about metadata. What is left is the catalogue's `discard`:
-//! the container goes, and with it every property in a namespace it described, because section
-//! 6.6.2.3.1 admits a property only where its schema is predefined or described — which is
-//! section 3.9's removal of `doc/pdf-a-conversion-limits.md`, and the same loss,
-//! `metadata-property`, named property by property in the report and in `xmpMM:History`.
+//! the container goes, and with it every property it alone described, because section 6.6.2.3.1
+//! admits a property only where its schema is predefined or described — which is section 3.9's
+//! removal of `doc/pdf-a-conversion-limits.md`, and the same loss, `metadata-property`, named
+//! property by property in the report and in `xmpMM:History`.
+//!
+//! **A property goes only where the cut leaves it undescribed**, by the judge's own reading
+//! (`pdf_archive::undescribed_schemas`) of the packet with the descriptions gone. A container
+//! may describe a namespace a predefined schema owns — TCPDF describes Adobe's PDF schema with no
+//! properties at all — and `pdf:Producer` is admitted by the XMP Specification's schema whether
+//! or not any container names it, so removing it would lose a value section 6.6.2.3.1 never
+//! asked to go (ADR 9294).
 //!
 //! **The incomplete description rather than the whole container, where the container can say
 //! which it is.** A container holding complete and incomplete schema descriptions loses only the
@@ -117,12 +124,22 @@ pub(super) fn discarded(bytes: &[u8]) -> Result<Cut, Because> {
         .filter_map(|schema| schema.field(NAMESPACE_URI.0, NAMESPACE_URI.1))
         .filter_map(|uri| uri.value.text().map(str::to_owned))
         .collect();
+    let container = XmpName {
+        namespace: CONTAINER.0.to_owned(),
+        local: CONTAINER.1.to_owned(),
+    };
+    let orphaned = left_undescribed(
+        &xmp::remove(bytes, std::slice::from_ref(&container))
+            .map_err(|_| Because::NotBuiltYet(NOT_CUT))?,
+    );
     let mut names = Vec::new();
     let mut removed = Vec::new();
     // The container is a property too, and the first named: a schema describing no property
     // still loses its description, and that is what the history and the report owe a reader.
     for property in &properties {
-        if !is(&property.name, CONTAINER) && !described.contains(&property.name.namespace) {
+        let takes_it = described.contains(&property.name.namespace)
+            && orphaned.contains(&(property.name.namespace.clone(), property.name.local.clone()));
+        if !is(&property.name, CONTAINER) && !takes_it {
             continue;
         }
         removed.push(MisusedProperty {
@@ -190,9 +207,14 @@ fn narrower(bytes: &[u8], properties: &[xmp::Property]) -> Result<Option<Cut>, B
     // A namespace another description in the container still describes keeps its properties:
     // section 6.6.2.3.1 asks for a description, and one is still there.
     let gone: BTreeSet<&String> = cut_namespaces.difference(&kept_namespaces).collect();
+    let without = xmp::remove_items(bytes, &container.name, &incomplete)
+        .map_err(|_| Because::NotBuiltYet(NOT_CUT))?;
+    let orphaned = left_undescribed(&without);
     let mut names = Vec::new();
     for property in properties {
-        if !gone.contains(&property.name.namespace) {
+        if !gone.contains(&property.name.namespace)
+            || !orphaned.contains(&(property.name.namespace.clone(), property.name.local.clone()))
+        {
             continue;
         }
         removed.push(MisusedProperty {
@@ -203,10 +225,27 @@ fn narrower(bytes: &[u8], properties: &[xmp::Property]) -> Result<Option<Cut>, B
         });
         names.push(property.name.clone());
     }
-    let cut = xmp::remove_items(bytes, &container.name, &incomplete)
-        .and_then(|cut| xmp::remove(&cut, &names))
-        .map_err(|_| Because::NotBuiltYet(NOT_CUT))?;
+    let cut = xmp::remove(&without, &names).map_err(|_| Because::NotBuiltYet(NOT_CUT))?;
     read_back(cut, removed).map(Some)
+}
+
+/// Every property `packet` states that no schema it holds defines, by namespace and local name.
+///
+/// The judge's own population, asked of the packet once the descriptions a cut takes are gone:
+/// section 6.6.2.3.1 admits a property of a predefined schema, or of an extension schema a
+/// description lists (ADR 5854), so what this leaves out — `pdf:Producer`, say, under a container
+/// that described Adobe's PDF schema too — stays admitted after the cut and stays in the packet.
+fn left_undescribed(packet: &[u8]) -> BTreeSet<(String, String)> {
+    pdf_archive::undescribed_schemas(packet, None)
+        .into_iter()
+        .flat_map(|schema| {
+            let namespace = schema.namespace;
+            schema
+                .properties
+                .into_iter()
+                .map(move |property| (namespace.clone(), property.local))
+        })
+        .collect()
 }
 
 /// The cut packet, where the packet read back leaves out no field — read back rather than

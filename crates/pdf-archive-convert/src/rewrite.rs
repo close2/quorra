@@ -394,8 +394,8 @@ pub enum Rewrite {
     /// nothing in the file says what its value would be, and the container's discard answers it.
     ExtensionSchemaSpellings,
     /// An extension schema container missing a field nothing in the file states is discarded,
-    /// and every property in a namespace it described goes with it — section 3.9's loss, named
-    /// per property (`super::extension_container`).
+    /// and every property only it described goes with it — section 3.9's loss, named per
+    /// property (`super::extension_container`).
     ExtensionContainerDiscarded,
     /// A recorded action of the catalog's `xmpMM:History` stating no `action` or no `when`, which
     /// ISO 19005-4 section 6.7.5 requires of each, is removed from the history: completing it
@@ -1763,7 +1763,7 @@ impl Rewrite {
             }
             Self::ExtensionContainerDiscarded => {
                 "an extension schema container leaving out a field the file states nowhere is \
-                 discarded, and every property in a namespace it described goes with it, each \
+                 discarded, and every property no other schema describes goes with it, each \
                  named in the report and in the file's xmpMM:History"
             }
             Self::HistoryEntryRemoved => {

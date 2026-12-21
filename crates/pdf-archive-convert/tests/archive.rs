@@ -3609,6 +3609,117 @@ fn an_incomplete_description_goes_and_the_complete_one_beside_it_stays() {
     );
 }
 
+/// TCPDF's description of Adobe's PDF schema: a namespace, a prefix and a name, and no
+/// `pdfaSchema:property`, which ISO 19005-2 section 6.6.2.3.3's Table 3 lists.
+const PDF_SCHEMA_DESCRIBED_EMPTY: &str = "<rdf:li rdf:parseType=\"Resource\">\n\
+     <pdfaSchema:namespaceURI>http://ns.adobe.com/pdf/1.3/</pdfaSchema:namespaceURI>\n\
+     <pdfaSchema:prefix>pdf</pdfaSchema:prefix>\n\
+     <pdfaSchema:schema>Adobe PDF Schema</pdfaSchema:schema>\n\
+     </rdf:li>";
+
+/// The packet stating `pdf:Keywords` beside the container, with `bag` as the container's items.
+fn keywords_beside(bag: &str) -> String {
+    let whole = container_packet("pdfaSchema", "pdfaProperty", "pdfaType", "pdfaField");
+    let start = whole
+        .find("<pdfaExtension:schemas><rdf:Bag>")
+        .expect("the packet states its container");
+    let end = whole
+        .find("</rdf:Bag></pdfaExtension:schemas>")
+        .expect("the container closes");
+    format!(
+        "{}<pdfaExtension:schemas><rdf:Bag>{bag}{}",
+        whole.get(..start).expect("a position found in the text"),
+        whole.get(end..).expect("a position found in the text"),
+    )
+    .replace(
+        "</rdf:RDF>",
+        "<rdf:Description rdf:about=\"\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">\n\
+         <pdf:Keywords>lathe, mill</pdf:Keywords>\n\
+         </rdf:Description>\n</rdf:RDF>",
+    )
+}
+
+/// The authorised conversion of `packet` to 2b, the properties its report names as removed, and
+/// whether the output still states `pdf:Keywords`.
+fn discarded_beside_keywords(packet: String) -> (Vec<(String, String)>, bool) {
+    let source = Conforming {
+        metadata: Packet::Stated(packet),
+        ..Conforming::part_two()
+    }
+    .build();
+    let target = Target::Two(Level::B);
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::MetadataProperty);
+    let (report, output) = convert(&source, target, authorised);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(
+        holds(&output, target).verdict(),
+        Verdict::Conforms,
+        "{}",
+        holds(&output, target).render()
+    );
+    let removed = conversion(&report)
+        .removed
+        .iter()
+        .map(|property| (property.spelled.clone(), property.stated.clone()))
+        .collect();
+    let read = pdf_model::xmp::Xmp::parse(&document_packet(&output)).expect("it parses");
+    let kept = read.text("http://ns.adobe.com/pdf/1.3/", "Keywords") == Some("lathe, mill");
+    (removed, kept)
+}
+
+/// A property of a predefined schema stays when the incomplete description of its namespace goes
+/// (ADR 9294).
+///
+/// ISO 19005-2 section 6.6.2.3.1 admits a property of a schema the XMP Specification predefines
+/// whether or not any container describes it, and `pdf:Keywords` is one of Adobe's PDF schema's
+/// three. The description beside the complete one leaves out `pdfaSchema:property`, so it goes;
+/// what it named stays admitted, so it stays.
+#[test]
+fn a_predefined_property_stays_when_the_description_of_its_namespace_goes() {
+    let machines = container_packet("pdfaSchema", "pdfaProperty", "pdfaType", "pdfaField");
+    let start = machines
+        .find("<pdfaExtension:schemas><rdf:Bag>")
+        .expect("the packet states its container")
+        + "<pdfaExtension:schemas><rdf:Bag>".len();
+    let end = machines
+        .find("</rdf:Bag></pdfaExtension:schemas>")
+        .expect("the container closes");
+    let complete = machines
+        .get(start..end)
+        .expect("a position found in the text");
+    let (removed, kept) = discarded_beside_keywords(keywords_beside(&format!(
+        "{complete}\n{PDF_SCHEMA_DESCRIBED_EMPTY}"
+    )));
+    assert_eq!(
+        removed,
+        vec![(
+            "pdfaExtension:schemas".to_owned(),
+            "the schema description of http://ns.adobe.com/pdf/1.3/".to_owned()
+        )]
+    );
+    assert!(
+        kept,
+        "pdf:Keywords is the XMP Specification's, described or not"
+    );
+}
+
+/// The same where that description is the container's only one, so the whole container goes
+/// (ADR 9294).
+#[test]
+fn a_predefined_property_stays_when_the_whole_container_goes() {
+    let (removed, kept) = discarded_beside_keywords(keywords_beside(PDF_SCHEMA_DESCRIBED_EMPTY));
+    let spelled: Vec<&str> = removed
+        .iter()
+        .map(|(spelled, _)| spelled.as_str())
+        .collect();
+    assert_eq!(spelled, vec!["pdfaExtension:schemas"]);
+    assert!(
+        kept,
+        "pdf:Keywords is the XMP Specification's, described or not"
+    );
+}
+
 /// A property typed by a name neither the XMP Specification nor its own schema description
 /// defines takes that description out, with what only it described, under the container's loss
 /// (ADR 4918).

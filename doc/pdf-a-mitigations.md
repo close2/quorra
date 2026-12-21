@@ -3107,14 +3107,16 @@ the `discard` for an absent one
   description goes by the `discard` below.
 - **By target** — part 4 states no such rule (confirmed **A**).
 - **Built**, the `discard`: where a container leaves out a field the packet states nowhere, the
-  whole `pdfaExtension:schemas` property goes, with every property in a namespace it described —
-  `metadata-property`, section 3.9's loss, decided per document (`CONDITIONAL`), each property
+  whole `pdfaExtension:schemas` property goes, with every property the packet then leaves
+  undescribed — `metadata-property`, section 3.9's loss, decided per document (`CONDITIONAL`), each property
   named in the report and the discard recorded in `xmpMM:History` as its own action naming
   6.6.2.3.3 (`crates/pdf-archive-convert/src/extension_container.rs`). Where the container is one
   bag holding complete descriptions beside the incomplete ones, only the incomplete descriptions go
   (`pdf_model::xmp::remove_items`), with the properties of the namespaces nothing left describes;
   the whole container goes where every description in it is incomplete or the packet does not
-  state exactly one container (ADR 2131). Both lower-bound profiles answer it.
+  state exactly one container (ADR 2131). A property a predefined schema defines stays either way:
+  section 6.6.2.3.1 admits it described or not, so TCPDF's description of Adobe's PDF schema goes and
+  `pdf:Producer` stays (ADR 9294). Both lower-bound profiles answer it.
 - **From a configuration** — `remedy = "supply"` with a per-namespace table of the missing fields
   (not built), or `remedy = "discard"` (built). This is the clearest case in the catalogue where a configuration turns an
   unanswerable per-document question into a one-time statement, because a schema belongs to an
