@@ -215,21 +215,47 @@ pub fn split_degenerate(
     })
 }
 
-/// The length a zero-length dash is dispensed at so that its direction survives dashing.
+/// The most a zero-length dash is dispensed at so that its direction survives dashing.
 ///
 /// A dash of no length arrives from any dasher as a point: two coordinates that are equal,
 /// or — because a dash's position is found by inverting an arc length — very nearly equal.
 /// Either way the direction §8.5.3.2 wants for a projecting square cap is gone, and both
 /// `tiny-skia` and `kurbo` throw it away for the same reason. Dispensing the dash at a
 /// length instead keeps it: the dash comes back as a segment pointing the way the path was
-/// going, and 1/1000 of a user space unit is a hundredth of the thinnest line a 300 dpi
-/// device draws, so nothing about where the mark lands changes.
+/// going, its mark is drawn at the segment's start ([`split_dash_marks`]), and the length is
+/// taken back from the gap after it, so nothing about where any mark lands changes.
+///
+/// The length is the pattern's to decide, not a fixed one: [`zero_dash_length`] is this or a
+/// quarter of the pattern's shortest positive entry, whichever is less, because a dash pattern is
+/// stated in the path's own space (§8.4.3.6) and a form or a `cm` can make a thousandth of a unit
+/// a visible length.
 ///
 /// The alternative was searching the source path for the segment nearest each dash, which is
 /// quadratic in the number of dashes, needs a nearest-point-on-cubic solver, and would have
 /// to exist once per backend, because each holds its geometry in a different library's
 /// types.
 pub const ZERO_DASH: f32 = 1e-3;
+
+/// The length `dash_array`'s zero-length dashes are dispensed at: [`ZERO_DASH`], or a quarter of
+/// the shortest positive entry where that is less.
+///
+/// A quarter, so that every positive dash is at least four times this length and every gap at
+/// least four times it too: [`split_dash_marks`] takes a dispensed dash of at most *twice* this
+/// length for one the document gave no length, which leaves a factor of two either side of that
+/// boundary for the arc-length inversion each dasher uses to place a dash. Without the pattern's
+/// own scale in it the boundary was a length in user space units, and
+/// `[0 0.004 0.0015 0.004] 0 d` under a thousandfold `/Matrix` drew its 1.5-point dash as a dot
+/// (ADR 9152).
+///
+/// The entries are the document's, as the display list carries them: §8.4.3.6 makes them
+/// non-negative, and an entry that is not a positive finite number takes no part in the minimum.
+#[must_use]
+pub fn zero_dash_length(dash_array: &[f32]) -> f32 {
+    dash_array
+        .iter()
+        .filter(|entry| entry.is_finite() && **entry > 0.0)
+        .fold(ZERO_DASH, |least, entry| least.min(entry / 4.0))
+}
 
 /// The dash pattern to dispense so that a zero-length dash's caps can be oriented.
 ///
@@ -253,17 +279,18 @@ pub fn dashes_showing_direction(array: &[f32], cap: LineCap) -> Option<Vec<f32>>
     if !array.iter().step_by(2).any(|dash| *dash <= 0.0) {
         return None;
     }
+    let zero_dash = zero_dash_length(array);
     let mut out = array.to_vec();
     for index in (0..out.len().saturating_sub(1)).step_by(2) {
         let (dash, gap) = (out[index], out[index.saturating_add(1)]);
         if dash > 0.0 {
             continue;
         }
-        if gap <= ZERO_DASH * 2.0 {
+        if gap <= zero_dash * 2.0 {
             return None;
         }
-        out[index] = ZERO_DASH;
-        out[index.saturating_add(1)] = gap - ZERO_DASH;
+        out[index] = zero_dash;
+        out[index.saturating_add(1)] = gap - zero_dash;
     }
     Some(out)
 }
@@ -271,9 +298,10 @@ pub fn dashes_showing_direction(array: &[f32], cap: LineCap) -> Option<Vec<f32>>
 /// Separates a *dashed* path's zero-length dashes from the rest, §8.5.3.2's second rule.
 ///
 /// `dashed` is what a backend's own dasher produced from the pattern
-/// [`dashes_showing_direction`] returned, so each dash the document gave no length is a
-/// segment of about [`ZERO_DASH`] pointing along the path. Those become marks; the rest is
-/// stroked, with the dash pattern removed since the dashes have already been dispensed.
+/// [`dashes_showing_direction`] returned for `dash_array`, the document's own, so each dash the
+/// document gave no length is a segment of about [`zero_dash_length`] pointing along the path.
+/// Those become marks; the rest is stroked, with the dash pattern removed since the dashes have
+/// already been dispensed.
 ///
 /// The walk is here rather than in each backend because the two hold their geometry in
 /// different libraries' types and would otherwise each decide for themselves what counts as
@@ -281,11 +309,13 @@ pub fn dashes_showing_direction(array: &[f32], cap: LineCap) -> Option<Vec<f32>>
 #[must_use]
 pub fn split_dash_marks(
     dashed: &Path,
+    dash_array: &[f32],
     cap: LineCap,
     width: f32,
     to_device: Option<Transform>,
 ) -> DegenerateStroke {
     let mark = stated_point_mark(cap, width, to_device);
+    let zero_dash = zero_dash_length(dash_array);
     let mut stroked = Path::new();
     let mut dots = Path::new();
     for subpath in subpaths(dashed) {
@@ -293,12 +323,12 @@ pub fn split_dash_marks(
             subpath.end.x - subpath.start.x,
             subpath.end.y - subpath.start.y,
         );
-        // Twice `ZERO_DASH`, so that the arc-length inversion each dasher uses to place a
-        // dash cannot move one across the boundary. A dash truncated by the end of the path
-        // could be shorter, and drawing its cap is what §8.5.3.2 asks for there too. No census
-        // counts the shortest positive dash entry a corpus states, so this margin rests on that
-        // arc-length inversion alone and not on what any corpus holds.
-        if crate::geom::length(span.x, span.y) <= ZERO_DASH * 2.0 {
+        // Twice the dispensed length, so that the arc-length inversion each dasher uses to
+        // place a dash cannot move one across the boundary, and half the shortest positive
+        // entry at most, so that no dash the document gave a length is taken for one it did
+        // not (`zero_dash_length`). A dash truncated by the end of the path could be shorter,
+        // and drawing its cap is what §8.5.3.2 asks for there too.
+        if crate::geom::length(span.x, span.y) <= zero_dash * 2.0 {
             dash_mark(&mut dots, subpath.start, mark.width, cap, span);
         } else {
             stroked.extend(&dashed.commands()[subpath.range()]);
@@ -484,7 +514,9 @@ pub(crate) fn subpaths(path: &Path) -> impl Iterator<Item = Subpath> + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{DegenerateStroke, dash_mark, split_degenerate};
+    use super::{
+        DegenerateStroke, dash_mark, dashes_showing_direction, split_dash_marks, split_degenerate,
+    };
     use crate::geom::{Path, PathCommand, Point};
     use crate::paint::LineCap;
 
@@ -658,6 +690,64 @@ mod tests {
                 PathCommand::LineTo(Point::new(2.0, 2.0)),
                 PathCommand::Close,
             ]
+        );
+    }
+
+    /// `[0 0.004 0.0015 0.004] 0 d` under a thousandfold form matrix, round caps: the 0.0015 dash
+    /// is 1.5 units on the page and §8.4.3.6 gives it that length, so it is stroked; only the
+    /// zero-length dash is §8.5.3.2's cap-only mark. The pattern is in the path's space, so what
+    /// counts as "no length" has to be decided against the pattern's own scale (ADR 9152).
+    #[test]
+    fn a_short_dash_in_a_magnified_space_keeps_its_length() {
+        let pattern = [0.0, 0.004, 0.0015, 0.004];
+        let substituted = dashes_showing_direction(&pattern, LineCap::Round)
+            .expect("the zero-length dash is given a length");
+        assert!(
+            substituted
+                .first()
+                .is_some_and(|dash| *dash > 0.0 && *dash < 0.0015 / 2.0),
+            "{substituted:?}: the dispensed length is under half the shortest positive entry"
+        );
+        // What a dasher hands back: the zero dash as a segment of the dispensed length, then
+        // the positive dash at its own.
+        let zero = substituted.first().copied().unwrap_or_default();
+        let dashed = path(&[
+            PathCommand::MoveTo(Point::new(0.0, 0.0)),
+            PathCommand::LineTo(Point::new(zero, 0.0)),
+            PathCommand::MoveTo(Point::new(0.004, 0.0)),
+            PathCommand::LineTo(Point::new(0.0055, 0.0)),
+        ]);
+        let split = split_dash_marks(
+            &dashed,
+            &pattern,
+            LineCap::Round,
+            0.0005,
+            Some(crate::geom::Transform::scale(1000.0, 1000.0)),
+        );
+        assert_eq!(
+            split.stroked.commands(),
+            [
+                PathCommand::MoveTo(Point::new(0.004, 0.0)),
+                PathCommand::LineTo(Point::new(0.0055, 0.0)),
+            ],
+            "the 0.0015 dash is stroked"
+        );
+        assert!(
+            !split.dots.is_empty(),
+            "the zero-length dash leaves its round cap"
+        );
+    }
+
+    /// A gap of 0.002 after a zero-length dash lends it a length: the space's scale, not a fixed
+    /// thousandth of a unit, is what decides whether there is room.
+    #[test]
+    fn a_short_gap_still_lends_a_zero_dash_its_direction() {
+        let substituted = dashes_showing_direction(&[0.0, 0.002], LineCap::Square)
+            .expect("the gap has room for a quarter of itself");
+        let total: f32 = substituted.iter().sum();
+        assert!(
+            (total - 0.002).abs() < 1e-9,
+            "the period is unchanged: {substituted:?}"
         );
     }
 }

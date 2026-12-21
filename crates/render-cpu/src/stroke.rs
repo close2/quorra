@@ -65,6 +65,7 @@ impl CpuRasterizer {
         let dashed = source.dash(&dash, scale)?;
         let split = pdf_render::split_dash_marks(
             &convert::from_skia_path(&dashed),
+            &stroke.dash_array,
             stroke.cap,
             width,
             substitute,

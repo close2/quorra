@@ -1149,7 +1149,7 @@ fn dash(
             phase,
             &pattern,
         ));
-        let marks = pdf_render::split_dash_marks(&cut, s.cap, width, substitute);
+        let marks = pdf_render::split_dash_marks(&cut, &s.dash_array, s.cap, width, substitute);
         dots.extend(marks.dots.commands());
         *coverage = marks.coverage;
         Some(marks.stroked)

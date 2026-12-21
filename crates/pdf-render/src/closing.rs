@@ -58,7 +58,12 @@
 //! Bézier's arc length has no closed form, so no position along the pattern can be established
 //! exactly and no coincidence is claimed. Such a subpath is left as the file wrote it, which is
 //! the same answer the standard's own word gives — a coincidence nobody can establish is not one.
+//!
+//! The lengths, the phase and the pattern are compared as the decimals the file wrote rather than
+//! as their `f32` images, which is `crate::decimal`'s argument: `[0.3 0.3]` round a 0.9 square
+//! finishes a dash exactly at the close, and the same sum taken in binary lands beside the boundary.
 
+use crate::decimal::{self, Decimal};
 use crate::geom::{Path, PathCommand, Point};
 
 /// Opens every closed subpath whose dash pattern finishes a dash exactly at the closing vertex,
@@ -78,10 +83,12 @@ pub fn opened_where_a_dash_ends_at_the_close(
     dash_array: &[f32],
     dash_phase: f32,
 ) -> Option<Path> {
-    let period = period(dash_array)?;
+    let period = decimal::period(dash_array)?;
     let to_open: Vec<(usize, Point)> = closed_subpaths(path)
         .into_iter()
-        .filter(|subpath| ends_a_dash(subpath.length, dash_phase, period, dash_array))
+        .filter(|subpath| {
+            ends_a_dash(subpath.length, dash_phase, period, dash_array).unwrap_or(false)
+        })
         .map(|subpath| (subpath.close, subpath.start))
         .collect();
     if to_open.is_empty() {
@@ -101,23 +108,6 @@ pub fn opened_where_a_dash_ends_at_the_close(
     Some(out)
 }
 
-/// The distance along the pattern after which it repeats, or `None` where there is no pattern.
-///
-/// An odd-length array alternates on and off across its own end — `[3]` is three on, three off —
-/// so it states a pattern of twice its sum. `pdf_model`'s `apply_dash` already doubles such an
-/// array before it reaches a display list; this says the same thing for a caller that did not.
-pub(crate) fn period(dash_array: &[f32]) -> Option<f32> {
-    let total: f32 = dash_array.iter().sum();
-    if dash_array.is_empty() || !total.is_finite() || total <= 0.0 {
-        return None;
-    }
-    Some(if dash_array.len().is_multiple_of(2) {
-        total
-    } else {
-        total * 2.0
-    })
-}
-
 /// One closed subpath of a path: where it starts, where its `Close` is, and how long it is.
 struct ClosedSubpath {
     /// The point its `MoveTo` named, which its `Close` returns to.
@@ -125,8 +115,8 @@ struct ClosedSubpath {
     /// The index of its [`PathCommand::Close`] among the path's commands.
     close: usize,
     /// Its length in the path's own space, including the closing segment, or `None` where a
-    /// cubic makes that length inexact.
-    length: Option<f32>,
+    /// cubic makes that length inexact or a segment's is not a decimal ([`decimal::segment_length`]).
+    length: Option<Decimal>,
 }
 
 /// Every closed subpath of `path`, in construction order.
@@ -136,16 +126,17 @@ fn closed_subpaths(path: &Path) -> Vec<ClosedSubpath> {
     let mut current = start;
     // `None` once a cubic has been seen in the subpath under construction: see the module
     // comment on what "exactly" can be decided about.
-    let mut length = Some(0.0_f32);
+    let mut length = Some(Decimal::ZERO);
     for (index, command) in path.commands().iter().enumerate() {
         match *command {
             PathCommand::MoveTo(p) => {
                 start = p;
                 current = p;
-                length = Some(0.0);
+                length = Some(Decimal::ZERO);
             }
             PathCommand::LineTo(p) => {
-                length = length.map(|so_far| so_far + distance(current, p));
+                length =
+                    length.and_then(|so_far| so_far.plus(decimal::segment_length(current, p)?));
                 current = p;
             }
             PathCommand::CurveTo(_, _, p) => {
@@ -156,66 +147,61 @@ fn closed_subpaths(path: &Path) -> Vec<ClosedSubpath> {
                 out.push(ClosedSubpath {
                     start,
                     close: index,
-                    length: length.map(|so_far| so_far + distance(current, start)),
+                    length: length
+                        .and_then(|so_far| so_far.plus(decimal::segment_length(current, start)?)),
                 });
                 // Table 58: after `h` the current point is the subpath's starting point, and a
                 // further segment with no `m` before it begins a new subpath there.
                 current = start;
-                length = Some(0.0);
+                length = Some(Decimal::ZERO);
             }
         }
     }
     out
 }
 
-/// The straight-line distance between two points.
-fn distance(from: Point, to: Point) -> f32 {
-    (to.x - from.x).hypot(to.y - from.y)
-}
-
-/// Whether a subpath of this length finishes a dash exactly at its closing vertex.
+/// Whether a subpath of this length finishes a dash exactly at its closing vertex, or `None` where
+/// the arithmetic would pass what [`Decimal`] holds.
 ///
 /// The pattern position there is `dash_phase + length` reduced by the period, and the clause's
 /// coincidence is that position falling on a boundary between two entries of the array — or on
-/// the pattern's own start, which `rem_euclid` reports as zero. The comparison is exact because
+/// the pattern's own start, which the reduction reports as zero. The comparison is exact because
 /// §8.4.3.6's is: a producer whose arithmetic does not land on the boundary has not written the
-/// coincidence the sentence is about.
-#[expect(
-    clippy::float_cmp,
-    reason = "§8.4.3.6's condition is that the dash's end and the join point 'coincide \
-              exactly', so the comparison is the clause's own. A margin here would be a \
-              tolerance nobody derived, and it would take the neighbouring case with it: a \
-              close that lands a hair inside its last on-dash is the case §8.4.3.4 joins."
-)]
-fn ends_a_dash(length: Option<f32>, dash_phase: f32, period: f32, dash_array: &[f32]) -> bool {
-    let Some(length) = length else {
-        return false;
+/// coincidence the sentence is about. A margin would be a tolerance nobody derived, and it would
+/// take the neighbouring case with it: a close that lands a hair inside its last on-dash is the
+/// case §8.4.3.4 joins.
+fn ends_a_dash(
+    length: Option<Decimal>,
+    dash_phase: f32,
+    period: Decimal,
+    dash_array: &[f32],
+) -> Option<bool> {
+    let Some(length) = length.filter(|length| length.is_positive()) else {
+        return Some(false);
     };
-    if length <= 0.0 || !dash_phase.is_finite() {
-        return false;
+    let at = Decimal::of(dash_phase)?.plus(length)?.rem_euclid(period)?;
+    if at.same_as(Decimal::ZERO)? {
+        return Some(true);
     }
-    let at = (dash_phase + length).rem_euclid(period);
-    if at == 0.0 {
-        return true;
-    }
-    let mut boundary = 0.0_f32;
-    for entry in dash_array {
-        boundary += *entry;
-        if boundary == at {
-            return true;
+    // An odd-length array's second half repeats the first, so its boundaries are the first
+    // half's shifted by the array's own sum: reading it twice walks both.
+    let copies = if dash_array.len().is_multiple_of(2) {
+        1
+    } else {
+        2
+    };
+    let mut boundary = Decimal::ZERO;
+    for entry in dash_array
+        .iter()
+        .cycle()
+        .take(dash_array.len().saturating_mul(copies))
+    {
+        boundary = boundary.plus(Decimal::of(*entry)?)?;
+        if boundary.same_as(at)? {
+            return Some(true);
         }
     }
-    // An odd-length array's second half repeats the first, so its boundaries are the ones above
-    // shifted by the array's own sum.
-    if !dash_array.len().is_multiple_of(2) {
-        for entry in dash_array {
-            boundary += *entry;
-            if boundary == at {
-                return true;
-            }
-        }
-    }
-    false
+    Some(false)
 }
 
 #[cfg(test)]
@@ -334,5 +320,34 @@ mod tests {
         assert!(
             opened_where_a_dash_ends_at_the_close(&rectangle(200.0, 44.0), &[10.0], 0.0).is_none()
         );
+    }
+
+    /// A 0.9 square under `[0.3 0.3] 0 d`: the perimeter is 3.6, six whole periods of 0.6, so in
+    /// the decimals the file states the last on-dash finishes exactly at the close (§8.4.3.6),
+    /// and the subpath is opened whatever the sum's binary image says.
+    #[test]
+    fn a_coincidence_the_file_states_in_decimals_is_found() {
+        assert!(
+            opened_where_a_dash_ends_at_the_close(&rectangle(0.9, 0.9), &[0.3, 0.3], 0.0).is_some(),
+            "3.6 is six periods of 0.6 exactly"
+        );
+    }
+
+    /// A 3-4-5 triangle closed on itself, perimeter 12, under `[2 2]`: its hypotenuse is a decimal,
+    /// so the coincidence is decided; a right isosceles triangle's is not, so it cannot be one.
+    #[test]
+    fn a_diagonal_is_measured_exactly() {
+        let mut triangle = Path::new();
+        triangle.push(PathCommand::MoveTo(Point::new(0.0, 0.0)));
+        triangle.push(PathCommand::LineTo(Point::new(3.0, 0.0)));
+        triangle.push(PathCommand::LineTo(Point::new(3.0, 4.0)));
+        triangle.push(PathCommand::Close);
+        assert!(opened_where_a_dash_ends_at_the_close(&triangle, &[2.0, 2.0], 0.0).is_some());
+        let mut isosceles = Path::new();
+        isosceles.push(PathCommand::MoveTo(Point::new(0.0, 0.0)));
+        isosceles.push(PathCommand::LineTo(Point::new(1.0, 0.0)));
+        isosceles.push(PathCommand::LineTo(Point::new(1.0, 1.0)));
+        isosceles.push(PathCommand::Close);
+        assert!(opened_where_a_dash_ends_at_the_close(&isosceles, &[1.0, 1.0], 0.0).is_none());
     }
 }

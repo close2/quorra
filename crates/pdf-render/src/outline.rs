@@ -249,6 +249,13 @@ fn hull(path: &Path, stroke: &Stroke, half: f32) -> Option<Rect> {
             PathCommand::LineTo(p) => {
                 let from = cursor.or(start)?;
                 add(segment(from, p, half), &mut hull);
+                if p == from {
+                    // No point of the path is added, so no join is either: the one at `p` is
+                    // between the segments either side, as `crate::mitre` draws it.
+                    // The next segment starts the subpath here if nothing has yet.
+                    cursor = Some(p);
+                    continue;
+                }
                 if let Some(vertex) = joins_at {
                     add(join_box(joins_from, vertex, Some(p)), &mut hull);
                 }
@@ -264,6 +271,11 @@ fn hull(path: &Path, stroke: &Stroke, half: f32) -> Option<Rect> {
                 let from = cursor.or(start)?;
                 for point in [from, c1, c2, p] {
                     add(around(point, half), &mut hull);
+                }
+                if crate::mitre::passes_through(from, [c1, c2, p]) {
+                    // The next segment starts the subpath here if nothing has yet.
+                    cursor = Some(p);
+                    continue;
                 }
                 if let Some(vertex) = joins_at {
                     // A cubic's tangent at its start points at the first control point that is

@@ -12,6 +12,7 @@ use pdf_render::{ClipId, DisplayList, Path, SoftMaskId, Transform};
 
 use crate::composited::{COMPOSITED_LIMIT, Composited};
 use crate::fill::rectangular_mark;
+use crate::live_surfaces::{LIVE_SURFACE_BYTES, LiveSurfaces};
 use crate::soft_mask::MaskReach;
 use crate::surface::{Band, Placed, Shown, Surface, ToDevice};
 use crate::{CpuRasterError, area, convert, scan};
@@ -229,6 +230,9 @@ pub(crate) struct MaskCache {
     /// the bound is the draw's (`crate::composited`). A cache built alone counts against the
     /// backend's own limit by itself.
     pub(crate) composited: Arc<Composited>,
+    /// The surface-sized buffers the draw this cache serves holds at once, shared by every cache
+    /// of the draw so that the bound is the draw's (`crate::live_surfaces`).
+    pub(crate) live: Arc<LiveSurfaces>,
     /// The marks a clip chain's own buffers declined to the library's converter, kept until the
     /// draw asks (ADR 2280); the marks [`MaskCache::scratch`]'s buffers declined are kept there.
     declined: Vec<area::UnionDecline>,
@@ -377,6 +381,7 @@ impl MaskCache {
             scratch: scan::Scratch::for_page(surface.page.width, surface.page.height),
             reach: Arc::new(HashMap::new()),
             composited: Arc::new(Composited::new(COMPOSITED_LIMIT)),
+            live: Arc::new(LiveSurfaces::new(LIVE_SURFACE_BYTES)),
             declined: Vec::new(),
             suspicions: area::Suspicions::default(),
             group_buffers: Vec::new(),
@@ -410,6 +415,13 @@ impl MaskCache {
     /// is one of the caches of.
     pub(crate) fn with_composited(mut self, composited: Arc<Composited>) -> Self {
         self.composited = composited;
+        self
+    }
+
+    /// The same cache, holding its buffers against `live`, the ledger of the draw it is one of the
+    /// caches of.
+    pub(crate) fn with_live_surfaces(mut self, live: Arc<LiveSurfaces>) -> Self {
+        self.live = live;
         self
     }
 

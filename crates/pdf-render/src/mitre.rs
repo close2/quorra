@@ -270,7 +270,8 @@ fn unit(a: Point, b: Point) -> Option<(f64, f64)> {
 ///
 /// The walk is [`crate::outline`]'s `hull` one concern narrower — a curve's tangent at a vertex
 /// is taken from the nearest control point that is not the vertex itself, and a `Close` makes
-/// both ends of a subpath joins rather than caps — and the two are held together by property
+/// both ends of a subpath joins rather than caps, and a segment that stays at one point is passed
+/// over by both ([`passes_through`]) — and the two are held together by property
 /// rather than by sharing code: `the_bound_contains_every_tip` asserts that the bound that walk
 /// produces contains every tip this one finds, which fails if either walker sees a join the other
 /// does not.
@@ -293,6 +294,13 @@ fn for_each_join(path: &Path, join: &mut impl FnMut(Point, Point, Point)) {
                 let Some(from) = cursor.or(start) else {
                     continue;
                 };
+                if p == from {
+                    // A segment of no length adds no point to the path, so the join is the one
+                    // between the segments either side of it (see `passes_through`).
+                    // The next segment starts the subpath here if nothing has yet.
+                    cursor = Some(p);
+                    continue;
+                }
                 if let (Some(vertex), Some(behind)) = (joins_at, joins_from) {
                     join(behind, vertex, p);
                 }
@@ -308,6 +316,11 @@ fn for_each_join(path: &Path, join: &mut impl FnMut(Point, Point, Point)) {
                 let Some(from) = cursor.or(start) else {
                     continue;
                 };
+                if passes_through(from, [c1, c2, p]) {
+                    // The next segment starts the subpath here if nothing has yet.
+                    cursor = Some(p);
+                    continue;
+                }
                 if let (Some(vertex), Some(behind)) = (joins_at, joins_from) {
                     // A cubic's tangent at its start points at the first control point that is
                     // not the start itself.
@@ -349,9 +362,23 @@ fn for_each_join(path: &Path, join: &mut impl FnMut(Point, Point, Point)) {
     }
 }
 
+/// Whether a segment from `from` through `rest` — a line's end, or a cubic's two control points
+/// and its end — stays at one point, adding nothing to the path the stroke is painted along.
+///
+/// ISO 32000-2 §8.5.3.1 paints a stroke "along a path", and a segment that never leaves its
+/// starting point is no part of that line: `100 0 l 100 0 l 0 1 l` traces the same line as
+/// `100 0 l 0 1 l`, so the join at (100, 0) is the one between the two segments that reach and
+/// leave it. §8.4.3.4's join styles are "significant only at points where consecutive segments of
+/// a path connect at an angle", and the segment of no length has no direction to connect at one
+/// with; its neighbours do. A whole *subpath* of no length is §8.5.3.2's other case, decided in
+/// [`crate::degenerate`]. Shared with [`crate::outline`]'s walk, which must see the same joins.
+pub(crate) fn passes_through(from: Point, rest: [Point; 3]) -> bool {
+    rest.iter().all(|point| *point == from)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::mitre_wedges;
+    use super::{mitre_wedges, sharpest_admitted_mitre};
     use crate::geom::{Path, PathCommand, Point, Transform};
     use crate::outline::stroked_bounds;
     use crate::paint::{LineJoin, Stroke};
@@ -532,5 +559,73 @@ mod tests {
             );
         }
         assert!(tips >= 6, "the closed path has more than one join: {tips}");
+    }
+
+    /// `0 0 m 100 0 l 100 0 l 0 1 l` under `333 M` and `10 w`: the repeated point is no part of
+    /// the line (`passes_through`), so the vertex at (100, 0) joins the segment arriving along +x
+    /// to the one leaving towards (0, 1). §8.4.3.5's ratio there is `1 / sin(φ/2)` with φ the angle
+    /// between the two segments, and the tip lies `(w/2) × ratio` from the vertex along the
+    /// bisector — about 200 widths, under the file's limit, so the clause draws a mitre.
+    #[test]
+    fn a_repeated_point_does_not_take_the_mitre_away() {
+        let mut path = Path::new();
+        path.push(PathCommand::MoveTo(Point::new(0.0, 0.0)));
+        path.push(PathCommand::LineTo(Point::new(100.0, 0.0)));
+        path.push(PathCommand::LineTo(Point::new(100.0, 0.0)));
+        path.push(PathCommand::LineTo(Point::new(0.0, 1.0)));
+        let stroke = Stroke {
+            width: 10.0,
+            miter_limit: 333.0,
+            join: LineJoin::Miter,
+            ..Stroke::default()
+        };
+        // φ between the segment back along −x and the one towards (0, 1): the incoming
+        // segment reversed points (−1, 0), the outgoing one (−100, 1) / |…|.
+        let phi = (1.0_f64).atan2(100.0);
+        let ratio = 1.0 / (phi / 2.0).sin();
+        let sharpest = sharpest_admitted_mitre(&path, &stroke).expect("the join is admitted");
+        assert!(
+            (f64::from(sharpest) - ratio).abs() < 1e-3 * ratio,
+            "{sharpest} is §8.4.3.5's {ratio}"
+        );
+        let wedges = mitre_wedges(&path, &stroke, stroke.width / 2.0, 90.51).expect("one wedge");
+        let tip = wedges
+            .commands()
+            .get(1)
+            .and_then(|command| match *command {
+                PathCommand::LineTo(point) => Some(point),
+                _ => None,
+            })
+            .expect("the wedge's second point is its tip");
+        let reach = f64::from(tip.x - 100.0).hypot(f64::from(tip.y));
+        assert!(
+            (reach - 5.0 * ratio).abs() < 1e-2 * ratio,
+            "the tip is {reach} from the vertex, §8.4.3.5 puts it at {}",
+            5.0 * ratio
+        );
+        let bounds = stroked_bounds(&path, &stroke, Transform::IDENTITY).expect("bounded");
+        assert!(
+            tip.x >= bounds.min.x - 1e-2 && tip.x <= bounds.max.x + 1e-2,
+            "{tip:?} is outside {bounds:?}"
+        );
+    }
+
+    /// The same join reached through a cubic that never leaves its start: no point of the line,
+    /// so no join of its own and the mitre stays.
+    #[test]
+    fn a_curve_that_stays_at_one_point_does_not_take_the_mitre_away() {
+        let mut path = Path::new();
+        let vertex = Point::new(100.0, 0.0);
+        path.push(PathCommand::MoveTo(Point::new(0.0, 0.0)));
+        path.push(PathCommand::LineTo(vertex));
+        path.push(PathCommand::CurveTo(vertex, vertex, vertex));
+        path.push(PathCommand::LineTo(Point::new(0.0, 1.0)));
+        let stroke = Stroke {
+            width: 10.0,
+            miter_limit: 333.0,
+            join: LineJoin::Miter,
+            ..Stroke::default()
+        };
+        assert!(mitre_wedges(&path, &stroke, 5.0, 90.51).is_some());
     }
 }

@@ -4,6 +4,8 @@
 //! An isolated group starts on transparency (§11.4.5) and a non-isolated one on a copy of the page
 //! (§11.4.4); [`CpuRasterizer::draw_group`] states how each comes back.
 
+use std::sync::Arc;
+
 use pdf_render::{BackendError, ClipId, Command, DisplayList, MAX_GROUP_DEPTH, SoftMaskId};
 
 use crate::compose::Compose;
@@ -96,6 +98,10 @@ impl CpuRasterizer {
             |window| u64::from(window.height).saturating_mul(u64::from(window.width)),
         );
         masks.composited.charge(charged)?;
+        // The buffer the group finishes in, held for as long as this call holds it; what its
+        // construction keeps beside it is held in `group_buffer` (`crate::live_surfaces`).
+        let live = Arc::clone(&masks.live);
+        let _finished = live.hold(1, surface)?;
 
         // §11.6.6, §11.7.2: a group with a blending colour space of its own is composited
         // in it and converted out at the end — two passes over the same geometry, resolved
@@ -140,6 +146,12 @@ impl CpuRasterizer {
                 width: surface.width(),
                 height: band.height,
             })?;
+        // A computed mode composites through a layer of the band's rows (`composite_back`).
+        let _layer = group
+            .into
+            .computed(group.blend)
+            .map(|_| live.hold(1, surface))
+            .transpose()?;
         let composited = match window {
             None => composite_back(&mut rows, &buffer, top, &group, blit_mask),
             Some(window) => composite_window(
@@ -317,6 +329,23 @@ impl CpuRasterizer {
         masks: &mut MaskCache,
         depth: usize,
     ) -> Result<tiny_skia::Pixmap, CpuRasterError> {
+        // What each construction keeps beside the buffer it finishes in, while deeper groups
+        // draw (`crate::live_surfaces`): §11.7.2's black half; §11.4.6's backdrop, transparency
+        // and two scratches, and under a mode of its own Table 140's group alpha and a third
+        // scratch; §11.4.4's second run onto transparency.
+        let beside = match group.blending {
+            Some(pdf_render::GroupBlending::FourComponents { .. }) => 1,
+            Some(_) => 0,
+            None if !group.isolated && group.compose == Compose::Knockout => {
+                if group.blend == pdf_render::BlendMode::Normal {
+                    4
+                } else {
+                    6
+                }
+            }
+            None => u64::from(!group.isolated && group.blend != pdf_render::BlendMode::Normal),
+        };
+        let _beside = Arc::clone(&masks.live).hold(beside, surface)?;
         if let Some(blending) = group.blending {
             return self.composite_in_own_space(list, blending, group, surface, masks, depth);
         }

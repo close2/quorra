@@ -47,6 +47,7 @@ mod fill;
 mod glimpse;
 mod groups;
 mod image;
+mod live_surfaces;
 mod mask_cache;
 mod press;
 mod reduced_images;
@@ -139,6 +140,9 @@ pub struct CpuRasterizer {
     /// What the draw under way, or the last one, has composited — [`Self::composited`]. A new
     /// counter for each draw, shared by its strips and its nested masks (`composited`'s module).
     composited: Arc<composited::Composited>,
+    /// The surface-sized buffers the draw under way holds at once. A new ledger for each draw,
+    /// shared by its strips and its nested masks (`live_surfaces`'s module).
+    live_surfaces: Arc<live_surfaces::LiveSurfaces>,
 }
 
 impl CpuRasterizer {
@@ -166,6 +170,9 @@ impl CpuRasterizer {
             reduced_images: Arc::default(),
             declined: Vec::new(),
             composited: Arc::new(composited::Composited::new(composited::COMPOSITED_LIMIT)),
+            live_surfaces: Arc::new(live_surfaces::LiveSurfaces::new(
+                live_surfaces::LIVE_SURFACE_BYTES,
+            )),
         }
     }
 
@@ -372,6 +379,15 @@ impl CpuRasterizer {
     #[cfg(test)]
     pub(crate) fn with_composited_limit(mut self, limit: u64) -> Self {
         self.composited = Arc::new(composited::Composited::new(limit));
+        self
+    }
+
+    /// The same rasteriser, refusing a draw that would hold more than `limit` bytes of
+    /// surface-sized buffers at once rather than the backend's own bound — a test's way to stand
+    /// either side of it without holding that much.
+    #[cfg(test)]
+    pub(crate) fn with_live_surfaces_limit(mut self, limit: u64) -> Self {
+        self.live_surfaces = Arc::new(live_surfaces::LiveSurfaces::new(limit));
         self
     }
 
@@ -599,6 +615,7 @@ impl CpuRasterizer {
         // A new count for every draw, at the limit this rasteriser was given; a clone that is
         // still drawing keeps the counter it started with.
         self.composited = Arc::new(composited::Composited::new(self.composited.limit()));
+        self.live_surfaces = Arc::new(live_surfaces::LiveSurfaces::new(self.live_surfaces.limit()));
         // Before the pixmap, because a target may be a gibibyte and an interrupt already raised
         // is an allocation nobody wants the answer to.
         if self.interrupted() {
@@ -866,6 +883,23 @@ pub enum CpuRasterError {
         /// subpath's closing segment, and each curve's chords.
         edges: u64,
         /// The most edges one path may be flattened into.
+        limit: u64,
+    },
+    /// The transparency groups and soft masks being drawn at once would hold more bytes of
+    /// surface-sized buffers than this backend allows one draw.
+    ///
+    /// A refusal about the *resource* and not about the document, said rather than left to an
+    /// overcommitting kernel: each reservation would be granted and the process killed once the
+    /// pages were touched. What is held, the bound and why it never refuses a screen-sized draw
+    /// are in `live_surfaces`'s module (ADR 9151).
+    #[error(
+        "the draw's nested transparency groups would hold {demanded} bytes of buffers at once, \
+         past this backend's bound of {limit} for one draw"
+    )]
+    LiveSurfaces {
+        /// Bytes the buffers would hold, the ones refused included.
+        demanded: u64,
+        /// The most one draw may hold.
         limit: u64,
     },
     /// A failure originating in the shared backend layer.

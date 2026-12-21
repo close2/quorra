@@ -245,6 +245,7 @@ impl CpuRasterizer {
             let mut masks = MaskCache::new(surface, self.anti_alias, MASK_BUDGET)
                 .with_reach(reach)
                 .with_composited(Arc::clone(&self.composited))
+                .with_live_surfaces(Arc::clone(&self.live_surfaces))
                 .with_kept(kept.cloned());
             self.encode_page(
                 &mut pixmap.as_mut(),
@@ -303,6 +304,7 @@ impl CpuRasterizer {
                     let mut masks = MaskCache::new(surface, self.anti_alias, budget)
                         .with_reach(Arc::clone(&reach))
                         .with_composited(Arc::clone(&self.composited))
+                        .with_live_surfaces(Arc::clone(&self.live_surfaces))
                         .with_kept(kept.cloned());
                     self.encode_page(
                         &mut piece,

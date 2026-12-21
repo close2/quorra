@@ -35,7 +35,7 @@
 //! # How the end's dash is dispensed
 //!
 //! By extending each subpath the rule reaches with a straight segment of twice
-//! [`ZERO_DASH`], pointing the way the subpath's last segment points. That is the length
+//! [`zero_dash_length`], pointing the way the subpath's last segment points. That is the length
 //! [`crate::dashes_showing_direction`] gives a zero-length dash plus as much again of the gap that
 //! follows it, which is longer than that, so each dasher now meets the dash strictly inside the
 //! path, dispenses it as a segment facing along the path, and stops inside the gap: the extension
@@ -46,10 +46,13 @@
 //!
 //! As in [`crate::closing`]: a subpath of straight segments has an exactly computable length and a
 //! subpath holding a cubic does not, so no coincidence is claimed for the second and its end is
-//! whatever its dasher makes of it.
+//! whatever its dasher makes of it. The straight subpaths' lengths, the phase and the pattern are
+//! compared as the decimals the file wrote, not as their `f32` images, for `crate::decimal`'s
+//! reason: `[0 1.2] 0 d` on a rule 3.6 long ends on a dot, and `3.6_f32.rem_euclid(1.2)` is
+//! `1.1999998`.
 
-use crate::closing::period;
-use crate::degenerate::ZERO_DASH;
+use crate::decimal::{self, Decimal};
+use crate::degenerate::zero_dash_length;
 use crate::geom::{Path, PathCommand, Point};
 
 /// Extends every open subpath whose dash pattern places a zero-length dash exactly at its end,
@@ -69,25 +72,27 @@ pub fn extended_to_a_zero_dash_at_the_end(
     dash_array: &[f32],
     dash_phase: f32,
 ) -> Option<Path> {
-    let period = period(dash_array)?;
-    if !dash_phase.is_finite() {
-        return None;
-    }
-    let starts = zero_dash_starts(dash_array, period);
+    let period = decimal::period(dash_array)?;
+    let phase = Decimal::of(dash_phase)?;
+    let starts = zero_dash_starts(dash_array, period)?;
     if starts.is_empty() {
         return None;
     }
-    let begins_on_one = on_a_zero_dash(dash_phase, period, &starts);
+    let begins_on_one = on_a_zero_dash(phase, period, &starts).unwrap_or(false);
+    let zero_dash = zero_dash_length(dash_array);
     let reaches: Vec<(usize, Point)> = open_subpaths(path)
         .into_iter()
         .filter(|subpath| {
             subpath.length.is_some_and(|length| {
-                length > 0.0
-                    && on_a_zero_dash(dash_phase + length, period, &starts)
+                length.is_positive()
+                    && length
+                        .plus(phase)
+                        .and_then(|at| on_a_zero_dash(at, period, &starts))
+                        .unwrap_or(false)
                     && !(begins_on_one && subpath.end == subpath.start)
             })
         })
-        .filter_map(|subpath| subpath.reach().map(|reach| (subpath.after, reach)))
+        .filter_map(|subpath| subpath.reach(zero_dash).map(|reach| (subpath.after, reach)))
         .collect();
     if reaches.is_empty() {
         return None;
@@ -107,19 +112,20 @@ pub fn extended_to_a_zero_dash_at_the_end(
     Some(out)
 }
 
-/// Where along one period of the pattern each zero-length dash begins.
+/// Where along one period of the pattern each zero-length dash begins, exactly; `None` where the
+/// arithmetic would pass what [`Decimal`] holds.
 ///
 /// Even-numbered entries are dashes (§8.4.3.6). An odd-length array alternates on and off across
 /// its own end — `[0 2 3]` is a dot, two off, three on, then no gap, two on, three off — so it is
-/// read twice, which is the period [`period`] gives it.
-fn zero_dash_starts(dash_array: &[f32], period: f32) -> Vec<f32> {
+/// read twice, which is the period [`decimal::period`] gives it.
+fn zero_dash_starts(dash_array: &[f32], period: Decimal) -> Option<Vec<Decimal>> {
     let copies = if dash_array.len().is_multiple_of(2) {
         1
     } else {
         2
     };
     let mut starts = Vec::new();
-    let mut at = 0.0_f32;
+    let mut at = Decimal::ZERO;
     for (index, entry) in dash_array
         .iter()
         .cycle()
@@ -127,25 +133,31 @@ fn zero_dash_starts(dash_array: &[f32], period: f32) -> Vec<f32> {
         .enumerate()
     {
         if index.is_multiple_of(2) && *entry <= 0.0 {
-            starts.push(at.rem_euclid(period));
+            starts.push(at.rem_euclid(period)?);
         }
-        at += *entry;
+        at = at.plus(Decimal::of(*entry)?)?;
     }
-    starts
+    Some(starts)
 }
 
-/// Whether the pattern position `distance` into the pattern is where a zero-length dash begins.
+/// Whether the pattern position `distance` into the pattern is where a zero-length dash begins;
+/// `None` where the arithmetic would pass what [`Decimal`] holds.
 ///
 /// §8.4.3.6's phase is reduced by the period whichever its sign: the clause's "incremented by
 /// twice the sum of all lengths in the dash array until it is positive" adds a multiple of the
-/// period, which `rem_euclid` does in one step.
-fn on_a_zero_dash(distance: f32, period: f32, starts: &[f32]) -> bool {
-    let at = distance.rem_euclid(period);
+/// period, which the reduction does in one step.
+fn on_a_zero_dash(distance: Decimal, period: Decimal, starts: &[Decimal]) -> Option<bool> {
+    let at = distance.rem_euclid(period)?;
     // Exact, because the dash and the subpath's end are the same point only when the pattern
     // position there is the dash's own. A margin would be a tolerance nobody derived: a position a
     // hair short of the dash is one §8.4.3.6 leaves in the gap before it, with the dash past the
     // end of the path.
-    starts.contains(&at)
+    for start in starts {
+        if start.same_as(at)? {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// One open subpath: where it starts and ends, the way its last segment points, and its length.
@@ -157,21 +169,22 @@ struct OpenSubpath {
     /// The last segment that spans a distance, from its first point to its last; zero where none
     /// does.
     direction: Point,
-    /// Its length in the path's own space, or `None` where a cubic makes that length inexact.
-    length: Option<f32>,
+    /// Its length in the path's own space, or `None` where a cubic makes that length inexact or a
+    /// segment's is not a decimal ([`decimal::segment_length`]).
+    length: Option<Decimal>,
     /// The index of the command after its last one, which is where its extension goes.
     after: usize,
 }
 
 impl OpenSubpath {
-    /// The point twice [`ZERO_DASH`] past its end along its last segment, or `None` where no
-    /// segment gives it a direction.
-    fn reach(&self) -> Option<Point> {
+    /// The point twice `zero_dash` — the pattern's [`zero_dash_length`] — past its end along its
+    /// last segment, or `None` where no segment gives it a direction.
+    fn reach(&self, zero_dash: f32) -> Option<Point> {
         let length = segment_length(self.direction.x, self.direction.y);
         if length.is_nan() || length <= 0.0 {
             return None;
         }
-        let step = ZERO_DASH * 2.0 / length;
+        let step = zero_dash * 2.0 / length;
         Some(Point::new(
             self.end.x + self.direction.x * step,
             self.end.y + self.direction.y * step,
@@ -181,10 +194,10 @@ impl OpenSubpath {
 
 /// The length of a straight segment spanning `dx` and `dy`, the same number on every platform.
 ///
-/// Not `f32::hypot`: the standard library leaves that function's precision unspecified, so its last
-/// bit is the platform's, and a length compared for equality with a dash's position — as
-/// [`on_a_zero_dash`] compares it — must not be. Miri perturbs it on purpose, and there an axis-aligned
-/// rule of 6 measured a hair off 6 and lost the dot at its end.
+/// It sizes the extension [`OpenSubpath::reach`] adds, which every lane must place at the same
+/// point. Not `f32::hypot`: the standard library leaves that function's precision unspecified, so
+/// its last bit is the platform's — Miri perturbs it on purpose. Whether a subpath ends on a dash is
+/// decided apart from this, in `crate::decimal`.
 ///
 /// Each square of an `f32` is exact in `f64`, whose 53-bit significand holds the 48 bits two 24-bit
 /// ones make and whose range holds the square of the largest `f32`, so the only roundings are the sum's
@@ -207,7 +220,7 @@ fn open_subpaths(path: &Path) -> Vec<OpenSubpath> {
         start: at,
         end: at,
         direction: origin,
-        length: Some(0.0),
+        length: Some(Decimal::ZERO),
         after: 0,
     };
     let mut out = Vec::new();
@@ -229,9 +242,10 @@ fn open_subpaths(path: &Path) -> Vec<OpenSubpath> {
                 if dx != 0.0 || dy != 0.0 {
                     building.direction = Point::new(dx, dy);
                 }
+                let from = building.end;
                 building.length = building
                     .length
-                    .map(|so_far| so_far + segment_length(dx, dy));
+                    .and_then(|so_far| so_far.plus(decimal::segment_length(from, p)?));
                 building.end = p;
                 spans = true;
             }
@@ -428,6 +442,42 @@ mod tests {
                 PathCommand::LineTo(Point::new(0.0, 15.0)),
                 PathCommand::LineTo(Point::new(0.0, 15.0 + reach)),
             ]
+        );
+    }
+
+    /// `[0 1.2] 0 d` on a rule 3.6 long: three whole periods, so §8.4.3.6 puts a dot exactly at
+    /// its end and the rule is extended to dispense it, though `3.6_f32.rem_euclid(1.2)` is
+    /// `1.1999998`. The decimals the file wrote decide it (`crate::decimal`).
+    #[test]
+    fn a_coincidence_the_file_states_in_decimals_is_found() {
+        let extended =
+            extended_to_a_zero_dash_at_the_end(&rule((0.0, 0.0), (3.6, 0.0)), &[0.0, 1.2], 0.0)
+                .expect("3.6 is three periods of 1.2 exactly");
+        let Some(PathCommand::LineTo(reach)) = extended.commands().last().copied() else {
+            panic!(
+                "the rule ends with its extension: {:?}",
+                extended.commands()
+            );
+        };
+        assert!(
+            (reach.x - (3.6 + ZERO_DASH * 2.0)).abs() < 1e-6 && reach.y == 0.0,
+            "{reach:?}"
+        );
+        for (length, entry) in [(1.0, 0.1), (0.7, 0.1), (0.3, 0.1), (0.9, 0.3), (10.0, 0.2)] {
+            assert!(
+                extended_to_a_zero_dash_at_the_end(
+                    &rule((0.0, 0.0), (length, 0.0)),
+                    &[0.0, entry],
+                    0.0
+                )
+                .is_some(),
+                "[0 {entry}] on {length}"
+            );
+        }
+        // And a length the period does not divide is still not one.
+        assert!(
+            extended_to_a_zero_dash_at_the_end(&rule((0.0, 0.0), (3.61, 0.0)), &[0.0, 1.2], 0.0)
+                .is_none()
         );
     }
 }

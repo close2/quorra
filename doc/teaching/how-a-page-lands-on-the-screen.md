@@ -574,7 +574,11 @@ runs the same arithmetic in its own way:
   A non-isolated knockout group (§11.4.6) composites each element against the group's initial
   backdrop, so `groups.rs` makes the element's scratch buffers once for the group and puts each
   back over the rows `blend.rs::knockout_average` reports the element touched, which is the same
-  result as a fresh copy per element (ADR 9024).
+  result as a fresh copy per element (ADR 9024). Every buffer a group keeps while deeper groups
+  draw — its finished buffer, the scratches beside it, a soft mask's halves — is held against one
+  ledger the draw's strips share, and a draw that would hold more than `LIVE_SURFACE_BYTES` at once
+  is refused by name rather than handed to the kernel (`crates/render-cpu/src/live_surfaces.rs`,
+  ADR 9151).
 - `raster`: each layer renders bottom-up into its own premultiplied texture and a child is
   composited onto its parent by a shader, `raster/crates/raster-gpu/src/compose.rs` and
   `raster/crates/raster-gpu/src/shaders/composite.wgsl`; a soft mask is reduced to one channel by
@@ -609,7 +613,8 @@ flowchart TD
 `crates/render-cpu/src/soft_mask.rs`, `crates/pdf-render/src/display_list.rs`,
 `raster/crates/raster-gpu/src/compose.rs`, `raster/crates/raster-gpu/src/shaders/composite.wgsl`,
 `raster/crates/raster-gpu/src/shaders/reduce.wgsl`,
-`crates/pdf-model/src/content/overprint.rs`, ADR 0026 and ADR 0047. Redraw it when a group kind
+`crates/pdf-model/src/content/overprint.rs`, `crates/render-cpu/src/live_surfaces.rs`, ADR 0026,
+ADR 0047 and ADR 9151. Redraw it when a group kind
 changes who owns its buffer, when a third implementation of the blend functions appears, or when the
 page group's handling (§11.4.7) moves.
 

@@ -65,7 +65,10 @@
 //! [`group_blit_demand`] reads the list; it draws nothing. A group's rows come from
 //! [`DisplayList::clip_bounds`], which is "a bound and never an underestimate", and a soft
 //! mask may narrow the band further at draw time — so the demand is an **upper bound** on
-//! what a backend would actually spend. That is the safe direction for a refusal to be
+//! what a backend would actually spend. A group whose elements a backend runs twice — the CPU
+//! lane's §11.4.4 result step under a blend mode of the group's own — has them charged twice,
+//! nested groups included, so a chain of such groups is charged the doubling it costs (ADR 9150).
+//! That is the safe direction for a refusal to be
 //! sized from as long as the *bound* is sized by the same instrument, which is what
 //! [`MAX_GROUP_BLIT_PIXELS`] records: the constant is the census's own maximum with headroom
 //! over it, so a page the census measured as affordable cannot be refused here.
@@ -254,7 +257,26 @@ fn walk<'c>(
                         .saturating_mul(per_element);
                     pixels = pixels.saturating_add(band.saturating_mul(passes));
                 }
-                pixels = pixels.saturating_add(walk(owner, commands, target));
+                // §11.4.4's result step for a non-isolated group composited under a mode of its
+                // own needs Table 140's group alpha beside the group's colour, and `render_cpu`
+                // takes it from a second run of the same elements onto transparency — the whole
+                // list for an ordinary group (`remove_the_backdrop`), each element's object again
+                // for a knockout one (`knockout_on_backdrop`'s `alone`). A second run reaches
+                // every group nested in the elements, which runs its own elements twice in turn,
+                // so a chain of such groups doubles at every level: the elements' demand is
+                // charged once a run, and the result step's own pass over the band beside it
+                // (ADR 9150). A knockout group's shapes are run once, so charging its whole list
+                // twice errs upward, which is the direction a demand may err in.
+                let runs = if !*isolated && *blend != crate::BlendMode::Normal && blending.is_none()
+                {
+                    if !*knockout {
+                        pixels = pixels.saturating_add(band);
+                    }
+                    2
+                } else {
+                    1
+                };
+                pixels = pixels.saturating_add(walk(owner, commands, target).saturating_mul(runs));
                 if let Some(black) = blending.as_deref().and_then(crate::GroupBlending::black) {
                     pixels = pixels.saturating_add(walk(owner, black, target));
                 }
@@ -336,7 +358,9 @@ mod tests {
     }
 
     /// A non-isolated knockout group pays stage b)'s pass over its band once an element, and
-    /// twice an element under a blend mode of its own, beside its one blit (ADR 9024).
+    /// twice an element under a blend mode of its own, beside its one blit (ADR 9024). Under a
+    /// mode of its own its elements are also run a second time for Table 140's group alpha, so
+    /// their own blits are charged twice (ADR 9150).
     #[test]
     fn a_non_isolated_knockout_group_is_charged_a_pass_an_element() {
         for (blend, per_element) in [(BlendMode::Normal, 1), (BlendMode::Multiply, 2)] {
@@ -354,10 +378,10 @@ mod tests {
                 blending: None,
             });
             let whole = u64::from(target.width) * u64::from(target.height);
-            // The group's own blit, a pass per element, and each element's own blit.
+            // The group's own blit, a pass per element, and each element's own blit once a run.
             assert_eq!(
                 group_blit_demand(&list, target),
-                whole + whole * 7 * per_element + whole * 7,
+                whole + whole * 7 * per_element + whole * 7 * per_element,
                 "{blend:?}"
             );
         }
@@ -466,5 +490,49 @@ mod tests {
         .expect("one soft mask is under the table's bound");
         let whole = u64::from(target.width) * u64::from(target.height);
         assert_eq!(group_blit_demand(&list, target), whole);
+    }
+
+    /// `depth` non-isolated groups, each composited under `/Multiply` and nested in the last,
+    /// around nothing: the chain review 2476 C01 states.
+    fn multiply_chain(depth: usize) -> Command {
+        let mut inner = Vec::new();
+        for _ in 0..depth {
+            inner = vec![Command::Group {
+                commands: inner,
+                alpha: 1.0,
+                clip: None,
+                mask: None,
+                blend: BlendMode::Multiply,
+                isolated: false,
+                knockout: false,
+                alpha_is_shape: false,
+                blending: None,
+            }];
+        }
+        inner.pop().expect("a chain of at least one group")
+    }
+
+    /// Each level of the chain is run twice for every run of the level around it, so level `k`
+    /// (the outermost being 1) runs `2^(k-1)` times; each run blits its band once and passes over
+    /// it once more for §11.4.4's result step. Over `n` levels that is `2 × (2^n − 1)` bands.
+    #[test]
+    fn a_chain_of_groups_under_a_mode_of_their_own_is_charged_its_doubling() {
+        let (mut list, target) = a4();
+        list.push(multiply_chain(4));
+        let whole = u64::from(target.width) * u64::from(target.height);
+        assert_eq!(group_blit_demand(&list, target), 2 * 15 * whole);
+    }
+
+    /// The chain at the depth bound, on a 1000 × 1000 target, asks for some 131 G pixels against
+    /// the bound's 34 G, and is refused before anything is drawn.
+    #[test]
+    fn a_chain_at_the_depth_bound_is_refused() {
+        let mut list = DisplayList::new(Size::new(1000.0, 1000.0));
+        list.push(multiply_chain(crate::MAX_GROUP_DEPTH));
+        let target = TargetSpec::for_page(&list, 1.0, 1 << 30).expect("a valid target");
+        assert!(matches!(
+            check_group_blit(&list, target),
+            Err(BackendError::GroupsTooCostly { demanded, .. }) if demanded == 2 * 65_535 * 1_000_000
+        ));
     }
 }

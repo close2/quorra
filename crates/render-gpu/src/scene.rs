@@ -340,7 +340,13 @@ fn zero_length_dashes(
             .map(|extended| bez_path(&extended));
     let source = extended.as_ref().unwrap_or(shape);
     let dashed = kurbo::dash(source.iter(), f64::from(s.dash_phase), &pattern);
-    let split = pdf_render::split_dash_marks(&from_bez_path(dashed), s.cap, width, substitute);
+    let split = pdf_render::split_dash_marks(
+        &from_bez_path(dashed),
+        &s.dash_array,
+        s.cap,
+        width,
+        substitute,
+    );
     dots.extend(split.dots.commands());
     Some((bez_path(&split.stroked), split.coverage))
 }

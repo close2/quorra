@@ -28,6 +28,7 @@ pub mod collapsed;
 pub mod crop;
 pub mod dash_bound;
 pub mod dash_end;
+mod decimal;
 pub mod degenerate;
 pub mod display_list;
 pub mod edge;
@@ -71,7 +72,7 @@ pub use dash_bound::{DashRegion, Dashing, MAX_DASHES, dash_count, dashing, patte
 pub use dash_end::extended_to_a_zero_dash_at_the_end;
 pub use degenerate::{
     DegenerateStroke, ZERO_DASH, dash_mark, dashes_showing_direction, split_dash_marks,
-    split_degenerate, stated_point_mark,
+    split_degenerate, stated_point_mark, zero_dash_length,
 };
 pub use display_list::{
     Clip, ClipId, Command, DisplayList, DisplayListError, GroupBlending, ListPart, Stated,

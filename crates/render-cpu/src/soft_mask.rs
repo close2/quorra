@@ -100,7 +100,8 @@ impl CpuRasterizer {
                 // narrowing saves.
                 let mut own = MaskCache::new(draw, self.anti_alias, masks.budget)
                     .with_reach(Arc::clone(&masks.reach))
-                    .with_composited(Arc::clone(&masks.composited));
+                    .with_composited(Arc::clone(&masks.composited))
+                    .with_live_surfaces(Arc::clone(&masks.live));
                 self.encode(
                     &mut buffer.as_mut(),
                     list,
@@ -124,6 +125,10 @@ impl CpuRasterizer {
             }
             Ok(buffer)
         };
+        // Both halves are held at once, for as long as this evaluation keeps them
+        // (`crate::live_surfaces`).
+        let _halves =
+            Arc::clone(&masks.live).hold(if mask.black.is_some() { 2 } else { 1 }, draw)?;
         let buffer = paint(&mask.commands, masks)?;
         let black = match mask.black.as_ref() {
             Some(half) => Some(paint(&half.commands, masks)?),
