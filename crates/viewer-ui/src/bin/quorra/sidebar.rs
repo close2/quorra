@@ -9,6 +9,7 @@
 use viewer_core::{Answer, Command, Layer, PageTarget, PointerAction, Query};
 use viewer_host::ZoomTravel;
 use viewer_ui::chrome::{Content, Hit};
+use viewer_ui::winit_input::wheel_travel;
 
 use crate::app::{App, at};
 use crate::typing::Typing;
@@ -507,29 +508,6 @@ impl App {
     }
 }
 
-/// What one `winit` wheel event travelled, as the shared row counts it: turned away from the
-/// person positive, a wheel in notches and a touchpad in logical pixels (ADR 2274).
-///
-/// `winit` reports a wheel in lines, which are its notches, and a touchpad in physical pixels,
-/// which the window's `scale` turns into the logical pixels `viewer_host::WheelTravel` counts —
-/// so a notch here moves the page as far as it does in the GTK and Qt windows, and a finger's
-/// travel is the same distance at every scale.
-fn wheel_travel(delta: winit::event::MouseScrollDelta, scale: f32) -> viewer_host::WheelTravel {
-    match delta {
-        winit::event::MouseScrollDelta::LineDelta(x, y) => {
-            viewer_host::WheelTravel::Notches { x, y }
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a scroll delta in pixels, which is tens"
-        )]
-        winit::event::MouseScrollDelta::PixelDelta(position) => viewer_host::WheelTravel::Pixels {
-            x: position.x as f32 / scale,
-            y: position.y as f32 / scale,
-        },
-    }
-}
-
 /// The `/EmbeddedFiles` keys of the rows carrying one of §12.3.6's pictures of an attachment.
 ///
 /// In the order the panel draws them, which is what `Sidebar::visible_previews` indexes into:
@@ -545,56 +523,5 @@ fn preview_keys(rows: &[viewer_host::PanelRow], out: &mut Vec<String>) {
             out.push(name.clone());
         }
         preview_keys(&row.children, out);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use winit::dpi::PhysicalPosition;
-    use winit::event::MouseScrollDelta;
-
-    use super::wheel_travel;
-    use viewer_host::{SCROLL_NOTCH, ZOOM_PIXELS, ZoomTravel};
-
-    /// One notch scrolls the shared distance, at every scale: `viewer_host::SCROLL_NOTCH` logical
-    /// pixels, the row the GTK and Qt windows spend (ADR 2274).
-    #[test]
-    fn a_wheel_notch_scrolls_the_shared_distance() {
-        for scale in [1.0, 2.0] {
-            let travel = wheel_travel(MouseScrollDelta::LineDelta(0.0, -1.0), scale);
-            assert_eq!(travel.distance(), (0.0, -SCROLL_NOTCH));
-        }
-    }
-
-    /// A touchpad's physical pixels are logical ones before they are spent: ninety-six device
-    /// pixels at scale 2 are forty-eight logical ones, one notch's worth.
-    #[test]
-    fn a_touchpads_pixels_are_counted_at_the_windows_scale() {
-        let travel = wheel_travel(
-            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 96.0)),
-            2.0,
-        );
-        assert_eq!(travel.distance(), (0.0, 48.0));
-        assert_eq!(
-            ZoomTravel::of(wheel_travel(
-                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(ZOOM_PIXELS))),
-                1.0
-            )),
-            ZoomTravel::Factor(viewer_core::ZOOM_STEP)
-        );
-    }
-
-    /// An eighth of a notch under Control zooms by an eighth of a step at once, rather than being
-    /// held back and spent as a whole click on the eighth eighth.
-    #[test]
-    fn an_eighth_of_a_notch_under_control_zooms_by_an_eighth_of_a_step() {
-        assert_eq!(
-            ZoomTravel::of(wheel_travel(MouseScrollDelta::LineDelta(0.0, 0.125), 1.0)),
-            ZoomTravel::Factor(viewer_core::ZOOM_STEP.powf(0.125))
-        );
-        assert_eq!(
-            ZoomTravel::of(wheel_travel(MouseScrollDelta::LineDelta(0.0, -3.0), 1.0)),
-            ZoomTravel::Steps(-3)
-        );
     }
 }

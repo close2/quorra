@@ -132,7 +132,10 @@ pub fn wheel_travel(delta: winit::event::MouseScrollDelta, scale: f32) -> viewer
 
 #[cfg(test)]
 mod tests {
-    use super::{held, stated};
+    use super::{held, stated, wheel_travel};
+    use viewer_host::ZoomTravel;
+    use winit::dpi::PhysicalPosition;
+    use winit::event::MouseScrollDelta;
     use winit::keyboard::{Key, NamedKey};
 
     /// Every key the shared table states has a `winit` key in the two `winit` windows.
@@ -241,5 +244,50 @@ mod tests {
     fn a_composed_phrase_turns_no_page() {
         assert_eq!(stated(&Key::Character("ss")), None);
         assert_eq!(stated(&Key::Character("")), None);
+    }
+
+    /// One notch scrolls the shared distance, at every scale: `viewer_host::SCROLL_NOTCH` logical
+    /// pixels, the row the GTK and Qt windows spend (ADR 2274).
+    #[test]
+    fn a_wheel_notch_scrolls_the_shared_distance() {
+        for scale in [1.0, 2.0] {
+            let travel = wheel_travel(MouseScrollDelta::LineDelta(0.0, -1.0), scale);
+            assert_eq!(travel.distance(), (0.0, -viewer_host::SCROLL_NOTCH));
+        }
+    }
+
+    /// A touchpad's physical pixels are logical ones before they are spent: ninety-six device
+    /// pixels at scale 2 are forty-eight logical ones, one notch's worth.
+    #[test]
+    fn a_touchpads_pixels_are_counted_at_the_windows_scale() {
+        let travel = wheel_travel(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 96.0)),
+            2.0,
+        );
+        assert_eq!(travel.distance(), (0.0, 48.0));
+        assert_eq!(
+            ZoomTravel::of(wheel_travel(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                    0.0,
+                    f64::from(viewer_host::ZOOM_PIXELS)
+                )),
+                1.0
+            )),
+            ZoomTravel::Factor(viewer_core::ZOOM_STEP)
+        );
+    }
+
+    /// An eighth of a notch under Control zooms by an eighth of a step at once, rather than being
+    /// held back and spent as a whole click on the eighth eighth.
+    #[test]
+    fn an_eighth_of_a_notch_under_control_zooms_by_an_eighth_of_a_step() {
+        assert_eq!(
+            ZoomTravel::of(wheel_travel(MouseScrollDelta::LineDelta(0.0, 0.125), 1.0)),
+            ZoomTravel::Factor(viewer_core::ZOOM_STEP.powf(0.125))
+        );
+        assert_eq!(
+            ZoomTravel::of(wheel_travel(MouseScrollDelta::LineDelta(0.0, -3.0), 1.0)),
+            ZoomTravel::Steps(-3)
+        );
     }
 }
