@@ -2238,7 +2238,22 @@ pub fn program_stopping_short(
     let Object::Stream(stream) = document.get(at) else {
         return None;
     };
-    let damage = match document.decoded_stream_data_reported(&stream) {
+    program_stream_stopping_short(document, &stream).map(|damage| (key, damage))
+}
+
+/// The damage of a program stream whose decode stops short of the data its filters describe, or
+/// whose check value disowns it: the question [`program_stopping_short`] asks of the stream a
+/// descriptor names, asked of the stream itself.
+///
+/// A program row that judges the bytes a stream holds asks it first, because the bytes such a
+/// decode hands over are the front of a program and not the program (ADR 2619, ADR 2636): a
+/// departure found in them is where the data stops, not a statement the producer made.
+#[must_use]
+pub fn program_stream_stopping_short(
+    document: &Document,
+    stream: &pdf_syntax::Stream,
+) -> Option<pdf_syntax::filter::Damage> {
+    let damage = match document.decoded_stream_data_reported(stream) {
         Ok(decoded) => decoded.damage?,
         Err(pdf_syntax::StreamRefusal::Filter {
             why: pdf_syntax::filter::FilterRefusal::Corrupt,
@@ -2247,7 +2262,7 @@ pub fn program_stopping_short(
         Err(_) => return None,
     };
     (damage.stops_short() || matches!(damage, pdf_syntax::filter::Damage::CheckValue))
-        .then_some((key, damage))
+        .then_some(damage)
 }
 
 /// The descriptor key of a rendered font's embedded program that decodes whole and is not a

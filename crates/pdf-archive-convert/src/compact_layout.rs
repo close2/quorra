@@ -9,7 +9,15 @@
 //!
 //! - **A program the conversion files under another format** (`super::font_files`: an `OpenType`
 //!   or `TrueType` program a producer filed as `Type1C`, which is what a header stating major
-//!   version 0 or 79 is) is no bare CFF program in the output, and the row does not reach it.
+//!   version 0 or 79 is) is no bare CFF program in the output, and the row does not reach it;
+//!   nor is **one the embedding drops for a face** (`super::fonts`: a program the file holds only
+//!   the front of, or one this reader does not parse, ADR 2636), which no descriptor of the output
+//!   names (ADR 7557).
+//! - **A program of the source's whose stream decodes only in part** — the data stops before its
+//!   filter's end-of-data, or its check value disowns the bytes — and that no face replaces is
+//!   refused as that: the bytes judged are the front of a program, so the departure is where they
+//!   stop rather than a value its producer stated, and what the rest held no byte of the file
+//!   states (`pdf_archive::program_stream_stopping_short`).
 //! - **A program the metrics route restates** (`Metrics::at`: its advances restated in the
 //!   bytes as read) is judged as that route writes it, and so is each copy it writes at a number
 //!   of its own (`Metrics::written`). Otherwise a program the embedding writes again
@@ -63,6 +71,17 @@ const NOT_FOLLOWED: &str = "an embedded CFF program departs from the layout Adob
      stated in the file, so choosing a value would be this converter's decision rather than its \
      producer's";
 
+/// Why a program whose stream decodes only in part is not restated: what it holds is the front of
+/// a program, and the departure the judge names in it is where the data stops.
+const DECODED_IN_PART: &str = "an embedded CFF program departs from the layout Adobe Technical \
+     Note #5176 gives it, and its stream's data decodes only in part: it stops before its \
+     filter's end-of-data, or its check value disowns the bytes (ISO 32000-2 section 7.4). The \
+     bytes judged are the front of a program, so the departure is where they stop rather than a \
+     value its producer stated, and what the rest of the program held no byte of the file states. \
+     Where a page draws the font and a face is embedded in its place \
+     (fonts/font-programs-embedded), this requirement does not reach the program; here none is, \
+     and writing the front alone would state a program its producer never wrote";
+
 /// Why a program that would be restated is not: a stream not of its own, or not decoded here.
 const NOT_READ: &str = "an embedded CFF program departs from the layout Adobe Technical Note \
      #5176 gives it, and this conversion restates such a program only where it is a stream of its \
@@ -81,8 +100,9 @@ pub(super) struct Followed {
 /// # Errors
 ///
 /// [`NOT_FOLLOWED`] with the departure as its cause where a program departs otherwise than the
-/// two restatements repair; [`NOT_READ`] where a program is not a stream of its own, does not
-/// decode, or does not draw as it did. A requirement half answered is a requirement refused.
+/// two restatements repair; [`DECODED_IN_PART`] where the source's program it would judge decodes
+/// only in part; [`NOT_READ`] where a program is not a stream of its own, does not decode, or does
+/// not draw as it did. A requirement half answered is a requirement refused.
 pub(super) fn followed(
     document: &Document,
     input: &pdf_archive::Report,
@@ -98,11 +118,20 @@ pub(super) fn followed(
     }
     let mut followed = Followed::default();
     for id in named {
-        if refiled.is_some_and(|refiled| filed_otherwise(refiled, id)) {
+        if refiled.is_some_and(|refiled| filed_otherwise(refiled, id))
+            || substitutes.is_some_and(|substitutes| substitutes.dropped.contains(&id))
+        {
             continue;
         }
         let restated_metrics = metrics.and_then(|metrics| metrics.at.get(&id));
         let embedded = substitutes.and_then(|substitutes| substitutes.written.get(&id));
+        let from_source = restated_metrics.is_some() || embedded.is_none();
+        if from_source
+            && let Object::Stream(source) = document.get(id)
+            && pdf_archive::program_stream_stopping_short(document, &source).is_some()
+        {
+            return Err(Because::NotBuiltYet(DECODED_IN_PART));
+        }
         let stream = match restated_metrics.or(embedded) {
             Some(Object::Stream(stream)) => stream.clone(),
             Some(_) => return Err(unread),
@@ -111,8 +140,7 @@ pub(super) fn followed(
                 _ => return Err(unread),
             },
         };
-        let source_bytes = restated_metrics.is_some() || embedded.is_none();
-        if let Some(written) = restated(document, &stream, source_bytes)? {
+        if let Some(written) = restated(document, &stream, from_source)? {
             followed.programs.insert(id, written);
         }
     }

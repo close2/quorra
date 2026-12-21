@@ -80,7 +80,8 @@ pub use crate::table::fonts::{
     direct_cid_fonts_stating_a_cid_to_gid_map_not_permitted,
     direct_cid_fonts_stating_no_cid_to_gid_map, direct_fonts_stating_no_font_type,
     fonts_naming_an_undefined_cmap, owes_a_cid_to_gid_map, program_read_repaired,
-    program_stopping_short, program_unparsed, table_124_rows, type3_encoding,
+    program_stopping_short, program_stream_stopping_short, program_unparsed, table_124_rows,
+    type3_encoding,
 };
 pub use crate::table::graphics::{
     Beside, CmykProfileUse, IccTagShortfall, cmyk_profile_uses, icc_profile_component_count,

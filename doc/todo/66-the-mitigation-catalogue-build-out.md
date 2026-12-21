@@ -196,7 +196,9 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   `fonts/compact-font-programs-follow-their-format` are **built** wherever both texts, or the two
   notes, derive the value and every glyph draws as it drew, `maxp`'s `numGlyphs` above the glyphs
   `loca` and `hmtx` both hold among them (ADR 9222). What stays refused is a program whose bytes
-  state no value the format reads, each by name (ADR 9223).
+  state no value the format reads, each by name (ADR 9223). A program whose stream decodes only in
+  part is not judged as its producer's layout: where a face replaces it the rows do not reach it,
+  and otherwise it is refused naming the damage (ADR 9270).
   `fonts/cid-to-gid-map-only-on-embedded-type2` removes the map wherever the `CIDFont` is written,
   directly in its Type 0 font's `/DescendantFonts` included (ADR 9224).
 - **Fonts, the supply this tree describes**: `--font <base-font>=<path>` is **built** (ADR 1209),

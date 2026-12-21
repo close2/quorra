@@ -13,6 +13,11 @@
 //!   an sfnt filed as a bare CFF), and **one the embedding drops for a face** (`super::fonts`: a
 //!   program the file holds only the front of, ADR 2636), is no sfnt program in the output, and
 //!   the row does not reach it.
+//! - **A program of the source's whose stream decodes only in part** — the data stops before its
+//!   filter's end-of-data, or its check value disowns the bytes — and that no face replaces is
+//!   refused as that: the bytes judged are the front of a program, so the departure is where they
+//!   stop rather than a value its producer stated, and what the rest held no byte of the file
+//!   states (`pdf_archive::program_stream_stopping_short`).
 //! - **What is written at the object is judged**: the metrics route's program with its advances
 //!   restated where it restates one, else the refiling's face, else the embedding's, else the
 //!   source's. The metrics route's copies, written at numbers of their own for a font whose
@@ -113,6 +118,18 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so choosing another would be \
      this converter's decision rather than its producer's";
 
+/// Why a program whose stream decodes only in part is not restated: what it holds is the front of
+/// a program, and the departure the judge names in it is where the data stops.
+const DECODED_IN_PART: &str = "an embedded TrueType or OpenType program departs from the sfnt \
+     format the TrueType Reference Manual and the OpenType specification give it, and its \
+     stream's data decodes only in part: it stops before its filter's end-of-data, or its check \
+     value disowns the bytes (ISO 32000-2 section 7.4). The bytes judged are the front of a \
+     program, so the departure is where they stop rather than a value its producer stated, and \
+     what the rest of the program held no byte of the file states. Where a page draws the font \
+     and a face is embedded in its place (fonts/font-programs-embedded), this requirement does \
+     not reach the program; here none is, and writing the front alone would state a program its \
+     producer never wrote";
+
 /// Why a program that would be restated is not: a stream not of its own, or not decoded here.
 const NOT_READ: &str = "an embedded TrueType or OpenType program departs from the font \
      directory the TrueType Reference Manual and the OpenType specification give it, and this \
@@ -143,8 +160,9 @@ impl Followed {
 /// # Errors
 ///
 /// [`NOT_FOLLOWED`] with the departure as its cause where a program departs otherwise than the
-/// directory's restatement repairs; [`NOT_READ`] where a program is not a stream of its own or
-/// does not decode. A requirement half answered is a requirement refused.
+/// directory's restatement repairs; [`DECODED_IN_PART`] where the source's program it would judge
+/// decodes only in part; [`NOT_READ`] where a program is not a stream of its own or does not
+/// decode. A requirement half answered is a requirement refused.
 pub(super) fn followed(
     document: &Document,
     input: &pdf_archive::Report,
@@ -178,6 +196,14 @@ pub(super) fn followed(
                 _ => return Err(unread),
             },
         };
+        let from_source =
+            written.is_none() || metrics.is_some_and(|metrics| metrics.at.contains_key(&id));
+        if from_source
+            && let Object::Stream(source) = document.get(id)
+            && pdf_archive::program_stream_stopping_short(document, &source).is_some()
+        {
+            return Err(Because::NotBuiltYet(DECODED_IN_PART));
+        }
         if let Some((restated, unheld)) = restated(document, &stream, unconsulted.contains(&id))? {
             followed.programs.insert(id, restated);
             if unheld {

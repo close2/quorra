@@ -15,7 +15,7 @@ use pdf_syntax::{Document, Limits, Object};
 
 use super::{
     Authorisations, Conforming, Decision, Level, Rewrite, Target, Verdict, conversion, convert,
-    decision, holds, stream,
+    decision, holds, stream, the_face_losses_authorised,
 };
 
 const ROW: &str = "fonts/compact-font-programs-follow-their-format";
@@ -183,6 +183,107 @@ fn a_real_the_format_does_not_end_is_refused_by_its_section() {
         .cause()
         .map_or_else(String::new, ToString::to_string);
     assert!(cause.contains("section 4"), "{cause}");
+}
+
+/// [`FACE`] with `BlueScale`'s real left without its ending nibble, a departure Technical Note
+/// #5176 section 4 gives no restatement, inside RFC 1950 framing whose Adler-32 disowns it: the
+/// decode reaches its end-of-data and the check value says the bytes are not the ones compressed.
+fn a_disowned_departing_program() -> Vec<u8> {
+    let mut face = face_with(&STEMS);
+    let real = face
+        .windows(5)
+        .position(|window| window == [0x1e, 0xa0, 0x39, 0x63, 0xff])
+        .expect("BlueScale's real");
+    *face
+        .get_mut(real.saturating_add(4))
+        .expect("the real's last byte") = 0x99;
+    let mut zlib = super::cut_program::zlib_stored(&face);
+    *zlib.last_mut().expect("the Adler-32's last byte") ^= 0xFF;
+    zlib
+}
+
+/// A page whose font `F1` files `zlib` under `FlateDecode` as its `/FontFile3`, showing `AB` in
+/// it where `shown`, and otherwise selecting it and showing nothing.
+fn a_page_filing(zlib: &[u8], shown: bool) -> Vec<u8> {
+    let contents: &[u8] = if shown {
+        b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (AB) Tj ET"
+    } else {
+        b"BT /F1 12 Tf ET"
+    };
+    Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((String::new(), contents.to_vec())),
+        objects: vec![
+            format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /ChromSerifOTF /FirstChar 1 \
+                 /LastChar 66 /Widths [{}] /FontDescriptor 7 0 R /Encoding \
+                 /WinAnsiEncoding >>",
+                vec!["500"; 66].join(" ")
+            ),
+            "<< /Type /FontDescriptor /FontName /ChromSerifOTF /Flags 34 /FontBBox [-200 -300 \
+             1200 900] /ItalicAngle 0 /Ascent 900 /Descent -250 /CapHeight 700 /StemV 80 \
+             /FontFile3 8 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![stream(
+            &format!(
+                "/Subtype /Type1C /Filter /FlateDecode /Length {}",
+                zlib.len()
+            ),
+            zlib,
+        )],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+#[test]
+fn a_program_a_face_replaces_is_not_judged_in_its_place() {
+    // A program whose check value disowns its bytes is not one the file holds (ADR 2636), so the
+    // embedding drops it and writes a face under the font's names; no descriptor of the output
+    // names the dropped stream (ADR 7557), so its departure is not this requirement's to refuse.
+    let source = a_page_filing(&a_disowned_departing_program(), true);
+    let target = Target::Two(Level::B);
+    assert!(
+        holds(&source, target)
+            .failures()
+            .any(|judgement| judgement.id == ROW)
+    );
+    let (report, output) = convert(&source, target, the_face_losses_authorised());
+    assert!(
+        !matches!(decision(&report, ROW), Decision::Refused(_)),
+        "{:?}",
+        decision(&report, ROW)
+    );
+    let output = output.unwrap_or_else(|| {
+        panic!(
+            "{:?}\n{:?}",
+            conversion(&report).achieved,
+            report.report.refused
+        )
+    });
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+}
+
+#[test]
+fn a_program_decoded_only_in_part_that_no_face_replaces_is_refused_as_that() {
+    // The same stream in a font the page selects and never shows: no face takes its place, and the
+    // departure the judge finds is in bytes the stream's own check value disowns, so the refusal
+    // names the damage rather than the byte as the producer's departure.
+    let source = a_page_filing(&a_disowned_departing_program(), false);
+    let (report, output) = convert(&source, Target::Two(Level::B), the_face_losses_authorised());
+    assert!(output.is_none(), "refused");
+    let Decision::Refused(because) = decision(&report, ROW) else {
+        panic!("{:?}", decision(&report, ROW));
+    };
+    assert!(
+        because.sentence().contains("decodes only in part"),
+        "{because:?}"
+    );
+    assert!(because.cause().is_none(), "{because:?}");
 }
 
 /// A name-keyed program in Technical Note #5176's layout whose glyphs are `glyphs`, under the
