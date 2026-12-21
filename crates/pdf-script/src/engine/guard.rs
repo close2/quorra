@@ -459,7 +459,7 @@ fn guard(
         PropertyKey::String(name) => name.clone(),
         PropertyKey::Symbol(_) | PropertyKey::Index(_) => JsString::from(""),
     };
-    let counted = nests(measure, &name.to_std_string_lossy());
+    let counted = nests(measure, &name);
     let guarded = FunctionObjectBuilder::new(
         context.realm(),
         NativeFunction::from_copy_closure_with_captures(
@@ -509,8 +509,18 @@ fn guard(
 /// Whether the guard of the built-in `name` counts how deep its calls nest: `join` and
 /// `toLocaleString`, each of which converts an array element by calling the element's own. An
 /// array's `toString` calls `join` and is counted there.
-fn nests(measure: Measure, name: &str) -> bool {
-    measure == Measure::Joined && matches!(name, "join" | "toLocaleString")
+///
+/// The name is made text only behind the measure, so three of the realm's forty-odd guards pay for
+/// it: made for every guard, the conversion cost the script stage's first run on `opt_demo.pdf`
+/// 14.6 thousand instructions, 1474.3 thousand against 1459.7 with it made here, and the
+/// `launch_path` band ends at 1464 (ADR 9456). The comparison stays a Rust string's, which is
+/// exact; Boa's own `JsStr == str` does not compare lengths on a two-byte string.
+fn nests(measure: Measure, name: &JsString) -> bool {
+    measure == Measure::Joined
+        && matches!(
+            name.to_std_string_lossy().as_str(),
+            "join" | "toLocaleString"
+        )
 }
 
 /// Ends one counted `join` or `toLocaleString` call.

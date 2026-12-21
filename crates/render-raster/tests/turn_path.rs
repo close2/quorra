@@ -53,10 +53,12 @@
 //!   against the row's `<figure>_lowest_ms` where the row states one ([`band_for`], ADR 2402).
 //!   Where no device publishes the table the header line says so and every figure is judged as
 //!   before.
-//! - **Judged only under the profile the bands state**, pinned, with at least one fit child per
-//!   row. Anything else prints every figure and says why it judged none of them — the run is then
-//!   a measurement, not a verdict, and says so rather than passing or failing on a machine nobody
-//!   measured.
+//! - **Run only under the profile the bands state, and refused under any other** (ADR 9455): the
+//!   witness below is part of the claim, and a test binary of another profile finds the sandbox's
+//!   worker in that profile's directory, where nothing rebuilt it, so even a count moves. Judged
+//!   pinned, with at least one fit child per row. A run with no fit child prints every figure and
+//!   says why it judged none of them — the run is then a measurement, not a verdict, and says so
+//!   rather than passing or failing on a machine nobody measured.
 //! - **Each row carries a witness that cannot move with the machine**: the page's command count.
 //!   A page that now draws a different list is a different measurement, and the run fails on it
 //!   whatever the clock says, so that a band is never silently held by a page drawing less.
@@ -711,6 +713,25 @@ fn load_average() -> f64 {
         .unwrap_or(f64::INFINITY)
 }
 
+/// Fails the gate before it starts a child when this binary was built under `profile` and the
+/// bands are a claim about `stated` (ADR 9455).
+///
+/// A refusal rather than a run that prints and judges nothing, because the witness is judged
+/// under every profile and is not profile-free: a test binary finds the sandbox's worker beside
+/// itself, in its own profile's directory, and `cargo test` builds no other package's binary, so a
+/// `debug/` worker from an older tree refuses every confined decode and the page draws fewer
+/// commands. Under `test` the witnesses of `issue12841_reduced`, `22060_A1_01_Plans`, `issue13931`,
+/// `issue14415` and the shared-resources page moved for that reason alone.
+fn refuse_another_profile(profile: &str, stated: &str) {
+    assert!(
+        profile == stated,
+        "turn path: REFUSED — this binary was built under `{profile}`, and every band and witness \
+         in doc/checks/turn-path.toml is a claim about `{stated}`; run it as \
+         `cargo test --profile {stated} -p render-raster --test turn_path -- --ignored \
+         --nocapture` (ADR 9455)"
+    );
+}
+
 /// The cargo profile this binary was built under, by `pdf_sandbox::beside`'s reading of both of
 /// Cargo's layouts for a test executable (ADR 2914).
 fn profile_of_this_binary() -> String {
@@ -1012,20 +1033,15 @@ fn the_turn_path_stays_inside_its_bands() {
     println!("turn path: clock bands from {}", bands.said);
     let check = parse(&bands.text);
     assert!(!check.pages.is_empty(), "the check file names no page");
+    // Before the counted half as well: a witness count is the release program's (ADRs 9415, 9455).
+    let profile = profile_of_this_binary();
+    refuse_another_profile(&profile, &check.profile);
     if std::env::var_os(CLOCK_FIGURES).is_none() {
         count_the_witnesses(&check);
         return;
     }
-    let profile = profile_of_this_binary();
     let pinning = performance_cores();
     let load_limit = load_ceiling();
-    let mut declined: Vec<String> = Vec::new();
-    if profile != check.profile {
-        declined.push(format!(
-            "built under `{profile}`, and the bands are a claim about `{}`",
-            check.profile
-        ));
-    }
     let device = device_busy().map_or_else(
         || "unread on this machine, so a child is judged on the processor's figures".to_owned(),
         |busy| format!("{busy:.0}% now"),
@@ -1067,7 +1083,7 @@ fn the_turn_path_stays_inside_its_bands() {
             continue;
         }
         let taken = take(row, &check, pinning.as_ref(), load_limit);
-        tally.row(row, &taken, &declined);
+        tally.row(row, &taken);
     }
     println!(
         "{} figures banded, {} judged, {} outside; {} page(s) absent",
@@ -1089,13 +1105,9 @@ fn the_turn_path_stays_inside_its_bands() {
         not_judged::fail(
             "turn path",
             &format!(
-                "0 of {} banded figures judged: {}",
-                tally.banded,
-                if declined.is_empty() {
-                    "no child of any row was fit, and each row's line above says why".to_owned()
-                } else {
-                    declined.join("; ")
-                }
+                "0 of {} banded figures judged: no child of any row was fit, and each row's line \
+                 above says why",
+                tally.banded
             ),
         );
     }
@@ -1180,25 +1192,17 @@ struct Tally {
 }
 
 impl Tally {
-    /// Prints and judges one row's three figures and its witness; `declined` is why the run
-    /// judges nothing, where it judges nothing.
-    fn row(&mut self, row: &Row, taken: &Taken, declined: &[String]) {
+    /// Prints and judges one row's three figures and its witness.
+    fn row(&mut self, row: &Row, taken: &Taken) {
         let commands = taken.commands.unwrap_or(0.0);
         self.failures.extend(witness_moved(row, commands));
         let name = std::path::Path::new(&row.path).file_name().map_or_else(
             || row.path.clone(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let why = if declined.is_empty() {
-            taken.unfit.join("; ")
-        } else {
-            declined.join("; ")
-        };
+        let why = taken.unfit.join("; ");
         let best = taken.best.as_ref();
-        let judged = |of: fn(&Figures) -> Figure| {
-            best.map(|(figures, _)| of(figures))
-                .filter(|_| declined.is_empty())
-        };
+        let judged = |of: fn(&Figures) -> Figure| best.map(|(figures, _)| of(figures));
         let any = |of: fn(&Figures) -> Figure| taken.any.as_ref().map(of);
         self.figure(
             (&name, row.page, "turn"),

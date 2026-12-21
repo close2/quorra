@@ -118,10 +118,12 @@
 //!   would not belong in this group, because most of that figure is the driver's shared objects
 //!   (ADR 0910) — see
 //!   [`anonymous_high_water_mib`] and [`Judged::steady`].
-//! - **The profile is checked.** `[profile.gates]` costs `Document::open` 4.06% to 12.30% against
-//!   `[profile.release]` (`Cargo.toml`'s own table, ADR 0666), which is larger than the band; a
-//!   launch number is a claim about the program a person runs, so this judges under `release`
-//!   and prints-without-judging under anything else.
+//! - **The profile is checked, and another one is refused** (ADR 9455). `[profile.gates]` costs
+//!   `Document::open` 4.06% to 12.30% against `[profile.release]` (`Cargo.toml`'s own table, ADR
+//!   0666), which is larger than the band, and an instruction count moves with the optimiser as
+//!   much as a clock does; a launch number is a claim about the program a person runs, so this
+//!   runs under the check file's profile and fails before it measures under any other — the
+//!   counted rows included, which no other condition stops being judged.
 //!
 //! # Running it
 //!
@@ -3467,9 +3469,28 @@ fn cache_directory() -> Option<PathBuf> {
     Some(directory)
 }
 
+/// Fails the gate before it measures anything when this binary was built under `profile` and the
+/// bands are a claim about `stated` (ADR 9455).
+///
+/// A refusal rather than a printed note, because the counted rows are judged under any load, and
+/// nothing else stopped them being judged under any profile: a `cargo test` without `--release`
+/// would hold a program nobody runs to bands taken on the one a person runs. An instruction count
+/// is the compiled program's, and the optimiser is the larger part of what a profile changes
+/// ([`profile_of_this_binary`]); the three programs the gate starts are found in this profile's
+/// directory as well, where `cargo test` rebuilds none of them.
+fn refuse_another_profile(profile: &str, stated: &str) {
+    assert!(
+        profile == stated,
+        "launch-path: REFUSED — this binary was built under `{profile}`, and every band in \
+         doc/checks/launch-path.toml, counted or clock, is a claim about `{stated}`; run it as \
+         `cargo test --profile {stated} -p viewer-ui --test launch_path -- --ignored \
+         --nocapture` (ADR 9455)"
+    );
+}
+
 /// Which cargo profile this binary was built with, from the directory it sits in.
 ///
-/// Derived rather than assumed, and it decides whether anything is judged: `[profile.gates]`
+/// Derived rather than assumed, and it decides whether the gate runs at all: `[profile.gates]`
 /// costs `Document::open` between 4.06% and 12.30% against `[profile.release]` (`Cargo.toml`),
 /// which is wider than these bands, so a figure taken under the wrong profile is a figure about
 /// a program nobody runs. The directory is `pdf_sandbox::beside`'s, which reads both of Cargo's
@@ -3785,7 +3806,7 @@ struct Judged {
 /// says nothing about the disk.
 #[derive(Clone, Copy)]
 enum Declined {
-    /// The whole run declined — a profile, a sample override, or the headline probe.
+    /// The whole run declined — a sample override, or the headline probe.
     TheRun,
     /// The machine was above [`the_load_ceiling`] for every attempt this figure was given.
     TheLoad,
@@ -3993,6 +4014,8 @@ fn the_launch_path_stays_inside_its_bands() {
         Ok(check) => check,
         Err(complaint) => panic!("{}: {complaint}", file.display()),
     };
+    let profile = profile_of_this_binary();
+    refuse_another_profile(&profile, &check.profile);
 
     let clocks = clocks_are_wanted();
     let (samples, sampling_is_the_file_s) = match std::env::var(SAMPLE_OVERRIDE) {
@@ -4005,7 +4028,6 @@ fn the_launch_path_stays_inside_its_bands() {
     // One sample is enough for a figure a machine cannot move, and nine is what a claim about a
     // machine costs.
     let samples = if clocks { samples } else { 1 };
-    let profile = profile_of_this_binary();
     println!(
         "launch-path: bands taken on {} under `{}`",
         check.machine, check.profile
@@ -4106,8 +4128,7 @@ fn the_launch_path_stays_inside_its_bands() {
         false
     };
 
-    let judging =
-        clocks && machine_is_the_machine && sampling_is_the_file_s && profile == check.profile;
+    let judging = clocks && machine_is_the_machine && sampling_is_the_file_s;
     if std::env::var_os(XFA_READ).is_some() {
         println!(
             "launch-path: NOT JUDGED, any figure — {XFA_READ} is set, so every first-page child \
@@ -4118,12 +4139,7 @@ fn the_launch_path_stays_inside_its_bands() {
     if clocks && !judging {
         println!(
             "launch-path: NOT JUDGED — {}",
-            if !sampling_is_the_file_s {
-                "the sample count was overridden, and a minimum of n is not a minimum of five"
-                    .to_owned()
-            } else if profile != check.profile {
-                "this build's profile is not the one the bands are a claim about".to_owned()
-            } else {
+            if sampling_is_the_file_s {
                 // **The load is named here too, because it is what made the probe fail.** A run
                 // told only that its calibration is out of band has been handed the symptom; the
                 // load average is the one reading that says whether to look at the machine or at
@@ -4139,6 +4155,9 @@ fn the_launch_path_stays_inside_its_bands() {
                           the bands were taken on"
                         .to_owned(),
                 }
+            } else {
+                "the sample count was overridden, and a minimum of n is not a minimum of five"
+                    .to_owned()
             }
         );
     }

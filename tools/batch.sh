@@ -431,7 +431,7 @@ gates() {
     run t2-transform-gate cargo test --profile gates -p quorra-transform --test gate -- --ignored --nocapture
     run t2-on_disk        cargo test --profile gates -p pdf-syntax --test on_disk -- --ignored --nocapture
     # `release`, not `gates`: the bands in `doc/checks/turn-path.toml` are a claim about the
-    # profile a person runs, and the gate prints without judging under any other (ADR 1513).
+    # profile a person runs, and the gate refuses to run under any other (ADRs 1513, 9455).
     run t2-turn_path      env "${turn_clocks[@]}" \
         cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
     # Principle 2's launch path: `--release` for the reason `turn_path` is, its counted figures
