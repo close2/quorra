@@ -1242,3 +1242,102 @@ fn a_note_whose_text_a_person_removed_is_written_with_an_appearance_that_draws_n
         String::from_utf8_lossy(&content)
     );
 }
+
+/// One instant, for [`what_a_person_made_says_when_it_was_made_and_what_it_is_called`].
+fn at(day: u8) -> pdf_syntax::Date {
+    pdf_syntax::Date {
+        year: 2026,
+        month: 12,
+        day,
+        hour: 9,
+        minute: 30,
+        second: 0,
+        offset: Some(0),
+    }
+}
+
+/// Table 172's `/CreationDate`, "\[t]he date and time (7.9.4, "Dates") when the annotation was
+/// created", and Table 166's `/NM`, "\[t]he annotation name, a text string uniquely identifying it
+/// among all the annotations on its page", on each annotation a person makes: a highlight, a free
+/// text box and a file put on the page. The creation date is the instant the host stated for the
+/// save, which is the `/M` written beside it; a later session that retypes the box moves `/M` and
+/// leaves `/CreationDate` as it was (ADR 9376). Table 167's `Print` bit is on the file's icon as on
+/// the other two (ADR 9377).
+#[test]
+fn what_a_person_made_says_when_it_was_made_and_what_it_is_called() {
+    let document = Document::open(one_empty_page()).expect("the fixture opens");
+    let page = pdf_model::Pages::new(&document)
+        .get(0)
+        .expect("page one")
+        .id
+        .expect("a page reached through the tree is an object");
+    let mut view = ViewState::of(&document);
+    view.set_modification_time(Some(at(21)));
+    let highlight = view
+        .add_markup(
+            &document,
+            page,
+            pdf_model::view::Markup::Highlight,
+            [1.0, 1.0, 0.0],
+            &[[10.0, 90.0, 100.0, 90.0, 10.0, 80.0, 100.0, 80.0]],
+        )
+        .expect("one quadrilateral is something to mark up");
+    let note = view
+        .add_free_text(
+            &document,
+            page,
+            [20.0, 20.0, 180.0, 60.0],
+            "Made",
+            [0.0, 0.0, 0.0],
+        )
+        .expect("a rectangle with area is something to write in");
+    view.attach(
+        &document,
+        pdf_model::view::Filing {
+            bytes: pdf_model::attachment::filing::Payload::new(b"a,b".to_vec()),
+            name: "data.csv".to_owned(),
+            description: None,
+            media_type: None,
+            home: pdf_model::view::FilingHome::Page {
+                page,
+                rect: [150.0, 70.0, 170.0, 90.0],
+            },
+        },
+    )
+    .expect("nothing is filed under the name");
+    let file = view
+        .attached()
+        .first()
+        .and_then(|filed| filed.annotation)
+        .expect("a page home is an annotation");
+    let written = view.save(&document).expect("it can be written").bytes;
+    let saved = Document::open(written).expect("what was written can be read");
+    let text = |document: &Document, annotation, key| {
+        entry(document, annotation, key)
+            .as_string()
+            .map(pdf_syntax::text_string)
+    };
+    let made = Some("D:20261221093000Z00'00".to_owned());
+    let mut names = Vec::new();
+    for annotation in [highlight, note, file] {
+        assert_eq!(text(&saved, annotation, "CreationDate"), made);
+        assert_eq!(text(&saved, annotation, "M"), made);
+        names.push(text(&saved, annotation, "NM").expect("a name"));
+    }
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 3, "each name is its own: {names:?}");
+    assert_eq!(entry(&saved, file, "F"), Object::Integer(4));
+
+    let mut later = ViewState::of(&saved);
+    later.set_modification_time(Some(at(22)));
+    assert!(later.set_free_text(&saved, note, "Changed"));
+    let rewritten = later.save(&saved).expect("it can be written again").bytes;
+    let reopened = Document::open(rewritten).expect("what was written can be read");
+    assert_eq!(text(&reopened, note, "CreationDate"), made);
+    assert_eq!(
+        text(&reopened, note, "M"),
+        Some("D:20261222093000Z00'00".to_owned())
+    );
+    assert_eq!(text(&reopened, note, "NM"), text(&saved, note, "NM"));
+}

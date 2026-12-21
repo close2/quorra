@@ -414,6 +414,24 @@ fn text_rise_is_not_scaled_by_the_font_size() {
 /// immediately afterwards, and Table 106 makes a `Tm` replace what the `Q` put back. So a
 /// synthetic pair is what discriminates. ADR 0548. Both streams below show three glyphs; they
 /// differ by one `q` … `Q`.
+/// The same addition read for its words "within a text object": a `Q` puts back the matrices only
+/// of the text object its `q` ran in. A `Q` that pops a state saved outside any text object leaves
+/// the object in progress where its `Td` put it, and one that pops a state saved in an earlier
+/// text object does not carry that object's matrices into this one, which §9.4.1 forbids: "they
+/// shall not persist from one text object to the next". Both streams break §8.4.2's nesting, so
+/// which matrices survive is the repair's choice, and the one taken keeps the object in progress
+/// (ADR 9378).
+#[test]
+fn a_q_restores_the_text_matrices_only_of_the_text_object_that_saved_them() {
+    let near = |placed: &[(f32, f32)], at: (f32, f32)| {
+        placed.len() == 1 && (placed[0].0 - at.0).abs() < 0.01 && (placed[0].1 - at.1).abs() < 0.01
+    };
+    let saved_outside = placements("/F1 10 Tf q BT 50 50 Td Q (A) Tj ET");
+    assert!(near(&saved_outside, (50.0, 50.0)), "{saved_outside:?}");
+    let saved_earlier = placements("BT /F1 10 Tf 50 50 Td q ET BT Q (A) Tj ET");
+    assert!(near(&saved_earlier, (0.0, 0.0)), "{saved_earlier:?}");
+}
+
 #[test]
 fn q_and_q_save_the_text_matrices_inside_a_text_object() {
     // Without the save: the `Td` inside moves the line, and the third glyph follows the second

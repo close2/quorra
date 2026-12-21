@@ -2436,7 +2436,6 @@ fn plan_destination_renames(documents: &[Document], contributing: &[usize]) -> R
     (renames, reported)
 }
 
-/// The signature fields whose `/V` does not cross, per document ([`crate::signatures`]).
 /// Per document, the form fields the output's pages show (`doc/questions/A1227`, ADR 4023).
 fn plan_forms(
     documents: &[Document],
@@ -2458,6 +2457,7 @@ fn plan_forms(
         .collect()
 }
 
+/// The signature fields whose `/V` does not cross, per document ([`crate::signatures`]).
 fn plan_unsigned(documents: &[Document]) -> Vec<Unsigning> {
     documents.iter().map(Unsigning::of).collect()
 }

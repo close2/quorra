@@ -622,7 +622,8 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    password field's value is not written at all, and the person is told (`Written::withheld`).
    The walk follows the one field typed into; the same update also carries, through their own
    writers in `writing.rs`, every annotation a person or an import added (`write_additions`, the
-   host's `/M` only on what a person made or retyped, ADR 7989), a free text note
+   host's `/M` only on what a person made or retyped, ADR 7989, and on what a person made a
+   `/CreationDate` at the same instant and an `/NM` of its own, ADR 9376), a free text note
    of the file's own that a person retyped (`write_retypings`), every annotation a person moved,
    resized or deleted, or an import replaced under its Table 166 `/NM` (ADR 8357)
    (`write_rearrangements`: the annotation again under its own number, or the

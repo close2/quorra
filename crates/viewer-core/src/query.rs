@@ -313,7 +313,8 @@ pub enum Query<'a> {
         /// The other end. Either order: what is covered is between them.
         to: usize,
     },
-    /// §12.5.6.6: the free text annotation a person added at a point, and what it says now.
+    /// §12.5.6.6: the free text annotation at a point, and what it says now — one a person added
+    /// or one the file itself states.
     ///
     /// **The way in to typing on this subtype**, and it is the counterpart of [`Query::FieldAt`]
     /// rather than a second one of it: that question answers with §12.7.4.2's qualified name,

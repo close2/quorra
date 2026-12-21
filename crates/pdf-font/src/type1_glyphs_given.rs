@@ -677,7 +677,9 @@ impl Stored {
 /// The decrypted `eexec` section of `data`, its four leading bytes dropped (Adobe Type 1 Font
 /// Format section 7.2), read as `read-fonts` reads it.
 fn eexec_plain(data: &[u8]) -> Option<Vec<u8>> {
-    let cipher = if data.starts_with(&[0x80, 0x01]) {
+    // Borrowed where the section is binary and in one piece, which is how a PDF embeds it
+    // (Table 125's `FontFile`): a copy made only to be read once is what this avoids (ADR 9375).
+    let cipher: std::borrow::Cow<'_, [u8]> = if data.starts_with(&[0x80, 0x01]) {
         // A PFB: the text segment, then binary segments, each behind a six-byte tag.
         let mut at = pfb_segment(data, 0)?.1;
         let mut cipher = Vec::new();
@@ -688,7 +690,7 @@ fn eexec_plain(data: &[u8]) -> Option<Vec<u8>> {
             cipher.extend_from_slice(data.get(at.checked_add(6)?..end)?);
             at = end;
         }
-        cipher
+        cipher.into()
     } else {
         let at = super::find(data, b"eexec")?.checked_add(5)?;
         let section = data.get(at..)?;
@@ -708,9 +710,10 @@ fn eexec_plain(data: &[u8]) -> Option<Vec<u8>> {
                 .0
                 .iter()
                 .map(|[high, low]| high.wrapping_shl(4) | low)
-                .collect()
+                .collect::<Vec<u8>>()
+                .into()
         } else {
-            section.to_vec()
+            section.into()
         }
     };
     decrypt(&cipher, EEXEC_KEY)
@@ -742,18 +745,19 @@ fn agrees_with_reader(scan: &Scan, plain: &[u8], program: &Program) -> Result<()
     if let Some(at) = names.iter().position(|name| *name == b".notdef") {
         names.swap(0, at);
     }
-    let read = program.glyph_names();
-    if read.len() != names.len() {
-        return Err(disagrees());
+    // `read-fonts`' names compared where they lie rather than copied out one `String` each:
+    // this runs on the first glyph drawn from every embedded Type 1 font, page one's included,
+    // and the copies made this comparison 1.62 M instructions where it is now 0.43 M, under
+    // callgrind over three URW base-35 programs (ADR 9375).
+    let mut read = program.font.glyph_names().map(|(_, name)| name.as_bytes());
+    let mut scanned = names.into_iter();
+    loop {
+        match (read.next(), scanned.next()) {
+            (None, None) => return Ok(()),
+            (Some(read), Some(scanned)) if read == scanned => {}
+            _ => return Err(disagrees()),
+        }
     }
-    if read
-        .iter()
-        .zip(&names)
-        .any(|(read, scanned)| read.as_bytes() != *scanned)
-    {
-        return Err(disagrees());
-    }
-    Ok(())
 }
 
 /// The section with `written` appended before the dictionary's close and its stated size raised

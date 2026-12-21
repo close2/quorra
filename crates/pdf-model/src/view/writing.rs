@@ -408,14 +408,15 @@ impl ViewState {
     }
 
     /// Table 258's `/Annots` operations a save of this log carries out: `Create` where a person
-    /// added an annotation and `Modify` where one retyped an annotation the file states, for
+    /// added an annotation, and `Modify` where one retyped or moved an annotation the file states
+    /// or a script rewrote one ([`Self::write_scripted_annotations`]), for
     /// [`withdrawn_usage_rights`] to ask of a usage rights signature.
     fn annotation_operations(&self) -> Vec<Operation> {
         let mut operations = Vec::new();
         if !self.added.is_empty() {
             operations.push(Operation::AnnotationCreated);
         }
-        if !self.retyped.is_empty() || !self.moved.is_empty() {
+        if !self.retyped.is_empty() || !self.moved.is_empty() || self.scripts_modify_annotations() {
             operations.push(Operation::AnnotationModified);
         }
         if !self.removed.is_empty() {
@@ -1192,6 +1193,21 @@ impl ViewState {
             if !added.imported || added.retyped {
                 update.stamp(&mut dict);
             }
+            if !added.imported {
+                // Table 172's `/CreationDate`, "when the annotation was created": a person made it
+                // in this session, and the save is the one instant a host stated (ADR 1160), so it
+                // is the `/M` just written. A later retyping rewrites `/M` and carries this as it
+                // is, which is what keeps "made" apart from "changed" (ADR 9376).
+                if crate::submission::is_markup(document, &dict) {
+                    update.stamp_creation(&mut dict);
+                }
+                if let Some(name) = self.unique_name(document, added) {
+                    dict.insert(
+                        Name::new(&b"NM"[..]),
+                        Object::String(pdf_syntax::text_string::encode_text_string(&name).into()),
+                    );
+                }
+            }
             // Table 172's `/T`, where the reader named themselves, on what the reader made
             // (ADR 4175); [`Self::set_annotation_author`] has the clause.
             // A popup is no markup annotation (Table 171), so the entry is not its to carry.
@@ -1250,6 +1266,39 @@ impl ViewState {
         }
         self.file_additions(document, update);
         unappeared
+    }
+
+    /// Table 166's `/NM` for an annotation a person added: "a text string uniquely identifying it
+    /// among all the annotations on its page", which Annex O's `comment` fragment and a script's
+    /// `getAnnot` reach an annotation by (ADR 9376).
+    ///
+    /// The name is made from the object number the annotation was allocated, which no other
+    /// object of the file holds, so no other annotation this program names collides with it.
+    /// Where an annotation the page already states, or one an import placed there, happens to
+    /// carry the same text, the entry is left out: it is optional, and a second holder would make
+    /// both ambiguous. An annotation that already states one keeps it.
+    fn unique_name(&self, document: &Document, added: &super::Added) -> Option<String> {
+        if added.dict.get("NM").is_some() {
+            return None;
+        }
+        let name = format!("annotation-{}-{}", added.id.number, added.id.generation);
+        let stated = |dict: &Dictionary| {
+            dict.get("NM")
+                .and_then(Object::as_string)
+                .is_some_and(|stated| pdf_syntax::text_string(stated) == name)
+        };
+        let on_page = document.get(added.page).as_dict().is_some_and(|page| {
+            crate::annotation::page_annots(document, page)
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|entry| document.resolve(entry).as_dict().is_some_and(stated))
+        });
+        let added_here = self
+            .added
+            .iter()
+            .any(|other| other.page == added.page && stated(&other.dict));
+        (!on_page && !added_here).then_some(name)
     }
 
     /// Writes every move and every deletion of an annotation the file states, adds the objects to
@@ -1688,6 +1737,23 @@ impl Update {
         };
         dict.insert(
             Name::new(&b"M"[..]),
+            Object::String(crate::attachment::filing::pdf_date(at).into_bytes().into()),
+        );
+    }
+
+    /// Table 172's `/CreationDate` on an annotation a person made in this session, at the instant
+    /// [`Self::stamp`] writes as its `/M`: the host states one instant, the save's, and the
+    /// annotation was made before it in the same sitting (ADR 9376).
+    ///
+    /// ISO 32000-2 §12.5.6.2, Table 172's row:
+    ///
+    /// > The date and time (7.9.4, "Dates") when the annotation was created.
+    pub(super) fn stamp_creation(&self, dict: &mut Dictionary) {
+        let Some(at) = self.modified else {
+            return;
+        };
+        dict.insert(
+            Name::new(&b"CreationDate"[..]),
             Object::String(crate::attachment::filing::pdf_date(at).into_bytes().into()),
         );
     }

@@ -14,7 +14,7 @@ pub(in crate::content) struct Composed {
     /// The current graphics state.
     pub(in crate::content) state: GraphicsState,
     /// The states `q` saved, innermost last.
-    pub(in crate::content) stack: Vec<(GraphicsState, Transform, Transform)>,
+    pub(in crate::content) stack: Vec<Saved>,
     /// The marked-content sections open, outermost first — only ever sections that record
     /// nothing but whether they hide (§8.11.3.2), where a piece of a divided stream begins
     /// inside them (ADR 1894).
@@ -62,11 +62,13 @@ pub(super) struct Machine {
     /// prose rather than as a blockquote because the sentence is an addition and `doc/md/`
     /// is a conversion of the base text — see `text_state.rs`'s test for the whole reading.
     ///
-    /// So the entry is a triple rather than a `GraphicsState`: the two matrices are saved
+    /// So the entry is a [`Saved`] rather than a `GraphicsState`: the two matrices are saved
     /// and restored *with* it, which is what "as part of the graphics state stack" says, and
     /// holding them in a stack of their own would let the two go out of step on a stream
     /// whose `q` is inside a text object and whose `Q` is outside it. ADR 0421.
-    pub(super) stack: Vec<(GraphicsState, Transform, Transform)>,
+    pub(super) stack: Vec<Saved>,
+    /// How many text objects this run has begun: [`SavedText::object`]'s numbering.
+    pub(super) text_objects: u32,
     /// How many `q` operators past `MAX_STATE_DEPTH` are still open: refused, so they saved
     /// nothing, and each is owed the `Q` that matches it.
     ///
@@ -131,6 +133,7 @@ impl Machine {
             initial_bytes,
             state,
             stack,
+            text_objects: 0,
             refused_saves: 0,
             path: Path::new(),
             start: Point::new(0.0, 0.0),
@@ -146,8 +149,8 @@ impl Machine {
 
     /// What the states `q` saved hold, as the page's resident account charged each (ADR 4488).
     pub(super) fn saved_bytes(&self) -> usize {
-        self.stack.iter().fold(0_usize, |total, (state, _, _)| {
-            total.saturating_add(state.saved_bytes())
+        self.stack.iter().fold(0_usize, |total, saved| {
+            total.saturating_add(saved.state.saved_bytes())
         })
     }
 
@@ -206,10 +209,84 @@ impl Leftover {
 
     /// The state the run ended in, with the sections it left open — what the next piece of a
     /// divided stream begins in.
+    ///
+    /// No text object is open where a stream is divided, so every text object an entry's `q`
+    /// ran in has ended, and no `Q` in the next piece restores its matrices — as none would
+    /// in the stream read whole, where each text object has a number of its own. The entries
+    /// say so here, because the next run numbers its text objects from the start again.
     pub(in crate::content) fn into_composed(self) -> Composed {
+        let mut composed = self.composed;
+        for saved in &mut composed.stack {
+            saved.text = None;
+        }
         Composed {
             marked: self.marked,
-            ..self.composed
+            ..composed
         }
     }
+}
+
+/// One entry of §8.4.2's stack: the graphics state a `q` saved, and §9.4.2's two text matrices
+/// where that `q` ran inside a text object.
+#[derive(Debug, Clone)]
+pub(in crate::content) struct Saved {
+    /// The graphics state.
+    pub(in crate::content) state: GraphicsState,
+    /// `Tm` and `Tlm`, where the `q` was inside a text object.
+    pub(in crate::content) text: Option<SavedText>,
+}
+
+impl Saved {
+    /// What a `q` pushes: `state`, and the matrices of `text_object` where the `q` is inside the
+    /// run's text object number `inside`.
+    pub(in crate::content) fn of(
+        state: &GraphicsState,
+        inside: Option<u32>,
+        text_object: &TextObject,
+    ) -> Self {
+        Self {
+            state: state.clone(),
+            text: inside.map(|object| SavedText {
+                object,
+                matrix: text_object.matrix,
+                line: text_object.line,
+            }),
+        }
+    }
+
+    /// What a `Q` restores: the graphics state, which it answers, and the two matrices into
+    /// `text_object` only where the `Q` is inside the text object, numbered `inside`, whose `q`
+    /// saved them ([`SavedText`]). Outside a text object they are the parameters of an object
+    /// that has ended, and Table 105's `BT` sets both to the identity before the next glyph is
+    /// shown anyway.
+    pub(in crate::content) fn restore(
+        self,
+        inside: Option<u32>,
+        text_object: &mut TextObject,
+    ) -> GraphicsState {
+        if let Some(saved) = self.text
+            && inside == Some(saved.object)
+        {
+            text_object.matrix = saved.matrix;
+            text_object.line = saved.line;
+        }
+        self.state
+    }
+}
+
+/// §9.4.2's two matrices as a `q` inside a text object saved them, and which text object that was.
+///
+/// Errata Collection 3 (issue #368) has `q` and `Q` push and pop them "within a text object", and
+/// §9.4.1 says they "shall not persist from one text object to the next". So a `Q` puts them
+/// back only inside the text object whose `q` saved them. A `Q` inside a text object that pops an
+/// entry saved outside it, or in an earlier one, breaks §8.4.2's balance or Figure 9's nesting
+/// either way, and the matrices the object in progress has set are the ones it keeps (ADR 9378).
+#[derive(Debug, Clone, Copy)]
+pub(in crate::content) struct SavedText {
+    /// Which of the run's text objects, counted from one.
+    pub(in crate::content) object: u32,
+    /// `Tm`.
+    pub(in crate::content) matrix: Transform,
+    /// `Tlm`.
+    pub(in crate::content) line: Transform,
 }

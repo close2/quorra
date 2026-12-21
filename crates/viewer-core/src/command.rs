@@ -1303,17 +1303,19 @@ pub enum Edit {
         /// The colour of the text, as `DeviceRGB` components in 0..=1.
         colour: [f32; 3],
     },
-    /// §12.5.6.6: say what a free text annotation a person added says, as Table 166's `/Contents`.
+    /// §12.5.6.6: say what a free text annotation says, as Table 166's `/Contents`.
     ///
     /// That entry is the text to be displayed for the annotation, and on this subtype the text is
-    /// the whole of what there is to display. The annotation is named by object because it has no other name — §12.7.4.2 gives a *field*
-    /// a qualified name and nothing gives an annotation one — and a host gets the object from
-    /// [`crate::Query::FreeTextAt`], which is the same shape [`Command::Activate`] and
-    /// [`Command::SetGroup`] already take.
+    /// the whole of what there is to display. The annotation is named by object because it has no
+    /// other name — §12.7.4.2 gives a *field* a qualified name and nothing gives an annotation one —
+    /// and a host gets the object from [`crate::Query::FreeTextAt`], which is the same shape
+    /// [`Command::Activate`] and [`Command::SetGroup`] already take.
     ///
-    /// **Only an annotation this session added takes it.** A free text annotation the file itself
-    /// states is the producer's object, and replacing one is a different kind of writing from
-    /// appending one; `doc/todo/33` carries what it would cost. Nothing happens, and the log stays
+    /// **Both kinds take it.** An annotation this session added has its text written into its own
+    /// dictionary; one the file itself states is the producer's object, and the save writes it again
+    /// under its own number with the new `/Contents`, §7.5.6's replacement, leaving the producer's
+    /// bytes in the earlier revision (`pdf_model::view::ViewState::set_free_text`, ADR 0304). An
+    /// object that is not a free text annotation of the document takes nothing, and the log stays
     /// as it was.
     SetFreeText {
         /// The object [`crate::Query::FreeTextAt`] answered with.

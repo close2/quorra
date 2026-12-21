@@ -55,6 +55,7 @@ impl Interpreter<'_> {
             state,
             text_object,
             in_text,
+            text_objects,
             ..
         } = machine;
         match operator {
@@ -73,6 +74,7 @@ impl Interpreter<'_> {
                     self.end_text_object(text_object, state);
                 }
                 *in_text = true;
+                *text_objects = text_objects.saturating_add(1);
                 // Resetting the whole structure is Table 105's two matrices and §9.3.6's empty
                 // accumulator in one line.
                 *text_object = TextObject {

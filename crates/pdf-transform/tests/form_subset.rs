@@ -111,6 +111,11 @@ fn ten_page_form() -> Vec<u8> {
 /// `pages` one-page documents, each with one filled text field called `Name` on page `on`
 /// holding `value`; the other pages carry nothing.
 fn named_field_on(pages: usize, on: usize, value: &str) -> Vec<u8> {
+    form_on(pages, on, value, "")
+}
+
+/// [`named_field_on`], its `/AcroForm` also holding `form_entries`.
+fn form_on(pages: usize, on: usize, value: &str, form_entries: &str) -> Vec<u8> {
     let first_field = 3 + pages + 1;
     let kids = (1..=pages)
         .map(|page| format!("{} 0 R", 2 + page))
@@ -118,7 +123,7 @@ fn named_field_on(pages: usize, on: usize, value: &str) -> Vec<u8> {
         .join(" ");
     let mut body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{first_field} 0 R] \
-         /DA (/Helv 0 Tf 0 g) >> >>\nendobj\n\
+         /DA (/Helv 0 Tf 0 g){form_entries} >> >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {pages} >>\nendobj\n"
     );
     for page in 1..=pages {
@@ -471,6 +476,35 @@ fn a_collision_on_a_field_no_output_page_shows_does_not_refuse() {
         matches!(refused, Err(Refusal::FieldCollision { .. })),
         "{refused:?}"
     );
+}
+
+/// Table 224: a writer states `/NeedAppearances true` "if it has not provided appearance streams
+/// for all visible widget annotations present in the document". A second source that asks, but
+/// whose only field sits on a page the merge does not take, brings no widget into the merged
+/// document, so the merged document does not ask, and no warning names that source as asking.
+#[test]
+fn a_source_whose_fields_all_stay_behind_does_not_ask_for_appearances() {
+    let first = named_field_on(1, 1, "(one)");
+    let second = form_on(2, 2, "(two)", " /NeedAppearances true");
+    let (report, bytes) = merge(&[(&first, "1"), (&second, "1")]).expect("the merge is written");
+    let merged = open(bytes);
+    let catalog = merged.catalog().expect("a catalog");
+    let form = merged.get_key(&catalog, "AcroForm");
+    let form = form.as_dict().expect("the first source's form crosses");
+    assert!(
+        !matches!(
+            merged.get_key(form, "NeedAppearances"),
+            Object::Boolean(true)
+        ),
+        "{form:?}"
+    );
+    let asking: Vec<&str> = report
+        .warnings
+        .iter()
+        .filter(|warning| warning.detail.contains("Table 224"))
+        .map(|warning| warning.detail.as_str())
+        .collect();
+    assert!(asking.is_empty(), "{asking:?}");
 }
 
 /// A two-page hybrid form: `f1` on page 1 holding `one` and `f2` on page 2 holding `secret`, with

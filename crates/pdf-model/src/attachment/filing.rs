@@ -20,8 +20,8 @@
 //!   addition to the F entry"), `/EF` naming the one stream under both keys, `/Desc` where given.
 //! - [`file_attachment_annotation`] — §12.5.6.15's Table 187: `/Subtype /FileAttachment`, the
 //!   required `/FS`, and `/Name`, which "PDF writers should include" and which is therefore always
-//!   written; Table 166's `/Rect` and `/P`; the description in `/Contents`, because the clause's
-//!   one `shall` makes that the text a reader shows.
+//!   written; Table 166's `/Rect`, `/P` and `/F 4`; the description in `/Contents`, because the
+//!   clause's one `shall` makes that the text a reader shows.
 //! - [`Tree`] and [`point_holder_at_tree`] — §7.7.4's `/EmbeddedFiles` name tree, rewritten as one
 //!   `/Names` node holding every entry in §7.9.6's order, and whichever object held the tree
 //!   pointed at the new root. **The whole tree is rewritten as one node rather than one leaf
@@ -287,7 +287,8 @@ pub fn tree_description<'a>(description: Option<&'a str>, name: &'a str) -> &'a 
     }
 }
 
-/// §12.5.6.15's annotation dictionary, Table 187 with Table 166's `/Rect`, `/P` and `/Contents`.
+/// §12.5.6.15's annotation dictionary, Table 187 with Table 166's `/Rect`, `/P`, `/F` and
+/// `/Contents`.
 ///
 /// > A file attachment annotation ( PDF 1.3 ) contains a reference to a file, which typically
 /// > shall be embedded in the PDF file (see 7.11.4, "Embedded file streams").
@@ -299,6 +300,10 @@ pub fn tree_description<'a>(description: Option<&'a str>, name: &'a str) -> &'a 
 /// what this returns: it is [`crate::appearance::for_annotation`]'s construction from this
 /// dictionary, the icon `crate::icon` draws, and the caller writes it under a number of its own
 /// (ADR 7301).
+///
+/// `/F 4` is Table 167's `Print` bit, the choice `ViewState::add_markup` makes and for its reason:
+/// the flag's default is "never print the annotation", and a person who puts a file on a page to
+/// send the document on means its icon to survive printing as their marks do (ADR 9377).
 ///
 /// `icon` is one of [`ICONS`]; a caller that lets a person choose refuses any other name before
 /// reaching here, because the viewer would report it by name (trap 5).
@@ -328,6 +333,7 @@ pub fn file_attachment_annotation(
         ),
     );
     annotation.insert(Name::new(&b"P"[..]), Object::Reference(page));
+    annotation.insert(Name::new(&b"F"[..]), Object::Integer(4));
     annotation.insert(Name::new(&b"FS"[..]), Object::Reference(specification));
     annotation.insert(
         Name::new(&b"Name"[..]),
@@ -696,6 +702,8 @@ mod tests {
             Some(ObjectId::new(8, 0))
         );
         assert!(annotation.get("Contents").is_none());
+        // Table 167 bit 3, `Print`: written as `add_markup` writes it (ADR 9377).
+        assert_eq!(annotation.get("F"), Some(&Object::Integer(4)));
         assert!(
             annotation.get("AP").is_none(),
             "the icon is this tree's own artwork"

@@ -1,6 +1,6 @@
 //! Table 50's graphics-state, path-construction, path-painting and colour operators.
 
-use super::machine::Machine;
+use super::machine::{Machine, Saved};
 use super::operands::{integer_at, matrix_from, name_at, number_at, numbers_from, points_from};
 
 use pdf_render::{FillRule, PathCommand, Point};
@@ -32,6 +32,7 @@ impl Interpreter<'_> {
             refused_saves,
             text_object,
             in_text,
+            text_objects,
             ..
         } = machine;
         match operator {
@@ -41,7 +42,11 @@ impl Interpreter<'_> {
                     // What the copy holds is a line of the page's resident account until a `Q`
                     // or the stream's end gives it back (review 2491, Q09; ADR 4488).
                     self.charge_saved_state(state.saved_bytes());
-                    stack.push((state.clone(), text_object.matrix, text_object.line));
+                    stack.push(Saved::of(
+                        state,
+                        (*in_text).then_some(*text_objects),
+                        text_object,
+                    ));
                 } else {
                     // Remembered so that its own `Q` restores nothing, rather than the state the
                     // level outside it saved (ADR 8061).
@@ -61,20 +66,14 @@ impl Interpreter<'_> {
                 *refused_saves = refused_saves.saturating_sub(1);
             }
             Operator::Restore => {
-                if let Some((previous, matrix, line)) = stack.pop() {
-                    self.release_saved_state(previous.saved_bytes());
-                    if previous.alpha_is_shape != state.alpha_is_shape {
-                        self.note_alpha_source(previous.alpha_is_shape);
+                if let Some(saved) = stack.pop() {
+                    self.release_saved_state(saved.state.saved_bytes());
+                    if saved.state.alpha_is_shape != state.alpha_is_shape {
+                        self.note_alpha_source(saved.state.alpha_is_shape);
                     }
-                    *state = previous;
-                    // The two matrices come back only *inside* a text object, which is
-                    // where §9.4.2's addition places them: outside one they are the
-                    // parameters of an object that has ended, and Table 105's `BT` sets
-                    // both to the identity before the next glyph is shown anyway.
-                    if *in_text {
-                        text_object.matrix = matrix;
-                        text_object.line = line;
-                    }
+                    // The two matrices come back only inside the text object whose `q` saved
+                    // them, which is where §9.4.2's addition places them ([`Saved::restore`]).
+                    *state = saved.restore((*in_text).then_some(*text_objects), text_object);
                 }
                 // An unmatched `Q` is ignored: the alternative is to abandon the page,
                 // and files with one extra `Q` render correctly everywhere else. §8.4.2's
@@ -140,7 +139,6 @@ impl Interpreter<'_> {
                     });
                 }
             }
-            // Rendering intent and flatness affect nothing this renderer does.
             Operator::RenderingIntent => {
                 // §8.6.5.8's first route to the intent: "Rendering intents shall be
                 // specified with the ri operator". What the intent then does to black point

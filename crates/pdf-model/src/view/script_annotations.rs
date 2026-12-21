@@ -192,6 +192,18 @@ impl ViewState {
             .collect()
     }
 
+    /// Whether [`Self::write_scripted_annotations`] rewrites an annotation the file states: a
+    /// `Hidden` bit a script set on one, or a popup window a script opened or closed. An
+    /// annotation this session added is not among them, since its whole dictionary is new.
+    pub(super) fn scripts_modify_annotations(&self) -> bool {
+        let annotations = &self.scripting.annotations;
+        annotations
+            .hidden
+            .keys()
+            .any(|annotation| self.added.iter().all(|added| added.id != *annotation))
+            || !self.written_windows().is_empty()
+    }
+
     /// A script's change to one annotation, made as a person's edit of it would be made, or
     /// reported where no person's edit reaches it (ADR 1700).
     pub(super) fn change_annotation(

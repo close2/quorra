@@ -509,3 +509,68 @@ fn each_annotation_is_told_where_table_167_lets_it_go() {
         ]
     );
 }
+
+/// A runner that hides the text annotation when the document opens, and does nothing else.
+#[derive(Debug, Default)]
+struct Hiding;
+
+impl ScriptRunner for Hiding {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        let edits = if event.site == ScriptSite::OpenAction {
+            vec![ScriptEdit::Annotation {
+                number: 4,
+                generation: 0,
+                change: AnnotationChange::Hidden(true),
+            }]
+        } else {
+            Vec::new()
+        };
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits,
+            report: Vec::new(),
+        }
+    }
+}
+
+/// §12.8.2.3: "A PDF processor that modifies a PDF, with a UR signature in excess of the rights
+/// that are granted by that signature, should remove that signature prior to writing the newly
+/// modified PDF". A script's `Hidden` rewrites the producer's annotation, which is Table 258's
+/// `/Annots` `Modify`; a signature that grants only `Create` does not cover it, so the save
+/// withdraws `/UR3` as it does for a person's retyping.
+#[test]
+fn a_script_s_hide_is_a_modification_a_usage_rights_signature_must_grant() {
+    let granted = |annotations: &str| {
+        assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /UR3 6 0 R >> \
+             /OpenAction << /S /JavaScript /JS (hide\\(\\);) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 5 0 R] >>",
+            "<< /Type /Annot /Subtype /Text /Rect [100 300 120 320] /NM (note) \
+             /Contents (Read me) /F 4 /Popup 5 0 R >>",
+            "<< /Type /Annot /Subtype /Popup /Rect [150 200 350 300] /Parent 4 0 R >>",
+            &format!(
+                "<< /Type /Sig /Reference [<< /Type /SigRef /TransformMethod /UR3 \
+                 /TransformParams << /Type /TransformParams /V /2.2 /P true \
+                 /Document [/FullSave] /Form [/FillIn] /Annots [{annotations}] >> >>] >>"
+            ),
+        ])
+    };
+    let kept_after_hiding = |document: &Document| {
+        let mut view = ViewState::of(document);
+        view.run_scripts_with(Some(Arc::new(Hiding) as Arc<dyn ScriptRunner>));
+        view.run_open_scripts(document, 0);
+        let written = view.save(document).expect("the update writes");
+        let saved = Document::open(written.bytes).expect("the update reads back");
+        assert_eq!(saved.get_key(&object(&saved, 4), "F"), Object::Integer(6));
+        let catalog = saved.catalog().expect("a catalog");
+        saved
+            .get_key(&catalog, "Perms")
+            .as_dict()
+            .is_some_and(|perms| perms.get("UR3").is_some())
+    };
+    assert!(!kept_after_hiding(&granted("/Create")));
+    assert!(kept_after_hiding(&granted("/Create /Modify")));
+}
