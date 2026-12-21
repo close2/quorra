@@ -4,13 +4,13 @@
 
 use std::time::Instant;
 
-use viewer_core::{Command, PageTarget, Zoom};
-use viewer_host::Supplied;
-use winit::event::{ElementState, KeyEvent};
+use viewer_core::{Command, Zoom};
+use viewer_host::{Meaning, Mode, Supplied, Waiting, WheelTravel, WindowAct};
+use winit::event::{ElementState, KeyEvent, MouseScrollDelta};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::exchange::Held;
-use crate::{DOCUMENT, Host, WHEEL_NOTCH, typing};
+use crate::{DOCUMENT, Host, typing};
 
 impl Host {
     /// A key press while §7.6.4.1's card has the keyboard.
@@ -157,53 +157,150 @@ impl Host {
         if let typing::Typed::Taken = self.field_key(&key.as_ref()) {
             return;
         }
+        // This window's own two keys, ahead of the shared table and each for a reason only this
+        // window has. `q` leaves, which the table binds to nothing. Escape unshifted is the abort,
+        // the kill the document cannot decline (ADR 0241): the worker is a process this window
+        // started, and the table's Escape — clearing a selection this window does not show — would
+        // leave the reader no way to end a document written to take for ever. Shift with Escape
+        // goes on to the table, whose row stops a conversion (ADR 4442).
+        let held = viewer_ui::winit_input::held(self.modifiers);
         match key {
-            Key::Named(NamedKey::ArrowRight | NamedKey::PageDown | NamedKey::Space) => {
-                self.dispatch(Command::GoTo(PageTarget::Next));
+            Key::Character(text) if text.as_str() == "q" => {
+                self.leaving = true;
+                return;
             }
-            Key::Named(NamedKey::ArrowLeft | NamedKey::PageUp) => {
-                self.dispatch(Command::GoTo(PageTarget::Previous));
+            Key::Named(NamedKey::Escape) if !held.shift => {
+                self.abort();
+                return;
             }
-            Key::Named(NamedKey::ArrowDown) => self.dispatch(Command::Scroll {
-                dx: 0.0,
-                dy: WHEEL_NOTCH,
-            }),
-            Key::Named(NamedKey::ArrowUp) => self.dispatch(Command::Scroll {
-                dx: 0.0,
-                dy: -WHEEL_NOTCH,
-            }),
-            Key::Named(NamedKey::Home) => self.dispatch(Command::GoTo(PageTarget::First)),
-            Key::Named(NamedKey::End) => self.dispatch(Command::GoTo(PageTarget::Last)),
-            // Shift with Escape stops a conversion, as in the other windows; Escape is the abort
-            // (ADR 4442).
-            Key::Named(NamedKey::Escape) if self.modifiers.shift_key() => self.stop_archiving(),
-            Key::Named(NamedKey::Escape) => self.abort(),
-            Key::Character(text) => match text.as_str() {
-                "+" | "=" => self.dispatch(Command::Zoom {
-                    zoom: Zoom::In,
-                    at: None,
-                }),
-                "-" => self.dispatch(Command::Zoom {
-                    zoom: Zoom::Out,
-                    at: None,
-                }),
-                "q" => self.leaving = true,
-                // The print key: Control + P, or Shift + P, as `viewer_host`'s table binds it
-                // (ADR 1180).
-                "p" | "P" if self.modifiers.control_key() || text.as_str() == "P" => {
-                    self.print_pressed();
-                }
-                // The archive key: the worker's policy asks, and the grant starts the conversion
-                // in `quorra-transform-worker` (ADR 4444); with Control, the other windows'
-                // chooser again, which this window answers in words (ADR 7198).
-                "A" => self.ask_to_archive(self.modifiers.control_key()),
-                "m" => {
-                    let on = self.measuring.toggle();
-                    eprintln!("note: {}", viewer_host::measuring::switched(on));
-                }
-                _ => {}
-            },
             _ => {}
         }
+        match self.meaning(&key.as_ref()) {
+            Some(Meaning::Send(Command::Save)) => self.ask_to_save(),
+            Some(Meaning::Send(command)) => self.dispatch(command),
+            Some(Meaning::Window(act)) => self.window_act(act),
+            None => {}
+        }
+    }
+
+    /// What the shared table says a press means in this window (review 2394, U08).
+    ///
+    /// **The table is `viewer_host::keys::meaning`, the one the other three windows read**, so
+    /// Shift and an arrow retrace the history here as there (ADR 2805), and a binding added to it
+    /// reaches this window too. This window runs no presentation, so the mode is always
+    /// [`Mode::Reading`]; and it puts up no warning about a slow draw that a key could answer,
+    /// because its Escape is the abort above, so the wait is always [`Waiting::Nothing`].
+    pub(crate) fn meaning(&self, key: &Key<&str>) -> Option<Meaning> {
+        let stated = viewer_ui::winit_input::stated(key)?;
+        let held = viewer_ui::winit_input::held(self.modifiers);
+        viewer_host::meaning(stated, held, Mode::Reading, Waiting::Nothing)
+    }
+
+    /// The half of the shared table that is a window's rather than the document's.
+    ///
+    /// **Matched with no catch-all arm**, so that a binding added to `viewer_host::keys` fails to
+    /// compile here as it does in `quorra` (`doc/ui-boundary.md`'s rule). The acts this window has
+    /// no chrome for are named in one arm and answered with one sentence: what it draws is the
+    /// page and the cards it puts over it, and a find bar, a panel, a strip of documents or a
+    /// dialogue would each be a second window's worth of chrome on the outside of the sandbox.
+    fn window_act(&mut self, act: WindowAct) {
+        match act {
+            // Logical pixels out of the table and device pixels into the command.
+            WindowAct::ScrollBy(by) => self.dispatch(viewer_host::scroll_by(by, self.scale())),
+            WindowAct::Print => self.print_pressed(),
+            // The worker's policy asks, and the grant starts the conversion in
+            // `quorra-transform-worker` (ADR 4444); the chooser is answered in words (ADR 7198).
+            WindowAct::Archive => self.ask_to_archive(false),
+            WindowAct::ChooseArchive => self.ask_to_archive(true),
+            WindowAct::StopArchive => self.stop_archiving(),
+            WindowAct::Measure => {
+                let on = self.measuring.toggle();
+                eprintln!("note: {}", viewer_host::measuring::switched(on));
+            }
+            // `permissions_key` takes `r` before the table, for the menu's own keys; the row
+            // means the same menu.
+            WindowAct::Restrictions => {
+                self.permissions.toggle(self.permissions_rows());
+                self.redraw();
+            }
+            WindowAct::AbortDrawing => self.abort(),
+            WindowAct::Copy
+            | WindowAct::Find
+            | WindowAct::Panel
+            | WindowAct::Notices
+            | WindowAct::Present
+            | WindowAct::Preferences
+            | WindowAct::LeaveFullScreen
+            | WindowAct::NextLayout
+            | WindowAct::FitControls
+            | WindowAct::FreeText
+            | WindowAct::Arrange
+            | WindowAct::DeleteHeld
+            | WindowAct::NextDocument
+            | WindowAct::CloseDocument
+            | WindowAct::OpenDocument
+            | WindowAct::Separations
+            | WindowAct::Guidelines
+            | WindowAct::TrustedLists
+            | WindowAct::FetchRevocation
+            | WindowAct::SaveRevocation
+            | WindowAct::SignedRevision
+            | WindowAct::Files(_) => eprintln!("note: {NOT_IN_THIS_WINDOW}"),
+        }
+    }
+
+    /// One wheel event: a scroll, or with Control a zoom about the pointer, in the shared row's
+    /// distances (ADR 2274; review 2394, U08).
+    ///
+    /// **The zoom counts whole steps, carrying a part of one to the next event**
+    /// (`viewer_host::ZoomWheel`, ADR 1118), where the other windows magnify by a proportion of a
+    /// step at once (`viewer_host::ZoomTravel`). A proportion is of the magnification the page
+    /// shows, which `viewer_host::magnification` reads from a `viewer_core::Viewer`; this window's
+    /// viewer is in the worker, and a question across the boundary for every event of a touchpad
+    /// gesture would put a round trip in front of each one. The carry needs nothing from it.
+    pub(crate) fn wheel(&mut self, delta: MouseScrollDelta) {
+        for command in self.wheel_commands(delta) {
+            self.dispatch(command);
+        }
+    }
+
+    /// What one wheel event asks of the worker, for [`Self::wheel`] to send.
+    pub(crate) fn wheel_commands(&mut self, delta: MouseScrollDelta) -> Vec<Command> {
+        let scale = self.scale();
+        let travel = viewer_ui::winit_input::wheel_travel(delta, scale);
+        if viewer_ui::winit_input::held(self.modifiers).ctrl {
+            let steps = match travel {
+                WheelTravel::Notches { y, .. } => self.zoom_wheel.lines(y),
+                WheelTravel::Pixels { y, .. } => self.zoom_wheel.pixels(y),
+            };
+            let zoom = if steps > 0 { Zoom::In } else { Zoom::Out };
+            let at = Some(self.cursor);
+            return (0..steps.unsigned_abs())
+                .map(|_| Command::Zoom { zoom, at })
+                .collect();
+        }
+        // Turned away from the person is positive in the row and moves the content down, which
+        // `Command::Scroll` states as a negative delta in device pixels.
+        let (across, by) = travel.distance();
+        vec![Command::Scroll {
+            dx: -across * scale,
+            dy: -by * scale,
+        }]
+    }
+
+    /// The window's ratio of device pixels to logical ones, or 1 before it is up.
+    pub(crate) fn scale(&self) -> f32 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a display's scale factor is a small ratio"
+        )]
+        self.window
+            .as_ref()
+            .map_or(1.0, |window| window.scale_factor() as f32)
     }
 }
+
+/// What this window says of a key the shared table binds to chrome it does not have.
+const NOT_IN_THIS_WINDOW: &str = "that key opens something this confined window does not show — \
+                                  it draws the page and the cards it puts over it, and the other \
+                                  windows carry the rest of the chrome";

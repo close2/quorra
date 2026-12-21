@@ -12,8 +12,10 @@
 //! document; what it draws is either a raster the worker produced or a display list the wire
 //! decoder bounds-checked field by field, chosen per page by size (ADR 0607).
 //!
-//! Arrows, Page Up and Down or Space turn pages, Home and End jump, `+` and `-` zoom, the wheel
-//! scrolls, `q` quits, `r` opens the permissions menu for a document's restrictions and what it asks of this machine, Tab walks a form's fields, `m` measures. **Escape is the abort**: it ends the worker with a kill it cannot decline
+//! The keys are the shared table's, `viewer_host::keys::meaning`, as in the other windows (review
+//! 2394, U08), and the wheel is the shared row's: it scrolls, and with Control it zooms. Three keys
+//! are this window's own: `q` quits, `r` opens the permissions menu for a document's restrictions
+//! and what it asks of this machine, and **Escape is the abort**: it ends the worker with a kill it cannot decline
 //! (ADR 0241) and takes back this side's own drawing thread (ADR 0650) — the reader's answer to
 //! a document written to take for ever, and it does not block. The window title carries the page
 //! and §12.4.2's label; what a page could not draw is printed, as everywhere else in this tree.
@@ -136,7 +138,7 @@ use viewer_host::trace::{Topic, Trace};
 use viewer_ui::chrome::{Chrome, PasswordCard, QuestionCard, RestrictionsCard};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
@@ -153,13 +155,6 @@ const DOCUMENT: DocumentId = DocumentId(0);
 /// as the window shows it (`screen`'s windows), so the worker sends the marks rather than refusing
 /// the page (ADR 1944).
 const OVERSIZE: Command = Command::Oversize(viewer_core::Oversize::Listed);
-
-/// How far one wheel notch moves the page, in device pixels.
-///
-/// No clause states a wheel distance and neither toolkit host chooses one — each takes what GTK
-/// or Qt hands it — so this window's is a documented choice: three text lines' worth, the common
-/// desktop convention.
-const WHEEL_NOTCH: f32 = 48.0;
 
 /// The window, the confined viewer behind it, and what stands between the two.
 struct Host {
@@ -336,6 +331,11 @@ struct Host {
     typing: Option<pdf_model::view::QualifiedName>,
     /// The modifiers held: Shift turns §12.5.1's Tab round, and Control makes S the save.
     modifiers: winit::keyboard::ModifiersState,
+    /// The part of a Control + wheel gesture not yet spent on a zoom step (`Host::wheel`).
+    zoom_wheel: viewer_host::ZoomWheel,
+    /// Whether the worker's document holds an edit no save has written, as `Event::Dirty` last
+    /// said: the title's mark, and the sentence said as the window closes (review 2394, U09).
+    edits: window::Edits,
     /// §12.9's measuring mode and its points, shared with the other windows' rule for when a
     /// press is a point (ADR 1191).
     measuring: viewer_host::Measuring,
@@ -453,6 +453,8 @@ impl Host {
             handed: None,
             typing: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
+            zoom_wheel: viewer_host::ZoomWheel::default(),
+            edits: window::Edits::Saved,
             measuring: viewer_host::Measuring::default(),
             cursor: (0.0, 0.0),
             print: printing::Print::default(),
@@ -503,13 +505,7 @@ impl ApplicationHandler<Woken> for Host {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => {
-                // The drawing thread is joined on the way out; a hostile page still on it would
-                // hold the join for as long as it liked, so it is taken back first.
-                self.drawing.superseded(false);
-                self.end_a_busy_worker();
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => self.leave(event_loop),
             WindowEvent::Resized(extent) => {
                 #[expect(
                     clippy::cast_possible_truncation,
@@ -577,19 +573,7 @@ impl ApplicationHandler<Woken> for Host {
                 self.modifiers = modifiers.state();
             }
             WindowEvent::MouseWheel { .. } if self.permissions.shown => {}
-            WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (-x * WHEEL_NOTCH, -y * WHEEL_NOTCH),
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        reason = "a scroll delta in device pixels, which is tens"
-                    )]
-                    MouseScrollDelta::PixelDelta(position) => {
-                        (-position.x as f32, -position.y as f32)
-                    }
-                };
-                self.dispatch(Command::Scroll { dx, dy });
-            }
+            WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::RedrawRequested => self.present(),
             // Said rather than ignored (trap 5): ADR 4149 makes a drop open in every window that
             // can hold a second document, and this one holds one (ADR 9175).
@@ -606,11 +590,7 @@ impl ApplicationHandler<Woken> for Host {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.leaving {
-            // The drawing thread is joined on the way out; a hostile page still on it would hold
-            // the join for as long as it liked, so it is taken back first.
-            self.drawing.superseded(false);
-            self.end_a_busy_worker();
-            event_loop.exit();
+            self.leave(event_loop);
             return;
         }
         // A document still opening past `WARN`: its bar, until the tick that finds it ready
@@ -729,6 +709,20 @@ impl ApplicationHandler<Woken> for Host {
 }
 
 impl Host {
+    /// The window's end, by its close button or by `q`: an unsaved edit said, the drawing thread
+    /// taken back, a busy worker ended, and the loop left.
+    ///
+    /// The drawing thread is joined on the way out; a hostile page still on it would hold the join
+    /// for as long as it liked, so it is taken back first.
+    fn leave(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(said) = self.closing_said() {
+            eprintln!("note: {said}");
+        }
+        self.drawing.superseded(false);
+        self.end_a_busy_worker();
+        event_loop.exit();
+    }
+
     /// How long the loop may sleep before something is owed a look, or `None` where nothing is:
     /// a drawing, a face being searched for or a device frame at `viewer_host::drawing::POLL`, a
     /// print job's page at `viewer_host::printing::POLL` (its drawing threads wake nobody), a

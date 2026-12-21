@@ -40,6 +40,7 @@ use std::time::{Duration, Instant};
 use pdf_render::{DisplayList, TargetSpec, Transform};
 use raster_gpu::wgpu;
 use render_raster::{FrameCost, PresentFrame, QuorraWindowRenderer, WindowTextures};
+use viewer_device::lane::Swapchain;
 
 /// The two window-sized textures one frame is drawn into, travelling as one thing.
 ///
@@ -166,9 +167,9 @@ struct Pending {
 
 /// What a present attempt came to, for the event loop to act on.
 ///
-/// The three non-terminal arms are the flagship's `Swapchain` reading of the same states
-/// (`viewer-ui`'s `surface` module carries the argument for each): a swapchain state is an
-/// event rather than a failure, and which one decides what the next tick does.
+/// The three non-terminal arms are `viewer_device::lane::swapchain`'s reading of the same states,
+/// the one `quorra` reads too (review 2394, U08): a swapchain state is an event rather than a
+/// failure, and which one decides what the next tick does.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Presented {
     /// The frame on hand reached the window.
@@ -453,7 +454,13 @@ impl Device {
     /// it is opaque and window-sized, so wherever it covers the window it wins — and the chrome
     /// at the identity on transparency. Nearest filtering throughout: at the identity the
     /// sampler lands on texel centres and nothing is resampled.
-    pub(crate) fn present(&mut self) -> Presented {
+    ///
+    /// `window` is told just before the present (`pre_present_notify`), winit's contract for a
+    /// window that presents: on Wayland the frame callback is then requested with the commit, so
+    /// the next redraw is paced by the compositor rather than by a FIFO acquire blocking the event
+    /// thread; elsewhere the call does nothing (review 2394, U10; `quorra`'s half is ADR 9264's).
+    /// Only where a frame is on hand, since a callback asked for with no commit is never answered.
+    pub(crate) fn present(&mut self, window: &winit::window::Window) -> Presented {
         let outcome = {
             let Some(shown) = self.shown.as_ref() else {
                 return Presented::Nothing;
@@ -483,6 +490,7 @@ impl Device {
                     within: None,
                 },
             ];
+            window.pre_present_notify();
             self.presenter.present(&layers)
         };
         // The one place the device's uncaptured complaint is taken, present or refuse: a
@@ -494,45 +502,14 @@ impl Device {
         match outcome {
             Ok(()) => Presented::Shown,
             Err(raster_gpu::RenderError::SurfaceUnavailable { reason }) => {
-                swapchain(reason, said.as_ref())
+                match viewer_device::lane::swapchain(reason, said.as_ref()) {
+                    Swapchain::AskAgain => Presented::AskAgain,
+                    Swapchain::Wait => Presented::Waited,
+                    Swapchain::Refused(why) => Presented::Refused(why),
+                }
             }
             Err(problem) => Presented::Refused(problem.to_string()),
         }
-    }
-}
-
-/// What a swapchain state means for the tick after it — the flagship's reading of the same
-/// four states, told apart here so each is testable without a graphics device.
-fn swapchain(
-    reason: raster_gpu::SurfaceProblem,
-    said: Option<&render_raster::Uncaptured>,
-) -> Presented {
-    match reason {
-        // The window system moved under the swapchain — a resize, a compositor restart. raster
-        // has marked the surface for reconfiguration; the next acquire finds a fresh one.
-        raster_gpu::SurfaceProblem::Outdated => Presented::AskAgain,
-        // A lost surface is not one a reconfigure replaces, and nothing here makes a new one
-        // from the window: said once, in the flagship's words (ADR 4403).
-        raster_gpu::SurfaceProblem::Lost => {
-            Presented::Refused(viewer_device::lane::SURFACE_LOST.to_owned())
-        }
-        // Ordinary, and neither is this program's to fix: an occluded window is one nobody can
-        // see, a timeout is a swapchain whose images are all still in flight.
-        raster_gpu::SurfaceProblem::Timeout | raster_gpu::SurfaceProblem::Occluded => {
-            Presented::Waited
-        }
-        // A validation failure that reaches a configured surface is very nearly always a
-        // reconfigure that failed, and the only account of it is what the device told the
-        // handler — carried where it exists.
-        raster_gpu::SurfaceProblem::Validation => Presented::Refused(match said {
-            Some(said) => format!(
-                "the window's swapchain could not be rebuilt, and the graphics device said: {}",
-                said.last.trim()
-            ),
-            None => "the window's swapchain could not be rebuilt, and the graphics device left \
-                     no account of why"
-                .to_owned(),
-        }),
     }
 }
 
@@ -631,62 +608,5 @@ fn affine(transform: Transform) -> raster_scene::Affine {
         d: transform.d,
         e: transform.e,
         f: transform.f,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Presented, swapchain};
-
-    /// The state that means "ask again now" — the swapchain has been replaced.
-    #[test]
-    fn a_replaced_swapchain_asks_again() {
-        assert_eq!(
-            swapchain(raster_gpu::SurfaceProblem::Outdated, None),
-            Presented::AskAgain
-        );
-    }
-
-    /// A lost surface is refused in words, not asked for again on every tick (ADR 4403).
-    #[test]
-    fn a_lost_surface_is_refused_in_words() {
-        let Presented::Refused(why) = swapchain(raster_gpu::SurfaceProblem::Lost, None) else {
-            panic!("a lost surface is not cleared by asking again");
-        };
-        assert!(why.contains("surface was lost"), "{why}");
-    }
-
-    /// The two states that owe nothing — the next redraw is soon enough.
-    #[test]
-    fn an_occluded_or_saturated_swapchain_waits() {
-        assert_eq!(
-            swapchain(raster_gpu::SurfaceProblem::Timeout, None),
-            Presented::Waited
-        );
-        assert_eq!(
-            swapchain(raster_gpu::SurfaceProblem::Occluded, None),
-            Presented::Waited
-        );
-    }
-
-    /// A validation failure is a refusal, and it carries the device's own words where any were
-    /// left — the account `wgpu::Surface::configure` gives nowhere else.
-    #[test]
-    fn a_validation_failure_refuses_with_the_devices_words() {
-        let said = render_raster::Uncaptured {
-            since: 1,
-            last: "  the device's own sentence  ".to_owned(),
-        };
-        let Presented::Refused(why) =
-            swapchain(raster_gpu::SurfaceProblem::Validation, Some(&said))
-        else {
-            panic!("a validation failure is a refusal");
-        };
-        assert!(why.contains("the device's own sentence"), "was {why:?}");
-        let Presented::Refused(why) = swapchain(raster_gpu::SurfaceProblem::Validation, None)
-        else {
-            panic!("a validation failure is a refusal");
-        };
-        assert!(why.contains("no account"), "was {why:?}");
     }
 }

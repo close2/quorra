@@ -197,9 +197,14 @@ There are two shapes of window, and the difference is who draws the field.
   `pressed` offers every key to a script's question while one is up, then to the print panel while
   it is up (ADR 8998), then to the field being typed into, and, past the window's own surfaces, to
   `crates/viewer-host/src/keys.rs::decide`, which asks the page's push-button and then the key table
-  for all four hosts (ADR 2092). The confined window does the same over its boundary
+  for all four hosts (ADR 2092). Which `winit` key is which of the table's is
+  `crates/viewer-ui/src/winit_input.rs::stated`, one translation for both `winit` windows. The
+  confined window offers the key to the field the same way over its boundary
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713), reading the field's value back
-  from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086).
+  from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086); a
+  key that reaches its page goes to `crates/viewer-host/src/keys.rs::meaning` directly, because
+  `decide`'s push-button question is asked of a viewer, and that window's viewer is in the worker
+  (ADR 9326).
 
 **In every window a keystroke sends the whole value, not the key.** The six characters " today"
 are six `Edit::SetField` commands, each carrying everything the field now says
@@ -252,10 +257,10 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/viewer-host/src/keys.rs`, `crates/viewer-host/src/form.rs`,
 `crates/viewer-host/src/native_window.rs`, `crates/viewer-ui/src/bin/quorra/typing.rs`, `crates/viewer-ui/src/bin/quorra/typing/aiming.rs`,
-`crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra-confined/typing.rs`,
-`crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
+`crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/winit_input.rs`,
+`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041 and ADR 9086, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs` and
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086 and ADR 9326, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will — or when the commit stops

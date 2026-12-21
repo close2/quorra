@@ -40,7 +40,7 @@ impl Host {
 
     /// `Restrictions::rows`' two scopes whole and its machine heading, then the acts in
     /// [`OFFERED`].
-    fn permissions_rows(&self) -> Vec<Row> {
+    pub(super) fn permissions_rows(&self) -> Vec<Row> {
         let standing = self.standing();
         let mut rows = Vec::new();
         for row in standing.rows() {

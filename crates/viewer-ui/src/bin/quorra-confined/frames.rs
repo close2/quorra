@@ -263,7 +263,7 @@ impl Host {
         let extent = window.inner_size();
         self.screen.resize(extent.width, extent.height);
         match self.presentation.as_mut() {
-            Some(Presentation::Device(device)) => match device.present() {
+            Some(Presentation::Device(device)) => match device.present(window) {
                 Presented::Shown => self.shown(extent),
                 // Before the first frame lands the grounded surround stays up, which is the
                 // window's honest picture of having nothing yet.

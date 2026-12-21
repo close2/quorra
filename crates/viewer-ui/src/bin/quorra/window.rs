@@ -5,10 +5,11 @@
 //! module that owns the answer.
 //!
 //! **The key *table* is no longer here, and that is the point of ADR 0526.** What this module
-//! holds is the two halves a toolkit genuinely owns — [`press`], which turns a
-//! `winit::keyboard::Key` into the key [`viewer_host::keys`] states a meaning for, and
-//! [`App::pressed`], which decides in what order this window's chrome claims a press before the
-//! page ever sees it. What a press *means* is the same value in all three hosts.
+//! holds is the half a toolkit genuinely owns besides the translation — [`App::pressed`], which
+//! decides in what order this window's chrome claims a press before the page ever sees it. The
+//! translation of a `winit::keyboard::Key` into the key [`viewer_host::keys`] states a meaning for
+//! is [`viewer_ui::winit_input::stated`], shared with `quorra-confined` (ADR 9326). What a press
+//! *means* is the same value in every host.
 
 use std::sync::Arc;
 
@@ -633,7 +634,7 @@ impl App {
     /// the core as they change: a script reads them at its event, Control being the reference's
     /// modifier here (ADRs 1762, 1771).
     fn modifiers_changed(&mut self, state: winit::keyboard::ModifiersState) {
-        let held = modifiers_held(state);
+        let held = viewer_ui::winit_input::held(state);
         if (held.shift, held.ctrl) == (self.shift, self.control) {
             return;
         }
@@ -767,7 +768,7 @@ impl App {
         if self.typed_line_key(key) {
             return;
         }
-        let stated = press(key);
+        let stated = viewer_ui::winit_input::stated(key);
         // **And the notices card is modal**, so the only keys that reach the page while it is up
         // are the two that take it down. A key press that turned a page nobody can see would be
         // answering the wrong question.
@@ -992,102 +993,6 @@ impl App {
             scale
         })
     }
-}
-
-/// winit's modifier state as the two modifiers [`viewer_host::keys`] reads.
-///
-/// **A function rather than two lines in the event arm**, so that the one thing this host decides
-/// about a modifier can be tested without a window: a `ModifiersState` is a set of bits and
-/// nothing here calls winit. The other two hosts have the same seam.
-///
-/// **The table's `ctrl` is the platform's command modifier, named by its role** (ADRs 2048, 2072):
-/// Control on Linux and Windows, ⌘ on macOS, where Control + wheel is the system's own screen
-/// zoom and ⌘ is the key every program's save, copy and zoom are on. The other of the two, Alt,
-/// and the rest are deliberately not folded into either: they belong to a window manager, and a
-/// host that passed one of them as the command modifier would bind a key it was not given (ADRs
-/// 1192, 2856).
-fn modifiers_held(state: winit::keyboard::ModifiersState) -> viewer_host::Modifiers {
-    viewer_host::Modifiers {
-        shift: state.shift_key(),
-        ctrl: state.contains(COMMAND),
-    }
-}
-
-/// The modifier this platform's programs put their commands on: ⌘ on macOS, Control elsewhere.
-const COMMAND: winit::keyboard::ModifiersState = if cfg!(target_os = "macos") {
-    winit::keyboard::ModifiersState::SUPER
-} else {
-    winit::keyboard::ModifiersState::CONTROL
-};
-
-/// winit's key as the one [`viewer_host::keys`] states a meaning for, or nothing.
-///
-/// **This is the whole of what this host contributes to its key bindings**, which is the point of
-/// ADR 0526: `winit::keyboard::Key` against `gdk::Key` against `Qt::Key` is what a toolkit is, and
-/// what a press *means* is not. A letter arrives folded to lower case because none of the letters
-/// the table binds means a second thing when shifted, and winit reports the shifted character.
-fn press(key: &Key<&str>) -> Option<viewer_host::Key> {
-    use viewer_host::Key as Stated;
-    Some(match *key {
-        Key::Named(NamedKey::Escape) => Stated::Escape,
-        Key::Named(NamedKey::Delete) => Stated::Delete,
-        Key::Named(NamedKey::Tab) => Stated::Tab,
-        Key::Named(NamedKey::Space) => Stated::Space,
-        Key::Named(NamedKey::Enter) => Stated::Enter,
-        Key::Named(NamedKey::Home) => Stated::Home,
-        Key::Named(NamedKey::End) => Stated::End,
-        Key::Named(NamedKey::ArrowLeft) => Stated::Left,
-        Key::Named(NamedKey::ArrowRight) => Stated::Right,
-        Key::Named(NamedKey::ArrowUp) => Stated::Up,
-        Key::Named(NamedKey::ArrowDown) => Stated::Down,
-        Key::Named(NamedKey::PageUp) => Stated::PageUp,
-        Key::Named(NamedKey::PageDown) => Stated::PageDown,
-        Key::Character(text) => return character(text),
-        _ => return None,
-    })
-}
-
-/// The character keys, from whatever a layout produced.
-///
-/// Separate from [`press`] because winit reports these as text rather than as names, so the match
-/// is on a string and the fold to lower case has to happen somewhere.
-fn character(text: &str) -> Option<viewer_host::Key> {
-    use viewer_host::Key as Stated;
-    let mut characters = text.chars();
-    let (first, rest) = (characters.next()?, characters.next());
-    if rest.is_some() {
-        // A dead key's composition or an input method's phrase. Nothing this table binds is more
-        // than one character, and a page turn on the first letter of somebody's word would be a
-        // key press this program invented.
-        return None;
-    }
-    Some(match first.to_ascii_lowercase() {
-        'a' => Stated::A,
-        'b' => Stated::B,
-        'c' => Stated::C,
-        'd' => Stated::D,
-        'e' => Stated::E,
-        'f' => Stated::F,
-        'h' => Stated::H,
-        'k' => Stated::K,
-        'l' => Stated::L,
-        'm' => Stated::M,
-        'o' => Stated::O,
-        'p' => Stated::P,
-        'r' => Stated::R,
-        's' => Stated::S,
-        't' => Stated::T,
-        'w' => Stated::W,
-        'y' => Stated::Y,
-        'z' => Stated::Z,
-        '0' => Stated::Zero,
-        '+' => Stated::Plus,
-        '-' => Stated::Minus,
-        '=' => Stated::Equals,
-        '/' => Stated::Slash,
-        '?' => Stated::Question,
-        _ => return None,
-    })
 }
 
 impl App {
@@ -1377,117 +1282,3 @@ mod headless;
 #[cfg(test)]
 #[path = "../../../../../tools/conformance/test-support/worker_programs.rs"]
 mod worker_programs;
-
-#[cfg(test)]
-mod tests {
-    use super::{modifiers_held, press};
-    use winit::keyboard::{Key, NamedKey};
-
-    /// Every key the shared table states has a `winit` key in this host.
-    ///
-    /// **This is the instrument the level-hosts decision never had** (ADR 0526). The match below
-    /// is exhaustive over [`viewer_host::Key`], so a binding added to `viewer-host` fails to
-    /// compile here until this host says which key produces it; and the assertion then checks that
-    /// the *runtime* translation agrees, so a key named here and forgotten in [`press`] fails
-    /// rather than drifting. `viewer-gtk` and `viewer-qt` carry the same test against their own
-    /// toolkits.
-    #[test]
-    fn every_key_the_table_states_has_one_in_this_toolkit() {
-        use viewer_host::Key as Stated;
-        for stated in Stated::ALL {
-            let key: Key<&str> = match stated {
-                Stated::A => Key::Character("a"),
-                Stated::B => Key::Character("b"),
-                Stated::C => Key::Character("c"),
-                Stated::D => Key::Character("d"),
-                Stated::E => Key::Character("e"),
-                Stated::F => Key::Character("f"),
-                Stated::H => Key::Character("h"),
-                Stated::K => Key::Character("k"),
-                Stated::L => Key::Character("l"),
-                Stated::M => Key::Character("m"),
-                Stated::O => Key::Character("o"),
-                Stated::P => Key::Character("p"),
-                Stated::R => Key::Character("r"),
-                Stated::S => Key::Character("s"),
-                Stated::T => Key::Character("t"),
-                Stated::W => Key::Character("w"),
-                Stated::Y => Key::Character("y"),
-                Stated::Z => Key::Character("z"),
-                Stated::Zero => Key::Character("0"),
-                Stated::Plus => Key::Character("+"),
-                Stated::Minus => Key::Character("-"),
-                Stated::Equals => Key::Character("="),
-                Stated::Slash => Key::Character("/"),
-                Stated::Question => Key::Character("?"),
-                Stated::Escape => Key::Named(NamedKey::Escape),
-                Stated::Delete => Key::Named(NamedKey::Delete),
-                Stated::Tab => Key::Named(NamedKey::Tab),
-                Stated::Space => Key::Named(NamedKey::Space),
-                Stated::Enter => Key::Named(NamedKey::Enter),
-                Stated::Home => Key::Named(NamedKey::Home),
-                Stated::End => Key::Named(NamedKey::End),
-                Stated::Left => Key::Named(NamedKey::ArrowLeft),
-                Stated::Right => Key::Named(NamedKey::ArrowRight),
-                Stated::Up => Key::Named(NamedKey::ArrowUp),
-                Stated::Down => Key::Named(NamedKey::ArrowDown),
-                Stated::PageUp => Key::Named(NamedKey::PageUp),
-                Stated::PageDown => Key::Named(NamedKey::PageDown),
-            };
-            assert_eq!(
-                press(&key),
-                Some(*stated),
-                "{stated:?} is stated by the table and this host does not produce it"
-            );
-        }
-    }
-
-    /// This host's whole contribution to what a modifier means, checked without a window.
-    ///
-    /// Three things, and each was wrong here before ADR 1192: Shift crosses, the platform's
-    /// command modifier crosses (ADR 2856), and a modifier this program does not bind is folded
-    /// into neither — which is what makes `viewer_host::ctrl_meaning` answer nothing for a key a
-    /// window manager is about to take.
-    #[test]
-    fn both_modifiers_the_table_reads_cross_and_no_others_do() {
-        use winit::keyboard::ModifiersState as Held;
-        // Whichever of Control and ⌘ is not this platform's command modifier.
-        let other = if cfg!(target_os = "macos") {
-            Held::CONTROL
-        } else {
-            Held::SUPER
-        };
-        assert_eq!(modifiers_held(Held::empty()), viewer_host::Modifiers::NONE);
-        assert_eq!(modifiers_held(Held::SHIFT), viewer_host::Modifiers::SHIFT);
-        assert_eq!(modifiers_held(super::COMMAND), viewer_host::Modifiers::CTRL);
-        assert_eq!(
-            modifiers_held(Held::SHIFT | super::COMMAND),
-            viewer_host::Modifiers {
-                shift: true,
-                ctrl: true
-            }
-        );
-        assert_eq!(
-            modifiers_held(Held::ALT | other),
-            viewer_host::Modifiers::NONE,
-            "a modifier this program does not bind is not passed off as one it does"
-        );
-    }
-
-    /// A shifted letter is the same key, because none of them means a second thing shifted.
-    #[test]
-    fn a_capital_letter_is_the_same_key_as_its_lower_case() {
-        assert_eq!(
-            press(&Key::Character("A")),
-            press(&Key::Character("a")),
-            "winit reports the shifted character and the table binds the letter"
-        );
-    }
-
-    /// An input method's phrase is not a key press this program invents a meaning for.
-    #[test]
-    fn a_composed_phrase_turns_no_page() {
-        assert_eq!(press(&Key::Character("ss")), None);
-        assert_eq!(press(&Key::Character("")), None);
-    }
-}

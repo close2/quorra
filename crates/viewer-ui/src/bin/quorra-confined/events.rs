@@ -11,6 +11,7 @@ use viewer_ui::chrome::Chrome;
 
 use crate::arguments::{brief, file_name};
 use crate::exchange::Held;
+use crate::window::{Edits, UNSAVED};
 use crate::{DOCUMENT, Host};
 
 /// A line this window prints of an event, as the reader's terminal is given it: escaped and
@@ -140,18 +141,26 @@ impl Host {
                 self.locked_an_offer();
                 self.password_required();
             }
-            // Six arms with nothing to do, and each for its own reason, kept in one place so
+            // The unsaved mark: on the title, and said once as it goes on, as `quorra` says it;
+            // the close says it again if it is still on (review 2394, U09).
+            Event::Dirty { dirty, .. } => {
+                let edits = Edits::of(dirty);
+                if edits == Edits::Unsaved && self.edits == Edits::Saved {
+                    say!("note: {UNSAVED}");
+                }
+                self.edits = edits;
+                self.retitle();
+            }
+            // Five arms with nothing to do, and each for its own reason, kept in one place so
             // that a message added to the boundary still breaks this build: a `Closed` follows
             // this window's own `Close` and nothing else; a `Transition` never fires because this
             // window sends no `Command::Tick` and starts no presentation; a `Searched` answers a
-            // `Find` this window never sends; a `Dirty` marks a title this window does not mark,
-            // because its title is the confinement's sentence; and an `AttachmentsChanged` names a
-            // list this window shows no panel for (ADR 0713); a `Poster` is raised only for a
-            // window that says it shows video, which this one does not (ADR 3609).
+            // `Find` this window never sends; and an `AttachmentsChanged` names a list this window
+            // shows no panel for (ADR 0713); a `Poster` is raised only for a window that says it
+            // shows video, which this one does not (ADR 3609).
             Event::Closed(_)
             | Event::Poster { .. }
             | Event::Transition { .. }
-            | Event::Dirty { .. }
             | Event::Searched { .. }
             | Event::AttachmentsChanged { .. } => {}
             Event::PageChanged {

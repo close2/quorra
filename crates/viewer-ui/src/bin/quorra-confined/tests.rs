@@ -902,3 +902,94 @@ fn a_dropped_file_is_refused_by_name() {
         "{relative}"
     );
 }
+
+/// Review 2394's U08: the keys are the shared table's, so Shift and an arrow retrace the history
+/// here as in the other windows (ADR 2805), and an arrow alone still turns the page.
+#[test]
+fn shift_and_an_arrow_retrace_as_the_shared_table_says() {
+    use viewer_core::{Command, PageTarget, Retrace};
+    use viewer_host::Meaning;
+    let mut host = a_host();
+    let left = Key::Named(NamedKey::ArrowLeft);
+    assert!(matches!(
+        host.meaning(&left),
+        Some(Meaning::Send(Command::GoTo(PageTarget::Previous)))
+    ));
+    host.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    assert!(matches!(
+        host.meaning(&left),
+        Some(Meaning::Send(Command::History(Retrace::Back)))
+    ));
+    assert!(matches!(
+        host.meaning(&Key::Named(NamedKey::ArrowRight)),
+        Some(Meaning::Send(Command::History(Retrace::Forward)))
+    ));
+}
+
+/// Review 2394's U08: Control and the wheel zoom about the pointer, a notch a step, and a part of
+/// a notch is carried until it completes one; without Control a notch scrolls the shared row's
+/// distance.
+#[test]
+fn control_and_the_wheel_zoom_and_a_notch_scrolls_the_shared_distance() {
+    use viewer_core::Command;
+    use winit::event::MouseScrollDelta;
+    let mut host = a_host();
+    host.cursor = (120.0, 80.0);
+    let scrolled = host.wheel_commands(MouseScrollDelta::LineDelta(0.0, -1.0));
+    let [Command::Scroll { dx, dy }] = scrolled.as_slice() else {
+        panic!("one scroll, was {scrolled:?}");
+    };
+    assert!(dx.abs() < f32::EPSILON);
+    assert!(
+        (dy - viewer_host::SCROLL_NOTCH).abs() < f32::EPSILON,
+        "{dy}"
+    );
+
+    host.modifiers = winit::keyboard::ModifiersState::CONTROL;
+    let zoomed = host.wheel_commands(MouseScrollDelta::LineDelta(0.0, 1.0));
+    let [
+        Command::Zoom {
+            zoom: Zoom::In,
+            at: Some(at),
+        },
+    ] = zoomed.as_slice()
+    else {
+        panic!("one step in, was {zoomed:?}");
+    };
+    assert_eq!(*at, (120.0, 80.0));
+    assert!(
+        host.wheel_commands(MouseScrollDelta::LineDelta(0.0, -0.5))
+            .is_empty()
+    );
+    assert!(matches!(
+        host.wheel_commands(MouseScrollDelta::LineDelta(0.0, -0.5))
+            .as_slice(),
+        [Command::Zoom {
+            zoom: Zoom::Out,
+            ..
+        }]
+    ));
+}
+
+/// Review 2394's U09: an edit no save has written marks the title, and a close while it is on is
+/// said; a save that took the mark off leaves both as they were.
+#[test]
+fn an_unsaved_edit_marks_the_title_and_is_said_at_the_close() {
+    let mut host = a_host();
+    assert!(host.closing_said().is_none());
+    host.event(Event::Dirty {
+        document: DocumentId(0),
+        dirty: true,
+    });
+    assert!(host.title().starts_with("• "), "{}", host.title());
+    assert!(
+        host.closing_said()
+            .is_some_and(|said| said.contains("unsaved changes"))
+    );
+    host.event(Event::Dirty {
+        document: DocumentId(0),
+        dirty: false,
+    });
+    assert!(!host.title().starts_with("• "), "{}", host.title());
+    assert!(host.closing_said().is_none());
+}

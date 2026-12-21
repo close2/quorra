@@ -666,8 +666,9 @@ become an ask and the page's text on the boundary is a reading, not a copy
    while a question is unanswered
    (ADR 2087). GTK's confined window copies as its other window does, with the same
    `crates/viewer-host/src/copying.rs::copy_command` and the same `copied`
-   (`crates/viewer-gtk/src/confined.rs`, ADR 5069); `quorra-confined`'s has no copy gesture
-   (`crates/viewer-ui/src/bin/quorra-confined/events.rs`).
+   (`crates/viewer-gtk/src/confined.rs`, ADR 5069); `quorra-confined`'s reads `C` from the same
+   table and has no clipboard to answer it with, so it says so rather than sending
+   `Command::Copy` (`crates/viewer-ui/src/bin/quorra-confined/input.rs::window_act`, ADR 9326).
 
 ```mermaid
 flowchart TD
@@ -702,9 +703,10 @@ flowchart TD
 `crates/viewer-ffi/src/events.rs`, `crates/viewer-ffi/src/session/editing.rs`,
 `crates/viewer-core/src/viewer/answers.rs`, `crates/viewer-core/src/open.rs`,
 `crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/events.rs`,
+`crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-ffi/include/quorra.h`, `crates/viewer-ffi/src/abi/shared.rs`,
 `hosts/windows/Quorra.Interop/Native.Commands.cs`, `CLAUDE.md`, ADR 0519, ADR 1144, ADR 1971,
-ADR 2087, ADR 2844, ADR 5069, ADR 8416 and ADR 9030.
+ADR 2087, ADR 2844, ADR 5069, ADR 8416, ADR 9030 and ADR 9326.
 Redraw it when the copy stops being a command, when `Query::Text` starts asking a level, when the order is chosen anywhere but
 `copying.rs`, when a host gains or loses a clipboard — `quorra-confined`'s window, or the .NET host
 of RFC 0010 — or when the soft hyphen's division stops being undone at the copy.

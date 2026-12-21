@@ -18,3 +18,4 @@
 pub mod chrome;
 pub mod clipboard;
 pub mod software;
+pub mod winit_input;
