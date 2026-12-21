@@ -1010,20 +1010,10 @@ pub fn clip_region(
     let areas: Vec<Rect> = subpath_extents(&filled)
         .map(|extent| Rect::from_corners(extent.min, extent.max))
         .collect();
-    let mut kept: Vec<Rect> = Vec::new();
-    let mut appendable = true;
-    for extent in subpath_extents(&marks) {
-        let rect = Rect::from_corners(extent.min, extent.max);
-        let meets_an_area = areas.iter().any(|area| overlap_has_area(*area, rect));
-        let meets_a_mark =
-            rule == FillRule::EvenOdd && kept.iter().any(|other| overlap_has_area(*other, rect));
-        if meets_an_area || meets_a_mark {
-            appendable = false;
-            break;
-        }
-        kept.push(rect);
-    }
-    if !appendable {
+    let mark_rects: Vec<Rect> = subpath_extents(&marks)
+        .map(|extent| Rect::from_corners(extent.min, extent.max))
+        .collect();
+    if a_mark_overlaps(&areas, &mark_rects, rule == FillRule::EvenOdd) {
         return Some(ClipRegion::Union {
             filled: (filled, rule),
             marks,
@@ -1034,14 +1024,193 @@ pub fn clip_region(
     Some(ClipRegion::One(region, rule))
 }
 
-/// Whether two rectangles share more than a boundary.
+/// Whether some mark's rectangle shares more than a boundary with an area's, or — where
+/// `marks_meet_marks`, which is the even-odd rule — with another mark's.
 ///
-/// [`crate::geom::Rect::intersection`] answers `Some` for rectangles that only touch, which is
-/// the right answer for a bound and the wrong one here: a mark abutting an area subpath's
-/// rectangle has every interior point of its own outside that subpath, so appending it to the
-/// path adds exactly itself.
-fn overlap_has_area(a: crate::geom::Rect, b: crate::geom::Rect) -> bool {
-    a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
+/// **Only a shared interior counts.** [`crate::geom::Rect::intersection`] answers `Some` for
+/// rectangles that only touch, which is the right answer for a bound and the wrong one here: a
+/// mark abutting an area subpath's rectangle has every interior point of its own outside that
+/// subpath, so appending it to the path adds exactly itself. A rectangle with no interior —
+/// no width or no height — therefore meets nothing and is left out.
+///
+/// **It is a sweep, because the pairwise question is quadratic in a path a page states.** A
+/// clip that is a grid of hairline rules is a path of many marks, and every backend asks this
+/// once per clip per draw: comparing each mark with every other cost 20.8 s for a hundred and
+/// twenty thousand rules (ADR 9190). Here the rectangles' vertical sides are visited from left
+/// to right, and the rectangles whose horizontal extent contains the sweep's position are held
+/// as coverage counts over the slots between consecutive distinct `y` coordinates. Two open
+/// vertical intervals share an interior exactly when they cover a common slot, so a rectangle
+/// opening meets one already open exactly when the counts over its slots are not all zero. At
+/// one `x`, every rectangle that closes there is taken out before any that opens there is
+/// asked about, because rectangles that only share a vertical side do not overlap. That is
+/// `O(n log n)` for `n` rectangles, and it stops at the first overlap it finds.
+fn a_mark_overlaps(
+    areas: &[crate::geom::Rect],
+    marks: &[crate::geom::Rect],
+    marks_meet_marks: bool,
+) -> bool {
+    let has_interior =
+        |rect: &&crate::geom::Rect| rect.min.x < rect.max.x && rect.min.y < rect.max.y;
+    let mut ys: Vec<f32> = areas
+        .iter()
+        .chain(marks)
+        .filter(has_interior)
+        .flat_map(|rect| [rect.min.y, rect.max.y])
+        .collect();
+    ys.sort_by(f32::total_cmp);
+    ys.dedup();
+    // The slots a rectangle covers are those between its own two `y` coordinates, which are
+    // both in `ys` by construction.
+    let slots = |rect: &crate::geom::Rect| {
+        let from = ys.partition_point(|y| *y < rect.min.y);
+        let to = ys.partition_point(|y| *y < rect.max.y);
+        from..to
+    };
+    // (x, opens, is a mark, slots), sorted so that at one `x` every closing side comes first.
+    let mut sides: Vec<(f32, bool, bool, core::ops::Range<usize>)> = Vec::new();
+    for (rects, is_mark) in [(areas, false), (marks, true)] {
+        for rect in rects.iter().filter(has_interior) {
+            sides.push((rect.min.x, true, is_mark, slots(rect)));
+            sides.push((rect.max.x, false, is_mark, slots(rect)));
+        }
+    }
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let width = ys.len().saturating_sub(1);
+    let mut open_areas = Coverage::new(width);
+    let mut open_marks = Coverage::new(width);
+    for (_, opens, is_mark, span) in sides {
+        let count = if opens { 1 } else { -1 };
+        if is_mark {
+            if opens
+                && (open_areas.any(span.clone())
+                    || marks_meet_marks && open_marks.any(span.clone()))
+            {
+                return true;
+            }
+            open_marks.add(span, count);
+        } else {
+            if opens && open_marks.any(span.clone()) {
+                return true;
+            }
+            open_areas.add(span, count);
+        }
+    }
+    false
+}
+
+/// How many open rectangles cover each slot, as a segment tree answering "is any slot of this
+/// range covered" and "cover this range once more, or once less" in `O(log n)` each.
+///
+/// Node `i`'s `own` is the count added to its whole range and not passed down; its `most` is
+/// the largest count anywhere below it, `own` included. Counts never go negative, because a
+/// rectangle's closing side follows its opening side with the same range.
+struct Coverage {
+    /// Slots the tree covers.
+    width: usize,
+    /// Counts added to a node's whole range, by node.
+    own: Vec<i32>,
+    /// The largest count in a node's range, by node.
+    most: Vec<i32>,
+}
+
+impl Coverage {
+    /// A tree over `width` slots, none covered.
+    fn new(width: usize) -> Self {
+        let nodes = width.max(1).next_power_of_two().saturating_mul(2);
+        Self {
+            width,
+            own: vec![0; nodes],
+            most: vec![0; nodes],
+        }
+    }
+
+    /// Adds `count` to every slot in `range`.
+    fn add(&mut self, range: core::ops::Range<usize>, count: i32) {
+        if !range.is_empty() {
+            self.add_below(1, 0..self.width, &range, count);
+        }
+    }
+
+    /// Whether any slot in `range` is covered.
+    fn any(&self, range: core::ops::Range<usize>) -> bool {
+        !range.is_empty() && self.most_below(1, 0..self.width, &range) > 0
+    }
+
+    /// The two halves of `span` and the nodes that hold them, below `node`.
+    ///
+    /// The node numbers stay inside the tree: a span of one slot is never halved, and halving a
+    /// span of `width` slots from node 1 reaches a depth of at most `log2(width)` rounded up, whose
+    /// nodes are below `2 * width.next_power_of_two()`.
+    fn halves(
+        node: usize,
+        span: &core::ops::Range<usize>,
+    ) -> [(usize, core::ops::Range<usize>); 2] {
+        let middle = span
+            .start
+            .saturating_add(span.end.saturating_sub(span.start) / 2);
+        let left = node.saturating_mul(2);
+        [
+            (left, span.start..middle),
+            (left.saturating_add(1), middle..span.end),
+        ]
+    }
+
+    fn add_below(
+        &mut self,
+        node: usize,
+        span: core::ops::Range<usize>,
+        range: &core::ops::Range<usize>,
+        count: i32,
+    ) {
+        if range.end <= span.start || span.end <= range.start {
+            return;
+        }
+        let whole = range.start <= span.start && span.end <= range.end;
+        let leaf = span.len() <= 1;
+        if whole {
+            if let Some(own) = self.own.get_mut(node) {
+                *own = own.saturating_add(count);
+            }
+        } else if !leaf {
+            for (child, half) in Self::halves(node, &span) {
+                self.add_below(child, half, range, count);
+            }
+        }
+        let below = if leaf {
+            0
+        } else {
+            Self::halves(node, &span)
+                .iter()
+                .map(|(child, _)| self.most.get(*child).copied().unwrap_or(0))
+                .max()
+                .unwrap_or(0)
+        };
+        let own = self.own.get(node).copied().unwrap_or(0);
+        if let Some(most) = self.most.get_mut(node) {
+            *most = own.saturating_add(below);
+        }
+    }
+
+    fn most_below(
+        &self,
+        node: usize,
+        span: core::ops::Range<usize>,
+        range: &core::ops::Range<usize>,
+    ) -> i32 {
+        if range.end <= span.start || span.end <= range.start {
+            return 0;
+        }
+        if (range.start <= span.start && span.end <= range.end) || span.len() <= 1 {
+            return self.most.get(node).copied().unwrap_or(0);
+        }
+        let own = self.own.get(node).copied().unwrap_or(0);
+        let below = Self::halves(node, &span)
+            .into_iter()
+            .map(|(child, half)| self.most_below(child, half, range))
+            .max()
+            .unwrap_or(0);
+        own.saturating_add(below)
+    }
 }
 
 #[cfg(test)]
@@ -1198,6 +1367,78 @@ mod tests {
         let mut expected = rectangle(Point::new(0.0, 40.0), Point::new(10.0, 60.0)).to_vec();
         expected.extend_from_slice(&rectangle(Point::new(10.0, 50.0), Point::new(110.0, 51.0)));
         assert_eq!(region.commands(), expected.as_slice());
+    }
+
+    /// A clip that is a grid of hairline rules beside an area is decided in one sweep, not by
+    /// comparing every rule with every other: a hundred and twenty thousand rules, a pixel row apart, under the
+    /// even-odd rule, are one fill, and asking costs what sorting them costs.
+    #[test]
+    fn a_grid_of_many_hairline_rules_is_one_fill_and_decided_in_a_sweep() {
+        let mut grid = path(&rectangle(Point::new(200.0, 0.0), Point::new(210.0, 10.0)));
+        let mut y = 0.5_f32;
+        for _ in 0..120_000 {
+            grid.extend(zero_height_rectangle(y).commands());
+            y += 2.0;
+        }
+        let started = std::time::Instant::now();
+        let region =
+            super::clip_region(&grid, crate::paint::FillRule::EvenOdd, Transform::IDENTITY);
+        let spent = started.elapsed();
+        assert!(
+            matches!(region, Some(super::ClipRegion::One(..))),
+            "no rule meets another or the square"
+        );
+        // Pairwise, this is seven thousand million rectangle comparisons; a sweep is well under
+        // a second even unoptimised, and the bound is loose so that a loaded machine passes.
+        assert!(
+            spent < std::time::Duration::from_secs(5),
+            "deciding the region took {spent:?}"
+        );
+    }
+
+    /// The sweep gives the pairwise answer: on rectangles drawn from a small grid of coordinates,
+    /// so that shared sides, shared corners and exact coincidences are common, it agrees with
+    /// comparing every mark with every area and, under the even-odd rule, with every other mark.
+    #[test]
+    fn the_sweep_agrees_with_comparing_every_pair() {
+        use crate::geom::Rect;
+        // A rectangle with no width or no height has no interior to share, so it meets nothing
+        // (neither an area subpath nor a mark is one, by construction).
+        let interior = |a: Rect, b: Rect| {
+            let has_area = |r: Rect| r.min.x < r.max.x && r.min.y < r.max.y;
+            has_area(a)
+                && has_area(b)
+                && a.min.x < b.max.x
+                && b.min.x < a.max.x
+                && a.min.y < b.max.y
+                && b.min.y < a.max.y
+        };
+        let mut state = 0x2545_f491_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            f32::from(u16::try_from(state % 7).unwrap_or(0))
+        };
+        let mut rect = || {
+            let (x, y) = (next(), next());
+            Rect::from_corners(Point::new(x, y), Point::new(x + next(), y + next()))
+        };
+        for _ in 0..4000 {
+            let areas: Vec<Rect> = (0..2).map(|_| rect()).collect();
+            let marks: Vec<Rect> = (0..3).map(|_| rect()).collect();
+            for even_odd in [false, true] {
+                let pairwise = marks.iter().enumerate().any(|(at, mark)| {
+                    areas.iter().any(|area| interior(*area, *mark))
+                        || even_odd && marks.iter().take(at).any(|other| interior(*other, *mark))
+                });
+                assert_eq!(
+                    super::a_mark_overlaps(&areas, &marks, even_odd),
+                    pairwise,
+                    "areas {areas:?}, marks {marks:?}, even-odd {even_odd}"
+                );
+            }
+        }
     }
 
     /// The rule itself: a rectangle of no height marks the whole pixel row it lies in, at

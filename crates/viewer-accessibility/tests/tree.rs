@@ -1844,6 +1844,7 @@ fn an_untagged_pages_text_is_runs_under_the_page_in_the_order_the_page_draws_it(
     let drawn = viewer_core::DrawnText {
         order: viewer_core::DrawnOrder::PageContent,
         lines: vec![drawn_line("Later", 100.0), drawn_line("Sooner", 900.0)],
+        language: None,
     };
     let update = tree::build_drawn(
         &DocumentView {
@@ -1900,6 +1901,7 @@ fn an_untagged_page_in_article_order_says_so() {
     let drawn = viewer_core::DrawnText {
         order: viewer_core::DrawnOrder::ArticleThreads,
         lines: vec![drawn_line("Sooner", 900.0)],
+        language: None,
     };
     let update = tree::build_drawn(
         &DocumentView {
@@ -1918,6 +1920,82 @@ fn an_untagged_page_in_article_order_says_so() {
         sentence.contains("neither is a reading order the author stated"),
         "{sentence}"
     );
+}
+
+/// One untagged page holding `drawn`, built.
+fn built_drawn(drawn: &viewer_core::DrawnText) -> accesskit::TreeUpdate {
+    tree::build_drawn(
+        &DocumentView {
+            window: "a window",
+            document: "a document",
+            pages: 1,
+            viewport: (800.0, 1000.0),
+            origin: (0.0, 0.0),
+            shown: &[view(&[], &[])],
+        },
+        &[Some(drawn)],
+    )
+}
+
+/// A §14.9.4 `/ActualText` is one character of its line (ADR 2086), and one of three hundred
+/// bytes — a paragraph's replacement — is still in the page's text: split into characters of at
+/// most 255 bytes, AccessKit's `u8` length, whose lengths sum to the run's value.
+#[test]
+fn a_replacement_longer_than_a_run_is_still_in_the_pages_text() {
+    let replacement = "a".repeat(300);
+    let drawn = viewer_core::DrawnText {
+        order: viewer_core::DrawnOrder::PageContent,
+        lines: vec![TextLine {
+            text: replacement.clone(),
+            characters: vec![Character {
+                bytes: 300,
+                bounds: [0.0, 100.0, 300.0, 112.0],
+            }],
+            languages: Vec::new(),
+        }],
+        language: None,
+    };
+    let update = built_drawn(&drawn);
+    let runs: Vec<Node> = node(&update, NodeId(2))
+        .children()
+        .iter()
+        .map(|id| node(&update, *id).clone())
+        .filter(|run| run.role() == Role::TextRun)
+        .collect();
+    let text: String = runs.iter().filter_map(Node::value).collect();
+    assert_eq!(
+        text, replacement,
+        "the whole replacement is the page's text"
+    );
+    for run in &runs {
+        let lengths: usize = run
+            .character_lengths()
+            .iter()
+            .copied()
+            .map(usize::from)
+            .sum();
+        assert_eq!(lengths, run.value().unwrap_or_default().len());
+    }
+}
+
+/// §14.9.2.3: the catalog's `/Lang` is "the default natural language for all text in the
+/// document", so an untagged page's text — runs directly under the page node — is in it, and the
+/// page node states it for them to inherit (ADR 9192).
+#[test]
+fn an_untagged_pages_text_carries_the_catalogs_language() {
+    let drawn = viewer_core::DrawnText {
+        order: viewer_core::DrawnOrder::PageContent,
+        lines: vec![drawn_line("Guten Tag", 100.0)],
+        language: Some("de".to_owned()),
+    };
+    let update = built_drawn(&drawn);
+    assert_eq!(node(&update, NodeId(2)).language(), Some("de"));
+
+    let unstated = viewer_core::DrawnText {
+        language: None,
+        ..drawn
+    };
+    assert_eq!(node(&built_drawn(&unstated), NodeId(2)).language(), None);
 }
 
 /// **A tagged document's page its structure does not reach publishes its text too**, after the
@@ -1951,6 +2029,7 @@ fn a_tagged_documents_unreached_page_publishes_its_text_in_the_order_the_page_dr
         let drawn = viewer_core::DrawnText {
             order,
             lines: vec![drawn_line("Later", 100.0), drawn_line("Sooner", 900.0)],
+            language: None,
         };
         let update = tree::build_drawn(
             &DocumentView {

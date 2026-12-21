@@ -118,8 +118,13 @@ struct Mapped {
 ///
 /// Write *S* for the marks the cell's command states, *R* for what is left after folding, *B* for
 /// the cell's box and *L* for the lattice `/XStep` and `/YStep` generate. The clipped tiling paints
-/// `M = ⋃ᵥ ((S ∩ B) + v)`; drawing *R* unclipped at every site paints `P = ⋃ᵥ (R + v)`. Because
-/// *B* + *L* covers the plane once, each point `p` has one `v` with `p − v ∈ B`, and `p ∈ M`
+/// `M = ⋃ᵥ ((S ∩ B) + v)`; drawing *R* unclipped at every site paints `P = ⋃ᵥ (R + v)`.
+///
+/// - **The box is one step wide and one step tall**, to within the tolerance, which is what makes
+///   *B* + *L* cover the plane once. Table 74's NOTE 2 lets the steps differ from `/BBox`; a box
+///   shorter than its step leaves a gap the clip keeps empty and an unclipped mark would not.
+///
+/// Because *B* + *L* then covers the plane once, each point `p` has one `v` with `p − v ∈ B`, and `p ∈ M`
 /// exactly when `p − v ∈ S`. So `P = M` follows from:
 ///
 /// - **every subpath is a repeat or is one of the kept ones**, which folding gives by
@@ -182,6 +187,13 @@ pub fn repeated_subpaths(
         return None;
     }
     let tolerance = step.0.max(step.1) * 1e-4;
+    // The argument below rests on `B + L` covering the plane once, and a rectangle tiles under a
+    // lattice of its own steps only when it is exactly one step wide and one step tall. Table
+    // 74's NOTE 2 lets `/BBox` and the steps differ, and where they do the clip leaves gaps (or
+    // overlaps) that an unclipped mark would paint over.
+    if !close((tiles.cell.width(), tiles.cell.height()), step, tolerance) {
+        return None;
+    }
     let to_pattern = transform.then(to_pattern);
 
     let ranges = subpath_ranges(path)?;
@@ -967,6 +979,25 @@ mod tests {
         assert!(
             repeated_subpaths(&stroke_of(path), unit_cell(), Transform::IDENTITY).is_none(),
             "the copy at one step is not stated, so the fold would lose it"
+        );
+    }
+
+    /// Table 74's NOTE 2 lets the steps differ from the box, and then the box does not tile the
+    /// plane: here `/BBox [0 0 20 10]` on steps of 20 leaves a gap of ten between rows of cells.
+    /// The clip keeps the rule at y = 0 to its upper half; drawn whole, its lower half would
+    /// land in the gap the clip keeps empty.
+    #[test]
+    fn a_box_that_does_not_tile_the_plane_is_not_folded() {
+        let mut path = Path::new();
+        path.extend(&rule(Point::new(0.0, 0.0), Point::new(20.0, 0.0)));
+        path.extend(&rule(Point::new(0.0, 20.0), Point::new(20.0, 20.0)));
+        let tiles = Tiles {
+            step: (20.0, 20.0),
+            cell: Rect::from_corners(Point::new(0.0, 0.0), Point::new(20.0, 10.0)),
+        };
+        assert!(
+            repeated_subpaths(&stroke_of(path), tiles, Transform::IDENTITY).is_none(),
+            "a box half a step tall leaves a gap the unclipped rule would paint"
         );
     }
 

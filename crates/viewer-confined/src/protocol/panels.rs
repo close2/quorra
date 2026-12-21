@@ -2133,7 +2133,8 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
 }
 
 /// An untagged page's text, as [`viewer_core::PageStructure::drawn`] carries it (ADRs 3993,
-/// 5214): absent, or its order and its lines under `read_lines`' invariant.
+/// 5214): absent, or its order, its lines under `read_lines`' invariant and the catalog's
+/// language they were told against (ADR 9192).
 pub(super) fn encode_drawn(writer: &mut Writer, drawn: Option<&DrawnText>) {
     match drawn {
         None => {
@@ -2145,6 +2146,7 @@ pub(super) fn encode_drawn(writer: &mut Writer, drawn: Option<&DrawnText>) {
                 DrawnOrder::ArticleThreads => 2,
             });
             encode_lines(writer, &drawn.lines);
+            writer.option_str(drawn.language.as_deref());
         }
     }
 }
@@ -2165,6 +2167,7 @@ pub(super) fn decode_drawn(reader: &mut Reader<'_>) -> Result<Option<DrawnText>,
     Ok(Some(DrawnText {
         order,
         lines: read_lines(reader)?,
+        language: reader.option_string("the language of a page's drawn text")?,
     }))
 }
 

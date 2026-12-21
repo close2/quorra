@@ -16,6 +16,7 @@ pub mod parse;
 pub mod value;
 
 pub use eval::{
-    BYTES_PER_STEP, Budget, Host, HostError, Occurrence, Segment, Stop, run, run_counted,
+    BYTES_PER_STEP, Budget, Host, HostError, MAX_EVALUATION_DEPTH, Occurrence, Segment, Stop, run,
+    run_counted,
 };
 pub use value::Value;

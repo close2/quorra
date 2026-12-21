@@ -207,8 +207,40 @@ pub struct ScriptWorker {
     answer_wait: Duration,
     /// The clock that wait is measured against, where a test holds one; [`Instant::now`] otherwise.
     clock: Option<Arc<HeldClock>>,
+    /// The reader's offset from UTC at a moment, where the host states one; UTC otherwise.
+    local_offset: Option<LocalOffset>,
     /// The worker and what it holds.
     state: Mutex<State>,
+}
+
+/// The host's answer to "how far east of UTC is the reader's local time at this moment", in
+/// seconds, for a moment in milliseconds since 1970 — what [`ScriptWorker::with_local_offset`]
+/// takes.
+///
+/// A function of the moment rather than one number, because an offset changes with daylight
+/// saving time and a runner outlives the change. It runs in the host, never in the confined worker,
+/// which reads no time zone (RFC 0008 section 4.2).
+#[derive(Clone)]
+pub struct LocalOffset(Arc<dyn Fn(u64) -> i32 + Send + Sync>);
+
+impl LocalOffset {
+    /// The offset `at` answers.
+    #[must_use]
+    pub fn new(at: impl Fn(u64) -> i32 + Send + Sync + 'static) -> Self {
+        Self(Arc::new(at))
+    }
+
+    /// The offset at `moment`, in seconds east of UTC.
+    #[must_use]
+    pub fn at(&self, moment: u64) -> i32 {
+        (self.0)(moment)
+    }
+}
+
+impl std::fmt::Debug for LocalOffset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LocalOffset(..)")
+    }
 }
 
 /// Whether the running worker's realm holds the document-level scripts run so far.
@@ -318,6 +350,7 @@ impl ScriptWorker {
             wall: DEFAULT_WALL,
             answer_wait: ANSWER_WAIT,
             clock: None,
+            local_offset: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -365,6 +398,30 @@ impl ScriptWorker {
     pub fn with_clock(mut self, clock: Arc<HeldClock>) -> Self {
         self.clock = Some(clock);
         self
+    }
+
+    /// This runner with the reader's local time stated by `offset`, which each run asks at its
+    /// own moment and hands the worker as [`Request::utc_offset_seconds`].
+    ///
+    /// The offset is this viewer's state, as the window's view is: it says how the reader's
+    /// clock reads, and asking it is not a call out of the process for the script (CLAUDE.md's
+    /// JavaScript exclusion). **A runner no host stated one for reads UTC**, and that is a choice
+    /// written down rather than a silence (ADR 9193): the worker cannot read a zone, and a host
+    /// that cannot read one either has no better answer to give.
+    #[must_use]
+    pub fn with_local_offset(mut self, offset: LocalOffset) -> Self {
+        self.local_offset = Some(offset);
+        self
+    }
+
+    /// The request a run at this moment asks for, with the host's local offset at that moment.
+    fn request_now(&self, event: &ScriptEvent<'_>) -> Request {
+        let moment = now();
+        let offset = self
+            .local_offset
+            .as_ref()
+            .map_or(0, |offset| offset.at(moment));
+        Request::of(event, moment, offset)
     }
 
     /// The moment a question's wait is measured at.
@@ -455,7 +512,7 @@ impl ScriptWorker {
         self.expire(&mut state);
         self.drain(&mut state);
         if state.waiting.is_some() || !state.queued.is_empty() {
-            return Self::queue(&mut state, event, subject);
+            return self.queue(&mut state, event, subject);
         }
 
         let mut report = Vec::new();
@@ -468,7 +525,7 @@ impl ScriptWorker {
             }
         }
 
-        let mut request = Request::of(event, now(), 0);
+        let mut request = self.request_now(event);
         if !state.told {
             request.fields = state.fields.values().cloned().collect();
         }
@@ -687,6 +744,7 @@ impl ScriptWorker {
 
     /// Queues a trigger behind the script that waits, and answers that it is held.
     fn queue(
+        &self,
         state: &mut State,
         event: &ScriptEvent<'_>,
         subject: String,
@@ -697,7 +755,7 @@ impl ScriptWorker {
                  and {MAX_QUEUED} triggers already wait behind it"
             )]);
         }
-        let mut request = Request::of(event, now(), 0);
+        let mut request = self.request_now(event);
         request.fields = state.fields.values().cloned().collect();
         state.holding = true;
         let mut outcome = Outcome::unchanged(Ending::Finished);
@@ -938,7 +996,7 @@ impl ScriptWorker {
             if event.site == ScriptSite::Library && event.label == label && event.script == text {
                 continue;
             }
-            let mut request = Request::of(event, now(), 0);
+            let mut request = self.request_now(event);
             request.site = ScriptSite::Library;
             request.field = String::new();
             request.label.clone_from(&label);

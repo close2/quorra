@@ -25,7 +25,9 @@ use std::time::{Duration, Instant};
 
 use pdf_model::aform::Trigger;
 use pdf_model::view::{Entered, ScriptEvent, ScriptRunner, ScriptSite, ViewState};
-use pdf_script_worker::{ANSWER_WAIT, Cause, DEADLINE, HeldClock, MAX_DEATHS, ScriptWorker};
+use pdf_script_worker::{
+    ANSWER_WAIT, Cause, DEADLINE, HeldClock, LocalOffset, MAX_DEATHS, ScriptWorker,
+};
 use pdf_syntax::Document;
 
 /// The worker program Cargo built beside this test.
@@ -255,6 +257,39 @@ fn the_window_s_view_crosses_to_the_worker_and_a_change_to_it_comes_back() {
         vec![ScriptEdit::View {
             change: ViewChange::Zoom(250.0)
         }]
+    );
+}
+
+/// A script reads the reader's local time as the host states it, at the run's own moment: an
+/// offset of an hour east turns 1970's first instant into one o'clock, and `util.printd`'s format
+/// 0 writes the offset it read (ADR 9193). A runner no host stated an offset for reads UTC.
+#[test]
+fn a_script_reads_the_readers_local_time() {
+    let script = "event.value = util.printd(0, new Date(0));";
+    let asked = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = Arc::clone(&asked);
+    let worker =
+        ScriptWorker::with_program(WORKER).with_local_offset(LocalOffset::new(move |moment| {
+            seen.store(moment, std::sync::atomic::Ordering::Relaxed);
+            3600
+        }));
+    let result = worker.run(&format_event(script));
+    assert_eq!(
+        result.value.as_deref(),
+        // §7.9.4's `O HH ' mm`, which ISO 32000-2 ends without the apostrophe PDF 1.7 put after
+        // the minutes.
+        Some("D:19700101010000+01'00"),
+        "{result:?}"
+    );
+    assert!(
+        asked.load(std::sync::atomic::Ordering::Relaxed) > 0,
+        "the offset is asked at the run's moment"
+    );
+    let unstated = ScriptWorker::with_program(WORKER).run(&format_event(script));
+    assert_eq!(
+        unstated.value.as_deref(),
+        Some("D:19700101000000Z"),
+        "{unstated:?}"
     );
 }
 

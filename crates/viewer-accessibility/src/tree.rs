@@ -420,6 +420,12 @@ pub fn build_noted(view: &DocumentView, noted: &[PageNotes<'_>]) -> TreeUpdate {
         let mut allocated: u64 = 0;
         let note = noted.get(slot).copied().unwrap_or_default();
         let text = note.drawn;
+        // §14.9.2.3's default language, on the node an untagged page's runs and widgets stand
+        // directly under, so that they inherit it as an element's runs inherit the element's
+        // (ADR 9192). A tagged page's elements state their own, seeded from the same `/Lang`.
+        if let Some(language) = text.and_then(|text| text.language.as_deref()) {
+            page.set_language(language);
+        }
         let roots = elements(shown, text, band, &mut nodes, &mut allocated);
         // §14.8.2.5's order as somewhere a caret may be *put*, which is the other half of the
         // interface ADR 0394 gave this node: `accesskit_atspi_common`'s `set_caret_offset` and
@@ -1042,14 +1048,14 @@ type Placed<'a> = (&'a str, u8, [f32; 4]);
 /// platform states a language per run and not per character; the language crosses beside the run,
 /// `None` where the line is wholly in its element's language (ADR 8950).
 ///
-/// A character whose readback does not fit a `u8` is left out with its text: AccessKit's character
-/// lengths are bytes in a `u8` and their sum must equal the run's value, so carrying such a
-/// character with a truncated length would break the invariant the whole interface is indexed by.
-/// It takes a `/ToUnicode` mapping one code to more than 255 bytes, which no document does and
-/// which a hostile one may.
+/// A character whose readback does not fit a `u8` is split into consecutive characters that do,
+/// by [`split_long`]: AccessKit's character lengths are bytes in a `u8` and their sum must equal
+/// the run's value. The ordinary case is a §14.9.4 `/ActualText`, which is one character of its
+/// line (ADR 2086) and is longer than 255 bytes over a paragraph, a formula or a caption.
 fn chunked(line: &viewer_core::TextLine) -> Vec<(Option<&str>, Vec<Placed<'_>>)> {
     let mut chunks: Vec<(Option<&str>, Vec<Placed<'_>>)> = Vec::new();
     let mut at = 0usize;
+    let reading = direction(line);
     for character in &line.characters {
         let language = line
             .languages
@@ -1059,20 +1065,64 @@ fn chunked(line: &viewer_core::TextLine) -> Vec<(Option<&str>, Vec<Placed<'_>>)>
             .map(|(_, tag)| tag.as_str());
         let text = line.text.get(at..at.saturating_add(character.bytes));
         at = at.saturating_add(character.bytes);
-        let Some((text, length)) = text
-            .filter(|text| !text.is_empty())
-            .and_then(|text| Some((text, u8::try_from(text.len()).ok()?)))
-        else {
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
             continue;
         };
-        match chunks.last_mut() {
-            Some((said, chunk)) if chunk.len() < MAX_RUN && *said == language => {
-                chunk.push((text, length, character.bounds));
+        for placed in split_long(text, character.bounds, reading) {
+            match chunks.last_mut() {
+                Some((said, chunk)) if chunk.len() < MAX_RUN && *said == language => {
+                    chunk.push(placed);
+                }
+                _ => chunks.push((language, vec![placed])),
             }
-            _ => chunks.push((language, vec![(text, length, character.bounds)])),
         }
     }
     chunks
+}
+
+/// One character's text as characters of at most 255 bytes each, cut at `char` boundaries, its
+/// box shared between them along the reading direction in proportion to their bytes.
+///
+/// A text of 255 bytes or fewer is the one character it was. Every `char` is at most four bytes,
+/// so each piece holds at least one and the pieces' lengths sum to the text's, which is the
+/// invariant AccessKit indexes the run by.
+fn split_long(text: &str, bounds: [f32; 4], reading: TextDirection) -> Vec<Placed<'_>> {
+    if let Ok(length) = u8::try_from(text.len()) {
+        return vec![(text, length, bounds)];
+    }
+    let mut pieces: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let mut cut = rest.len().min(usize::from(u8::MAX));
+        while !rest.is_char_boundary(cut) {
+            cut = cut.saturating_sub(1);
+        }
+        let (piece, after) = rest.split_at(cut);
+        pieces.push(piece);
+        rest = after;
+    }
+    let [x0, y0, x1, y1] = bounds;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a byte offset into one character's text, far below f32's exact range, used only                   to share out a box on the screen"
+    )]
+    let share = |from: usize| from as f32 / text.len() as f32;
+    let mut placed = Vec::with_capacity(pieces.len());
+    let mut from = 0usize;
+    for piece in pieces {
+        let to = from.saturating_add(piece.len());
+        let (start, end) = (share(from), share(to));
+        let place = match reading {
+            TextDirection::LeftToRight => [x0 + (x1 - x0) * start, y0, x0 + (x1 - x0) * end, y1],
+            TextDirection::RightToLeft => [x1 - (x1 - x0) * end, y0, x1 - (x1 - x0) * start, y1],
+            TextDirection::TopToBottom => [x0, y0 + (y1 - y0) * start, x1, y0 + (y1 - y0) * end],
+            TextDirection::BottomToTop => [x0, y1 - (y1 - y0) * end, x1, y1 - (y1 - y0) * start],
+        };
+        // The piece is at most 255 bytes by the cut above.
+        placed.push((piece, u8::try_from(piece.len()).unwrap_or(u8::MAX), place));
+        from = to;
+    }
+    placed
 }
 
 /// Links the runs of one line, so that a caret moving by line crosses all of them.

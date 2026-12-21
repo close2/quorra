@@ -36,7 +36,7 @@ pub mod wire;
 mod worker;
 
 pub use client::{
-    ANSWER_WAIT, Cause, DEADLINE, Death, HeldClock, MAX_DEATHS, OpenCost, ScriptWorker,
+    ANSWER_WAIT, Cause, DEADLINE, Death, HeldClock, LocalOffset, MAX_DEATHS, OpenCost, ScriptWorker,
 };
 
 #[cfg(feature = "engine")]

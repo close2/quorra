@@ -96,6 +96,19 @@ pub enum Occurrence {
     Relative(i64),
 }
 
+/// How deep the evaluation may stand at once, counted across every user-defined call in
+/// progress: each expression and each operand evaluated inside another is one level.
+///
+/// The parser bounds one syntax tree ([`parse::MAX_NESTING`], [`parse::MAX_OPERATOR_DEPTH`])
+/// and [`Budget::calls`] bounds how many calls stand open, but each call may stand at the bottom
+/// of a tree as deep as the parser admits, so the two compose to a walk sixteen trees deep,
+/// which overflowed a 256 KiB thread. The evaluator recurses, so this is the bound that keeps a
+/// script refused by name rather than aborting its process. **The value is a choice**: twice the
+/// deepest single tree the parser admits, so every script that parses still runs when it calls
+/// nothing, and small enough that a walk this deep fits the 256 KiB thread the tests run it on
+/// (ADR 9191).
+pub const MAX_EVALUATION_DEPTH: usize = 2 * (parse::MAX_OPERATOR_DEPTH + parse::MAX_NESTING);
+
 /// The most bytes of string one step carries (ADR 8719).
 ///
 /// A step is one expression evaluated, and an expression's value can be a string of up to
@@ -281,6 +294,7 @@ pub fn run_counted<H: Host>(
         budget,
         steps: 0,
         calls: 0,
+        depth: 0,
         scopes: vec![Scope::default()],
         held: 0,
     };
@@ -357,6 +371,8 @@ struct Evaluator<'h, H: Host> {
     budget: Budget,
     steps: u64,
     calls: u32,
+    /// How deep the evaluation stands now, held to [`MAX_EVALUATION_DEPTH`].
+    depth: usize,
     scopes: Vec<Scope>,
     /// The bytes of string every open scope holds together, held to [`Budget::held_bytes`].
     held: usize,
@@ -464,7 +480,27 @@ impl<H: Host> Evaluator<'_, H> {
         self.store(self.scopes.len().saturating_sub(1), name, value)
     }
 
+    /// One level deeper, refused by name past [`MAX_EVALUATION_DEPTH`]; [`Self::leave`] undoes it.
+    fn enter(&mut self) -> Flow<()> {
+        if self.depth >= MAX_EVALUATION_DEPTH {
+            return Err(Signal::Stop(Stop::Exceeded("evaluation depth")));
+        }
+        self.depth = self.depth.saturating_add(1);
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
     fn expression(&mut self, expression: &Expr) -> Flow<Value> {
+        self.enter()?;
+        let value = self.expression_within(expression);
+        self.leave();
+        value
+    }
+
+    fn expression_within(&mut self, expression: &Expr) -> Flow<Value> {
         self.step()?;
         match expression {
             Expr::Assign(target, value) => {
@@ -667,6 +703,13 @@ impl<H: Host> Evaluator<'_, H> {
     }
 
     fn uncharged_operand(&mut self, expression: &Expr) -> Flow<Operand> {
+        self.enter()?;
+        let operand = self.uncharged_operand_within(expression);
+        self.leave();
+        operand
+    }
+
+    fn uncharged_operand_within(&mut self, expression: &Expr) -> Flow<Operand> {
         self.step()?;
         let value = match expression {
             // Page 1057: a literal past the largest number is read as an infinity, and "any

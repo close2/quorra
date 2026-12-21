@@ -415,6 +415,31 @@ fn recursion_meets_the_call_budget() {
     assert_eq!(outcome, Err(Stop::Exceeded("function call depth")));
 }
 
+/// The call budget and the parser's tree bound compose: each of the sixteen permitted calls may
+/// stand at the bottom of a tree as deep as the parser admits, so a recursive function whose
+/// call is its body's deepest operand walks sixteen such trees at once. On the smallest stack a
+/// worker is likely to have, that is refused by name rather than overflowing (ADR 9191), and a
+/// walk just inside the bound — three such calls — still runs there.
+#[test]
+fn a_recursive_call_under_a_deep_tree_is_refused_by_name_and_never_overflows_the_stack() {
+    let recursive = |chain: usize, calls: usize| {
+        format!(
+            "func f(n) do if (n > 0) then f(n - 1){} else 0 endif endfunc f({})",
+            " + 1".repeat(chain),
+            calls - 1
+        )
+    };
+    let (deep, inside) = (recursive(190, 16), recursive(160, 3));
+    let outcome = std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(move || (eval(&deep), eval(&inside)))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(outcome.0, Err(Stop::Exceeded("evaluation depth")));
+    assert_eq!(outcome.1, Ok(Value::Number(2.0 * 160.0)));
+}
+
 #[test]
 fn nesting_deeper_than_the_parser_allows_is_refused() {
     let source = format!("{}1{}", "(".repeat(5000), ")".repeat(5000));

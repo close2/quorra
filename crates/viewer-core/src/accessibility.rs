@@ -853,6 +853,14 @@ pub struct DrawnText {
     /// catalog's `/Lang`, which §14.9.2.3 makes "the default natural language for all text in the
     /// document" (ADR 8950).
     pub lines: Vec<TextLine>,
+    /// The catalog's `/Lang`, which those languages were told against, or `None` where the catalog
+    /// states none.
+    ///
+    /// §14.9.2.3 makes it "the default natural language for all text in the document", and a
+    /// line whose [`TextLine::languages`] is empty is in it; with no element around the text, the
+    /// page is the node that carries it, so a platform reads the page's text in its language
+    /// rather than in a screen reader's default (ADR 9192).
+    pub language: Option<String>,
 }
 
 /// Which order a page's [`DrawnText`] is in.

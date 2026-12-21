@@ -141,6 +141,7 @@ impl Viewer {
             return (!lines.is_empty()).then_some(crate::DrawnText {
                 order: crate::DrawnOrder::PageContent,
                 lines,
+                language,
             });
         }
         let mut taken = vec![false; glyphs.len()];
@@ -165,6 +166,7 @@ impl Viewer {
         (!lines.is_empty()).then_some(crate::DrawnText {
             order: crate::DrawnOrder::ArticleThreads,
             lines,
+            language,
         })
     }
 
