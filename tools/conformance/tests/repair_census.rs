@@ -133,15 +133,23 @@ const MARKER_REACH: usize = 6;
 /// The marker that says a default is the specification's, or the value not the file's.
 const MARKER: &str = "// not a repair:";
 
-/// The calls that record a class on the channel, and `xfa-form`'s `Noted::`, the note its reading
-/// hands `pdf-model` to record as a class (ADR 4277).
-const RECORDERS: [&str; 5] = [
-    "record_repair",
-    "note_repair",
-    "noted(",
-    "record_repairs",
-    "Noted::",
-];
+/// The calls that record a class on the channel, in every censused crate.
+const RECORDERS: [&str; 4] = ["record_repair", "note_repair", "noted(", "record_repairs"];
+
+/// `xfa-form`'s `Noted::`, the note its reading hands `pdf-model` to record as a class (ADR 4277).
+/// A recorder only in `xfa-form`'s own files: elsewhere the substring is another type's — the
+/// geospatial reader's `Noted::new()` records nothing — or the arm that turns a note into a class,
+/// and either would account for a default beside it that no class answers.
+const XFA_RECORDER: &str = "Noted::";
+
+/// The recorders that account for a site in the file at `relative` (under `crates/`).
+fn recorders_for(relative: &str) -> Vec<&'static str> {
+    let mut recorders = RECORDERS.to_vec();
+    if relative.starts_with("xfa-form/") {
+        recorders.push(XFA_RECORDER);
+    }
+    recorders
+}
 
 /// Whether `relative` (under `crates/`) is test code or a writer.
 fn outside_the_population(relative: &str) -> bool {
@@ -258,7 +266,7 @@ fn names_a_class(line: &str, items: &BTreeSet<String>) -> bool {
 }
 
 /// Whether the site at `at` is accounted for, by the rule this file's comment states.
-fn accounted_for(lines: &[&str], at: usize, items: &BTreeSet<String>) -> bool {
+fn accounted_for(lines: &[&str], at: usize, items: &BTreeSet<String>, recorders: &[&str]) -> bool {
     let from = at.saturating_sub(WINDOW);
     let to = at.saturating_add(WINDOW).saturating_add(1).min(lines.len());
     let marked = lines[at.saturating_sub(MARKER_REACH)..=at]
@@ -269,13 +277,17 @@ fn accounted_for(lines: &[&str], at: usize, items: &BTreeSet<String>) -> bool {
         });
     marked
         || lines[from..to].iter().any(|line| {
-            RECORDERS.iter().any(|recorder| line.contains(recorder)) || names_a_class(line, items)
+            recorders.iter().any(|recorder| line.contains(recorder)) || names_a_class(line, items)
         })
 }
 
 /// The sites of one file's `source` not accounted for, as `(line, code)` with lines counted from
 /// one, and how many sites it holds.
-fn silent_sites<'a>(source: &'a str, items: &BTreeSet<String>) -> (Vec<(usize, &'a str)>, usize) {
+fn silent_sites<'a>(
+    source: &'a str,
+    items: &BTreeSet<String>,
+    recorders: &[&str],
+) -> (Vec<(usize, &'a str)>, usize) {
     let lines = code_lines(source);
     let mut silent = Vec::new();
     let mut population: usize = 0;
@@ -284,7 +296,7 @@ fn silent_sites<'a>(source: &'a str, items: &BTreeSet<String>) -> (Vec<(usize, &
             continue;
         }
         population = population.saturating_add(1);
-        if !accounted_for(&lines, at, items) {
+        if !accounted_for(&lines, at, items, recorders) {
             silent.push((at.saturating_add(1), line.trim()));
         }
     }
@@ -312,7 +324,7 @@ fn census(root: &Path, items: &BTreeSet<String>) -> (Vec<String>, Vec<String>, u
             }
             let source = fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("{} cannot be read: {error}", path.display()));
-            let (sites, count) = silent_sites(&source, items);
+            let (sites, count) = silent_sites(&source, items, &recorders_for(&relative));
             population = population.saturating_add(count);
             let held = HELD
                 .iter()
@@ -384,39 +396,71 @@ fn held_names_only_the_files_that_entered_unread() {
 fn the_census_counts_a_planted_default_and_its_answers() {
     let items: BTreeSet<String> = ["XREF_REBUILT".to_owned()].into_iter().collect();
     let silent = ["fn f(d: &D) -> i64 {", "    d.get(\"N\").unwrap_or(0)", "}"];
-    assert!(is_site(silent[1]) && !accounted_for(&silent, 1, &items));
+    assert!(is_site(silent[1]) && !accounted_for(&silent, 1, &items, &RECORDERS));
     let marked = [
         "    // not a repair: §7.3.10, an absent entry's default.",
         "    d.get(\"N\").unwrap_or(0)",
     ];
-    assert!(accounted_for(&marked, 1, &items));
+    assert!(accounted_for(&marked, 1, &items, &RECORDERS));
     let empty_marker = ["    // not a repair:", "    d.get(\"N\").unwrap_or(0)"];
-    assert!(!accounted_for(&empty_marker, 1, &items));
+    assert!(!accounted_for(&empty_marker, 1, &items, &RECORDERS));
     let logged = [
         "    let n = d.get(\"N\").unwrap_or(0);",
         "    document.record_repair(&repair::XREF_REBUILT, site);",
     ];
-    assert!(accounted_for(&logged, 0, &items));
+    assert!(accounted_for(&logged, 0, &items, &RECORDERS));
     assert!(!is_site("    // a comment that says unwrap_or"));
     let after_a_module = "#[cfg(test)]\nmod t {\n    fn x() {\n        y.unwrap_or(0)\n    }\n}\n\
                           fn f(d: &D) -> i64 {\n    d.get(\"N\").unwrap_or(0)\n}\n";
-    let (silent, population) = silent_sites(after_a_module, &items);
+    let (silent, population) = silent_sites(after_a_module, &items, &RECORDERS);
     assert_eq!(
         (silent, population),
         (vec![(8, "d.get(\"N\").unwrap_or(0)")], 1)
     );
     let after_a_declaration = "#[cfg(test)]\n#[path = \"t_tests.rs\"]\nmod tests;\n\
                                fn f(d: &D) -> i64 { d.get(\"N\").unwrap_or(0) }\n";
-    assert_eq!(silent_sites(after_a_declaration, &items).0.len(), 1);
+    assert_eq!(
+        silent_sites(after_a_declaration, &items, &RECORDERS)
+            .0
+            .len(),
+        1
+    );
     let after_a_helper = "#[cfg(test)]\nfn helper(\n    a: u8,\n) -> u8 {\n    a.clamp(0, 1)\n}\n\
                           fn f(d: &D) -> i64 { d.get(\"N\").unwrap_or(0) }\n";
     assert_eq!(
-        silent_sites(after_a_helper, &items).0,
+        silent_sites(after_a_helper, &items, &RECORDERS).0,
         [(7, "fn f(d: &D) -> i64 { d.get(\"N\").unwrap_or(0) }")]
     );
     let after_an_empty_module =
         "#[cfg(test)]\nmod t {}\nfn f(d: &D) -> i64 { d.get(\"N\").unwrap_or(0) }\n";
-    assert_eq!(silent_sites(after_an_empty_module, &items).0.len(), 1);
+    assert_eq!(
+        silent_sites(after_an_empty_module, &items, &RECORDERS)
+            .0
+            .len(),
+        1
+    );
+    // `Noted::` is `xfa-form`'s recorder and no other crate's: in `pdf-model` it is the geospatial
+    // reader's own type, which records nothing, so a default beside it stays silent.
+    let beside_another_noted = "fn f(d: &D) -> i64 {\n    let mut noted = Noted::new();\n    \
+                                read(&mut noted);\n    d.get(\"N\").unwrap_or(0)\n}\n";
+    assert_eq!(
+        silent_sites(
+            beside_another_noted,
+            &items,
+            &recorders_for("pdf-model/src/geospatial/system.rs")
+        )
+        .0,
+        [(4, "d.get(\"N\").unwrap_or(0)")]
+    );
+    assert_eq!(
+        silent_sites(
+            beside_another_noted,
+            &items,
+            &recorders_for("xfa-form/src/template.rs")
+        )
+        .0,
+        [] as [(usize, &str); 0]
+    );
     assert!(outside_the_population("pdf-syntax/src/write.rs"));
     assert!(outside_the_population("pdf-font/src/embed/cff.rs"));
     assert!(outside_the_population("pdf-font/src/cff_reals_tests.rs"));

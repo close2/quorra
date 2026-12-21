@@ -93,7 +93,8 @@ fn image_of(values: &[u8], target: TargetSpec) -> peniko::ImageBrush {
 ///
 /// `render` renders one scene into a target-sized texture and hands back its straight-alpha
 /// RGBA pixels. It is a parameter because the two callers own their GPU device differently —
-/// [`crate::GpuRasterizer`] has its own, and the viewer shares one with its window.
+/// [`crate::GpuRasterizer`] has its own, and [`crate::evaluate_soft_masks`] takes the
+/// caller's.
 ///
 /// # Errors
 ///

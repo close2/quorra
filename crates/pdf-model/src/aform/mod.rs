@@ -68,7 +68,7 @@ pub mod site;
 
 pub use call::{Call, Literal, NotOneCall};
 pub(crate) use date::stated_date_fields;
-pub use date::{DateTime, parse_date, print_date};
+pub use date::{DateTime, parse_date, print_date, print_xfa_picture};
 pub use mask::print_mask;
 pub use number::{extract_nums, make_number, number_text};
 
@@ -390,9 +390,21 @@ pub enum Refusal {
     /// A [`print_date`] picture uses `printd`'s Japanese era place-holder.
     #[error(
         "the picture uses printd's Japanese era place-holder, which Adobe's reference deprecates \
-         in favour of the XFA picture clause this program does not read"
+         in favour of the XFA picture clause printd reads when its third argument is true"
     )]
     JapaneseEra,
+    /// A [`print_xfa_picture`] picture is one XFA 3.3's picture reader refuses, with its sentence.
+    #[error("its XFA picture clause cannot be written: {0}")]
+    XfaPicture(String),
+    /// No alternative of a [`print_xfa_picture`] picture can write the moment.
+    #[error("no alternative of its XFA picture clause can write a date and time")]
+    XfaPictureUnwritten,
+    /// A [`print_xfa_picture`] moment's year is outside XFA 3.3's four-digit canonical year.
+    #[error("its year is {year}, and an XFA date's canonical year is four digits, 0000 to 9999")]
+    XfaYear {
+        /// The year as the date gave it.
+        year: i32,
+    },
     /// A [`printf::printf`] format has more conversions than it was given arguments.
     #[error(
         "its format asks for more conversions than the {given} argument(s) it was given, and the \

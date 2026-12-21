@@ -184,6 +184,41 @@ fn width(n: usize) -> u8 {
     u8::try_from(n).unwrap_or(u8::MAX)
 }
 
+/// `util.printd` with its third argument, `bXFAPicture`, true: a moment written by an XFA 3.3
+/// picture clause (chapter 26), through `xfa-form`'s own writer, the one a form's `format` picture
+/// uses (ADR 2434).
+///
+/// The moment goes in as XFA's canonical date-time, `YYYY-MM-DDTHH:MM:SS` with no zone, and
+/// chapter 25's `Format` has a `date` clause write its date and a `time` clause its time. No
+/// `localeSet` packet is read: the script realm holds none (ADR 9158), so a symbol written from a
+/// locale's names — a month or day name, a meridiem, an era — is refused by name with the
+/// sentence `xfa-form` gives, and the locale-free symbols are written.
+///
+/// # Errors
+///
+/// [`Refusal::XfaPicture`] for a picture `xfa-form` does not read or whose names no locale holds,
+/// [`Refusal::XfaPictureUnwritten`] where no alternative can write the moment, and
+/// [`Refusal::XfaYear`] for a year outside 0 to 9999.
+pub fn print_xfa_picture(picture: &str, moment: &DateTime) -> Result<String, Refusal> {
+    let year = match u16::try_from(moment.year) {
+        Ok(year) if year <= 9999 => year,
+        _ => return Err(Refusal::XfaYear { year: moment.year }),
+    };
+    let canonical = format!(
+        "{year:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        moment.month, moment.day, moment.hour, moment.minute, moment.second
+    );
+    match xfa_form::picture::format_untyped(
+        picture,
+        &xfa_form::locale::LocaleSet::default(),
+        &canonical,
+    ) {
+        Ok(Some(written)) => Ok(written),
+        Ok(None) => Err(Refusal::XfaPictureUnwritten),
+        Err(why) => Err(Refusal::XfaPicture(why)),
+    }
+}
+
 /// `util.printd`: a moment written in a picture.
 ///
 /// # Errors

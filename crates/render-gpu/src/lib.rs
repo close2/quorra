@@ -8,26 +8,21 @@
 //!
 //! This crate never creates a window or a surface. It renders into an offscreen
 //! texture and reads the pixels back, so the entire GPU path is testable with no
-//! display server — under `lavapipe` in CI, and on a real driver locally. Presenting
-//! to a window is `viewer-ui`'s job, and it reuses the same [`GpuContext`].
+//! display server — under `lavapipe` in CI, and on a real driver locally.
 //!
-//! That split is deliberate: the part that can be verified automatically is kept
-//! separate from the part that needs a human looking at a screen.
+//! # The comparison backend
+//!
+//! No window presents through this crate. The window draws with `render-raster`
+//! (`QuorraWindowRenderer`), and this backend is the cross-backend *comparison*: the
+//! only crate that depends on it is `render-raster`, as a dev-dependency, so that its
+//! tests can set a third reading of the display list beside the processor's and quorra's
+//! (`doc/crate-map.md`).
 //!
 //! # Safety posture
 //!
-//! Unlike the parsing and model crates, this crate is *permitted* `unsafe`, because
-//! creating a surface from a raw window handle eventually requires it. That is
-//! acceptable only because no untrusted document bytes reach this code — it consumes
-//! a [`pdf_render::DisplayList`], which is data we produced ourselves. Every `unsafe`
-//! block must carry a comment establishing that invariant, enforced by the
-//! `undocumented_unsafe_blocks` lint.
-//!
-//! At present the crate contains no `unsafe` at all, since the offscreen path needs
-//! none, so `forbid` is set below and will be relaxed only when presentation lands.
-//!
-//! GPU drivers are large bodies of unsafe C and are themselves an attack surface, so
-//! this crate is a candidate for its own sandboxed process. See `crates/pdf-sandbox`.
+//! The offscreen path needs no `unsafe`, so `forbid` is set below. No untrusted
+//! document bytes reach this code in any case — it consumes a
+//! [`pdf_render::DisplayList`], which is data we produced ourselves.
 
 #![forbid(unsafe_code)]
 
@@ -573,9 +568,9 @@ const GPU_WAIT_TIMEOUT_SECS: u64 = 60;
 
 /// A GPU device and queue, plus a Vello renderer bound to them.
 ///
-/// Held separately from [`GpuRasterizer`] so that `viewer-ui` can share one device
-/// between offscreen rasterisation and window presentation. Creating a device and
-/// compiling pipelines costs tens to hundreds of milliseconds, so it happens once.
+/// Held separately from [`GpuRasterizer`] so that one device serves every render a
+/// rasteriser makes. Creating a device and compiling pipelines costs tens to hundreds
+/// of milliseconds, so it happens once.
 pub struct GpuContext {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -866,7 +861,7 @@ impl GpuRasterizer {
 /// whose row length is not already aligned.
 ///
 /// A free function rather than a method because a soft mask is read back the same way and
-/// through a device the caller may own — the viewer shares one with its window.
+/// through a device the caller may own — [`evaluate_soft_masks`] takes the caller's.
 ///
 /// # Errors
 ///

@@ -298,10 +298,13 @@ impl Encoder<'_> {
     /// shading — drawn as a linearly-filtered image over the domain rectangle,
     /// clipped to the filled path (integration note 9 in raster's plan).
     ///
-    /// Stated divergence: the CPU backend pads the grid's edge colours beyond the
-    /// domain rectangle; this draws the domain exactly and nothing beyond it. The
-    /// `render-gpu` backend refuses sampled shadings outright, so the swap still
-    /// strictly widens what draws.
+    /// Drawing the domain and nothing beyond it is ISO 32000-2 §8.7.4.5.2's extent: points of
+    /// the bounding box outside the transformed domain rectangle take `/Background`, and
+    /// with none "such points shall be left unpainted". The interpreter clips every type 1
+    /// shading to that transformed domain (ADR 0150), so the CPU backend's padded grid edge
+    /// never reaches a pixel outside it and the two backends draw the same extent. The
+    /// `render-gpu` backend refuses sampled shadings outright, so the swap still strictly
+    /// widens what draws.
     pub(super) fn sampled_fill(
         &mut self,
         builder: &mut SceneBuilder,

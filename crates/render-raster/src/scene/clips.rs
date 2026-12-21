@@ -82,6 +82,13 @@ fn rectangle(path: &Path, transform: Transform) -> Option<Rect> {
 /// deep across 3 608 chains).
 const MAX_CLIP_DEPTH: usize = 4096;
 
+/// The refusal said for a clip whose region is the union of two fills under two rules, kept
+/// apart so its words can be tested as a person and the trace read them.
+const UNION_OF_TWO_RULES: &str = "a clipping path whose region is the union of two fills under two \
+                                  rules (ISO 32000-2 §10.7.4, §8.5.4): a clip takes one outline \
+                                  and one rule, and a mask multiplies into a draw that already \
+                                  carries one";
+
 impl Encoder<'_> {
     /// Hangs every clip chain in this list from §14.11.2.1's boundary.
     ///
@@ -328,8 +335,7 @@ impl Encoder<'_> {
             // goes to the CPU backend, which composes the union into its own mask (ADR 1231).
             Some(pdf_render::ClipRegion::Union { .. }) => {
                 return Err(QuorraRasterError::Unsupported(
-                    "a clipping path whose region is the union of two fills under two rules                      (ISO 32000-2 §10.7.4, §8.5.4): a clip takes one outline and one rule, and                      a mask multiplies into a draw that already carries one"
-                        .to_owned(),
+                    UNION_OF_TWO_RULES.to_owned(),
                 ));
             }
             None => (self.transient_outline(&def.path)?, def.fill_rule),
@@ -343,5 +349,20 @@ impl Encoder<'_> {
             },
         );
         Ok((outline, rule))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UNION_OF_TWO_RULES;
+
+    /// A refusal is read by a person and by the trace, so its words carry single spaces: a run
+    /// of them is a line continuation that lost its backslash.
+    #[test]
+    fn the_union_refusal_reads_with_single_spaces() {
+        assert!(
+            !UNION_OF_TWO_RULES.contains("  "),
+            "the refusal carries a run of spaces: {UNION_OF_TWO_RULES:?}"
+        );
     }
 }

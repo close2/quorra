@@ -19,11 +19,22 @@ impl CpuRasterizer {
     /// Evaluates a soft mask into the cache, if it is not there already (§11.5).
     ///
     /// The mask's group is drawn onto a fully transparent buffer — the same isolated backdrop
-    /// [`CpuRasterizer::draw_group`] uses, and what both §11.5.2 and §11.5.3 ask for —
-    /// covering the rows of this surface the mask's consumers can read
-    /// ([`mask_consumer_reach`]; every row of it, wherever some consumer is unclipped) — and
-    /// each pixel is then turned into a mask value by [`pdf_render::SoftMask::value`], which
-    /// is the function the GPU backend calls on its own readback. That shared derivation is
+    /// [`CpuRasterizer::draw_group`] uses — covering the rows of this surface the mask's
+    /// consumers can read ([`mask_consumer_reach`]; every row of it, wherever some consumer is
+    /// unclipped) — and each pixel is then turned into a mask value by
+    /// [`pdf_render::SoftMask::value`], which is the function the GPU backend calls on its own
+    /// readback.
+    ///
+    /// Transparency is §11.5.2's backdrop, an arbitrary one "whose value does not contribute
+    /// to the eventual result". §11.5.3 asks for the opposite: its derivation "shall begin by
+    /// compositing the group with a fully opaque backdrop of a specified colour", under a group
+    /// of any kind. The transparent buffer is still right for it, because
+    /// [`pdf_render::SoftMask::value`] composites the raster onto `/BC` afterwards, which is the
+    /// same result wherever no element's blend function reads the backdrop; where one does,
+    /// `pdf-model` has already put the `/BC` fill into the mask's commands under the group
+    /// (ADR 2508), so the backdrop is drawn here as one of the group's own marks.
+    ///
+    /// That shared derivation is
     /// the whole reason the display list carries a mask's *commands* rather than a raster:
     /// the group is evaluated at device resolution, which only a backend knows, while what
     /// the pixels mean is decided once for both.

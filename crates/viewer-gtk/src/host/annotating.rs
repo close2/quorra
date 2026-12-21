@@ -257,7 +257,7 @@ pub(crate) fn choose_a_file_to_remove(
     let column = framed();
     let offered: Vec<&str> = names.iter().map(String::as_str).collect();
     let list = gtk4::DropDown::from_strings(&offered);
-    column.append(&gtk4::Label::new(Some("The file to remove:")));
+    column.append(&prompt(&list, "The file to remove:"));
     column.append(&list);
     let names = names.to_vec();
     let remove = gtk4::Button::with_label("Remove");
@@ -290,8 +290,8 @@ pub(crate) fn free_text_editor(
     dialog.set_transient_for(Some(parent));
     dialog.set_default_size(420, 220);
     let column = framed();
-    column.append(&gtk4::Label::new(Some("What the annotation says:")));
     let view = gtk4::TextView::new();
+    column.append(&prompt(&view, "What the annotation says:"));
     view.set_wrap_mode(gtk4::WrapMode::WordChar);
     view.set_vexpand(true);
     view.buffer().set_text(text);
@@ -308,6 +308,17 @@ pub(crate) fn free_text_editor(
     closes_on_escape(&dialog);
     dialog.present();
     view.grab_focus();
+}
+
+/// The label `words` above `control`, named as the control's label for a screen reader too, as
+/// the preferences dialogue names its entries: without the relation AT-SPI announces an unnamed
+/// text view or combo box (review 2473, W07).
+fn prompt(control: &impl IsA<gtk4::Accessible>, words: &str) -> gtk4::Label {
+    let label = gtk4::Label::new(Some(words));
+    control.update_relation(&[gtk4::accessible::Relation::LabelledBy(
+        &[label.upcast_ref()],
+    )]);
+    label
 }
 
 /// A dialogue's column, with the margins the other dialogues of this window have.

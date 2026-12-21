@@ -152,8 +152,7 @@ fn job(pages: &[Placed], size: (u32, u32)) -> Job {
 fn a_zoom_step_is_drawn_before_the_sharp_pass_of_the_view_it_replaced() {
     gpu_lock_hook::install();
     let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
-        println!("skipped: no adapter on this machine");
-        return;
+        panic!("no adapter for raster — this test does not skip");
     };
     let size = (800_u32, 1000_u32);
     let (mut viewer, mut requests) = opened(size);
@@ -259,8 +258,7 @@ fn a_zoom_step_is_drawn_before_the_sharp_pass_of_the_view_it_replaced() {
 fn a_frame_the_device_refused_before_is_drawn_on_the_processor_without_asking_it() {
     gpu_lock_hook::install();
     let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
-        println!("skipped: no adapter on this machine");
-        return;
+        panic!("no adapter for raster — this test does not skip");
     };
     let size = (400_u32, 500_u32);
     let (viewer, mut requests) = opened(size);
@@ -307,8 +305,7 @@ fn a_frame_the_device_refused_before_is_drawn_on_the_processor_without_asking_it
 fn a_lost_device_is_asked_once() {
     gpu_lock_hook::install();
     let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
-        println!("skipped: no adapter on this machine");
-        return;
+        panic!("no adapter for raster — this test does not skip");
     };
     let size = (400_u32, 500_u32);
     let (viewer, mut requests) = opened(size);
@@ -362,8 +359,7 @@ fn a_lost_device_is_asked_once() {
 fn a_scene_built_ahead_after_a_processor_frame_is_kept_by_the_device_s_next_frame() {
     gpu_lock_hook::install();
     let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
-        println!("skipped: no adapter on this machine");
-        return;
+        panic!("no adapter for raster — this test does not skip");
     };
     let size = (400_u32, 500_u32);
     let (viewer, mut requests) = opened(size);
@@ -410,8 +406,7 @@ fn a_scene_built_ahead_after_a_processor_frame_is_kept_by_the_device_s_next_fram
 fn an_interrupt_raised_before_the_processor_starts_abandons_the_frame() {
     gpu_lock_hook::install();
     let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
-        println!("skipped: no adapter on this machine");
-        return;
+        panic!("no adapter for raster — this test does not skip");
     };
     let size = (400_u32, 500_u32);
     let (viewer, mut requests) = opened(size);
@@ -448,8 +443,7 @@ fn an_interrupt_raised_before_the_processor_starts_abandons_the_frame() {
 fn a_frame_that_waited_behind_another_is_charged_only_its_own_drawing() {
     gpu_lock_hook::install();
     let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
-        println!("skipped: no adapter on this machine");
-        return;
+        panic!("no adapter for raster — this test does not skip");
     };
     let size = (800_u32, 1000_u32);
     let (mut viewer, mut requests) = opened(size);

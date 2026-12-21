@@ -1848,9 +1848,10 @@ impl DisplayList {
 
     /// The region a clip chain admits, in this list's own space, as a bound.
     ///
-    /// ISO 32000-2 §8.5.4 makes the clipping path "the boundary of the area to be painted"
-    /// and makes each `W` intersect it with what is already there — "the new clipping path
-    /// shall be the intersection of the current clipping path with the path" — so the chain's
+    /// ISO 32000-2 §8.5.4: "The closed subpaths of this path shall define the area that can be
+    /// painted", and each `W` intersects it with what is already there — "the clipping path in
+    /// the graphics state shall be set to the intersection of the current clipping path and the
+    /// newly constructed path" — so the chain's
     /// region lies inside every one of its paths, and the rectangles that bound them intersect
     /// to a rectangle that bounds it.
     ///
@@ -1902,9 +1903,10 @@ impl DisplayList {
     ///
     /// **An *inner* bound, which is the opposite of [`Self::clip_bounds`]**: that one is a
     /// rectangle the region lies inside, and a containment test needs one that lies inside the
-    /// region. §8.5.4 makes each `W` intersect the path with what is already there — "the new
-    /// clipping path shall be the intersection of the current clipping path with the path" — so
-    /// the chain admits the intersection of its links' rectangles.
+    /// region. §8.5.4 makes each `W` intersect the path with what is already there — "the
+    /// clipping path in the graphics state shall be set to the intersection of the current
+    /// clipping path and the newly constructed path" — so the chain admits the intersection of
+    /// its links' rectangles.
     ///
     /// The population is `/BBox` and `re W n`, which is what [`crate::device_rectangle`] reads:
     /// a curved or many-sided region has an inner rectangle too and this does not look for it,

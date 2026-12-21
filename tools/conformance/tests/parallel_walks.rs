@@ -19,13 +19,20 @@
 //! # What it reads
 //!
 //! **The population is derived** (trap 25): every workspace member's `tests/`, `examples/`,
-//! `benches/` and `src/bin/`, the whole `src/` of a member under `tools/` (each is a program, and a
-//! survey is a walk), and `corpus-classes`'s `src/`, the one library whose work is a walk over the
-//! corpus. In each file it counts the calls that make a parallel iterator — `.par_iter(`,
-//! `.par_iter_mut(`, `.into_par_iter(`, `.par_bridge(`, `.par_chunks(`, `.par_chunks_mut(` and
-//! `.par_windows(` — outside `//` comments and string literals. A library's own `par_iter` over
-//! bands or samples is not read: it is nested work, the thing a walk's thread waits on, and not a
-//! walk.
+//! `benches/`, `src/bin/` and `test-support/` (the helpers test crates take in by `#[path]`), the
+//! whole `src/` of a member under `tools/` (each is a program, and a survey is a walk), and
+//! `corpus-classes`'s `src/`, the one library whose work is a walk over the corpus. In each file it
+//! counts the calls that make a parallel iterator — `.par_iter(`, `.par_iter_mut(`,
+//! `.into_par_iter(`, `.par_bridge(`, `.par_chunks(`, `.par_chunks_mut(` and `.par_windows(` —
+//! outside `//` comments and string literals, raw strings among them.
+//!
+//! **The boundary, and what it costs.** A library's own `par_iter` over bands or samples is not
+//! read: it is nested work, the thing a walk's thread waits on, and not a walk. Reading every
+//! library's `src/` would put two dozen such files in [`HELD`] on a judgment no reading derives,
+//! and a list of judgments is the thing a derived population exists to replace. The cost is that a
+//! corpus walk written as a library helper — a `pub fn` in `pdf-model` that a test calls — is not
+//! seen here; a walk belongs in the program that runs it, and `corpus-classes` is the one library
+//! whose work is one, which is why its `src/` is read.
 //!
 //! A file that holds such a call and is not in [`HELD`] fails, and so does a held file with more
 //! calls than its entry states — a new walk added beside a kept one. A held file with *fewer*
@@ -352,14 +359,29 @@ fn parallel_calls(source: &str) -> usize {
 
 /// `source` with each `//` comment and the inside of each `"…"` literal taken out, so that a
 /// fixture or a message that names a call is data rather than a walk. A literal may span lines,
-/// and a comment ends at its line's end. A raw string is not told apart from code; a held count
-/// would show one as one call too many.
+/// and a comment ends at its line's end. A raw string (`r"…"`, `r#"…"#`, `br"…"`) is taken out
+/// whole and its escapes are not read, since a `"` or a `\` inside it would otherwise leave the
+/// reading in or out of a string from there on and hide the calls after it.
 fn code_of(source: &str) -> String {
     let mut code = String::with_capacity(source.len());
     let mut in_string = false;
     let mut in_comment = false;
+    // The two characters before this one, to tell a raw string's `r` or `br` from the end of a
+    // name such as `bar`.
+    let mut previous: Option<char> = None;
+    let mut earlier: Option<char> = None;
     let mut characters = source.chars().peekable();
     while let Some(character) = characters.next() {
+        let before = previous.replace(character);
+        let before_that = std::mem::replace(&mut earlier, before);
+        let in_name = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let opens_raw = character == 'r'
+            && (!in_name(before) || (before == Some('b') && !in_name(before_that)));
+        if !in_comment && !in_string && opens_raw && skip_raw_string(&mut characters) {
+            code.push_str("r\"\"");
+            previous = Some('"');
+            continue;
+        }
         if in_comment {
             if character == '\n' {
                 in_comment = false;
@@ -398,6 +420,33 @@ fn code_of(source: &str) -> String {
     code
 }
 
+/// After an `r` that may open a raw string: if `#`s and a `"` follow, takes the string through its
+/// closing `"` and as many `#`s, and says so; otherwise takes nothing (a raw identifier such as
+/// `r#type`, or any other `r`). A `b` before the `r` was already read as code, which is harmless.
+fn skip_raw_string(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    let mut ahead = characters.clone();
+    let mut hashes = 0_usize;
+    while ahead.peek() == Some(&'#') {
+        ahead.next();
+        hashes = hashes.saturating_add(1);
+    }
+    if ahead.next() != Some('"') {
+        return false;
+    }
+    while let Some(character) = ahead.next() {
+        if character == '"' {
+            let mut closing = ahead.clone();
+            let closed = (0..hashes).all(|_| closing.next() == Some('#'));
+            if closed {
+                ahead = closing;
+                break;
+            }
+        }
+    }
+    *characters = ahead;
+    true
+}
+
 /// Every `.rs` file under `directory`, at any depth.
 fn rust_files(directory: &Path, into: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = fs::read_dir(directory) else {
@@ -415,7 +464,7 @@ fn rust_files(directory: &Path, into: &mut Vec<std::path::PathBuf>) {
 
 /// The directories of `member` whose files are read (see the module comment).
 fn read_directories(member: &str) -> Vec<String> {
-    let mut directories: Vec<String> = ["tests", "examples", "benches", "src/bin"]
+    let mut directories: Vec<String> = ["tests", "examples", "benches", "src/bin", "test-support"]
         .iter()
         .map(|directory| format!("{member}/{directory}"))
         .collect();
@@ -525,6 +574,30 @@ fn the_sweep_names_what_is_planted() {
     assert_eq!(
         parallel_calls("let said = \"one line \\\n    and .par_iter() on the next\";"),
         0
+    );
+    // A raw string holding one `"`, or ending in a `\`, does not leave the reading inside a
+    // string: the call after it is counted, and a call inside it is not.
+    assert_eq!(parallel_calls("let s = r#\"a\"b\"#; v.par_iter();"), 1);
+    assert_eq!(parallel_calls("let s = r\"a\\\"; v.par_iter();"), 1);
+    assert_eq!(
+        parallel_calls("let s = br##\"x.par_iter()\"#\"##; v.par_iter();"),
+        1
+    );
+    assert_eq!(parallel_calls("let r#type = 1; v.par_iter();"), 1);
+    assert_eq!(parallel_calls("let bar = \"x\"; v.par_iter();"), 1);
+    // The helpers test crates take in by `#[path]` are read: `tools/conformance/test-support/`
+    // is neither `tests/` nor `src/`.
+    assert!(
+        read_directories("tools/conformance")
+            .iter()
+            .any(|directory| directory == "tools/conformance/test-support"),
+        "{:?}",
+        read_directories("tools/conformance")
+    );
+    assert!(
+        read_directories("crates/pdf-model")
+            .iter()
+            .any(|directory| directory == "crates/pdf-model/test-support")
     );
 
     let held: &[(&str, usize, &str)] = &[

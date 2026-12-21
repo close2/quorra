@@ -296,13 +296,15 @@ pub const EXCLUDED: &[Excluded] = &[
         holder: Holder::Global,
         members: &["XFA"],
         kind: Member::Property,
-        reason: "is XFA, which Annex K permits a processor not to implement",
+        reason: "is XFA's script model, which the JavaScript exclusion keeps out (XFA under \
+                 Annex K, A286)",
     },
     Excluded {
         holder: Holder::Doc,
         members: &["dynamicXFAForm"],
         kind: Member::Property,
-        reason: "is XFA, which Annex K permits a processor not to implement",
+        reason: "is XFA's script model, which the JavaScript exclusion keeps out (XFA under \
+                 Annex K, A286)",
     },
 ];
 

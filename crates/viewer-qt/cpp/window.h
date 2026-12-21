@@ -691,6 +691,9 @@ private:
     /// The window's own sentences — "the print job was sent" — rather than the viewer's, which
     /// arrive through `Host::status`. Both end in the same place, so both are said the same way.
     void say(const QString& what);
+    /// `say`, once no call into the host is running: at once where none is, and otherwise put
+    /// back in line, as `arrive` is, so that the host is never called while it is held.
+    void sayWhenFree(const QString& what);
     /// Builds the find bar: a real `QLineEdit` and two buttons in a `QToolBar`.
     void buildFindBar();
     /// Posts one step of the search on a zero-delay timer, for as long as pages remain.

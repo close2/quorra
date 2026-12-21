@@ -505,11 +505,13 @@ fn two_dimensional_line(
                 run(line, at, white, b2.saturating_sub(at));
                 a0 = Some(b2);
             }
-            // (b): `a1` is `b1` moved by at most three pels; the colour changes there.
+            // (b): `a1` is `b1` moved by at most three pels; the colour changes there. Section
+            // 4.2.1.3.1 makes `a1` "the next changing element to the right of a0", so a real `a0`
+            // is never met; only the imaginary one before the line may be (`a1` = 0).
             Mode::Vertical(offset) => {
                 let a1 = i64::from(b1).saturating_add(i64::from(offset));
                 let a1 = u32::try_from(a1).map_err(|_| Damage::OutsideTheLine)?;
-                if a1 < at || a1 > columns {
+                if a0.is_some_and(|a0| a1 <= a0) || a1 > columns {
                     return Err(Damage::OutsideTheLine);
                 }
                 run(line, at, white, a1.saturating_sub(at));

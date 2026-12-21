@@ -46,6 +46,45 @@ fn the_tool_buttons_are_named_in_words() {
     assert_eq!(glyphs, ["‹", "›", "−", "+"]);
 }
 
+/// **The free text editor's text view and the remove-a-file list are named by their prompts**
+/// for a screen reader, as the preferences dialogue's entries are (review 2473, W07). GTK hands a
+/// test no reader of a relation's target, so the relation is checked present with GTK's own test
+/// function.
+#[gtk4::test]
+fn the_annotation_dialogues_name_their_controls() {
+    let parent = gtk4::Window::new();
+    let opened = |parent: &gtk4::Window| {
+        gtk4::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk4::Window>().ok())
+            .find(|window| window.transient_for().as_ref() == Some(parent))
+            .unwrap_or_else(|| panic!("no dialogue over the parent"))
+    };
+    let labelled = |control: &gtk4::Widget| {
+        gtk4::test_accessible_has_relation(control, gtk4::AccessibleRelation::LabelledBy)
+    };
+
+    super::annotating::free_text_editor(&parent, "what it says", |_| {});
+    let editor = opened(&parent);
+    let view = descendant::<gtk4::TextView>(editor.upcast_ref(), &|_| true)
+        .unwrap_or_else(|| panic!("the editor holds no text view"));
+    assert!(
+        labelled(view.upcast_ref()),
+        "the text view has no label relation"
+    );
+    editor.destroy();
+
+    super::annotating::choose_a_file_to_remove(&parent, &["notes.txt".to_owned()], |_| {});
+    let chooser = opened(&parent);
+    let list = descendant::<gtk4::DropDown>(chooser.upcast_ref(), &|_| true)
+        .unwrap_or_else(|| panic!("the dialogue holds no list"));
+    assert!(
+        labelled(list.upcast_ref()),
+        "the list has no label relation"
+    );
+    chooser.destroy();
+}
+
 /// **Every entry of the key table's menus is an action**, under one submenu per heading, and an
 /// entry shows the chord the table states for it in GTK's own words (review 2392-Q10, ADR 4140).
 #[gtk4::test]

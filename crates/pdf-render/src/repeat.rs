@@ -295,9 +295,9 @@ impl Mark {
 ///
 /// # Why a tiling draws its cell once
 ///
-/// ISO 32000-2 §8.7.3.1 defines a tiling pattern by one cell and a lattice: "\[t]he pattern cell
-/// shall be replicated at fixed horizontal and vertical intervals to fill the area to be
-/// painted", and the cell's own appearance is "defined by a content stream containing the
+/// ISO 32000-2 §8.7.3.1 defines a tiling pattern by one cell and a lattice: "\[p]ainting with
+/// the pattern replicates the cell at fixed horizontal and vertical intervals to fill an area",
+/// and the cell's own appearance is "defined by a content stream containing the
 /// painting operators needed to paint **one** instance of the cell". So the cell is one figure
 /// and every site shows that same figure moved — which is the whole of why its commands may be
 /// copied instead of its content stream re-interpreted.

@@ -463,3 +463,28 @@ fn a_run_past_the_end_of_the_line_is_damage() {
     );
     assert_eq!(lines, [] as [Vec<u32>; 0]);
 }
+
+/// T.4 section 4.2.1.3.1 defines `a1` as "the next changing element to the right of a0", so once
+/// `a0` is a real element a vertical code may not put `a1` on it: only the imaginary `a0` before
+/// the first pel can be met (`a1` = 0). Line 0 is `H(5,2) V0`, white 5 (`1100`, Table 2) and
+/// black 2 (`11`), so changes at 5 and 7 and white to the end. Line 1 is `V0`, which puts `a1` on
+/// `b1` = 5; then `VL2` takes the next `b1`, 7, two pels left, onto 5 again, which is `a0` itself.
+/// §7.4.6's "shall not perform any error correction" makes that damage, not a black run of no
+/// pels that the line drops without a word (it was delivered all white).
+#[test]
+fn a_vertical_code_onto_a0_is_damage() {
+    let coded = format!("{H}1100 11 {V0} {V0} {VL2} {V0} {EOFB}");
+    let (result, lines) = decoded(&coded, group_4(16, 2));
+    assert!(
+        matches!(
+            result,
+            Err(Error::Damaged {
+                damage: Damage::OutsideTheLine,
+                row: 1,
+                ..
+            })
+        ),
+        "{result:?}, lines {lines:?}"
+    );
+    assert_eq!(lines, vec![vec![5, 7]]);
+}

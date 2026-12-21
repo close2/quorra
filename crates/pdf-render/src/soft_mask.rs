@@ -534,11 +534,14 @@ impl SoftMask {
     /// marked**, and a backend drawing such a mask calls [`Self::paired_value`] instead — see
     /// there for why one alpha covers both halves.
     ///
-    /// The pixels are the mask group drawn onto a *transparent* backdrop, which is what
-    /// both §11.5.2 and §11.5.3 ask for: the first factors the backdrop out, and the second
-    /// composites onto the chosen `/BC` here, in one place, rather than filling a buffer
-    /// with it and letting a blend mode inside the group see it. §11.4.7's page group has
-    /// the same shape and `crate::impose_on_medium` is its counterpart.
+    /// The pixels are the mask group drawn onto a *transparent* backdrop. That is §11.5.2's
+    /// reading as it stands, since the clause factors the backdrop out. §11.5.3's group
+    /// "shall begin by compositing the group with a fully opaque backdrop of a specified
+    /// colour", and this composites onto the chosen `/BC` here, in one place, which gives the
+    /// same result wherever no element's blend function reads the backdrop. Where one does,
+    /// `pdf-model` has put the `/BC` fill into the mask's commands under the group (ADR 2508),
+    /// so the raster already holds it. §11.4.7's page group has the same shape and
+    /// `crate::impose_on_medium` is its counterpart.
     #[must_use]
     pub fn value(&self, pixel: [u8; 4]) -> u8 {
         self.paired_value(pixel, [0, 0, 0, 0])

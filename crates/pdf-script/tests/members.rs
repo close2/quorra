@@ -119,12 +119,31 @@ fn printd_writes_the_reference_s_three_numbered_formats_and_a_picture() {
     );
 }
 
+/// The third argument reads an XFA 3.3 picture clause (chapter 26). Each expected value is
+/// written from page 1167's date symbols (`YYYY` the four-digit year, `MM` the zero-padded month,
+/// `DD` the zero-padded day, `D` the day with no padding) and page 1173's time symbols (`HH` the
+/// zero-padded hour of 0–23, `MM` the minute, `SS` the second), over the reference's moment above.
 #[test]
-fn printd_refuses_an_xfa_picture_and_a_value_that_is_no_date_by_name() {
+fn printd_reads_an_xfa_picture_clause() {
+    let ran = run(r#"var d = new Date(2000, 7, 1, 14, 56, 5);
+           event.value = [util.printd("date{YYYY-MM-DD}", d, true),
+                          util.printd("date{D.MM.YYYY} time{HH:MM:SS}", d, true),
+                          util.printd("YYYYMMDD", d, true)].join("|");"#);
+    assert_eq!(
+        ran.value.as_deref(),
+        Some("2000-08-01|1.08.2000 14:56:05|20000801"),
+        "{ran:?}"
+    );
+}
+
+#[test]
+fn printd_refuses_an_unwritable_xfa_picture_and_a_value_that_is_no_date_by_name() {
     for (script, says) in [
+        // XFA 3.3 page 1167's `MMMM` is the locale's month name, and the realm holds no
+        // `localeSet` packet to take it from (ADR 9158).
         (
-            "util.printd('YYYY', new Date(), true);",
-            "XFA picture clause",
+            "util.printd('date{MMMM}', new Date(), true);",
+            "XFA picture clause cannot be written",
         ),
         ("util.printd('yyyy', 5);", "is not a Date"),
         (

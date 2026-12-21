@@ -3552,7 +3552,22 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event)
 
 void MainWindow::dropEvent(QDropEvent* event)
 {
-    if (busy_ || !event->mimeData()->hasUrls()) {
+    if (!event->mimeData()->hasUrls()) {
+        event->ignore();
+        return;
+    }
+    if (busy_) {
+        // A call into the host is running, so the drop cannot reach it now (ADR 0246). It is
+        // refused out loud rather than returned from unanswered, which lost the file without a
+        // word (review 2473, W09): the drag is told it was not taken, and the status line says so
+        // at once. The sentence goes through `say` — and so to the terminal — once the host is
+        // free, as `arrive` waits for it.
+        event->ignore();
+        const QString refused =
+            QStringLiteral("Nothing dropped was opened: the window is busy. Drop it again when it is free.");
+        status_->setText(refused);
+        status_->setToolTip(plainTip(refused));
+        sayWhenFree(refused);
         return;
     }
     event->acceptProposedAction();
@@ -3562,6 +3577,15 @@ void MainWindow::dropEvent(QDropEvent* event)
         host_->dropped(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
     }
     applyUpdates();
+}
+
+void MainWindow::sayWhenFree(const QString& what)
+{
+    if (busy_) {
+        QTimer::singleShot(50, this, [this, what] { sayWhenFree(what); });
+        return;
+    }
+    say(what);
 }
 
 void MainWindow::arrive()
@@ -5012,6 +5036,22 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         }
         if (window.host_->documents().size() != before) {
             fail(QStringLiteral("a dropped web address opened a document"));
+        }
+        // 2473-W09: a drop while a call into the host runs is refused out loud, not lost unsaid.
+        window.busy_ = true;
+        drop(QUrl::fromLocalFile(path));
+        window.busy_ = false;
+        // The terminal's copy waits for the host to be free; let it be said before the next drop.
+        {
+            QEventLoop settle;
+            QTimer::singleShot(200, &settle, &QEventLoop::quit);
+            settle.exec();
+        }
+        if (!window.status_->text().contains(QStringLiteral("Nothing dropped was opened"))) {
+            fail(QStringLiteral("a file dropped while busy said \"%1\"").arg(window.status_->text()));
+        }
+        if (window.host_->documents().size() != before) {
+            fail(QStringLiteral("a file dropped while busy opened a document"));
         }
         drop(QUrl::fromLocalFile(path));
         if (window.host_->documents().size() != before + 1) {

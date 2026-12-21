@@ -21,7 +21,8 @@
 //! Anti-aliasing is a departure from the clause read literally — a documented choice that
 //! §10.7.1's informative NOTE, "\[t]he specifics of the scan conversion algorithm are not defined
 //! as part of PDF", explains and does not license (ADR 2812) — and it
-//! replaces the clause's "paint the pixel" with **coverage proportional to area**. That
+//! replaces the clause's painting of "any pixel whose half-open square region intersects the
+//! shape" (§10.7.4) with **coverage proportional to area**. That
 //! replacement is what has to hold: a shape occupying a twentieth of a pixel is drawn at a
 //! twentieth of the ink, which is neither the clause's answer nor nothing. Coverage that rounds
 //! to nothing is not the anti-aliasing departure — it is the disappearance the clause's stated

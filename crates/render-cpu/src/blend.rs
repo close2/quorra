@@ -30,8 +30,12 @@ use pdf_render::BlendMode;
 /// A straight-alpha RGB colour, as §11.3.5.3's formulas are written over.
 ///
 /// The clause's auxiliary functions "operate on colours that are assumed to have red,
-/// green, and blue components", and this backend's blending colour space is the device's
-/// sRGB (§11.3.4), so there is no conversion to make before applying them.
+/// green, and blue components". The three channels are the blending colour space's additive
+/// form (`pdf_render::blending`, §11.3.4): sRGB for a page or group whose space is RGB, and
+/// the complemented cyan, magenta and yellow for a four-component one (`impl BlendMode`
+/// below makes that argument for the black component). §11.3.5.3's treatment of CMYK
+/// spaces, which blends them as the complements of RGB, is why the formulas apply to either
+/// with no conversion before them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Rgb {
     r: f32,

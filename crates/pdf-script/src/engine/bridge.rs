@@ -483,8 +483,10 @@ fn print_mask(_this: &JsValue, arguments: &[JsValue], context: &mut Context) -> 
 /// `D:20000801145605+07'00'`; `1`, which the reference calls *universal*, is the same moment in
 /// Universal Time, written with §7.9.4's `Z`, since its example repeats format 0's; and `2` is the
 /// reference's example's own shape, `yyyy/mm/dd HH:MM:ss`, because this program has one locale.
-/// An XFA picture clause — `bXFAPicture` true — is XFA's, which Annex K permits a processor not to
-/// implement, and is refused by name.
+/// An XFA picture clause — `bXFAPicture` true — is written by `pdf_model::aform::print_xfa_picture`,
+/// over the picture reader a form's own `format` picture uses (ADR 9158); what that reader does
+/// not write is refused by name with its sentence. A numbered format is written as above whatever
+/// the third argument says, since it is no picture.
 fn print_date(_this: &JsValue, arguments: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let refused = |why: &str, context: &mut Context| {
         refuse(
@@ -493,13 +495,7 @@ fn print_date(_this: &JsValue, arguments: &[JsValue], context: &mut Context) -> 
             context,
         )
     };
-    if arguments.get(2).is_some_and(JsValue::to_boolean) {
-        return Err(refused(
-            "its third argument asks for an XFA picture clause, which is XFA's, and Annex K \
-             permits a processor not to implement XFA",
-            context,
-        ));
-    }
+    let xfa_picture = arguments.get(2).is_some_and(JsValue::to_boolean);
     let Some(date) = arguments
         .get(1)
         .and_then(JsValue::as_object)
@@ -529,6 +525,16 @@ fn print_date(_this: &JsValue, arguments: &[JsValue], context: &mut Context) -> 
             context,
         ));
     };
+    if xfa_picture && numbered.is_none() {
+        let picture = format.to_string(context)?.to_std_string_lossy();
+        // A symbol writes at most three characters for its one — `D` is two digits, `J` three —
+        // and a literal itself, so the output is held to the string budget before it is built.
+        let units = u64::try_from(picture.encode_utf16().count()).unwrap_or(u64::MAX);
+        guard::string_units(units.saturating_mul(3), context)?;
+        let written = pdf_model::aform::print_xfa_picture(&picture, &moment)
+            .map_err(|refusal| refused(&refusal.to_string(), context))?;
+        return Ok(JsValue::from(JsString::from(written.as_str())));
+    }
     let picture = match numbered {
         Some(0 | 1) => "yyyymmddHHMMss".to_owned(),
         Some(_) => "yyyy/mm/dd HH:MM:ss".to_owned(),

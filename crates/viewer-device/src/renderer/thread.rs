@@ -712,8 +712,7 @@ mod tests {
         for still in [false, true] {
             super::super::gpu_lock_hook::install();
             let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
-                println!("skipped: no adapter on this machine");
-                return;
+                panic!("no adapter for raster — this test does not skip");
             };
             let idle = Idle {
                 proxy_pages: 0,

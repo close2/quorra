@@ -140,21 +140,23 @@ fn backdrop_showing(raster: &pdf_render::Raster, column: usize) -> f32 {
     total / (last - first) as f32
 }
 
-/// Both backends' reading of one scene, or nothing where this machine has no adapter.
-fn both(list: &DisplayList, column: usize) -> Option<[(&'static str, f32); 2]> {
+/// Both backends' reading of one scene, or the reason the suite fails: a skipped suite verifies
+/// nothing (ADR 0004).
+fn both(list: &DisplayList, column: usize) -> [(&'static str, f32); 2] {
     let target = TargetSpec::for_page(list, 1.0, 1 << 30).expect("a page of a stated size");
     gpu_lock_hook::install();
-    let mut device = QuorraRasterizer::new_headless().ok()?;
+    let mut device =
+        QuorraRasterizer::new_headless().expect("no adapter for raster — these tests do not skip");
     let processor = render_cpu::CpuRasterizer::new()
         .rasterize(list, target)
         .expect("a scene of three rectangles");
     let device = device
         .rasterize(list, target)
         .expect("a scene of three rectangles");
-    Some([
+    [
         ("processor", backdrop_showing(&processor, column)),
         ("device", backdrop_showing(&device, column)),
-    ])
+    ]
 }
 
 /// §10.7.4: one statement of a region covers the region.
@@ -163,10 +165,7 @@ fn both(list: &DisplayList, column: usize) -> Option<[(&'static str, f32); 2]> {
 /// would pass every bound below.
 #[test]
 fn one_mark_leaves_none_of_the_backdrop() {
-    let Some(drawn) = both(&scene(&[]), SEAM as usize) else {
-        println!("skipped: no adapter on this machine");
-        return;
-    };
+    let drawn = both(&scene(&[]), SEAM as usize);
     for (backend, showing) in drawn {
         println!("one mark, {backend}: {showing:.4} of the backdrop showing");
         assert!(
@@ -185,10 +184,7 @@ fn one_mark_leaves_none_of_the_backdrop() {
 /// and passes.
 #[test]
 fn two_abutting_marks_leave_no_more_than_the_union() {
-    let Some(drawn) = both(&scene(&[SEAM]), SEAM as usize) else {
-        println!("skipped: no adapter on this machine");
-        return;
-    };
+    let drawn = both(&scene(&[SEAM]), SEAM as usize);
     // Union(0.5, 0.5) = 0.5 + 0.5 - 0.25, so a quarter of the pixel is never painted.
     let union_leaves = 0.25_f32;
     let mut readings = Vec::new();
@@ -223,10 +219,7 @@ fn two_abutting_marks_leave_no_more_than_the_union() {
 fn many_abutting_marks_stay_under_the_union_s_own_limit() {
     // Three cuts inside device column 20, so that four marks each cover a quarter of it.
     let cuts = [20.25, SEAM, 20.75];
-    let Some(drawn) = both(&scene(&cuts), SEAM as usize) else {
-        println!("skipped: no adapter on this machine");
-        return;
-    };
+    let drawn = both(&scene(&cuts), SEAM as usize);
     let limit = 1.0_f32 / std::f32::consts::E;
     for (backend, showing) in drawn {
         println!("four marks, {backend}: {showing:.4} of the backdrop showing");
@@ -260,10 +253,7 @@ fn two_portions_of_one_path_leave_none_of_the_backdrop() {
     let mut both_halves = rectangle(LOW, SEAM);
     both_halves.extend(rectangle(SEAM, HIGH).commands());
     fill(&mut list, both_halves, Color::WHITE);
-    let Some(drawn) = both(&list, SEAM as usize) else {
-        println!("skipped: no adapter on this machine");
-        return;
-    };
+    let drawn = both(&list, SEAM as usize);
     for (backend, showing) in drawn {
         println!("one path, two portions, {backend}: {showing:.4} of the backdrop showing");
         assert!(

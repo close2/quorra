@@ -130,6 +130,24 @@ pub(crate) fn format(
     Ok(None)
 }
 
+/// Formats the canonical `value` under `picture` for a caller outside a form's template, which
+/// states no value type and no locale: the category is inferred from the picture's symbols alone
+/// (page 1157), and the locale is the one `locales` makes prevail — the configuration's, else
+/// page 153's `en_US`. It is this module's `format` for `util.printd`'s XFA picture clause
+/// (ADR 9158).
+///
+/// # Errors
+///
+/// As this module's `format`: a sentence saying which part of the picture this module does not
+/// read, or which of the locale's names `locales` does not hold.
+pub fn format_untyped(
+    picture: &str,
+    locales: &LocaleSet,
+    value: &str,
+) -> Result<Option<String>, String> {
+    format(picture, None, &locales.prevailing(None), locales, value)
+}
+
 /// The picture's alternatives (page 1159), a predefined clause that stands alone in its
 /// alternative replaced by its locale pattern's own alternatives, each read in the predefined
 /// clause's category and locale.
