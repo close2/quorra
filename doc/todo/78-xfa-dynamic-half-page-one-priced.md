@@ -179,11 +179,14 @@ past the first content area, one or two rounds.
 page: instances by `occur` (`initial` in an empty merge, `min` then one per further match below `max`
 with data; pages 337–346), a subform to a data group and a field to a data value (181, 198), same-named
 siblings paired in order and a bound node not bound again (185, 200), the direct, the ancestor and then
-the sibling match (181–188, ADR 7285), transparent containers (193–194), `bind`'s `once`, `none`, `global` and `dataRef`
+the sibling match (181–188, ADR 7285; the scopes are the groups the form node's ancestors bind, one
+bound by `dataRef` included, as page 183 defines a scope match through what an ancestor is bound to), transparent containers (193–194), `bind`'s `once`, `none`, `global` and `dataRef`
 (`$data.`, `$record.`, `$.`, a bare name, `[n]`, `[*]`; 176, 199–200, 349), an exclusion group's short and
 long formats (196–197), `subformSet`'s three relations (349–353), `xfa:dataNode` (150), and instances made
 past the minimum for their contents' indirect matches, page 346's greedy matching (ADR 7261). The defaults of
-`occur` are a reading (ADR 3917). No script runs (ADR 3919).
+`occur` are a reading (ADR 3917). No script runs (ADR 3919). Data holding values and no record is data, its values
+global (176), the root bound to nothing; and each node's `presence` is its own restricted by every container it is
+inside, an inactive node's `initialize` not counted among the scripts withheld (68; ADR 9504).
 
 **The second round**, what the first declines out loud or leaves out:
 - **built (ADR 7437)**: data nodes created by the merge, a `dataRef` naming an absent node with its
@@ -200,7 +203,12 @@ past the minimum for their contents' indirect matches, page 346's greedy matchin
 - **built (ADRs 7541, 7542)**: the readers redaction and the hybrid save use answer what the merge
   bound (pages 181–202), a field bound to an attribute is written into it (page 202), and an empty
   merge's Data DOM carries the template's default values (pages 172, 182 and 213);
-- `matchTemplate` mode (page 172), the data description (chapter 5), relational data (page 988);
+- **built (ADR 9503)**: `matchTemplate` mode (page 172) — direct matches alone (175), a node made with default
+  content where none matches (185), a field or exclusion group binding data again under another parent subform
+  (200), no re-normalisation (203). Declined by name where the sentences part: a subform whose direct match another
+  node binds, and an instance past the minimum whose reference names data another container binds (349 against
+  Example 4.63);
+- the data description (chapter 5), and relational data reached through it (pages 199 and 988);
 - the instance manager `_name` and its `occur` copy (page 354), which the script object model reads;
 - **built (ADR 7549)**: bind to properties (step 5, pages 210–213) — `setProperty` copies a data value
   named by a qualified `ref` into its object's own property, `bindItems` makes a field's items; the

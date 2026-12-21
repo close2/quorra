@@ -189,9 +189,9 @@ impl Datasets {
             records: config.records().clone(),
             adjust_data: config.adjust_data().clone(),
         };
-        // not a repair: a merge this crate refuses (`matchTemplate`, whose only match is page
-        //   175's direct one), and an empty merge, whose made nodes the packet does not hold,
-        //   leave the template's own direct path to answer (ADR 7534); no value is replaced.
+        // not a repair: a merge this crate refuses (a `mergeMode` page 847 does not list), and
+        //   an empty merge, whose made nodes the packet does not hold, leave the template's own
+        //   direct path to answer (ADR 7534); no value is replaced.
         let form = FormDom::merge(template, Some(self), &options)
             .ok()
             .filter(|form| !form.is_empty_merge());
@@ -328,8 +328,8 @@ impl Datasets {
         let record_node = record
             .and_then(|(element, _)| nodes.iter().position(|n: &Node| n.origin == Some(element)));
         // The merge this packet and template make, whose Data DOM a written packet carries. A
-        // merge this crate refuses (`matchTemplate`, ADR 7181) leaves the template's own direct
-        // path, which is the only match page 175 gives that mode.
+        // merge this crate refuses (a `mergeMode` page 847 does not list, ADR 7181) leaves the
+        // template's own direct path.
         let options = MergeOptions {
             mode: template.merge_mode().clone(),
             unfollowed: None,

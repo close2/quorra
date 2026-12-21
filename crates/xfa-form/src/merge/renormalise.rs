@@ -150,7 +150,9 @@ impl Merge<'_, '_> {
     /// each container takes part where it binds by name (`bind` `once`, named, not transparent,
     /// outside the master pages and not a button of a named exclusion group).
     pub(super) fn renormalise(&mut self, root: usize) {
-        let Some(record) = self.data.as_ref().map(|data| data.record) else {
+        // Step 4 rearranges a record's data (pages 203 and 243); data holding no record has
+        // none to rearrange, and its root subform binds nothing.
+        let Some(record) = self.data.as_ref().and_then(|data| data.record) else {
             return;
         };
         let mut pending = vec![root];

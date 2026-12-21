@@ -250,6 +250,32 @@ impl Presence {
             _ => Self::Visible,
         }
     }
+
+    /// The presence a container inside a container whose presence is `outer` takes part with:
+    /// the more restrictive of the two. Page 68: "When an outer container contains inner
+    /// containers, and the outer container has a presence value that restricts its behavior,
+    /// the inner containers inherit the outer container’s restricted behavior regardless of
+    /// their presence values." Its table orders the values by the phases each takes part in —
+    /// `visible` all five, `invisible` binding, automation and layout, `hidden` binding and
+    /// automation, `inactive` binding alone — so each restricts every one before it.
+    #[must_use]
+    pub fn within(self, outer: Self) -> Self {
+        if outer.phases() < self.phases() {
+            outer
+        } else {
+            self
+        }
+    }
+
+    /// How many of page 68's five phases a container with this presence takes part in.
+    fn phases(self) -> u8 {
+        match self {
+            Self::Visible => 5,
+            Self::Invisible => 3,
+            Self::Hidden => 2,
+            Self::Inactive => 1,
+        }
+    }
 }
 
 /// A `subformSet`'s `relation` (XFA 3.3 pages 349–353; the attribute at page 851 lists

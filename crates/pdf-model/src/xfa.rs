@@ -878,15 +878,15 @@ mod tests {
         assert_eq!(outline(from_packets), outline(from_stream));
     }
 
-    /// XFA 3.3 page 172: a root subform stating `mergeMode="matchTemplate"` asks for a method
-    /// this merge does not carry out, and the document's merge is refused by name in both of
-    /// §K.2's forms rather than built as `consumeData` (ADR 7181).
+    /// XFA 3.3 page 847 lists `consumeData` and `matchTemplate` for a root subform's
+    /// `mergeMode`; a value outside them names no method, and the document's merge is refused by
+    /// name in both of §K.2's forms rather than built as either (ADR 7181).
     #[test]
-    fn a_root_subform_stating_match_template_is_refused_by_name() {
+    fn a_root_subform_stating_an_unlisted_merge_mode_is_refused_by_name() {
         use super::{MergeError, merged};
         let template = TEMPLATE.replace(
             "<subform name=\"form1\">",
-            "<subform name=\"form1\" mergeMode=\"matchTemplate\">",
+            "<subform name=\"form1\" mergeMode=\"both\">",
         );
         let as_packets = document(&[
             "<< /Type /Catalog /Pages 2 0 R /AcroForm 3 0 R >>",
@@ -906,7 +906,7 @@ mod tests {
         for document in [as_packets, as_stream] {
             assert_eq!(
                 merged(&document).expect("a resource").err(),
-                Some(MergeError::MergeMode("matchTemplate".to_owned()))
+                Some(MergeError::MergeMode("both".to_owned()))
             );
         }
     }

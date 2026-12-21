@@ -43,11 +43,12 @@
 //!   a `setProperty` copies a data value into a property of its own object, and a field's
 //!   `bindItems` makes its items from a set of data nodes (`merge/properties.rs`).
 //!
-//! **The merge runs no script, at any level.** `presence` is the template's: page 68 says it
-//! leaves data binding alone, and an `initialize` script that would change it runs after
-//! the merge (page 388) and only at a script level that runs scripts — `off`, the default, runs
-//! none (`doc/todo/78` section 5). [`FormDom::unrun_initializers`] counts the instances whose
-//! template states an `initialize` event, which is what a window says did not run.
+//! **The merge runs no script, at any level.** `presence` is the template's, restricted by the
+//! containers each node is inside (page 68's inheritance): page 68 says it leaves data binding
+//! alone, and an `initialize` script that would change it runs after the merge (page 388) and
+//! only at a script level that runs scripts — `off`, the default, runs none (`doc/todo/78`
+//! section 5). [`FormDom::unrun_initializers`] counts the instances whose template states an
+//! `initialize` event and that are not inactive, which is what a window says did not run.
 //!
 //! What a later slice owes, by name, is in `doc/todo/78` section 4a; where a template reaches
 //! one of those constructions the merge records it in [`FormDom::declined`] rather than
@@ -56,11 +57,16 @@
 //! **What the form states outside its containers** ([`MergeOptions`]) is read too. Page 172 has
 //! the root subform's `mergeMode` choose the algorithm, `consumeData` by default; page 847 lists
 //! `matchTemplate` as its one other value, and page 991 has the attribute ignored on any other
-//! subform. `matchTemplate` changes every automatic binding of the form — only direct matches
-//! (page 175), a data node made where none matches directly (page 185), a data node bound again
-//! under a different parent subform (page 200), reach through relational data by a data
-//! description (pages 199 and 988) — so no node a `consumeData` walk would bind can stand for it,
-//! and the merge refuses the form by name ([`MergeError::MergeMode`]) rather than build one
+//! subform. `matchTemplate` (ADR 9503) changes every automatic binding of the form: only a direct
+//! match binds (page 175), a data node is made with default content where none matches directly
+//! (page 185), a field or exclusion group may bind a data value a node under another parent
+//! subform binds (page 200), and the Data DOM is not re-normalised (page 203). Two places where
+//! the standard's sentences part are declined by name — a subform whose direct match another
+//! node binds (page 200 states re-binding for fields and exclusion groups alone), and an
+//! instance past the minimum whose explicit reference names data another container binds (page
+//! 349 against Example 4.63) — and reach through relational data by a data description (pages
+//! 199 and 988) is not followed, no data description being read. A value page 847 does not list
+//! is refused by name ([`MergeError::MergeMode`])
 //! (ADR 7181). The config packet's extended mapping rules this program does not carry out (pages
 //! 508–509, [`crate::config::Config::unfollowed`]) — a start node among them — are recorded in
 //! [`FormDom::declined`] under the name `config`, the merge going ahead over the data as loaded
@@ -121,10 +127,11 @@ pub enum MergeError {
     /// The resource's template, or a packet stated beside it, could not be read.
     #[error(transparent)]
     Unread(#[from] PacketError),
-    /// The root subform states a `mergeMode` other than `consumeData`, the one algorithm this
-    /// merge carries out (XFA 3.3 pages 172 and 847; ADR 7181).
+    /// The root subform states a `mergeMode` that is neither of the two XFA 3.3 page 847 lists,
+    /// so it names no algorithm (ADR 7181).
     #[error(
-        "the root subform states mergeMode=\"{0}\", and this merge carries out only consumeData"
+        "the root subform states mergeMode=\"{0}\", which is neither consumeData nor \
+         matchTemplate (XFA 3.3 page 847)"
     )]
     MergeMode(String),
 }
@@ -132,10 +139,12 @@ pub enum MergeError {
 /// The algorithm the root subform's `mergeMode` names (XFA 3.3 pages 172 and 847).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum MergeMode {
-    /// A data node binds one form node by name; the default, and the one this merge carries out.
+    /// A data node binds one form node by name, by a direct or a scope match; the default.
     #[default]
     ConsumeData,
-    /// Page 172's newer, more restrictive method, which this merge refuses.
+    /// Page 172's newer, more restrictive method: direct matches alone, a data node made where
+    /// none matches, and a value shared across parent subforms (pages 175, 185 and 200;
+    /// ADR 9503).
     MatchTemplate,
     /// A value page 847 does not list, as the template states it.
     Unlisted(String),
@@ -240,7 +249,8 @@ pub(crate) struct FormNode {
     pub(crate) data: Option<DataNode>,
     /// How it found that data.
     pub(crate) matched: Option<Matched>,
-    /// Its `presence`, the template's (page 68).
+    /// Its effective `presence`: the template's, restricted by every container it is inside
+    /// (page 68, [`Presence::within`]).
     pub(crate) presence: Presence,
     /// The content of the data value it binds, which page 180 copies to the form node, or the
     /// template's default where the data does not fill it (page 182).
@@ -264,7 +274,8 @@ pub struct NodeView<'a> {
     pub instance: u32,
     /// How it was bound to data, where it was.
     pub matched: Option<Matched>,
-    /// Its `presence`, the template's (page 68).
+    /// Its effective `presence`: the template's, restricted by every container it is inside
+    /// (page 68, [`Presence::within`]).
     pub presence: Presence,
     /// Its value: its data value's content (page 180), or the template's default where the data
     /// does not fill it (page 182). A `setProperty` targeting `value` (page 211) is among
@@ -307,8 +318,8 @@ impl FormDom {
         datasets: Option<&Datasets>,
         options: &MergeOptions,
     ) -> Result<Self, MergeError> {
-        if options.mode != MergeMode::ConsumeData {
-            return Err(MergeError::MergeMode(options.mode.as_str().to_owned()));
+        if let MergeMode::Unlisted(stated) = &options.mode {
+            return Err(MergeError::MergeMode(stated.clone()));
         }
         let data = datasets
             .and_then(|datasets| Data::new(datasets.tree(), datasets.data()?, &options.records));
@@ -332,7 +343,7 @@ impl FormDom {
         // listing none of the data's records leaves nothing to merge with, which is an empty
         // merge, said out loud.
         let data = data.filter(|data| {
-            let any = !data.processed.is_empty();
+            let any = data.records.is_empty() || !data.processed.is_empty();
             if !any {
                 declined.push(Declined {
                     container: "config".to_owned(),
@@ -342,6 +353,7 @@ impl FormDom {
             any
         });
         let mut merge = Merge::new(template, data);
+        merge.match_template = options.mode == MergeMode::MatchTemplate;
         merge.declined = declined;
         merge.adjust_data = options.adjust_data.clone();
         merge.bare_data = bare_data;
@@ -477,9 +489,11 @@ impl FormDom {
         &self.declined
     }
 
-    /// How many instances' template states an `initialize` event: the scripts page 388 runs
-    /// after the merge, which at script level `off` do not run, so what they would set — a
-    /// `presence`, a value, an instance count — stays as the template and the data left it.
+    /// How many instances' template states an `initialize` event, an inactive one's left out: the
+    /// scripts page 388 runs after the merge, which at script level `off` do not run, so what they
+    /// would set — a `presence`, a value, an instance count — stays as the template and the data
+    /// left it. Page 68 suppresses an inactive container's events at every level, its own
+    /// presence or one it inherits, so those are no script the level withheld.
     #[must_use]
     pub fn unrun_initializers(&self) -> usize {
         self.unrun_initializers
@@ -599,8 +613,9 @@ struct Data<'a> {
     record_depth: usize,
     /// The current record's number.
     number: usize,
-    /// The current record (page 182).
-    record: usize,
+    /// The current record (page 182); none where the data holds no record, whose values
+    /// directly under `xfa:data` are still global data (page 176).
+    record: Option<usize>,
     /// Each global data value by name, in document order, built when a global field first
     /// seeks one.
     globals: Option<HashMap<&'a str, Vec<usize>>>,
@@ -643,6 +658,9 @@ struct Data<'a> {
     cursors: HashMap<(usize, &'a str, bool), usize>,
     /// [`Self::cursors`] for `by_attribute`'s lists.
     attribute_cursors: HashMap<(usize, &'a str), usize>,
+    /// Under `matchTemplate`, each Form DOM parent with the data nodes bound under it: page 200
+    /// excludes a bound data node only from the nodes of the same parent subform.
+    shared: HashSet<(usize, DataNode)>,
 }
 
 #[cfg(test)]
@@ -659,9 +677,16 @@ fn inspected() {
 }
 
 impl<'a> Data<'a> {
+    /// The data under `root`, `xfa:data`, for a merge; none where `xfa:data` holds no element,
+    /// a merge that uses no data (page 172). Data with no record is still data: page 176's
+    /// global data is any data value inside no record and no lower than one, which a value
+    /// directly under `xfa:data` is whether or not a record stands beside it.
     fn new(tree: &'a Tree, root: usize, stated: &Records) -> Option<Self> {
+        if tree.get(root)?.children.is_empty() {
+            return None;
+        }
         let (records, record_depth) = find_records(tree, root, &stated.rule);
-        let record = *records.first()?;
+        let record = records.first().copied();
         let processed = (0..records.len())
             .filter(|&number| stated.processes(number))
             .collect();
@@ -685,6 +710,7 @@ impl<'a> Data<'a> {
             by_attribute: HashMap::new(),
             cursors: HashMap::new(),
             attribute_cursors: HashMap::new(),
+            shared: HashSet::new(),
         })
     }
 
@@ -818,19 +844,13 @@ impl<'a> Data<'a> {
     /// repeatable container together inspect each same-named child once (ADR 8840).
     fn unconsumed(&mut self, group: DataNode, name: &str, want_group: bool) -> Option<DataNode> {
         if let DataNode::Element(group) = group {
+            self.by_name_of(group);
             let tree = self.tree;
-            let children = self.by_name.entry(group).or_insert_with(|| {
-                let mut map: HashMap<&'a str, Vec<usize>> = HashMap::new();
-                if let Some(element) = tree.get(group) {
-                    for &child in &element.children {
-                        if let Some(c) = tree.get(child) {
-                            map.entry(c.local.as_str()).or_default().push(child);
-                        }
-                    }
-                }
-                map
-            });
-            if let Some((&key, named)) = children.get_key_value(name) {
+            if let Some((&key, named)) = self
+                .by_name
+                .get(&group)
+                .and_then(|children| children.get_key_value(name))
+            {
                 let cursor = self.cursors.entry((group, key, want_group)).or_insert(0);
                 while let Some(&child) = named.get(*cursor) {
                     inspected();
@@ -850,6 +870,71 @@ impl<'a> Data<'a> {
                 && self.is_group(child) == want_group
                 && self.name(child) == Some(name)
         })
+    }
+
+    /// The children of the packet's element `group` by name, built when the group is first
+    /// searched.
+    fn by_name_of(&mut self, group: usize) -> &HashMap<&'a str, Vec<usize>> {
+        let tree = self.tree;
+        self.by_name.entry(group).or_insert_with(|| {
+            let mut map: HashMap<&'a str, Vec<usize>> = HashMap::new();
+            if let Some(element) = tree.get(group) {
+                for &child in &element.children {
+                    if let Some(c) = tree.get(child) {
+                        map.entry(c.local.as_str()).or_default().push(child);
+                    }
+                }
+            }
+            map
+        })
+    }
+
+    /// Under `matchTemplate`, the first child of `group` named `name`, of the kind wanted, that
+    /// no node under the Form DOM parent `parent` binds (page 200). A linear search: only a
+    /// field or an exclusion group binds through it, and those do not repeat (pages 337–338).
+    fn free_under_parent(
+        &mut self,
+        parent: usize,
+        group: DataNode,
+        name: &str,
+        want_group: bool,
+    ) -> Option<DataNode> {
+        if let DataNode::Element(at) = group {
+            self.by_name_of(at);
+            let tree = self.tree;
+            let shared = &self.shared;
+            let found = self.by_name.get(&at).and_then(|children| {
+                children.get(name)?.iter().copied().find(|&child| {
+                    inspected();
+                    element_is_group(tree, child) == want_group
+                        && !shared.contains(&(parent, DataNode::Element(child)))
+                })
+            });
+            if found.is_some() {
+                return found.map(DataNode::Element);
+            }
+        }
+        self.created_under(group).find(|&child| {
+            self.is_group(child) == want_group
+                && self.name(child) == Some(name)
+                && !self.shared.contains(&(parent, child))
+        })
+    }
+
+    /// Whether `group` has a child named `name` of the kind wanted, bound or not.
+    fn any_named(&mut self, group: DataNode, name: &str, want_group: bool) -> bool {
+        if let DataNode::Element(at) = group {
+            let tree = self.tree;
+            if self.by_name_of(at).get(name).is_some_and(|named| {
+                named
+                    .iter()
+                    .any(|&child| element_is_group(tree, child) == want_group)
+            }) {
+                return true;
+            }
+        }
+        self.created_under(group)
+            .any(|child| self.is_group(child) == want_group && self.name(child) == Some(name))
     }
 
     fn consume(&mut self, node: DataNode) {
@@ -912,7 +997,7 @@ impl<'a> Data<'a> {
     fn enter(&mut self, number: usize) {
         if let Some(&record) = self.records.get(number) {
             self.number = number;
-            self.record = record;
+            self.record = Some(record);
         }
         let made = self.created.len();
         self.give_back(0, made);
@@ -929,7 +1014,9 @@ impl<'a> Data<'a> {
     /// record and no deeper than a record, found as though the Data DOM were flat. Where there
     /// are several, they are siblings, and the one whose index is the current record's number
     /// binds, none where the list is shorter. A global data value's attributes bind nothing
-    /// (page 247), so none is sought.
+    /// (page 247), so none is sought. Data holding no record is merged in one pass numbered 0,
+    /// so the first of several binds there: a reading, the standard numbering no pass without a
+    /// record.
     fn global(&mut self, name: &str) -> Option<DataNode> {
         if self.globals.is_none() {
             self.globals = Some(global_values(self.tree, self.root, self.record_depth));
@@ -1285,7 +1372,26 @@ const PAST_THE_NEXT_INSTANCE: &str = "a data reference matching nothing whose `[
                                       its absent ancestors, and says nothing of the instances \
                                       before it";
 
-/// A `dataRef` matching nothing whose path runs through a data value.
+/// A subform under `matchTemplate` whose direct match another node already binds.
+const GROUP_BOUND_ELSEWHERE: &str = "under matchTemplate, a subform whose direct match is a data \
+     group another node already binds: page 200 lets a field or an exclusion group bind data \
+     again under another parent subform and states nothing of a subform, so it is left unbound \
+     rather than bound again or given a group of its own (XFA 3.3 pages 172, 175 and 200)";
+
+/// An explicit reference under `matchTemplate`, past its container's minimum, naming only data
+/// another container's nodes already bind.
+const REFERENCE_BOUND_ELSEWHERE: &str = "under matchTemplate, an instance past the minimum whose \
+     data reference names only data another container already binds: page 349 drags in no \
+     instance for bound data, while Example 4.63 (pages 200–202) shows matchTemplate dragging \
+     such instances in, and no sentence states which binding excludes it, so no instance is \
+     made";
+
+/// A `$record` reference over data that holds no record.
+const NO_RECORD: &str = "a $record reference, and the data holds no record for it to name: page \
+                         182's current record is a data group, and the data has none (XFA 3.3 \
+                         pages 136, 176 and 182)";
+
+/// A `$record[n]` naming no record of the data.
 const NO_SUCH_RECORD: &str = "a $record[n] naming a record before the first or after the last \
                               (XFA 3.3 page 247), under which no node can be made";
 
@@ -1298,6 +1404,7 @@ const LATER_RECORDS_NOT_LAID_OUT: &str = "the records after the first are each m
                                           out: page 243's cycle lays each out in turn, and page \
                                           531 starts each on a new page";
 
+/// A `dataRef` matching nothing whose path runs through a data value.
 const THROUGH_A_DATA_VALUE: &str = "a data reference matching nothing whose path runs through \
                                     a data value: the ancestors page 199 makes are data groups, \
                                     and a data value is not one";
@@ -1346,6 +1453,8 @@ enum Made {
 struct Merge<'t, 'd> {
     template: &'t Template,
     data: Option<Data<'d>>,
+    /// Whether the root subform states `mergeMode="matchTemplate"` (page 172).
+    match_template: bool,
     nodes: Vec<FormNode>,
     declined: Vec<Declined>,
     /// Every node made, the discarded trial instances among them, which [`MAX_FORM_NODES`]
@@ -1373,6 +1482,7 @@ impl<'t, 'd> Merge<'t, 'd> {
         Self {
             template,
             data,
+            match_template: false,
             nodes: Vec::new(),
             declined: Vec::new(),
             made_ever: 0,
@@ -1398,11 +1508,11 @@ impl<'t, 'd> Merge<'t, 'd> {
             })
             .ok_or(MergeError::NoRoot)?;
         // Page 243's cycle: each record processed, in document order, into a new Form DOM; an
-        // empty merge is one Form DOM bound to nothing.
-        let numbers: Vec<Option<usize>> = self.data.as_ref().map_or_else(
-            || vec![None],
-            |d| d.processed.iter().copied().map(Some).collect(),
-        );
+        // empty merge, and data holding no record, is one Form DOM whose root binds nothing.
+        let numbers: Vec<Option<usize>> = match self.data.as_ref() {
+            Some(d) if !d.records.is_empty() => d.processed.iter().copied().map(Some).collect(),
+            _ => vec![None],
+        };
         let mut roots = Vec::new();
         for number in numbers {
             let nodes = self.nodes.len();
@@ -1452,9 +1562,12 @@ impl<'t, 'd> Merge<'t, 'd> {
         } else {
             DataDom::default()
         };
+        // Page 68: an inactive container's events are suppressed, so its `initialize` would not
+        // run at any script level and is no script the window may say did not run.
         let unrun_initializers = self
             .nodes
             .iter()
+            .filter(|node| node.presence != Presence::Inactive)
             .filter(|node| {
                 self.template
                     .get(node.template)
@@ -1479,7 +1592,8 @@ impl<'t, 'd> Merge<'t, 'd> {
         let record = self
             .data
             .as_ref()
-            .map(|data| DataNode::Element(data.record));
+            .and_then(|data| data.record)
+            .map(DataNode::Element);
         let first = self.nodes.len();
         let at = self.make(root, None, 0, record, record.map(|_| Matched::Record))?;
         let mut stack = vec![self.children_task(at)];
@@ -1542,7 +1656,9 @@ impl<'t, 'd> Merge<'t, 'd> {
             }
         }
         self.match_attributes(first);
-        if self.adjust_data == AdjustData::Renormalise {
+        // Page 203: "Re-normalization is not done in matchTemplate mode because it is not
+        // necessary", every binding there being a direct match.
+        if self.adjust_data == AdjustData::Renormalise && !self.match_template {
             self.renormalise(at);
         }
         self.bind_properties(first);
@@ -1685,8 +1801,10 @@ impl<'t, 'd> Merge<'t, 'd> {
                 .map(|at| Some(Made::Owed(at)));
         }
         // Page 349: a container whose explicit reference names only bound data is not dragged
-        // in, so its contents' matches are not sought.
-        if matches!(c.bind, Bind::DataRef(_)) {
+        // in, so its contents' matches are not sought. Under `matchTemplate` an instance's
+        // contents match only inside the data group it binds (page 175), which an instance
+        // bound to none has not got, so no trial can keep one.
+        if matches!(c.bind, Bind::DataRef(_)) || self.match_template {
             return Ok(None);
         }
         // Pages 346–347's greedy matching: the full permitted number of instances is matched to
@@ -1781,6 +1899,13 @@ impl<'t, 'd> Merge<'t, 'd> {
                     // ancestors it names that are absent. Past the minimum page 349 drags an
                     // instance in only for data no other node holds, and a node made for it is
                     // not data the document held, so none is made there.
+                    if pick.is_none()
+                        && self.match_template
+                        && self.bound_elsewhere(container, &found)
+                    {
+                        self.decline(container, REFERENCE_BOUND_ELSEWHERE);
+                        return (None, None);
+                    }
                     let pick = match pick {
                         None if found.is_empty() && may_share => {
                             match self.create(parent, &reference, want_group) {
@@ -1812,6 +1937,9 @@ impl<'t, 'd> Merge<'t, 'd> {
         };
         let want_group = binds_a_group(c);
         let global = c.bind == Bind::Global && c.class == Class::Field;
+        if self.match_template {
+            return self.find_direct(parent, container, &name, may_share);
+        }
         let scopes = self.scopes(parent);
         let direct = self.direct_scope(parent);
         // Page 185's order is direct, then ancestor, then sibling, fewer generations first within
@@ -1840,6 +1968,69 @@ impl<'t, 'd> Merge<'t, 'd> {
             return (Some(at), Some(Matched::Global));
         }
         (None, None)
+    }
+
+    /// A name match under `matchTemplate` (page 172): the direct match alone (page 175: "Only a
+    /// direct match is allowed"), and where there is none, page 185's "an appropriate data node
+    /// is created and set to default content, ensuring that there is always a direct match". A
+    /// field or exclusion group may bind a data value a node under another parent subform
+    /// already binds (page 200), and a `global` field with no direct match binds its global
+    /// value before one is made — a reading: page 176 sends a global field outside the record
+    /// when "the normal matching rules fail", which under this mode they do once nothing is
+    /// there to match directly.
+    fn find_direct(
+        &mut self,
+        parent: usize,
+        container: usize,
+        name: &str,
+        may_share: bool,
+    ) -> (Option<DataNode>, Option<Matched>) {
+        let Some(c) = self.template.get(container) else {
+            return (None, None);
+        };
+        let want_group = binds_a_group(c);
+        let shares = matches!(c.class, Class::Field | Class::ExclGroup);
+        let global = c.bind == Bind::Global && c.class == Class::Field;
+        let Some(scope) = self.direct_scope(parent) else {
+            return (None, None);
+        };
+        let Some(data) = self.data.as_mut() else {
+            return (None, None);
+        };
+        let found = if shares {
+            data.free_under_parent(parent, scope, name, want_group)
+        } else {
+            data.unconsumed(scope, name, want_group)
+        };
+        if let Some(at) = found {
+            data.consume(at);
+            data.shared.insert((parent, at));
+            return (Some(at), Some(Matched::Direct));
+        }
+        if !shares && data.any_named(scope, name, want_group) {
+            // Page 200 lets a field or an exclusion group bind data again under another parent
+            // subform and says nothing of a subform, whose direct match is bound already.
+            self.decline(container, GROUP_BOUND_ELSEWHERE);
+            return (None, None);
+        }
+        if global && let Some(at) = data.global(name) {
+            return (Some(at), Some(Matched::Global));
+        }
+        if !may_share {
+            return (None, None);
+        }
+        let made = data.create(scope, name, want_group);
+        data.consume(made);
+        data.shared.insert((parent, made));
+        (Some(made), Some(Matched::Direct))
+    }
+
+    /// Whether a data node in `found` is bound to a node of a template container other than
+    /// `container`: where page 349 and Example 4.63 part (pages 200–202).
+    fn bound_elsewhere(&self, container: usize, found: &[DataNode]) -> bool {
+        self.nodes
+            .iter()
+            .any(|n| n.template != container && n.data.is_some_and(|d| found.contains(&d)))
     }
 
     /// Whether `parent` is a named exclusion group that took its data in the short format,
@@ -1990,8 +2181,9 @@ impl<'t, 'd> Merge<'t, 'd> {
         {
             (DataNode::Element(data.root), rest)
         } else if let Some(rest) = after(reference, "$record") {
-            (DataNode::Element(data.record), rest)
+            (DataNode::Element(data.record.ok_or(NO_RECORD)?), rest)
         } else if let Some(rest) = reference.strip_prefix("$record[") {
+            data.record.ok_or(NO_RECORD)?;
             // Page 247: `$record[-1]` names the previous record, `$record[+1]` the next.
             let (offset, rest) = rest.split_once(']').ok_or(OUTSIDE_THE_GRAMMAR)?;
             let rest = after(rest, "").ok_or(OUTSIDE_THE_GRAMMAR)?;
@@ -2142,7 +2334,16 @@ impl<'t, 'd> Merge<'t, 'd> {
         }
         self.made_ever = self.made_ever.saturating_add(1);
         let at = self.nodes.len();
-        let presence = self.template.get(container).map_or_default(|c| c.presence);
+        // Page 68: a container inside one whose presence restricts it takes part as the outer
+        // one does, whatever its own value.
+        let outer = parent
+            .and_then(|p| self.nodes.get(p))
+            .map_or_default(|p| p.presence);
+        let presence = self
+            .template
+            .get(container)
+            .map_or_default(|c| c.presence)
+            .within(outer);
         let content = data.and_then(|node| self.data.as_ref().map(|d| d.content(node)));
         let multiple = self
             .template
@@ -2235,12 +2436,13 @@ mod tests {
         // The chapter's figures of steps 1 to 3 are drawn before re-normalisation (pages 203 and
         // 206), so these merges stop where page 891's `adjustData` 0 stops; step 4's own tests
         // are in `renormalise`.
+        let tree = parse(format!("<template>{template}</template>").as_bytes()).expect("XML");
         let options = MergeOptions {
+            mode: MergeMode::read(&tree, 0),
             records,
             adjust_data: AdjustData::Leave,
             ..MergeOptions::default()
         };
-        let tree = parse(format!("<template>{template}</template>").as_bytes()).expect("XML");
         let template = Template::read(&tree, 0);
         let datasets = data.map(|data| {
             let text = format!(
@@ -2332,12 +2534,41 @@ mod tests {
         assert_eq!(form.len(), 15);
     }
 
-    /// An empty merge is also a `datasets` packet whose `xfa:data` holds no record (page 172:
-    /// it uses no data from the Data DOM).
+    /// An empty merge is also a `datasets` packet whose `xfa:data` holds nothing (page 172: it
+    /// uses no data from the Data DOM).
     #[test]
-    fn data_without_a_record_is_an_empty_merge() {
+    fn data_holding_nothing_is_an_empty_merge() {
         let (form, _) = merged(MEMBERS, Some(""));
         assert!(form.is_empty_merge());
+    }
+
+    /// Page 176: global data is "any data value that is not inside any record but that is at
+    /// least as high in the hierarchy as a record", so a value directly under `xfa:data` is
+    /// global whether or not a record stands beside it. Data holding values and no data group
+    /// is still data (page 172's empty merge uses none): the root binds nothing, there being no
+    /// record (page 182), and the global field binds its value.
+    #[test]
+    fn global_data_without_a_record_still_binds() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><field name=\"company\"><bind match=\"global\"/></field>\
+             <field name=\"other\"/></subform>",
+            Some("<company>X</company>"),
+        );
+        assert!(!form.is_empty_merge());
+        assert_eq!(outline, "r[0]\n  company[0] = \"X\" (Global)\n  other[0]\n");
+    }
+
+    /// Page 182's current record is a data group; data holding none gives `$record` nothing to
+    /// name, which is declined by name rather than read as the data's root.
+    #[test]
+    fn a_record_reference_over_data_without_a_record_is_declined() {
+        let (form, outline) = merged(
+            "<subform name=\"r\"><field name=\"f\"><bind match=\"dataRef\" \
+             ref=\"$record.company\"/></field></subform>",
+            Some("<company>X</company>"),
+        );
+        assert_eq!(outline, "r[0]\n  f[0]\n");
+        assert!(form.declined().iter().any(|d| d.reason == super::NO_RECORD));
     }
 
     /// Pages 343–344, Example 9.7: `min` instances are made at each place whatever the data, and
@@ -3055,8 +3286,50 @@ mod tests {
         );
         assert_eq!(
             outline,
-            "r[0] (Record)\n  a[0] (Direct) Hidden\n    x[0] = \"1\" (Direct)\n  b[0] (Direct)\n    \
-             y[0] = \"2\" (Direct)\n"
+            "r[0] (Record)\n  a[0] (Direct) Hidden\n    x[0] = \"1\" (Direct) Hidden\n  b[0] \
+             (Direct)\n    y[0] = \"2\" (Direct)\n"
+        );
+        assert_eq!(form.unrun_initializers(), 1);
+    }
+
+    /// Page 68: "the inner containers inherit the outer container’s restricted behavior
+    /// regardless of their presence values", the table ordering `visible`, `invisible`, `hidden`
+    /// and `inactive` by the phases each takes part in. A node's presence is the most
+    /// restrictive of its own and every container's it is inside; a less restrictive value
+    /// inside changes nothing, and a more restrictive one stands.
+    #[test]
+    fn presence_is_inherited_from_a_restricting_ancestor() {
+        let (_, outline) = merged(
+            "<subform name=\"r\"><subform name=\"a\" presence=\"invisible\">\
+             <field name=\"x\"/><subform name=\"b\" presence=\"visible\">\
+             <field name=\"y\" presence=\"hidden\"/></subform></subform>\
+             <subform name=\"c\" presence=\"hidden\"><field name=\"z\" \
+             presence=\"invisible\"/></subform></subform>",
+            None,
+        );
+        assert_eq!(
+            outline,
+            "r[0]\n  a[0] Invisible\n    x[0] Invisible\n    b[0] Invisible\n      y[0] Hidden\n  \
+             c[0] Hidden\n    z[0] Hidden\n"
+        );
+    }
+
+    /// Page 68: "when a container is inactive any calculations, validations, or events it would
+    /// normally generate are suppressed", and its contents inherit that. Their `initialize`
+    /// events would not run at any script level, so they are not among the scripts the level
+    /// withheld; a visible container's is.
+    #[test]
+    fn an_inactive_containers_initializer_is_not_counted_as_unrun() {
+        const INITIALIZE: &str =
+            "<event activity=\"initialize\"><script>this.rawValue = 1;</script></event>";
+        let (form, _) = merged(
+            &format!(
+                "<subform name=\"r\"><subform name=\"a\" presence=\"inactive\">{INITIALIZE}\
+                 <field name=\"x\">{INITIALIZE}</field></subform><field name=\"y\" \
+                 presence=\"inactive\">{INITIALIZE}</field><field name=\"z\">{INITIALIZE}\
+                 </field></subform>"
+            ),
+            None,
         );
         assert_eq!(form.unrun_initializers(), 1);
     }
@@ -3126,36 +3399,88 @@ mod tests {
         );
     }
 
-    const XDP_DATA: &str = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
-                            <xfa:data><root><section><line-item>item1</line-item></section>\
-                            <section><line-item>item2</line-item></section></root></xfa:data>\
-                            </xfa:datasets>";
-
-    /// Page 172: the root subform's `mergeMode="matchTemplate"` asks for the newer method, whose
-    /// bindings differ from `consumeData`'s throughout (pages 175, 185 and 200), so the merge
-    /// refuses it by name rather than bind it as `consumeData`. The template is Example 4.63's
-    /// second (pages 201–202).
+    /// Example 4.63's second template (pages 200–202) under `matchTemplate`: each `section`
+    /// group binds an instance of the first `section` by its explicit reference, and each
+    /// `line-item` field binds by a direct match (page 175). Page 349 drags in no instance of the
+    /// second for data already bound, while the example's figure drags in two; no sentence says
+    /// which binding excludes it, so it is declined by name. `consumeData` stated outright is
+    /// page 172's default and merges as the example's first.
     #[test]
-    fn match_template_mode_is_refused_by_name() {
-        let section = "<subform name=\"section\"><occur min=\"0\" max=\"-1\"/>\
-                       <bind match=\"dataRef\" ref=\"$.section[*]\"/><field name=\"line-item\"/>\
-                       </subform>";
-        let xdp = format!(
-            "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template>\
-             <subform name=\"root\" mergeMode=\"matchTemplate\">{section}{section}</subform>\
-             </template>{XDP_DATA}</xdp:xdp>"
+    fn example_4_63_match_template_binds_the_first_set_and_names_the_second() {
+        let section = |max: &str| {
+            format!(
+                "<subform name=\"section\"><occur min=\"0\" max=\"{max}\"/>\
+                 <bind match=\"dataRef\" ref=\"$.section[*]\"/><field name=\"line-item\"/>\
+                 </subform>"
+            )
+        };
+        let template = format!(
+            "<subform name=\"root\" mergeMode=\"matchTemplate\">{}{}</subform>",
+            section("2"),
+            section("-1")
         );
-        let refused = FormDom::from_xdp(xdp.as_bytes()).expect_err("refused");
-        assert_eq!(refused, MergeError::MergeMode("matchTemplate".to_owned()));
-        assert!(refused.to_string().contains("matchTemplate"), "{refused}");
-        // `consumeData` stated outright is page 172's default and merges as Example 4.63's first.
-        let consume = xdp.replace("matchTemplate", "consumeData");
+        let data = "<root><section><line-item>item1</line-item></section>\
+                    <section><line-item>item2</line-item></section></root>";
+        let (form, outline) = merged(&template, Some(data));
         assert_eq!(
-            FormDom::from_xdp(consume.as_bytes())
-                .expect("merges")
-                .bound(),
-            5
+            outline,
+            "root[0] (Record)\n  section[0] (Explicit)\n    line-item[0] = \"item1\" (Direct)\n  \
+             section[1] (Explicit)\n    line-item[0] = \"item2\" (Direct)\n"
         );
+        assert!(
+            form.declined()
+                .iter()
+                .any(|d| d.reason == super::REFERENCE_BOUND_ELSEWHERE)
+        );
+        let consume = template.replace("matchTemplate", "consumeData");
+        let (form, _) = merged(&consume, Some(data));
+        assert_eq!(form.bound(), 5);
+        assert_eq!(form.declined(), []);
+    }
+
+    /// Page 175: "Using the matchTemplate algorithm the rules for automatic bindings are much
+    /// tighter. Only a direct match is allowed." Example 4.52's data (page 183) holds `apt`
+    /// beside `address`'s place, which `consumeData` would bind by a scope match; here page
+    /// 185's "an appropriate data node is created and set to default content" binds `address`
+    /// and `apt` to nodes made for them, `apt` taking the template's default, and the data's own
+    /// `apt` stays unbound.
+    #[test]
+    fn match_template_binds_direct_matches_and_makes_the_rest() {
+        let template = "<subform name=\"registration\" mergeMode=\"matchTemplate\">\
+                        <field name=\"first\"/><subform name=\"address\"><field name=\"apt\">\
+                        <value><text>none</text></value></field></subform></subform>";
+        let data = "<registration><first>Jack</first><apt>2</apt></registration>";
+        let (_, outline) = merged(template, Some(data));
+        assert_eq!(
+            outline,
+            "registration[0] (Record)\n  first[0] = \"Jack\" (Direct)\n  address[0] (Direct)\n    \
+             apt[0] = \"none\" (Direct)\n"
+        );
+        let (_, outline) = merged(
+            &template.replace("matchTemplate", "consumeData"),
+            Some(data),
+        );
+        assert!(outline.contains("apt[0] = \"2\" (Ancestor)"), "{outline}");
+    }
+
+    /// Page 200: under `matchTemplate`, "binding by name-matching does not exclude data nodes
+    /// which are already bound, providing they are bound to fields or exclusion groups with
+    /// parent subforms different from the current parent subform". The two nameless subforms
+    /// are transparent (page 193), so each `a` directly matches the record's `a`, and each,
+    /// under a parent of its own, binds it; the two `b` share one parent, so the second is given
+    /// a node of its own.
+    #[test]
+    fn match_template_shares_a_value_across_parent_subforms_only() {
+        let template = "<subform name=\"r\" mergeMode=\"matchTemplate\"><subform>\
+                        <field name=\"a\"/></subform><subform><field name=\"a\"/></subform>\
+                        <field name=\"b\"/><field name=\"b\"/></subform>";
+        let (form, outline) = merged(template, Some("<r><a>1</a><b>2</b></r>"));
+        assert_eq!(
+            outline,
+            "r[0] (Record)\n  subform[0]\n    a[0] = \"1\" (Direct)\n  subform[0]\n    \
+             a[0] = \"1\" (Direct)\n  b[0] = \"2\" (Direct)\n  b[0] (Direct)\n"
+        );
+        assert_eq!(form.declined(), []);
     }
 
     /// Page 847 lists two values for `mergeMode`, and a value outside them is named rather than
