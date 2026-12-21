@@ -1616,6 +1616,119 @@ fn two_pdf_2_0_documents_are_written_inside_one() {
     support::assert_file_structure(&bytes, "the merged file");
 }
 
+/// The pages a depth-first walk of the structure tree meets, by index, in the order it meets
+/// them — §14.8.2.5.1: "Logical content order ... shall be defined by a depth-first traversal of
+/// the document's logical structure hierarchy." Each element's `/Pg` stands for the content
+/// items under it, which in these fixtures are one marked-content sequence each.
+fn pages_in_logical_order(document: &Document) -> Vec<usize> {
+    fn walk(
+        document: &Document,
+        element: &pdf_syntax::Dictionary,
+        pages: &[ObjectId],
+        out: &mut Vec<usize>,
+    ) {
+        if let Some(page) = element.get("Pg").and_then(Object::as_reference)
+            && let Some(index) = pages.iter().position(|id| *id == page)
+        {
+            out.push(index);
+        }
+        let kids = match document.get_key(element, "K") {
+            Object::Array(items) => items.iter().cloned().collect(),
+            other => vec![other],
+        };
+        for kid in &kids {
+            if kid.as_reference().is_some()
+                && let Some(child) = document.resolve(kid).as_dict()
+                && child
+                    .get("Type")
+                    .and_then(Object::as_name)
+                    .is_none_or(|name| name.as_bytes() == b"StructElem")
+            {
+                walk(document, child, pages, out);
+            }
+        }
+    }
+    let pages: Vec<ObjectId> = (0..Pages::new(document).len())
+        .filter_map(|index| page_id(document, index))
+        .collect();
+    let mut out = Vec::new();
+    for top in root_children(document) {
+        walk(document, &top, &pages, &mut out);
+    }
+    out
+}
+
+/// A PDF 2.0 `Document` from one source beside another source's PDF 1.7 elements is one child of
+/// the root, a PDF 2.0 `Document` holding both (review 2370 T03 (a), ADR 9095).
+///
+/// Table L.2's first row gives `StructTreeRoot` one child, `Document`, and ISO 14289-2 section
+/// 8.2.5.2 reads it as "a single Document structure element as its only child". The PDF 1.7
+/// source's `Document` is in the default namespace, outside the annex's rules, which bind
+/// elements "in the standard structure namespace for PDF 2.0", so it may be a child of the
+/// wrapper as written.
+#[test]
+fn a_pdf_2_0_document_beside_pdf_1_7_elements_is_written_with_them_inside_one() {
+    let first = tagged_pdf_2_0("A");
+    let second = tagged_document("B", "H1", "Start");
+    let (report, bytes) = merge(&[(&first, "1"), (&second, "1")], false).expect("it merges");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("Annex L")
+                && warning.detail.contains("1 of them PDF 2.0 Document")),
+        "the wrapping, and that it holds the other source's element, are said: {:?}",
+        report.warnings
+    );
+    let merged = Document::open(bytes.clone()).expect("the merge opens");
+    let tops = root_children(&merged);
+    assert_eq!(tops.len(), 1, "Table L.2: the root holds one Document");
+    let tree = pdf_model::structure::Tree::of(&merged).expect("a structure tree");
+    assert!(tree.in_pdf_2_0_namespace(&merged, &tops[0]));
+    assert_eq!(
+        tree.standard_role(&merged, &tops[0]),
+        Some(pdf_model::structure::StandardType::Document)
+    );
+    let Object::Array(children) = merged.get_key(&tops[0], "K") else {
+        panic!("the wrapper states its children");
+    };
+    let in_pdf_2_0: Vec<bool> = children
+        .iter()
+        .filter_map(|child| merged.resolve(child).as_dict().cloned())
+        .map(|child| tree.in_pdf_2_0_namespace(&merged, &child))
+        .collect();
+    assert_eq!(
+        in_pdf_2_0,
+        [true, false],
+        "the first source's Document, then the second's, each crossing in its own namespace"
+    );
+    assert_eq!(pages_in_logical_order(&merged), [0, 1]);
+    let check = support::check_structure(&merged);
+    assert!(check.faults.is_empty(), "{:?}", check.faults);
+    support::assert_file_structure(&bytes, "the merged file");
+}
+
+/// Sources A and C hold PDF 2.0 `Document`s and B, between them, PDF 1.7 elements: the root holds
+/// one `Document`, and a depth-first walk of it meets A's content, then B's, then C's — the page
+/// order the merge was asked for (review 2370 T03 (b), ADR 9095). §14.8.2.5.1 makes that walk the
+/// logical content order, so a wrapper holding A and C with B after it would read the merge as
+/// A, C, B.
+#[test]
+fn a_merge_of_a_c_and_b_between_them_reads_in_the_order_it_was_merged() {
+    let first = tagged_pdf_2_0("A");
+    let between = tagged_document("B", "H1", "Start");
+    let last = tagged_pdf_2_0("C");
+    let (_, bytes) =
+        merge(&[(&first, "1"), (&between, "1"), (&last, "1")], false).expect("it merges");
+    let merged = Document::open(bytes.clone()).expect("the merge opens");
+    assert_eq!(root_children(&merged).len(), 1, "Table L.2: one Document");
+    assert_eq!(pages_in_logical_order(&merged), [0, 1, 2]);
+    let check = support::check_structure(&merged);
+    assert!(check.faults.is_empty(), "{:?}", check.faults);
+    assert_eq!(check.resolved_pages, 3);
+    support::assert_file_structure(&bytes, "the merged file");
+}
+
 /// Elements in PDF 1.7's namespace are outside Annex L, and a merge of two such roots is
 /// left as the sources wrote them: one top-level element each.
 #[test]

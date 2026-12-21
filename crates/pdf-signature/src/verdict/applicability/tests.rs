@@ -1021,27 +1021,48 @@ fn a_tokens_own_path_and_its_responders_are_asked_by_clause_9_5_in_the_report() 
     assert_eq!(asked, []);
 }
 
+/// How [`report_on_token_path`] takes the token's imprint.
+#[derive(Clone, Copy)]
+enum Imprint {
+    /// As the document reads: not the digest of the range.
+    AsRead,
+    /// With the second link's integrity set to what an honest imprint reads, which is how the
+    /// report is asked about a token minted outside this tree.
+    AsThoughItHeld,
+}
+
 /// The report on the first timestamp of [`token_path`]'s document, asked with `anchors` and
-/// `material` at `at`: whether a document timestamp's time was established, and the report's
-/// clause 9.5 issues in its order.
-fn token_path_report(
+/// `material` at `at`, its token's imprint taken as `imprint` says.
+fn report_on_token_path(
     anchors: &TrustAnchors<'_>,
     material: &Material<'_>,
     at: Instant,
-) -> (bool, Vec<Issue>) {
+    imprint: Imprint,
+) -> Report {
     use crate::timestamp::chain;
     use crate::timestamp::tests::fixtures::two_timestamps_holding;
     let document = pdf_syntax::Document::open(two_timestamps_holding(token_path::TOKEN))
         .expect("the fixture opens");
     let found = crate::signature::signatures(&document);
-    let chain = chain(&document, anchors, &[], material, at);
+    let mut chain = chain(&document, anchors, &[], material, at);
+    if matches!(imprint, Imprint::AsThoughItHeld) {
+        for link in chain
+            .links
+            .iter_mut()
+            .filter(|link| link.covers.contains(&0))
+        {
+            link.integrity = crate::signature::Integrity::Unchanged {
+                digest: Digest::Sha256,
+            };
+        }
+    }
     let authenticity = Authenticity::Verified {
         digest: Digest::Sha256,
         family: Family::Rsa,
         key_bits: 3_072,
         over: Signed::TheDocumentsBytes,
     };
-    let report = Report::of(&Asked {
+    Report::of(&Asked {
         signature: &found[0],
         authenticity: &authenticity,
         when: BestSignatureTime::now(at),
@@ -1056,7 +1077,63 @@ fn token_path_report(
         responders: &[],
         revocation_issued: None,
         revocation_issuer: None,
-    });
+    })
+}
+
+/// d) ii) 2) asks for the "time of the document time-stamp/time assertion", and a token whose
+/// imprint is not the digest of the bytes its range names is a time stamp over other bytes: ISO
+/// 32000-2 §12.8.1, Table 255, has its `messageImprint` "a hash of the bytes of the document
+/// indicated by the `ByteRange`", and EN 319 102-1 clause 5.5.4 step 3) a) drops such a token. The token's authority
+/// is established under the supplied root either way, so its imprint is the only difference: read
+/// as the document holds it, the report takes no time from it; with the imprint holding, it
+/// takes one, established — the calibration (ADR 9094).
+#[test]
+fn a_document_timestamp_whose_imprint_is_not_its_ranges_is_no_time_over_the_signature() {
+    // 2027-01-01T00:00:00Z, as in the clause 9.5 test over the same fixture.
+    let at = Instant::from_unix_seconds(1_798_761_600);
+    let root = x509::parse(token_path::ROOT).expect("the fixture root parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&root));
+    let material = Material::read(
+        &[],
+        &[token_path::UNIT_STATUS, token_path::INTERMEDIATE_STATUS],
+    );
+    let stamps = |imprint| -> Vec<Assurance> {
+        report_on_token_path(&anchors, &material, at, imprint)
+            .times
+            .into_iter()
+            .filter(|timing| timing.kind == TimeKind::DocumentTimestamp)
+            .map(|timing| timing.assurance)
+            .collect()
+    };
+    let held = stamps(Imprint::AsThoughItHeld);
+    assert!(
+        matches!(
+            held.as_slice(),
+            [Assurance::Token {
+                established: true,
+                ..
+            }]
+        ),
+        "the calibration: an honest imprint is one established time: {held:?}"
+    );
+    assert_eq!(stamps(Imprint::AsRead), []);
+}
+
+/// The report on the first timestamp of [`token_path`]'s document, asked with `anchors` and
+/// `material` at `at`: whether a document timestamp's time was established, and the report's
+/// clause 9.5 issues in its order.
+///
+/// The token was minted once outside this tree, so in this document its imprint is not the
+/// digest of its range, and d) ii) 2) would take no time from it
+/// (`a_document_timestamp_whose_imprint_is_not_its_ranges_is_no_time_over_the_signature`). What
+/// these tests ask is clause 9.5 about the token's keys, a question its imprint does not enter, so
+/// the report is asked as though the imprint held.
+fn token_path_report(
+    anchors: &TrustAnchors<'_>,
+    material: &Material<'_>,
+    at: Instant,
+) -> (bool, Vec<Issue>) {
+    let report = report_on_token_path(anchors, material, at, Imprint::AsThoughItHeld);
     let established = report.times.iter().any(|timing| {
         timing.kind == TimeKind::DocumentTimestamp
             && matches!(

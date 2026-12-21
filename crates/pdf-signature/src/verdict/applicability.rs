@@ -651,7 +651,14 @@ fn claimed(signature: &Signature, cms: Option<&SignedData<'_>>, times: &mut Vec<
     }
 }
 
-/// d) ii) 2): every document timestamp whose range covers this signature's revision.
+/// d) ii) 2): every document timestamp that [vouches for](crate::timestamp::Link::vouches_for)
+/// this signature — its range names every byte up to the signature's end and its imprint is the
+/// digest of those bytes.
+///
+/// A token whose imprint is not its range's digest states an instant about other bytes, so it is
+/// no time stamp over this signature, and EN 319 102-1 clause 5.5.4 step 3) a) drops it from the
+/// tokens a best signature time is taken from; the report lists the same tokens that
+/// the timestamp module's `establish` threads an instant through (ADR 9094).
 fn document_timestamps(
     asked: &Asked<'_, '_>,
     times: &mut Vec<Timing>,
@@ -662,7 +669,7 @@ fn document_timestamps(
         .chain
         .links
         .iter()
-        .filter(|link| link.covers.contains(&asked.index))
+        .filter(|link| link.vouches_for(asked.index))
     {
         if let Ok(claim) = &link.claim {
             let cms = asked

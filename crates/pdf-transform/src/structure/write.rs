@@ -27,25 +27,20 @@ impl Carry {
             Name::new(&b"Type"[..]),
             Object::Name(Name::new(&b"StructTreeRoot"[..])),
         );
-        let mut tops: Vec<Object> = Vec::with_capacity(self.tops.len());
-        let mut wrapper_placed = false;
-        for key in &self.tops {
-            let Some(placed) = self.placed.get(key).copied() else {
-                continue;
-            };
-            match &self.wrapper {
-                Some(wrapper) if wrapper.children.contains(key) => {
-                    if !wrapper_placed {
-                        tops.push(Object::Reference(wrapper.id));
-                        wrapper_placed = true;
-                    }
-                }
-                _ => tops.push(Object::Reference(placed)),
+        // The wrapper holds every top-level element, so where there is one it is the root's only
+        // child ([`Carry::wrap_documents`]).
+        let tops: Vec<Object> = match &self.wrapper {
+            Some(wrapper) => {
+                host.place_object(wrapper.id, self.wrapper_element(wrapper));
+                vec![Object::Reference(wrapper.id)]
             }
-        }
-        if let Some(wrapper) = &self.wrapper {
-            host.place_object(wrapper.id, self.wrapper_element(wrapper));
-        }
+            None => self
+                .tops
+                .iter()
+                .filter_map(|key| self.placed.get(key).copied())
+                .map(Object::Reference)
+                .collect(),
+        };
         if !tops.is_empty() {
             root.insert(Name::new(&b"K"[..]), Object::Array(tops.into()));
         }
@@ -178,7 +173,6 @@ impl Carry {
             None => self
                 .wrapper
                 .as_ref()
-                .filter(|wrapper| wrapper.children.contains(&(element.at, element.source)))
                 .map_or(self.root, |wrapper| wrapper.id),
         };
         // Table 355: "( Required; shall be an indirect reference ) The structure element or the
@@ -216,8 +210,8 @@ impl Carry {
         Object::Dictionary(out)
     }
 
-    /// The Annex L `Document`: Table 355's required `/S` and `/P`, the namespace its children are
-    /// in, and the children in the order their sources contributed them.
+    /// The wrapping `Document`: Table 355's required `/S` and `/P`, the namespace it is in, and
+    /// every top-level element as its children, in the order their sources contributed them.
     ///
     /// Nothing else is stated, because nothing else is known: a `/Lang`, an `/Alt` or a `/T` would
     /// be a claim about the merged document this program has no source for.
@@ -235,8 +229,8 @@ impl Carry {
             out.insert(Name::new(&b"NS"[..]), namespace.clone());
         }
         out.insert(Name::new(&b"P"[..]), Object::Reference(self.root));
-        let children: Vec<Object> = wrapper
-            .children
+        let children: Vec<Object> = self
+            .tops
             .iter()
             .filter_map(|key| self.placed.get(key).copied())
             .map(Object::Reference)

@@ -76,11 +76,14 @@
 //! sources whose roots each hold a PDF 2.0 `Document` would therefore give the merged root two,
 //! and the annex binds them: "\[e]lements in the standard structure namespace for PDF 2.0 shall
 //! not have child or parent elements in the standard structure namespace for PDF 2.0 that are not
-//! explicitly listed in Table L.2". So where the root's top-level elements include PDF 2.0
-//! `Document`s from more than one source, they are written inside **one** `Document` of that
-//! namespace, each one's `/P` naming it — Table L.2 lists `Document` among a `Document`'s
-//! children at `0..n`, and Table 364's EXAMPLE 2 is this shape exactly: "the PDF at the top level
-//! is one document containing several documents". Every source element crosses as the producer
+//! explicitly listed in Table L.2". So where the root's top-level elements include a PDF 2.0
+//! `Document` and come from more than one source, **every** top-level element is written inside
+//! **one** `Document` of that namespace, in the order the sources contributed them, each one's
+//! `/P` naming it — Table L.2 lists `Document`, `Part`, `Sect` and `Div` among a `Document`'s
+//! children at `0..n`, an element in PDF 1.7's namespace is outside the annex, and Table 364's
+//! EXAMPLE 2 is this shape exactly: "the PDF at the top level is one document containing several
+//! documents". Holding every element keeps §14.8.2.5.1's depth-first order the order of the
+//! sources (ADR 9095). Every source element crosses as the producer
 //! typed it, so a carried `Document` is not re-typed `DocumentFragment` (ADR 1474 says why), and a
 //! source whose own root already held two crosses as written — the annex binds the file that held
 //! them, which is ADR 0821 section 2's distinction again.
@@ -288,7 +291,8 @@ pub(crate) struct Carry {
     dangling_headers: u64,
     /// Pages the output holds a second time, whose `/StructParents` is therefore not written.
     duplicated_pages: u64,
-    /// The one `Document` Annex L puts the sources' PDF 2.0 `Document`s under, where it is needed.
+    /// The one `Document` under the root that holds every top-level element, where Annex L or a
+    /// part 1 claim needs it ([`Carry::wrap_documents`]).
     wrapper: Option<Wrapper>,
     /// Each source whose catalog `/Lang` is not the one the output's catalog states, with its own,
     /// written onto its top-level elements ([`Carry::languages`]).
@@ -302,8 +306,9 @@ struct Wrapper {
     /// Table 355's `/NS`: an indirect reference to the PDF 2.0 namespace dictionary, or `None`
     /// for a part 1 claim's wrapper, which is in the default namespace, PDF 1.7's (ADR 4888).
     namespace: Option<Object>,
-    /// The top-level elements it holds, by source and source object, in the order they came.
-    children: Vec<(usize, ObjectId)>,
+    /// How many of the top-level elements it holds are PDF 2.0 `Document`s; every top-level
+    /// element is its child, in the order the sources contributed them.
+    documents: usize,
 }
 
 impl Carry {

@@ -21,12 +21,27 @@ impl Carry {
             self.dropped
         ));
         if let Some(wrapper) = &self.wrapper {
-            said(format!(
-                "Annex L: Table L.2 gives the structure tree root one Document child, so the \
-                 {} PDF 2.0 Document elements the sources hold at their roots are written inside \
-                 one Document of that namespace",
-                wrapper.children.len()
-            ));
+            let elements = self
+                .tops
+                .iter()
+                .filter(|key| self.placed.contains_key(key))
+                .count();
+            said(if wrapper.namespace.is_some() {
+                format!(
+                    "Annex L: Table L.2 gives the structure tree root one Document child, so the \
+                     {elements} element(s) the sources hold at their roots, {} of them PDF 2.0 \
+                     Document elements and the rest written beside them by another source, are \
+                     written inside one Document of that namespace, in the order of the sources",
+                    wrapper.documents
+                )
+            } else {
+                format!(
+                    "ISO 32000-1:2008 14.8.4.2: a source claims ISO 14289-1, whose structure tree \
+                     root has only one child, so the {elements} element(s) the sources hold at \
+                     their roots are written inside one Document in the default namespace, in \
+                     the order of the sources"
+                )
+            });
         }
         if self.dangling_headers > 0 {
             said(format!(
