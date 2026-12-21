@@ -724,12 +724,15 @@ impl Viewer {
         let Some(selected) = Self::copied_text(open) else {
             return;
         };
-        // §14.8.2.3's divisions undone as the logical copy undoes them (ADR 1971).
-        let page_order = crate::select::rejoined(&selected).into_owned();
+        // §14.8.2.3's divisions undone as the logical copy undoes them (ADR 1971), and a Latin
+        // ligature spelled as the search reads it (ADR 9485).
+        let page_order =
+            crate::select::ligatures_spelled(&crate::select::rejoined(&selected)).into_owned();
         if page_order.is_empty() {
             return;
         }
-        let logical = Self::logical_selection(open);
+        let logical = Self::logical_selection(open)
+            .map(|text| crate::select::ligatures_spelled(&text).into_owned());
         match self.standing(id, Operation::Extract, None, None) {
             Standing::Refuse(refused) => events.push(refused),
             Standing::Proceed => events.push(Event::Copied {

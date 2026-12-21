@@ -2368,10 +2368,9 @@ fn link(document: &Document, annotation: &Dictionary, stream: &mut Stream) -> Ou
 /// sits behind it (Table 166's `/C`, "The background of the annotation's icon when closed").
 ///
 /// The three neighbouring subtypes that also show an icon — §12.5.6.12's stamp, §12.5.6.15's
-/// file attachment, §12.5.6.16's sound — say "PDF readers **should** provide predefined icon
-/// appearances", and are still refused. One clause obliges and three recommend; drawing an
-/// invention where the standard only recommends one would be a choice with no requirement
-/// behind it, which is a different thing from a choice a requirement forces.
+/// file attachment, §12.5.6.16's sound — say only that "PDF readers **should** provide
+/// predefined icon appearances". The file attachment's and the sound's lists name objects, and
+/// [`symbol_icon`] draws them (ADR 0906); the stamp's names legends, and stays refused.
 ///
 /// `/Open` is not read *here*, and that is a statement about this routine rather than about the
 /// entry: §12.5.6.4 gives an open text annotation a popup window "containing the text of the
@@ -2559,9 +2558,16 @@ type IconLookup = fn(&[u8]) -> Option<&'static [icon::Figure]>;
 ///
 /// One function for two clauses because they ask the same thing in the same words — Table 187 and
 /// Table 188 both say a reader "should provide predefined icon appearances for at least" a list
-/// of names, and both name *objects*. The difference from [`text_icon`] is Table 166's `/C`: that
-/// entry is "\[t]he background of the annotation's icon when closed" for a text annotation, and
-/// neither of these two clauses says anything of the kind, so nothing is filled behind them.
+/// of names, and both name *objects*. The difference from [`text_icon`] is the square: these two
+/// take theirs from `/Rect`, where a text annotation's is fixed on the screen.
+///
+/// Table 166's `/C` is painted behind them as it is behind a text annotation's. The row sits in
+/// the table of entries common to every annotation and names no subtype; ISO 32000-2 §12.5.2:
+///
+/// > The background of the annotation's icon when closed
+///
+/// and neither subtype has an open state (Tables 187 and 188 state no `/Open`), so its icon is
+/// always the closed one (ADR 9479).
 ///
 /// A `/Name` outside the clause's list is reported by name rather than drawn as the default, for
 /// [`icon::text_annotation`]'s reason: a default is what an *absent* entry means.
@@ -2587,8 +2593,32 @@ fn symbol_icon(
     };
     let box_ = largest_square_within(rect);
     let side = box_[2] - box_[0];
+    icon_background(document, annotation, stream, box_, side)?;
     draw_icon(stream, figures, box_, side);
     Ok(Painted::DRAWN)
+}
+
+/// Fills Table 166's `/C`, "\[t]he background of the annotation's icon when closed", behind an
+/// icon's square; an absent or empty array is the table's transparent and fills nothing.
+///
+/// §12.5.6.2 makes `/C` a group attribute, so a subordinate's own is ignored and the primary's
+/// is the ink. `crate::markup` has the sentence and the list of ten.
+fn icon_background(
+    document: &Document,
+    annotation: &Dictionary,
+    stream: &mut Stream,
+    box_: [f32; 4],
+    side: f32,
+) -> Result<(), Refusal> {
+    let shared = crate::markup::group_source(document, annotation);
+    let background = colour(document, &shared, "C")?;
+    if background != Colour::None {
+        stream.set_colour(background, false);
+        let radius = side * icon::BACKGROUND_RADIUS;
+        stream.rounded_rectangle(box_, [radius, radius]);
+        stream.paint(true, false);
+    }
+    Ok(())
 }
 
 fn text_icon(
@@ -2613,17 +2643,7 @@ fn text_icon(
 
     let box_ = largest_square_within(rect);
     let side = box_[2] - box_[0];
-    // §12.5.6.2 makes `/C` a group attribute, so a subordinate's own is ignored and the primary's
-    // is the ink. `crate::markup` has the sentence and the list of ten.
-    let shared = crate::markup::group_source(document, annotation);
-    let background = colour(document, &shared, "C")?;
-    if background != Colour::None {
-        stream.set_colour(background, false);
-        let radius = side * icon::BACKGROUND_RADIUS;
-        stream.rounded_rectangle(box_, [radius, radius]);
-        stream.paint(true, false);
-    }
-
+    icon_background(document, annotation, stream, box_, side)?;
     draw_icon(stream, figures, box_, side);
     Ok(Painted::DRAWN)
 }
@@ -2924,9 +2944,13 @@ fn text_markup(
     let Some(points) = points(document, annotation, "QuadPoints") else {
         return Err(Refusal::Missing("/QuadPoints"));
     };
-    let quads: Vec<Quad> = points
-        .as_chunks::<4>()
-        .0
+    // Table 182 states eight numbers a quadrilateral: a trailing partial one is no region, and
+    // is logged as `ANNOTATION_ENTRY_UNUSABLE` rather than dropped unsaid.
+    let (whole, partial) = points.as_chunks::<4>();
+    if !partial.is_empty() {
+        crate::annotation::annotation_entry_unusable(document);
+    }
+    let quads: Vec<Quad> = whole
         .iter()
         .filter_map(|corners| Quad::read(corners))
         .collect();
@@ -7664,11 +7688,19 @@ pub(crate) fn points(
 }
 
 /// Turns alternating x and y numbers into points, stopping at the first unreadable one.
+///
+/// Tables 181, 182 and 185 state each of these arrays as numbers, two to a point. An entry
+/// that is no number ends the reading there, since every number after it would pair with the
+/// wrong partner, and an odd trailing number has no partner at all: either is logged as
+/// `ANNOTATION_ENTRY_UNUSABLE`, so that what is drawn short of the file's statement is said.
 fn pairs(document: &Document, values: &[Object]) -> Vec<[f32; 2]> {
     let numbers: Vec<f32> = values
         .iter()
         .map_while(|value| number(document, Some(value)))
         .collect();
+    if numbers.len() < values.len() || !numbers.len().is_multiple_of(2) {
+        crate::annotation::annotation_entry_unusable(document);
+    }
     numbers
         .as_chunks::<2>()
         .0
@@ -8006,6 +8038,51 @@ mod text_icon_tests {
             .expect("object 3 is the annotation");
         for_annotation_in(&document, &annotation, &mut SubsetNames::default())
             .expect("a text note is constructed")
+    }
+
+    /// Whether building the appearance of a highlight stating `quads` logs
+    /// `ANNOTATION_ENTRY_UNUSABLE`.
+    fn quad_points_logged(quads: &str) -> bool {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [] /Count 0 >>".to_owned(),
+            format!(
+                "<< /Type /Annot /Subtype /Highlight /Rect [0 0 100 100] /C [1 1 0] \
+                 /QuadPoints [{quads}] >>"
+            ),
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (index, object) in objects.iter().enumerate() {
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        bytes.extend_from_slice(b"trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n");
+        let document = Document::open_with_limits(bytes, Limits::DEFAULT).expect("it opens");
+        let annotation = document
+            .get(ObjectId::new(3, 0))
+            .as_dict()
+            .cloned()
+            .expect("object 3 is the annotation");
+        for_annotation_in(&document, &annotation, &mut SubsetNames::default())
+            .expect("a highlight with one whole quadrilateral is constructed");
+        document
+            .repairs()
+            .iter()
+            .any(|repair| repair.class.name == crate::repair::ANNOTATION_ENTRY_UNUSABLE.name)
+    }
+
+    /// Table 182 states `/QuadPoints` as eight numbers for each quadrilateral: an entry that is
+    /// no number, or a count that leaves a quadrilateral short, is a departure the drawing cannot
+    /// show, so it is logged rather than drawn as though the file had stated less. Sixteen
+    /// numbers are the control.
+    #[test]
+    fn a_quadpoints_array_with_a_bad_entry_is_reported() {
+        let quad = "10 20 50 20 10 10 50 10";
+        assert!(!quad_points_logged(&format!("{quad} {quad}")));
+        assert!(quad_points_logged(&format!("{quad} /x {quad}")));
+        assert!(quad_points_logged(&format!("{quad} 1 2")));
+        assert!(quad_points_logged(&format!("{quad} 1")));
     }
 
     /// Every point the content's path operators reach: `m`, `l` and `c`'s operands, and `re`'s

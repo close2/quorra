@@ -153,7 +153,9 @@ the font and the paint for the whole string (ADR 8645).
 
    > Both the glyph's shape and its displacement (horizontal or vertical) shall be interpreted in text space.
 
-   A step across the line by more than half the font size is a line break, and one along it wider
+   A step across the line by more than half the larger of this string's font size and the last
+   string's is a line break — the larger, so that a smaller mark raised by moving the pen stays on
+   its line (ADR 9482) — and one along it wider
    than a quarter of the font's space leaves a **provisional** space. A step *back* along the line
    is measured from the end of this string to the start of the last one, and leaves a space by the
    same rule where the two do not overlap — right-to-left words stored in reading order (ADR 7823);
@@ -657,6 +659,10 @@ become an ask and the page's text on the boundary is a reading, not a copy
    character is what §9.10.2's mapping produced: the Unicode Standard makes it a format character
    and a line-break opportunity, shown only where a line does break there (ADR 1971). So the paste
    reads `Seitenzahl`, and a program that reflows it may divide it again where the producer marked.
+   A Latin ligature the page names as one character, U+FB01 for `/fi`, is spelled in both orders as
+   the letters the search already reads it as (`crates/viewer-core/src/select.rs::ligatures_spelled`,
+   ADR 9485), so what is pasted is the word another program searches for; the readback keeps the
+   character.
 4. **One function chooses the order, for every host.**
    `crates/viewer-host/src/copying.rs::copied` turns `Event::Copied`'s two strings into one: nothing
    where nothing is selected, so a person's clipboard is never emptied; the logical order where the

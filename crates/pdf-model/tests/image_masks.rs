@@ -602,6 +602,41 @@ fn a_colour_key_over_an_eight_bit_jpeg_2000_image_is_applied() {
     );
 }
 
+/// §8.9.6.4 over a JPEG 2000 image stating no `/ColorSpace`, which Table 87 and §7.4.9 permit:
+/// the codestream states one colour channel, so the key is the one pair `[190 210]` the same
+/// image under `/DeviceGray` takes, and the sample of 200 is cut out rather than the key refused
+/// and the image drawn unmasked (ADR 9483). The control is a range the sample misses.
+#[test]
+fn a_colour_key_over_a_jpeg_2000_image_stating_no_colour_space_is_applied() {
+    sandbox_or_panic();
+
+    let masked = interpret(page_with_image(
+        "/Width 8 /Height 8 /Filter /JPXDecode /Mask [190 210]",
+        JPX_ONE_COMPONENT,
+        &[],
+    ));
+    assert!(
+        masked.is_complete(),
+        "the codestream states the channels the key pairs with: {:?}",
+        masked.unsupported
+    );
+    assert!(
+        cut_out(&rasterise(masked), 20, 20),
+        "the sample of 200 is inside 190 to 210 and shall not be painted"
+    );
+
+    let painted = interpret(page_with_image(
+        "/Width 8 /Height 8 /Filter /JPXDecode /Mask [0 100]",
+        JPX_ONE_COMPONENT,
+        &[],
+    ));
+    assert!(painted.is_complete(), "{:?}", painted.unsupported);
+    assert!(
+        !cut_out(&rasterise(painted), 20, 20),
+        "a sample of 200 is outside 0 to 100 and is painted"
+    );
+}
+
 /// §8.9.6.4 over a JPEG 2000 image the dictionary makes `Indexed`: the ranges name table entries.
 ///
 /// §7.4.9 gives `/ColorSpace` precedence — "the colour space specifications in the JPEG 2000

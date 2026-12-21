@@ -108,43 +108,26 @@ pub(crate) enum Delivered {
     },
 }
 
-/// Undoes Adobe's APP14 transform 2, turning four YCCK channels into the four CMYK ones.
-///
-/// # Why the colour space is chosen here rather than left to the decoder
-///
-/// `zune-jpeg` converts to RGB by default, and for a four-component codestream that means it
-/// applies a **CMYK to RGB conversion of its own** — `blinn_8x8(c, k)`, which is
-/// `(1 − C)(1 − K)` on samples it assumes are stored inverted, the convention a *standalone*
-/// Adobe CMYK JPEG follows. Two things are wrong with letting that happen. It is a second
-/// route from colour to pixels, which trap 6 in `doc/HANDOVER.md` forbids outright —
-/// `ColourSpace::to_rgb` is the only place a colour becomes RGB — and inside a PDF the
-/// inversion is not the marker's to state. §8.9.5.2's `/Decode` array says what a sample
-/// means, its Table 87 default for `DeviceCMYK` is `[0 1 0 1 0 1 0 1]`, and §7.4.8 defers to
-/// Adobe Technical Note #5116 for *markers* and the YCbCr/YCCK colour transform, not for the
-/// polarity of a sample.
-///
-/// `cmykjpeg.pdf` is the corpus witness and it settles it: an Adobe-marked four-component
-/// JPEG with no `/Decode`, whose samples are ordinary CMYK. Read as inverted, its sky comes
-/// out **black**; read as the clause states, it is the photograph all four references draw.
-/// So a CMYK codestream is asked for as CMYK and converted where every other colour is.
-/// Adobe's APP14 transform 2, in place: four YCCK channels become the four CMYK ones.
+/// Undoes Adobe's APP14 transform 2, in place: four YCCK channels become the four CMYK ones.
 ///
 /// §7.4.8 hands a `DCTDecode` codestream's syntax to ISO/IEC 10918, and the four-component
 /// transform is Adobe's extension to it (APP14, `transform = 2`): the first three channels carry
-/// a JFIF luminance-chrominance transform of what would otherwise be the first three *inverted*
-/// CMYK channels, and the fourth carries K unchanged. So undoing it is JFIF's own YCbCr → RGB
-/// followed by the inversion the convention already assumes:
+/// a JFIF luminance-chrominance transform of the complements of the first three CMYK channels as
+/// the encoder held them, and the fourth carries K unchanged. So undoing it is JFIF's own
+/// YCbCr → RGB followed by that complement:
 ///
 /// ```text
 /// C = 255 − R    M = 255 − G    Y = 255 − B    K = K
 /// ```
 ///
-/// **The inversion is not undone here, and that is the point.** An Adobe four-component JPEG
-/// stores CMYK inverted whichever transform it uses, and a PDF that means the ordinary reading
-/// says so with `/Decode [1 0 1 0 1 0 1 0]` — §8.9.5.2's entry, applied by
-/// `apply_decode_to_channels` one step later. A decoder that un-inverted here would undo the
-/// file's `/Decode` twice. What this function owes is only that transform 2 and transform 0
-/// deliver the *same convention*, which is what libjpeg's `ycck_cmyk_convert` also does.
+/// **What this delivers is the encoder's own sample convention, and nothing here decides
+/// polarity.** Transform 2 and transform 0 must hand on the same four samples the encoder held,
+/// which is what libjpeg's `ycck_cmyk_convert` also does. What a sample *means* is §8.9.5.2's
+/// `/Decode` array, applied by `apply_decode_to_channels` one step later: under Table 87's
+/// default `[0 1 0 1 0 1 0 1]` for `DeviceCMYK` a sample is read as the colourant it states, and a
+/// producer whose encoder held its samples inverted says so with `/Decode [1 0 1 0 1 0 1 0]`. An
+/// APP14 marker states the transform, never the polarity, so inverting here would undo such a
+/// file's `/Decode` twice.
 ///
 /// **Why not ask `zune-jpeg` for CMYK directly**: it has no `YCCK → CMYK` conversion. Its two
 /// YCCK arms both go to RGB and composite the black channel in on the way, which throws away the
@@ -816,6 +799,19 @@ pub(crate) fn decode_to(
     // it here would ask a three-channel decode for four channels — which is not a conversion the
     // decoder has. `RGB` is the corrected answer in that case and in the identifiers' case alike,
     // and `YCbCr` in the remaining one.
+    //
+    // **Why the space is chosen here rather than left to the decoder.** `zune-jpeg` converts to
+    // RGB by default, and for a four-component codestream that is a CMYK to RGB conversion of its
+    // own — `blinn_8x8(c, k)`, `(1 − C)(1 − K)` on samples it assumes are stored inverted, the
+    // convention a standalone Adobe CMYK JPEG follows. That is a second route from colour to
+    // pixels, which trap 6 in `doc/HANDOVER.md` forbids outright (`ColourSpace::to_rgb` is the only
+    // place a colour becomes RGB), and inside a PDF the polarity is not the marker's to state:
+    // §8.9.5.2's `/Decode` says what a sample means, and §7.4.8 defers to Adobe Technical Note
+    // #5116 for markers and the colour transform only. `cmykjpeg.pdf` is the corpus witness: an
+    // Adobe-marked four-component JPEG with no `/Decode`, whose sky comes out black when its
+    // samples are read as inverted and is the photograph all four references draw when they are
+    // read as the clause states. So a CMYK codestream is asked for as CMYK and converted where
+    // every other colour is.
     let untouched = if four {
         input
     } else if info.components == 3

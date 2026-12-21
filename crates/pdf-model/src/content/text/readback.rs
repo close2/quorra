@@ -366,6 +366,14 @@ impl Interpreter<'_> {
         // The text-space origin under the map is simply its translation.
         let here = (to_page.e, to_page.f);
         let previous_start = self.word_gaps.run_start.replace(here);
+        // How far one unit of text space across the line reaches on the page: the size is
+        // carried on the page so that two shows under different text matrices compare it.
+        let across_unit = if vertical {
+            to_page.a.hypot(to_page.b)
+        } else {
+            to_page.c.hypot(to_page.d)
+        };
+        let previous_height = self.word_gaps.run_height.replace(size.abs() * across_unit);
         let Some((last_x, last_y)) = self.text_cursor else {
             return;
         };
@@ -380,7 +388,16 @@ impl Interpreter<'_> {
         } else {
             (x * forward, y)
         };
-        if across.abs() > size.abs() * 0.5 {
+        // **Half the larger of the two sizes either side of the step** (ADR 9482): a superscript
+        // or a footnote mark set smaller and raised by moving the pen, not by `Ts`, rises by more
+        // than half its own size and less than half its line's, and the return to the body does
+        // the same. The larger size is the line's, and a step under half of it stays on it.
+        let height = previous_height
+            .filter(|_| across_unit > 0.0)
+            .map_or(size.abs(), |previous| {
+                (previous / across_unit).max(size.abs())
+            });
+        if across.abs() > height * 0.5 {
             if joins_line {
                 return;
             }

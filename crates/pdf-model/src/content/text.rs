@@ -547,4 +547,21 @@ mod tests {
             "abab"
         );
     }
+
+    /// A superscript set by moving the pen rather than by `Ts`, in a smaller size, stays on its
+    /// line: the step across is compared with half the larger of the two sizes either side of
+    /// it, so a rise of 4 under a 10-unit body and a 6-unit mark is no line, nor is the return
+    /// (ADR 9482). A step of a whole line still is one.
+    #[test]
+    fn a_superscript_set_smaller_is_no_line_break() {
+        let marked = readback(
+            "BT /F1 10 Tf 1 0 0 1 20 100 Tm (Smith) Tj /F1 6 Tf 1 0 0 1 47 104 Tm (1) Tj \
+             /F1 10 Tf 1 0 0 1 51 100 Tm ( and) Tj ET",
+        );
+        assert_eq!(marked, "Smith 1 and");
+        let lines = readback(
+            "BT /F1 10 Tf 1 0 0 1 20 100 Tm (Smith) Tj /F1 6 Tf 1 0 0 1 20 88 Tm (1) Tj ET",
+        );
+        assert_eq!(lines, "Smith\n1");
+    }
 }

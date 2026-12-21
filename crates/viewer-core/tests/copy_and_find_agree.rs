@@ -168,3 +168,27 @@ fn a_word_a_hard_hyphen_divided_at_a_line_end_is_found_on_an_untagged_page() {
     assert_eq!(found(&tagged, "transparency"), 0);
     assert_eq!(found(&tagged, "trans-"), 1);
 }
+
+/// A ligature a `/ToUnicode` names as U+FB01, the Alphabetic Presentation Forms character
+/// §9.10.2 hands through as stated: the search already reads it as `fi` (ADR 1465), and the copy
+/// spells it the same way, so that what is pasted is what another program searches and
+/// spell-checks as the word (ADR 9485). The readback itself keeps U+FB01.
+#[test]
+fn a_latin_ligature_is_copied_as_the_letters_it_is_found_as() {
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+                /CMapName /Ligature-UCS def /CMapType 2 def \
+                1 begincodespacerange <00> <FF> endcodespacerange \
+                3 beginbfchar <41> <FB01> <42> <006C> <43> <0065> endbfchar \
+                endcmap CMapName currentdict /CMap defineresource pop end end";
+    let mut viewer = drawn(page(
+        "BT /F1 24 Tf 40 200 Td (ABC) Tj ET",
+        Some(cmap),
+        false,
+    ));
+    assert_eq!(
+        found(&viewer, "file"),
+        1,
+        "the search finds the word as typed"
+    );
+    assert_eq!(copy_all(&mut viewer), "file");
+}

@@ -306,6 +306,30 @@ pub(crate) fn rejoined(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// `text` with each Latin ligature of Unicode's Alphabetic Presentation Forms, U+FB00 to U+FB06,
+/// spelled as the letters `UnicodeData.txt` decomposes it to: what a copy pastes.
+///
+/// §9.10.2 hands a `/ToUnicode` that names `ﬁ` through as stated, and the readback keeps it. A
+/// person pasting the word means the word, and another program's search or spelling check does
+/// not read U+FB01 as `fi`; [`find`] already compares it as those letters, so the copy spells it
+/// as the search reads it. A choice, since the standard says nothing of what a copy holds
+/// (ADR 9485). The Arabic and Hebrew presentation forms are left alone: a copy of them keeps the
+/// shapes the page drew, which those scripts' own shaping would choose again.
+pub(crate) fn ligatures_spelled(text: &str) -> std::borrow::Cow<'_, str> {
+    let latin = |character: char| matches!(character, '\u{fb00}'..='\u{fb06}');
+    if !text.chars().any(latin) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match shaping::fold(character).filter(|_| latin(character)) {
+            Some(letters) => out.extend(letters),
+            None => out.push(character),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Where a string occurs in the page's readback, as ranges of it.
 ///
 /// **Case-insensitively, and with presentation forms read as their letters.** A person searching

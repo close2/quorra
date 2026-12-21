@@ -1126,6 +1126,49 @@ fn a_colour_key_or_a_short_row_keeps_a_grey_image_in_four_bytes() {
     );
 }
 
+/// Table 143 requires a soft mask's `/ColorSpace` to be `DeviceGray`, and a mask stating none
+/// breaks the row as a mask stating `/CalGray` does: it still supplies one number per sample, which
+/// §11.6.5.2 reads as the image's opacity, so it is applied and the departure named (ADR 1268,
+/// ADR 9484) rather than the image drawn opaque.
+#[test]
+fn a_soft_mask_stating_no_colour_space_is_read_as_its_values() {
+    let document = image_file(
+        "/Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB /SMask 4 0 R",
+        &[255, 0, 0, 0, 0, 255],
+        &[("/Width 2 /Height 1 /BitsPerComponent 8", &[0x00, 0xFF])],
+    );
+    let object = document.get(pdf_syntax::ObjectId::new(3, 0));
+    let stream = object.as_stream().expect("object 3 is the image");
+    let decoded = crate::image::decode(
+        &document,
+        stream,
+        &pdf_syntax::Dictionary::new(),
+        pdf_render::Color::BLACK,
+        &crate::colour::Conversion::device(),
+    )
+    .expect("the image decodes");
+    assert_eq!(decoded.image.layout, pdf_render::SampleLayout::Rgba);
+    let alpha: Vec<u8> = decoded
+        .image
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[3])
+        .collect();
+    assert_eq!(alpha, [0, 255]);
+    let said = super::soft_mask::unapplied_soft_mask(
+        &document,
+        &stream.dict,
+        &pdf_syntax::Dictionary::new(),
+    )
+    .unwrap_or_default();
+    assert!(
+        said.contains("/SMask states no colour space where Table 143 requires DeviceGray"),
+        "{said}"
+    );
+}
+
 /// A one-object image file: the image is object 3, under `entries`, and `more` are objects 4 on.
 fn image_file(entries: &str, data: &[u8], more: &[(&str, &[u8])]) -> pdf_syntax::Document {
     let mut file = b"%PDF-1.7\n".to_vec();

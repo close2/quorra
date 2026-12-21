@@ -1275,6 +1275,24 @@ fn codestream_colour_space(
     }
 }
 
+/// How many colour channels a JPEG 2000 image's codestream states, read from its headers alone.
+///
+/// The count §7.4.9 leaves to the codestream where the image dictionary states no
+/// `/ColorSpace`; I.5.3.6's channel definitions are what separate colour from opacity, and
+/// [`crate::jpeg2000::Headers::colour_channels`] reads them. `None` where the data cannot be
+/// read or states no channels.
+pub(super) fn codestream_colour_channels(document: &Document, stream: &Stream) -> Option<usize> {
+    let source = document.image_stream(stream)?;
+    // not a repair: headers that will not parse state no count, and the caller refuses the key
+    // out loud.
+    let headers = crate::jpeg2000::Headers::parse(&source.data).ok()?;
+    let channels = headers.colour_channels()?;
+    // not a repair: a channel count past `usize` is no image this reader decodes, and the caller
+    // refuses the key out loud.
+    let channels = usize::try_from(channels).ok()?;
+    (channels > 0).then_some(channels)
+}
+
 /// The bits a JPEG 2000 image's samples reach this crate at, or a sentence saying why no
 /// single domain exists.
 ///
@@ -1297,15 +1315,13 @@ fn codestream_colour_space(
 pub(super) fn jpx_sample_domain(
     document: &Document,
     stream: &Stream,
-    space: &ColourSpace,
+    indexed: bool,
 ) -> Result<u32, String> {
     // §7.4.9 gives the dictionary's space precedence over the codestream's own, which is why
-    // `decode_jpx` asks the worker for unscaled indices here; the domain is then the table's,
-    // which §8.6.6.3 caps at 255 whatever precision the codestream declares.
-    if matches!(
-        space,
-        ColourSpace::Resolved(crate::colour::ColourSpace::Indexed { .. })
-    ) {
+    // `decode_jpx` asks the worker for unscaled indices where that space is `Indexed`; the
+    // domain is then the table's, which §8.6.6.3 caps at 255 whatever precision the codestream
+    // declares.
+    if indexed {
         return Ok(JPX_INDEX_BITS);
     }
     let Some(source) = document.image_stream(stream) else {

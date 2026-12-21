@@ -75,6 +75,9 @@ pub(in crate::content) struct WordGaps {
     /// Where the last show operation of the page's began, on the page: the start of the run a
     /// backward step is measured against (ADR 7823).
     pub(super) run_start: Option<(f32, f32)>,
+    /// The last show operation's font size, measured across the line on the page: half the
+    /// larger of it and the next show's is the step that begins a new line (ADR 9482).
+    pub(super) run_height: Option<f32>,
 }
 
 /// One step [`Interpreter::separate_text`](crate::content::Interpreter::separate_text) measured along a line, in text space.
@@ -156,6 +159,7 @@ impl WordGaps {
         self.last_separator = None;
         self.joins_next_line = false;
         self.run_start = None;
+        self.run_height = None;
     }
 
     /// Each font's threshold, as a share of the space its steps were measured against.

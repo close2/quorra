@@ -13,8 +13,8 @@ use super::combine::{
     MaskHeld, MaskSamples, combine_on_the_finer_grid, opacity_multiplied_in_place,
 };
 use super::dispatch::positive_integer;
-use super::jpx::jpx_sample_domain;
-use super::space::colour_space;
+use super::jpx::{codestream_colour_channels, jpx_sample_domain};
+use super::space::{ColourSpace, colour_space};
 use super::{Flattened, ImageError, MAX_SAMPLES, Parts, Picture, decode, decode_parts};
 
 /// The combined grid above which §10.7.4's device-scale construction is the better one.
@@ -236,16 +236,40 @@ fn colour_key_entry(
     items: &[Object],
 ) -> MaskEntry {
     let dict = &stream.dict;
+    let jpeg_2000 = image_codec(document, dict).as_deref() == Some("JPXDecode");
     // Asked for its component count and nothing else, so what the samples are composited
     // into does not enter: `Compositing::Device` is the question rather than an assumption.
-    let Ok(space) = colour_space(document, dict, resources, &Conversion::device()) else {
-        return MaskEntry::Unusable(
-            "colour-key /Mask on an image whose colour space this cannot read".to_owned(),
-        );
+    //
+    // A `JPXDecode` image may state no `/ColorSpace`: Table 87 and §7.4.9 let its codestream
+    // state the space, and the samples the key is tested on are then the codestream's colour
+    // channels, whose count is the one §8.9.6.4's "2 × n" pairs with (ADR 9483).
+    let (components, indexed) = match colour_space(document, dict, resources, &Conversion::device())
+    {
+        Ok(space) => (
+            space.components(),
+            matches!(
+                space,
+                ColourSpace::Resolved(crate::colour::ColourSpace::Indexed { .. })
+            ),
+        ),
+        Err(_) if jpeg_2000 && document.get_key(dict, "ColorSpace").is_null() => {
+            let Some(channels) = codestream_colour_channels(document, stream) else {
+                return MaskEntry::Unusable(
+                    "colour-key /Mask on a JPXDecode image stating no /ColorSpace, whose \
+                         codestream states no colour channels"
+                        .to_owned(),
+                );
+            };
+            (channels, false)
+        }
+        Err(_) => {
+            return MaskEntry::Unusable(
+                "colour-key /Mask on an image whose colour space this cannot read".to_owned(),
+            );
+        }
     };
-    let jpeg_2000 = image_codec(document, dict).as_deref() == Some("JPXDecode");
     let jpx_bits = if jpeg_2000 {
-        match jpx_sample_domain(document, stream, &space) {
+        match jpx_sample_domain(document, stream, indexed) {
             Ok(bits) => Some(bits),
             Err(refusal) => return MaskEntry::Unusable(refusal),
         }
@@ -258,7 +282,6 @@ fn colour_key_entry(
         .map(|item| document.resolve(item))
         .filter_map(|item| item.as_integer())
         .collect();
-    let components = space.components();
     if values.len() != components.saturating_mul(2) {
         return MaskEntry::Unusable(format!(
             "colour-key /Mask has {} entries against a {components}-component image",

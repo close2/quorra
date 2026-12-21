@@ -153,7 +153,16 @@ pub(super) fn soft_mask_entry(
     // the value. Refusing instead would draw the image opaque, which loses the transparency
     // the producer did state; so the mask applies and the departure from Table 143 is
     // reported beside it. ADR 1268.
+    //
+    // A mask stating no `/ColorSpace` at all breaks the same row the same way, and on the same
+    // argument it still supplies one number per sample, so it is read as the one-component case
+    // is and its departure named. Not a `JPXDecode` mask: Table 87 lets a JPEG 2000 image leave
+    // the entry out because its codestream states the space, and a codestream of several colour
+    // channels supplies more than one number per sample, which this arithmetic has no reading of.
+    let unstated = document.get_key(&mask.dict, "ColorSpace").is_null()
+        && image_codec(document, &mask.dict).as_deref() != Some("JPXDecode");
     let stated_space = match mask_colour_space(document, &mask.dict) {
+        _ if unstated => Some("no colour space".to_owned()),
         Ok(ColourSpace::Gray) => None,
         Ok(space) if space.components() == 1 => {
             Some(match document.get_key(&mask.dict, "ColorSpace") {

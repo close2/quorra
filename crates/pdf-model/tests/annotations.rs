@@ -820,6 +820,37 @@ fn table_166_s_colour_is_the_icon_s_background() {
     );
 }
 
+/// Table 166's `/C` is the background of §12.5.6.15's and §12.5.6.16's icons too.
+///
+/// The row sits in the table of entries common to every annotation and names no subtype: "The
+/// background of the annotation's icon when closed". A file attachment or a sound annotation has
+/// no open state (Tables 187 and 188 give it no `/Open`), so its icon is always the closed one,
+/// and the row applies as it reads (ADR 9479). The control is the same annotation with no `/C`,
+/// whose corner stays transparent, Table 166's word for an absent array.
+#[test]
+fn a_file_attachment_or_sound_icon_paints_its_c_background() {
+    for (subtype, name) in [("FileAttachment", "PushPin"), ("Sound", "Speaker")] {
+        let annotation = |colour: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /{subtype} /Rect [10 10 90 90] /F 4 {colour} \
+                 /Name /{name} >>"
+            )
+        };
+        let coloured = render(pdf_with(&annotation("/C [1 0 0]"), "/BBox [0 0 10 10]", ""));
+        let field = (0..coloured.height)
+            .flat_map(|y| (0..coloured.width).map(move |x| (x, y)))
+            .find(|&(x, y)| colour_at(&coloured, x, y) == (255, 0, 0));
+        let Some((x, y)) = field else {
+            panic!("{subtype}: /C [1 0 0] must paint the icon's background");
+        };
+        let bare = render(pdf_with(&annotation(""), "/BBox [0 0 10 10]", ""));
+        assert!(
+            !painted(&bare, x, y),
+            "{subtype}: an absent /C is Table 166's transparent, not an invented field"
+        );
+    }
+}
+
 /// The icon keeps its proportions in a rectangle that has none, and stays centred in it.
 ///
 /// A `/Rect` three times as wide as it is tall: the artwork is drawn on a square, so a reader
