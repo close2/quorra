@@ -159,9 +159,9 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF27`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when an accessibility
-node's reading gained a fifth refusal, §14.8.6.3's `MathML` namespace (ADR 8926).
+does: it is `PDFVCF28`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a print
+operation gained `Printing::OntoPress`, the job's press as §11.4.7's output device (ADR 9174).
 
 #### Capabilities that added nothing
 

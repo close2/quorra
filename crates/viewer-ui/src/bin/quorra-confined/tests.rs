@@ -885,3 +885,20 @@ fn the_card_s_password_is_lent_to_the_conversion_of_the_file_it_opened() {
     );
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
 }
+
+/// A file dropped on this window is refused by name, because it holds one document, and a drop
+/// that names no file by an absolute path is refused with ADR 4149's own sentence (ADR 9175).
+#[test]
+fn a_dropped_file_is_refused_by_name() {
+    let dropped = crate::arguments::dropped(std::path::Path::new("/tmp/another.pdf"));
+    assert!(
+        dropped.starts_with("/tmp/another.pdf was dropped")
+            && dropped.contains("this window holds one document and opens none beside it"),
+        "{dropped}"
+    );
+    let relative = crate::arguments::dropped(std::path::Path::new("another.pdf"));
+    assert!(
+        relative.contains("names no file by an absolute path"),
+        "{relative}"
+    );
+}

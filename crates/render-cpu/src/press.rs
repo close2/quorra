@@ -45,13 +45,14 @@ impl CpuRasterizer {
     /// the page's one alpha `α`, so a pixel over paper — additive 1.0, no ink — holds
     /// `v + (1 − α)`, and the colourant's ink is the complement of that, `α − v`. In eight bits
     /// that is a subtraction, exact. The medium's colour does not enter: on a press the medium is
-    /// the paper, and paper is no ink.
+    /// the paper, and paper is no ink. §10.5's transfer functions go on the planes first, each
+    /// colourant through its own.
     ///
     /// # Errors
     ///
     /// [`CpuRasterError::NotInPress`], before anything is drawn, for a list that does not
-    /// composite in four components, and one carrying §10.8.3's spot planes or §10.5's transfer
-    /// functions; otherwise as [`pdf_render::Rasterizer::rasterize`].
+    /// composite in four components, and one carrying §10.8.3's spot planes; otherwise as
+    /// [`pdf_render::Rasterizer::rasterize`].
     pub fn rasterize_press(
         &mut self,
         list: &DisplayList,
@@ -67,11 +68,6 @@ impl CpuRasterizer {
                 "the page carries spot planes for a simulated press (§10.8.3)",
             ));
         }
-        if list.transfers().is_some() {
-            return Err(CpuRasterError::NotInPress(
-                "the page states transfer functions, which would go on the press's planes (§10.5)",
-            ));
-        }
         let whole = Surface::whole(target);
         let (mut chromatic, pair) = self.composite_page(list, whole)?;
         let Some((_, mut black)) = pair else {
@@ -79,6 +75,27 @@ impl CpuRasterizer {
                 "the page does not composite in four components",
             ));
         };
+        // ISO 32000-2 §10.5 on the press the page prints on, a CMYK device:
+        //
+        // > Transfer functions shall always operate in the native colour space of the output
+        // > device, regardless of the colour space in which colours were originally specified.
+        //
+        // so each plane takes its colourant's function before the ink is read, "a CMYK device
+        // shall use all four". `resolve_press_transfers` is the clause's one statement for a
+        // press's planes (ADR 3769), with no spot planes here; the device the channel was built
+        // for does not enter, because this ending is the press whatever the screen would be.
+        // ADR 9174.
+        if let Some(channel) = list.transfers() {
+            pdf_render::resolve_press_transfers(
+                channel,
+                list,
+                target,
+                chromatic.data_mut(),
+                black.data_mut(),
+                &mut [],
+                |shapes| self.coverage(shapes, target, whole),
+            )?;
+        }
         // §14.11.2.1's crop, as `strips::finish_rows` applies it to the screen's page: nothing of
         // the page shows outside it, so neither plane holds ink there.
         if let Some(crop) = pdf_render::crop_area(list, target) {

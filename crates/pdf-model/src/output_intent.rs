@@ -271,8 +271,16 @@ pub struct PrintPress {
 /// `None` where the page is drawn through no intent, where its intent's profile is not of four
 /// components, and for a page index past the last page. **Off every launch path**: a print asks
 /// it once a page, after the person has asked to print.
+///
+/// `state` is the view the page is interpreted under, so that [`PrintPress::drawn_in`] answers
+/// for the same device: under [`crate::view::OutputDevice::IntentPress`] a page that states no
+/// blending space composites in this press (§11.4.7, ADR 9174).
 #[must_use]
-pub fn press_on_page(document: &Document, index: usize) -> Option<PrintPress> {
+pub fn press_on_page(
+    document: &Document,
+    index: usize,
+    state: &crate::view::ViewState,
+) -> Option<PrintPress> {
     let page = Pages::new(document).get(index)?;
     let chosen = selected(document, Some(&page.dict))?;
     let ColourSpace::Icc { profile } = chosen.space else {
@@ -289,7 +297,8 @@ pub fn press_on_page(document: &Document, index: usize) -> Option<PrintPress> {
         .and_then(|stream| document.decoded_stream_data(stream))?;
     // §11.4.7: "if the colour spaces are not equivalent" the page is converted into the device's;
     // a page group compositing in this same profile is equivalent, and is written as drawn.
-    let drawn_in = crate::content::page_group_press(document, &page) == Some(profile.identity());
+    let drawn_in =
+        crate::content::page_group_press(document, &page, state) == Some(profile.identity());
     Some(PrintPress {
         profile,
         bytes: std::sync::Arc::from(bytes.as_ref()),
@@ -378,13 +387,14 @@ mod tests {
              /OutputIntent /S /GTS_PDFX /DestOutputProfile 6 0 R >>] >>",
             "PRESS",
         ]);
-        assert!(press_on_page(&document, 0).is_none());
-        let page_press = press_on_page(&document, 1).expect("the page's own press");
+        let state = crate::view::ViewState::of(&document);
+        assert!(press_on_page(&document, 0, &state).is_none());
+        let page_press = press_on_page(&document, 1, &state).expect("the page's own press");
         assert_eq!(page_press.profile.channels(), 4);
         assert!(page_press.profile.is_bidirectional());
         assert_eq!(page_press.bytes.as_ref(), press().as_slice());
         assert_eq!(page_press.intent.subtype.as_deref(), Some("GTS_PDFX"));
-        assert!(press_on_page(&document, 2).is_none());
+        assert!(press_on_page(&document, 2, &state).is_none());
     }
 
     /// §11.4.7 and §11.7.2: a page whose group states `/DeviceCMYK` under a four-component intent
@@ -404,8 +414,9 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Group << /S /Transparency \
              /CS /DeviceRGB >> >>",
         ]);
+        let state = crate::view::ViewState::of(&document);
         let drawn_in = |index| {
-            press_on_page(&document, index)
+            press_on_page(&document, index, &state)
                 .expect("the catalog's press")
                 .drawn_in
         };
@@ -421,6 +432,34 @@ mod tests {
             !drawn_in(2),
             "an RGB page group composites in three components"
         );
+    }
+
+    /// §11.4.7: "The page group's initial blending colour space is inherited from the native
+    /// colour space of the actual, assumed or simulated output device." Drawn for the press its
+    /// intent describes, a page with no group, and one whose group states no `/CS`, composite in
+    /// that press, while a page whose group states RGB keeps it — the clause's "unless" (ADR 9174).
+    #[test]
+    fn a_page_stating_no_blending_space_is_drawn_in_the_press_it_prints_on() {
+        let document = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
+             /DestOutputProfile 3 0 R >>] >>",
+            "<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>",
+            "PRESS",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Group << /S /Transparency >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Group << /S /Transparency \
+             /CS /DeviceRGB >> >>",
+        ]);
+        let mut state = crate::view::ViewState::of(&document);
+        assert!(state.set_output_device(crate::view::OutputDevice::IntentPress));
+        let drawn_in = |index| {
+            press_on_page(&document, index, &state)
+                .expect("the catalog's press")
+                .drawn_in
+        };
+        assert!(drawn_in(0), "a page with no group inherits the press");
+        assert!(drawn_in(1), "a group with no /CS inherits the press");
+        assert!(!drawn_in(2), "an RGB page group keeps its own space");
     }
 
     /// Builds a document from object bodies numbered from 1; object 1 is the catalog. A body

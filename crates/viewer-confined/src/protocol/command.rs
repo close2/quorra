@@ -789,6 +789,7 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 viewer_core::Printing::Start(sheet) => (1, Some(sheet)),
                 viewer_core::Printing::Paper(sheet) => (2, Some(sheet)),
                 viewer_core::Printing::Finish => (0, None),
+                viewer_core::Printing::OntoPress => (3, None),
             };
             writer.u8(k::PRINT).u8(tag);
             if let Some(sheet) = sheet {
@@ -1187,6 +1188,8 @@ pub(crate) fn decode_command_holding(
             let tag = reader.u8("which end of a print operation")?;
             if tag == 0 {
                 Command::Print(viewer_core::Printing::Finish)
+            } else if tag == 3 {
+                Command::Print(viewer_core::Printing::OntoPress)
             } else {
                 let media = match reader.u8("whether the target media is known")? {
                     0 => None,

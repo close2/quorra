@@ -2220,6 +2220,17 @@ pub enum Printing {
     /// It exists because the two are known at different moments: the policy has to be asked
     /// before a dialogue appears, and the paper is what the dialogue is for.
     Paper(Sheet),
+    /// The job spools in the colourants of the press each page's output intent describes (ADR
+    /// 3909), so that press is the page's actual output device.
+    ///
+    /// **Asks nothing, for [`Self::Paper`]'s reason**, and is known at the same kind of moment:
+    /// whether a job goes to a press is the printer's answer, which a host has after the grant.
+    /// It decides what a page that states no blending space composites in — ISO 32000-2 §11.4.7:
+    /// "The page group's initial blending colour space is inherited from the native colour space
+    /// of the actual, assumed or simulated output device" — so such a page under a
+    /// four-component intent is drawn in that press and printed as its own components (ADR 9174).
+    /// Does nothing where no operation is running; [`Self::Finish`] takes it back.
+    OntoPress,
     /// The operation is over: §8.11.4.5's groups revert and the pages go back to the screen's
     /// reading of Table 167.
     ///

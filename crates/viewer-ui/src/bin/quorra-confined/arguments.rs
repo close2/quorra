@@ -95,6 +95,24 @@ pub(crate) const CARRIED: [&str; 8] = [
     viewer_host::IGNORE_RESTRICTIONS,
 ];
 
+/// What this window says of a file dropped on it (ADRs 4149, 9175).
+///
+/// ADR 4149's rule first, as every window holds a drop to it: a path that is not absolute is
+/// refused with `viewer_host::dropped_path`'s own sentence. A file it would open is refused by
+/// name as well, because this window holds one document and opens none beside it — the answer its
+/// arguments give a second path — and opening the drop in that document's place would put away
+/// what the reader has open, edits included, on a gesture that asked for no such thing.
+pub(crate) fn dropped(path: &std::path::Path) -> String {
+    match viewer_host::dropped_path(path) {
+        Ok(path) => format!(
+            "{} was dropped, and this window holds one document and opens none beside it, so it \
+             is not opened; start another window for it",
+            path.display()
+        ),
+        Err(refused) => refused,
+    }
+}
+
 /// Why a settings word this window does not carry is refused: what the window does instead.
 pub(crate) fn not_carried(word: &str) -> &'static str {
     if word == viewer_host::EMBEDDED_DOCUMENTS {

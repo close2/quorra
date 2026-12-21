@@ -1,5 +1,5 @@
 //! The settings a window states about how the document is read: widget appearances, magnification,
-//! audience, purpose, paper, separation simulation and the modification time.
+//! audience, purpose, paper, separation simulation, the print's press and the modification time.
 //!
 //! None of these is written back to the file. Each is one input to the next render, held beside the
 //! document in [`ViewState`] (see this module's parent), and each setter says whether the setting
@@ -7,7 +7,9 @@
 
 use crate::optional_content::{Audience, Purpose};
 
-use super::{Magnified, MaskText, StructureReading, TargetMedia, ViewState, WidgetAppearances};
+use super::{
+    Magnified, MaskText, OutputDevice, StructureReading, TargetMedia, ViewState, WidgetAppearances,
+};
 
 impl ViewState {
     /// Whether §12.7's form widgets are drawn on the page, or left to the host.
@@ -180,6 +182,37 @@ impl ViewState {
     #[must_use]
     pub fn separation_simulation(&self) -> bool {
         self.separation_simulation
+    }
+
+    /// Says which device the page is drawn for: the press its output intent describes, as the
+    /// actual output device of a print that spools in that press's colourants (ADR 3909), or a
+    /// device of three components.
+    ///
+    /// **A host's statement, because only a host knows the device.** ISO 32000-2 §11.4.7:
+    ///
+    /// > The page group's initial blending colour space is inherited from the native colour space
+    /// > of the actual, assumed or simulated output device.
+    ///
+    /// A screen's native space is its three components, and so is a toolkit printer's; a press's
+    /// is its four. So under [`OutputDevice::IntentPress`] a page that states no blending space
+    /// composites in its output intent's press, where that intent describes four components, and
+    /// a page whose group states a `/CS` keeps it — the clause's "unless". Nothing else reads it
+    /// (ADR 9174).
+    ///
+    /// Returns whether the answer moved: it decides what space every mark on such a page
+    /// composites in, so an answer that changes supersedes the lists already made.
+    pub fn set_output_device(&mut self, device: OutputDevice) -> bool {
+        if self.output_device == device {
+            return false;
+        }
+        self.output_device = device;
+        true
+    }
+
+    /// The device the page is drawn for; see [`Self::set_output_device`].
+    #[must_use]
+    pub fn output_device(&self) -> OutputDevice {
+        self.output_device
     }
 
     /// Says whether §14.11.2.2's guidelines for the page boundaries are being asked for.

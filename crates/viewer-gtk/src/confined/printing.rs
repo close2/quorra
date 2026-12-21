@@ -498,11 +498,14 @@ impl ConfinedWindow {
     /// `start_the_press_print`, with the pages crossing in place of an in-process viewer's
     /// answers. Escape stops it with nothing sent.
     fn run_the_press_print(&mut self, chosen: PressChosen) {
-        let Some(job) = self.print.as_mut() else {
+        let Some(grant) = self.print.as_ref().and_then(|job| job.grant) else {
+            // No grant, no press offer: the dialogue could not have chosen this route.
             return;
         };
-        let Some(grant) = job.grant else {
-            // No grant, no press offer: the dialogue could not have chosen this route.
+        // The job spools in the press's colourants, so the worker draws its pages for that press
+        // (§11.4.7's output device, ADR 9174).
+        self.dispatch(Command::Print(Printing::OntoPress));
+        let Some(job) = self.print.as_mut() else {
             return;
         };
         let title = self.window.title().map(|title| title.to_string());

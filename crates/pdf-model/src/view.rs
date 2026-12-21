@@ -99,6 +99,21 @@ enum MaskText {
     Counted,
 }
 
+/// The device a page is drawn for, as far as §11.4.7 asks: "The page group's initial blending
+/// colour space is inherited from the native colour space of the actual, assumed or simulated
+/// output device." See [`ViewState::set_output_device`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputDevice {
+    /// A device of three components: a screen, or a printer a toolkit sends RGB. A page that
+    /// states no blending space composites in the device's RGB.
+    #[default]
+    ThreeComponents,
+    /// The press the page's output intent describes, for a print that spools in that press's
+    /// colourants (ADR 3909). A page that states no blending space composites in that press where
+    /// the intent describes four components (ADR 9174).
+    IntentPress,
+}
+
 /// The document state a viewer holds and §12.6.4's actions change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewState {
@@ -321,6 +336,11 @@ pub struct ViewState {
     /// its tint transform are what a `Separation` or `DeviceN` colour is drawn through — the
     /// behaviour that clause states as the expected one for a screen. ADR 1228.
     separation_simulation: bool,
+    /// The device the page is drawn for, where it decides what a page that states no blending
+    /// space composites in (ISO 32000-2 §11.4.7, ADR 9174).
+    ///
+    /// [`OutputDevice::ThreeComponents`] until a host says otherwise, which is every screen's.
+    output_device: OutputDevice,
     /// Whether a person has asked to see §14.11.2.2's guidelines for the page boundaries.
     ///
     /// `false` until a person says otherwise, under which no page carries one: the clause is a
@@ -1309,6 +1329,7 @@ impl ViewState {
             past_read_only: ReadOnlyReach::Obeyed,
             locked_layer_level: None,
             separation_simulation: false,
+            output_device: OutputDevice::ThreeComponents,
             guidelines: false,
             null_font_substitute: false,
             form_entry_allowance: None,

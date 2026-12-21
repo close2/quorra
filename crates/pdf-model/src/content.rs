@@ -559,11 +559,21 @@ impl GraphicsState {
 /// cannot be drawn in.
 ///
 /// The same `page_press` the interpretation asks, under a press budget of the same size, so the
-/// two agree about which press a page is drawn in (ADR 9142). Off every launch path: a print asks
-/// it once a page.
-pub(crate) fn page_group_press(document: &Document, page: &Page) -> Option<u128> {
+/// two agree about which press a page is drawn in (ADR 9142) — under the same `state`, whose
+/// [`crate::view::ViewState::output_device`] decides a page that states no space (ADR 9174).
+/// Off every launch path: a print asks it once a page.
+pub(crate) fn page_group_press(
+    document: &Document,
+    page: &Page,
+    state: &crate::view::ViewState,
+) -> Option<u128> {
     let presses = crate::colour::Presses::within(MAX_LIST_BYTES);
-    match page_press(document, page, &presses) {
+    match page_press(
+        document,
+        page,
+        &presses,
+        state.output_device() == crate::view::OutputDevice::IntentPress,
+    ) {
         PagePress::In(press) => match press.identity() {
             crate::colour::PressIdentity::Profile(identity, _) => Some(identity),
             crate::colour::PressIdentity::Assumed | crate::colour::PressIdentity::DeviceInk => None,
@@ -902,11 +912,14 @@ fn interpreted_unwatched(
     // get right — and `examples/press_census` says how rare such a page is. So a page in this
     // branch keeps no replacement and a zoom of it re-interprets, at the price this branch
     // already pays twice over. `doc/todo/46` asked for this decision and for its cost in writing.
-    if let PagePress::In(press) = page_press(document, page, &presses)
-        && let Some(separated) = in_planes(
-            document, page, state, &press, &presses, fonts, references, ledger,
-        )
-    {
+    if let PagePress::In(press) = page_press(
+        document,
+        page,
+        &presses,
+        state.output_device() == crate::view::OutputDevice::IntentPress,
+    ) && let Some(separated) = in_planes(
+        document, page, state, &press, &presses, fonts, references, ledger,
+    ) {
         return (separated, None);
     }
     // §11.3.4's one-component case, and it is one interpretation rather than two: a page
@@ -1703,7 +1716,12 @@ impl<'a> Interpreter<'a> {
         // one that has pays a walk of §12.7.4.1's field tree — the same walk `Query::Fields`
         // already makes for the same page, which is what keeps the two sets identical rather
         // than similar.
-        let beyond = match page_press(document, page, presses) {
+        let beyond = match page_press(
+            document,
+            page,
+            presses,
+            state.output_device() == crate::view::OutputDevice::IntentPress,
+        ) {
             PagePress::Beyond(beyond) => Some(beyond),
             PagePress::Device | PagePress::In(_) => None,
         };

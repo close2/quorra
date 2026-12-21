@@ -143,14 +143,18 @@ fn spooled_image(bytes: Vec<u8>) -> (pdf_syntax::Document, Arc<pdf_syntax::Strea
     (document, image)
 }
 
-/// A printer that takes the press's CMYK gets the page drawn for paper and converted through
-/// the intent's `B2A`: the spooled samples are exactly that conversion of the core's own print
-/// raster, the sheet is the page's 20 × 10 points, and the job names the press once.
+/// A printer that takes the press's CMYK gets a page whose group states RGB drawn for paper in
+/// that RGB — §11.4.7's "unless" — and converted through the intent's `B2A`: the spooled samples
+/// are exactly that conversion of the core's own print raster, the sheet is the page's 20 × 10
+/// points, and the job names the press once.
 #[test]
 fn a_page_drawn_through_a_press_is_spooled_in_its_colourants() {
-    let (viewer, scale) = granted();
+    let (mut viewer, scale) = granted_of(document_of(
+        b"/Group << /S /Transparency /CS /DeviceRGB >>",
+        b"1 0 0 rg 0 0 20 10 re f",
+    ));
     let rendering = Rendering::compensating();
-    let spooled = spool_granted(&viewer, 0..1, scale, true, rendering);
+    let spooled = spool_granted(&mut viewer, 0..1, scale, true, rendering);
     assert_eq!(
         (spooled.in_press, spooled.in_rgb),
         (1, 0),
@@ -205,8 +209,8 @@ fn a_page_drawn_through_a_press_is_spooled_in_its_colourants() {
 /// A printer that takes no CMYK is sent the screen's RGB, the default every toolkit window keeps.
 #[test]
 fn a_printer_that_takes_no_cmyk_is_sent_the_screens_rgb() {
-    let (viewer, scale) = granted();
-    let spooled = spool_granted(&viewer, 0..1, scale, false, Rendering::compensating());
+    let (mut viewer, scale) = granted();
+    let spooled = spool_granted(&mut viewer, 0..1, scale, false, Rendering::compensating());
     assert_eq!((spooled.in_press, spooled.in_rgb), (0, 1));
     let (document, image) = spooled_image(spooled.bytes);
     let samples = document
@@ -221,11 +225,11 @@ fn a_printer_that_takes_no_cmyk_is_sent_the_screens_rgb() {
 /// would have added cyan, magenta and yellow — and a solid `1 0 0 0 k` cyan alone.
 #[test]
 fn a_page_composited_in_its_press_is_spooled_as_its_own_components() {
-    let (viewer, scale) = granted_of(document_of(
+    let (mut viewer, scale) = granted_of(document_of(
         b"/Group << /S /Transparency /CS /DeviceCMYK >>",
         b"0 0 0 1 k 0 0 10 10 re f 1 0 0 0 k 10 0 10 10 re f",
     ));
-    let spooled = spool_granted(&viewer, 0..1, scale, true, Rendering::compensating());
+    let spooled = spool_granted(&mut viewer, 0..1, scale, true, Rendering::compensating());
     assert_eq!(
         (spooled.in_press, spooled.in_rgb),
         (1, 0),
@@ -264,4 +268,39 @@ fn a_page_composited_in_its_press_is_spooled_as_its_own_components() {
         Some(&[255, 0, 0, 0]),
         "the right half is cyan alone"
     );
+}
+
+/// §11.4.7: "The page group's initial blending colour space is inherited from the native colour
+/// space of the actual, assumed or simulated output device." A page that states no blending space,
+/// printed onto the press its intent describes, composites in that press and prints as its own
+/// components (§8.6.5.7, ADR 9174): a solid `0 0 0 1 k` is black alone. The same page sent to a
+/// printer that takes no CMYK is the screen's RGB, its device being three components.
+#[test]
+fn a_page_stating_no_blending_space_prints_in_the_press_it_is_printed_on() {
+    let bytes = || document_of(b"", b"0 0 0 1 k 0 0 20 10 re f");
+    let (mut viewer, scale) = granted_of(bytes());
+    let spooled = spool_granted(&mut viewer, 0..1, scale, true, Rendering::compensating());
+    assert_eq!(
+        (spooled.in_press, spooled.in_rgb),
+        (1, 0),
+        "{:?}",
+        spooled.notes
+    );
+    assert!(
+        spooled
+            .notes
+            .iter()
+            .any(|note| note.contains("with nothing converted")),
+        "{:?}",
+        spooled.notes
+    );
+    let (document, image) = spooled_image(spooled.bytes);
+    let samples = document
+        .decoded_stream_data(&image)
+        .expect("the image decodes");
+    assert_eq!(samples.as_chunks::<4>().0.first(), Some(&[0, 0, 0, 255]));
+
+    let (mut viewer, scale) = granted_of(bytes());
+    let spooled = spool_granted(&mut viewer, 0..1, scale, false, Rendering::compensating());
+    assert_eq!((spooled.in_press, spooled.in_rgb), (0, 1));
 }

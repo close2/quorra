@@ -137,3 +137,36 @@ fn a_page_not_in_four_components_is_refused_by_name() {
         ))
     );
 }
+
+/// ISO 32000-2 §10.5 on the press: "a CMYK device shall use all four" functions, each on its
+/// colourant's additive form — "If the component is subtractive … it shall be converted to
+/// additive form by subtracting it from 1.0 before it is passed to the transfer function" — and
+/// its output "is always in additive form". Under `1 − x` on every component a solid `0 0 0 1 k`
+/// is, per colourant `c`, additive `1 − c`, mapped to `c`, so its ink is `1 − c`: cyan, magenta
+/// and yellow solid and no black. Paper no mark covers takes the page's default and stays no ink.
+#[test]
+fn transfer_functions_go_on_the_presss_planes() {
+    let mut chromatic = page();
+    let mut black = page();
+    let left = square(0.0, 0.0, 5.0);
+    let colour = |r, g, b| Color { r, g, b, a: 1.0 };
+    let mark = fill(left.clone(), colour(1.0, 1.0, 1.0));
+    let mut table = [0_u8; 256];
+    for (input, output) in (0_u8..=255).zip(table.iter_mut()) {
+        *output = 255 - input;
+    }
+    let mut transfers = pdf_render::TransferBuilder::default();
+    transfers.push(
+        Some(Arc::new(pdf_render::TransferMap::uniform(table))),
+        &mark,
+    );
+    chromatic.push(mark);
+    black.push(fill(left, colour(0.0, 0.0, 0.0)));
+    chromatic.set_transfers(transfers.finish().expect("one mark carries a function"));
+    chromatic.set_blending(any_space(), black);
+    let drawn = CpuRasterizer::new()
+        .rasterize_press(&chromatic, target())
+        .expect("a press page carrying transfer functions");
+    assert_eq!(at(&drawn, 2, 2), [255, 255, 255, 0]);
+    assert_eq!(at(&drawn, 7, 2), [0, 0, 0, 0]);
+}

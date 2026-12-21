@@ -495,6 +495,7 @@ fn describe_printing(printing: viewer_core::Printing) -> String {
         viewer_core::Printing::Start(sheet) => ("start", sheet),
         viewer_core::Printing::Paper(sheet) => ("paper", sheet),
         viewer_core::Printing::Finish => return "print finish".to_owned(),
+        viewer_core::Printing::OntoPress => return "print onto the press".to_owned(),
     };
     format!(
         "print {end} on {} at {:.1} px/pt",

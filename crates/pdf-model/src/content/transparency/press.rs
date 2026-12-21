@@ -71,19 +71,38 @@ impl BeyondPress {
 /// for it. Where one names a space this tree cannot sample — four components that are not an ICC
 /// profile, or a press that does not fit in the memory this *page* may keep for presses —
 /// [`PagePress::Beyond`] carries the reason into the report.
+///
+/// A page that states no blending space — no group, or a group with no `/CS` — composites in the
+/// output device's native space, by the clause's first sentence: "The page group's initial
+/// blending colour space is inherited from the native colour space of the actual, assumed or
+/// simulated output device." That is [`PagePress::Device`] for a screen, and the output intent's
+/// press where `onto_press` says the page is drawn for that press and the intent describes four
+/// components ([`crate::view::ViewState::set_output_device`], ADR 9174).
 pub(in crate::content) fn page_press(
     document: &Document,
     page: &Page,
     presses: &Presses,
+    onto_press: bool,
 ) -> PagePress {
     let attributes = document.get_key(&page.dict, "Group");
-    let Some(attributes) = page_group_attributes(document, &attributes, page) else {
-        return PagePress::Device;
-    };
-    let entry = document.get_key(attributes, "CS");
+    let entry = page_group_attributes(document, &attributes, page)
+        .map(|attributes| document.get_key(attributes, "CS"))
+        .filter(|entry| !entry.is_null());
     // §14.11.5's array is resolved here, where the page is, rather than inside `named_press`:
     // the clause puts one in a page dictionary as well as in the catalog and makes the page's
-    // the one that "shall be used", and the tail of this walk no longer holds a page.
+    // the one that "shall be used", and the tail of this walk no longer holds a page. Not read
+    // for a page that states no space on a screen, whose answer is the device's whatever it says.
+    let Some(entry) = entry else {
+        if !onto_press {
+            return PagePress::Device;
+        }
+        return match output_intent_space(document, Some(&page.dict)) {
+            Some(ColourSpace::Icc { profile }) if profile.channels() == 4 => {
+                press_or_beyond(&profile, presses, Rendering::compensating())
+            }
+            _ => PagePress::Device,
+        };
+    };
     let intent = output_intent_space(document, Some(&page.dict));
     // §11.7.5.3's second bullet fixes the conversion out of a group's space at "the time the
     // `Do` operator is applied to the group", and §11.4.7's page group has no `Do`: nothing

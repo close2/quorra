@@ -48,6 +48,23 @@ impl Viewer {
                 events.push(damage(self.viewport));
                 return;
             }
+            // The device the job's pages are drawn for, which changes what a page that states
+            // no blending space composites in, so every page read before it is superseded.
+            Printing::OntoPress => {
+                let Some(open) = self.documents.get_mut(&id) else {
+                    return;
+                };
+                if open.printing.is_none()
+                    || !open
+                        .view
+                        .set_output_device(pdf_model::view::OutputDevice::IntentPress)
+                {
+                    return;
+                }
+                open.stale();
+                events.push(damage(self.viewport));
+                return;
+            }
             // Every document in print intent rather than the focused one: a job is one
             // document's, and a host that let the focus move during it must still end that
             // document's job, or it keeps §8.11.4.5's print state for the rest of its life
@@ -473,6 +490,8 @@ impl Viewer {
         open.view
             .set_purpose(pdf_model::optional_content::Purpose::View);
         open.view.set_paper(None);
+        open.view
+            .set_output_device(pdf_model::view::OutputDevice::ThreeComponents);
         // Table 200's `/DP`, "after printing a document": the operation is over once the intent
         // is taken back out (ADR 1614).
         open.view.run_document_scripts(

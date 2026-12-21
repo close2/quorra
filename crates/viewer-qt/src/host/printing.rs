@@ -593,6 +593,9 @@ impl Host {
         self.say(&format!(
             "printing to {queue} in the press's colourants, over IPP"
         ));
+        // The job spools in the press's colourants, so its pages are drawn for that press
+        // (§11.4.7's output device, ADR 9174).
+        self.dispatch(Command::Print(Printing::OntoPress));
         self.press_print = Some(viewer_host::print_route::PressPrint::start_job(
             route,
             grant,

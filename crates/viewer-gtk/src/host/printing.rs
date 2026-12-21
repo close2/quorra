@@ -826,6 +826,9 @@ impl Host {
     ) {
         let title = self.ui.window.title().map(|title| title.to_string());
         let queue = chosen.route.queue().to_owned();
+        // The job spools in the press's colourants, so its pages are drawn for that press
+        // (§11.4.7's output device, ADR 9174).
+        self.dispatch(Command::Print(Printing::OntoPress));
         self.press_print = Some(viewer_host::print_route::PressPrint::start_job(
             chosen.route,
             grant,

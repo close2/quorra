@@ -501,20 +501,27 @@ impl SpoolingJob {
 /// stated and added as [`SpoolingJob::add_sheet`] adds it.
 ///
 /// `press_cmyk` is the printer's answer ([`crate::print_submission::Accepts::press_cmyk`]): where
-/// it is true a page drawn through a press is converted into it, and every other page goes as the
-/// screen draws it.
+/// it is true the core is told the job is onto the press (`viewer_core::Printing::OntoPress`, so a
+/// page that states no blending space composites in it, ADR 9174) and a page drawn through a press
+/// is converted into it; otherwise every page goes as the screen draws it.
 ///
 /// A page the core will not hand over, or that will not draw, is left out and said: the same
 /// sentences a toolkit's print says (trap 5).
 #[must_use]
 pub fn spool_granted(
-    viewer: &viewer_core::Viewer,
+    viewer: &mut viewer_core::Viewer,
     pages: impl IntoIterator<Item = usize>,
     scale: f32,
     press_cmyk: bool,
     rendering: Rendering,
 ) -> Spooled {
     let mut job = SpoolingJob::new(scale, press_cmyk, rendering);
+    if press_cmyk {
+        // Its only event is the damage a window repaints; this job draws from queries alone.
+        let _ = viewer.handle(viewer_core::Command::Print(
+            viewer_core::Printing::OntoPress,
+        ));
+    }
     for index in pages {
         let viewer_core::Answer::PrintPage(printed) =
             viewer.query(viewer_core::Query::PrintPage(index))

@@ -365,7 +365,7 @@ fn print_page(open: &Open, index: usize, sheet: crate::Sheet) -> Option<crate::P
         reports,
         fields,
         annotations_lost,
-        press: pdf_model::output_intent::press_on_page(&open.document, index),
+        press: pdf_model::output_intent::press_on_page(&open.document, index, &open.view),
         after_drawing,
     })
 }

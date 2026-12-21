@@ -590,6 +590,9 @@ impl ApplicationHandler<Woken> for Host {
                 self.dispatch(Command::Scroll { dx, dy });
             }
             WindowEvent::RedrawRequested => self.present(),
+            // Said rather than ignored (trap 5): ADR 4149 makes a drop open in every window that
+            // can hold a second document, and this one holds one (ADR 9175).
+            WindowEvent::DroppedFile(path) => println!("note: {}", arguments::dropped(&path)),
             _ => {}
         }
     }
