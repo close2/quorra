@@ -192,6 +192,13 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   7325, 9182 to 9185), at `counter-control-hint` and `content-as-drawn` for the two hints it rewrites
   (ADRs 7445, 8805). What stays refused states a value of the producer's or a program not all there,
   each by name (ADRs 8023, 9186).
+- **Fonts, an sfnt or CFF program's format**: `fonts/sfnt-programs-follow-their-format` and
+  `fonts/compact-font-programs-follow-their-format` are **built** wherever both texts, or the two
+  notes, derive the value and every glyph draws as it drew, `maxp`'s `numGlyphs` above the glyphs
+  `loca` and `hmtx` both hold among them (ADR 9222). What stays refused is a program whose bytes
+  state no value the format reads, each by name (ADR 9223).
+  `fonts/cid-to-gid-map-only-on-embedded-type2` removes the map wherever the `CIDFont` is written,
+  directly in its Type 0 font's `/DescendantFonts` included (ADR 9224).
 - **Fonts, the supply this tree describes**: `--font <base-font>=<path>` is **built** (ADR 1209),
   on ADR 1200 section 4's reading — the licence ISO 19005-2 section 6.2.11.4.1 demands is a fact
   only an operator can state, which §9.9.1 says outright, so the flag is `doc/rfc/0007`'s `supply`

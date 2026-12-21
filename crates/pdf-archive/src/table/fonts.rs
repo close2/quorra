@@ -1008,16 +1008,9 @@ fn cidfonttype0_glyphs_selected_by_cid(exam: &Examination<'_>, findings: &mut Fi
 fn cid_to_gid_map_only_on_embedded_type2(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for_each_font(exam, |site, font| {
-        let kind = match subtype(document, font).as_deref() {
-            Some("CIDFontType0") => "a Type 0 CIDFont",
-            Some("CIDFontType2") if !owes_a_cid_to_gid_map(document, font) => {
-                "a Type 2 CIDFont whose TrueType program is not embedded"
-            }
-            _ => return,
-        };
-        if matches!(document.get_key(font, "CIDToGIDMap"), Object::Null) {
+        let Some(kind) = cid_to_gid_map_not_permitted(document, font) else {
             return;
-        }
+        };
         findings.record(
             site.place_named("CIDToGIDMap"),
             format!(
@@ -1026,6 +1019,20 @@ fn cid_to_gid_map_only_on_embedded_type2(exam: &Examination<'_>, findings: &mut 
             ),
         );
     });
+}
+
+/// The kind of `CIDFont` `font` is, where it states a `/CIDToGIDMap` ISO 32000-1:2008's Table 117
+/// does not permit it: `None` for a Type 2 `CIDFont` whose program is embedded, for any other
+/// dictionary, and for one stating no map.
+fn cid_to_gid_map_not_permitted(document: &Document, font: &Dictionary) -> Option<&'static str> {
+    let kind = match subtype(document, font).as_deref() {
+        Some("CIDFontType0") => "a Type 0 CIDFont",
+        Some("CIDFontType2") if !owes_a_cid_to_gid_map(document, font) => {
+            "a Type 2 CIDFont whose TrueType program is not embedded"
+        }
+        _ => return None,
+    };
+    (!matches!(document.get_key(font, "CIDToGIDMap"), Object::Null)).then_some(kind)
 }
 
 /// Every embedded bare CFF program a DICT real operand of which states no digit.
@@ -1745,6 +1752,29 @@ pub fn direct_cid_fonts_stating_no_cid_to_gid_map(
             && owes_a_cid_to_gid_map(document, font)
             && document.get_key(font, "CIDToGIDMap").is_null()
         {
+            out.push(site.object);
+        }
+    });
+    out
+}
+
+/// The object each `CIDFont` is written in, for every one written directly inside another object
+/// and stating a `/CIDToGIDMap` ISO 32000-1:2008's Table 117 does not permit it: one entry a font,
+/// in the order `fonts/cid-to-gid-map-only-on-embedded-type2` reports them (ADR 9224).
+///
+/// The row reports such a font at no object (`doc/adr/2413`), so a converter removing the entry
+/// needs the holder in another form — the Type 0 font object whose `/DescendantFonts` holds it,
+/// which ISO 32000-2 §9.7.6.1 allows, or the object a Type 0 font itself written directly is
+/// written in — and the number of entries is the number of findings it has to answer.
+#[must_use]
+pub fn direct_cid_fonts_stating_a_cid_to_gid_map_not_permitted(
+    document: &Document,
+    target: crate::Target,
+) -> Vec<ObjectId> {
+    let exam = Examination::new(document, target);
+    let mut out = Vec::new();
+    for_each_font(&exam, |site, font| {
+        if site.own_object().is_none() && cid_to_gid_map_not_permitted(document, font).is_some() {
             out.push(site.object);
         }
     });

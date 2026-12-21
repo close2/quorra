@@ -3939,8 +3939,9 @@ struct Rewriter<'a> {
     cid_to_gid: Option<&'a sites::CidToGidSites>,
     /// The font dictionaries given `/Type /Font` (`doc/adr/2608`).
     font_types: Option<&'a sites::FontTypeSites>,
-    /// The `CIDFont`s that lose a `/CIDToGIDMap` Table 117 does not permit in them (ADR 5869).
-    cid_to_gid_removed: Option<&'a BTreeSet<ObjectId>>,
+    /// The `CIDFont`s that lose a `/CIDToGIDMap` Table 117 does not permit in them, by where each
+    /// is written (ADRs 5869, 9224).
+    cid_to_gid_removed: Option<&'a sites::CidToGidRemovals>,
     /// The fonts and descriptors given their program's PostScript name (ADR 3395).
     base_font_names: Option<&'a super::base_font_names::Restated>,
     /// The kinds `font_subtypes::stated` read from each font's program (ADR 3409).

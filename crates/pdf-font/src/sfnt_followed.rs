@@ -95,6 +95,18 @@
 //!   `skrifa` reads no glyph whose range runs past its table, so the source's last glyph, and each
 //!   composite naming it, draws nothing; every glyph the source draws is drawn alike and every
 //!   other drawn ([`NotFollowed::GlyfEndDraws`]).
+//! - **`maxp`'s `numGlyphs` above the glyphs `loca` and `hmtx` both hold** (ADR 9222). The program
+//!   states its glyph count three times: `maxp`'s field, `loca`'s entries — both `loca` pages give
+//!   the table one entry more than the count — and `hmtx`'s pairs and bearings, which both `hmtx` pages
+//!   number from `numberOfHMetrics` and the count. Where `loca` holds whole entries, its last one is
+//!   `glyf`'s length, so every byte of `glyf` lies in a glyph `loca` places, and `hmtx` is exactly
+//!   as long as the count `loca` gives asks, the two tables that hold the glyphs agree, and only
+//!   `maxp` counts glyphs past them: no table holds an outline, an advance or a bearing for one.
+//!   `numGlyphs` is written as `loca`'s count, every other byte of `maxp` kept, and every glyph of
+//!   the program's count drawn alike, those past the new count drawing nothing in either
+//!   ([`NotFollowed::CountDraws`]); the rest of the program is then restated as below. A `loca`
+//!   whose last entry is short of `glyf`'s end, or an `hmtx` that holds metrics for more glyphs,
+//!   states glyphs `loca` does not place, and stays refused by the judge's departure.
 //! - **`numberOfHMetrics` above the glyph count** (ADR 7677): it is lowered to the count, so every
 //!   glyph keeps the pair at its own index; the pairs past it, which no glyph reads, stay in `hmtx`.
 //! - **`hmtx` ending inside its bearings** (ADR 7677), where every advance is held and every glyph
@@ -131,7 +143,9 @@
 //! `loca`, after which every glyph is drawn as above; `hhea`'s `numberOfHMetrics`, written as the
 //! glyph count below the one stated; and `hmtx`, the program's bytes followed by zeros alone,
 //! after which every glyph is drawn through
-//! `skrifa` and compared point for point (ADR 3642's proof). The restatement is then judged again:
+//! `skrifa` and compared point for point (ADR 3642's proof). A `numGlyphs` written as `loca`'s
+//! count is proved first and alone: every table the program's but for that field of `maxp`, and
+//! every glyph of the program's count drawn as the program draws it. The restatement is then judged again:
 //! a restatement that changed a byte a reader reads, or left a departure, is refused rather than
 //! written.
 
@@ -259,6 +273,15 @@ pub enum NotFollowed {
          as the program's"
     )]
     RecordsDraw(String),
+    /// With `numGlyphs` written as the count `loca` and `hmtx` hold, a glyph is not drawn as from
+    /// the program.
+    #[error(
+        "the 'maxp' table's numGlyphs counts glyphs past those the 'loca' and 'hmtx' tables hold \
+         (the 'maxp', 'loca' and 'hmtx' pages of the TrueType Reference Manual's chapter 6 and of \
+         the OpenType specification), and with the count written as theirs {0}, so the count is \
+         kept as the program's"
+    )]
+    CountDraws(String),
     /// A glyph drawn from the restatement is not drawn as from the program.
     #[error(
         "the program with the bearings its 'hmtx' table omits written as zero draws otherwise: {0}"
@@ -305,6 +328,13 @@ fn restated_here(departure: &Departure) -> bool {
 /// not the program's.
 pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed> {
     let (judged, reserved) = judged_with_reserved(data);
+    if let Some(counted) = count_held(data, &judged.departures) {
+        count_proved(data, &counted)?;
+        // `loca` now holds every entry the count asks, so the judge reads the glyphs it could not
+        // reach before, and whatever else departs is restated from the counted program.
+        // not a repair: a counted program nothing else departs in is written as counted.
+        return Ok(Some(with_format_followed(&counted)?.unwrap_or(counted)));
+    }
     let restated = match judged.departures.first() {
         None => None,
         Some(first) => {
@@ -610,6 +640,106 @@ fn glyf_end_site(data: &[u8], departures: &[Departure]) -> Option<GlyfEnd> {
 /// Whether `departure` is `loca`'s last entry past `glyf` that `end` restates.
 fn at_glyf_end(departure: &Departure, end: Option<GlyfEnd>) -> bool {
     end.is_some() && matches!(departure.fault, Fault::LocaPastGlyf(_))
+}
+
+/// The program with `maxp`'s `numGlyphs` written as the count `loca` holds, where the judge found
+/// `loca` short of the count `maxp` states and both tables that hold the glyphs agree on fewer
+/// (ADR 9222): `loca` holds whole entries, the last of them `glyf`'s length, and `hmtx` is exactly
+/// as long as `numberOfHMetrics` and that count make it. `None` for any other short `loca`, which
+/// stays refused by the judge's departure.
+fn count_held(data: &[u8], departures: &[Departure]) -> Option<Vec<u8>> {
+    /// The bytes of one `hmtx` pair and of one bearing (both `hmtx` pages).
+    const PAIR: usize = 4;
+    const BEARING: usize = 2;
+
+    if !departures.iter().any(|departure| {
+        departure.table == Some(*b"loca") && matches!(departure.fault, Fault::TableShort { .. })
+    }) {
+        return None;
+    }
+    let tables = tables_of(data)?;
+    let long = match be16(table_of_bytes(&tables, *b"head")?, INDEX_TO_LOC_FORMAT)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let width = if long { 4 } else { 2 };
+    let loca = table_of_bytes(&tables, *b"loca")?;
+    if loca.len().checked_rem(width)? != 0 {
+        return None;
+    }
+    let held = loca.len().checked_div(width)?.checked_sub(1)?;
+    let stated = usize::from(be16(table_of_bytes(&tables, *b"maxp")?, NUM_GLYPHS)?);
+    let (_, last_end) = located(loca, long, held.checked_sub(1)?)?;
+    let glyf = table_of_bytes(&tables, *b"glyf")?;
+    let pairs = usize::from(be16(
+        table_of_bytes(&tables, *b"hhea")?,
+        NUMBER_OF_H_METRICS,
+    )?);
+    let metrics = pairs
+        .checked_mul(PAIR)?
+        .checked_add(held.checked_sub(pairs)?.checked_mul(BEARING)?)?;
+    if held >= stated
+        || pairs == 0
+        || last_end != glyf.len()
+        || table_of_bytes(&tables, *b"hmtx")?.len() != metrics
+    {
+        return None;
+    }
+    let (_, maxp_at, _) = sfnt_records(data)?
+        .into_iter()
+        .find(|(tag, _, _)| tag == b"maxp")?;
+    // not a repair: a table past `usize` is not counted, and `loca`'s departure stays refused.
+    let field = usize::try_from(maxp_at).ok()?.checked_add(NUM_GLYPHS)?;
+    let mut counted = data.to_vec();
+    counted
+        .get_mut(field..field.checked_add(2)?)?
+        // not a repair: `held` is below `numGlyphs`, a 16-bit field, so it fits; were it not, the
+        // count is not written and `loca`'s departure stays refused.
+        .copy_from_slice(&u16::try_from(held).ok()?.to_be_bytes());
+    // The checksums the field changes are the directory's, which the restatement that follows
+    // sums again.
+    Some(counted)
+}
+
+/// Every table of `counted` the program's but for `maxp`'s `numGlyphs`, written below the
+/// program's, and every glyph of the program's count drawn from `counted` as from the program,
+/// those past the new count drawing nothing in either (ADR 9222).
+///
+/// # Errors
+///
+/// [`NotFollowed::TablesChanged`] where a byte other than the count differs, and
+/// [`NotFollowed::CountDraws`] naming the first glyph drawn otherwise.
+fn count_proved(data: &[u8], counted: &[u8]) -> Result<(), NotFollowed> {
+    let field = NUM_GLYPHS..NUM_GLYPHS.saturating_add(2);
+    let outside = |maxp: &[u8]| -> Vec<u8> {
+        maxp.iter()
+            .enumerate()
+            .filter(|(at, _)| !field.contains(at))
+            .map(|(_, &byte)| byte)
+            .collect()
+    };
+    let (Some(before), Some(after)) = (tables_of(data), tables_of(counted)) else {
+        return Err(NotFollowed::TablesChanged);
+    };
+    let lowered = |before: &[u8], after: &[u8]| {
+        outside(before) == outside(after)
+            && be16(after, NUM_GLYPHS)
+                .zip(be16(before, NUM_GLYPHS))
+                .is_some_and(|(after, before)| after < before)
+    };
+    let same = before.len() == after.len()
+        && before.iter().all(|(tag, bytes)| {
+            after.get(tag).is_some_and(|written| match tag {
+                b"maxp" => lowered(bytes, written),
+                _ => bytes == written,
+            })
+        });
+    if !same {
+        return Err(NotFollowed::TablesChanged);
+    }
+    crate::as_read::sfnt_draws_alike_counted_down(data, counted)
+        .map_err(|apart| NotFollowed::CountDraws(apart.to_string()))
 }
 
 /// A table of `tables` by its tag.

@@ -1098,7 +1098,9 @@ impl Rewriter<'_> {
     }
 
     /// The `/CIDToGIDMap` ISO 32000-1:2008's Table 117 does not permit, removed from each `CIDFont`
-    /// `sites::cid_to_gid_maps_removed` found (ADR 5869).
+    /// `sites::cid_to_gid_maps_removed` found (ADR 5869): from the `CIDFont` where it is an object
+    /// of its own, and from each `CIDFont` written directly inside an object it named a holder
+    /// (ADR 9224).
     ///
     /// Read on `out`, the dictionary as the rewrites before this one left it: a Type 2 `CIDFont`
     /// the substitution has embedded a TrueType program in keeps the map that substitution wrote,
@@ -1109,11 +1111,23 @@ impl Rewriter<'_> {
         out: &mut Dictionary,
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
-        if !self.wants(Rewrite::CidToGidMapRemoved)
-            || !self
-                .cid_to_gid_removed
-                .is_some_and(|fonts| fonts.contains(&id))
-        {
+        let Some(removals) = self
+            .cid_to_gid_removed
+            .filter(|_| self.wants(Rewrite::CidToGidMapRemoved))
+        else {
+            return false;
+        };
+        if removals.holders.contains(&id) {
+            let Some((removed, fonts)) = sites::direct_maps_removed(self.document, out) else {
+                return false;
+            };
+            *out = removed;
+            for _ in 0..fonts {
+                count(applied, Rewrite::CidToGidMapRemoved);
+            }
+            return true;
+        }
+        if !removals.at.contains(&id) {
             return false;
         }
         let substituted = self

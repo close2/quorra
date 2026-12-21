@@ -298,6 +298,23 @@ impl OutlinePen for Points {
     }
 }
 
+/// Whether `after`, counting fewer glyphs than `before`, draws every glyph of `before`'s count
+/// point for point as `before` does, through `skrifa` as [`sfnt_draws_alike`] draws: those below
+/// `after`'s count alike, and those past it drawing nothing in either — the proof for a glyph
+/// count lowered to the glyphs the tables hold (ADR 9222). `Err` names the first glyph drawn
+/// otherwise, or a count that is not lower.
+pub(crate) fn sfnt_draws_alike_counted_down(before: &[u8], after: &[u8]) -> Result<(), Apart> {
+    let before = skrifa::FontRef::new(before).map_err(Apart::Unread)?;
+    let after = skrifa::FontRef::new(after).map_err(Apart::Unread)?;
+    let glyphs = before.maxp().map_err(Apart::Unread)?.num_glyphs();
+    if after.maxp().map_err(Apart::Unread)?.num_glyphs() >= glyphs {
+        return Err(Apart::Count);
+    }
+    (0..glyphs)
+        .find(|glyph| sfnt_points(&before, *glyph) != sfnt_points(&after, *glyph))
+        .map_or(Ok(()), |glyph| Err(Apart::Glyph(glyph)))
+}
+
 /// One glyph of an sfnt unhinted in its own units, `None` where the reader draws nothing.
 fn sfnt_points(font: &skrifa::FontRef<'_>, glyph: u16) -> Option<Points> {
     let mut points = Points::default();

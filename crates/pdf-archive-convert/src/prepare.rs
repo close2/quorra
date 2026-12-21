@@ -3777,9 +3777,9 @@ pub(super) struct Owed {
     pub(super) cid_to_gid: Result<sites::CidToGidSites, Because>,
     /// The font dictionaries given `/Type /Font`, or why none are (`doc/adr/2608`).
     pub(super) font_types: Result<sites::FontTypeSites, Because>,
-    /// The `CIDFont`s that lose a `/CIDToGIDMap` Table 117 does not permit, or why none do (ADR
-    /// 5869).
-    pub(super) cid_to_gid_removed: Result<BTreeSet<ObjectId>, Because>,
+    /// The `CIDFont`s that lose a `/CIDToGIDMap` Table 117 does not permit, by where each is
+    /// written, or why none do (ADRs 5869, 9224).
+    pub(super) cid_to_gid_removed: Result<sites::CidToGidRemovals, Because>,
     /// The fonts given their program's PostScript name, or why none are (ADR 3395).
     pub(super) base_font_names: Result<super::base_font_names::Restated, Because>,
     /// The kind each font stating none is given from its program (ADR 3409).
@@ -3964,7 +3964,7 @@ impl Owed {
                 sites::font_types(document, input, plan.target)
             }),
             cid_to_gid_removed: asked(wanted(Rewrite::CidToGidMapRemoved), || {
-                sites::cid_to_gid_maps_removed(document, input)
+                sites::cid_to_gid_maps_removed(document, input, plan.target)
             }),
             base_font_names: asked(wanted(Rewrite::BaseFontNamed), || {
                 super::base_font_names::restated(document, input)

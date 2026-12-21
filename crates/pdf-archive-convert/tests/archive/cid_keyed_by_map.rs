@@ -310,3 +310,111 @@ fn a_name_keyed_program_drawn_through_a_map_is_written_cid_keyed_drawing_what_th
         );
     }
 }
+
+const MAP_ONLY_ON_TYPE2: &str = "fonts/cid-to-gid-map-only-on-embedded-type2";
+
+/// A page showing CIDs 1 and 2 under `Identity-H` in a `CIDFontType0` over [`program`] written
+/// directly in its Type 0 font's `/DescendantFonts` array, as ISO 32000-2 §9.7.6.1 allows, and
+/// stating `/CIDToGIDMap /Identity`, as `bug1669099.pdf` does.
+fn a_direct_cid_font_stating_identity() -> Vec<u8> {
+    let program = program();
+    Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td <00010002> Tj ET".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type0 /BaseFont /F /Encoding /Identity-H \
+             /DescendantFonts [<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+             /FontDescriptor 8 0 R /DW 100 /W [1 [500 400]] /CIDToGIDMap /Identity >>] >>"
+                .to_owned(),
+            "null".to_owned(),
+            "<< /Type /FontDescriptor /FontName /F /Flags 4 /FontBBox [0 0 800 800] \
+             /ItalicAngle 0 /Ascent 800 /Descent 0 /CapHeight 700 /StemV 80 /FontFile3 9 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![stream(
+            &format!("/Subtype /CIDFontType0C /Length {}", program.len()),
+            &program,
+        )],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// ISO 32000-1:2008's Table 117 permits `/CIDToGIDMap` only in a Type 2 `CIDFont` with an embedded
+/// program, and ISO 32000-2 §9.7.4.2 has a name-keyed program's CIDs "used directly as GID values",
+/// which `Identity` states again: written directly inside the Type 0 font, the entry is removed
+/// there, every CID drawing the glyph it drew (ADR 9224).
+#[test]
+fn a_direct_cid_font_type0_loses_its_identity_map_where_it_is_written() {
+    let source = a_direct_cid_font_stating_identity();
+    let (_, before) = font_of(&source);
+    let codes: Vec<Code> = before.decode(&[0, 1, 0, 2]);
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&MAP_ONLY_ON_TYPE2), "{failed:?}");
+    let target = Target::Two(Level::B);
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert!(
+        matches!(
+            decision(&report, MAP_ONLY_ON_TYPE2),
+            Decision::Mechanical(Rewrite::CidToGidMapRemoved)
+        ),
+        "{:?}",
+        decision(&report, MAP_ONLY_ON_TYPE2)
+    );
+    let output = output.unwrap_or_else(|| {
+        panic!(
+            "{:?}\n{:?}\n{:?}",
+            conversion(&report).achieved,
+            report.report.refused,
+            report.report.warnings
+        )
+    });
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    // For veraPDF, the second reader of every archive fixture's output.
+    if let Some(directory) = std::env::var_os("PDF_ARCHIVE_ARTIFACTS") {
+        let path = std::path::Path::new(&directory).join("cid-to-gid-map-direct-identity.pdf");
+        std::fs::write(path, &output).expect("the artifact is written");
+    }
+    let (written, after) = font_of(&output);
+    let type0 = written
+        .get(ObjectId::new(6, 0))
+        .as_dict()
+        .cloned()
+        .expect("the Type 0 font object");
+    let descendants = written.get_key(&type0, "DescendantFonts");
+    let Some(Object::Dictionary(cid_font)) = descendants.as_array().and_then(|array| array.first())
+    else {
+        panic!("the CIDFont stays written directly in the array");
+    };
+    assert!(
+        cid_font.get("CIDToGIDMap").is_none(),
+        "Table 117 gives the map to an embedded Type 2 CIDFont alone, so it goes"
+    );
+    for code in codes {
+        assert_ne!(
+            before
+                .outline(code)
+                .map_or_default(|outline| outline.commands().to_vec()),
+            [] as [pdf_render::PathCommand; 0]
+        );
+        assert_eq!(
+            after
+                .outline(code)
+                .map_or_default(|outline| outline.commands().to_vec()),
+            before
+                .outline(code)
+                .map_or_default(|outline| outline.commands().to_vec()),
+            "each CID draws the glyph it drew"
+        );
+    }
+}

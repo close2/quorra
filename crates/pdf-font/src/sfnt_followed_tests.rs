@@ -937,3 +937,56 @@ fn the_code_table_reads_overlapping_segments_by_the_texts_search() {
     assert_eq!(made, [crate::repair::SFNT_CMAP_SEARCH.name]);
     assert_eq!(glyph(&repaired), Some(110));
 }
+
+/// `maxp` stating `glyphs`, every other byte the fixture's.
+fn maxp_of(glyphs: u16) -> Vec<u8> {
+    let mut maxp = super::tests::maxp();
+    put(&mut maxp, 4, &be16(glyphs));
+    maxp
+}
+
+/// A `numGlyphs` above the three glyphs `loca` and `hmtx` both hold is written as theirs (ADR
+/// 9222): `loca`'s last entry is `glyf`'s length and `hmtx` holds three pairs, so only `maxp`
+/// counts the two more, and the restatement is the fixture written to both texts.
+#[test]
+fn a_glyph_count_above_the_glyphs_loca_and_hmtx_hold_is_written_as_theirs() {
+    let above = program(&with_tables(&[(*b"maxp", maxp_of(5))]), |_| {});
+    assert!(faults(&above).iter().any(|fault| matches!(
+        fault,
+        Fault::TableShort {
+            length: 8,
+            needs: 12
+        }
+    )));
+    assert_eq!(restated(&above), conforming());
+}
+
+/// An `hmtx` holding bearings for the glyphs `maxp` counts past `loca`'s states them too: the
+/// count is not the one table's, and `loca`'s shortness stays refused by the judge's departure.
+#[test]
+fn a_glyph_count_hmtx_holds_metrics_for_stays_refused() {
+    let above = program(
+        &with_tables(&[(*b"maxp", maxp_of(5)), (*b"hmtx", vec![0; 16])]),
+        |_| {},
+    );
+    assert!(matches!(
+        with_format_followed(&above),
+        Err(NotFollowed::Departs(departure)) if departure.table == Some(*b"loca")
+    ));
+}
+
+/// A `loca` whose last entry stops short of `glyf`'s end leaves bytes of `glyf` in no glyph it
+/// places: the glyphs past it may be there, so the count stays refused.
+#[test]
+fn a_glyph_count_over_a_loca_short_of_glyf_stays_refused() {
+    let (mut glyf, loca) = outlines(&composite_of(0));
+    glyf.extend([0, 0, 0, 0]);
+    let above = program(
+        &with_tables(&[(*b"maxp", maxp_of(5)), (*b"glyf", glyf), (*b"loca", loca)]),
+        |_| {},
+    );
+    assert!(matches!(
+        with_format_followed(&above),
+        Err(NotFollowed::Departs(departure)) if departure.table == Some(*b"loca")
+    ));
+}

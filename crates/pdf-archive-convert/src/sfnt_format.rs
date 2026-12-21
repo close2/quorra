@@ -48,6 +48,11 @@
 //!   pages having that entry end the last glyph's data, which is `glyf`'s (ADR 8078). Every glyph
 //!   the source draws is drawn alike; the last, and each composite naming it, which a reader
 //!   bounding a glyph by its table could not read, draws.
+//!   And one that counts the glyphs the tables hold: `maxp`'s `numGlyphs` written as the count
+//!   `loca` holds where `loca`'s last entry is `glyf`'s length and `hmtx` is exactly as long as that
+//!   count asks, so that no table holds an outline, an advance or a bearing for a glyph past it
+//!   (ADR 9222); every glyph of the program's count is drawn alike, those past the new count
+//!   drawing nothing in either.
 //! - **An `OpenType` program's `CFF ` table** is restated as `super::compact_layout` restates a
 //!   bare CFF program (ADRs 7277, 7726 and 7757), by the same two `pdf_font::cff` restatements,
 //!   and written back in place of the program's under a directory laid out again, every glyph
@@ -98,6 +103,8 @@ const NOT_FOLLOWED: &str = "an embedded TrueType or OpenType program departs fro
      0xFFFF to glyph 0 as both texts give that segment, the loca table's last entry written as \
      the glyf table's length where it reaches past it only into the zeros that pad it, a \
      numberOfHMetrics above the glyph count lowered to it where hmtx holds every pair, \
+     maxp's numGlyphs written as the count the loca table holds where its last entry is the glyf \
+     table's length and hmtx is exactly as long as that count asks, \
      and a zero side bearing written for each glyph with no outline whose bearing hmtx omits; and \
      an OpenType program's CFF table restated as a bare CFF program is; and, at the loss \
      unheld-cmap-entries, a Macintosh Roman format 6 cmap subtable stating more entries than its \
