@@ -262,7 +262,19 @@ remedy = "preserve"
 keep = "attach"
 on-failure = "stop"
 
+# A halftone's name points a press at a halftone of its own (ISO 32000-2 10.6.5.1), so removing it
+# changes what a press does, and this profile never discards. The name is data that PDF/A-4f and
+# PDF/A-4e can hold as an attached file (doc/adr/9447); ISO 19005-2 section 6.8 and ISO 19005-4
+# section 6.9 hold no such file, so everywhere else the row stops.
 [site."graphics/no-halftone-name"]
+remedy = "stop"
+
+[site."graphics/no-halftone-name".target."4f"]
+remedy = "preserve"
+keep = "attach"
+on-failure = "stop"
+
+[site."graphics/no-halftone-name".target."4e"]
 remedy = "preserve"
 keep = "attach"
 on-failure = "stop"

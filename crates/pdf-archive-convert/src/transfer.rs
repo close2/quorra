@@ -203,7 +203,6 @@ impl TransferFunctions {
             .collect()
     }
 
-    /// The `xmpMM:History` parameters keeping every function the removal takes, where it takes one.
     /// The file a `preserve` by attachment keeps for `requirement`: one line for each graphics
     /// state or halftone whose function its removal took, as [`Self::history`] states it, or
     /// `None` where it took none.
@@ -234,6 +233,7 @@ impl TransferFunctions {
         (!out.is_empty()).then(|| out.into_bytes())
     }
 
+    /// The `xmpMM:History` parameters keeping every function the removal takes, where it takes one.
     pub(super) fn history(&self) -> Option<String> {
         if self.costs_nothing() {
             return None;

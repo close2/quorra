@@ -1842,6 +1842,9 @@ struct Row {
     /// `evidence` at a transfer-function row — the limits document's section 4.8 comparison asked
     /// for, which nothing draws yet ([`preserves_the_transfer_functions`]).
     transfer_evidence: bool,
+    /// `keep = "attach"` at the halftone-name row — whether the names its removal takes stay in
+    /// the archive as a file ([`preserves_the_halftone_names`]).
+    keep_halftone_names: bool,
     /// `winner` — which of a colourant's disagreeing definitions the archive keeps.
     winner: Option<Winner>,
     /// `write-mode` — which of an embedded `CMap`'s two write-mode statements stands.
@@ -2292,6 +2295,10 @@ impl Configuration {
                 Kind::Preserve if super::transfer::ROWS.contains(&row.site.as_str()) => {
                     preserves_the_transfer_functions(row)
                 }
+                // The names kept as a file ([`preserves_the_halftone_names`]).
+                Kind::Preserve if row.site == super::halftones::NAME_SITE => {
+                    preserves_the_halftone_names(row)
+                }
                 Kind::Preserve => match row.placement {
                     Some(Placement::Append) => PRESERVABLE_BY_PAGE.contains(&row.site.as_str()),
                     Some(Placement::Attach) => self.derivation(row).is_some(),
@@ -2453,6 +2460,7 @@ impl Configuration {
                         && row.keep_xfa == Some(Placement::Attach))
                     || preserves_as_xfdf(row)
                     || preserves_the_transfer_functions(row)
+                    || preserves_the_halftone_names(row)
                     || (row.remedy == Kind::Discard
                         && row.states_the_loss
                         && (DERIVABLE.contains(&row.site.as_str())
@@ -2478,6 +2486,7 @@ impl Configuration {
                                 && !PRESERVABLE_XFA.contains(&row.site.as_str())
                                 && row.site != PRESERVABLE_AS_XFDF
                                 && !super::transfer::ROWS.contains(&row.site.as_str())
+                                && row.site != super::halftones::NAME_SITE
                                 && !CLAIMS_RECORDED.contains(&row.site.as_str())
                                 && row.site != PERMISSIONS_RECORDED
                         }
@@ -2486,7 +2495,8 @@ impl Configuration {
                     || (PRESERVABLE_XFA.contains(&row.site.as_str())
                         && row.keep_xfa == Some(Placement::Attach))
                     || preserves_as_xfdf(row)
-                    || preserves_the_transfer_functions(row),
+                    || preserves_the_transfer_functions(row)
+                    || preserves_the_halftone_names(row),
                 discard_undeterminable: row.undeterminable == Kind::Discard,
                 no_page_carries: if ((keeps_per_object(row) || keeps_marks_per_annotation(row))
                     && row.on_failure == Kind::Discard)
@@ -2949,6 +2959,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
     let keep_media = keeps_the_media(tbl, &site)?;
     let as_xfdf = as_xfdf_key(tbl, &site)?;
     let (keep_transfer, transfer_evidence) = transfer_keys(tbl, &site)?;
+    let keep_halftone_names = halftone_name_keep(tbl, &site)?;
     let write_mode = write_mode_key(tbl, &site)?;
     let name_template = name_template_key(tbl, &site)?;
     let profile_text = (
@@ -3002,6 +3013,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         as_xfdf,
         keep_transfer,
         transfer_evidence,
+        keep_halftone_names,
         winner,
         shipped_cmaps,
         write_mode,
@@ -3443,6 +3455,39 @@ fn attaches_the_producers_own(row: &Row) -> bool {
             && row.keep_xfa == Some(Placement::Attach))
         || preserves_as_xfdf(row)
         || preserves_the_transfer_functions(row)
+        || preserves_the_halftone_names(row)
+}
+
+/// `keep` at the halftone-name row (`doc/adr/9447`).
+///
+/// `doc/pdf-a-mitigations.md` section 4.3 pairs the halftone rows' `discard` with a `preserve`
+/// that records the halftone in `xmpMM:History` and attaches it at 4f or 4e. `history` is what
+/// every removal of a name does already (ADR 2693), so only `attach` asks for something more. The
+/// key is read at this row alone: the other two halftone rows' `keep` is theirs, which no version
+/// carries out yet.
+fn halftone_name_keep(tbl: &toml::Table, site: &str) -> Result<bool, ConfigError> {
+    if site != super::halftones::NAME_SITE {
+        return Ok(false);
+    }
+    match tbl.get("keep").and_then(Value::as_text) {
+        None | Some("history") => Ok(false),
+        Some("attach") => Ok(true),
+        Some(_) => Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: site.to_owned(),
+            key: "keep".to_owned(),
+            wanted: "the string \"attach\" or \"history\"",
+            found: "another word",
+        }),
+    }
+}
+
+/// Whether `row` answers the halftone-name row by keeping the names it removes as a file
+/// (`doc/adr/9447`).
+fn preserves_the_halftone_names(row: &Row) -> bool {
+    row.remedy == Kind::Preserve
+        && row.site == super::halftones::NAME_SITE
+        && row.keep_halftone_names
 }
 
 /// Whether `row` answers a transfer-function row by keeping the functions as a file, and asks for

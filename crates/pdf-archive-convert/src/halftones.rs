@@ -63,6 +63,14 @@ use super::sites::Sites;
 /// The requirement this module answers, by the identifier the validator reports it under.
 const SITE: &str = "graphics/no-halftone-name";
 
+/// [`SITE`], for the configuration, whose `preserve` can keep the names it removes as a file
+/// ([`name_file`], `doc/adr/9447`).
+pub(super) const NAME_SITE: &str = SITE;
+
+/// The §7.9.6 key and §7.11.2 file name the kept names are filed under: a name this converter
+/// chooses, never a claim about the bytes, which the media type states.
+pub(super) const NAME_FILE: &str = "halftone-names.txt";
+
 /// Why a halftone's name is not removed.
 const HALFTONE_NOT_REACHED: &str = "a halftone in this file states a HalftoneName where this \
      conversion cannot remove it: the validator's list was shortened, the halftone is written \
@@ -109,6 +117,16 @@ pub(super) fn removal(document: &Document, input: &pdf_archive::Report) -> Resul
         ..Sites::default()
     })
 }
+
+/// The sentence a person is owed where a halftone's name went and was kept as a file.
+///
+/// Like [`super::transfer::PRESERVED_TRANSFER_FUNCTION`], and unlike
+/// [`super::attach::PRESERVED_AS_AN_ATTACHMENT`], **this one states a loss**: the name is kept as
+/// data, and the archive no longer points a press at a halftone of that name (`doc/adr/9447`).
+pub const PRESERVED_HALFTONE_NAME: &str = "a halftone's HalftoneName is removed and every \
+     parameter it defines is kept, so a press holding a halftone of that name screens with the \
+     dictionary's own parameters instead; the name itself, in ISO 32000-2 clause 7's syntax beside \
+     the halftone it stood in, is kept as a file embedded in the archive and in its xmpMM:History";
 
 /// How many halftones the history entry names before it counts the rest.
 const MOST_NAMED: usize = 20;
@@ -163,6 +181,45 @@ pub(super) fn name_history(document: &Document, input: &pdf_archive::Report) -> 
         );
     }
     Some(out)
+}
+
+/// The file a `preserve` by attachment keeps for the halftone-name row: one line for each halftone
+/// whose `HalftoneName` [`removal`] takes out, the entry as the halftone stated it, or `None` where
+/// it takes out none.
+///
+/// **The format is a choice, and `doc/adr/9447` makes it.** ISO 32000-2 §10.6.5.1 defines
+/// `HalftoneName` only as an entry of a halftone dictionary, and no text this tree holds defines a
+/// file format for one, so the file holds the entry in clause 7's own syntax beside the halftone it
+/// stood in, as `doc/adr/9431` chose for a transfer function. Every byte is ASCII, because
+/// `pdf_syntax::write` escapes every name and writes every string in hexadecimal.
+pub(super) fn name_file(
+    document: &Document,
+    input: &pdf_archive::Report,
+) -> Result<Option<Vec<u8>>, Because> {
+    let sites = removal(document, input)?;
+    let mut out = String::new();
+    for id in &sites.at {
+        let object = document.get(*id);
+        let halftone = match &object {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            _ => return Err(Because::NotBuiltYet(HALFTONE_NOT_REACHED)),
+        };
+        let name = halftone
+            .get("HalftoneName")
+            .ok_or(Because::NotBuiltYet(HALFTONE_NOT_REACHED))?;
+        let mut written = Vec::new();
+        pdf_syntax::write::object(name, &mut written)
+            .map_err(|_| Because::NotBuiltYet(super::statement::UNWRITABLE_REAL))?;
+        let _ = writeln!(
+            out,
+            "halftone {} {} R: /HalftoneName {}",
+            id.number,
+            id.generation,
+            String::from_utf8_lossy(&written)
+        );
+    }
+    Ok((!out.is_empty()).then(|| out.into_bytes()))
 }
 
 /// A halftone's name as the history writes it: a string of printable ASCII in parentheses, a name

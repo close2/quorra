@@ -2670,6 +2670,7 @@ impl Prepared {
             embedded_files.as_ref().ok(),
             signed_source,
             transfers.as_ref(),
+            input,
             &mut spare,
         );
         // The statement's own entry beside what the pages preserved: it carries no content of

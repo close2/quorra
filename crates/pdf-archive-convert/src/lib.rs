@@ -261,6 +261,7 @@ pub use fonts::{
     MAX_TEXT_CHARS, MetricRoute, PackFiles, PackGap, PhotographedPage, RestatedFont,
     SubstitutedFont,
 };
+pub use halftones::PRESERVED_HALFTONE_NAME;
 pub use in_place::{ProxiedReference, ShownAnnotation};
 pub use languages::RestatedLanguage;
 pub use larger_units::RestatedPage;
@@ -1706,6 +1707,19 @@ fn transfer_functions_kept(prepared: &Prepared) -> Option<Decision> {
         })
 }
 
+/// The sentence a `preserve` by attachment at `id` is owed: the XFDF file and the halftone names
+/// each say what their removal costs beside what the file keeps (ADRs 9407, 9447), and every other
+/// file keeps bytes nothing read.
+fn preserved_by_attachment(id: &str) -> &'static str {
+    if id == config::PRESERVABLE_AS_XFDF {
+        PRESERVED_AS_XFDF
+    } else if id == halftones::NAME_SITE {
+        PRESERVED_HALFTONE_NAME
+    } else {
+        PRESERVED_AS_AN_ATTACHMENT
+    }
+}
+
 /// The decision a configured remedy takes about one requirement, where one reached it.
 ///
 /// Three answers, in the order they are reached:
@@ -1766,11 +1780,7 @@ fn configured(
                     Some(rewrite) => Decision::Configured {
                         kind: RemedyKind::Preserve,
                         rewrite,
-                        warns: if id == config::PRESERVABLE_AS_XFDF {
-                            PRESERVED_AS_XFDF
-                        } else {
-                            PRESERVED_AS_AN_ATTACHMENT
-                        },
+                        warns: preserved_by_attachment(id),
                     },
                     None => Decision::Refused(Because::NotBuiltYet(NO_REWRITE_TO_PRESERVE_BESIDE)),
                 }

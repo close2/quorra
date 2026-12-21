@@ -26,6 +26,9 @@
 //! [`super::transfer`] as the producer's own objects in clause 7's syntax (`doc/adr/9431`): a
 //! format this converter chose, holding nothing but what the producer stated.
 //!
+//! A sixth is the names a halftone's removal took, written by [`super::halftones`] as the entry
+//! each halftone stated, in the same syntax and by the same choice (`doc/adr/9447`).
+//!
 //! **The media type is the standard's own, and it is a `shall` rather than a choice.** §14.13.2
 //! states both halves of it for an embedded file used as an associated file:
 //!

@@ -1060,9 +1060,10 @@ pub(super) fn appends_derived_pages(
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one source of what the tree holds — the packets, the XFA resource, the \
-              files a removed annotation named, the signed source, the transfer functions removed — \
-              and the catalog and the spare numbers they are filed with; a struct bundling them \
-              would be this function's arguments renamed"
+              files a removed annotation named, the signed source, the transfer functions removed, \
+              the report naming the halftones whose name goes — and the catalog and the spare \
+              numbers they are filed with; a struct bundling them would be this function's \
+              arguments renamed"
 )]
 pub(super) fn the_attached_files(
     plan: &ArchivePlan,
@@ -1075,6 +1076,7 @@ pub(super) fn the_attached_files(
     embedded: Option<&sites::EmbeddedFiles>,
     signed_source: Option<(&'static str, Result<&[u8], Because>)>,
     transfers: Result<&super::super::transfer::TransferFunctions, &Because>,
+    input: &pdf_archive::Report,
     spare: &mut Spare,
 ) -> Result<super::super::attach::Attached, Because> {
     let asked = |site: &'static str| {
@@ -1133,9 +1135,10 @@ pub(super) fn the_attached_files(
     } else {
         None
     };
-    // The functions each asked transfer row's removal takes, as `doc/adr/9431`'s file; a document
-    // whose functions cannot be removed gets neither the removal nor the file.
-    let functions = transfer_files(&asked, transfers)?;
+    // The functions each asked transfer row's removal takes, as `doc/adr/9431`'s file, and the
+    // names the halftone-name row's takes, as `doc/adr/9447`'s; a document whose entries cannot be
+    // removed gets neither the removal nor the file.
+    let functions = statement_files(&asked, transfers, document, input)?;
     let mut filings =
         kept_attachments(document, failed, forbidden, embedded.map(|files| &files.at));
     filings.extend(kept_media(document, plan, failed, forbidden));
@@ -1184,7 +1187,7 @@ pub(super) fn the_attached_files(
     }
     keeps.extend(form_values.as_ref().map(form_data_keeping));
     for (site, bytes) in &functions {
-        keeps.push(transfer_keeping(site, bytes));
+        keeps.push(statement_keeping(site, bytes));
     }
     if let Some((site, bytes)) = signed_source {
         keeps.push(source_keeping(site, bytes));
@@ -1193,12 +1196,22 @@ pub(super) fn the_attached_files(
 }
 
 /// The file each asked transfer-function row keeps, by
-/// [`super::super::transfer::TransferFunctions::file_for`].
-fn transfer_files(
+/// [`super::super::transfer::TransferFunctions::file_for`], and the halftone-name row's, by
+/// [`super::super::halftones::name_file`]: each the producer's own entries in clause 7's syntax
+/// (ADRs 9431, 9447).
+fn statement_files(
     asked: &impl Fn(&'static str) -> bool,
     transfers: Result<&super::super::transfer::TransferFunctions, &Because>,
+    document: &Document,
+    input: &pdf_archive::Report,
 ) -> Result<Vec<(&'static str, Vec<u8>)>, Because> {
     let mut out = Vec::new();
+    let names = super::super::halftones::NAME_SITE;
+    if asked(names) {
+        out.extend(
+            super::super::halftones::name_file(document, input)?.map(|bytes| (names, bytes)),
+        );
+    }
     for site in super::super::transfer::ROWS {
         if asked(site) {
             let transfers = transfers.map_err(Clone::clone)?;
@@ -1218,6 +1231,30 @@ fn transfer_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::at
         name: super::super::transfer::file_name(site).to_owned(),
         description: "the transfer functions this requirement's removal took, each as the \
                       producer stated it, in ISO 32000-2 clause 7's syntax with its data decoded"
+            .to_owned(),
+        bytes,
+        media_type: super::super::attach::MEDIA_TYPE,
+        relationship: super::super::attach::RELATIONSHIP,
+    }
+}
+
+/// The keeping for one of [`statement_files`]'s files, by the row it is filed under.
+fn statement_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::attach::Keeping<'a> {
+    if site == super::super::halftones::NAME_SITE {
+        halftone_name_keeping(bytes)
+    } else {
+        transfer_keeping(site, bytes)
+    }
+}
+
+/// The halftone names the halftone-name row's removal took, kept under it as the producer's
+/// original of what the archive no longer states (`doc/adr/9447`).
+fn halftone_name_keeping(bytes: &[u8]) -> super::super::attach::Keeping<'_> {
+    super::super::attach::Keeping {
+        site: super::super::halftones::NAME_SITE,
+        name: super::super::halftones::NAME_FILE.to_owned(),
+        description: "the halftone names this requirement's removal took, each as the producer \
+                      stated it, in ISO 32000-2 clause 7's syntax beside the halftone it stood in"
             .to_owned(),
         bytes,
         media_type: super::super::attach::MEDIA_TYPE,

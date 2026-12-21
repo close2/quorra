@@ -16387,6 +16387,121 @@ fn a_halftone_name_is_a_loss_and_once_authorised_goes_with_its_screen_kept() {
     );
 }
 
+/// [`a_halftone`]'s page around Distiller's named halftone, with the document's own `/ModDate`,
+/// which ISO 32000-2 §7.11.4.1's Table 45 has an embedded file stream carry.
+fn a_named_halftone_with_a_date() -> Vec<u8> {
+    Conforming {
+        resources: "/ExtGState << /G0 6 0 R >>".to_owned(),
+        objects: vec![
+            "<< /Type /ExtGState /HT 7 0 R >>".to_owned(),
+            DISTILLER_HALFTONE.to_owned(),
+        ],
+        contents: Some((String::new(), b"/G0 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        info: Some("/ModDate (D:20260101000000Z)".to_owned()),
+        ..Conforming::default()
+    }
+    .build()
+}
+
+/// The halftone-name row answered `preserve` with `keep = "attach"`.
+const THE_HALFTONE_NAMES_KEPT_AS_A_FILE: &str =
+    "[site.\"graphics/no-halftone-name\"]\nremedy = \"preserve\"\nkeep = \"attach\"\n";
+
+#[test]
+fn a_halftone_name_goes_and_is_kept_as_a_file_at_four_f_and_four_e() {
+    // ISO 32000-2 §10.6.5.1 defines `HalftoneName` only as an entry of a halftone dictionary, so
+    // the file is that entry in clause 7's syntax beside the halftone it stood in, one line per
+    // halftone, as ADR 9431 chose for a transfer function (ADR 9447). The name no longer points a
+    // press at its own halftone, which the warning says.
+    for target in [Target::Four(Flavour::F), Target::Four(Flavour::E)] {
+        let row = "graphics/no-halftone-name";
+        let plan = plan_from(THE_HALFTONE_NAMES_KEPT_AS_A_FILE, target);
+        let (report, output) = convert_with_plan(&a_named_halftone_with_a_date(), &plan);
+        assert_eq!(
+            decision(&report, row),
+            Decision::Configured {
+                kind: pdf_archive_convert::RemedyKind::Preserve,
+                rewrite: Rewrite::HalftoneNameRemoved,
+                warns: pdf_archive_convert::PRESERVED_HALFTONE_NAME,
+            },
+            "at {target}, the operator's answer is what the conversion does about the requirement"
+        );
+        let output = output.expect("the preservation converts");
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+
+        let document =
+            Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("the output parses");
+        let catalog = document.catalog().expect("a catalog");
+        let names = document.get_key(&catalog, "Names");
+        let names = names.as_dict().expect("the name dictionary");
+        let tree = document.get_key(names, "EmbeddedFiles");
+        let tree = tree.as_dict().expect("the EmbeddedFiles tree");
+        let entries = document.get_key(tree, "Names");
+        let entries = entries.as_array().expect("one Names node");
+        assert_eq!(
+            entries
+                .first()
+                .and_then(pdf_syntax::object::Object::as_string),
+            Some(b"halftone-names.txt".as_slice())
+        );
+        let specification = document.resolve(entries.get(1).expect("the value"));
+        let specification = specification.as_dict().expect("a file specification");
+        assert_eq!(
+            document
+                .get_key(specification, "AFRelationship")
+                .as_name()
+                .map(|name| name.as_bytes().to_vec()),
+            Some(b"Source".to_vec()),
+            "Table 43: the producer's original of what the archive no longer states"
+        );
+        let files = document.get_key(specification, "EF");
+        let files = files.as_dict().expect("Table 43's EF");
+        let embedded = document.get_key(files, "F");
+        let embedded = embedded
+            .as_stream()
+            .expect("§7.11.4's embedded file stream");
+        assert_eq!(
+            document
+                .get_key(&embedded.dict, "Subtype")
+                .as_name()
+                .map(|name| name.as_bytes().to_vec()),
+            Some(b"application/octet-stream".to_vec()),
+            "§14.13.2's value where no held text names the type"
+        );
+        let bytes = document
+            .decoded_stream_data(embedded)
+            .expect("the attachment decodes");
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "halftone 7 0 R: /HalftoneName <44656661756C74>\n",
+            "the name the halftone stated, as the producer stated it"
+        );
+        let attached = &conversion(&report).attached;
+        assert_eq!(attached.len(), 1, "one file attached: {attached:?}");
+        assert_eq!(attached[0].site, row);
+        assert_eq!(attached[0].relationship, "Source");
+    }
+}
+
+#[test]
+fn a_halftone_name_kept_as_a_file_is_refused_where_the_target_holds_no_file() {
+    // ISO 19005-2 section 6.8 admits an embedded file only where it is itself PDF/A, so the answer
+    // is refused at a part 2 target with the targets that take it named (ADR 1285, ADR 9447).
+    let refused = pdf_archive_convert::Configuration::read(
+        THE_HALFTONE_NAMES_KEPT_AS_A_FILE,
+        Target::Two(Level::B),
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(pdf_archive_convert::ConfigError::NotBuiltThatWay { ref site, .. })
+                if site == "graphics/no-halftone-name"
+        ),
+        "{refused:?}"
+    );
+}
+
 /// A type 6 threshold halftone of two by two device pixels, a stream as §10.6.5.3 has it.
 const THRESHOLD_HALFTONE: &str = "<< /Type /Halftone /HalftoneType 6 /Width 2 /Height 2 \
      /Length 4 >>\nstream\n@P`p\nendstream";

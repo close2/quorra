@@ -1261,6 +1261,10 @@ answers both losses `discard` (the window does not halftone); `as-if-printed` le
 `stop` and answers `halftone-name` `discard` (ADR 2693: a print scanned back in was screened by the
 printer that made it), and the output's own `xmpMM:History` names each halftone and the name it
 stated.
+At 4f and 4e, **`preserve` with `keep = "attach"` built at the name row** (ADR 9447): the name goes as
+the loss's rewrite takes it, and `halftone-names.txt` keeps each halftone's entry in clause 7's syntax beside
+the halftone it stood in, the format ADR 9431 chose because no held text defines one; the other two rows'
+`keep = "attach"` (a whole threshold screen, a graphics state's origin) is not built.
 
 - **Mitigation** — `discard`: remove the key or the halftone. Nothing this renderer draws changes,
   which is what makes the loss narrow and nameable — what changes is what a **press** does with the
