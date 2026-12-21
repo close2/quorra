@@ -727,12 +727,15 @@ fn the_same_certificate_cannot_be_walked_twice() {
 }
 
 #[test]
-fn the_search_stops_at_its_own_depth_bound() {
+fn a_self_issued_candidate_no_anchor_names_is_a_cycle_the_search_declines() {
     // A self-issued CA offered as its own issuer would chain forever if nothing bounded it, and
     // the fixture root is exactly that shape: its subject and issuer are one name. Offered as a
-    // *candidate* rather than as an anchor, it is a cycle the search has to decline — and it does,
-    // because a certificate may not appear twice and the anchor set is empty of anyone it leads
-    // to. The point of the test is that this returns at all.
+    // *candidate*, beside the intermediate, it is a cycle the search has to decline. The only
+    // anchor is the leaf itself, whose name no candidate's issuer bears, so no chain of names
+    // reaches an anchor, no walk runs and nothing is examined (`MAX_STEPS`' doc). The depth
+    // bound itself is judged by
+    // `a_path_longer_than_a_path_length_constraint_permits_is_refused` above and by
+    // `tests/hostile_paths.rs`.
     let (root, mid, leaf) = (
         hex(fixtures::ROOT),
         hex(fixtures::INTERMEDIATE),

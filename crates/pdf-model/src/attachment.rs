@@ -1005,6 +1005,10 @@ mod tests {
 
     /// One payload filed both ways — an `/EmbeddedFiles` entry and a catalog `/AF` naming the
     /// same file specification, which is PDF/A-3's shape — is one file, under the tree's name.
+    ///
+    /// Which name the listing shows where the tree's key and the specification's own `/F`
+    /// disagree is this program's choice: §7.11.4.1 maps the key to the specification and names
+    /// no winner. The key is the name the document filed the file under.
     #[test]
     fn a_file_filed_in_the_tree_and_associated_with_the_catalog_is_one_attachment() {
         let doc = document(&[

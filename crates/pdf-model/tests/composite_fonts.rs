@@ -43,17 +43,20 @@ use std::path::{Path, PathBuf};
 
 use pdf_syntax::{Dictionary, Document, Object};
 
-/// A corpus document, or `None` when the submodule is not checked out.
-///
-/// `None` means that and nothing else: a document that is present but does not carry what a
-/// test is about is a panic, because a fixture that cannot exercise the rule is a test that
-/// passes by doing nothing.
-fn corpus_document(name: &str) -> Option<Document> {
+/// A corpus document. A document that is absent, or present but does not carry what a test is
+/// about, is a panic, because a fixture that cannot exercise the rule is a test that passes by
+/// doing nothing.
+fn corpus_document(name: &str) -> Document {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs")
         .join(name);
-    let bytes = std::fs::read(path).ok()?;
-    Some(Document::open(bytes).unwrap_or_else(|e| panic!("{name} does not open: {e}")))
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/pdf.js`",
+            path.display()
+        )
+    });
+    Document::open(bytes).unwrap_or_else(|e| panic!("{name} does not open: {e}"))
 }
 
 /// Page one's `/Font` resources, by resource name.
@@ -102,14 +105,11 @@ fn decoded(font: &pdf_font::LoadedFont, bytes: &[u8]) -> Vec<(u32, u8, bool)> {
 /// and the page drew half as many glyphs, from the wrong CIDs.
 #[test]
 fn a_one_byte_codespace_range_makes_one_byte_one_code() {
-    let Some(document) = corpus_document("issue2931.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    };
+    let document = corpus_document("issue2931.pdf");
     let font = load(&document, "issue2931.pdf", "F1");
 
-    // "ACE" — <41> is the start of `<43> <44> 6`'s neighbour range and <41> is `begincidchar
-    // <41> 5`, so the CIDs are 5, 6 and 8 respectively.
+    // "ACI" — <41> is `begincidchar <41> 5`, <43> starts the range `<43> <44> 6`, and <49> is
+    // `begincidchar <49> 8`, so the CIDs are 5, 6 and 8 respectively.
     let codes = decoded(&font, b"ACI");
     assert_eq!(
         codes
@@ -136,10 +136,7 @@ fn a_one_byte_codespace_range_makes_one_byte_one_code() {
 /// same string, and the boundaries come from the ranges rather than from a fixed width.
 #[test]
 fn a_utf8_shaped_codespace_yields_codes_of_several_lengths() {
-    let Some(document) = corpus_document("issue18117.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    };
+    let document = corpus_document("issue18117.pdf");
     let font = load(&document, "issue18117.pdf", "FT1");
 
     let codes = decoded(&font, b"a\xe4\xb8\x80b");
@@ -162,10 +159,7 @@ fn a_utf8_shaped_codespace_yields_codes_of_several_lengths() {
 /// draws "Checkliste Service", which is what three reference renderers draw.
 #[test]
 fn a_bfchar_in_an_encoding_cmap_selects_a_cid() {
-    let Some(document) = corpus_document("bug920426.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    };
+    let document = corpus_document("bug920426.pdf");
     let font = load(&document, "bug920426.pdf", "F1");
 
     // `<0043> <0026>` is one of the file's own `bfchar` lines.
@@ -202,10 +196,7 @@ fn the_cid_widths_agree_with_the_font_programs_own_advances() {
     let mut fonts_examined = 0usize;
 
     for file in FILES {
-        let Some(document) = corpus_document(file) else {
-            println!("skipped: the doc/pdf.js submodule is not checked out");
-            return;
-        };
+        let document = corpus_document(file);
         for (resource, dict) in page_one_fonts(&document, file) {
             let Some(descendant) = descendant_of(&document, &dict) else {
                 continue;
@@ -301,11 +292,12 @@ fn the_cid_widths_agree_with_the_font_programs_own_advances() {
 /// what says the `CMap` was really consulted is that a *two-byte* code comes back — an
 /// unconsulted `CMap` would take the same bytes one at a time.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a face covering Japanese; CI installs one on Linux only (fonts-droid-fallback)"
+)]
 fn a_predefined_cmap_is_resolved_by_name() {
-    let Some(document) = corpus_document("90ms_rksj_h_sample.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    };
+    let document = corpus_document("90ms_rksj_h_sample.pdf");
     let fonts = page_one_fonts(&document, "90ms_rksj_h_sample.pdf");
     let (_, dict) = fonts
         .iter()
@@ -315,10 +307,11 @@ fn a_predefined_cmap_is_resolved_by_name() {
     // covering Japanese (§9.7.4.2, `substituted::script_sample`); a machine with none refuses the
     // font before any `CMap` is consulted, which is a fact about the machine and not about the
     // mapping this test is here for. ADR 1154.
-    if !pdf_font::LoadedFont::machine_offers_a_substitute(&document, dict) {
-        println!("skipped: no sfnt face on this machine covers the witness's Japanese collection");
-        return;
-    }
+    assert!(
+        pdf_font::LoadedFont::machine_offers_a_substitute(&document, dict),
+        "no sfnt face on this machine covers the witness's Japanese collection: install \
+         fonts-droid-fallback"
+    );
     let font = pdf_font::LoadedFont::load(&document, dict, "F1")
         .expect("90ms-RKSJ-H is one of the predefined CMaps this binary carries");
     let codes = font.decode(b"\x82\xa0\x41");
@@ -341,10 +334,7 @@ fn a_predefined_cmap_is_resolved_by_name() {
 /// down per glyph and a position vector of half the glyph's width across.
 #[test]
 fn a_vertical_cmap_takes_the_second_set_of_metrics() {
-    let Some(document) = corpus_document("vertical.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    };
+    let document = corpus_document("vertical.pdf");
     let fonts = page_one_fonts(&document, "vertical.pdf");
     let (_, dict) = fonts
         .iter()
@@ -395,10 +385,7 @@ fn a_vertical_cmap_takes_the_second_set_of_metrics() {
 /// document and the only one that exercises the branch.
 #[test]
 fn a_vertical_font_advances_down_the_page_rather_than_across_it() {
-    let Some(document) = corpus_document("vertical.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    };
+    let document = corpus_document("vertical.pdf");
     let pages = pdf_model::Pages::new(&document);
     let page = pages.get(0).expect("vertical.pdf has a first page");
     let interpretation = pdf_model::content::interpret(&document, &page);
@@ -509,15 +496,20 @@ fn sfnt_table(program: &[u8], tag: [u8; 4]) -> Option<(usize, usize)> {
     None
 }
 
-/// A `doc/corpora/pdfbox` document, or `None` when that submodule is not checked out.
+/// A `doc/corpora/pdfbox` document.
 ///
-/// Same rule as [`corpus_document`]: absent is a skip, present-but-wrong is a panic.
-fn pdfbox_document(name: &str) -> Option<Document> {
+/// Same rule as [`corpus_document`]: absent and present-but-wrong are both a panic.
+fn pdfbox_document(name: &str) -> Document {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/corpora/pdfbox/pdfbox/src/test/resources/input")
         .join(name);
-    let bytes = std::fs::read(path).ok()?;
-    Some(Document::open(bytes).unwrap_or_else(|e| panic!("{name} does not open: {e}")))
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/corpora/pdfbox`",
+            path.display()
+        )
+    });
+    Document::open(bytes).unwrap_or_else(|e| panic!("{name} does not open: {e}"))
 }
 
 /// Page one's readback.
@@ -543,10 +535,7 @@ fn page_one_text(document: &Document, name: &str) -> String {
 /// missing-glyph report attached to it, because nothing was missing except the *names*.
 #[test]
 fn an_identity_h_fonts_partial_to_unicode_is_completed_by_the_program() {
-    let Some(document) = pdfbox_document("PDFBOX-5838-0024320-reduced.pdf") else {
-        println!("skipped: doc/corpora/pdfbox is not checked out");
-        return;
-    };
+    let document = pdfbox_document("PDFBOX-5838-0024320-reduced.pdf");
     let text = page_one_text(&document, "PDFBOX-5838-0024320-reduced.pdf");
     assert_eq!(text.trim(), "Honors Research Project");
 }
@@ -556,9 +545,7 @@ fn an_identity_h_fonts_partial_to_unicode_is_completed_by_the_program() {
 /// `issue16553.pdf` is an Okular signature appearance in an `Identity-H` Noto subset.
 #[test]
 fn an_identity_h_signature_appearance_reads_back_its_name() {
-    let Some(document) = corpus_document("issue16553.pdf") else {
-        return;
-    };
+    let document = corpus_document("issue16553.pdf");
     let text = page_one_text(&document, "issue16553.pdf");
     assert!(
         text.contains("ONDŘEJ MACHULDA"),
@@ -580,10 +567,7 @@ fn an_identity_h_signature_appearance_reads_back_its_name() {
 /// nothing wider. Held by a test because a silence nobody pinned is a silence somebody fills.
 #[test]
 fn a_two_byte_code_is_not_read_as_a_character_when_nothing_names_it() {
-    let Some(document) = pdfbox_document("PDFBOX-4322-Empty-ToUnicode-reduced.pdf") else {
-        println!("skipped: doc/corpora/pdfbox is not checked out");
-        return;
-    };
+    let document = pdfbox_document("PDFBOX-4322-Empty-ToUnicode-reduced.pdf");
     let text = page_one_text(&document, "PDFBOX-4322-Empty-ToUnicode-reduced.pdf");
     assert_eq!(text.trim(), "");
 }
@@ -615,9 +599,7 @@ fn a_two_byte_code_is_not_read_as_a_character_when_nothing_names_it() {
 /// 3104 to exactly these characters.
 #[test]
 fn a_to_unicode_cmap_built_on_a_published_one_reads_back_through_it() {
-    let Some(document) = corpus_document("issue5010.pdf") else {
-        return;
-    };
+    let document = corpus_document("issue5010.pdf");
     let text = page_one_text(&document, "issue5010.pdf");
     assert_eq!(text.trim(), "인터뷰●홍인혜카피라이터");
 }

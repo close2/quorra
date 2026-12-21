@@ -39,7 +39,9 @@
 //! What happens to the samples *after* the codec: §7.4.9's `/SMaskInData`, the `/ColorSpace`
 //! override, `/Decode`. Those are ISO 32000-2's and belong to the clauses that state them. And it
 //! cannot run at all where `OpenJPEG` is not installed, in which case it says so and passes — the
-//! same contract every gate in this tree has with `pdftoppm` and `pdftotext`.
+//! same contract every gate in this tree has with `pdftoppm` and `pdftotext`. That pass judges
+//! nothing; it stays because `tools/batch.sh`'s `t2-jpeg2000` line runs this test un-ignored on a
+//! machine without the decompressor (ADR 9302).
 
 #![expect(
     clippy::print_stdout,
@@ -453,8 +455,7 @@ fn require_the_sandbox() {
 fn every_corpus_codestream_decodes_to_the_reference_softwares_samples() {
     require_the_sandbox();
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     if !have_openjpeg() {
         println!("skipped: opj_decompress is not installed");

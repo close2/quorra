@@ -232,10 +232,10 @@ fn the_cuts_are_where_the_grammar_and_the_flag_say_they_are() {
     let bytes = std::fs::read(committed("PDF20_AN001-BPC.pdf")).expect("a committed document");
     let source = Document::open_with_limits(bytes.clone(), Limits::DEFAULT).expect("it opens");
     let count = Pages::new(&source).len();
-    if count < 3 {
-        eprintln!("skipped: the fixture has {count} pages and this needs three");
-        return;
-    }
+    assert!(
+        count >= 3,
+        "the fixture has {count} pages and this needs three"
+    );
     let (_, groups) = split(&bytes, "1-2,3", Pieces::Groups);
     assert_eq!(groups.len(), 2, "one piece per comma-separated group");
     let first =
@@ -301,10 +301,7 @@ fn a_pieces_page_labels_are_its_own_indices_and_its_sources_labels() {
     let bytes = std::fs::read(committed("PDF20_AN002-AF.pdf")).expect("a committed document");
     let source = Document::open_with_limits(bytes.clone(), Limits::DEFAULT).expect("it opens");
     let before = PageLabels::read(&source);
-    if before.is_empty() {
-        eprintln!("skipped: the fixture states no §12.4.2 labels");
-        return;
-    }
+    assert!(!before.is_empty(), "the fixture states no §12.4.2 labels");
     let (_, outputs) = split(&bytes, "4-6", Pieces::Groups);
     let read =
         Document::open_with_limits(piece(&outputs, "piece-1.pdf"), Limits::DEFAULT).expect("opens");
@@ -333,10 +330,10 @@ fn a_pieces_outline_resolves_only_to_pages_the_piece_holds() {
     let bytes = std::fs::read(committed("PDF20_AN002-AF.pdf")).expect("a committed document");
     let source = Document::open_with_limits(bytes.clone(), Limits::DEFAULT).expect("it opens");
     let pages = Pages::new(&source);
-    if Outline::read(&source, &pages).is_empty() {
-        eprintln!("skipped: the fixture states no §12.3.3 outline");
-        return;
-    }
+    assert!(
+        !Outline::read(&source, &pages).is_empty(),
+        "the fixture states no §12.3.3 outline"
+    );
     let (_, outputs) = split(&bytes, "5-7", Pieces::Groups);
     let read =
         Document::open_with_limits(piece(&outputs, "piece-1.pdf"), Limits::DEFAULT).expect("opens");
@@ -402,10 +399,7 @@ fn a_pieces_named_destinations_all_resolve_inside_it() {
                 .map(|root| pdf_syntax::tree::name_entries(root, &|o| source.resolve(o)).len())
         })
         .unwrap_or_default();
-    if stated == 0 {
-        eprintln!("skipped: the fixture states no §12.3.2.4 name tree");
-        return;
-    }
+    assert!(stated > 0, "the fixture states no §12.3.2.4 name tree");
     let (_, outputs) = split(&bytes, "6-12", Pieces::Groups);
     let read =
         Document::open_with_limits(piece(&outputs, "piece-1.pdf"), Limits::DEFAULT).expect("opens");
@@ -447,10 +441,10 @@ fn at_bookmarks_cuts_where_the_outline_lands_and_loses_no_page() {
         .filter(|section| section.depth == 0)
         .map(|section| section.first_page)
         .collect();
-    if marks.len() < 2 {
-        eprintln!("skipped: the fixture's outline names fewer than two pages at level 1");
-        return;
-    }
+    assert!(
+        marks.len() >= 2,
+        "the fixture's outline names fewer than two pages at level 1"
+    );
     let (report, outputs) = split(&bytes, "1-end", Pieces::AtBookmarks(1));
     // One piece per mark, plus a leading one where the first mark is not the first page.
     let expected = marks.len() + usize::from(!marks.contains(&0));
@@ -515,8 +509,9 @@ fn at_bookmarks_without_an_outline_is_refused_by_name() {
             assert_eq!((at, depth), (0, 1));
             assert_eq!(empty_exit(), 2, "§12.3.3 says nowhere to cut, so exit 2");
         }
-        Ok(_) => eprintln!(
-            "skipped: this fixture's outline does resolve at level 1, so nothing is refused"
+        Ok(_) => panic!(
+            "this fixture's outline does resolve at level 1, so nothing is refused: the test \
+             needs a fixture whose outline does not"
         ),
         Err(other) => panic!("--at-bookmarks answered {other}"),
     }

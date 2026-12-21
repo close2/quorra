@@ -1602,6 +1602,9 @@ fn an_unrecognised_floating_window_entry_is_non_viable_in_mh_and_default_in_be()
         panic!("a floating window");
     };
     assert_eq!(floating.relative, Relative::Document);
+    // Refusing a zero width is this program's choice, not the clause's: Table 295's `/D` says
+    // "two non-negative integers", which admits 0, and states nothing of a window of no pixels.
+    // A window that shows no picture is judged unusable (`media::screen::floating_size`).
     for screen in ["/MH << /W 0 >>", "/MH << /W 0 /F << /D [0 6] >> >>"] {
         assert!(
             judged(&video_in(screen), every_window()).chosen().is_none(),

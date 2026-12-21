@@ -1,5 +1,5 @@
-//! End to end: parse a real PDF, interpret its content, render it, and compare against
-//! independent reference renderers.
+//! End to end: parse a real PDF, interpret its content, render it, judge the pixels its content
+//! stream derives, and compare against independent reference renderers as corroboration.
 //!
 //! This closes the loop the harness was built for. Until now the display list was written
 //! by hand alongside the PDF; here it is *derived from* the PDF, so a difference against
@@ -99,9 +99,55 @@ fn rendering_the_parsed_pdf_matches_rendering_the_hand_written_scene() {
     );
 }
 
+/// The fixture's pixels, each derived from its content stream rather than from another renderer.
+///
+/// At scale 1 a device pixel is a user-space unit and the page's 842-unit height flips y
+/// (§8.3.2.3's default user space, origin at the lower left). Each probe sits well inside or well
+/// outside a mark, so no anti-aliasing decision reaches it:
+/// - the red `100 100 200 200 re f` under `1 0 0 rg` (§8.6.4.3's `DeviceRGB`) covers user
+///   (200, 200);
+/// - the green fill is clipped by `400 400 50 50 re W n` (§8.5.4): user (425, 425) is inside both,
+///   user (475, 475) is inside the fill and outside the clip, so it is the paper;
+/// - the blue line from (50, 600) to (545, 600) at `10 w` covers 595 to 605 in y (§8.5.3.2), and
+///   the line cap's initial value, `0` for butt caps (Table 51, §8.4.3.3), ends it at x = 545, so
+///   user (550, 600) is the paper.
+#[test]
+fn the_fixture_draws_the_pixels_its_content_stream_derives() {
+    let document = Document::open(test_scenes::basic_pdf()).expect("valid PDF");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let list = pdf_model::interpret(&document, &page).display_list;
+    let target = TargetSpec::for_page(&list, 1.0, GENEROUS).expect("valid target");
+    let raster = CpuRasterizer::new()
+        .rasterize(&list, target)
+        .expect("supported");
+    let width = usize::try_from(raster.width).expect("a width fits a usize");
+    let at = |x: usize, user_y: usize| -> [u8; 4] {
+        let y = 842_usize.checked_sub(user_y).expect("a probe on the page");
+        raster
+            .data
+            .chunks_exact(width.checked_mul(4).expect("a row fits a usize"))
+            .nth(y)
+            .and_then(|row| row.as_chunks::<4>().0.get(x).copied())
+            .expect("a probe inside the raster")
+    };
+    let paper = at(20, 20);
+    assert_eq!(at(200, 200)[..3], [255, 0, 0], "inside the red square");
+    assert_eq!(
+        at(425, 425)[..3],
+        [0, 255, 0],
+        "inside the fill and the clip"
+    );
+    assert_eq!(at(475, 475), paper, "inside the fill, outside the clip");
+    assert_eq!(at(300, 600)[..3], [0, 0, 255], "on the line's centre");
+    assert_eq!(at(300, 615), paper, "above the line's half-width");
+    assert_eq!(at(550, 600), paper, "past the butt cap");
+}
+
 /// The full pipeline against three independent implementations.
 ///
-/// Bytes in, pixels out, compared with renderers that share no code with ours.
+/// Bytes in, pixels out, compared with renderers that share no code with ours. Agreement is
+/// corroboration of the reading, never its definition (principle 5): the fixture's pixels are
+/// judged by `the_fixture_draws_the_pixels_its_content_stream_derives` above.
 #[test]
 fn our_rendering_of_a_parsed_pdf_agrees_with_the_reference_consensus() {
     let work_dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("render-real");

@@ -1340,6 +1340,9 @@ mod tests {
             played.notes
         );
 
+        // Reading a /Min past its /Max as swapped is this program's choice, said in the notes:
+        // Table 339 states the two bounds and defines no reading for a dictionary that inverts
+        // them.
         let stated = presentation(
             &doc,
             document(&[

@@ -270,7 +270,10 @@ fn a_grey_is_the_same_however_it_is_drawn() {
     ));
 
     assert_eq!(by_operator, by_scn);
-    assert_eq!(by_operator, by_image, "0x40 is exactly 0.25 of 255");
+    assert_eq!(
+        by_operator, by_image,
+        "0.25 of 255 is 63.75, which rounds to the image's 0x40"
+    );
 }
 
 /// §8.6.4.2's own numbers: "0.0 corresponds to black, 1.0 to white, and intermediate values to

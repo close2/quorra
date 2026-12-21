@@ -1627,10 +1627,11 @@ mod tests {
     /// `CFF ` table and the `cmap` Table 124 requires, no `glyf`, every glyph at its own index,
     /// the face's own name, and the licence carried in `OS/2` (ADR 1438).
     #[test]
+    #[ignore = "needs a CFF face that permits subsetting, found by fc-list; run with \
+                --run-ignored where one is installed"]
     fn a_cff_face_is_written_whole_with_its_cmap_and_no_glyf() {
         let Some(program) = machine_cff_face() else {
-            println!("skipped: this machine offers no CFF face (ADR 1154)");
-            return;
+            panic!("this machine offers no CFF face that permits subsetting (ADR 1154)");
         };
         let embedded = super::whole(&program, &BTreeSet::from([1u16, 2, 3])).expect("written");
         assert!(embedded.program.starts_with(b"OTTO"));
@@ -1654,10 +1655,11 @@ mod tests {
     /// A machine face subset to a few glyphs draws them as the whole face does, and so does a
     /// "subset" of every glyph — the closure walked over every charstring the face has.
     #[test]
+    #[ignore = "needs a CFF face that permits subsetting, found by fc-list; run with \
+                --run-ignored where one is installed"]
     fn a_machine_cff_face_subset_draws_as_the_whole_face_does() {
         let Some(program) = machine_cff_face() else {
-            println!("skipped: this machine offers no CFF face that permits subsetting (ADR 1154)");
-            return;
+            panic!("this machine offers no CFF face that permits subsetting (ADR 1154)");
         };
         let whole = super::cff_table(&program).expect("a CFF table").to_vec();
         let face = skrifa::FontRef::new(&program).expect("the face");

@@ -507,9 +507,12 @@ fn a_rotation_by_cm_turns_the_axes_counter_clockwise() {
 fn the_witness_ends_its_form_on_a_clipping_operator() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs/issue6413.pdf");
-    let Ok(bytes) = std::fs::read(path) else {
-        return;
-    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/pdf.js`",
+            path.display()
+        )
+    });
     let document = Document::open(bytes).expect("issue6413.pdf opens");
     let form = document.get(ObjectId {
         number: 4,

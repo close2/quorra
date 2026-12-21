@@ -226,8 +226,7 @@ fn shown_at(bytes: Vec<u8>, page: usize, user: (f32, f32)) -> (Viewer, [f32; 2])
 #[test]
 fn the_middle_of_a_geographic_map_is_the_middle_of_its_degrees() {
     let Some(bytes) = on_disk("doc/pdf.js/test/pdfs/bug1146106.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let (viewer, point) = shown_at(bytes, 0, (715.146_56 / 2.0, 261.0));
     let Answer::Measured {
@@ -383,8 +382,7 @@ fn a_projected_map_states_why_it_gives_no_position() {
         "doc/corpora/format-corpus/jhove-errors/PDF-HUL-117/\
          363_Risk-Based Management of Groundwater Contamination _Paper.pdf",
     ) else {
-        eprintln!("skipped: doc/corpora is not on this disk");
-        return;
+        panic!("doc/corpora is absent: run `git submodule update --init doc/corpora`");
     };
     let needle = "Hotine_Oblique_Mercator_Azimuth_Natural_Origin";
     for page in [87, 91] {

@@ -170,16 +170,21 @@ fn the_unreadable_program_is_still_reported() {
 /// takes: §9.7.4.2's "CIDs shall not participate in glyph selection", so its glyphs are reached
 /// through the `/ToUnicode` characters, from a face this machine offers.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a face a composite font can be addressed in, which CI installs on Linux only"
+)]
 fn a_composite_font_whose_program_is_unreadable_draws_through_its_to_unicode() {
     let bytes = identity("/FontFile2 8 0 R", true);
     let document = Document::open(bytes.clone()).expect("it opens");
     let font = document.get(pdf_syntax::ObjectId::new(5, 0));
     let dropped = pdf_font::without_program(&document, font.as_dict().expect("the font"))
         .expect("a descriptor to copy");
-    if !pdf_font::LoadedFont::machine_offers_a_substitute(&document, &dropped) {
-        eprintln!("skipped: this machine offers no face a composite font can be addressed in");
-        return;
-    }
+    assert!(
+        pdf_font::LoadedFont::machine_offers_a_substitute(&document, &dropped),
+        "this machine offers no face a composite font can be addressed in: install \
+         fonts-dejavu-core and fonts-droid-fallback"
+    );
     let interpretation = page_one(bytes);
     assert!(marked_pixels(&interpretation) > 0, "AB is drawn");
     assert_eq!(interpretation.text.trim(), "AB");
@@ -229,38 +234,44 @@ fn composite_without_a_machine_face(document: &Document, pages: &Pages<'_>) -> O
 }
 
 /// The corpus witnesses `doc/questions/A837` names: every page on which the window now draws an
-/// unreadable program from a substitute reads text back, where it drew none. Read from the optional
-/// checkouts, and said when absent.
+/// unreadable program from a substitute reads text back, where it drew none. Read from the
+/// `doc/pdf.js` and `doc/corpora/format-corpus` submodules, whose absence fails the test. Each
+/// witness names words its first substituted page prints, and every later substituted page must
+/// read some text back.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a face a composite font can be addressed in, which CI installs on Linux only"
+)]
 fn the_witnesses_draw_their_text() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc");
     for (path, expected) in [
         ("pdf.js/test/pdfs/issue11651.pdf", "Hello"),
         (
             "corpora/format-corpus/govdocs1-error-pdfs/error_set_2/178360.pdf",
-            "",
+            "Heads Up: Real News",
         ),
         (
             "corpora/format-corpus/govdocs1-error-pdfs/error_set_2/435321.pdf",
-            "",
+            "Development of Water and Wastewater",
         ),
         (
             "corpora/format-corpus/govdocs1-error-pdfs/error_set_2/268346.pdf",
-            "",
+            "Retail Trade",
         ),
     ] {
         let Ok(bytes) = std::fs::read(root.join(path)) else {
-            eprintln!("skipped: {path} is not checked out");
-            continue;
+            panic!(
+                "doc/{path} is absent: run `git submodule update --init doc/pdf.js doc/corpora`"
+            );
         };
         let document = Document::open(bytes).expect("the witness opens");
         let pages = Pages::new(&document);
         if let Some(font) = composite_without_a_machine_face(&document, &pages) {
-            eprintln!(
-                "skipped: {path}: this machine offers no face composite font /{font} can be drawn \
-                 from without its program"
+            panic!(
+                "{path}: this machine offers no face composite font /{font} can be drawn from \
+                 without its program: install fonts-dejavu-core and fonts-droid-fallback"
             );
-            continue;
         }
         let mut substituted = 0;
         for index in 0..pages.len() {
@@ -271,8 +282,10 @@ fn the_witnesses_draw_their_text() {
                 continue;
             }
             substituted += 1;
+            let first = substituted == 1;
             assert!(
-                interpretation.text.contains(expected) && !interpretation.text.trim().is_empty(),
+                (!first || interpretation.text.contains(expected))
+                    && !interpretation.text.trim().is_empty(),
                 "{path} page {}: {:?}",
                 index + 1,
                 interpretation.text

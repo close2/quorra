@@ -30,17 +30,23 @@ use std::path::{Path, PathBuf};
 
 use pdf_syntax::Document;
 
-/// Page one's interpretation, or `None` when the corpus submodule is not checked out.
-fn page_one(name: &str) -> Option<pdf_model::Interpretation> {
+/// Page one's interpretation. An absent corpus submodule fails the test rather than passing it
+/// unjudged.
+fn page_one(name: &str) -> pdf_model::Interpretation {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs")
         .join(name);
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/pdf.js`",
+            path.display()
+        )
+    });
     let document = Document::open(bytes).unwrap_or_else(|e| panic!("{name} does not open: {e}"));
     let page = pdf_model::Pages::new(&document)
         .get(0)
         .unwrap_or_else(|| panic!("{name} has no page one"));
-    Some(pdf_model::interpret(&document, &page))
+    pdf_model::interpret(&document, &page)
 }
 
 /// Every report the interpretation carries, as one string.
@@ -73,9 +79,7 @@ fn reports(interpretation: &pdf_model::Interpretation) -> String {
 /// raises the count and ruins the picture.
 #[test]
 fn a_font_that_draws_none_of_its_codes_is_reported() {
-    let Some(interpretation) = page_one("issue13316_reduced.pdf") else {
-        return;
-    };
+    let interpretation = page_one("issue13316_reduced.pdf");
     assert!(
         interpretation.display_list.commands().is_empty(),
         "the page still draws nothing: that is the defect this reports, not one it fixes"
@@ -97,9 +101,7 @@ fn a_font_that_draws_none_of_its_codes_is_reported() {
 /// is the narrowest — ten codes through `/F1`, not one of which the program draws.
 #[test]
 fn a_program_that_parses_and_draws_no_code_is_still_reported() {
-    let Some(interpretation) = page_one("recursiveCompositGlyf.pdf") else {
-        return;
-    };
+    let interpretation = page_one("recursiveCompositGlyf.pdf");
     let said = reports(&interpretation);
     assert!(
         said.contains("/F1") && said.contains("no outline for any"),
@@ -124,9 +126,7 @@ fn a_program_that_parses_and_draws_no_code_is_still_reported() {
 /// program's empty `G`. ADR 1411.
 #[test]
 fn a_descriptor_setting_both_symbol_flags_is_named_as_the_cause() {
-    let Some(interpretation) = page_one("issue20232.pdf") else {
-        return;
-    };
+    let interpretation = page_one("issue20232.pdf");
     let said = reports(&interpretation);
     assert!(
         said.contains("/F1") && said.contains("sets both the Symbolic and the Nonsymbolic flag"),
@@ -144,9 +144,7 @@ fn a_descriptor_setting_both_symbol_flags_is_named_as_the_cause() {
 /// than a mark this reader lost (ADR 1411). Its text is still read back, from its `/ToUnicode`.
 #[test]
 fn a_program_with_no_outline_anywhere_is_what_the_file_states() {
-    let Some(interpretation) = page_one("issue12963.pdf") else {
-        return;
-    };
+    let interpretation = page_one("issue12963.pdf");
     let said = reports(&interpretation);
     assert!(
         interpretation.is_complete(),
@@ -166,9 +164,7 @@ fn a_program_with_no_outline_anywhere_is_what_the_file_states() {
 /// excluded.
 #[test]
 fn a_page_of_ordinary_text_reports_nothing_about_its_fonts() {
-    let Some(interpretation) = page_one("tracemonkey.pdf") else {
-        return;
-    };
+    let interpretation = page_one("tracemonkey.pdf");
     let said = reports(&interpretation);
     assert!(
         !said.contains("no outline for any"),
@@ -188,9 +184,7 @@ fn a_page_of_ordinary_text_reports_nothing_about_its_fonts() {
 /// outside. §9.6.5.4's routes ended at a glyph; what that glyph draws is the program's to say.
 #[test]
 fn a_code_whose_font_contains_an_empty_glyph_is_counted_apart_from_a_missing_mark() {
-    let Some(interpretation) = page_one("pr12564.pdf") else {
-        return;
-    };
+    let interpretation = page_one("pr12564.pdf");
     assert_eq!(
         (
             interpretation.codes_without_a_glyph,
@@ -216,9 +210,7 @@ fn a_code_whose_font_contains_an_empty_glyph_is_counted_apart_from_a_missing_mar
 /// §9.6.5.4 states ends at `.notdef`: those three are text the reader loses.
 #[test]
 fn a_code_that_reaches_notdef_is_still_a_mark_missed() {
-    let Some(interpretation) = page_one("issue14821.pdf") else {
-        return;
-    };
+    let interpretation = page_one("issue14821.pdf");
     assert_eq!(
         (
             interpretation.codes_without_a_glyph,
@@ -246,9 +238,7 @@ fn a_code_that_reaches_notdef_is_still_a_mark_missed() {
 /// `unsupported: []`, and every counter that measures the picture read zero. ADR 0520.
 #[test]
 fn a_code_with_no_character_and_no_glyph_is_a_mark_missed_and_is_reported() {
-    let Some(interpretation) = page_one("issue17333.pdf") else {
-        return;
-    };
+    let interpretation = page_one("issue17333.pdf");
     assert_eq!(
         (
             interpretation.codes_without_a_glyph,
@@ -283,9 +273,7 @@ fn a_code_with_no_character_and_no_glyph_is_a_mark_missed_and_is_reported() {
 /// character of it.
 #[test]
 fn a_page_whose_codes_no_method_can_name_says_how_many() {
-    let Some(interpretation) = page_one("french_diacritics.pdf") else {
-        return;
-    };
+    let interpretation = page_one("french_diacritics.pdf");
     assert_eq!(
         (
             interpretation.glyphs,
@@ -313,9 +301,7 @@ fn a_page_whose_codes_no_method_can_name_says_how_many() {
 /// these spaces.
 #[test]
 fn a_page_that_reads_back_nothing_is_distinguishable_from_a_page_with_no_text() {
-    let Some(interpretation) = page_one("complex_ttf_font.pdf") else {
-        return;
-    };
+    let interpretation = page_one("complex_ttf_font.pdf");
     assert!(
         interpretation.text.trim().is_empty() && interpretation.glyphs == 527,
         "527 glyphs and a readback of nothing but separators: {} glyphs, {:?}",
@@ -347,9 +333,7 @@ fn a_page_that_reads_back_nothing_is_distinguishable_from_a_page_with_no_text() 
 /// `CLAUDE.md` principle 5 says such agreement is worth.
 #[test]
 fn a_dingbats_page_reads_back_the_characters_annex_d6_states() {
-    let Some(interpretation) = page_one("ZapfDingbats.pdf") else {
-        return;
-    };
+    let interpretation = page_one("ZapfDingbats.pdf");
     assert_eq!(
         interpretation.codes_without_a_character.total(),
         0,
@@ -403,9 +387,7 @@ fn a_dingbats_page_reads_back_the_characters_annex_d6_states() {
 /// distance ranking could see — `doc/todo/00` step 7's ink sweep is what found it.
 #[test]
 fn an_empty_font_program_stream_is_substituted_for_rather_than_refused() {
-    let Some(interpretation) = page_one("bug866395.pdf") else {
-        return;
-    };
+    let interpretation = page_one("bug866395.pdf");
     let said = reports(&interpretation);
     assert!(
         interpretation.is_complete() && said == "[]",
@@ -484,9 +466,7 @@ fn the_witness_states_a_font_program_stream_of_no_bytes() {
 /// what the other renderers do instead.
 #[test]
 fn an_identity_cmap_over_a_font_the_file_did_not_embed_is_refused_beside_one_it_did() {
-    let Some(interpretation) = page_one("issue6127.pdf") else {
-        return;
-    };
+    let interpretation = page_one("issue6127.pdf");
     let said = reports(&interpretation);
     assert_eq!(
         said.matches("§9.7.5.2 says shall not be used").count(),
@@ -588,9 +568,7 @@ fn the_witness_states_one_embedded_program_and_one_absent_one() {
 )]
 #[test]
 fn a_type_0_font_that_selects_no_descendant_is_refused_as_a_dictionary() {
-    let Some(interpretation) = page_one("issue12823.pdf") else {
-        return;
-    };
+    let interpretation = page_one("issue12823.pdf");
     let reports = reports(&interpretation);
     assert!(
         reports.contains("/DescendantFonts selects no CIDFont dictionary"),

@@ -1258,12 +1258,12 @@ fn a_column_publishes_one_page_node_per_page_and_no_identifier_twice() {
     let second = [element(None, "P", "the second page's paragraph")];
     let update = shown(&[
         PageView {
-            page: 2,
+            page: 1,
             bounds: [0.0, 0.0, 800.0, 480.0],
             ..view(&first, &[])
         },
         PageView {
-            page: 3,
+            page: 2,
             bounds: [0.0, 488.0, 800.0, 968.0],
             ..view(&second, &[])
         },
@@ -1281,7 +1281,7 @@ fn a_column_publishes_one_page_node_per_page_and_no_identifier_twice() {
         .iter()
         .map(|child| node(&update, *child).label().unwrap_or_default().to_owned())
         .collect();
-    assert_eq!(named, vec!["page 3 of 3", "page 4 of 3"], "{named:?}");
+    assert_eq!(named, vec!["page 2 of 3", "page 3 of 3"], "{named:?}");
 
     let mut identifiers: Vec<u64> = update.nodes.iter().map(|(id, _)| id.0).collect();
     let held = identifiers.len();

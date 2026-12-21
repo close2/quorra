@@ -1319,6 +1319,9 @@ mod tests {
 
     /// A collection with three files, sorted by Table 156's `/S` and `/A`.
     ///
+    /// Placing the valueless file last in both directions is this program's choice: Table 156
+    /// states no position for an item with no value (see [`sorted_keys`]).
+    ///
     /// §12.3.5.1's Table 153, on the entry this is about:
     ///
     /// > A collection sort dictionary, which specifies the order in which items in the collection

@@ -521,6 +521,10 @@ fn left_to_right_inside(boxes: &[(String, [f32; 4])], widget: [f32; 4]) -> bool 
 /// which a `/DA` naming a font `/DR` lacks is set in from the machine (ADR 1414); a machine
 /// offering none draws nothing and is said to.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a face covering Hebrew, which CI installs on Linux only (fonts-dejavu-core)"
+)]
 fn a_fields_characters_have_places_inside_its_widget() {
     let bytes = assembled(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] \
@@ -571,10 +575,10 @@ fn a_fields_characters_have_places_inside_its_widget() {
     );
 
     let boxes = placed(letters);
-    if boxes.is_empty() {
-        println!("skipped: no face on this machine covers the Hebrew value");
-        return;
-    }
+    assert!(
+        !boxes.is_empty(),
+        "no face on this machine covers the Hebrew value: install fonts-dejavu-core"
+    );
     let said: String = boxes.iter().map(|(text, _)| text.as_str()).collect();
     assert_eq!(said, "\u{5d2}\u{5d1}\u{5d0}", "display order: {boxes:?}");
     let widget = letters.bounds.expect("the widget is placed");

@@ -30,14 +30,16 @@ use pdf_model::view::{Entered, ViewState};
 use pdf_model::xfa::Resource;
 use pdf_syntax::{Document, Object};
 
-/// One of pdf.js's test documents, or `None` when the checkout is absent.
-fn open(name: &str) -> Option<(Vec<u8>, Document)> {
+/// One of pdf.js's test documents. An absent checkout is a panic, because a round trip over no
+/// document judges nothing.
+fn open(name: &str) -> (Vec<u8>, Document) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs")
         .join(name);
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = std::fs::read(path)
+        .expect("a pdf.js corpus document is absent: run `git submodule update --init doc/pdf.js`");
     let document = Document::open(bytes.clone()).expect("a corpus document opens");
-    Some((bytes, document))
+    (bytes, document)
 }
 
 /// A field's `/V`, inherited up §12.7.4.1's chain from its first widget, as text.
@@ -59,10 +61,7 @@ fn stated_value(document: &Document, name: &str) -> Option<Object> {
 /// Fills `fills`, saves, re-opens, and checks the three assertions; `expected` is each filled
 /// field's data value after the save.
 fn round_trip(file: &str, fills: &[(&str, Entered, &str)]) {
-    let Some((original, document)) = open(file) else {
-        eprintln!("{file}: the pdf.js checkout is absent; nothing judged");
-        return;
-    };
+    let (original, document) = open(file);
     let before = Resource::read(&document)
         .expect("a hybrid states an XFA resource")
         .expect("its resource reads");
@@ -233,9 +232,7 @@ fn bug1815476_keeps_text_and_globally_bound_choices() {
 /// A save that changes no field leaves the packet alone: the update holds no replacement for it.
 #[test]
 fn a_save_that_changes_no_field_writes_no_packet() {
-    let Some((_, document)) = open("annotation-text-widget.pdf") else {
-        return;
-    };
+    let (_, document) = open("annotation-text-widget.pdf");
     let resource = Resource::read(&document).expect("stated").expect("reads");
     let written = ViewState::of(&document).save(&document).expect("saves");
     let saved = Document::open(written.bytes).expect("opens");

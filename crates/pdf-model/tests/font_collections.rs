@@ -20,13 +20,18 @@ use std::path::{Path, PathBuf};
 
 use pdf_syntax::{Dictionary, Document};
 
-/// Opens a corpus document, or `None` when the submodule is not checked out.
-fn corpus_document(name: &str) -> Option<Document> {
+/// Opens a corpus document; an absent submodule fails the test rather than passing it unjudged.
+fn corpus_document(name: &str) -> Document {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs")
         .join(name);
-    let bytes = std::fs::read(path).ok()?;
-    Some(Document::open(bytes).unwrap_or_else(|e| panic!("{name} does not open: {e}")))
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/pdf.js`",
+            path.display()
+        )
+    });
+    Document::open(bytes).unwrap_or_else(|e| panic!("{name} does not open: {e}"))
 }
 
 /// Page one's `/Font` resource of that name.
@@ -56,10 +61,7 @@ fn page_one_font(document: &Document, file: &str, resource: &str) -> Dictionary 
 #[test]
 fn a_collection_embedded_as_a_font_program_yields_glyphs() {
     for (file, resource) in [("issue13193.pdf", "F1"), ("issue9262_reduced.pdf", "F1")] {
-        let Some(document) = corpus_document(file) else {
-            println!("skipped: the doc/pdf.js submodule is not checked out");
-            return;
-        };
+        let document = corpus_document(file);
         let dict = page_one_font(&document, file, resource);
         let font = pdf_font::LoadedFont::load(&document, &dict, resource)
             .unwrap_or_else(|e| panic!("{file}'s /{resource} is a collection and must load: {e}"));
@@ -92,10 +94,7 @@ fn a_collection_embedded_as_a_font_program_yields_glyphs() {
 #[test]
 fn the_face_the_descriptor_names_is_the_face_extracted() {
     let file = "issue13193.pdf";
-    let Some(document) = corpus_document(file) else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    };
+    let document = corpus_document(file);
     let dict = page_one_font(&document, file, "F1");
     // §9.7.3 puts a composite font's descriptor on the *descendant*, so both places are
     // looked at rather than the one this document happened to use.

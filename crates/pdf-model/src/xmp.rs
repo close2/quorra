@@ -3388,9 +3388,8 @@ fn text_of(bytes: &[u8]) -> Result<String, XmpError> {
 }
 
 /// The packet's bytes as text, in whichever of the three encodings ISO 16684-1 section 7.1 names
-/// — UTF-8, UTF-16 or UTF-32. Paraphrased rather than quoted, because a verbatim sentence in this
-/// tree is one the conformance checker verifies against `doc/md/`, and that directory holds
-/// ISO 32000-2 and not this standard.
+/// — UTF-8, UTF-16 or UTF-32. Paraphrased; the clause's own words are in
+/// `doc/md/ISO-16684-1-2012.md`.
 ///
 /// **Section 7.1 puts the choice between the three beyond its own scope** and leaves it to
 /// whichever standard embeds the packet, and §14.3.2 is that standard for PDF: Errata Collection
@@ -5188,7 +5187,8 @@ mod tests {
         ));
     }
 
-    /// UTF-16 is one of the three encodings ISO 16684-1 section 7.3.2 permits, so it is read.
+    /// UTF-16 is one of the three encodings ISO 16684-1 section 7.1 names, leaving the choice
+    /// among them to other standards, so it is read.
     #[test]
     fn the_other_encodings_the_clause_permits_are_decoded_rather_than_refused() {
         let packet = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">

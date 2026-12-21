@@ -127,8 +127,7 @@ fn holds(events: &[Event], shape: fn(&Event) -> bool) -> bool {
 #[test]
 fn a_copy_obeys_the_level_the_reader_set_for_copying() {
     let Some(mut viewer) = restricted(RestrictionPolicy::default()) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let events = sent(&mut viewer, Command::Copy);
     let text = copied(&events).expect("`Off` is the default and copies");
@@ -229,8 +228,7 @@ fn a_copy_obeys_the_level_the_reader_set_for_copying() {
 fn one_operations_level_says_nothing_about_another() {
     let policy = RestrictionPolicy::default().with(Operation::Extract, RestrictionLevel::On);
     let Some(mut viewer) = restricted(policy) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let events = sent(&mut viewer, Command::Copy);
     assert!(copied(&events).is_none(), "copying is the level set to on");
@@ -349,8 +347,7 @@ fn a_copy_of_nothing_asks_nobody_anything() {
 #[test]
 fn a_document_may_depart_from_the_windows_levels_until_it_closes() {
     let Some(mut viewer) = restricted(RestrictionPolicy::uniform(RestrictionLevel::On)) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     // The window's level, unchanged, is what the document inherited.
     assert!(
@@ -426,8 +423,7 @@ fn a_document_may_depart_from_the_windows_levels_until_it_closes() {
 #[test]
 fn an_override_of_nothing_is_the_windows_own_policy() {
     let Some(mut viewer) = restricted(RestrictionPolicy::default()) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     viewer
         .handle(Command::Restrict(RestrictionScope::Document(
@@ -671,8 +667,7 @@ fn answering_the_processing_question_opens_the_document_or_forgets_it() {
 fn the_pages_text_is_a_reading_the_copy_level_does_not_withhold() {
     let policy = RestrictionPolicy::default().with(Operation::Extract, RestrictionLevel::On);
     let Some(mut viewer) = restricted(policy) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let events = sent(&mut viewer, Command::Copy);
     assert!(

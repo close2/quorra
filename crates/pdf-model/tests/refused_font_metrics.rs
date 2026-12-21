@@ -78,9 +78,12 @@ fn the_font_after_a_refused_one_starts_where_the_file_says() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs")
         .join("issue6127.pdf");
-    let Ok(bytes) = std::fs::read(path) else {
-        return; // the pdf.js submodule is not checked out
-    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/pdf.js`",
+            path.display()
+        )
+    });
     // Found by the word rather than by a coordinate, which would be the answer smuggled into
     // the question: the page states four other parentheses.
     let placed = placed(bytes, 0);

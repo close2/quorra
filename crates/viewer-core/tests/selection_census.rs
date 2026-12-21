@@ -918,10 +918,10 @@ fn require_the_sandbox() {
 fn what_a_drag_selects_agrees_with_poppler_and_with_the_page() {
     require_the_sandbox();
     let files = population();
-    if files.is_empty() {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    }
+    assert!(
+        !files.is_empty(),
+        "doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`"
+    );
     assert!(
         Extractor::PopplerBoxes.is_available(),
         "pdftotext is required for this census; it comes with poppler"
@@ -1028,16 +1028,20 @@ fn what_a_drag_selects_agrees_with_poppler_and_with_the_page() {
 /// this pins is the *shape* of the answer rather than a count: the document is judged rather than
 /// refused, words are dragged, every one of them is selected, and both exact properties hold.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs pdftotext, which CI installs on Linux only (poppler-utils)"
+)]
 fn the_census_judges_a_committed_document_rather_than_refusing_it() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf");
-    if !path.exists() {
-        println!("skipped: the doc/specs submodule is not checked out");
-        return;
-    }
-    if !Extractor::PopplerBoxes.is_available() {
-        println!("skipped: pdftotext is not installed");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "doc/specs is absent: run `git submodule update --init --checkout doc/specs`"
+    );
+    assert!(
+        Extractor::PopplerBoxes.is_available(),
+        "pdftotext is not installed: install poppler-utils"
+    );
     let cache = extraction_cache();
     let work_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("selection-census");
     let census = examine(&path, &cache, &work_dir);

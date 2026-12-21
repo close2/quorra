@@ -140,6 +140,10 @@ fn check(drawn: &Raster, who: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a software Vulkan adapter; CI installs one on Linux only (mesa-vulkan-drivers)"
+)]
 fn the_gap_between_two_pages_is_not_the_page() {
     let (left, left_target) = placed(LEFT);
     let (right, right_target) = placed(right_origin());
@@ -153,10 +157,9 @@ fn the_gap_between_two_pages_is_not_the_page() {
 
     let mut gpu = match QuorraRasterizer::new_headless_software() {
         Ok(gpu) => gpu.with_medium(Medium::WINDOW),
-        Err(error) => {
-            println!("skipped: no software adapter on this machine: {error}");
-            return;
-        }
+        Err(error) => panic!(
+            "no software adapter on this machine (lavapipe, with WGPU_BACKEND=vulkan): {error}"
+        ),
     };
     let device = gpu
         .rasterize_frame(&PresentFrame {

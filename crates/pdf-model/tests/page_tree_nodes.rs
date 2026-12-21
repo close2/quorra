@@ -326,10 +326,12 @@ fn a_kids_entry_that_names_no_node_is_not_a_page() {
 fn the_corpus_witness_with_an_empty_kids_yields_its_pages_in_order() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs/issue8088.pdf");
-    let Ok(bytes) = std::fs::read(&path) else {
-        println!("skipped: {} is not checked out", path.display());
-        return;
-    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init`",
+            path.display()
+        )
+    });
     let document = Document::open(bytes).expect("the witness opens");
     let pages = pdf_model::Pages::new(&document);
     assert_eq!(pages.len(), 3);
@@ -359,10 +361,12 @@ fn the_handbuilt_witness_draws_its_page_rather_than_a_blank_one() {
         "../../doc/corpora/format-corpus/pdf-handbuilt-test-corpus/\
          T02-02_005_page-tree-no-kids.pdf",
     );
-    let Ok(bytes) = std::fs::read(&path) else {
-        println!("skipped: {} is not checked out", path.display());
-        return;
-    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init`",
+            path.display()
+        )
+    });
     let document = Document::open(bytes).expect("the witness opens");
     let page = pdf_model::Pages::new(&document)
         .get(0)

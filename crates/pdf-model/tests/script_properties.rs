@@ -235,6 +235,9 @@ fn a_text_colour_is_a_colour_after_the_default_appearance() {
     let (saved, widget) = saved(&document, Property::TextColor(Colour::Rgb([0.0, 0.5, 0.0])));
     let stated = saved.get_key(&widget, "DA");
     let default_appearance = stated.as_string().expect("a /DA on the field");
+    // Appending the operator after the `/DA`'s own, rather than replacing its `0 g`, is this
+    // program's choice: Table 228 makes `/DA` a sequence of operators and does not say how a
+    // script's colour joins it (ADR 1617).
     assert_eq!(default_appearance, b"/Helv 10 Tf 0 g 0 0.5 0 rg");
     let drawn = appearance(&saved, &widget);
     assert!(

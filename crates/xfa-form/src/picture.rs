@@ -1624,6 +1624,9 @@ mod tests {
     /// compound date and time of page 1157, and the text mask of page 1183 (EXAMPLE 26.32).
     #[test]
     fn times_compounds_and_text_masks_parse() {
+        // The table prints "18" for this row. Its canonical time grammar, `HH[:MM[:SS[.FFF]]]`,
+        // makes "18" and "18:00" the same time; keeping the minutes the picture clause read is
+        // this reader's choice, and the row departs from the printed spelling, not its value.
         assert_eq!(parsed("HH:MM", "en_US", "18:00").as_deref(), Some("18:00"));
         assert_eq!(
             parsed("H.MM 'Uhr'", "en_US", "12.59 Uhr").as_deref(),

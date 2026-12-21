@@ -33,8 +33,7 @@ fn corpus() -> Option<Vec<PathBuf>> {
 #[test]
 fn every_document_stating_labels_labels_its_first_page() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut stating = 0usize;

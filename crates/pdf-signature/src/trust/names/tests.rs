@@ -25,7 +25,8 @@ fn a_dns_name_is_within_its_domain_by_whole_labels_only() {
     assert_eq!(within(&dns("example.com.evil"), &base), Match::No);
 }
 
-/// "a particular mailbox, all addresses on a particular host, or all mailboxes in a domain".
+/// RFC 5280 section 4.2.1.10: a name constraint for Internet mail addresses "MAY specify a particular
+/// mailbox, all addresses at a particular host, or all mailboxes in a domain".
 #[test]
 fn an_rfc822_constraint_is_a_mailbox_a_host_or_a_domain() {
     assert_eq!(
@@ -55,8 +56,8 @@ fn an_rfc822_constraint_is_a_mailbox_a_host_or_a_domain() {
     );
 }
 
-/// "The constraint MUST be applied to the host part of the name"; a leading period admits hosts
-/// below the domain only.
+/// RFC 5280 section 4.2.1.10: "For URIs, the constraint applies to the host part of the name."; a
+/// leading period admits hosts below the domain only.
 #[test]
 fn a_uri_constraint_reads_the_host_and_a_uri_without_one_is_refused() {
     assert_eq!(

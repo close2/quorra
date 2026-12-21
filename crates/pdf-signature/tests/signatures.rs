@@ -9,6 +9,9 @@
 //! test exists to keep it honest in both directions: it is *not* a validity verdict, and a
 //! document whose range covers everything is not thereby verified.
 
+// not a gate: its two ignored tests read the SafeDocs crawl under corpus-cache, which is
+// machine-local and no checkout fetches; a machine that holds it runs them with --run-ignored.
+
 use std::path::{Path, PathBuf};
 
 use pdf_signature::revision::{Comparison, Judgement};
@@ -71,8 +74,7 @@ fn exceeded(rights: &UsageRights) -> bool {
 #[test]
 fn no_corpus_documents_usage_rights_are_exceeded_by_what_this_program_does() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut stated = Vec::new();
@@ -130,8 +132,7 @@ fn no_corpus_documents_usage_rights_are_exceeded_by_what_this_program_does() {
 #[test]
 fn the_corpus_states_the_fields_one_signature_covers() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut locks = Vec::new();
@@ -173,8 +174,7 @@ fn the_corpus_states_the_fields_one_signature_covers() {
 #[test]
 fn every_signed_corpus_document_says_what_it_signed() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut signed = Vec::new();
@@ -317,8 +317,7 @@ fn every_signature(document: &Document) -> Vec<Signature> {
 #[test]
 fn every_corpus_signature_is_asked_whether_its_document_changed() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut lines = Vec::new();
@@ -442,12 +441,11 @@ fn every_corpus_signature_is_asked_whether_its_document_changed() {
 /// file than either alone. The other six leave out their value and nothing else and stop at a
 /// marker — five of them writing §12.8.3.3.1's string whole into the hole, and `signed_verified.pdf`
 /// signing its own delimiters, which is the third answer and not a failure of the first. Held by
-/// name in both directions; a corpus that is not checked out says so rather than passing.
+/// name in both directions; a corpus that is not checked out fails the test.
 #[test]
 fn every_corpus_signature_says_what_its_range_leaves_out_and_where_it_stops() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut lines = Vec::new();
@@ -665,8 +663,7 @@ fn rankings(name: &str, comparison: &Comparison, level: Modification) -> Vec<Str
 #[test]
 fn every_corpus_signature_is_asked_what_changed_after_it() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut compared = Vec::new();
@@ -761,12 +758,11 @@ fn every_corpus_signature_is_asked_what_changed_after_it() {
 /// used to be computed over slices of the whole file held in memory; this is the check that the
 /// windows add up to the range on every real signature this tree holds — ten dictionaries in
 /// nine documents, two digest algorithms, four constructions — with the answers compared exact
-/// rather than counted. A corpus that is not checked out says so.
+/// rather than counted. A corpus that is not checked out fails the test.
 #[test]
 fn every_corpus_signature_answers_the_same_on_disk() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut compared = 0usize;
     for path in &files {
@@ -823,8 +819,7 @@ fn every_corpus_signature_answers_the_same_on_disk() {
 #[test]
 fn every_corpus_signature_is_asked_whether_it_verifies() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut lines = Vec::new();
@@ -948,8 +943,7 @@ fn every_corpus_signature_is_asked_whether_it_verifies() {
 #[test]
 fn every_corpus_signature_is_asked_whether_it_names_the_certificate_it_used() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut answers = Vec::new();
     for path in &files {
@@ -1012,8 +1006,7 @@ fn every_corpus_signature_is_asked_whether_it_names_the_certificate_it_used() {
 #[test]
 fn every_corpus_signature_is_asked_which_policy_it_was_made_under() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut asked = 0_usize;
     let mut answers = Vec::new();
@@ -1093,9 +1086,11 @@ fn flipped(signature: &Signature) -> Signature {
 /// them. What it cannot do is prove a *positive* verification over bytes this tree chose, because
 /// nobody here holds that signer's private key, which is why the module's fixtures exist too.
 ///
-/// The document is in the machine-local `SafeDocs` crawl (`tools/safedocs`), so this **skips and
-/// says so** where it is not there, exactly as the pdf.js tests above do for their submodule.
+/// The document is in the machine-local `SafeDocs` crawl (`tools/safedocs`), so this test is
+/// ignored by default and, where it is run, fails naming the file if the crawl lacks it.
 #[test]
+#[ignore = "needs the machine-local SafeDocs crawl (corpus-cache/safedocs); run with \
+            --run-ignored where it is present"]
 fn the_crawls_one_ecdsa_signature_verifies_under_its_own_p256_certificate() {
     use pdf_signature::ecdsa::Curve;
     use pdf_signature::signature::Family;
@@ -1103,8 +1098,7 @@ fn the_crawls_one_ecdsa_signature_verifies_under_its_own_p256_certificate() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus-cache/safedocs/cc-main-2021-31/6100/6100006.pdf");
     let Ok(bytes) = std::fs::read(&path) else {
-        println!("skipped: {} is not in this machine's crawl", path.display());
-        return;
+        panic!("{} is not in this machine's crawl", path.display());
     };
     let document = Document::open(bytes).expect("the crawl's ECDSA-signed document opens");
     let file = document.bytes().clone();
@@ -1146,8 +1140,7 @@ fn the_crawls_one_ecdsa_signature_verifies_under_its_own_p256_certificate() {
 #[test]
 fn every_corpus_signature_is_asked_the_third_question_both_ways() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     // 2020-06-01T00:00:00Z. A fixed instant rather than the clock, so the test says the same
     // thing tomorrow: RFC 5280 section 6.1.1 makes the time an input and this is the input.
@@ -1239,8 +1232,7 @@ fn every_corpus_signature_is_asked_the_third_question_both_ways() {
 #[test]
 fn every_corpus_document_is_asked_whether_it_carries_a_security_store() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut opened = 0usize;
     let mut with_store = Vec::new();
@@ -1290,8 +1282,7 @@ fn every_corpus_document_is_asked_whether_it_carries_a_security_store() {
 #[test]
 fn a_signature_with_no_revocation_material_is_never_called_unrevoked() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let at = Instant::from_unix_seconds(1_590_969_600);
     let mut asked = 0usize;
@@ -1342,9 +1333,11 @@ fn a_signature_with_no_revocation_material_is_never_called_unrevoked() {
 /// the coverage and the refusals are checked on every one of them. A document whose later token
 /// did not cover its earlier one would be named by path.
 ///
-/// The files are in the machine-local crawl (`tools/safedocs`), so this **skips and says so**
-/// where they are not there, exactly as the pdf.js tests above do for their submodule.
+/// The files are in the machine-local crawl (`tools/safedocs`), so this test is ignored by default
+/// and, where it is run, fails naming the file if the crawl lacks one.
 #[test]
+#[ignore = "needs the machine-local SafeDocs crawl (corpus-cache); run with --run-ignored where \
+            it is present"]
 fn the_crawls_stacked_document_timestamps_are_ordered_and_none_of_them_is_a_time() {
     use pdf_signature::timestamp::{ChainRefusal, Time, chain};
 
@@ -1363,8 +1356,7 @@ fn the_crawls_stacked_document_timestamps_are_ordered_and_none_of_them_is_a_time
             .join("../../corpus-cache")
             .join(witness);
         let Ok(bytes) = std::fs::read(&path) else {
-            println!("skipped: {witness} is not in this machine's crawl");
-            continue;
+            panic!("{witness} is not in this machine's crawl");
         };
         let Ok(document) = Document::open(bytes) else {
             println!("{witness}: does not open");
@@ -1423,10 +1415,7 @@ fn the_crawls_stacked_document_timestamps_are_ordered_and_none_of_them_is_a_time
             chain.refused
         );
     }
-    if read == 0 {
-        println!("skipped: none of the crawl's timestamp witnesses is on this machine");
-        return;
-    }
+    assert!(read > 0, "none of the crawl's timestamp witnesses opens");
     assert!(
         links >= read,
         "every witness the census named carries at least one document timestamp"
@@ -1456,8 +1445,7 @@ fn every_corpus_signature_timestamp_attribute_is_checked_against_the_signature_i
     use pdf_signature::timestamp::signature_timestamp;
 
     let Some(corpus) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut carried = 0usize;
     for path in corpus {

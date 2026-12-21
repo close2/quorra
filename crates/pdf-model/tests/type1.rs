@@ -80,15 +80,15 @@ fn embeds_type1(path: &Path) -> bool {
 
 /// How many such documents the corpus is known to hold.
 ///
-/// A ratchet in the direction that matters: it may rise, and a fall means either the corpus
-/// shrank or `/FontFile` stopped being recognised.
+/// A census count of the pinned pdf.js checkout, not a value any clause states: a ratchet in the
+/// direction that matters. It may rise, and a fall means either the corpus shrank or `/FontFile`
+/// stopped being recognised; the failure's message prints the count found.
 const KNOWN_DOCUMENTS: usize = 57;
 
 #[test]
 fn an_embedded_type1_program_puts_glyphs_on_the_page() {
     let Some(documents) = documents_embedding_type1() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert!(
         documents.len() >= KNOWN_DOCUMENTS,
@@ -145,8 +145,10 @@ fn a_symbolic_type1_program_draws_what_no_substitute_could() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs/issue11150_reduced.pdf");
     let Ok(bytes) = std::fs::read(&path) else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!(
+            "{} is absent: run `git submodule update --init doc/pdf.js`",
+            path.display()
+        );
     };
     let document = Document::open(bytes).expect("the document opens");
     let page = pdf_model::Pages::new(&document).get(0).expect("page one");
@@ -192,8 +194,10 @@ fn a_cidfont_embedding_a_type1_program_indexes_it_by_cid() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs/issue11740_reduced.pdf");
     let Ok(bytes) = std::fs::read(&path) else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!(
+            "{} is absent: run `git submodule update --init doc/pdf.js`",
+            path.display()
+        );
     };
     let document = Document::open(bytes).expect("the document opens");
     let page = pdf_model::Pages::new(&document).get(0).expect("page one");

@@ -123,6 +123,8 @@ fn scand_reads_back_what_printd_wrote() {
                parts.push(util.scand(n, util.printd(n, d)).getTime() == d.getTime());
            });
            parts.push(util.scand("mm/dd/yyyy", "13/45/2000"));
+           // The 49/50 pivot (below 50 is the 2000s) is this program's choice: the Adobe JavaScript
+           // reference is not held in doc/md, so no cited text derives it (ADR 1578).
            parts.push(util.scand("mm/dd/yy", "01/02/49").getFullYear());
            parts.push(util.scand("mm/dd/yy", "01/02/50").getFullYear());
            event.value = parts.join("|");"#,

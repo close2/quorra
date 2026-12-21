@@ -113,8 +113,7 @@ fn a_document_that_restricts_nothing_is_granted_with_its_own_file() {
 #[test]
 fn a_conversion_obeys_the_level_the_reader_set_for_assembling() {
     let Some(bytes) = restricted_bytes() else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let at = |level| RestrictionPolicy::default().with(Operation::Assemble, level);
 

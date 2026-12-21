@@ -157,8 +157,13 @@ mod tests {
         let point = 0.167_490_973;
         assert!((psi(point) - 0.167_485_249).abs() < 1e-9);
         let (azimuth, distance) = projection.normal_section(point, 2.411_923_377 - 2.411_499_514);
+        // The example prints its inputs to nine places. The azimuth's denominator,
+        // `cos φ0 tan ψ − sin φ0 cos Δλ`, is about 0.000 88 taken between two numbers near 0.167,
+        // and Δλ is about 0.000 42, so a half-unit of the ninth place in φ0, ψ or either longitude
+        // moves α by up to about 1.4e-6 together; 2e-6 holds that and nothing larger. The
+        // distance carries no such cancellation, so it is held to a few units of its ninth place.
         assert!(
-            (azimuth - 0.450_640_866).abs() < 1e-5 && (distance - 0.000_959_566).abs() < 2e-9,
+            (azimuth - 0.450_640_866).abs() < 2e-6 && (distance - 0.000_959_566).abs() < 2e-9,
             "{azimuth}, {distance}"
         );
         // Off the meridian, where `sin α` is well away from zero, the section's quotient; and on

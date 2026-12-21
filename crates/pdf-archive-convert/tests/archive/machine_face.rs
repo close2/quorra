@@ -74,6 +74,11 @@ fn drawn_a(bytes: &[u8]) -> (Option<Vec<pdf_render::PathCommand>>, bool) {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a machine face for one of NAMED, which CI installs on Linux only \
+              (fonts-dejavu-core)"
+)]
 fn the_machines_face_the_viewer_drew_is_embedded_where_the_profile_withholds_its_loss() {
     let mut converted = 0;
     for (subtype, base_font) in NAMED {
@@ -122,11 +127,22 @@ fn the_machines_face_the_viewer_drew_is_embedded_where_the_profile_withholds_its
             converted += 1;
         }
     }
+    assert!(
+        converted > 0,
+        "this machine draws none of NAMED from a face of its own, so nothing was judged: install \
+         fonts-dejavu-core"
+    );
     eprintln!("{converted} conversions embedded a face of this machine's");
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a machine face for one of NAMED, which CI installs on Linux only \
+              (fonts-dejavu-core)"
+)]
 fn where_the_profile_authorises_the_loss_the_shipped_face_goes_in_and_names_it() {
+    let mut judged = 0;
     for (subtype, base_font) in NAMED {
         let source = a_font_named(subtype, base_font);
         if !drawn_from_a_machine_face(&source) {
@@ -147,7 +163,13 @@ fn where_the_profile_authorises_the_loss_the_shipped_face_goes_in_and_names_it()
             "{subtype} {base_font}: {}",
             font.losses.words()
         );
+        judged += 1;
     }
+    assert!(
+        judged > 0,
+        "this machine draws none of NAMED from a face of its own, so nothing was judged: install \
+         fonts-dejavu-core"
+    );
 }
 
 /// ADR 2789, R09: a font the viewer draws from a machine's CFF face fitted to narrower widths —
@@ -161,14 +183,16 @@ fn where_the_profile_authorises_the_loss_the_shipped_face_goes_in_and_names_it()
 /// loss embeds the face unmodified (ADR 2770), whose `A` is wider than the window's by more than
 /// the unit.
 #[test]
+#[ignore = "needs NimbusSans-Regular (fonts-urw-base35), a CFF face CI does not install; run with \
+            --run-ignored where it is installed"]
 fn a_machines_cff_face_fitted_horizontally_is_embedded_with_its_fitting() {
     let within = 1.0 / 1000.0 + f32::EPSILON;
     for subtype in ["TrueType", "Type1"] {
         let source = a_font_named_at(subtype, "NimbusSans-Regular", "600");
-        if !drawn_from_a_machine_face(&source) {
-            eprintln!("{subtype}: this machine has no NimbusSans-Regular, so nothing to embed");
-            continue;
-        }
+        assert!(
+            drawn_from_a_machine_face(&source),
+            "{subtype}: this machine has no NimbusSans-Regular, so nothing to embed"
+        );
         let stretch = drawn_fitted(&source);
         for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
             let (report, output) = convert(&source, target, Authorisations::default());
@@ -252,6 +276,11 @@ fn a_outline(bytes: &[u8]) -> pdf_render::Path {
 /// nothing (`super::empty`, A48); the proof holds that glyph to the window's nothing rather than to
 /// a glyph of the shipped face's, which the code has none of.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a machine face for one of NAMED, which CI installs on Linux only \
+              (fonts-dejavu-core)"
+)]
 fn a_code_on_notdef_drawn_from_a_machines_face_is_given_an_empty_glyph() {
     let line_feed = pdf_font::Code::single_byte(b'\n');
     let mut converted = 0;
@@ -322,5 +351,10 @@ fn a_code_on_notdef_drawn_from_a_machines_face_is_given_an_empty_glyph() {
             converted += 1;
         }
     }
+    assert!(
+        converted > 0,
+        "this machine draws none of the fixtures from a face of its own, so nothing was judged: \
+         install fonts-dejavu-core"
+    );
     eprintln!("{converted} conversions gave the line feed an empty glyph");
 }

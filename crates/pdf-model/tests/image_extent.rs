@@ -147,6 +147,9 @@ fn an_image_whose_stream_holds_its_grid_draws_it_in_silence() {
 
 /// A row short leaves that row unpainted rather than black, and reports the shortfall.
 ///
+/// §7.3.8.2 says only that an error occurs when the data is short; leaving the missing rows
+/// unpainted is this program's choice of recovery for a malformed image (ADR 5877).
+///
 /// The discriminator is the *colour* of the missing row: read as zero samples it is black, which
 /// is what a `DeviceGray` image's absent bytes used to draw, and left unpainted it is the page.
 #[test]
@@ -177,6 +180,9 @@ fn an_image_a_row_short_leaves_that_row_unpainted_and_reports_it() {
 }
 
 /// Half a row is half a row: the samples that arrived are drawn and the rest are not.
+///
+/// Drawing the whole samples that arrived is this program's recovery choice: §7.3.8.2 names the
+/// short data an error and defines no drawing for it (ADR 5877).
 ///
 /// The bound is on *whole* samples — a sample whose last bits are past the end of the data was
 /// never written — which is what keeps a partial byte from becoming a colour.

@@ -390,6 +390,10 @@ mod tests {
 
     /// A base that is not an absolute URI resolves nothing, and says so by answering the
     /// reference unchanged rather than gluing two relative strings together.
+    ///
+    /// What to do with such a `/Base` is this program's choice: Table 211's `/Base` entry says
+    /// only that partial URIs are read relative to it, and RFC 3986 section 5.2.1 requires an
+    /// absolute base without saying what a processor does with one that is not.
     #[test]
     fn a_base_without_a_scheme_is_not_a_base() {
         assert_eq!(resolve("example.com/", "page.html"), "page.html");

@@ -31,8 +31,7 @@ fn corpus() -> Option<Vec<PathBuf>> {
 #[test]
 fn a_links_region_is_found_and_its_destination_resolves() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut documents = 0usize;

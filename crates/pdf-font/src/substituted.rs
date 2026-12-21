@@ -588,14 +588,11 @@ mod substitute_face_tests {
         );
         let font = LoadedFont::load(&document, &dict, "F1").expect("a standard-14 name loads");
         let latin = font.glyph_index(Code::single_byte(65));
-        let cyrillic = font.glyph_index(Code::single_byte(66));
+        // Whether the Cyrillic code draws is this machine's fact, so it is not asserted; the
+        // superset rule is that, whichever face answered, the Latin code is still drawn.
         assert!(
             latin.is_some(),
             "the Latin code the compiled-in face draws may not be lost to a wider face"
-        );
-        assert!(
-            cyrillic.is_none() || latin.is_some(),
-            "a face is taken only where its table is a superset of the one in hand"
         );
     }
 

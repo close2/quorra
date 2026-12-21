@@ -144,8 +144,7 @@ fn every_tracked_first_page_drawn_ahead_in_strips_is_the_page_drawn_whole_at_its
         );
     }
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut in_strips = 0_usize;
     let mut one_surface = 0_usize;

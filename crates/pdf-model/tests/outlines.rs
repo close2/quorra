@@ -5,6 +5,12 @@
 //! can be checked against itself. That is the habit LZW stream lengths and a byte-swapped
 //! `indexToLocFormat` taught this project, applied one level up: **what does this file already
 //! say about itself, and does it agree?**
+//!
+//! **The counts asserted here are census counts, not derived values**: they are what this reader
+//! finds in the pdf.js checkout the tree pins, and no clause states them. They are change
+//! detectors, as `raster_golden.rs`'s pins are: a count that moves is a question about the reader
+//! or the corpus, answered by reading the documents named in the failure. They are recounted by
+//! `cargo nextest run -p pdf-model --test outlines` after the submodule moves.
 
 use std::path::{Path, PathBuf};
 
@@ -32,8 +38,7 @@ fn corpus() -> Option<Vec<PathBuf>> {
 #[test]
 fn a_document_with_an_outline_produces_its_items() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut stating = 0usize;
@@ -135,8 +140,7 @@ fn count(
 #[test]
 fn a_stated_count_agrees_with_the_count_the_clause_defines() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut compared = 0usize;

@@ -153,8 +153,7 @@ fn every_jbig2_coding_mode_decodes_to_the_same_image() {
         panic!("the sandboxed image decoder is not available: {error}");
     }
     let Some(documents) = documents() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     // Each document on a thread of its own rather than as an item of the pool's `par_iter`: a pool

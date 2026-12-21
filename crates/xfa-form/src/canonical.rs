@@ -379,6 +379,8 @@ mod tests {
         ] {
             assert!(is_date(date), "{date}");
         }
+        // "2003-02-29" is refused as this program's choice: page 1045 gives DD as "01-31" and
+        // states no per-month limit, so a day the Gregorian month lacks is read as no date.
         for not in ["1997-7-16", "1997-13", "2003-02-29", "97", "1997/07/16", ""] {
             assert!(!is_date(not), "{not}");
         }
@@ -412,6 +414,9 @@ mod tests {
         ] {
             assert!(is_number(literal), "{literal}");
         }
+        // "." and "1e" are refused as this program's reading, not the page's: the two printed
+        // grammars do not survive the conversion to text, so only the examples decide, and none
+        // is a lone point or a bare exponent (see `is_number`).
         for not in [".", "", "1,234", "1e", "deux", "NaN"] {
             assert!(!is_number(not), "{not}");
         }

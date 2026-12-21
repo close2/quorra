@@ -32,8 +32,8 @@ fn corpus_bytes(name: &str) -> Option<Vec<u8>> {
 
 /// Opens a corpus document with a fragment identifier, into an 800 × 1000 viewport.
 ///
-/// `None` where the corpus is not checked out, which every test here says out loud rather than
-/// passing in silence.
+/// `None` where the corpus is not checked out, which every test here turns into a failure rather
+/// than passing in silence.
 fn opened(name: &str, fragment: &str) -> Option<(Viewer, Vec<Event>)> {
     let bytes = corpus_bytes(name)?;
     let mut viewer = Viewer::new(800, 1000, 1.0);
@@ -119,8 +119,7 @@ fn geometry(viewer: &Viewer, index: usize) -> viewer_core::PageGeometry {
 #[test]
 fn a_fragment_opens_the_page_it_names() {
     let Some((viewer, _)) = opened("vertical.pdf", "page=3") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&viewer), 2, "the third page, one-based in the URI");
 }
@@ -130,8 +129,7 @@ fn a_fragment_opens_the_page_it_names() {
 #[test]
 fn a_page_the_document_does_not_have_is_named_rather_than_guessed() {
     let Some((viewer, events)) = opened("vertical.pdf", "page=99") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&viewer), 0);
     let notes = notes(&events);
@@ -153,8 +151,7 @@ fn a_page_the_document_does_not_have_is_named_rather_than_guessed() {
 #[test]
 fn a_malformed_page_number_opens_at_page_one_and_is_named() {
     let Some((viewer, events)) = opened("vertical.pdf", "page=12pt") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&viewer), 0, "the malformed page number moved nothing");
     let notes = notes(&events);
@@ -175,8 +172,7 @@ fn a_malformed_page_number_opens_at_page_one_and_is_named() {
 #[test]
 fn a_named_destination_opens_the_page_the_document_files_it_under() {
     let Some((viewer, events)) = opened("vertical.pdf", "nameddest=page.2") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&viewer), 1);
     assert_eq!(notes(&events), Vec::<String>::new(), "nothing to report");
@@ -186,8 +182,7 @@ fn a_named_destination_opens_the_page_the_document_files_it_under() {
 #[test]
 fn a_destination_the_document_does_not_define_is_named() {
     let Some((viewer, events)) = opened("vertical.pdf", "nameddest=page.9") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&viewer), 0);
     let notes = notes(&events);
@@ -211,8 +206,7 @@ fn a_comment_is_looked_for_on_the_page_chosen_before_it() {
     let Some((mut after, events)) =
         opened("file_pdfjs_test.pdf", &format!("page=5&comment={NAME}"))
     else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&after), 4);
     // Settled first: `Query::Focus` answers with the annotation's rectangle *on the screen*, so
@@ -245,8 +239,7 @@ fn a_comment_is_looked_for_on_the_page_chosen_before_it() {
 #[test]
 fn a_zoom_is_a_percentage_and_a_view_is_a_factor() {
     let Some((mut percent, events)) = opened("vertical.pdf", "zoom=200") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     settle(&mut percent, &events);
     assert!(
@@ -274,8 +267,7 @@ fn a_zoom_is_a_percentage_and_a_view_is_a_factor() {
 fn a_zoom_beyond_the_readers_range_lands_on_the_bound_and_is_named() {
     for (fragment, percent, scale) in [("zoom=10000", "10000%", 64.0), ("zoom=1", "1%", 0.02)] {
         let Some((mut viewer, events)) = opened("vertical.pdf", fragment) else {
-            eprintln!("skipped: doc/pdf.js is not checked out");
-            return;
+            panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
         };
         let notes = notes(&events);
         assert!(
@@ -307,8 +299,7 @@ fn a_zoom_beyond_the_readers_range_lands_on_the_bound_and_is_named() {
 #[test]
 fn a_view_rectangle_is_measured_from_the_top_left_corner_of_the_page() {
     let Some((mut viewer, events)) = opened("vertical.pdf", "viewrect=0,0,124.7,160.5") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     settle(&mut viewer, &events);
     let geometry = geometry(&viewer, 0);
@@ -334,8 +325,7 @@ fn a_view_rectangle_is_measured_from_the_top_left_corner_of_the_page() {
 #[test]
 fn a_parameter_this_program_cannot_read_is_named_and_the_others_still_run() {
     let Some((viewer, events)) = opened("vertical.pdf", "pagemode=bookmarks&page=2") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(
         page(&viewer),
@@ -367,8 +357,7 @@ fn a_parameter_this_program_cannot_read_is_named_and_the_others_still_run() {
 #[test]
 fn a_highlighted_rectangle_is_measured_from_the_page_corner_and_crosses_as_a_quadrilateral() {
     let Some((mut viewer, events)) = opened("vertical.pdf", "highlight=10,60,20,80") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     settle(&mut viewer, &events);
     let geometry = geometry(&viewer, 0);
@@ -499,8 +488,7 @@ fn on_a_rotated_page_the_corner_is_default_user_spaces() {
 #[test]
 fn a_highlighted_rectangle_belongs_to_the_page_it_was_named_on() {
     let Some((mut viewer, events)) = opened("vertical.pdf", "page=2&highlight=10,60,20,80") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     settle(&mut viewer, &events);
     assert_eq!(page(&viewer), 1, "the second page, one-based in the URI");
@@ -539,8 +527,7 @@ fn a_highlighted_rectangle_belongs_to_the_page_it_was_named_on() {
 #[test]
 fn the_fdf_a_fragment_names_is_asked_for_and_imported() {
     let Some((mut viewer, events)) = opened("form_two_pages.pdf", "fdf=answers.fdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let asked: Vec<(viewer_core::Purpose, String)> = events
         .iter()
@@ -605,8 +592,7 @@ fn value_of(viewer: &Viewer, field: &str) -> String {
 #[test]
 fn an_xfdf_a_fragment_names_is_asked_for_like_an_fdf() {
     let Some((_, events)) = opened("form_two_pages.pdf", "fdf=answers.xfdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert!(
         events.iter().any(|event| matches!(
@@ -630,8 +616,7 @@ fn an_xfdf_a_fragment_names_is_asked_for_like_an_fdf() {
 #[test]
 fn the_xfdf_a_fragment_names_is_imported_like_an_fdf() {
     let Some((mut viewer, _)) = opened("form_two_pages.pdf", "fdf=answers.xfdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_ne!(value_of(&viewer, "Text1"), "Grace Hopper");
     let xfdf: &[u8] = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -660,8 +645,7 @@ fn the_xfdf_a_fragment_names_is_imported_like_an_fdf() {
 #[test]
 fn a_format_neither_clause_names_is_declined_by_name() {
     let Some((_, events)) = opened("form_two_pages.pdf", "fdf=answers.xml") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert!(
         !events
@@ -701,8 +685,7 @@ fn a_format_neither_clause_names_is_declined_by_name() {
 #[test]
 fn an_embedded_file_the_fragment_names_comes_out_of_the_document() {
     let Some((_, events)) = opened("attachment.pdf", "ef=foo.txt") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let extracted: Vec<_> = events
         .iter()
@@ -765,8 +748,7 @@ fn an_embedded_file_carries_the_parameters_after_it() {
         "issue17056.pdf",
         "ef=destination-doc.pdf&page=3&search=%22the%22",
     ) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&viewer), 0, "page three was never applied");
     let notes = notes(&events);
@@ -842,8 +824,7 @@ fn an_embedded_file_carries_the_parameters_after_it() {
 fn a_parameter_no_table_defines_and_an_identifier_that_matches_nothing_are_both_named() {
     let Some((viewer, events)) = opened("vertical.pdf", "page=2&pagemode=bookmarks&structelem=x")
     else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     assert_eq!(page(&viewer), 0, "the annex sends structelem to page one");
     let notes = notes(&events);
@@ -861,8 +842,7 @@ fn a_parameter_no_table_defines_and_an_identifier_that_matches_nothing_are_both_
 #[test]
 fn no_fragment_changes_nothing() {
     let Some(bytes) = corpus_bytes("vertical.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<Event> = viewer

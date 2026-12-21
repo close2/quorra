@@ -12,6 +12,12 @@
 //!   and `pdfjs_wikipedia.pdf` links to 27 `cite_note-…` anchors while its own table defines
 //!   `cite_ref-…`. A named destination that resolves to nothing is a fact about the file, and
 //!   the point of measuring is being able to say which files.
+//!
+//! **The counts asserted here are census counts, not derived values**: they are what this reader
+//! finds in the pdf.js checkout the tree pins, and no clause states them. They are change
+//! detectors, as `raster_golden.rs`'s pins are: a count that moves is a question about the reader
+//! or the corpus, answered by reading the documents named in the failure. They are recounted by
+//! `cargo nextest run -p pdf-model --test destinations` after the submodule moves.
 
 use std::path::{Path, PathBuf};
 
@@ -40,8 +46,7 @@ fn corpus() -> Option<Vec<PathBuf>> {
 #[test]
 fn an_open_action_that_states_a_destination_names_a_page() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut stated = 0usize;
@@ -106,8 +111,7 @@ fn an_open_action_that_states_a_destination_names_a_page() {
 #[test]
 fn a_named_destination_resolves_when_its_document_defines_it() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut named = 0usize;
@@ -252,8 +256,7 @@ fn named_destinations(document: &Document, pages: &Pages<'_>) -> Vec<Object> {
 #[test]
 fn a_local_destination_names_its_page_by_reference() {
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let mut numbered = Vec::new();

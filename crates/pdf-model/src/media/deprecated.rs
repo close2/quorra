@@ -803,6 +803,10 @@ mod tests {
     /// [0 1] Table 295's lower-left. The action's `/Volume` overrides the activation's (§12.6.4.10).
     /// Table 306's `/Rotate` 90 is one clockwise quarter turn (ADR 3817); what it cannot honour —
     /// `/Rate` — is still said.
+    ///
+    /// Measuring `/FWPosition`'s vertical number down from the screen's top edge, so that [0 1]
+    /// is the lower left, is this program's choice: Table 307 gives "relative horizontal and
+    /// vertical position" and states no vertical origin.
     #[test]
     fn a_movie_shown_here_is_told_table_307() {
         let doc = document(&[

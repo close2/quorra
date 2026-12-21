@@ -379,8 +379,7 @@ fn table_22s_bit_12_limits_a_print_that_bit_3_let_through() {
 
     let off = RestrictionPolicy::default();
     let Some(mut viewer) = restricted(off) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     // Every level off: the document withholds both and this reader obeys neither.
     let events = sent(&mut viewer, Command::Print(Printing::Start(a4())));
@@ -430,8 +429,7 @@ fn asking_about_the_fidelity_starts_a_job_either_way() {
     let policy =
         RestrictionPolicy::default().with(Operation::PrintFaithfully, RestrictionLevel::Ask);
     let Some(mut viewer) = restricted(policy) else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let events = sent(&mut viewer, Command::Print(Printing::Start(a4())));
     assert_eq!(about(&events, Operation::PrintFaithfully), ["asking"]);

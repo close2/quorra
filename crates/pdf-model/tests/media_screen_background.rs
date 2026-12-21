@@ -96,7 +96,8 @@ fn the_background_is_painted_over_the_rectangle_while_the_sound_plays() {
     assert_eq!(
         centre(0, Purpose::View, Some(Background::default()))[..3],
         [0, 0, 0],
-        "the stated default, opaque black"
+        "opaque black, this program's choice where Table 294's /B says the default is \
+         implementation-defined"
     );
     // Table 167's Print flag (bit 3) puts the annotation on the sheet, and the sound does not.
     assert_eq!(centre(4, Purpose::Print, Some(red(1.0)))[..3], [0, 255, 0]);

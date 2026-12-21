@@ -91,12 +91,8 @@ fn the_same_eight_spellings_agree_where_the_stated_length_is_the_right_one() {
 /// Renders one copy of the file and asserts its eight images are one picture.
 fn eight_pictures_agree(relative: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-    let Ok(bytes) = std::fs::read(&path) else {
-        // A missing submodule is a skip; a present one that lacks this file is not, and the
-        // corpus gate would have said so first.
-        println!("skipped: {} is not checked out", path.display());
-        return;
-    };
+    let bytes = std::fs::read(&path)
+        .expect("the witness is absent: run `git submodule update --init doc/corpora`");
 
     let document = Document::open(bytes).expect("the document opens");
     let page = pdf_model::Pages::new(&document).get(0).expect("page one");

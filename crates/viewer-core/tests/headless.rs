@@ -527,8 +527,7 @@ fn an_encrypted_document_asks_for_a_password_and_opens_with_it() {
     // prompt is an event rather than a failure — a document that wants a password is not one we
     // cannot read.
     let Some(bytes) = corpus_bytes("issue6010_1.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<_> = viewer
@@ -1308,8 +1307,7 @@ fn a_click_on_a_link_shows_the_page_it_names() {
     // §12.5.6.5's link, §12.5.2's coordinate space and §12.3.2's destination, end to end from a
     // point in a window. `basicapi.pdf`'s first page carries a link into its third.
     let Some(bytes) = corpus_bytes("basicapi.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -1362,8 +1360,7 @@ fn a_press_dragged_off_a_link_does_not_activate_it() {
     // The clause states no rule for this — §12.5.5 describes appearances, not activation — so it
     // is a choice, and it is the one every pointing interface makes.
     let Some(bytes) = corpus_bytes("basicapi.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -1404,8 +1401,7 @@ fn a_uri_is_handed_over_rather_than_opened() {
     // §12.6.4.8. The string is one the *document* controls, and handing it to a browser is a
     // decision about this machine — so it leaves as an event and the host decides.
     let Some(bytes) = corpus_bytes("TAMReview.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -1466,8 +1462,7 @@ fn a_document_says_what_it_carries_when_it_is_asked() {
     // *file*, and a person deciding whether to trust what they are looking at needs them before
     // any page is drawn. That is why they arrive with no page number.
     let Some(bytes) = corpus_bytes("attachment.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let opening: Vec<String> = viewer
@@ -1526,8 +1521,7 @@ fn a_document_says_what_it_carries_when_it_is_asked() {
 #[test]
 fn what_a_signature_covers_is_said_when_the_document_is_asked_and_not_when_it_opens() {
     let Some(bytes) = corpus_bytes("signed_verified.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let opening: Vec<String> = viewer
@@ -2123,8 +2117,7 @@ fn a_drag_across_a_line_selects_what_it_crossed() {
 #[test]
 fn a_press_over_an_annotation_still_anchors_a_selection() {
     let Some(bytes) = corpus_bytes("annotation-tx.pdf") else {
-        println!("the pdf.js submodule is not checked out; skipping");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<Event> = viewer
@@ -2182,8 +2175,7 @@ fn a_press_over_an_annotation_still_anchors_a_selection() {
 #[test]
 fn the_tab_key_walks_the_pages_annotations() {
     let Some(bytes) = corpus_bytes("160F-2019.pdf") else {
-        println!("the pdf.js submodule is not checked out; skipping");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<_> = viewer
@@ -2322,8 +2314,7 @@ fn selecting_everything_is_the_readback_and_clearing_it_is_nothing() {
 #[test]
 fn the_text_under_a_point_is_where_the_selection_draws_it() {
     let Some(bytes) = corpus_bytes("basicapi.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<_> = viewer
@@ -2399,8 +2390,7 @@ fn a_field_is_typed_into_undone_and_redone() {
     // is never touched — `CLAUDE.md`'s rule 1 — so what happens is an entry in a log beside it,
     // and undo is that log's cursor moving rather than an inverse being applied.
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<_> = viewer
@@ -2477,8 +2467,7 @@ fn a_field_is_typed_into_undone_and_redone() {
 #[test]
 fn a_save_takes_the_unsaved_mark_off_and_an_edit_puts_it_back() {
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -2555,8 +2544,7 @@ fn a_save_takes_the_unsaved_mark_off_and_an_edit_puts_it_back() {
 #[test]
 fn a_caret_says_where_the_next_character_goes() {
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -2660,8 +2648,7 @@ fn a_caret_says_where_the_next_character_goes() {
 #[test]
 fn a_point_inside_a_value_names_the_byte_it_is_nearest() {
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -2772,8 +2759,7 @@ fn a_point_inside_a_value_names_the_byte_it_is_nearest() {
 #[test]
 fn a_visible_pages_list_mode_keeps_the_groups_the_page_reaches() {
     let Some(bytes) = corpus_bytes("visibility_expressions.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -3532,8 +3518,7 @@ fn text_beside_a_layer_that_is_off() -> Vec<u8> {
 #[test]
 fn a_press_on_a_widget_draws_the_page_again() {
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<_> = viewer
@@ -3608,8 +3593,7 @@ fn a_press_on_a_widget_draws_the_page_again() {
 #[test]
 fn a_move_while_the_button_is_held_keeps_the_down_appearance() {
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -3886,8 +3870,7 @@ fn a_click_finds_the_field_it_landed_on() {
     // user space and §12.7.4.2 gives its field a name, and this is the two together from a point
     // in a window.
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -3946,8 +3929,7 @@ fn a_click_finds_the_field_it_landed_on() {
 #[test]
 fn a_field_stating_no_format_displays_its_characters() {
     let Some(bytes) = corpus_bytes("issue17492.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -3975,8 +3957,7 @@ fn a_field_stating_no_format_displays_its_characters() {
 #[test]
 fn a_page_states_its_whole_form_as_controls_a_host_can_build() {
     let Some(bytes) = corpus_bytes("issue17492.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -4103,8 +4084,7 @@ fn a_page_states_its_whole_form_as_controls_a_host_can_build() {
 #[test]
 fn a_password_fields_value_says_that_it_is_not_the_fields_characters() {
     let Some(bytes) = corpus_bytes("issue19389.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -4170,8 +4150,7 @@ fn a_password_fields_value_says_that_it_is_not_the_fields_characters() {
 #[test]
 fn a_host_can_check_a_box_with_the_name_the_page_gave_it() {
     let Some(bytes) = corpus_bytes("issue17492.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<_> = viewer
@@ -4262,8 +4241,7 @@ fn a_host_can_check_a_box_with_the_name_the_page_gave_it() {
 #[test]
 fn a_host_can_select_several_items_of_a_list_box_and_save_them() {
     let Some(bytes) = corpus_bytes("issue17492.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let _events: Vec<_> = viewer
@@ -4382,8 +4360,7 @@ fn named(fields: &[viewer_core::FormField]) -> Vec<String> {
 #[test]
 fn a_field_states_the_name_a_user_interface_is_to_show() {
     let Some(bytes) = corpus_bytes("issue17492.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -4423,8 +4400,7 @@ fn a_saved_document_carries_the_edit_and_the_file_under_it() {
     // out of the *saved* bytes, read by a viewer that has never seen the edit — and the original
     // file is still there underneath, which is the clause's whole point.
     let Some(bytes) = corpus_bytes("form_two_pages.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -4656,8 +4632,7 @@ fn a_tagged_page_answers_with_its_structure_and_an_untagged_one_says_so() {
     // corpus's 974 are untagged, and "this page says nothing about its own structure" is an
     // answer §14.7 leaves a producer free to give.
     let Some(bytes) = corpus_bytes("basicapi.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut plain = Viewer::new(800, 1000, 1.0);
     plain
@@ -6727,8 +6702,7 @@ fn an_outline_item_goes_to_the_page_its_destination_names() {
 #[test]
 fn an_outline_item_whose_action_is_a_uri_hands_it_over() {
     let Some(bytes) = corpus_bytes("issue3214.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -6816,8 +6790,7 @@ fn page_objects(document: &pdf_syntax::Document) -> Vec<pdf_syntax::ObjectId> {
 #[test]
 fn an_embedded_file_comes_out_of_the_document() {
     let Some(bytes) = corpus_bytes("attachment.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -6891,8 +6864,7 @@ fn an_embedded_file_comes_out_of_the_document() {
 #[test]
 fn a_click_on_a_file_attachment_annotation_extracts_its_file() {
     let Some(bytes) = corpus_bytes("annotation-fileattachment.pdf") else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
@@ -9286,8 +9258,7 @@ fn red(raster: &pdf_render::Raster) -> usize {
 #[test]
 fn a_host_can_ask_for_the_page_without_the_widgets_it_draws_itself() {
     let Some(bytes) = corpus_bytes("160F-2019.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<_> = viewer
@@ -9442,8 +9413,7 @@ fn a_search_reads_the_document_one_page_at_a_time_and_lands_on_the_first_occurre
 #[test]
 fn an_arabic_word_shown_in_display_order_is_found_as_it_is_typed() {
     let Some(bytes) = corpus_bytes("ArabicCIDTrueType.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<Event> = viewer
@@ -10455,8 +10425,7 @@ fn a_link_is_hit_where_the_column_has_moved_the_page_to() {
     use pdf_model::viewer_preferences::PageLayout;
 
     let Some(bytes) = corpus_bytes("basicapi.pdf") else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let mut viewer = Viewer::new(800, 1000, 1.0);
     let events: Vec<Event> = viewer

@@ -607,7 +607,9 @@ mod tests {
     #[test]
     fn a_bearing_the_metrics_array_stops_short_of_is_read_as_0() {
         // Two long metrics, then one bearing where a glyph count of four asks for two: glyph 3's
-        // bearing is past the table's end, which `skrifa` reads as 0 (`doc/adr/3237`).
+        // bearing is past the table's end. The Manual defines no value for it, so 0 is this
+        // program's choice, kept equal to what `skrifa` draws the glyph by so that a restated
+        // table states what the window showed (`doc/adr/3237`).
         let mut hhea = [0_u8; 36];
         hhea[34..36].copy_from_slice(&2_u16.to_be_bytes());
         let mut hmtx = Vec::new();

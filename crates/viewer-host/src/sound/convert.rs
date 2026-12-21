@@ -544,6 +544,9 @@ mod tests {
     /// "combine channels": a stereo frame on a mono device is the mean of its two samples,
     /// `(0.5 + −0.25) / 2 = 0.125`, and the wrong answers excluded are the left channel alone and
     /// the sum.
+    ///
+    /// The mean is this program's choice (ADR 3301): §13.3 says to combine channels and states no
+    /// weights.
     #[test]
     fn stereo_on_a_mono_device_is_the_mean_of_left_and_right() {
         let out = converted(8000, 2, 0, &[top(0.5), top(-0.25)], device(8000, 1), 64);
@@ -552,6 +555,9 @@ mod tests {
 
     /// Four channels on a stereo device: channel `c` lands on `c mod 2`, so the device's left is
     /// `(c0 + c2) / 2 = (0.5 + 0.25) / 2` and its right `(c1 + c3) / 2 = (−0.5 + 0) / 2`.
+    ///
+    /// Placing channel c on c mod m is this program's choice (ADR 3301): Table 305's /C is a
+    /// count and names no positions.
     #[test]
     fn four_channels_on_two_combine_by_their_place_modulo_two() {
         let frame = [top(0.5), top(-0.5), top(0.25), 0];
@@ -561,6 +567,9 @@ mod tests {
 
     /// A mono sound sounds on every channel of the device: device channel `d` repeats the sound's
     /// `d mod 1`; the wrong answer excluded is a silent right channel.
+    ///
+    /// Repeating the channel on every device channel is this program's choice (ADR 3301); §13.3
+    /// defines no up-mix.
     #[test]
     fn mono_on_a_stereo_device_sounds_on_both() {
         let out = converted(8000, 1, 0, &[top(0.5), top(-0.5)], device(8000, 2), 64);
@@ -569,6 +578,8 @@ mod tests {
 
     /// Raised from 8000 Hz to 16,000: twice the frames, each odd one halfway between its
     /// neighbours, and the last held past the end — `[0, 0.25, 0.5, 0.5]`.
+    ///
+    /// The straight line is this program's choice (ADR 3301): §13.3 names no interpolation.
     #[test]
     fn a_faster_device_draws_a_straight_line_between_frames() {
         let out = converted(8000, 1, 0, &[0, top(0.5)], device(16_000, 1), 64);
@@ -593,6 +604,9 @@ mod tests {
     /// "downsample rates": halved, each output frame is the mean of the two it covers —
     /// `(0.5 + 0.25) / 2` and `(−0.5 + 0) / 2`; the wrong answer excluded is every other frame
     /// kept, `[0.5, −0.5]`.
+    ///
+    /// The box-filter mean is this program's choice (ADR 3301): §13.3 says to downsample and
+    /// names no filter.
     #[test]
     fn a_slower_device_averages_the_frames_each_output_frame_covers() {
         let input = [top(0.5), top(0.25), top(-0.5), 0];
@@ -602,6 +616,9 @@ mod tests {
 
     /// Three frames to two (a rate ratio of 3 : 2): output frame 0 covers input `[0, 1)`, frame
     /// 1 covers `[1, 3)` — `⌊1·3/2⌋ = 1`, `⌊2·3/2⌋ = 3` — so `[0.5, (0.25 + −0.25) / 2]`.
+    ///
+    /// The floor-of-ratio frame boundaries are this program's choice (ADR 3301); §13.3 names no
+    /// resampler.
     #[test]
     fn an_uneven_ratio_covers_whole_frames_by_exact_positions() {
         let input = [top(0.5), top(0.25), top(-0.25)];

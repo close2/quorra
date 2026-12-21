@@ -148,8 +148,7 @@ fn a_document_with_no_threads_answers_with_an_empty_list() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf"),
     );
     let Ok(bytes) = bytes else {
-        println!("skipped: the doc/specs submodule is not checked out");
-        return;
+        panic!("doc/specs is absent: run `git submodule update --init --checkout doc/specs`");
     };
     let opened = viewer
         .handle(Command::Open {

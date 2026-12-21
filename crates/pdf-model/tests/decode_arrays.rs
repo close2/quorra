@@ -308,19 +308,16 @@ fn an_indexed_images_default_decode_passes_every_index_through_unchanged() {
 /// not fail on it: the page is text-heavy, the references disagree among themselves about the
 /// text, and the verdict is `ambiguous` either way — our distance from them fell from a mean
 /// of 17.36 to 5.02 and no ratchet watches a page in that class.
-///
-/// `None` means one thing: the corpus submodule is not checked out.
 #[test]
 fn a_decode_array_on_a_jpeg_is_applied_to_its_channels() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs");
-    if !root.is_dir() {
-        println!("skipped: the pdf.js corpus submodule is not checked out");
-        return;
-    }
     let path = root.join("issue7406.pdf");
-    let Ok(bytes) = std::fs::read(&path) else {
-        panic!("the corpus is present but {} is missing", path.display());
-    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/pdf.js`",
+            path.display()
+        )
+    });
     let document = Document::open(bytes).expect("issue7406.pdf opens");
     let page = pdf_model::Pages::new(&document).get(0).expect("page one");
     let interpretation = pdf_model::interpret(&document, &page);

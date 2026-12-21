@@ -2455,11 +2455,16 @@ mod tests {
     /// bold by ADR 1441's rule: a stem of 140 thousandths is Helvetica-Bold's, and the face chosen
     /// states a weight class of 600 or more.
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "needs a bold sans-serif face, which CI installs on Linux only (fonts-dejavu-core)"
+    )]
     fn a_stem_as_thick_as_a_bold_ones_is_drawn_in_a_bold_face() {
-        if !machine_offers(Family::SansSerif, |face| face.weight >= 600) {
-            println!("skipped: this machine offers no bold face of the sans-serif preference list");
-            return;
-        }
+        assert!(
+            machine_offers(Family::SansSerif, |face| face.weight >= 600),
+            "this machine offers no bold face of the sans-serif preference list: install \
+             fonts-dejavu-core"
+        );
         let face = chosen("/Flags 32 /ItalicAngle 0 /StemV 140").expect("an sfnt face");
         assert!(face.weight >= 600, "{face:?}");
         let face = chosen("/Flags 32 /ItalicAngle 0 /StemV 80").expect("an sfnt face");
@@ -2469,13 +2474,14 @@ mod tests {
     /// `/ItalicAngle` other than zero asks for a sloped face: Table 120, "[t]he value shall be
     /// negative for fonts that slope to the right, as almost all italic fonts do".
     #[test]
+    #[ignore = "needs a sloped sans-serif face (fonts-dejavu-extra); run with --run-ignored \
+                where it is installed"]
     fn an_italic_angle_is_drawn_in_a_sloped_face() {
-        if !machine_offers(Family::SansSerif, |face| face.italic) {
-            println!(
-                "skipped: this machine offers no sloped face of the sans-serif preference list"
-            );
-            return;
-        }
+        assert!(
+            machine_offers(Family::SansSerif, |face| face.italic),
+            "this machine offers no sloped face of the sans-serif preference list: install \
+             fonts-dejavu-extra"
+        );
         let face = chosen("/Flags 32 /ItalicAngle -12 /StemV 80").expect("an sfnt face");
         assert!(face.italic, "{face:?}");
     }
@@ -2483,11 +2489,16 @@ mod tests {
     /// Table 121's `FixedPitch`, "[a]ll glyphs have the same width", asks for a face whose `post`
     /// table states `isFixedPitch`.
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "needs a fixed-pitch face, which CI installs on Linux only (fonts-dejavu-core)"
+    )]
     fn a_fixed_pitch_flag_is_drawn_in_a_fixed_pitch_face() {
-        if !machine_offers(Family::Monospace, |face| face.fixed_pitch) {
-            println!("skipped: this machine offers no fixed-pitch face of the monospace list");
-            return;
-        }
+        assert!(
+            machine_offers(Family::Monospace, |face| face.fixed_pitch),
+            "this machine offers no fixed-pitch face of the monospace list: install \
+             fonts-dejavu-core"
+        );
         let face = chosen("/Flags 33 /ItalicAngle 0 /StemV 80").expect("an sfnt face");
         assert!(face.fixed_pitch, "{face:?}");
     }
@@ -2496,11 +2507,15 @@ mod tests {
     /// neither classes itself sans serif nor is fixed-pitch, which is the proportional serifed
     /// design the flag and a clear `FixedPitch` describe.
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "needs a serif face, which CI installs on Linux only (fonts-dejavu-core)"
+    )]
     fn a_serif_flag_is_drawn_in_a_serifed_face() {
-        if !machine_offers(Family::Serif, |face| !face.fixed_pitch) {
-            println!("skipped: this machine offers no face of the serif preference list");
-            return;
-        }
+        assert!(
+            machine_offers(Family::Serif, |face| !face.fixed_pitch),
+            "this machine offers no face of the serif preference list: install fonts-dejavu-core"
+        );
         let face = chosen("/Flags 34 /ItalicAngle 0 /StemV 80").expect("an sfnt face");
         assert!(!face.fixed_pitch, "{face:?}");
         assert_ne!(face.serif, Some(false), "{face:?}");
@@ -2512,11 +2527,13 @@ mod tests {
     /// Table 120's `/FontStretch` asks for a width: a `Condensed` font is drawn in the family's
     /// narrow member where the family has one.
     #[test]
+    #[ignore = "needs a narrow sans-serif face (fonts-liberation); run with --run-ignored \
+                where it is installed"]
     fn a_condensed_stretch_is_drawn_in_a_narrow_face() {
-        if !machine_offers(Family::SansSerif, |face| face.width < Style::NORMAL_WIDTH) {
-            println!("skipped: this machine offers no narrow face of the sans-serif list");
-            return;
-        }
+        assert!(
+            machine_offers(Family::SansSerif, |face| face.width < Style::NORMAL_WIDTH),
+            "this machine offers no narrow face of the sans-serif list: install fonts-liberation"
+        );
         let face = chosen("/Flags 32 /ItalicAngle 0 /StemV 80 /FontStretch /Condensed")
             .expect("an sfnt face");
         assert!(face.width < Style::NORMAL_WIDTH, "{face:?}");
@@ -2545,6 +2562,10 @@ mod tests {
 
     /// `/FontWeight` is read on its nine classes, and outranked by a weight word in the name it is
     /// "the weight (thickness) component of".
+    ///
+    /// Reading 649 as 600, 1 as 100 and 1001 as no statement (the 400 below is the default) is
+    /// this program's choice, argued on `weight_stated`: Table 120 states the range and names the
+    /// nine hundreds, and says nothing of a value between them.
     #[test]
     fn a_font_weight_is_read_as_the_nearest_class() {
         let document = Document::empty();

@@ -46,8 +46,7 @@ fn sections(events: &[Event]) -> Vec<(usize, Option<String>)> {
 #[test]
 fn the_open_reads_no_outline_and_the_preparation_supplies_it() {
     let Some(bytes) = basicapi() else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let (mut viewer, opened) = open(bytes);
     assert_eq!(
@@ -82,8 +81,7 @@ fn the_open_reads_no_outline_and_the_preparation_supplies_it() {
 #[test]
 fn a_host_that_never_prepares_reads_it_at_first_use() {
     let Some(bytes) = basicapi() else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let (mut viewer, _) = open(bytes);
     let turned: Vec<Event> = viewer.handle(Command::GoTo(PageTarget::Index(2))).collect();
@@ -98,8 +96,7 @@ fn a_host_that_never_prepares_reads_it_at_first_use() {
 #[test]
 fn an_answer_about_a_file_no_longer_open_is_dropped() {
     let Some(bytes) = basicapi() else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let (mut viewer, _) = open(bytes.clone());
     let preparation = viewer.preparation().expect("still to read");
@@ -128,8 +125,7 @@ fn an_answer_about_a_file_no_longer_open_is_dropped() {
 #[test]
 fn a_preparation_stopped_before_it_runs_reads_nothing() {
     let Some(bytes) = basicapi() else {
-        eprintln!("skipped: doc/pdf.js is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
     let (mut viewer, _) = open(bytes);
     let preparation = viewer.preparation().expect("still to read");

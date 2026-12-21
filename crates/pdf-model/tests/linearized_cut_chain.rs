@@ -22,10 +22,12 @@ const PAGES_STATED_BY_N: usize = 429;
 fn a_linearized_file_whose_previous_names_no_section_draws_all_the_pages_it_states() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/corpora/format-corpus/govdocs1-error-pdfs/error_set_2/027613.pdf");
-    let Ok(bytes) = std::fs::read(path) else {
-        println!("skipped: doc/corpora/format-corpus is not checked out");
-        return;
-    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} is unreadable ({error}): run `git submodule update --init doc/corpora`",
+            path.display()
+        )
+    });
     let document =
         Document::open(bytes).unwrap_or_else(|e| panic!("027613.pdf does not open: {e}"));
     assert!(

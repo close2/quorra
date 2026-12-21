@@ -595,6 +595,10 @@ mod tests {
     }
 
     /// The page a reader is on names the innermost item at or before it.
+    ///
+    /// Mapping a page back to an item is this program's choice, not a derived value: §12.3.3
+    /// describes a panel a person clicks and says nothing about naming the section a page is in
+    /// (see [`Outline::section_at`]).
     #[test]
     fn a_page_finds_the_section_that_covers_it() {
         let doc = outlined();

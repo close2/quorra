@@ -1036,9 +1036,8 @@ fn merge(into: &mut Level, from: Level) {
 
 /// Whether the machine can run both witness scripts, with the reason where it cannot.
 ///
-/// The `viewer-ffi` C-compiler precedent: the smoke test skips loudly on a machine without the
-/// references, because failing there would make it a coin toss — but the corpus instrument
-/// *panics* instead, because a census silently missing its third assertion is worse than none.
+/// Both instruments panic on a machine without the references, because a census silently missing
+/// its third assertion is worse than none.
 fn references_available() -> Result<(), String> {
     let poppler = std::process::Command::new("python3")
         .args(["-c", "import gi; gi.require_version('Poppler', '0.18')"])
@@ -1108,8 +1107,7 @@ fn every_corpus_document_saves_and_three_readers_see_the_edit() {
         panic!("the references are not runnable, so assertion 3 cannot be made: {missing}");
     }
     let Some(files) = corpus() else {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let tally = Mutex::new(Tally::default());
@@ -1400,24 +1398,26 @@ fn ratchet(tally: &Tally, population: usize) {
     println!("ratchet held: every floor and every named population as ADR 0334 set them");
 }
 
-/// One document through the whole instrument, un-ignored, so the witness scripts cannot rot
-/// unnoticed between explicit runs.
+/// One document through the whole instrument, so the witness scripts can be checked in a minute
+/// rather than over the whole corpus.
 ///
-/// Skips — printing why — on a machine without the corpus or the references, the same decision
-/// `viewer-ffi`'s C-compiler gate made: a test that fails wherever poppler-glib is not
-/// installed would be a statement about the machine, not the code.
+/// Ignored by default because it needs poppler-glib's Python bindings, which neither CI nor every
+/// developer machine carries; where they are installed it is run explicitly and fails, naming
+/// what is missing, rather than passing without judging.
 #[test]
+#[ignore = "needs poppler-glib's Python bindings (gi Poppler 0.18) and mutool; run with \
+            --run-ignored where they are installed"]
 fn the_witness_readers_see_one_documents_saved_edit() {
     if let Err(missing) = references_available() {
-        println!("skipped: {missing}");
-        return;
+        panic!("the references are not runnable: {missing}");
     }
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs/160F-2019.pdf");
-    if !path.exists() {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "{} is absent: run `git submodule update --init doc/pdf.js`",
+        path.display()
+    );
     let tally = Mutex::new(Tally::default());
     examine(&path, &tally);
     let tally = tally.into_inner().expect("nothing panicked");

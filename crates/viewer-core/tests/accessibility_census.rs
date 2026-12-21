@@ -1670,8 +1670,10 @@ const REFUSED_OPEN: [&str; 1] = [
 fn what_a_screen_reader_is_told_about_every_document() {
     require_the_sandbox();
     let Some(files) = population() else {
-        println!("skipped: neither doc/pdf.js nor doc/'s specifications are on disk");
-        return;
+        panic!(
+            "neither doc/pdf.js nor doc/'s specifications are on disk: run `git submodule \
+             update --init doc/pdf.js`"
+        );
     };
     let census = Mutex::new(Census::default());
     // The floors are folded a second time over the *tracked* documents alone. See `ratchet`: the
@@ -2380,10 +2382,10 @@ fn ratchet(
 fn the_census_reads_a_tagged_document_as_structured_and_answering() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs/structure_simple.pdf");
-    if !path.exists() {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`"
+    );
     let census = examine(&path);
     assert_eq!(census.with_structure, 1, "the document states a tree");
     assert_eq!(census.structured_pages, 1, "one page, and it was visited");
@@ -2411,10 +2413,10 @@ fn the_census_reads_a_tagged_document_as_structured_and_answering() {
 fn the_census_reads_an_untagged_document_in_drawing_order() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs/tracemonkey.pdf");
-    if !path.exists() {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`"
+    );
     let census = examine(&path);
     assert_eq!(census.with_structure, 0, "the document states no tree");
     assert!(
@@ -2459,10 +2461,10 @@ fn the_census_reads_an_untagged_document_in_drawing_order() {
 fn the_census_names_an_element_that_encloses_something_the_page_refused() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs/issue8702.pdf");
-    if !path.exists() {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`"
+    );
     let census = examine(&path);
     assert!(
         census.refused > 0,
@@ -2492,10 +2494,10 @@ fn the_census_names_an_element_that_encloses_something_the_page_refused() {
 fn the_census_keeps_the_widgets_of_a_file_that_omits_their_parent_key() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/pdf.js/test/pdfs/prefilled_f1040.pdf");
-    if !path.exists() {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`"
+    );
     let census = examine(&path);
     assert_eq!(census.nodes, 1248, "elements reached over its two pages");
     assert_eq!(census.controls, 242, "§12.7.5's controls, one per widget");
@@ -2512,10 +2514,10 @@ fn the_census_keeps_the_widgets_of_a_file_that_omits_their_parent_key() {
 fn the_census_reads_an_untagged_document_as_honestly_silent() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs/basicapi.pdf");
-    if !path.exists() {
-        println!("skipped: the doc/pdf.js submodule is not checked out");
-        return;
-    }
+    assert!(
+        path.exists(),
+        "doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`"
+    );
     let census = examine(&path);
     assert_eq!(census.with_structure, 0);
     assert_eq!(census.untagged_pages, 1, "page one alone answers for it");

@@ -9,6 +9,10 @@
 //! What it is not is a check that a value is *right*. Nothing here can know whether a file's
 //! `dc:title` is its title. What it checks is that the packets this corpus contains are read, and
 //! that the number read only rises.
+//!
+//! The floors are census counts of the tracked corpus, not values ISO 16684-1 or §14.3.2 states:
+//! change detectors that may only rise, recounted by `cargo nextest run -p pdf-model --test xmp
+//! --no-capture` after a corpus moves.
 
 // no sandbox worker: this gate reads §14.3.2's metadata packets out of the object graph and
 // interprets no content stream, so no image reaches `pdf-sandbox` and no count here can

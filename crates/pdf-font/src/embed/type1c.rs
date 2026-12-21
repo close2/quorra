@@ -257,6 +257,9 @@ mod tests {
         let subset = compact_subset(SERIF, &used)
             .expect("the face takes apart")
             .expect("the Standard Encoding survives the cut");
+        // Not a derived size: the subset keeps the face's global tables and five of its
+        // charstrings, so a tenth of the whole face is far above what those need and far below a
+        // cut that kept every charstring, which is the defect this line exists to catch.
         assert!(
             subset.program.len() * 10 < SERIF.len(),
             "{}",

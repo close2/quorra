@@ -61,22 +61,25 @@ const DOCUMENT: &str = "doc/PDF20_AN001-BPC.pdf";
 const PAGE: usize = 3;
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a software Vulkan adapter; CI installs one on Linux only (mesa-vulkan-drivers)"
+)]
 fn the_sidebar_does_not_depend_on_the_pages_magnification() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(DOCUMENT);
     let Ok(bytes) = std::fs::read(&path) else {
-        // The specifications are a private submodule (`doc/specs`) checked out by hand, so a
-        // fresh clone has no document to zoom. Skipping loudly is what every other gate here does.
-        println!("skipped: {DOCUMENT} is not checked out");
-        return;
+        // The specifications are a private submodule (`doc/specs`) checked out with a deploy
+        // key, so a fork has no document to zoom, and a test that passed there would judge
+        // nothing.
+        panic!("{DOCUMENT} is absent: run `git submodule update --init --checkout doc/specs`");
     };
     let mut gpu = match QuorraRasterizer::new_headless_software() {
         Ok(gpu) => gpu,
-        Err(error) => {
-            println!("skipped: no software adapter on this machine: {error}");
-            return;
-        }
+        Err(error) => panic!(
+            "no software adapter on this machine (lavapipe, with WGPU_BACKEND=vulkan): {error}"
+        ),
     };
 
     let mut viewer = Viewer::new(WINDOW.0, WINDOW.1, 1.0);

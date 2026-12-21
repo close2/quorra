@@ -550,7 +550,12 @@ mod tests {
     /// stream, and a string the stream ends inside is read as possibly longer than it looks.
     #[test]
     fn a_real_a_string_and_a_name_past_their_bounds_are_unanswered() {
-        assert_eq!(found(b"1e40 0 m"), Found::Unanswered);
+        // A real spelled as §7.3.3's grammar allows (digits and a period, no exponent) whose
+        // value, 4 × 10³⁸, is past the real bound of 3.403 × 10³⁸.
+        assert_eq!(
+            found(b"400000000000000000000000000000000000000.0 0 m"),
+            Found::Unanswered
+        );
         assert_eq!(
             found(b"0.00000000000000000000000000000000000000001 w"),
             Found::Unanswered
