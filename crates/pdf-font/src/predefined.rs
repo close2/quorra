@@ -109,15 +109,18 @@ fn resolve_unicode(name: &str, depth: u32) -> Option<crate::tounicode::ToUnicode
     if depth > MAX_DEPTH {
         return None;
     }
+    // A name this binary does not carry is answered before the memo is touched, so the memo is
+    // keyed by the compiled-in table's own names and holds at most one entry for each.
+    let &(key, ..) = entry(name)?;
     if let Some(held) = ucs2_cache()
         .lock()
         // not a repair: a poisoned cache lock means no cached map, not a value the file states.
         .ok()
-        .and_then(|held| held.get(name).cloned())
+        .and_then(|held| held.get(key).cloned())
     {
         return held;
     }
-    let built = inflate(name)
+    let built = inflate(key)
         .map(|source| {
             // Adobe's own half-width and vertical variants state only their differences and
             // name the file they differ from, exactly as §9.10.3 lets a producer do.
@@ -127,7 +130,7 @@ fn resolve_unicode(name: &str, depth: u32) -> Option<crate::tounicode::ToUnicode
         })
         .filter(|table| !table.is_empty());
     if let Ok(mut held) = ucs2_cache().lock() {
-        let _ = held.insert(name.to_owned(), built.clone());
+        let _ = held.insert(key, built.clone());
     }
     built
 }
@@ -304,12 +307,15 @@ fn resolve(name: &str, depth: u32) -> Option<CMap> {
     if depth > MAX_DEPTH {
         return None;
     }
+    // A name this binary does not carry is answered before the memo is touched, as in
+    // `resolve_unicode`.
+    let &(key, ..) = entry(name)?;
     // not a repair: a poisoned cache lock means no cached map, not a value the file states.
-    if let Some(held) = cache().lock().ok().and_then(|held| held.get(name).cloned()) {
+    if let Some(held) = cache().lock().ok().and_then(|held| held.get(key).cloned()) {
         return held;
     }
 
-    let built = inflate(name).map(|source| {
+    let built = inflate(key).map(|source| {
         // Adobe's files name what they build on in a `usecmap` line — `/90ms-RKSJ-H usecmap`
         // — which is the same operator §9.7.5.4 a) describes for an embedded stream. Here
         // there is no `/UseCMap` entry to cross-check it against, because there is no stream
@@ -319,7 +325,7 @@ fn resolve(name: &str, depth: u32) -> Option<CMap> {
         CMap::parse(&source, used.as_ref())
     });
     if let Ok(mut held) = cache().lock() {
-        let _ = held.insert(name.to_owned(), built.clone());
+        let _ = held.insert(key, built.clone());
     }
     built
 }
@@ -379,8 +385,12 @@ fn inflate(name: &str) -> Option<Vec<u8>> {
 /// 12 ms to inflate and parse and 14 to 51 µs to recall as a clone; a small program such as
 /// `90ms-RKSJ-H` 0.26 to 0.41 ms against about 1 µs. Every font naming one of these `CMap`s in a
 /// document, and every document after it in the process, pays the recall rather than the parse.
-fn cache() -> &'static Mutex<HashMap<String, Option<CMap>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<CMap>>>> = OnceLock::new();
+///
+/// Keyed by the compiled-in table's `&'static` names and filled only for a name [`entry`] finds:
+/// the names asked come from documents, and a memo that kept each miss would grow with every
+/// distinct name a session's documents state, so its size is bounded by [`PREDEFINED`] instead.
+fn cache() -> &'static Mutex<HashMap<&'static str, Option<CMap>>> {
+    static CACHE: OnceLock<Mutex<HashMap<&'static str, Option<CMap>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -394,7 +404,9 @@ fn cache() -> &'static Mutex<HashMap<String, Option<CMap>>> {
 /// inflate and parse and 1.4 to 3.5 ms to recall as a clone; Adobe-GB1's 7 to 12 ms against 0.7
 /// to 1.7 ms, Adobe-Korea1's 5 to 10 ms against 0.5 to 0.9 ms. The clone is most of a recall's
 /// cost, and it is what lets each font own its map.
-type Ucs2Cache = Mutex<HashMap<String, Option<crate::tounicode::ToUnicode>>>;
+///
+/// Bounded as [`cache`] is, by the compiled-in table's names.
+type Ucs2Cache = Mutex<HashMap<&'static str, Option<crate::tounicode::ToUnicode>>>;
 fn ucs2_cache() -> &'static Ucs2Cache {
     static CACHE: OnceLock<Ucs2Cache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -404,7 +416,38 @@ fn ucs2_cache() -> &'static Ucs2Cache {
 mod tests {
     use std::collections::HashMap;
 
-    use super::{cid_to_unicode, cmap, collection, exists, names, used_by};
+    use super::{
+        cache, cid_to_unicode, cmap, collection, exists, names, ucs2_cache, unicode_cmap, used_by,
+    };
+
+    /// A name a document states and this binary does not carry leaves no entry in either memo:
+    /// the names come from files (a Type 0 font's `/Encoding`, a `/ToUnicode` named by its
+    /// published name), so a memo that kept every miss would grow with every distinct name every
+    /// document of a session states. What the memos hold is bounded by the compiled-in table.
+    #[test]
+    fn a_name_this_binary_does_not_carry_is_not_memoised() {
+        let unknown = "Not-A-Predefined-CMap-Named-By-A-Document";
+        assert!(!exists(unknown));
+        assert!(cmap(unknown).is_none());
+        assert!(unicode_cmap(unknown).is_none());
+        assert!(
+            !cache()
+                .lock()
+                .expect("the memo lock is not poisoned in this test")
+                .contains_key(unknown),
+            "a miss is not memoised in the CMap memo"
+        );
+        assert!(
+            !ucs2_cache()
+                .lock()
+                .expect("the memo lock is not poisoned in this test")
+                .contains_key(unknown),
+            "a miss is not memoised in the UCS2 memo"
+        );
+        let carried = names().count();
+        assert!(cache().lock().expect("not poisoned").len() <= carried);
+        assert!(ucs2_cache().lock().expect("not poisoned").len() <= carried);
+    }
 
     /// Each program states its own collection: `EUC-H`'s header carries `/Registry (Adobe) def`,
     /// `/Ordering (Japan1) def` and `/Supplement 1 def`, and `90ms-RKSJ-V`'s `Supplement 2`; every

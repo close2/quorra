@@ -152,12 +152,21 @@ fn extgstate_smoothness_improves_sampling_accuracy() {
     };
     let fine_error = maximum_error(&fine);
     let default_error = maximum_error(&default);
+    // Both bands are arithmetic. `/SM 0.0001` asks for 10 000 samples and the device's limit
+    // gives 4096 (`Ramp::MAX_RESOLUTION`), 4095 intervals of h = 1/4095; a chord of t^80 over
+    // one of them is off by at most h² · 80 · 79 / 8 ≈ 4.7e-5, and ADR 0068 drops a stop that
+    // lies within half an eight-bit level (1/510) of its neighbours' line, so the fine ramp is
+    // within 1/510 + 4.7e-5. The default 256 samples leave a last interval of h = 1/255 whose
+    // chord is off by 0.01045 at its worst (the chord less t^80 maximised over [254/255, 1]);
+    // the same stop-dropping can move that by at most 1/510, so the control shows > 0.0085.
+    let half_level = 1.0 / 510.0;
+    let fine_chord = 80.0 * 79.0 / (8.0 * 4095.0 * 4095.0);
     assert!(
-        fine_error < 0.0021,
+        fine_error < half_level + fine_chord,
         "the tight /SM ramp must stay within the device's interpolation bound: {fine_error}"
     );
     assert!(
-        default_error > 0.005,
+        default_error > 0.010_45 - half_level,
         "the absent-/SM control must show the high-curvature feature lost by default sampling: \
          {default_error}"
     );

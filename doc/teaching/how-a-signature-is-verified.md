@@ -372,7 +372,11 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    `crates/pdf-signature/src/certificate_signature.rs::verify`, which also checks every OCSP
    response's and CRL's signature), its validity period at the instant asked,
    its issuer name, `basicConstraints`, path length, `keyUsage` — and **a critical extension this
-   reader does not recognise is a refusal** (step (o)). The policy tree of sections 6.1.2 to 6.1.5
+   reader does not recognise is a refusal** (step (o)). The signer's own certificate is asked one
+   more thing, because the path is asked for a use: `trust_as_of` and `Signature::trust` pass
+   `Purpose::DocumentSigning`, so a `keyUsage` that asserts neither `digitalSignature` nor
+   `nonRepudiation` — RFC 5280 section 4.2.1.3's two bits for a key that verifies signatures other
+   than on certificates and CRLs — is `PathRefusal::KeyUsageForbidsDocumentSigning` (ADR 9335). The policy tree of sections 6.1.2 to 6.1.5
    is processed too (`crates/pdf-signature/src/trust/policies.rs`), and so are the name constraints
    on directory names, `rfc822Name`, `dNSName`, URIs and IP addresses
    (`crates/pdf-signature/src/trust/names.rs`), under the initial inputs `PathInputs` carries.
@@ -461,7 +465,7 @@ flowchart TD
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-signature/src/trust.rs` (`validate_constrained`,
-`issuers_by_name`, `reach`, `SearchBound`, `anchor_revocation`), `crates/pdf-signature/src/trust/policies.rs`, `crates/pdf-signature/src/trust/names.rs`,
+`issuers_by_name`, `reach`, `SearchBound`, `Purpose::DocumentSigning`, `anchor_revocation`), `crates/pdf-signature/src/trust/policies.rs`, `crates/pdf-signature/src/trust/names.rs`,
 `crates/pdf-signature/src/revocation.rs`, `crates/pdf-signature/src/certificate_signature.rs`,
 `crates/pdf-signature/src/signature/security_store.rs`, `crates/pdf-signature/src/timestamp.rs`,
 `crates/pdf-signature/src/trusted_list.rs` (`listed_anchors`),
@@ -472,7 +476,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
 `crates/pdf-signature/src/verdict.rs` (`Anchored::listed`), ADR 1039, ADR 1067, ADR 1071, ADR 2724,
-ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 4247, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039, ADR 9198 and ADR 9238. Redraw
+ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 4247, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039, ADR 9198, ADR 9238 and ADR 9335. Redraw
 it when anything here opens a socket, when a default anchor set appears, when the store or its
 certificates start being read more than once per document, when the candidates stop being chosen
 by name before their bound or a cut search stops saying so, when name chaining stops being byte comparison, when the defaults the signer's path is
@@ -661,7 +665,9 @@ or when a broken constraint stops withholding the verdict of stage 5.
    PAdES departures (`pades_departure_note`) and profile (`pades_profile_note`), stage 4's policy
    (`signature_policy`) and the signing-certificate attribute (`signing_certificate_notes`).
    After every signature, `signatures` adds what the security store, the document timestamps, the
-   trusted lists, the fetched material and the anchors came to, and a closing paragraph naming the three questions and which of them were asked —
+   trusted lists, the fetched material and the anchors came to — the store's §12.8.4.4 entries each
+   attributed to the signature whose Table 261 key it is, computed over that signature's
+   `/Contents` (`Vri::names`), or said to name none (ADR 9336) — and a closing paragraph naming the three questions and which of them were asked —
    **keyed on the anchors and lists that read, not on what a host handed over**, so a directory of files none of
    which is a certificate does not make the paragraph claim the third question was asked.
 4. **The report waits for the first page.** Nothing here is on the launch path: digesting the signed
@@ -729,7 +735,8 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`), ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366 and ADR 8673. Redraw it when a second function can make a `Valid`, when the
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673 and ADR 9336, `crates/pdf-signature/src/signature/security_store.rs`
+(`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.
 

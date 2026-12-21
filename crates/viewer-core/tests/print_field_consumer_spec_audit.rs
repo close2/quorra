@@ -1,6 +1,6 @@
 //! Table 383's flattened-field semantics must survive the public accessibility answer.
 //! These are information-loss regressions, not a prescribed platform role or interaction API.
-//! A future fix needs further exact role/state/name assertions at its chosen consumer boundary.
+//! Each test pins the Table 383 value the answer's `print_field` carries, beside the comparison.
 #![expect(
     clippy::panic,
     clippy::expect_used,
@@ -8,6 +8,7 @@
     reason = "bounded exact-xref test fixtures and loud fixture failures"
 )]
 
+use pdf_model::structure::{Checked, FieldRole, PrintField};
 use pdf_render::Rasterizer;
 use render_cpu::CpuRasterizer;
 use std::fmt::Write as _;
@@ -89,37 +90,82 @@ fn answer(role: &str, checked: &str, description: &str, title: &str) -> Vec<Acce
     nodes
 }
 
+/// The Form node's Table 383 attributes as the public answer carries them.
+fn print_field(nodes: &[AccessibilityNode]) -> PrintField {
+    nodes[1]
+        .print_field
+        .clone()
+        .expect("the Form element states PrintField attributes")
+}
+
+/// Table 383 as the fixture states it: `/Role`, `/Checked` and `/Desc` read by their names.
+fn stated(role: FieldRole, checked: Checked, description: &str) -> PrintField {
+    PrintField {
+        role: Some(role),
+        checked,
+        description: Some(description.to_owned()),
+    }
+}
+
 #[test]
 fn flattened_field_title_control_reaches_the_public_answer() {
-    assert_ne!(
-        answer("cb", "off", "Agree", "first"),
-        answer("cb", "off", "Agree", "second")
+    let first = answer("cb", "off", "Agree", "first");
+    assert_ne!(first, answer("cb", "off", "Agree", "second"));
+    // Table 355's `/T` is "The title of the structure element", and an element whose content
+    // is only paths has no text of its own for the name to be.
+    assert_eq!(
+        (first[1].name.as_str(), first[1].titled),
+        ("first", true),
+        "the element's /T is the name the public answer gives it"
     );
 }
 
 #[test]
 fn flattened_field_role_is_not_lost_before_the_accessibility_consumer() {
+    let check_box = answer("cb", "off", "Agree", "");
+    let radio_button = answer("rb", "off", "Agree", "");
     assert_ne!(
-        answer("cb", "off", "Agree", ""),
-        answer("rb", "off", "Agree", ""),
+        check_box, radio_button,
         "a check box and radio button are distinct Table 383 field identities"
+    );
+    assert_eq!(
+        print_field(&check_box),
+        stated(FieldRole::CheckBox, Checked::Off, "Agree"),
+        "Table 383's `cb` is a check box"
+    );
+    assert_eq!(
+        print_field(&radio_button),
+        stated(FieldRole::RadioButton, Checked::Off, "Agree"),
+        "Table 383's `rb` is a radio button"
     );
 }
 
 #[test]
 fn flattened_field_checked_state_is_not_lost_before_the_accessibility_consumer() {
+    let off = answer("cb", "off", "Agree", "");
+    let on = answer("cb", "on", "Agree", "");
     assert_ne!(
-        answer("cb", "off", "Agree", ""),
-        answer("cb", "on", "Agree", ""),
+        off, on,
         "the public answer must distinguish a checked field from an unchecked field"
     );
+    assert_eq!(print_field(&off).checked, Checked::Off, "Table 383's `off`");
+    assert_eq!(print_field(&on).checked, Checked::On, "Table 383's `on`");
 }
 
 #[test]
 fn flattened_field_description_is_not_lost_before_the_accessibility_consumer() {
+    let agree = answer("cb", "off", "Agree", "");
+    let decline = answer("cb", "off", "Decline", "");
     assert_ne!(
-        answer("cb", "off", "Agree", ""),
-        answer("cb", "off", "Decline", ""),
+        agree, decline,
         "the field's alternate name must reach a nonvisual consumer"
+    );
+    assert_eq!(
+        (
+            print_field(&agree).description.as_deref(),
+            print_field(&decline).description.as_deref()
+        ),
+        (Some("Agree"), Some("Decline")),
+        "Table 383's `/Desc` is the field's alternate name, carried as written"
     );
 }

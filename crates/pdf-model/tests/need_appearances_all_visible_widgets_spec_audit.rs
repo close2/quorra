@@ -112,17 +112,21 @@ fn assert_normal_appearance(document: &Document, widget: u32) {
 fn need_appearances_true_is_retained_for_an_untouched_visible_widget_without_ap() {
     let saved = saved(false);
     let untouched = saved.get(ObjectId::new(7, 0));
-    let appearance = saved.get_key(untouched.as_dict().expect("untouched widget"), "AP");
-    if appearance.is_null() {
-        assert_eq!(
-            saved.get_key(&form(&saved), "NeedAppearances"),
-            Object::Boolean(true),
-            "remaining missing appearance requires the document-wide flag"
-        );
-    } else {
-        // Regenerating the missing appearance also satisfies the writer's duty.
-        assert_normal_appearance(&saved, 7);
-    }
+    // The name claims one outcome and the test pins it: the untouched widget stays without an
+    // appearance (nobody changed its field, so the update has no reason to write it), and Table
+    // 224's row then binds the writer — "A PDF writer shall include this key, with a value of
+    // true , if it has not provided appearance streams for all visible widget annotations".
+    assert!(
+        saved
+            .get_key(untouched.as_dict().expect("untouched widget"), "AP")
+            .is_null(),
+        "the untouched widget is still without an appearance"
+    );
+    assert_eq!(
+        saved.get_key(&form(&saved), "NeedAppearances"),
+        Object::Boolean(true),
+        "remaining missing appearance requires the document-wide flag"
+    );
     assert_normal_appearance(&saved, 5);
 }
 

@@ -401,6 +401,17 @@ pub enum Purpose {
                   case; a quotation with backticks added to please a lint is no longer a quotation"
     )]
     TimeStamping,
+    /// A §12.8 document signature: the signer's key verifies a signature over the document's bytes.
+    ///
+    /// No `KeyPurposeId` is asked — §12.8 names none — but RFC 5280 section 4.2.1.3's `keyUsage`
+    /// is, where the certificate states one. The two bits that say a key verifies signatures other
+    /// than on certificates and CRLs are `digitalSignature` — "asserted when the subject public key
+    /// is used for verifying digital signatures, other than signatures on certificates (bit 5) and
+    /// CRLs (bit 6)" — and `nonRepudiation`, the same verification where it provides a
+    /// non-repudiation service.
+    /// A certificate asserting neither has said its key is for something else, `keyEncipherment`
+    /// say, and a document signature verified under it is a signature the certificate disowns.
+    DocumentSigning,
 }
 
 impl Purpose {
@@ -408,8 +419,21 @@ impl Purpose {
     #[must_use]
     pub const fn key_purpose(self) -> Option<&'static [u8]> {
         match self {
-            Self::Unstated => None,
+            Self::Unstated | Self::DocumentSigning => None,
             Self::TimeStamping => Some(x509::ID_KP_TIME_STAMPING),
+        }
+    }
+
+    /// Whether a target certificate's RFC 5280 section 4.2.1.3 `keyUsage` admits this purpose.
+    ///
+    /// Only [`Self::DocumentSigning`] asks: it needs `digitalSignature` or `nonRepudiation`. An
+    /// absent extension restricts nothing, which is what section 4.2.1.3's "might be employed when
+    /// a key that could be used for more than one operation is to be restricted" leaves it.
+    #[must_use]
+    pub const fn admits(self, usage: KeyUsage) -> bool {
+        match self {
+            Self::Unstated | Self::TimeStamping => true,
+            Self::DocumentSigning => usage.digital_signature() || usage.non_repudiation(),
         }
     }
 }
@@ -463,6 +487,11 @@ pub enum PathRefusal {
     /// one, and RFC 3161 section 2.3 is why it has to for a timestamp.
     #[error("the certificate does not indicate the key purpose this use requires")]
     PurposeNotIndicated,
+    /// The target certificate's `keyUsage` asserts neither `digitalSignature` nor
+    /// `nonRepudiation`, so it does not admit verifying a document signature
+    /// ([`Purpose::DocumentSigning`], RFC 5280 section 4.2.1.3).
+    #[error("the signer's certificate states a key usage that does not include signing documents")]
+    KeyUsageForbidsDocumentSigning,
     /// A certificate's issuer is not the name of the certificate above it — section 6.1.3 (a)(4).
     ///
     /// **Reaching this is this program disagreeing with itself rather than a file being wrong.**
@@ -1637,6 +1666,12 @@ fn basic_processing(
             // so an absent extension is a refusal rather than a permission.
             return Err(PathRefusal::PurposeNotIndicated);
         }
+    }
+    // Section 4.2.1.3's extension, for the target alone and only where the purpose asks.
+    if let Some(usage) = certificate.extensions.key_usage
+        && !purpose.admits(usage)
+    {
+        return Err(PathRefusal::KeyUsageForbidsDocumentSigning);
     }
     if let Some(oid) = certificate.extensions.unrecognised_critical {
         // A critical `extKeyUsage` this call recognised is not unrecognised, and `x509` records it

@@ -102,17 +102,23 @@ fn glyph_clip_restricts_later_graphics_to_the_glyph_outline() {
     let outside = pixel(true, 40, 40);
     let unclip_control = pixel(false, 40, 40);
 
-    assert_eq!((inside[3], outside[3], unclip_control[3]), (255, 255, 255));
-    assert!(
-        inside[0] > 245 && inside[1] < 10 && inside[2] < 10,
-        "inside: {inside:?}"
+    // Every sample is a full pixel inside one flat region (the coordinates above say so), so
+    // its coverage is exactly 0 or 1 and its colour is the painted one exactly: §8.6.4.3's
+    // DeviceRGB `1 0 0 rg` is (255, 0, 0) and §8.6.4.2's DeviceGray `1 g` is (255, 255, 255)
+    // at eight bits per component, with no antialiased edge to blend either into the other.
+    assert_eq!(
+        inside,
+        [255, 0, 0, 255],
+        "inside the glyph the red rectangle shows"
     );
-    assert!(
-        outside[0] > 245 && outside[1] > 245 && outside[2] > 245,
-        "outside: {outside:?}"
+    assert_eq!(
+        outside,
+        [255, 255, 255, 255],
+        "outside the glyph the white backdrop shows"
     );
-    assert!(
-        unclip_control[0] > 245 && unclip_control[1] < 10 && unclip_control[2] < 10,
-        "without the text clip the rectangle reaches the same outside sample: {unclip_control:?}"
+    assert_eq!(
+        unclip_control,
+        [255, 0, 0, 255],
+        "without the text clip the rectangle reaches the same outside sample"
     );
 }

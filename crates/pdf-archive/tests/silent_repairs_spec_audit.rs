@@ -2,8 +2,8 @@
 //!
 //! Each test builds the smallest file on which a reader crate repairs, recovers, substitutes or
 //! tolerates instead of reading what the bytes say, beside a twin that differs only by the
-//! damage, and asks that [`pdf_archive::check`] fail at least one requirement on the damaged file
-//! that it does not fail on the twin. The twin is not a conforming PDF/A file (it has no output
+//! damage, and asks that [`pdf_archive::check`] fail, on the damaged file and not on the twin,
+//! the requirement whose clause the damage breaks. The twin is not a conforming PDF/A file (it has no output
 //! intent and no metadata); what the comparison isolates is whether the *repair* reaches a
 //! verdict. Every test here fails until the fix rounds of ADR 3477 carry the repair to the
 //! validator, and each is listed in `doc/reviews/2194-silent-repairs/expected-failures.json`.
@@ -94,8 +94,10 @@ fn failed(bytes: Vec<u8>) -> Vec<&'static str> {
         .collect()
 }
 
-/// Asserts that the damaged file fails a requirement its twin does not.
-fn repair_is_reported(twin: Vec<u8>, damaged: Vec<u8>, repair: &str) {
+/// Asserts that the damaged file fails `row`, the requirement whose clause the repair breaks, and
+/// that its twin does not: any other new failure would not show that the repair reached the row
+/// its test names.
+fn repair_is_reported(twin: Vec<u8>, damaged: Vec<u8>, repair: &str, row: &'static str) {
     let control = Document::open(twin.clone()).expect("the twin opens");
     assert!(
         !control.was_recovered(),
@@ -103,13 +105,23 @@ fn repair_is_reported(twin: Vec<u8>, damaged: Vec<u8>, repair: &str) {
     );
     let before = failed(twin);
     let after = failed(damaged);
-    let new: Vec<_> = after.iter().filter(|id| !before.contains(id)).collect();
     assert!(
-        !new.is_empty(),
-        "the reader repaired {repair}, and the validator failed nothing the twin does not \
-         fail (the twin fails {before:?}, the damaged file {after:?})"
+        !before.contains(&row),
+        "the twin already fails {row}, so the comparison cannot isolate {repair} ({before:?})"
+    );
+    assert!(
+        after.contains(&row),
+        "the reader repaired {repair}, and the validator did not fail {row} (the twin fails \
+         {before:?}, the damaged file {after:?})"
     );
 }
+
+/// Section 5.1's row: the file is the base standard's, which is the row a repair of the base
+/// standard's own syntax breaks.
+const BASE_STANDARD: &str = "conformance/adheres-to-the-base-standard";
+
+/// Section 6.2.11.4.1's row: every font used for rendering embeds a program that holds its glyphs.
+const FONT_PROGRAMS_EMBEDDED: &str = "fonts/font-programs-embedded";
 
 /// The twin every page-level test damages.
 fn plain_page() -> Vec<String> {
@@ -133,6 +145,7 @@ fn an_integer_past_sixty_four_bits_in_a_dictionary_is_an_integer_silent_repair()
         file(&plain_page()),
         file(&damaged),
         "a 34-digit integer in a page dictionary as a real",
+        "implementation-limits/integer-values",
     );
 }
 
@@ -150,6 +163,7 @@ fn an_unparsable_content_stream_object_is_not_an_empty_page_silent_repair() {
         file(&plain_page()),
         file(&damaged),
         "an object that does not parse as null",
+        BASE_STANDARD,
     );
 }
 
@@ -163,6 +177,7 @@ fn a_cross_reference_entry_at_another_objects_header_is_not_null_silent_repair()
         file(&plain_page()),
         file(&damaged),
         "a misfiled object as null",
+        BASE_STANDARD,
     );
 }
 
@@ -180,6 +195,7 @@ fn an_object_without_endobj_fails_the_object_syntax_silent_repair() {
         file(&plain_page()),
         file(&damaged),
         "an indirect object with no endobj keyword",
+        "file-structure/indirect-object-syntax",
     );
 }
 
@@ -195,6 +211,7 @@ fn cross_reference_offsets_that_miss_their_objects_are_reported_silent_repair() 
         file(&plain_page()),
         file_with(&plain_page(), 3),
         "cross-reference offsets that name no object header",
+        BASE_STANDARD,
     );
 }
 
@@ -212,7 +229,12 @@ fn a_prev_chain_that_loops_is_reported_silent_repair() {
         )
         .as_bytes(),
     );
-    repair_is_reported(twin, damaged, "a /Prev cycle by rebuilding the table");
+    repair_is_reported(
+        twin,
+        damaged,
+        "a /Prev cycle by rebuilding the table",
+        BASE_STANDARD,
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -296,6 +318,7 @@ fn a_truetype_program_whose_loca_format_is_wrong_is_reported_silent_repair() {
         truetype_document(LIBERATION_SANS),
         truetype_document(&damaged),
         "a TrueType program's loca format",
+        FONT_PROGRAMS_EMBEDDED,
     );
 }
 
@@ -310,6 +333,7 @@ fn a_truetype_program_cut_in_half_is_reported_silent_repair() {
         truetype_document(LIBERATION_SANS),
         truetype_document(half),
         "a truncated TrueType program",
+        FONT_PROGRAMS_EMBEDDED,
     );
 }
 
@@ -325,6 +349,7 @@ fn a_dictionary_with_a_repeated_key_is_reported_silent_repair() {
         file(&plain_page()),
         file(&damaged),
         "a repeated dictionary key",
+        BASE_STANDARD,
     );
 }
 
@@ -336,6 +361,7 @@ fn an_unterminated_literal_string_is_reported_silent_repair() {
         file(&plain_page()),
         file(&page("0 0 m 1 1 l S (abc", "<< >>", "")),
         "an unterminated literal string",
+        BASE_STANDARD,
     );
 }
 
@@ -351,6 +377,7 @@ fn a_dictionary_key_that_is_not_a_name_is_reported_silent_repair() {
         file(&plain_page()),
         file(&damaged),
         "an integer where a key belongs",
+        BASE_STANDARD,
     );
 }
 
@@ -369,6 +396,7 @@ fn a_media_box_that_is_not_a_rectangle_is_reported_silent_repair() {
         file(&plain_page()),
         file(&damaged),
         "a page's /MediaBox that is a name",
+        BASE_STANDARD,
     );
 }
 
@@ -379,6 +407,7 @@ fn a_rotation_that_is_not_a_multiple_of_ninety_is_reported_silent_repair() {
         file(&plain_page()),
         file(&page("0 0 m 1 1 l S", "<< >>", "/Rotate 45")),
         "a /Rotate of 45",
+        BASE_STANDARD,
     );
 }
 
@@ -393,6 +422,7 @@ fn an_operand_of_the_wrong_type_is_reported_silent_repair() {
         file(&plain_page()),
         file(&page("(a) 0 m 1 1 l S", "<< >>", "")),
         "a string operand to m",
+        BASE_STANDARD,
     );
 }
 
@@ -404,6 +434,7 @@ fn an_operator_short_of_its_operands_is_reported_silent_repair() {
         file(&plain_page()),
         file(&page("0 m 1 1 l S", "<< >>", "")),
         "m with one operand",
+        BASE_STANDARD,
     );
 }
 
@@ -415,6 +446,7 @@ fn a_restore_with_nothing_saved_is_reported_silent_repair() {
         file(&plain_page()),
         file(&page("Q 0 0 m 1 1 l S", "<< >>", "")),
         "Q with an empty stack",
+        BASE_STANDARD,
     );
 }
 
@@ -427,6 +459,7 @@ fn a_text_operator_outside_a_text_object_is_reported_silent_repair() {
         file(&plain_page()),
         file(&page("0 0 m 1 1 l S (a) Tj", "<< >>", "")),
         "Tj outside BT … ET",
+        BASE_STANDARD,
     );
 }
 
@@ -439,5 +472,6 @@ fn colour_operands_that_do_not_fit_the_space_are_reported_silent_repair() {
         file(&page("/DeviceGray cs 0.5 sc 0 0 m 1 1 l S", "<< >>", "")),
         file(&page("/DeviceGray cs 1 0 0 sc 0 0 m 1 1 l S", "<< >>", "")),
         "three sc operands under DeviceGray as DeviceRGB",
+        BASE_STANDARD,
     );
 }

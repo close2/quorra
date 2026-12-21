@@ -84,7 +84,7 @@ mod legal_information;
 
 pub use collateral::{
     MAX_STORE_BYTES, MAX_STORE_ENTRIES, MAX_STORE_REFERENCES, SecurityStore, StoreEntry,
-    StoreRefusal, Vri, security_store, security_store_entries,
+    StoreRefusal, Vri, VriSubject, security_store, security_store_entries, vri_key,
 };
 pub use legal_information::{Legal, legal};
 
@@ -1567,6 +1567,10 @@ impl Signature {
     /// material in this file does not revoke the certificate, and says nothing about whether the
     /// signer is anybody: that is the path's answer, and where no anchor was supplied it is
     /// [`Trust::NoAnchorSupplied`].
+    ///
+    /// **The signer's key is asked about as a document signer's** ([`trust::Purpose::DocumentSigning`]):
+    /// a certificate whose RFC 5280 section 4.2.1.3 `keyUsage` asserts neither `digitalSignature`
+    /// nor `nonRepudiation` has said its key is not for this, and the path is refused for it.
     #[must_use]
     pub fn trust(
         &self,
@@ -1574,7 +1578,7 @@ impl Signature {
         material: &crate::revocation::Material<'_>,
         at: Instant,
     ) -> Trust {
-        self.trust_for(anchors, material, at, trust::Purpose::Unstated)
+        self.trust_for(anchors, material, at, trust::Purpose::DocumentSigning)
     }
 
     /// [`Self::trust`] with the use this program has for the signer's key stated.

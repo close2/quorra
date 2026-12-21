@@ -15,8 +15,8 @@
 //! rather than about the algorithm.
 
 use super::{
-    CertifiedKey, MAX_CANDIDATES, Material, PathRefusal, Revocation, SearchBound, Trust,
-    TrustAnchor, TrustAnchors, validate,
+    CertifiedKey, MAX_CANDIDATES, Material, PathRefusal, Purpose, Revocation, SearchBound, Trust,
+    TrustAnchor, TrustAnchors, validate, validate_for,
 };
 use crate::x509::{Certificate, Instant, parse};
 
@@ -638,6 +638,97 @@ fn a_certificate_that_is_not_a_certification_authority_may_not_sign_one() {
             // Refused while preparing for the certificate below it, so one was looked at.
             examined: 1,
         },
+    );
+}
+
+/// A self-signed P-256 CA, 2026 to 2036, asserting `keyCertSign` and `cRLSign`: the anchor of
+/// [`KEY_ENCIPHERMENT_ONLY`] alone. Built once with Python's `cryptography` and pasted in, a test
+/// vector on the same footing as [`fixtures`]'.
+const KEY_USAGE_ROOT: &str = "\
+        308201553081fda003020102020101300a06082a8648ce3d0403023021311f301d06035504030c164b65792075736167\
+        65206669787475726520726f6f74301e170d3236303130313030303030305a170d3336303130313030303030305a3021\
+        311f301d06035504030c164b6579207573616765206669787475726520726f6f743059301306072a8648ce3d02010608\
+        2a8648ce3d0301070342000432289aea9d80c30cfb858f87b7a93f94bd7b9b5570ee86e6802503e9f425b82591bb7ab1\
+        5655b13b2a4918f5b162e7f8b4deb8b388af26232fe38e768d567786a326302430120603551d130101ff040830060101\
+        ff020100300e0603551d0f0101ff040403020106300a06082a8648ce3d0403020347003044022067f8a9a942236ae596\
+        6d614066b5a7353ec1acc203ba1a3372b332bec38d714002205bf4a707730bcc0bcec46265ebf7671d5aeecdeeba7ebe\
+        0b39b208faf6874a76";
+
+/// An end-entity certificate issued by [`KEY_USAGE_ROOT`] whose critical `keyUsage` asserts
+/// `keyEncipherment` and nothing else.
+const KEY_ENCIPHERMENT_ONLY: &str = "\
+        3082014f3081f6a003020102020102300a06082a8648ce3d0403023021311f301d06035504030c164b65792075736167\
+        65206669787475726520726f6f74301e170d3236303130313030303030305a170d3336303130313030303030305a3020\
+        311e301c06035504030c154b657920656e6369706865726d656e74206f6e6c793059301306072a8648ce3d020106082a\
+        8648ce3d0301070342000465fc4e51e9a12fe571dd1a7a56d43beeb445ac30dcceaf23cae48226a8009b2786ecfba646\
+        3b90904a91f70845dd9bf039126cc1bb89715b0b97d4838ce33853a320301e300c0603551d130101ff04023000300e06\
+        03551d0f0101ff040403020520300a06082a8648ce3d040302034800304502200b2837c202299152df8f2f7af9a8a8df\
+        a3884ac6a30865ae32cbb457dfbfc250022100ee64d4746023f22eb3af67f819a0d4d21ec87e749ed382175697b78c88\
+        37e5af";
+
+/// RFC 5280 section 4.2.1.3: a key whose certificate asserts neither `digitalSignature` nor
+/// `nonRepudiation` is not for verifying a document signature, and a document signing purpose
+/// refuses it. The same path with no purpose stated is anchored, so the refusal is the purpose's.
+#[test]
+fn a_key_usage_that_does_not_include_signing_refuses_a_document_signature() {
+    let (root, leaf) = (hex(KEY_USAGE_ROOT), hex(KEY_ENCIPHERMENT_ONLY));
+    let anchors = TrustAnchors::of(&[certificate(&root)]);
+    let leaf = certificate(&leaf);
+    let usage = leaf
+        .extensions
+        .key_usage
+        .expect("the fixture states keyUsage");
+    assert!(!usage.digital_signature() && !usage.non_repudiation());
+    assert!(
+        matches!(
+            validate(&leaf, &[], &anchors, &Material::none(), WITHIN),
+            Trust::Anchored { length: 1, .. }
+        ),
+        "with no purpose stated the path is anchored"
+    );
+    assert_eq!(
+        validate_for(
+            &leaf,
+            &[],
+            &anchors,
+            &Material::none(),
+            WITHIN,
+            Purpose::DocumentSigning
+        ),
+        Trust::Refused {
+            refusal: PathRefusal::KeyUsageForbidsDocumentSigning,
+            examined: 1,
+        },
+    );
+}
+
+/// The signer of [`fixtures`]' hierarchy asserts `digitalSignature`, so a document signing
+/// purpose leaves its path as it was.
+#[test]
+fn a_key_usage_that_includes_signing_admits_a_document_signature() {
+    let (root, mid, leaf) = (
+        hex(fixtures::ROOT),
+        hex(fixtures::INTERMEDIATE),
+        hex(fixtures::SIGNER),
+    );
+    let anchors = TrustAnchors::of(&[certificate(&root)]);
+    let others = [certificate(&mid)];
+    assert_eq!(
+        validate_for(
+            &certificate(&leaf),
+            &others,
+            &anchors,
+            &Material::none(),
+            WITHIN,
+            Purpose::DocumentSigning
+        ),
+        validate(
+            &certificate(&leaf),
+            &others,
+            &anchors,
+            &Material::none(),
+            WITHIN
+        ),
     );
 }
 

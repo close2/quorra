@@ -157,8 +157,13 @@ fn a_form_uses_its_own_default_rgb_for_its_content_stream() {
         "the page lacks DefaultRGB and stays in DeviceRGB"
     );
     let form_pixel = pixel(&remapped, 50, 75);
+    // The band is one eight-bit level, and nothing wider is owed: the `/Matrix`'s first row,
+    // the XYZ of red (§8.6.5.3), is (0.3576, 0.7152, 0.1192), which is sRGB's green primary
+    // under the stated D65 white point, so red here is green exactly, inside the gamut, and
+    // only the matrix's four printed decimals stand between it and (0, 255, 0). Every test
+    // below uses this space and this band.
     assert!(
-        form_pixel[0] < 40 && form_pixel[1] > 215 && form_pixel[2] < 40,
+        form_pixel[0] <= 1 && form_pixel[1] >= 254 && form_pixel[2] <= 1,
         "the form's own DefaultRGB makes its red mark green: {form_pixel:?}"
     );
 }
@@ -193,7 +198,7 @@ fn default_rgb_remaps_the_device_base_of_an_indexed_space() {
     let remapped = raster(plain_fixture(&resources_with, content, &[indexed]));
     let mapped = pixel(&remapped, 10, 10);
     assert!(
-        mapped[0] < 40 && mapped[1] > 215 && mapped[2] < 40,
+        mapped[0] <= 1 && mapped[1] >= 254 && mapped[2] <= 1,
         "the Indexed entry's red base value uses DefaultRGB: {mapped:?}"
     );
 }
@@ -229,7 +234,7 @@ fn default_rgb_remaps_the_underlying_space_of_an_uncoloured_tiling_pattern() {
     let remapped = raster(plain_fixture(&resources_with, content, &objects));
     let mapped = pixel(&remapped, 10, 10);
     assert!(
-        mapped[0] < 40 && mapped[1] > 215 && mapped[2] < 40,
+        mapped[0] <= 1 && mapped[1] >= 254 && mapped[2] <= 1,
         "uncoloured pattern's supplied red uses DefaultRGB: {mapped:?}"
     );
 }
@@ -255,7 +260,7 @@ fn a_selected_devicen_alternate_uses_the_current_default_rgb() {
     );
     let mapped = pixel(&raster(plain_fixture(remapped, content, &objects)), 10, 10);
     assert!(
-        mapped[0] < 40 && mapped[1] > 215 && mapped[2] < 40,
+        mapped[0] <= 1 && mapped[1] >= 254 && mapped[2] <= 1,
         "the selected DeviceN alternate is remapped: {mapped:?}"
     );
 }

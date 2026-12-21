@@ -165,3 +165,8 @@ its PDF). DSS (`esig/dss`, LGPL-2.1) is evidence about a reading only, and its c
    the location not fetched (re-read 2026-11-16, ADR 2886; unchanged under ADRs 2932 and 2936). The
    WinUI window, which is not built on this machine, owes the references only if it ever fetches
    lists outside `quorra_window` (ADR 2937).
+5. **A PAdES baseline level** (ADR 9337). Fetch ETSI EN 319 142-1 by this todo's recipe, read clause
+   6's B-B, B-T, B-LT and B-LTA, and derive a `verdict::baseline` from evidence the tree already
+   establishes (the signature timestamp, the store, the document timestamp chain). EN 319 102-1
+   clause 5.2.2.1's NOTE places level checking in clause 5.2.8 where a policy requires it, so the
+   level is said beside the verdict and never decides it.

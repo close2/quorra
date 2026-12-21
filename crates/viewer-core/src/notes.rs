@@ -1027,7 +1027,7 @@ fn signatures(
     }
     notes.extend(fetched_note(fetched));
     permissions_stated(&permissions, notes);
-    security_store(&store, &material, notes);
+    security_store(&store, &material, &signatures, notes);
     document_timestamps(&chain, notes);
     anchors_note(trust, &reading, notes);
     lists_note(trust, &list_reading, notes);
@@ -1374,6 +1374,7 @@ fn anchors_note(
 fn security_store(
     store: &pdf_signature::signature::SecurityStore,
     material: &pdf_signature::revocation::Material<'_>,
+    signatures: &[pdf_signature::signature::Signature],
     notes: &mut Vec<String>,
 ) {
     if store.is_empty() {
@@ -1408,7 +1409,37 @@ fn security_store(
     // updated by Internet RFC 5816 ) that contains the date/time at which this signature VRI
     // dictionary was created." What the table says it is *for* is the sentence this reports:
     // "NOTE 1 The date/time contained in the timestamp token can be used for audit purposes."
+    // Table 261's key is a digest of one signature, computed here from each signature's
+    // `/Contents` (`pdf_signature::signature::vri_key`), so a VRI is attributed to the signature
+    // its key names and a key naming none of them is said as such.
     for vri in &store.validation_information {
+        let subject = vri.names(
+            signatures
+                .iter()
+                .map(|signature| signature.contents.as_slice()),
+        );
+        let whose = match subject {
+            pdf_signature::signature::VriSubject::Signature(index) => {
+                format!("for {}", signature_named(signatures, index))
+            }
+            pdf_signature::signature::VriSubject::WrongCase(index) => {
+                notes.push(format!(
+                    "the §12.8.4.4 validation information keyed {} is keyed by the digest of {} \
+                     written with letters in lower case, where Table 261 states the key in upper case",
+                    vri.signature_digest,
+                    signature_named(signatures, index)
+                ));
+                format!("keyed {}", vri.signature_digest)
+            }
+            pdf_signature::signature::VriSubject::Unmatched => {
+                notes.push(format!(
+                    "the §12.8.4.4 validation information keyed {} is keyed by the digest of no \
+                     signature in this file, so this program cannot say whose validation it records",
+                    vri.signature_digest
+                ));
+                format!("keyed {}", vri.signature_digest)
+            }
+        };
         let Some(token) = &vri.timestamp else {
             continue;
         };
@@ -1418,22 +1449,31 @@ fn security_store(
             .map(pdf_signature::timestamp::token_of);
         notes.push(match inner {
             Some(Ok(info)) => format!(
-                "the §12.8.4.4 validation information for signature {} was recorded at {}, by a \
-                 timestamp token (Table 262's TS). When that was is the token's claim, not this \
-                 program's finding",
-                vri.signature_digest,
+                "the §12.8.4.4 validation information {whose} was recorded at {}, by a timestamp \
+                 token (Table 262's TS). When that was is the token's claim, not this program's \
+                 finding",
                 String::from_utf8_lossy(info.gen_time_as_written)
             ),
             Some(Err(refusal)) => format!(
-                "the §12.8.4.4 validation information for signature {} carries a Table 262 TS                  timestamp this program will not read: {refusal}",
-                vri.signature_digest
+                "the §12.8.4.4 validation information {whose} carries a Table 262 TS timestamp \
+                 this program will not read: {refusal}"
             ),
             None => format!(
-                "the §12.8.4.4 validation information for signature {} carries a Table 262 TS                  entry that is not an RFC 5652 SignedData",
-                vri.signature_digest
+                "the §12.8.4.4 validation information {whose} carries a Table 262 TS entry that \
+                 is not an RFC 5652 SignedData"
             ),
         });
     }
+}
+
+/// A signature as the store's sentences name it: its place in the file's order, counted from one,
+/// and Table 255's `/Name` where the dictionary states one.
+fn signature_named(signatures: &[pdf_signature::signature::Signature], index: usize) -> String {
+    let who = signatures
+        .get(index)
+        .and_then(|signature| signature.name.as_deref())
+        .unwrap_or("an unnamed signer");
+    format!("signature {} (by {who})", index.saturating_add(1))
 }
 
 /// §12.8.5's document timestamps, in the order their ranges nest, and what each one covers.
@@ -3538,7 +3578,10 @@ fn trust_as_of(
         anchors,
         asked.material,
         asked.when.at(),
-        pdf_signature::trust::Purpose::Unstated,
+        // The signer's key is asked about as a document signer's: RFC 5280 section 4.2.1.3's
+        // `keyUsage`, where stated, admits it only with `digitalSignature` or `nonRepudiation`
+        // (ADR 9335).
+        pdf_signature::trust::Purpose::DocumentSigning,
         &pdf_signature::trust::PathInputs {
             revocation_issuance: Issuance {
                 basis,
@@ -5490,6 +5533,59 @@ mod tests {
         assert!(
             !quiet.contains("none of those timestamps tells this program"),
             "{quiet}"
+        );
+    }
+
+    /// Table 261's VRI key is a digest of one signature, and the report names the signature it
+    /// computed it for rather than the key as written.
+    ///
+    /// Table 261's footnote a fixes what is hashed: the bytes of the whole `/Contents` string, zero
+    /// padding included, so `<01020000>`'s key is the SHA-1 of those four bytes,
+    /// 0CF169A95BD32A9A1DC4C3499ADE207D30AB8895, in upper case. Three VRIs: that key, the same
+    /// digest in lower case, and a key that is the digest of nothing in the file. Each carries a
+    /// `/TS` that is not a `SignedData`, so each reaches the `/TS` sentence, which is one sentence
+    /// with single spaces.
+    #[test]
+    fn a_vri_is_attributed_to_the_signature_whose_digest_its_key_is() {
+        let said = about(
+            &document(&[
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 1 /Fields [3 0 R] >> /DSS 5 0 R >>",
+                "<< /Type /Pages /Count 0 /Kids [] >>",
+                "<< /FT /Sig /T (a signature) /V 4 0 R >>",
+                "<< /Type /Sig /Filter /Adobe.PPKLite /ByteRange [0 0 0 0] /Contents <01020000> >>",
+                "<< /Type /DSS /VRI << \
+                 /0CF169A95BD32A9A1DC4C3499ADE207D30AB8895 << /TS 6 0 R >> \
+                 /0cf169a95bd32a9a1dc4c3499ade207d30ab8895 << /TS 6 0 R >> \
+                 /ABCDEF << /TS 6 0 R >> >> >>",
+                "<< /Length 3 >>\nstream\nnot\nendstream",
+            ]),
+            &crate::TrustPolicy::default(),
+        )
+        .notes
+        .join("\n");
+        assert!(!said.contains("  "), "no sentence runs two spaces: {said}");
+        assert!(
+            said.contains(
+                "the §12.8.4.4 validation information for signature 1 (by an unnamed signer) \
+                 carries a Table 262 TS entry that is not an RFC 5652 SignedData"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "the §12.8.4.4 validation information keyed \
+                 0cf169a95bd32a9a1dc4c3499ade207d30ab8895 is keyed by the digest of signature 1 (by \
+                 an unnamed signer) written with letters in lower case, where Table 261 states the \
+                 key in upper case"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "the §12.8.4.4 validation information keyed ABCDEF is keyed by the digest of no \
+                 signature in this file"
+            ),
+            "{said}"
         );
     }
 

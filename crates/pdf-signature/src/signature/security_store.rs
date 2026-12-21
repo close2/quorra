@@ -150,6 +150,61 @@ pub struct Vri {
     pub timestamp: Option<Arc<[u8]>>,
 }
 
+/// Table 261's key for one signature's VRI: "the base-16-encoded (uppercase) SHA-1 digest of the
+/// signature to which it applies".
+///
+/// What is hashed is the table's footnote a, which `doc/md`'s conversion of the standard dropped
+/// and the printed page states: for a document signature or a document timestamp, the bytes of the
+/// complete hexadecimal string in the signature dictionary's `/Contents`, zero padding included.
+/// [`crate::signature::Signature::contents`] holds exactly those bytes, as the file wrote them.
+#[must_use]
+pub fn vri_key(contents: &[u8]) -> String {
+    use sha1::Digest as _;
+    use std::fmt::Write as _;
+
+    sha1::Sha1::digest(contents)
+        .iter()
+        .fold(String::with_capacity(40), |mut key, byte| {
+            let _ = write!(key, "{byte:02X}");
+            key
+        })
+}
+
+/// Which signature a VRI's key names, as [`Vri::names`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VriSubject {
+    /// The key is the digest of the signature at this index, exactly as Table 261 spells it.
+    Signature(usize),
+    /// The key is the digest of the signature at this index with some of its letters in lower
+    /// case, where Table 261 states upper case.
+    WrongCase(usize),
+    /// The key is the digest of no signature the caller passed.
+    Unmatched,
+}
+
+impl Vri {
+    /// Which of `contents` — each signature's `/Contents`, in the caller's order — this VRI's key
+    /// is the [`vri_key`] of.
+    ///
+    /// Computed rather than assumed: the key is a claim the file makes, and a key naming no
+    /// signature of the file, or one spelled in the wrong case, is a fact about the store a person
+    /// is owed rather than a VRI to attribute to whichever signature was nearest.
+    #[must_use]
+    pub fn names<'c>(&self, contents: impl IntoIterator<Item = &'c [u8]>) -> VriSubject {
+        let mut lower = None;
+        for (index, bytes) in contents.into_iter().enumerate() {
+            let key = vri_key(bytes);
+            if key == self.signature_digest {
+                return VriSubject::Signature(index);
+            }
+            if lower.is_none() && key.eq_ignore_ascii_case(&self.signature_digest) {
+                lower = Some(index);
+            }
+        }
+        lower.map_or(VriSubject::Unmatched, VriSubject::WrongCase)
+    }
+}
+
 impl SecurityStore {
     /// Whether the document carries any validation material at all.
     #[must_use]
