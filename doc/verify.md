@@ -1330,10 +1330,11 @@ into the main checkout's `target/`, the commit and each file's SHA-256 beside it
 
 ```sh
 # What it would cost to check this project's citations against the PDF instead of `doc/md/`.
-# `doc/todo/48`'s item 5 and `doc/todo/63`'s success condition, with a number instead of a
-# fear: it asks `tools/conformance`'s own two questions of both substrates and prints where
-# they disagree, in seconds. Its output is counts and clause numbers and no sentence of the
-# standard, which is why the numbers may be written down (ADR 0187, ADR 0257).
+# `doc/todo/48`'s step 5 and `doc/todo/63`'s success condition, with a number instead of a
+# fear: it asks `tools/conformance`'s own two questions, in its own population and with its own
+# comparison, of both substrates and prints where they disagree, in under a minute. Its output is
+# counts, sites and clause numbers and no sentence of the standard, which is why the numbers may be
+# written down (ADR 0187, ADR 9342); `--residue <file>` writes the standard's text, outside the tree.
 cargo run --profile gates -p pdf-retrieve --example substitution_cost
 
 # Which of this tree's quotations land on text Errata Collection 3 struck out. Not a gate for

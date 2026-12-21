@@ -62,28 +62,15 @@ query and answer kind 38, and to a C caller as `quorra_text_pages`, `quorra_text
 ## The substitution: measured, and deliberately not done here
 
 The success condition this file used to state is that `tools/conformance` stops needing `doc/md/`.
-It now has a number instead of an estimate — `tools/pdf-retrieve/examples/substitution_cost.rs`,
-which asks the gate's own two questions of both substrates:
+`tools/pdf-retrieve/examples/substitution_cost.rs` asks the gate's own two questions of both
+substrates and prints the figures; ADR 9342 records them and proposes the order — the PDF first,
+`doc/md/` second under a ceiling that may only fall — and `doc/questions/Q2643` asks the owner,
+because it reverses ADR 0252's rule that `conformance` depends on no extraction. Clause existence
+needs one rule beside the outline; the quotation half's residue is mostly the conversion's markup
+copied into quotations, and two of it are misquotations only the PDF can let anyone correct.
 
-| | `doc/md/` | the PDF, through this reader |
-|---|---|---|
-| clause existence, 506 distinct clauses cited | 0 missing | **0 missing**, out of 946 numbered outline items, 23 ms |
-| 582 blockquotes | **582** verbatim | 40 by the gate's own comparison |
-| … with the spaces taken out | | 523 |
-| … and the dashes folded together | | **553** |
-| **left to re-verify by hand** | | **29** |
-
-So the migration is not 582 spans of work: it is **one comparison decision** — fold spaces and
-dashes, which the errata sweep already argues for — and **29 readings**. Clause existence could move
-today at no cost in verification at all.
-
-And the 59 that need the dash fold are a finding about *this tree*: `doc/md/` writes
-`Table 87 -Additional entries` where the standard prints `Table 87 — Additional entries`, so those
-quotations carry the converter's typography. They are the standard's words and not its characters.
-
-**Doing it is still a separate round**, and the reason is unchanged: a 417-span migration was declined
-for less, and a gate that changes what it compares against on the same day the comparison
-is written has nothing independent left to check it.
+**Doing it is still a separate round, after the answer**: a gate that changes what it compares
+against on the same day the comparison is written has nothing independent left to check it.
 
 ## The bootstrapping hazard, and what keeps it honest
 
@@ -100,5 +87,5 @@ round did not touch and the next must not either:
 
 ## What would make this item done
 
-The substitution with its 29 readings; the pipe's message is built (ADR 2836). It is not blocked
+The substitution, on Q2643's answer; the pipe's message is built (ADR 2836). It is not blocked
 and it has a size. When it lands, this file goes.

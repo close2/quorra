@@ -239,7 +239,6 @@ fn plain(character: char) -> char {
     character
 }
 
-/// The same text with every space gone, the ellipsis kept so fragments stay separated.
 /// A [`normalise`]d text with its spaces taken out, and then every hyphen that stands between
 /// two letters, for [`occurs_in`]'s second attempt.
 ///
