@@ -161,8 +161,16 @@ fn a_discarded_signature_row_authorises_the_signature_loss_at_every_target() {
     // no requirement a part 4 profile could answer it at; the loss (the output carries no
     // signature) is one loss at both parts, so the 2b row's `discard` answers it wherever it is
     // asked — and a target-qualified `stop` at the same row is how a profile keeps it at part 4.
+    // A `preserve` there takes the same loss and keeps what each signature stated where its
+    // `record` names (ADR 9134), so the three profiles stating one authorise it too.
     let loss = pdf_archive_convert::Loss::SignatureAssertion;
-    for name in ["as-if-printed", "as-shown"] {
+    for name in [
+        "as-if-printed",
+        "as-shown",
+        "keep-everything",
+        "no-data-loss",
+        "state-every-loss",
+    ] {
         for target in TARGETS {
             let config = Configuration::read(&profile(name), target).expect("it loads");
             assert!(
@@ -171,14 +179,12 @@ fn a_discarded_signature_row_authorises_the_signature_loss_at_every_target() {
             );
         }
     }
-    for name in ["refuse-any-loss", "keep-everything"] {
-        for target in TARGETS {
-            let config = Configuration::read(&profile(name), target).expect("it loads");
-            assert!(
-                !config.authorisations(target).grants(loss),
-                "{name} at {target}"
-            );
-        }
+    for target in TARGETS {
+        let config = Configuration::read(&profile("refuse-any-loss"), target).expect("it loads");
+        assert!(
+            !config.authorisations(target).grants(loss),
+            "refuse-any-loss at {target}"
+        );
     }
     let kept_at_four = format!(
         "{}\n[site.\"file-structure/document-signature-states-no-digest\".target.\"4\"]\nremedy = \

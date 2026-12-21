@@ -97,6 +97,7 @@ flowchart TD
     PROFILE -->|"Contribution::read"| PLAN
     PLAN -->|"pdf_archive_convert::convert"| CHECK
     PLAN -->|"before or beside the decisions"| NOSOURCE
+    PLAN -->|"a rebuilt structure would carry a stream §7.6's decryption refused<br/>ADR 9135"| REFUSE
     CHECK -->|"Verdict::Conforms and nothing to cut"| COPY
     CHECK -->|"conversion.proceeds() is false"| REFUSE
     CHECK -->|"every decision proceeds"| APPLY
@@ -117,7 +118,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-archive-convert/src/toml.rs`,
 `crates/pdf-transform/src/executor.rs`, `crates/pdf-model/src/xmp.rs`, ADR 0927, ADR 0947, ADR
-1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670, ADR 5725 and ADR 9102.
+1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670, ADR 5725, ADR 9102 and ADR 9135.
 Redraw it when a stage is added
 or two merge — RFC 0014's ordered answer is the first candidate — when an output is written without
 being validated again, or when `convert` starts a process of its own. The rule it draws — **nothing is
@@ -181,7 +182,9 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    loss *is* `--authorise <that loss>`, read off the same table by `config.rs::loss_sites`, and so
    is a forbidden-annotation row's second step `discard`, which takes the annotation itself where
    no page carries its marks, ADR 8942, and so is the encryption row's `preserve`, the same removal
-   with its claim kept where its `record` names, ADR 9062), the departures,
+   with its claim kept where its `record` names, ADR 9062, and the signature row's, which takes
+   `signature-assertion` at every target as its loss is asked there and keeps what each signature
+   stated where its `record` names, ADR 9134), the departures,
    the form answers, the per-object `annotation_flags` answers, the `derive`, `supply` and
    `preserve` rows, the `resolutions` (the `preserve` rows that fetch what a stream keeps outside
    the file), the tools they declare, the `press` the profile names by path, and `unbuilt` — the
@@ -235,7 +238,7 @@ flowchart TD
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/viewer-host/src/archiving.rs`,
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
-`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016 and ADR 9062. Redraw it when a row carries out more than two steps per
+`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062 and ADR 9134. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, or when the library starts reading the file itself.
 
@@ -251,7 +254,10 @@ anything is judged, `refuse_a_document_holding_none_of_its_pages` refuses a sour
 counts pages and holds none (ADR 2670), and `rebuild_a_declined_structure` asks whether the
 source states its catalog and page tree at all; one that does not is refused unless the profile
 authorised `recovered-structure`, and then the conversion goes on over the structure this reader
-recovered (ADR 2502).
+recovered (ADR 2502). A rebuild whose file would carry a stream the source's §7.6 decryption
+refused is the document's refusal by name, as stage 3's is: the `Declined` goes into the report's
+`refused` list, nothing is written, and the conversion returned decides nothing, since there is no
+rebuilt document to decide over (ADR 9135).
 
 1. **The validator is the reading.** `crates/pdf-archive/src/lib.rs::check` holds the document to
    the target: one `crates/pdf-archive/src/examination.rs::Examination` walks the content once for
@@ -412,9 +418,10 @@ status 4: a source whose page tree counts pages and holds none of them, under ev
 before anything else is asked (`refuse_a_document_holding_none_of_its_pages`, ADR 2670); a source
 whose structure is read only through this reader's recovery, refused unless the loss
 `recovered-structure` is authorised and the rebuild accepts it (`rebuild_a_declined_structure`, ADR
-2502); and a `recovered-structure` or `page-not-held` loss the profile asked to be stated whose
-statement page cannot be composed, refused with the composition's reason rather than taken and
-stated nowhere (ADR 2596). A document that cannot be rewritten at all, or an output that cannot be
+2502); and a `recovered-structure`, `page-not-held` or `unmapped-structure-type` loss the profile
+asked to be stated, or a `signature-assertion` whose `record` names the page where every decision
+proceeds, whose statement page cannot be composed, refused with the composition's reason rather than
+taken and stated nowhere (ADR 2596, ADR 9134). A document that cannot be rewritten at all, or an output that cannot be
 written, is `Refusal::Assembly` or `Refusal::Sink`, the error statuses rather than a refusal by name.
 A source that does not open at all stops earlier still, in `open_and_consult`, as
 `Refusal::PasswordRequired` or `Refusal::Unopenable` at the error status 2: the file, not the
@@ -439,6 +446,7 @@ flowchart TD
 
     RUN --> NOPAGE -->|"holds a page"| REBUILD --> CHECK
     REBUILD -->|"declined, loss not authorised"| DECLINED["Err(Refusal::Reconstructed)"]
+    REBUILD -->|"the rebuilt file would carry a stream §7.6's decryption refused<br/>ADR 9135"| REFUSED
     CHECK --> CONFORMS
     RESTATED["losses_decided_per_document: a stated per-document loss taken, Prepared::of again<br/>ADR 6973"]
     CHECK --> PREPARED --> RESTATED --> EACH
@@ -469,7 +477,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871 and ADR 8879.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134 and ADR 9135.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -570,7 +578,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    of its bytes, the target and the clause — and a closed vocabulary fixed in the program, the
    requirement's identifier, the loss word and the sentences the earlier steps were refused with.
    No profile key can put text on it. A row whose loss each document decides is on it only where
-   this document's decision took that loss (ADR 6973). It is bounded in objects, bytes and pages,
+   this document's decision took that loss (ADR 6973). Where the signature row's `preserve` names
+   the page, each signature the conversion removes is an entry of its own after the others, naming
+   no requirement since the loss is asked at every target: what holds it, its kind, the signer, the
+   time and the reason the source states, and what verifying it over the source found (ADR 9134). It is bounded in objects, bytes and pages,
    and where it cannot be composed the row's objects pass to the next step; the report names it as
    `Conversion.statement` (ADRs 2562, 2600).
 
@@ -596,7 +607,8 @@ the value is ISO 32000-1's default or this reader's reading of Table 115's silen
 and 7197) and names the value of each one stating a name the window refused (ADR 7382), and a font's maps written as this reader read them (ADRs 3570 and 7197). Stage 3's
 `Rewriter` writes the packet `Prepared` holds wherever a rewrite that records an entry is wanted
 (`wants_metadata`). An entry whose action is no rewrite of its own, such as the structure this program
-rebuilt, what a removed encryption asserted, the data a tool fetched, a file kept as an attachment, or
+rebuilt, what a removed encryption asserted, the data a tool fetched, a file kept as an attachment,
+each signature removed where the signature row's `record` names the history (ADR 9134), or
 each run written as the number this reader draws, makes `IdentificationSchema` wanted in
 `rewrites_wanted`, so that a source already claiming its target, which asks for no identification,
 still carries the entry its report names (ADR 8701). The report names each action by its own fields and losses; the `Conversion`'s
@@ -642,7 +654,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878 and ADR 9102. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102 and ADR 9134. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 
@@ -741,7 +753,9 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   and stage 3 inserted
   (`pdf-model/src/xmp.rs` writes them into the packet). The invoice's output carries three, each an
   action `converted` with its parameters — the font substituted for `F1` by the first pass, the
-  image unsmoothed, and the font substituted for `Helv` by the second.
+  image unsmoothed, and the font substituted for `Helv` by the second. A signed source converted
+  under a profile whose signature row's `record` names the history carries one more, the report's
+  sentence for each signature removed (ADR 9134).
 
 **The caller's loop closes the walk.** `crates/quorra-transform/src/bin/quorra-transform.rs::convert`
 applies the plan, and where `report.requested` names an external program a `derive` row declared,
@@ -791,7 +805,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789 and ADR 7853. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853 and ADR 9134. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.

@@ -62,7 +62,9 @@ use std::fmt::Write as _;
 use pdf_archive::Target;
 use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
-use pdf_syntax::serialize::{Assembly, Form, ObjectStreams, Options, Streams, serialize};
+use pdf_syntax::serialize::{
+    Assembly, Form, ObjectStreams, Options, SerializeError, Streams, serialize,
+};
 use pdf_syntax::{Document, Limits};
 
 use pdf_transform::Refusal;
@@ -116,10 +118,12 @@ pub struct StatedCount {
 
 /// What of the losses that belong to no site the profile asked to be stated on the appended page:
 /// a rebuilt structure under `recovered-structure = "append-statement"` (`doc/adr/2669`), the
-/// pages not held under `page-not-held = "append-statement"` (`doc/adr/2596`), and the structure
+/// pages not held under `page-not-held = "append-statement"` (`doc/adr/2596`), the structure
 /// types a PDF 1.7 reader reads as none under `unmapped-structure-type = "append-statement"` (ADR
-/// 4942). The structure and the pages are one entry each, in that order, and each type one entry
-/// after them.
+/// 4942), and the signatures the conversion removes where the signatures' `preserve` names `page`
+/// in `record` (ADR 9134) — a loss asked at every target whichever requirement binds, so no failed
+/// row's entry carries it. The structure and the pages are one entry each, in that order, each
+/// type one entry after them, and each signature one entry after those.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Stated<'a> {
     /// The structure, where it is to be stated.
@@ -129,10 +133,13 @@ pub(super) struct Stated<'a> {
     /// Each structure type the header's lowering keeps unmapped, with how many elements are of it,
     /// where they are to be stated; empty otherwise.
     pub(super) unmapped: &'a [(String, usize)],
+    /// Each signature the conversion removes, where they are to be stated; empty otherwise.
+    pub(super) signatures: &'a [super::SourceSignature],
 }
 
 impl Stated<'_> {
-    /// How many entries the statement page lists for them.
+    /// How many entries the statement page lists for the structure, the pages and the types: the
+    /// report counts these as recovery records, and the signatures apart.
     pub(super) fn entries(&self) -> usize {
         usize::from(self.structure.is_some())
             .saturating_add(usize::from(self.not_held.is_some()))
@@ -141,7 +148,7 @@ impl Stated<'_> {
 
     /// Whether nothing is to be stated.
     pub(super) fn is_empty(&self) -> bool {
-        self.entries() == 0
+        self.entries() == 0 && self.signatures.is_empty()
     }
 }
 
@@ -269,6 +276,17 @@ pub(super) struct Recovered {
     pub(super) note: RecoveredStructure,
 }
 
+/// What [`rebuild`] produced: the rebuilt document, or the source's stream that stopped it.
+pub(super) enum Rebuilt {
+    /// The rebuilt file, opened, and what was rebuilt; boxed, as the larger answer by far.
+    Recovered(Box<Recovered>),
+    /// The rebuilt file would carry a stream §7.6's decryption refused in the source, so nothing
+    /// was rebuilt. The same answer stage 3 gives the same stream ([`super::rewrite::Serialized`],
+    /// ADR 9102): the bytes are not in this process, so no loss a profile could authorise
+    /// answers it, and it is the document's refusal rather than a failure to write.
+    Undecrypted(super::rewrite::Undecrypted),
+}
+
 /// Rebuilds the structure of a document this program declined as a source.
 ///
 /// `declined` is the refusal that declined it; its sentence is carried into the note, and
@@ -281,13 +299,14 @@ pub(super) struct Recovered {
 ///
 /// [`Refusal::Reconstructed`] naming why the source is not rebuilt (the module's last section, or
 /// a rebuilt file that still fails the checks that declined the source), and
-/// [`Refusal::Assembly`] where the numbering is spent or the rebuilt file cannot be opened.
+/// [`Refusal::Assembly`] where the numbering is spent or the rebuilt file cannot be opened. A
+/// stream the source's decryption refused is not an error but [`Rebuilt::Undecrypted`].
 pub(super) fn rebuild(
     document: &Document,
     declined: &Refusal,
     target: Target,
     page_not_held: bool,
-) -> Result<Recovered, Refusal> {
+) -> Result<Rebuilt, Refusal> {
     let because = declined.to_string();
     build(document, because.clone(), target, page_not_held).map_err(|refusal| match refusal {
         Refusal::Reconstructed(why) => Refusal::Reconstructed(format!(
@@ -304,7 +323,7 @@ fn build(
     because: String,
     target: Target,
     page_not_held: bool,
-) -> Result<Recovered, Refusal> {
+) -> Result<Rebuilt, Refusal> {
     let tree = Pages::new(document);
     let scanned = tree.found_by_scanning();
     let (pages, read_in_part) = pages_to_carry(&tree)?;
@@ -383,13 +402,14 @@ fn build(
         object_streams: ObjectStreams::Disable,
         streams: Streams::Carry,
     };
-    let mut bytes = Vec::new();
-    serialize(&assembly, version, options, &mut bytes)
-        .map_err(|error| Refusal::Assembly(error.to_string()))?;
+    let bytes = match written(&assembly, version, options)? {
+        Ok(bytes) => bytes,
+        Err(stream) => return Ok(Rebuilt::Undecrypted(stream)),
+    };
     let reopened = Document::open_with_limits(bytes, Limits::DEFAULT)
         .map_err(|error| Refusal::Assembly(format!("the rebuilt file does not open: {error}")))?;
     check_what_declined_the_source(&reopened, page_count)?;
-    Ok(Recovered {
+    Ok(Rebuilt::Recovered(Box::new(Recovered {
         document: reopened,
         note: RecoveredStructure {
             because,
@@ -405,7 +425,26 @@ fn build(
             not_held,
             stated,
         },
-    })
+    })))
+}
+
+/// The rebuilt file's bytes, or the source's stream that stops them.
+///
+/// The serializer is the one reader that knows which of the source's objects the rebuilt file
+/// reaches, so it is asked whether one of them is a stream held empty (ADR 9102, ADR 9135).
+fn written(
+    assembly: &Assembly<'_>,
+    version: pdf_syntax::Version,
+    options: Options,
+) -> Result<Result<Vec<u8>, super::rewrite::Undecrypted>, Refusal> {
+    let mut bytes = Vec::new();
+    match serialize(assembly, version, options, &mut bytes) {
+        Ok(_) => Ok(Ok(bytes)),
+        Err(SerializeError::Undecrypted { origin, .. }) => Ok(Err(super::rewrite::Undecrypted {
+            source: origin.map(|(_, id)| id),
+        })),
+        Err(error) => Err(Refusal::Assembly(error.to_string())),
+    }
 }
 
 /// A page of the source the rebuild carries.

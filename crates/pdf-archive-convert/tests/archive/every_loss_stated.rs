@@ -300,3 +300,120 @@ fn an_append_statement_at_the_encryption_states_the_loss_without_the_claim() {
     assert!(holds_fact(&page, "Loss: encryption,"), "{page}");
     assert!(!page.contains("Withheld:"), "{page}");
 }
+
+/// The plan `text` makes at `target`, with the authorisations its rows stand for.
+fn plan_of(text: &str, target: Target) -> ArchivePlan {
+    let config = Configuration::read(text, target).expect("it reads");
+    ArchivePlan {
+        authorised: config.authorisations(target),
+        ..plan_from(text, target)
+    }
+}
+
+/// A signed part 4 source the conversion rewrites: the catalog's `/Requirements` fails ISO 19005-4
+/// section 6.12, and no row of part 4 names the signature.
+fn a_signed_part_four_source() -> Vec<u8> {
+    a_signed_form(
+        Conforming {
+            catalog: "/Requirements [<< /Type /Requirement /S /EnableJavaScripts >>]".to_owned(),
+            ..Conforming::default()
+        },
+        DOC_MDP_REFERENCE,
+    )
+}
+
+#[test]
+fn keep_everythings_preserve_writes_each_signature_on_the_page_and_into_the_history() {
+    // ADR 9134: the shipped `keep-everything` answers
+    // `file-structure/document-signature-states-no-digest` with a `preserve` whose `record` names
+    // the report, the history and the page. ISO 32000-2 §12.8.1: a rewrite leaves no signature
+    // that verifies, and the conversion asks the loss at every target (ADR 2542), so at part 4,
+    // where no requirement names the signature, the preserve takes the loss and the page lists the
+    // signature in an entry of its own, from the source's own entries: `/Name`, `/M`, `/Reason` and
+    // the DocMDP transform's `/P 1` (Table 257, "no changes to the document shall be permitted").
+    let source = a_signed_part_four_source();
+    let target = Target::Four(Flavour::Plain);
+    let text = pdf_archive_convert::profiles::named("keep-everything")
+        .expect("a shipped profile")
+        .text;
+    let (report, output) = convert_with_plan(&source, &plan_of(text, target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let converted = conversion(&report);
+    let statement = converted
+        .statement
+        .clone()
+        .unwrap_or_else(|| panic!("no statement: {}", converted.render()));
+    assert!(
+        statement
+            .sites
+            .contains(&"file-structure/document-signature-states-no-digest"),
+        "{:?}",
+        statement.sites
+    );
+    assert_eq!(statement.listed.signature_records, 1);
+    let page = stated(&output, &statement);
+    assert!(holds_fact(&page, "Loss: signature-assertion,"), "{page}");
+    assert!(holds_fact(&page, "Held by: Approval"), "{page}");
+    assert!(
+        holds_fact(
+            &page,
+            "Kind: a certification signature (ISO 32000-2 12.8.2.2)"
+        ),
+        "{page}"
+    );
+    assert!(holds_fact(&page, "Name: Test Signer"), "{page}");
+    assert!(
+        holds_fact(&page, "Time of signing: D:20260912120000Z"),
+        "{page}"
+    );
+    assert!(holds_fact(&page, "Reason: approval"), "{page}");
+    assert!(
+        holds_fact(&page, "DocMDP permitted: no change at all and nothing else"),
+        "{page}"
+    );
+    // The file's own history names the same signature (`record`'s `history`).
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains("signatures are recorded, not carried") && packet.contains("Test Signer"),
+        "{packet}"
+    );
+}
+
+#[test]
+fn the_signatures_record_writes_only_where_it_names() {
+    // `record = ["report"]`: the loss is taken and the report names the signature (ADR 1007), and
+    // neither the page nor the history is written; `["report", "history"]` adds the history alone.
+    let source = a_signed_part_four_source();
+    let target = Target::Four(Flavour::Plain);
+    for (record, history) in [("\"report\"", false), ("\"report\", \"history\"", true)] {
+        let text = format!(
+            "[site.\"file-structure/document-signature-states-no-digest\"]\nremedy = \
+             \"preserve\"\nrecord = [{record}]\n"
+        );
+        let (report, output) = convert_with_plan(&source, &plan_of(&text, target));
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        let converted = conversion(&report);
+        assert!(
+            converted
+                .statement
+                .as_ref()
+                .is_none_or(|statement| statement.listed.signature_records == 0),
+            "{record}: no page lists the signature"
+        );
+        assert_eq!(
+            converted
+                .signatures
+                .as_ref()
+                .map(|signed| signed.each.len()),
+            Some(1),
+            "{record}: the report names it"
+        );
+        let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+        assert_eq!(
+            packet.contains("Test Signer"),
+            history,
+            "{record}: {packet}"
+        );
+    }
+}

@@ -111,6 +111,11 @@ pub(crate) const ATTACHED_ACTION: &str = "converted";
 /// `converted`, like every other recorded action here.
 pub(crate) const DECRYPTED_ACTION: &str = "converted";
 
+/// The action this conversion records in `xmpMM:History` when it removes the source's signatures
+/// and the profile asked what each stated recorded there (ADR 9134). The word is
+/// `converted`, like every other recorded action here.
+pub(crate) const SIGNATURES_RECORDED_ACTION: &str = "converted";
+
 /// The action this conversion records in `xmpMM:History` when it writes the structure it recovered.
 ///
 /// `doc/adr/2502`: the source stated no page tree this program writes, the output states one, and
@@ -2316,6 +2321,9 @@ pub(super) struct Recording<'a> {
     pub(super) resolved: Option<&'a str>,
     /// What the removed encryption asserted about the reader (`doc/adr/1187`).
     pub(super) protection: Option<&'a str>,
+    /// What each removed signature stated, where the profile's `record` asks it in the history
+    /// (ADR 9134).
+    pub(super) signatures: Option<&'a str>,
     /// What this viewer recovered of the page tree and the file now states (`doc/adr/2502`).
     pub(super) recovered: Option<&'a str>,
     /// What an appended page preserved, where one was appended (`doc/adr/1014` section 5).
@@ -2491,7 +2499,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 33] = [
+    let actions: [(&'a str, Option<&'a str>); 34] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2502,6 +2510,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (SUPPLIED_ACTION, recording.supplied),
         (RESOLVED_ACTION, recording.resolved),
         (DECRYPTED_ACTION, recording.protection),
+        (SIGNATURES_RECORDED_ACTION, recording.signatures),
         (RECOVERED_ACTION, recording.recovered),
         (ATTACHED_ACTION, recording.attached),
         (PRESERVED_ACTION, recording.preserved),

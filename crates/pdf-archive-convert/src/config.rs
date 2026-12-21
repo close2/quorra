@@ -1069,10 +1069,15 @@ pub struct Preservation {
     /// that states the loss is composed where every appended page is — or the step after
     /// `preserve:append` (`doc/rfc/0014` section 4, `A706`).
     pub statement: Option<Statement>,
-    /// Whether the row is `file-structure/no-encryption`'s `preserve` with `record` naming the
-    /// page: the statement then writes what the source's encryption asserted under the loss
-    /// (`doc/adr/9062`).
+    /// Whether the row is `file-structure/no-encryption`'s or
+    /// `file-structure/document-signature-states-no-digest`'s `preserve` with `record` naming the
+    /// page: the statement then writes what the source's encryption or signatures asserted under
+    /// the loss (`doc/adr/9062`, ADR 9134).
     pub keeps_the_claim: bool,
+    /// Whether the row is `file-structure/document-signature-states-no-digest`'s `preserve` with
+    /// `record` naming `history`: what each signature stated goes into the output's
+    /// `xmpMM:History` (ADR 9134).
+    pub claim_in_history: bool,
 }
 
 /// The requirements a built `preserve` may answer by appending pages.
@@ -1290,9 +1295,23 @@ const KEPT_IN_PLACE_TAKES_NO_PLACEMENT: &str = "at this site `preserve` keeps th
 /// `preserve` row here takes [`Loss::Encryption`] as a `discard` row does, and keeps the claim in
 /// every place its `record` key names: the report and the output's own `xmpMM:History`, which the
 /// removal writes wherever it is taken, and the statement page (`doc/adr/9062`).
-const CLAIM_RECORDED: &str = "file-structure/no-encryption";
+pub(super) const CLAIM_RECORDED: &str = "file-structure/no-encryption";
 
-/// The places `record` may name at [`CLAIM_RECORDED`], each a place the claim is written.
+/// The requirement whose `preserve` keeps what the source's signatures stated while their values go.
+///
+/// A rewrite invalidates every signature it carries (ISO 32000-2 §12.8.1), so no output keeps one,
+/// and `doc/pdf-a-mitigations.md` names this site's `preserve` as keeping what each signature
+/// stated to its reader — who signed, when, and what verifying it over the source found — beside
+/// the removal. So a `preserve` row here takes [`Loss::SignatureAssertion`] as a `discard` row does,
+/// at every target ([`ASKED_AT_EVERY_TARGET`]); the report names every signature wherever that loss
+/// is taken (`doc/adr/1007`), and `record` adds the output's own `xmpMM:History` and the statement
+/// page (ADR 9134).
+pub(super) const SIGNATURES_RECORDED: &str = "file-structure/document-signature-states-no-digest";
+
+/// The two sites whose `preserve` keeps a claim while the thing claiming it goes.
+const CLAIMS_RECORDED: [&str; 2] = [CLAIM_RECORDED, SIGNATURES_RECORDED];
+
+/// The places `record` may name at [`CLAIMS_RECORDED`], each a place the claim is written.
 const CLAIM_RECORDS: [&str; 3] = ["report", "history", "page"];
 
 /// Why a password answer other than `stop` is refused at [`CLAIM_RECORDED`].
@@ -1300,20 +1319,40 @@ const ONLY_STOP_WITHOUT_A_PASSWORD: &str = "a document this conversion cannot op
      password it was not given cannot be read at all, so it is refused whatever the row says; \
      `stop` is the one answer this version carries out (doc/adr/9062)";
 
-/// Whether a row is [`CLAIM_RECORDED`]'s `preserve`, which takes the encryption loss and keeps its
-/// claim.
+/// Why `attach-source` is refused at [`SIGNATURES_RECORDED`].
+const SOURCE_NOT_ATTACHED: &str = "this version records each signature in the report, the \
+     history and the page, and does not attach the signed original; leave the key out, or answer \
+     the row with `stop` to keep every signed source unconverted (ADR 9134)";
+
+/// Whether a row is the `preserve` of one of [`CLAIMS_RECORDED`], which takes the site's loss and
+/// keeps its claim.
 fn keeps_the_claim(row: &Row) -> bool {
-    row.remedy == Kind::Preserve && row.site == CLAIM_RECORDED
+    row.remedy == Kind::Preserve && CLAIMS_RECORDED.contains(&row.site.as_str())
 }
 
-/// Reads `record` and `on-missing-password` at [`CLAIM_RECORDED`]'s `preserve`: whether the claim
-/// goes on the statement page too, or the error naming a word this version does not carry out.
+/// Where `record` asks a kept claim written beyond the report.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ClaimRecords {
+    /// `"page"`: on the statement page.
+    page: bool,
+    /// `"history"`: in the output's `xmpMM:History`. The encryption's entry is written wherever its
+    /// loss is taken (`doc/adr/1187`), so this decides only the signatures' (ADR 9134).
+    history: bool,
+}
+
+/// Reads `record` and `on-missing-password` at a [`CLAIMS_RECORDED`] site's `preserve`: where the
+/// claim goes besides the report, or the error naming a word this version does not carry out.
 ///
-/// Elsewhere the two keys belong to rows whose `preserve` is not built — the signature rows — and
-/// are left to [`Configuration::unbuilt`]'s note, which names the row.
-fn claim_record_key(tbl: &toml::Table, site: &str, remedy: Kind) -> Result<bool, ConfigError> {
-    if site != CLAIM_RECORDED || remedy != Kind::Preserve {
-        return Ok(false);
+/// Elsewhere the two keys belong to a row whose `preserve` is not built —
+/// `file-structure/permissions-dictionary-keys` — and are left to [`Configuration::unbuilt`]'s
+/// note, which names the row.
+fn claim_record_key(
+    tbl: &toml::Table,
+    site: &str,
+    remedy: Kind,
+) -> Result<ClaimRecords, ConfigError> {
+    if !CLAIMS_RECORDED.contains(&site) || remedy != Kind::Preserve {
+        return Ok(ClaimRecords::default());
     }
     if let Some(value) = tbl.get("record")
         && value.as_list().is_none()
@@ -1339,6 +1378,19 @@ fn claim_record_key(tbl: &toml::Table, site: &str, remedy: Kind) -> Result<bool,
             found: "another word",
         });
     }
+    // The signed original attached whole (4f/4e, `doc/pdf-a-mitigations.md`) is not built, and a
+    // row read as built while that word went unread would be a request accepted and not carried
+    // out (ADR 9134).
+    if site == SIGNATURES_RECORDED
+        && tbl.get("attach-source").and_then(Value::as_bool) == Some(true)
+    {
+        return Err(ConfigError::NotBuiltThatWay {
+            line: tbl.line,
+            site: site.to_owned(),
+            asked: "attach-source = true".to_owned(),
+            why: SOURCE_NOT_ATTACHED,
+        });
+    }
     match tbl.get("on-missing-password").and_then(Value::as_text) {
         None | Some("stop") => {}
         Some(word) => {
@@ -1350,7 +1402,10 @@ fn claim_record_key(tbl: &toml::Table, site: &str, remedy: Kind) -> Result<bool,
             });
         }
     }
-    Ok(records.iter().any(|record| record == "page"))
+    Ok(ClaimRecords {
+        page: records.iter().any(|record| record == "page"),
+        history: site == SIGNATURES_RECORDED && records.iter().any(|record| record == "history"),
+    })
 }
 
 /// Whether this target admits an embedded file that is not itself a conforming PDF.
@@ -1735,9 +1790,12 @@ struct Row {
     unreadable_program: Kind,
     /// `source = "shipped-cmaps"` — a `CMap` is embedded from the published set (`doc/adr/1286`).
     shipped_cmaps: bool,
-    /// `record` naming `"page"` at [`CLAIM_RECORDED`]: the claim the removal keeps is written on
-    /// the statement page as well as into the report and the file's history (`doc/adr/9062`).
+    /// `record` naming `"page"` at a [`CLAIMS_RECORDED`] site: the claim the removal keeps is
+    /// written on the statement page as well (`doc/adr/9062`, ADR 9134).
     claim_on_page: bool,
+    /// `record` naming `"history"` at [`SIGNATURES_RECORDED`]: what each signature stated is
+    /// written into the output's `xmpMM:History` (ADR 9134).
+    claim_in_history: bool,
     /// The 1-based line its header sits on, for an error a person can find.
     line: usize,
 }
@@ -2119,7 +2177,7 @@ impl Configuration {
                 // The encryption's claim, kept while its enforcement goes: the report and the
                 // history are written wherever the loss is taken, and `record` adds the page
                 // ([`CLAIM_RECORDED`]).
-                Kind::Preserve if row.site == CLAIM_RECORDED => true,
+                Kind::Preserve if CLAIMS_RECORDED.contains(&row.site.as_str()) => true,
                 // ISO 19005-4 section 6.1.3's two rows: the move is built, and the one answer
                 // this version recognises and does not carry out is the container over a
                 // namespace no file states ([`UNMAPPED_NEEDS_A_NAMESPACE`]).
@@ -2268,7 +2326,13 @@ impl Configuration {
     pub fn preservations(&self, target: Target) -> Vec<Preservation> {
         self.sites
             .iter()
-            .filter(|row| requirement_binds(&row.site, target))
+            // The signatures' row is read at every target, as its loss is asked at every target
+            // ([`ASKED_AT_EVERY_TARGET`]): what its `record` keeps is kept wherever the loss is
+            // taken (ADR 9134).
+            .filter(|row| {
+                requirement_binds(&row.site, target)
+                    || (row.site == SIGNATURES_RECORDED && keeps_the_claim(row))
+            })
             .filter(|row| {
                 (row.remedy == Kind::Preserve
                     && row.placement == Some(Placement::Append)
@@ -2289,7 +2353,7 @@ impl Configuration {
                         && row.states_the_loss
                         && (DERIVABLE.contains(&row.site.as_str())
                             || statement_hands_on(&row.site)))
-                    || (keeps_the_claim(row) && row.claim_on_page)
+                    || (keeps_the_claim(row) && (row.claim_on_page || row.claim_in_history))
             })
             .map(|row| Preservation {
                 site: row.site.clone(),
@@ -2304,7 +2368,7 @@ impl Configuration {
                                 && row.site != EMBEDDABLE_CMAP
                                 && !PRESERVABLE_INFORMATION.contains(&row.site.as_str())
                                 && !PRESERVABLE_XFA.contains(&row.site.as_str())
-                                && row.site != CLAIM_RECORDED
+                                && !CLAIMS_RECORDED.contains(&row.site.as_str())
                         }
                     },
                 by_attachment: row.original.is_some_and(Original::attaches_it)
@@ -2325,6 +2389,7 @@ impl Configuration {
                 keeps_media: row.keep_media == Some(Placement::Attach),
                 statement: steps::statement(row),
                 keeps_the_claim: keeps_the_claim(row) && row.claim_on_page,
+                claim_in_history: keeps_the_claim(row) && row.claim_in_history,
                 unmapped: row.unmapped,
                 unreadable: row.unreadable,
                 disagreeing: row.disagreeing,
@@ -2760,7 +2825,10 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         profile_text_key(tbl, &site, "copyright")?,
     );
     let shipped_cmaps = source_key(tbl, &site)?;
-    let claim_on_page = claim_record_key(tbl, &site, remedy)?;
+    let ClaimRecords {
+        page: claim_on_page,
+        history: claim_in_history,
+    } = claim_record_key(tbl, &site, remedy)?;
     let (unmapped, language) = (unmapped_key(tbl, &site)?, language_key(tbl, &site)?);
     let (media_types, role_map) = (string_map(tbl, "media-types"), string_map(tbl, "role-map"));
     let field_descriptions = field_descriptions_key(tbl, &site)?;
@@ -2809,6 +2877,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         language,
         field_descriptions,
         claim_on_page,
+        claim_in_history,
         line: tbl.line,
     })
 }
@@ -4796,6 +4865,46 @@ on-missing-password = \"ask\"
         let error = Configuration::read(text, TWO_B).expect_err("only stop is carried out");
         assert!(
             matches!(error, ConfigError::NotBuiltThatWay { ref asked, .. } if asked.contains("ask")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_signatures_preserve_is_read_at_every_target_and_refuses_the_attachment_it_does_not_make()
+    {
+        // ADR 9134: the row binds part 2 alone, and its loss is asked at every target, so its
+        // `preserve` is read and authorises at part 4 too.
+        let text = "\
+[site.\"file-structure/document-signature-states-no-digest\"]
+remedy = \"preserve\"
+record = [\"report\", \"history\", \"page\"]
+";
+        for target in [
+            TWO_B,
+            Target::Four(Flavour::Plain),
+            Target::Four(Flavour::F),
+        ] {
+            let config = Configuration::read(text, target).expect("it reads");
+            assert!(
+                config
+                    .authorisations(target)
+                    .grants(Loss::SignatureAssertion)
+            );
+            assert_eq!(config.unbuilt(target), [] as [Unbuilt; 0]);
+            let preservations = config.preservations(target);
+            let kept = preservations
+                .iter()
+                .find(|preservation| preservation.site == SIGNATURES_RECORDED)
+                .expect("the record is asked for");
+            assert!(kept.keeps_the_claim && kept.claim_in_history && !kept.by_page);
+        }
+        let error = Configuration::read(
+            &format!("{text}attach-source = true\n"),
+            Target::Four(Flavour::F),
+        )
+        .expect_err("the original is not attached");
+        assert!(
+            matches!(error, ConfigError::NotBuiltThatWay { ref asked, .. } if asked.contains("attach-source")),
             "{error}"
         );
     }

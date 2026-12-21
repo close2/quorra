@@ -480,10 +480,12 @@ session 986** (ADR 1007): the first `Mechanical`, the second an authorised loss
 - **What was built, and what the entry below still proposes.** The report half of `preserve` is
   built and is the limits document's section 3.6 verbatim: every signature the source carries is
   named — where, who, when, what its `DocMDP` permitted, and what verifying it over the source
-  found — before its value goes, under `--authorise signature-assertion`. The `xmpMM:History`
-  entry, the appended page and the attached source are **not** built, so a `preserve` row at either
-  site is named unbuilt and the site stays refused; `doc/todo/66` lists the pieces the signatures'
-  `record` needs, and why their page is a section of the statement rather than a requirement entry.
+  found — before its value goes, under `--authorise signature-assertion`. A `preserve` row at the
+  signature row takes that loss at every target (ADR 9134); its `record` writes the same sentences
+  into one `xmpMM:History` entry (`history`) and onto a section of the statement page of its own,
+  one entry per signature (`page`), wherever the removal is carried out. The attached source is
+  **not** built, so `attach-source` is not read, and a `preserve` at the permissions row is named
+  unbuilt.
   **And the first row is not a signature row at all**, which this
   entry had lumped in with the second: a key outside Table 263 names a permission handler ISO 32000
   does not define, so no conforming processor could ever consult it and removing it is

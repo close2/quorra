@@ -2300,10 +2300,29 @@ impl Prepared {
         provenance: Provenance<'_>,
         remedies: &super::remedies::Remedies,
     ) -> Self {
+        // Read first: the statement page lists what each signature stated where the profile's
+        // `record` asks for it there, and a page listing it is one an output intent is prepared
+        // for; the packet's history names the same signatures further down (ADR 9134).
+        let signatures = signatures_if_rewritten(document, source, input);
+        let stated = super::recovered::Stated {
+            signatures: signatures_recorded(plan, &signatures, |preservation| {
+                preservation.keeps_the_claim
+            }),
+            ..provenance.stated
+        };
         let FailedRows {
             failed,
             derived_pages_need_an_intent,
-        } = FailedRows::of(plan, document, input, &provenance, remedies);
+        } = FailedRows::of(
+            plan,
+            document,
+            input,
+            &Provenance {
+                stated,
+                ..provenance
+            },
+            remedies,
+        );
         let mut spare = Spare::of(document);
         let catalog = document.catalog().ok();
         let destinations = Destinations::of(plan, document, catalog.as_ref(), &failed, &mut spare);
@@ -2553,7 +2572,7 @@ impl Prepared {
             embedded_files.as_ref(),
             intent.is_ok() || states_an_output_intent(document, catalog.as_ref()),
             remedies,
-            provenance.stated,
+            stated,
             substitutes.as_ref().ok(),
             stated_runs(plan, &failed, as_drawn.as_ref().ok()),
             stated_type3_widths(plan, &failed, type3_widths.as_ref().ok()),
@@ -2805,6 +2824,7 @@ impl Prepared {
             font_maps,
             font_maps_history,
         } = FontRestatements::of(&reads, &substitutes);
+        let signatures_history = signatures_history(plan, &signatures);
         let now = xmp::instant(plan.clock.now());
         let metadata = the_packet(
             plan.target,
@@ -2831,6 +2851,7 @@ impl Prepared {
                 supplied: provenance.supplied,
                 resolved: provenance.resolved,
                 protection: provenance.protection,
+                signatures: signatures_history.as_deref(),
                 recovered: provenance.recovered,
                 preserved: preserved_history.as_deref(),
                 attachments: attachments_history.as_deref(),
@@ -3156,7 +3177,7 @@ impl Prepared {
             substitutes,
             metrics,
             structure,
-            signatures: signatures_if_rewritten(document, source, input),
+            signatures,
             owed,
             ended_by_retyping,
             smoothing_recorded,
@@ -4053,6 +4074,51 @@ fn signatures_if_rewritten(
         Signatures::default()
     }
 }
+
+/// The signatures the conversion removes, where the profile's `preserve` at
+/// `file-structure/document-signature-states-no-digest` asks them recorded in the place `asked`
+/// reads off the row (`record`'s `history` or `page`); empty otherwise.
+///
+/// `doc/pdf-a-mitigations.md`'s `preserve` at that site: the signer, the time and what verifying
+/// each signature over the source found belong in the *file*, not only in a report somebody may not
+/// have kept, because the output can carry no signature that still verifies (ISO 32000-2 §12.8.1).
+/// Recorded only where the removal will be carried out — every signature reachable and
+/// [`Loss::SignatureAssertion`] authorised — since a record of a removal no output made would be
+/// false (ADR 9134).
+pub(super) fn signatures_recorded<'s>(
+    plan: &ArchivePlan,
+    signatures: &'s Signatures,
+    asked: fn(&super::config::Preservation) -> bool,
+) -> &'s [signatures::SourceSignature] {
+    let wanted = plan.preservations.iter().any(|preservation| {
+        preservation.site == super::config::SIGNATURES_RECORDED && asked(preservation)
+    });
+    if wanted && signatures.obstacle.is_none() && plan.authorised.grants(Loss::SignatureAssertion) {
+        &signatures.each
+    } else {
+        &[]
+    }
+}
+
+/// The `xmpMM:History` parameters naming every signature the conversion removes, where the profile's
+/// `record` names `history` at the signatures' `preserve` ([`signatures_recorded`]).
+fn signatures_history(plan: &ArchivePlan, signatures: &Signatures) -> Option<String> {
+    let each = signatures_recorded(plan, signatures, |preservation| {
+        preservation.claim_in_history
+    });
+    if each.is_empty() {
+        return None;
+    }
+    let each: Vec<String> = each.iter().map(super::report::describe_signature).collect();
+    Some(format!(
+        "{SIGNATURES_NO_LONGER_CARRIED}: {}",
+        each.join("; ")
+    ))
+}
+
+/// The sentence the history entry carries in front of the signatures a conversion removed.
+const SIGNATURES_NO_LONGER_CARRIED: &str = "this document's signatures are recorded, not carried, because no rewritten file can carry one \
+     that verifies";
 
 /// What [`Prepared::of`] has already worked out by the time the owed rewrites are prepared.
 ///

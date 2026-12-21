@@ -1816,3 +1816,49 @@ fn an_intermediate_node_with_no_kids_is_declined_in_the_census_and_rebuilt_under
         );
     }
 }
+
+#[test]
+fn a_rebuilt_structure_reaching_a_stream_whose_decryption_failed_is_refused_by_name() {
+    // Object 1 is no catalog (Table 15), so the source is rebuilt; the page's content stream
+    // names a crypt filter Table 14's `/Name` says "shall correspond to an entry in the CF entry
+    // of the encryption dictionary", and the file has none, so the reader holds it empty. The
+    // rebuild answers that stream as stage 3 does: the document refused by name, nothing written,
+    // and not a failure to write (ADR 9102).
+    let data = "BT /F1 12 Tf 10 10 Td (x) Tj ET";
+    let stream = format!(
+        "<< /Filter [/Crypt] /DecodeParms [<< /Name /Secret >>] /Length {} >>\nstream\n{data}\n\
+         endstream",
+        data.len()
+    );
+    let source = file(
+        &[
+            "42",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Contents 4 0 R >>",
+            &stream,
+        ],
+        "/Root 1 0 R",
+    );
+    for target in TARGETS {
+        let (report, output) = attempt(&source, target, authorised())
+            .unwrap_or_else(|refusal| panic!("{target}: the document's refusal, not {refusal}"));
+        assert!(output.is_none(), "{target}: nothing is written");
+        let [declined] = report.report.refused.as_slice() else {
+            panic!("{target}: one refusal: {:?}", report.report.refused);
+        };
+        assert!(
+            declined.subject.starts_with("the source's object 4 0,")
+                && declined.subject.contains("decryption refused"),
+            "{target}: the refusal names the stream: {declined:?}"
+        );
+        assert!(
+            declined.detail.contains("no file is written"),
+            "{target}: {declined:?}"
+        );
+        assert!(
+            conversion(&report).recovered_structure.is_none()
+                && conversion(&report).decided.is_empty(),
+            "{target}: nothing was rebuilt, so nothing was decided"
+        );
+    }
+}

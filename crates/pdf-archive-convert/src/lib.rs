@@ -634,7 +634,27 @@ fn run_pass(
     // loss, and the conversion goes on over the rebuilt file (`doc/adr/2502`).
     let source = document;
     refuse_a_document_holding_none_of_its_pages(document)?;
-    let recovered = rebuild_a_declined_structure(plan, document)?;
+    let recovered = match rebuild_a_declined_structure(plan, document)? {
+        Some(recovered::Rebuilt::Recovered(recovered)) => Some(*recovered),
+        None => None,
+        // The rebuild reached a stream the source's decryption refused: the source is refused by
+        // name, as stage 3 refuses the same stream (ADR 9102), and nothing was decided, because
+        // there is no rebuilt document to decide over. The conversion says what the source met.
+        Some(recovered::Rebuilt::Undecrypted(stream)) => {
+            report
+                .refused
+                .push(declined_undecrypted(plan, source, stream));
+            let input = pdf_archive::check(source, plan.target);
+            return Ok(conversion_before_deciding(
+                plan,
+                source,
+                source,
+                &input,
+                Vec::new(),
+                &Remedies::none(),
+            ));
+        }
+    };
     let recovered_note = recovered.as_ref().map(|recovered| recovered.note.clone());
     let recovered_history = recovered_note.as_ref().map(RecoveredStructure::sentence);
     let document = recovered
@@ -694,6 +714,8 @@ fn run_pass(
             unmapped: unmapped
                 .as_deref()
                 .map_or(&[], lowering::Lowering::unmapped),
+            // Read by the preparation, which finds the signatures (ADR 9134).
+            signatures: &[],
         },
         // Read off the decisions, which `decide_every_failure` takes before the page (ADR 6973).
         decided: &[],
@@ -765,24 +787,36 @@ fn run_pass(
         provenance,
         &remedies,
     );
-    // A `recovered-structure` or `page-not-held` the profile asked to be stated is taken only with
-    // its page: where the page cannot be composed the source is refused with the composition's
-    // reason, rather than the loss taken and stated nowhere but the report (`doc/adr/2596`,
-    // `doc/adr/2669`).
-    if !provenance.stated.is_empty() && conversion.statement.is_none() {
+    // A `recovered-structure`, `page-not-held` or `unmapped-structure-type` the profile asked to
+    // be stated is taken only with its page: where the page cannot be composed the source is
+    // refused with the composition's reason, rather than the loss taken and stated nowhere but the
+    // report (`doc/adr/2596`, `doc/adr/2669`). So is `signature-assertion` where the signatures'
+    // `record` names the page (ADR 9134).
+    let signatures_stated = conversion.proceeds()
+        && !prepare::signatures_recorded(plan, &prepared.signatures, |preservation| {
+            preservation.keeps_the_claim
+        })
+        .is_empty();
+    if (!provenance.stated.is_empty() || signatures_stated) && conversion.statement.is_none() {
         let because = prepared
             .preserved
             .as_ref()
             .err()
             .map_or(statement::NOTHING_STATED, |because| because.sentence());
-        let losses = match (provenance.stated.structure, provenance.stated.not_held) {
-            (Some(_), Some(_)) => "recovered-structure and page-not-held are",
-            (Some(_), None) => "recovered-structure is",
-            _ => "page-not-held is",
-        };
+        let losses: Vec<&str> = [
+            provenance.stated.structure.map(|_| "recovered-structure"),
+            provenance.stated.not_held.map(|_| "page-not-held"),
+            (!provenance.stated.unmapped.is_empty()).then_some("unmapped-structure-type"),
+            signatures_stated.then_some("signature-assertion"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let verb = if losses.len() == 1 { "is" } else { "are" };
         return Err(Refusal::Reconstructed(format!(
-            "{losses} to be stated on an appended page, and that page cannot be composed: \
-             {because}"
+            "{} {verb} to be stated on an appended page, and that page cannot be composed: \
+             {because}",
+            losses.join(" and ")
         )));
     }
     conversion.recovered_structure = recovered_note;
@@ -871,7 +905,7 @@ fn refuse_a_document_holding_none_of_its_pages(document: &Document) -> Result<()
 fn rebuild_a_declined_structure(
     plan: &ArchivePlan,
     document: &Document,
-) -> Result<Option<recovered::Recovered>, Refusal> {
+) -> Result<Option<recovered::Rebuilt>, Refusal> {
     let declined = pdf_transform::optimize::catalog_of(document).and_then(|root| {
         pdf_transform::optimize::refuse_a_document_only_recovery_reads(document, root)?;
         pdf_transform::page_tree::refuse_a_page_tree_node_with_no_children(document, root)?;
@@ -2244,7 +2278,13 @@ fn apply_the_decisions(
         conversion,
         omit_identification,
         has_relocations,
-        attachments_recorded,
+        // The removed signatures are named in the history where the profile's `record` asked
+        // (ADR 9134).
+        attachments_recorded
+            || !prepare::signatures_recorded(plan, &prepared.signatures, |preservation| {
+                preservation.claim_in_history
+            })
+            .is_empty(),
     );
     // The target's header over one that named no version ISO 32000-2 defines is written only with
     // its record, so the packet is written whenever the record is, and a packet that will not take
@@ -2809,13 +2849,13 @@ fn apply_the_decisions(
 /// Every rewrite the decisions call for: one per proceeding requirement, and the signature
 /// rewrite where the conversion itself asked for it.
 ///
-/// `attachments_recorded` is whether the embedded-file site's outcomes are named in the prepared
-/// packet's history, which only the preparation knows.
+/// `recorded_in_preparation` is whether the prepared packet's history names the embedded-file
+/// site's outcomes or the removed signatures, which only the preparation knows.
 fn rewrites_wanted(
     conversion: &Conversion,
     omit_identification: bool,
     has_relocations: bool,
-    attachments_recorded: bool,
+    recorded_in_preparation: bool,
 ) -> BTreeSet<Rewrite> {
     let mut wanted: BTreeSet<Rewrite> = conversion
         .decided
@@ -2877,7 +2917,8 @@ fn rewrites_wanted(
     // And what the source itself was is recorded the same way, each entry the prepared packet's
     // own: the structure this program rebuilt (`doc/adr/2502`), what the removed encryption asserted
     // (`doc/adr/1187`), the data an operator's tool fetched (`doc/adr/1209`), the file kept as an
-    // attachment (`doc/adr/1270`) and the embedded files the site's own row answered. None of them
+    // attachment (`doc/adr/1270`), the embedded files the site's own row answered and the
+    // signatures a profile's `record` asked named there (ADR 9134). None of them
     // is a rewrite that writes the packet, so a source already claiming its target would otherwise
     // cross with its packet unchanged and the report's entry nowhere in the file (ADR 8701).
     let told = conversion.recovered_structure.is_some()
@@ -2887,7 +2928,7 @@ fn rewrites_wanted(
             .iter()
             .any(|row| row.outcome == DerivedOutcome::Attached)
         || !conversion.attached.is_empty()
-        || attachments_recorded;
+        || recorded_in_preparation;
     // A transfer function other than the identity is written into `xmpMM:History` before it
     // goes, and that record is a condition of the removal, so the packet is written whenever the
     // removal is (`doc/adr/1964`). A rebuilt parent tree says in the same history how many

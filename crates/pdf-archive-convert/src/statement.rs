@@ -480,6 +480,75 @@ pub(super) fn not_held_entry(
     Ok(())
 }
 
+/// The one line the `signature-assertion` loss is described by on the page.
+const SIGNATURE_LOSS: &str = "this conversion rewrote the bytes the signature covered, so its \
+     value is not in this document, and what it stated over the source is written here";
+
+/// Appends one entry per signature the conversion removed to a statement's `text`, numbered from
+/// `before`, or the bound it would pass (ADR 9134).
+///
+/// A rewrite leaves no signature that verifies (ISO 32000-2 §12.8.1), and the loss is asked of
+/// every signed source at every target, so no failed row's entry carries it and the entries name
+/// no requirement, as the rebuild's do. Each entry is the report's own facts about the signature
+/// (`super::report::describe_signature`): what holds it, its kind, `/Name`, `/M` and `/Reason`
+/// as the source states them, and the coverage, integrity and authenticity sentences this program
+/// wrote when it verified the signature over the source's bytes. A value the source states is
+/// written with every character outside printable ASCII as `<U+XXXX>`.
+pub(super) fn signature_entries(
+    out: &mut String,
+    before: usize,
+    signatures: &[super::SourceSignature],
+) -> Result<(), &'static str> {
+    if signatures.len() > MOST_STATED_OBJECTS {
+        return Err(TOO_MANY_STATED);
+    }
+    for (offset, signature) in signatures.iter().enumerate() {
+        if out.len() > MOST_STATEMENT_BYTES {
+            return Err(STATEMENT_TOO_LONG);
+        }
+        let kind = if signature.timestamp {
+            "a document timestamp (ISO 32000-2 12.8.5)"
+        } else if signature.permitted.is_some() {
+            "a certification signature (ISO 32000-2 12.8.2.2)"
+        } else {
+            "a signature (ISO 32000-2 12.8.1)"
+        };
+        let stated = |value: Option<&String>| {
+            value.map_or_else(|| "not stated".to_owned(), |value| escaped(value))
+        };
+        // Writing into a `String` cannot fail, so each `write!` result is discarded deliberately.
+        let _ = write!(
+            out,
+            "\n{}. Loss: signature-assertion, {SIGNATURE_LOSS}\n   Held by: {}\n   Kind: {kind}\n   \
+             Name: {}\n   Time of signing: {}\n   Reason: {}\n",
+            before.saturating_add(offset).saturating_add(1),
+            escaped(&signature.at.to_string()),
+            stated(signature.name.as_ref()),
+            stated(signature.signed_at.as_ref()),
+            stated(signature.reason.as_ref()),
+        );
+        if let Some(permitted) = &signature.permitted {
+            let _ = writeln!(
+                out,
+                "   DocMDP permitted: {} and nothing else",
+                escaped(permitted)
+            );
+        }
+        let _ = write!(
+            out,
+            "   Byte range over the source: {}\n   Integrity over the source: {}\n   \
+             Authenticity over the source: {}\n",
+            escaped(&signature.coverage),
+            escaped(&signature.integrity),
+            escaped(&signature.authenticity),
+        );
+    }
+    if out.len() > MOST_STATEMENT_BYTES {
+        return Err(STATEMENT_TOO_LONG);
+    }
+    Ok(())
+}
+
 /// The one line the `unmapped-structure-type` loss is described by on the page.
 const UNMAPPED_LOSS: &str = "the source states PDF 2.0 and this document is written with a PDF \
      1.7 header; an element of this type is kept with its namespace, and no role mapping in the \

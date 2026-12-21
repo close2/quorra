@@ -577,6 +577,8 @@ pub struct Listed {
     /// Requirements whose loss is stated by the places the source failed them at
     /// (`doc/adr/3995`).
     pub requirement_records: usize,
+    /// Signatures the conversion removed, each with what it stated over the source (ADR 9134).
+    pub signature_records: usize,
 }
 
 impl Listed {
@@ -593,6 +595,7 @@ impl Listed {
             .saturating_add(self.recovery_records)
             .saturating_add(self.marks_records)
             .saturating_add(self.requirement_records)
+            .saturating_add(self.signature_records)
     }
 
     /// The two lists' entries together.
@@ -615,11 +618,14 @@ impl Listed {
             requirement_records: self
                 .requirement_records
                 .saturating_add(other.requirement_records),
+            signature_records: self
+                .signature_records
+                .saturating_add(other.signature_records),
         }
     }
 
     /// Each kind with a count, as the words the report prints and its count.
-    fn kinds(&self) -> [(&'static str, usize); 10] {
+    fn kinds(&self) -> [(&'static str, usize); 11] {
         [
             ("removed object(s)", self.removed_objects),
             ("omitted character(s)", self.omitted_characters),
@@ -637,6 +643,7 @@ impl Listed {
                 self.marks_records,
             ),
             ("requirement record(s)", self.requirement_records),
+            ("signature record(s)", self.signature_records),
         ]
     }
 
@@ -3319,7 +3326,7 @@ fn transfer_to_json(removed: &super::RemovedTransferFunction) -> Value {
 /// `doc/pdf-a-conversion-limits.md` section 3.6's line, worded without the word *valid* for the
 /// reason `pdf_signature::signature` gives: what was checked is that the value, the certificate and
 /// the bytes belong together, and not who the signer is.
-fn describe_signature(signature: &SourceSignature) -> String {
+pub(super) fn describe_signature(signature: &SourceSignature) -> String {
     use std::fmt::Write as _;
     let mut out = signature.at.to_string();
     out.push_str(if signature.timestamp {

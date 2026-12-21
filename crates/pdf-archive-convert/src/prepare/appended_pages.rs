@@ -579,7 +579,10 @@ pub(super) fn the_preserved_pages(
         .or_else(|| requirements.first().map(|entry| entry.site))
         .or_else(|| recovery.structure.map(|_| RECOVERED_SITE))
         .or_else(|| recovery.not_held.map(|_| NOT_HELD_SITE))
-        .or_else(|| (!recovery.unmapped.is_empty()).then_some(UNMAPPED_SITE));
+        .or_else(|| (!recovery.unmapped.is_empty()).then_some(UNMAPPED_SITE))
+        .or_else(|| {
+            (!recovery.signatures.is_empty()).then_some(super::super::config::SIGNATURES_RECORDED)
+        });
     if let (Some(site), Some(text)) = (statement_site, statement_text.as_ref()) {
         keeps.push(statement_keep(site, text));
     }
@@ -744,6 +747,11 @@ pub(super) fn the_preserved_pages(
         if !recovery.unmapped.is_empty() {
             sites.push(UNMAPPED_SITE);
         }
+        if !recovery.signatures.is_empty()
+            && !sites.contains(&super::super::config::SIGNATURES_RECORDED)
+        {
+            sites.push(super::super::config::SIGNATURES_RECORDED);
+        }
         let files = if files_stated {
             attachments.removed.len()
         } else {
@@ -761,6 +769,7 @@ pub(super) fn the_preserved_pages(
             recovery_records: recovery.entries(),
             marks_records: marks_stated.len(),
             requirement_records: requirements.len(),
+            signature_records: recovery.signatures.len(),
         };
         let page = the_statement_page(&mut composed, sites, listed)?;
         if files_stated {
@@ -1030,6 +1039,11 @@ fn statement_of(
     }
     if !recovery.unmapped.is_empty() {
         statement::unmapped_entries(&mut text, target, before, recovery.unmapped)
+            .map_err(Because::NotBuiltYet)?;
+        before = before.saturating_add(recovery.unmapped.len());
+    }
+    if !recovery.signatures.is_empty() {
+        statement::signature_entries(&mut text, before, recovery.signatures)
             .map_err(Because::NotBuiltYet)?;
     }
     Ok(Some(text))
@@ -1301,12 +1315,15 @@ fn stated_requirements<'a>(
         })
     };
     // The encryption's claim goes under its loss only where the row keeping it asked for the page:
-    // a statement nobody configured is the plain `append-statement` entry (`doc/adr/9062`).
+    // a statement nobody configured is the plain `append-statement` entry (`doc/adr/9062`). The
+    // signatures' row keeps its claim in an entry of its own, listed apart (ADR 9134).
     let claim_of = |site: &str| {
         protection.filter(|_| {
-            plan.preservations
-                .iter()
-                .any(|preservation| preservation.site == site && preservation.keeps_the_claim)
+            site == super::super::config::CLAIM_RECORDED
+                && plan
+                    .preservations
+                    .iter()
+                    .any(|preservation| preservation.site == site && preservation.keeps_the_claim)
         })
     };
     let mut out: Vec<statement::RequirementStated<'a>> = input

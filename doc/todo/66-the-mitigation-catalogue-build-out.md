@@ -101,20 +101,16 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   report and the output's own `xmpMM:History` (catalogue item 5, ADR 1187). The encryption row's
   `preserve` is **built** too (ADR 9062): the same loss, with `record` naming where the claim is
   kept, `page` writing it on the statement page. The third row was already `Mechanical` (ADR 1007).
-  What is not built is the signature rows' `record`
-  (`file-structure/document-signature-states-no-digest` and `…/permissions-dictionary-keys`), and it
-  is three pieces. A `preserve` at the first takes `signature-assertion` as a `discard` there does,
-  at every target, because `ASKED_AT_EVERY_TARGET` asks that loss of every signed source (ADR 2542).
-  `history` is an `xmpMM:History` entry through `prepare::metadata::Recording`, made of the report's
-  own per-signature sentence and written only where the removal is carried out, with the packet made
-  wanted the way the embedded-file outcomes make it. `page` cannot be the requirement entry
-  `statement/requirements.rs` writes for the encryption: most signed sources never fail the row, which
-  binds part 2 alone, so the signatures need a section of the statement of their own (who signed,
-  when, what verifying over the source found — the first authoring amendment's own example). Every
-  shipped profile stating the `preserve` names all three words, so nothing moves until `page` is
-  built, and `no-data-loss` and `state-every-loss` are among them, which the archive corpus walk
-  sweeps. The second row's answer is `Mechanical`, and its `preserve` also names `attach-source`,
-  which is unbuilt.
+  The signatures' row's `preserve` is **built** (ADR 9134):
+  `file-structure/document-signature-states-no-digest`'s `preserve` takes `signature-assertion` as a
+  `discard` there does, at every target, because `ASKED_AT_EVERY_TARGET` asks that loss of every signed
+  source (ADR 2542), and the row is read at every target for the same reason. `history` writes one
+  `xmpMM:History` entry of the report's own per-signature sentences, and `page` a section of the
+  statement page of its own, one entry per signature naming no requirement (who signed, when, the
+  `DocMDP` permission, and what verifying over the source found), both only where the removal is
+  carried out. What is not built is its `attach-source` (4f/4e, the signed original attached whole),
+  which no shipped profile states at this row. `file-structure/permissions-dictionary-keys`'s answer
+  is `Mechanical`, and its `preserve`, which also names `attach-source`, is unbuilt.
 - **Colour** (`graphics/separations-of-one-name-agree`): **built** as a `supply` —
   `winner = "first" | "most-used"` names which of the file's own definitions of an ink the archive
   keeps, so every byte written is the producer's (ADR 1188). `no-overprint-mode-one-under-icc-cmyk`'s
