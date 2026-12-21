@@ -479,6 +479,8 @@ pub(super) struct Blob {
     pub(super) glyph: bool,
     /// That index, where an integer stands before it: the `Subrs` entry the charstring is.
     pub(super) subr: Option<i64>,
+    /// The glyph's name without its slash, by byte range, where a `/name` stands before it.
+    pub(super) name: Option<std::ops::Range<usize>>,
     /// The `lenIV` in force where it is read (section 5.12).
     pub(super) len_iv: i64,
 }
@@ -508,6 +510,10 @@ pub(super) fn blobs(plain: &[u8]) -> Vec<Blob> {
                 glyph: matches!(before, Some(Token::Name(_))),
                 subr: match &before {
                     Some(Token::Int(index, _)) => Some(*index),
+                    _ => None,
+                },
+                name: match &before {
+                    Some(Token::Name(name)) => Some(name.clone()),
                     _ => None,
                 },
                 len_iv,
@@ -990,7 +996,7 @@ fn with_width(charstring: &[u8], advance: i32) -> Option<Vec<u8>> {
 }
 
 /// One charstring number, in section 6.2's encoding.
-fn number(value: i32) -> Vec<u8> {
+pub(super) fn number(value: i32) -> Vec<u8> {
     match value {
         // Each arm's arithmetic stays inside the byte its range was chosen for.
         // not a repair: what this program writes: section 6.2's one-byte number, `value + 139` in

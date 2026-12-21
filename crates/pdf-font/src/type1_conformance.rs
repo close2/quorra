@@ -1240,7 +1240,12 @@ impl Reader {
             });
             return inside;
         }
-        let Some(after) = defined(tokens, after) else {
+        let defined = defined(tokens, after).or_else(|| {
+            (context == Context::Private)
+                .then(|| put_into_private(tokens, after))
+                .flatten()
+        });
+        let Some(after) = defined else {
             if context == Context::CharStrings
                 && let Value::Charstring(_) = value
             {
@@ -1756,6 +1761,28 @@ fn defined(tokens: &[Token], mut at: usize) -> Option<usize> {
                 at = at.saturating_add(1);
             }
             Some(Item::Word(word)) if DEFINERS.contains(&word.as_slice()) => {
+                return Some(at.saturating_add(1));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Where the tokens after a Private dictionary entry go on, where the value at `at` is followed by
+/// access operators and `put` (or an abbreviation of it).
+///
+/// Section 2.4 opens the Private dictionary with `dup /Private <size> dict dup begin`: the
+/// dictionary is current and also left on the operand stack, so `/key value put` there stores
+/// `value` into the Private dictionary as `def` would. A hybrid font (section 9.2,
+/// `issue18548_reduced`) completes its `Subrs` arrays so; section 10.3 names the operator that
+/// completes `CharStrings` and `Encoding` and none for `Subrs`.
+fn put_into_private(tokens: &[Token], mut at: usize) -> Option<usize> {
+    loop {
+        match tokens.get(at).map(|t| &t.item) {
+            Some(Item::Word(word)) if ACCESS.contains(&word.as_slice()) => {
+                at = at.saturating_add(1);
+            }
+            Some(Item::Word(word)) if PUTTERS.contains(&word.as_slice()) => {
                 return Some(at.saturating_add(1));
             }
             _ => return None,

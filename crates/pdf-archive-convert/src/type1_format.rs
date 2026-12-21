@@ -50,10 +50,18 @@
 //!   hints, so a value within the restriction draws what it drew: the loss `content-as-drawn`, which
 //!   [`Followed::restates_blue_scale`] tells the decision about and a profile withholding it answers
 //!   with the refusal.
+//! - **A negative `lenIV`, an accented glyph's sidebearing other than its base glyph's, and a zone
+//!   inside another of its side with the same flat edge**, which
+//!   `pdf_font::type1::with_format_followed` restates too (ADRs 9182, 9183 and 9184): every
+//!   charstring stored behind section 5.12's four bytes under section 7.3's encryption, its
+//!   commands byte for byte; the `hsbw` section 6.4 fixes written with `seac`'s `adx` taking the
+//!   difference, so the accent lands where it landed; and the redundant zone taken out, every
+//!   alignment kept. No outline and no advance moves, and no loss is named.
 //! - **Every other departure is refused by name**, with the section it breaks: what such a program
-//!   states — zones closer than section 5.8 allows, a real with a fraction where Figure 2b gives an
-//!   integer, a `lenIV` no edition defines, a charstring read and never defined — is the producer's
-//!   value, and choosing another would be this converter's decision rather than its producer's.
+//!   states — zones closer than section 5.8 allows where neither is redundant, a real with a
+//!   fraction where Figure 2b gives an integer, an accented glyph's width other than its base
+//!   glyph's, a charstring read and never defined — is the producer's value, and choosing another
+//!   would be this converter's decision rather than its producer's.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,9 +89,12 @@ const NOT_FOLLOWED: &str = "an embedded Type 1 program departs from the structur
      entry 3 that declines to replace hints written where the charstrings call hint replacement \
      and no Flex and the program defines none, a blues array's integers written as reals written \
      as those integers, and a vmoveto or hmoveto inside a Flex sequence written as the rmoveto \
-     its section 6.4 makes it, and, where the profile grants content-as-drawn, a BlueScale past its \
-     section 5.6's restriction written within it, since this reader draws Type 1 outlines without \
-     their hints. This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so \
+     its section 6.4 makes it, a negative lenIV written as its section 5.12's 4 over the same \
+     commands, an accented glyph's hsbw written with its base glyph's sidebearing and seac's adx \
+     taking the difference, an alignment zone inside another with the same flat edge taken out, \
+     and, where the profile grants content-as-drawn, a BlueScale past its section 5.6's \
+     restriction written within it, since this reader draws Type 1 outlines without their \
+     hints. This program departs otherwise, at the place the cause names, and the value it states there is the producer's, so \
      choosing another would be this converter's decision rather than its producer's";
 
 /// Why a program that would be restated is not: a stream not of its own, or not decoded here.

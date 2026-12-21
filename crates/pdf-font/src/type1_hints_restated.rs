@@ -2,7 +2,7 @@
 //! keep every outline segment for segment (ADR 7445).
 //!
 //! [`super::conformance::charstrings::judge`] names each departure of a charstring from chapters
-//! 6 and 8. Four kinds of them can be written out of a program without moving one point of one
+//! 6 and 8. Five kinds of them can be written out of a program without moving one point of one
 //! outline, because what they break is not the outline:
 //!
 //! - **`hstem3` or `vstem3` against section 6.4's restrictions** (pages 53 and 54): zones of
@@ -39,6 +39,16 @@
 //!   a move of either kind there in a `Subrs` entry is left, and the caller refuses it.
 //!   [`HintsRestated::flex_moves`] counts the moves.
 //!
+//! - **An accented glyph whose `hsbw` gives another left sidebearing than its base glyph's**
+//!   (section 6.4, page 51: the `hsbw` beginning a `seac` glyph "must be the same as the
+//!   corresponding command in the base character"; ADR 9183). Where the glyph's charstring is its
+//!   `hsbw` and its `seac` alone, both glyphs open with `hsbw` and their widths agree, the glyph's
+//!   `hsbw` is written with the base glyph's sidebearing, the value the section fixes, and `adx`
+//!   with the difference added. A reader places the base glyph by the base glyph's own `hsbw`
+//!   and the accent at `adx` plus the accented glyph's sidebearing past the origin (`read-fonts`
+//!   and `FreeType` alike), so the sum it places the accent by is kept and every point lands where
+//!   it landed. [`HintsRestated::seac_sidebearings`] counts the glyphs.
+//!
 //! Every other departure is left to the caller to refuse by name: an entry that runs out without
 //! `return` or `endchar`, one called where commands follow the call, one reached only by an index
 //! the charstring computes. A restated charstring keeps the
@@ -47,7 +57,10 @@
 
 use std::collections::BTreeSet;
 
-use super::glyphs_given::{Blob, blobs, charstring_closed, charstring_opened};
+use std::collections::HashMap;
+
+use super::glyphs_given::{Blob, blobs, charstring_closed, charstring_opened, number};
+use crate::encoding::BaseEncoding;
 
 /// Section 6.4: `hstem`, `vstem`, and the escaped `hstem3` and `vstem3`.
 const HSTEM: u16 = 1;
@@ -66,6 +79,8 @@ const ZERO: u8 = 139;
 /// Section 8.4: the `Subrs` entries that open and close a Flex sequence.
 const FLEX_OPENS: i64 = 1;
 const FLEX_CLOSES: i64 = 0;
+/// Section 6.4: `hsbw`.
+const HSBW: u16 = 13;
 /// Section 6.4 and chapter 8: `callsubr` and `return`.
 const CALLSUBR: u16 = 10;
 const RETURN: u16 = 11;
@@ -74,6 +89,10 @@ const ESCAPE: u8 = 12;
 
 /// Which restatements a program is given.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag asks for one restatement, independent of the others"
+)]
 pub(super) struct Wanted {
     /// Every `hstem3` written as three `hstem`s.
     pub(super) horizontal: bool,
@@ -83,6 +102,8 @@ pub(super) struct Wanted {
     pub(super) endings: Endings,
     /// Every `vmoveto` and `hmoveto` inside a glyph's Flex sequence written as an `rmoveto`.
     pub(super) flex_moves: bool,
+    /// Every accented glyph's `hsbw` written with its base glyph's sidebearing.
+    pub(super) seac_sidebearings: bool,
 }
 
 /// The restatements of where a charstring ends (section 6.4's `endchar`, chapter 8's `return`).
@@ -108,13 +129,20 @@ pub struct HintsRestated {
     /// The `vmoveto` and `hmoveto` commands inside a Flex sequence written as `rmoveto`s
     /// (section 8.3), each the same point.
     pub flex_moves: usize,
+    /// The accented glyphs whose `hsbw` was written with their base glyph's sidebearing and whose
+    /// `seac` `adx` took the difference (section 6.4, page 51).
+    pub seac_sidebearings: usize,
 }
 
 impl HintsRestated {
     /// Whether nothing was restated.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.stem_threes == 0 && self.trailing == 0 && self.returning == 0 && self.flex_moves == 0
+        self.stem_threes == 0
+            && self.trailing == 0
+            && self.returning == 0
+            && self.flex_moves == 0
+            && self.seac_sidebearings == 0
     }
 }
 
@@ -129,12 +157,106 @@ pub(super) fn restated(text: &[u8], wanted: Wanted) -> Option<(Vec<u8>, HintsRes
         } else {
             (text.to_vec(), HintsRestated::default())
         };
-    if !wanted.endings.returning {
+    let text = if wanted.endings.returning {
+        let (text, returning) = returned(&text)?;
+        done.returning = returning;
+        text
+    } else {
+        text
+    };
+    if !wanted.seac_sidebearings {
         return Some((text, done));
     }
-    let (text, returning) = returned(&text)?;
-    done.returning = returning;
+    let (text, seacs) = seacs_restated(&text)?;
+    done.seac_sidebearings = seacs;
     Some((text, done))
+}
+
+/// `text` with each accented glyph's `hsbw` written with its base glyph's sidebearing, as the
+/// module comment's fifth item says, and how many; `None` where a glyph's `seac` runs after
+/// anything but a lone `hsbw`, or a charstring does not decode. A glyph
+/// whose width is not its base glyph's, or whose base glyph does not open with `hsbw`, is left
+/// as it is.
+fn seacs_restated(text: &[u8]) -> Option<(Vec<u8>, usize)> {
+    let found = blobs(text);
+    let mut opened = Vec::with_capacity(found.len());
+    for blob in &found {
+        let (plain, leading) = charstring_opened(text.get(blob.data.clone())?, blob.len_iv)?;
+        let parsed = items(plain.get(leading..)?)?;
+        opened.push((plain, leading, parsed));
+    }
+    // Each glyph's `hsbw` operands, by name, where its charstring opens with one.
+    let mut metrics: HashMap<&[u8], (i64, i64)> = HashMap::new();
+    for (blob, (_, _, parsed)) in found.iter().zip(&opened) {
+        if let (
+            Some(name),
+            [
+                Item::Number(sbx, _),
+                Item::Number(wx, _),
+                Item::Command(HSBW, _),
+                ..,
+            ],
+        ) = (&blob.name, parsed.as_slice())
+        {
+            metrics.insert(text.get(name.clone())?, (*sbx, *wx));
+        }
+    }
+    let mut written = Vec::with_capacity(text.len());
+    let mut from = 0;
+    let mut count: usize = 0;
+    for (blob, (plain, leading, parsed)) in found.iter().zip(&opened) {
+        if !blob.glyph
+            || !parsed
+                .iter()
+                .any(|item| matches!(item, Item::Command(SEAC, _)))
+        {
+            continue;
+        }
+        let [
+            Item::Number(sbx, _),
+            Item::Number(wx, _),
+            Item::Command(HSBW, hsbw),
+            Item::Number(asb, _),
+            Item::Number(adx, _),
+            Item::Number(_, ady),
+            Item::Number(bchar, _),
+            Item::Number(_, _),
+            Item::Command(SEAC, _),
+        ] = parsed.as_slice()
+        else {
+            return None;
+        };
+        // not a repair: a code past a byte names no StandardEncoding glyph (section 6.4), and the
+        // program is left to the judgement that names it.
+        let base = BaseEncoding::Standard.glyph_name(u8::try_from(*bchar).ok()?);
+        // A width other than the base glyph's is the glyph's own advance, which no restatement
+        // here moves: the glyph is left, and the judgement of what is written names it.
+        let Some((base_sbx, base_wx)) = metrics.get(base.as_bytes()).copied() else {
+            continue;
+        };
+        if base_wx != *wx || base_sbx == *sbx {
+            continue;
+        }
+        let body = plain.get(*leading..)?;
+        let moved = adx.checked_add(*sbx)?.checked_sub(base_sbx)?;
+        let mut new_body = number_written(base_sbx)?;
+        new_body.extend(number_written(*wx)?);
+        new_body.extend_from_slice(body.get(hsbw.clone())?);
+        new_body.extend(number_written(*asb)?);
+        new_body.extend(number_written(moved)?);
+        new_body.extend_from_slice(body.get(ady.start..)?);
+        from = rewritten(
+            text,
+            from,
+            (&blob.count, &blob.data),
+            (plain.as_slice(), *leading, blob.len_iv),
+            &new_body,
+            &mut written,
+        )?;
+        count = count.saturating_add(1);
+    }
+    written.extend_from_slice(text.get(from..)?);
+    Some((written, count))
 }
 
 /// [`restated`]'s stems and trailing bytes.
@@ -312,6 +434,13 @@ fn returned(text: &[u8]) -> Option<(Vec<u8>, usize)> {
     }
     written.extend_from_slice(text.get(from..)?);
     Some((written, returning))
+}
+
+/// `value` in section 6.2's encoding; `None` past the 32-bit integers it encodes.
+fn number_written(value: i64) -> Option<Vec<u8>> {
+    // not a repair: a charstring number is a 32-bit integer (section 6.2), so a value past one is
+    // a glyph this module leaves unwritten.
+    i32::try_from(value).ok().map(number)
 }
 
 /// A one-byte command's byte (section 6.2: commands 0 to 31 but the escape are one byte).

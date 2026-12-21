@@ -809,3 +809,223 @@ fn a_vmoveto_or_hmoveto_inside_flex_is_written_as_the_rmoveto_it_moves_as() {
         decrypted(&wanted, [CLEAR.len(), wanted_portions.encrypted, 0])
     );
 }
+
+/// A program of `glyphs`, `.notdef` first, with `subrs` as its `Subrs` entries completed by
+/// `subrs_end`, every charstring behind four zero bytes under section 7.3's encryption or, where
+/// `encrypted` is false, stored as it is.
+fn program_of(
+    private: &str,
+    subrs: &[&[u8]],
+    subrs_end: &[u8],
+    glyphs: &[(&str, &[u8])],
+    encrypted: bool,
+) -> (Vec<u8>, Portions) {
+    let stored = |body: &[u8]| {
+        if encrypted {
+            encrypt(&[&[0u8; 4][..], body].concat(), 4330)
+        } else {
+            body.to_vec()
+        }
+    };
+    let mut entries = format!("/Subrs {} array\n", subrs.len()).into_bytes();
+    for (index, body) in subrs.iter().enumerate() {
+        let bytes = stored(body);
+        entries.extend(format!("dup {index} {} RD ", bytes.len()).into_bytes());
+        entries.extend_from_slice(&bytes);
+        entries.extend_from_slice(b" NP\n");
+    }
+    entries.extend_from_slice(subrs_end);
+    let mut charstrings =
+        format!("2 index /CharStrings {} dict dup begin\n", glyphs.len()).into_bytes();
+    for (name, body) in glyphs {
+        let bytes = stored(body);
+        charstrings.extend(format!("/{name} {} RD ", bytes.len()).into_bytes());
+        charstrings.extend_from_slice(&bytes);
+        charstrings.extend_from_slice(b" ND\n");
+    }
+    let plain = [
+        &b"\xa5\x5a\x00\xff"[..],
+        b"dup /Private 8 dict dup begin\n\
+          /RD{string currentfile exch readstring pop}executeonly def\n\
+          /ND{noaccess def}executeonly def\n\
+          /NP{noaccess put}executeonly def\n",
+        private.as_bytes(),
+        &entries,
+        &charstrings,
+        b"end\nend\nreadonly put\nnoaccess put\n\
+          dup /FontName get exch definefont pop\nmark currentfile closefile\n",
+    ]
+    .concat();
+    let cipher = encrypt(&plain, 55665);
+    let portions = Portions {
+        clear: CLEAR.len(),
+        encrypted: cipher.len(),
+        fixed_included: true,
+    };
+    ([CLEAR, &cipher, &zeros()].concat(), portions)
+}
+
+/// Sections 5.12 and 7.3 count with `lenIV` the bytes a charstring opens with, and no edition
+/// gives `-1` a meaning; `issue7769.pdf` states it over charstrings stored as they are, which
+/// `read-fonts` reads unencrypted. Written as section 5.12's 4, each charstring behind four bytes
+/// under charstring encryption, the program runs the same commands (ADR 9182).
+#[test]
+fn a_negative_len_iv_is_written_as_four_over_the_same_commands() {
+    let notdef = plain_glyph(250);
+    let a = rectangle();
+    let glyphs: [(&str, &[u8]); 2] = [(".notdef", &notdef), ("A", &a)];
+    let private = format!("{PRIVATE}/lenIV -1 def\n");
+    let (data, portions) = program_of(&private, &[], b"ND\n", &glyphs, false);
+    assert!(matches!(
+        judge(&data, portions).departures.as_slice(),
+        [departure] if departure.fault == Fault::NegativeLenIv(-1)
+    ));
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("it departed");
+    let text = decrypted(&restated.program, restated.lengths);
+    assert!(holds(&text, "/lenIV 4 def"));
+    let wanted = program_of(
+        &format!("{PRIVATE}/lenIV 4 def\n"),
+        &[],
+        b"ND\n",
+        &glyphs,
+        true,
+    );
+    assert_eq!(
+        text,
+        decrypted(&wanted.0, [CLEAR.len(), wanted.1.encrypted, 0])
+    );
+}
+
+/// Section 2.4 opens the Private dictionary with `dup /Private <size> dict dup begin`, leaving it
+/// on the operand stack, so `/Subrs <array> noaccess put` stores the array there: the entries a
+/// glyph calls are held (`issue18548_reduced.pdf`, a hybrid font of section 9.2).
+#[test]
+fn subrs_completed_by_put_are_held() {
+    let notdef = plain_glyph(250);
+    let mut a = number(0);
+    a.extend(number(500));
+    a.push(HSBW);
+    a.extend(number(0));
+    a.push(CALLSUBR);
+    a.push(ENDCHAR);
+    let subr: &[u8] = &[RETURN];
+    let glyphs: [(&str, &[u8]); 2] = [(".notdef", &notdef), ("A", &a)];
+    let (data, portions) = program_of(PRIVATE, &[subr], b"noaccess put\n", &glyphs, true);
+    assert!(judge(&data, portions).conforms());
+    assert!(charstrings::judge(&data, portions).conforms());
+}
+
+/// `issue1905.pdf` states `/BlueValues [0 0]` inside `/OtherBlues [-216 0]`, two bottom zones
+/// whose flat edge is 0, 0 units apart where sections 5.3 and 5.8 ask for 3. The inner zone aligns
+/// nothing the outer does not align to the same edge, so it is taken out (ADR 9184).
+#[test]
+fn a_zone_inside_another_with_the_same_flat_edge_is_taken_out() {
+    let private = "/BlueValues [0 0] def\n/OtherBlues [-16 0] def\n/MinFeature {16 16} def\n\
+        /password 5839 def\n";
+    let (data, portions) = program(private, &zeros());
+    assert!(matches!(
+        judge(&data, portions).departures.as_slice(),
+        [departure] if matches!(departure.fault, Fault::ZonesTooClose { family: false, apart: 0, least: 3 })
+    ));
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("it departed");
+    let text = decrypted(&restated.program, restated.lengths);
+    assert!(holds(&text, "/BlueValues [ ] def"));
+    assert!(holds(&text, "/OtherBlues [-16 0] def"));
+    assert!(!restated.blue_scale_restated);
+}
+
+/// Two zones closer than section 5.8 allows where neither lies inside the other with the same flat
+/// edge: which edge goes is the producer's, and the departure is refused by name.
+#[test]
+fn zones_too_close_with_neither_redundant_are_refused() {
+    let private = "/BlueValues [0 0] def\n/OtherBlues [-16 -1] def\n/MinFeature {16 16} def\n\
+        /password 5839 def\n";
+    let (data, portions) = program(private, &zeros());
+    assert!(matches!(
+        with_format_followed(&data, portions),
+        Err(NotFollowed::Departs(departure)) if matches!(departure.fault, Fault::ZonesTooClose { .. })
+    ));
+}
+
+/// `seac`'s accented glyph: its `hsbw` with `sidebearing` and `width`, the grave accent at `adx`
+/// (section 6.4, pages 50 and 51; `StandardEncoding`'s codes 65 and 193).
+fn accented(sidebearing: i32, width: i32, adx: i32) -> Vec<u8> {
+    let mut body = number(sidebearing);
+    body.extend(number(width));
+    body.push(HSBW);
+    for operand in [-10, adx, 0, 65, 193] {
+        body.extend(number(operand));
+    }
+    body.extend([12, 6]);
+    body
+}
+
+/// `grave`: a small square on its own `hsbw`, sidebearing -10.
+fn grave() -> Vec<u8> {
+    let mut body = number(-10);
+    body.extend(number(200));
+    body.push(HSBW);
+    for (dx, dy, command) in [(0, 600, 21), (50, 0, 5), (0, 50, 5), (-50, 0, 5)] {
+        body.extend(number(dx));
+        body.extend(number(dy));
+        body.push(command);
+    }
+    body.extend([9, ENDCHAR]);
+    body
+}
+
+/// Section 6.4 (page 51) has the `hsbw` beginning an accented glyph be its base glyph's.
+/// `issue845r.pdf`'s `/Igrave` states sidebearing 18 over `/I`'s 75: written with the base
+/// glyph's sidebearing and `adx` raised by the difference, every point lands where it landed
+/// (ADR 9183). A width other than the base glyph's is the glyph's advance, and stays refused.
+#[test]
+fn an_accented_glyphs_sidebearing_is_written_as_its_base_glyphs() {
+    let notdef = plain_glyph(250);
+    let a = rectangle();
+    let grave = grave();
+    let departing = accented(20, 500, 150);
+    let glyphs: [(&str, &[u8]); 4] = [
+        (".notdef", &notdef),
+        ("A", &a),
+        ("grave", &grave),
+        ("Agrave", &departing),
+    ];
+    let (data, portions) = program_of(PRIVATE, &[], b"ND\n", &glyphs, true);
+    assert!(matches!(
+        charstrings::judge(&data, portions).departures.as_slice(),
+        [departure] if departure.fault == RunFault::SeacWidth
+    ));
+    let restated = with_format_followed(&data, portions)
+        .expect("restated")
+        .expect("it departed");
+    assert_eq!(restated.hints.seac_sidebearings, 1);
+    let wanted_glyph = accented(0, 500, 170);
+    let wanted: [(&str, &[u8]); 4] = [
+        (".notdef", &notdef),
+        ("A", &a),
+        ("grave", &grave),
+        ("Agrave", &wanted_glyph),
+    ];
+    let wanted = program_of(PRIVATE, &[], b"ND\n", &wanted, true);
+    assert_eq!(
+        decrypted(&restated.program, restated.lengths),
+        decrypted(&wanted.0, [CLEAR.len(), wanted.1.encrypted, 0])
+    );
+
+    let wider = accented(0, 600, 150);
+    let glyphs: [(&str, &[u8]); 4] = [
+        (".notdef", &notdef),
+        ("A", &a),
+        ("grave", &grave),
+        ("Agrave", &wider),
+    ];
+    let (data, portions) = program_of(PRIVATE, &[], b"ND\n", &glyphs, true);
+    assert!(matches!(
+        with_format_followed(&data, portions),
+        Err(NotFollowed::Runs(departure)) if departure.fault == RunFault::SeacWidth
+    ));
+}

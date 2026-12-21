@@ -781,10 +781,13 @@ pub enum Rewrite {
     /// specification gives them; a `Subrs` entry that finished the glyph with `endchar` ends with
     /// `return`, the `endchar` after each call of it; a blues array's integers written as reals
     /// are written as integers, and a `vmoveto` or `hmoveto` inside a Flex sequence as its
-    /// `rmoveto`.
+    /// `rmoveto`; a negative `lenIV` is written as 4 over the same commands, an accented glyph's
+    /// sidebearing as its base glyph's with the accent kept where it lands, and a zone inside
+    /// another with the same flat edge taken out.
     ///
     /// ISO 19005-2 section 6.2.11.2 and ISO 19005-4 section 6.2.10.2, through ISO 32000-2 §9.9's
-    /// Table 124; every glyph draws the outline it drew (ADRs 7325, 7910, 8021 and 8022).
+    /// Table 124; every glyph draws the outline it drew (ADRs 7325, 7910, 8021, 8022, 9182, 9183
+    /// and 9184).
     Type1FontFormatFollowed,
     /// Every embedded TrueType or OpenType program that departed from the sfnt format only in its
     /// font directory — its search fields, the order of its records, a table off its four-byte
@@ -1963,8 +1966,11 @@ impl Rewrite {
                  called hint replacement with no OtherSubrs array is given one that declines \
                  to replace hints, which no charstring reads; a blues array's integers written \
                  as reals are written as integers, and a vmoveto or hmoveto inside a Flex \
-                 sequence as the rmoveto it moves as, so every zone, every point and every \
-                 glyph it draws is unchanged; a BlueScale past the format's section 5.6 \
+                 sequence as the rmoveto it moves as, a negative lenIV as 4 over the same \
+                 commands, an accented glyph's hsbw as its base glyph's with seac's adx taking \
+                 the difference, and an alignment zone inside another with the same flat edge \
+                 is taken out, so every alignment, every point and every glyph it draws is \
+                 unchanged; a BlueScale past the format's section 5.6 \
                  restriction is written as the largest six-place decimal within it, a value \
                  only a rasterizer that hints reads, and this reader draws the program without \
                  its hints"

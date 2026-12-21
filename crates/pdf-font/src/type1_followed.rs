@@ -45,10 +45,15 @@
 //!   says so. A rasterizer that hints would suppress overshoot up to another size, which is the
 //!   loss the caller names.
 //!
+//! Two more are written where nothing a reader draws can change: a negative `lenIV`, written as
+//! section 5.12's 4 over the same commands ([`with_len_iv_given`], ADR 9182), and an alignment zone
+//! inside another of its side with the same flat edge, taken out ([`with_nested_zones_removed`],
+//! ADR 9184).
+//!
 //! Every other departure states something the specification does not let this module know —
-//! zones closer than `BlueFuzz` allows, a real where an integer stands with a fraction, a `lenIV`
-//! no edition defines, a charstring never defined — and is answered [`NotFollowed::Departs`],
-//! naming it. Choosing what such a program meant would be a decision this crate has no ground for.
+//! zones closer than `BlueFuzz` allows where neither is redundant, a real where an integer stands
+//! with a fraction, a charstring never defined — and is answered [`NotFollowed::Departs`], naming
+//! it. Choosing what such a program meant would be a decision this crate has no ground for.
 //!
 //! # How, and what is proved
 //!
@@ -66,7 +71,9 @@
 use super::Program;
 use super::conformance::charstrings::{self, Fault as RunFault, Reach};
 use super::conformance::{Departure, Dictionary, Fault, Portions, judge};
-use super::glyphs_given::{decrypt, encrypt, is_delimiter, is_white, outline};
+use super::glyphs_given::{
+    Blob, blobs, charstring_closed, decrypt, encrypt, is_delimiter, is_white, outline,
+};
 use super::hints_restated::{self, HintsRestated, Wanted};
 
 /// Section 7.2: the encrypted portion's initial key.
@@ -174,6 +181,17 @@ fn blue_scale_within(height: i64) -> String {
     format!("0.{millionths:06}")
 }
 
+/// Whether `fault` is two of the font's own alignment zones closer than section 5.8 allows, which
+/// this module answers where one of them is redundant (ADR 9184).
+const fn zones_too_close(fault: &Fault) -> bool {
+    matches!(fault, Fault::ZonesTooClose { family: false, .. })
+}
+
+/// Whether `fault` is a negative `lenIV`, which this module restates as section 5.12's 4.
+const fn negative_len_iv(fault: &Fault) -> bool {
+    matches!(fault, Fault::NegativeLenIv(_))
+}
+
 /// Whether `fault` is of the fixed-content portion (section 2.3).
 fn of_fixed_content(fault: &Fault) -> bool {
     matches!(
@@ -252,6 +270,7 @@ fn wanted(found: &[charstrings::Departure]) -> Result<Wanted, NotFollowed> {
             RunFault::SubroutineWithoutReturn => wanted.endings.returning = true,
             // Section 6.4's `vmoveto` 4 and `hmoveto` 22, in a glyph's own charstring.
             RunFault::FlexCommand(4 | 22) if departure.subr.is_none() => wanted.flex_moves = true,
+            RunFault::SeacWidth if departure.subr.is_none() => wanted.seac_sidebearings = true,
             _ => return Err(NotFollowed::Runs(departure.clone())),
         }
     }
@@ -341,6 +360,8 @@ fn with_other_subrs_given(
             entries: &[OTHER_SUBRS_DECLINING],
             blues: &[],
             blue_scale: None,
+            len_iv_given: false,
+            nested_zones: false,
         },
         false,
     )
@@ -409,6 +430,8 @@ fn structure_pass(
             && blues_key(&departure.fault).is_none()
             && blue_scale_height(&departure.fault).is_none()
             && !of_fixed_content(&departure.fault)
+            && !negative_len_iv(&departure.fault)
+            && !zones_too_close(&departure.fault)
     }) {
         return Err(NotFollowed::Departs(other.clone()));
     }
@@ -436,10 +459,20 @@ fn structure_pass(
         .iter()
         .find_map(|departure| blue_scale_height(&departure.fault))
         .map(blue_scale_within);
+    let len_iv_given = judged
+        .departures
+        .iter()
+        .any(|departure| negative_len_iv(&departure.fault));
+    let nested_zones = judged
+        .departures
+        .iter()
+        .any(|departure| zones_too_close(&departure.fault));
     let restatement = Restatement {
         entries: &entries,
         blues: &blues,
         blue_scale: blue_scale.as_deref(),
+        len_iv_given,
+        nested_zones,
     };
     restated(program, portions, restatement, fixed_too)
         .map(Some)
@@ -455,6 +488,12 @@ struct Restatement<'r> {
     blues: &'r [&'r str],
     /// The value `BlueScale` is written with, stated or added (ADR 8805).
     blue_scale: Option<&'r str>,
+    /// Whether a negative `lenIV` is written as 4, every charstring given four leading bytes
+    /// and charstring encryption (ADR 9182).
+    len_iv_given: bool,
+    /// Whether an alignment zone lying inside another of its side with the same flat edge is
+    /// removed (ADR 9184).
+    nested_zones: bool,
 }
 
 /// The program written again: the clear text as it was, the encrypted portion with the
@@ -473,13 +512,20 @@ fn restated(
         entries,
         blues,
         blue_scale,
+        len_iv_given,
+        nested_zones,
     } = restatement;
     let clear_end = portions.clear;
     let encrypted_end = clear_end.checked_add(portions.encrypted)?;
     let clear = program.get(..clear_end)?;
     let cipher = program.get(clear_end..encrypted_end)?;
     let fixed = program.get(encrypted_end..)?;
-    let encrypted = if entries.is_empty() && blues.is_empty() && blue_scale.is_none() {
+    let encrypted = if entries.is_empty()
+        && blues.is_empty()
+        && blue_scale.is_none()
+        && !len_iv_given
+        && !nested_zones
+    {
         cipher.to_vec()
     } else {
         // Section 7.2 tells the forms apart by the first four bytes: a hexadecimal portion is
@@ -488,8 +534,14 @@ fn restated(
             return None;
         }
         let mut plain = decrypt(cipher, EEXEC_KEY);
+        if len_iv_given {
+            plain = with_len_iv_given(&plain)?;
+        }
         for key in blues {
             plain = with_integer_blues(&plain, key)?;
+        }
+        if nested_zones {
+            plain = with_nested_zones_removed(&plain)?;
         }
         let mut entries = entries.to_vec();
         if let Some(value) = blue_scale {
@@ -553,6 +605,45 @@ fn header_written(clear: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// The decrypted portion, `plain`, with its negative `lenIV` written as 4 and every charstring
+/// stored behind four leading bytes under charstring encryption; `None` where a charstring is read
+/// under a `lenIV` that is not negative, or the entry's value is not one number token.
+///
+/// Sections 5.12 and 7.3 count with `lenIV` the bytes each charstring opens with before its
+/// commands, and no edition gives a negative count a meaning. `read-fonts`, like `FreeType`, reads
+/// one as charstrings stored unencrypted with no leading bytes, which is how this crate draws the
+/// program (ADR 9182). Section 5.12 has `lenIV` set to 4, and section 7.3 places "no restrictions
+/// on the values of the initial ciphertext bytes", so each charstring's commands are kept byte for
+/// byte behind four zero bytes and encrypted under section 7.3's key: the commands a reader runs
+/// are the ones it ran.
+fn with_len_iv_given(plain: &[u8]) -> Option<Vec<u8>> {
+    // Section 7.2's four random bytes open the plaintext and are kept.
+    let (random, text) = plain.split_at_checked(4)?;
+    let mut written = random.to_vec();
+    let mut from = 0;
+    for Blob {
+        count,
+        data,
+        len_iv,
+        ..
+    } in blobs(text)
+    {
+        if len_iv >= 0 {
+            return None;
+        }
+        let mut opened = vec![0; 4];
+        opened.extend_from_slice(text.get(data.clone())?);
+        let stored = charstring_closed(&opened, 4);
+        written.extend_from_slice(text.get(from..count.start)?);
+        written.extend_from_slice(stored.len().to_string().as_bytes());
+        written.extend_from_slice(text.get(count.end..data.start)?);
+        written.extend_from_slice(&stored);
+        from = data.end;
+    }
+    written.extend_from_slice(text.get(from..)?);
+    with_number_replaced(&written, "lenIV", "4")
+}
+
 /// The decrypted text with `entries` defined directly after the `begin` that opens its Private
 /// dictionary, and that dictionary's stated size raised by as many.
 fn with_entries(plain: &[u8], entries: &[(&str, &str)]) -> Option<Vec<u8>> {
@@ -610,6 +701,158 @@ fn with_integer_blues(plain: &[u8], key: &str) -> Option<Vec<u8>> {
     }
     written.push(b' ');
     written.extend_from_slice(plain.get(closing..)?);
+    Some(written)
+}
+
+/// The decrypted text with every alignment zone of `BlueValues` and `OtherBlues` that lies inside
+/// another zone of its side with the same flat edge taken out of its array; `None` where either
+/// array is not one of integers, a family array is stated, or no zone is redundant.
+///
+/// Section 5.3 makes `BlueValues`' first pair the baseline's bottom zone and the rest top zones;
+/// section 5.4 makes every `OtherBlues` pair a bottom zone. A bottom zone aligns a feature's
+/// bottom edge to its top value, a top zone a feature's top edge to its bottom value: the flat
+/// edge. A zone inside another of its side whose flat edge is the same aligns no feature anywhere
+/// but where the outer zone aligns it, so taking it out leaves every alignment the producer stated
+/// (`issue1905`: `/BlueValues [0 0]` inside `/OtherBlues [-216 0]`, 0 units apart where section
+/// 5.8 asks for 3). Of two equal zones the later goes. `BlueValues`' baseline pair goes only where
+/// it is the array's one pair, since section 5.3 has the baseline pair first. Section 5.5's family
+/// arrays decide which of the font's zones a rasterizer uses at small sizes by comparing them, so
+/// a font stating one keeps its zones and the departure (ADR 9184).
+fn with_nested_zones_removed(plain: &[u8]) -> Option<Vec<u8>> {
+    if private_entry(plain, "FamilyBlues").is_some()
+        || private_entry(plain, "FamilyOtherBlues").is_some()
+    {
+        return None;
+    }
+    let blue_values = blues_read(plain, "BlueValues")?;
+    // not a repair: section 5.4 makes `OtherBlues` optional, and a font stating none states no
+    // other bottom zones.
+    let other_blues = blues_read(plain, "OtherBlues").unwrap_or_default();
+    let zones: Vec<Zone> = blue_values
+        .iter()
+        .enumerate()
+        .map(|(pair, &(low, high))| {
+            let top = pair > 0;
+            Zone {
+                top,
+                flat: if top { low } else { high },
+                edges: (low, high),
+                held: (true, pair),
+            }
+        })
+        .chain(
+            other_blues
+                .iter()
+                .enumerate()
+                .map(|(pair, &(low, high))| Zone {
+                    top: false,
+                    flat: high,
+                    edges: (low, high),
+                    held: (false, pair),
+                }),
+        )
+        .collect();
+    let redundant = |at: usize| {
+        let Some(zone) = zones.get(at) else {
+            return false;
+        };
+        let (low, high) = zone.edges;
+        zones.iter().enumerate().any(|(other, outer)| {
+            let (o_low, o_high) = outer.edges;
+            other != at
+                && outer.top == zone.top
+                && outer.flat == zone.flat
+                && o_low <= low
+                && high <= o_high
+                && (outer.edges != zone.edges || other < at)
+        }) && (zone.held != (true, 0) || blue_values.len() == 1)
+    };
+    let kept = |in_blue_values: bool, list: &[(i64, i64)]| -> Vec<(i64, i64)> {
+        list.iter()
+            .enumerate()
+            .filter(|(pair, _)| {
+                zones
+                    .iter()
+                    .position(|zone| zone.held == (in_blue_values, *pair))
+                    .is_none_or(|at| !redundant(at))
+            })
+            .map(|(_, zone)| *zone)
+            .collect()
+    };
+    let new_blue_values = kept(true, &blue_values);
+    let new_other_blues = kept(false, &other_blues);
+    if new_blue_values.len() == blue_values.len() && new_other_blues.len() == other_blues.len() {
+        return None;
+    }
+    let written = blues_written(plain, "BlueValues", &new_blue_values)?;
+    if new_other_blues.len() == other_blues.len() {
+        return Some(written);
+    }
+    blues_written(&written, "OtherBlues", &new_other_blues)
+}
+
+/// One alignment zone of `BlueValues` or `OtherBlues` (sections 5.3 and 5.4).
+struct Zone {
+    /// Whether it is a top zone.
+    top: bool,
+    /// The edge it aligns features to: a bottom zone's top value, a top zone's bottom value.
+    flat: i64,
+    /// Its two values.
+    edges: (i64, i64),
+    /// Whether `BlueValues` holds it, and at which pair.
+    held: (bool, usize),
+}
+
+/// The byte range inside the brackets of the Private dictionary's array `key`; `None` where it is
+/// not defined before the first charstring or is not bracketed.
+fn blues_inside(plain: &[u8], key: &str) -> Option<std::ops::Range<usize>> {
+    let after_name = private_entry(plain, key)?;
+    let opening = after_name.checked_add(
+        plain
+            .get(after_name..)?
+            .iter()
+            .position(|byte| !is_white(*byte))?,
+    )?;
+    let close = match plain.get(opening)? {
+        b'[' => b']',
+        b'{' => b'}',
+        _ => return None,
+    };
+    let inside = opening.checked_add(1)?;
+    let closing = inside.checked_add(
+        plain
+            .get(inside..)?
+            .iter()
+            .position(|byte| *byte == close)?,
+    )?;
+    Some(inside..closing)
+}
+
+/// The pairs of the Private dictionary's array `key`; `None` where it is not found, holds an
+/// element that is no integer, or an odd number of them.
+fn blues_read(plain: &[u8], key: &str) -> Option<Vec<(i64, i64)>> {
+    // not a repair: an element that does not read as an integer is an array this module does not
+    // restate, and the departure is reported as found.
+    let numbers: Vec<i64> = plain
+        .get(blues_inside(plain, key)?)?
+        .split(|byte| is_white(*byte))
+        .filter(|token| !token.is_empty())
+        .map(|token| std::str::from_utf8(token).ok()?.parse().ok())
+        .collect::<Option<_>>()?;
+    let (pairs, rest) = numbers.as_chunks::<2>();
+    rest.is_empty()
+        .then(|| pairs.iter().map(|[low, high]| (*low, *high)).collect())
+}
+
+/// The decrypted text with the Private dictionary's array `key` holding `pairs`.
+fn blues_written(plain: &[u8], key: &str, pairs: &[(i64, i64)]) -> Option<Vec<u8>> {
+    let inside = blues_inside(plain, key)?;
+    let mut written = plain.get(..inside.start)?.to_vec();
+    for (low, high) in pairs {
+        written.extend_from_slice(format!(" {low} {high}").as_bytes());
+    }
+    written.push(b' ');
+    written.extend_from_slice(plain.get(inside.end..)?);
     Some(written)
 }
 

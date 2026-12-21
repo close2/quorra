@@ -187,6 +187,11 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   `fonts/no-notdef-glyph-shown` hold their *none* on a re-reading of both clauses (ADR 1200), and
   the difference between them is ISO 19005-2 section 6.2.11.8's *regardless of text rendering
   mode*, which its neighbour's NOTE 2 does not say.
+- **Fonts, a Type 1 program's format**: `fonts/type1-programs-follow-their-format` is **built** as the
+  converter's own answer wherever the format fixes the value and every glyph draws as it drew (ADRs
+  7325, 9182 to 9185), at `counter-control-hint` and `content-as-drawn` for the two hints it rewrites
+  (ADRs 7445, 8805). What stays refused states a value of the producer's or a program not all there,
+  each by name (ADRs 8023, 9186).
 - **Fonts, the supply this tree describes**: `--font <base-font>=<path>` is **built** (ADR 1209),
   on ADR 1200 section 4's reading — the licence ISO 19005-2 section 6.2.11.4.1 demands is a fact
   only an operator can state, which §9.9.1 says outright, so the flag is `doc/rfc/0007`'s `supply`
