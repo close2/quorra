@@ -3,7 +3,7 @@
 //! flavour; Level A and Level U keep the refusal (`doc/questions/A1011`, `doc/adr/3509`).
 //!
 //! ISO 32000-2 §14.8.2.2.2: "Any content that is not included in the structure tree is an artifact
-//! even when not enclosed in a markedcontent sequence using the tag Artifact", and its EXAMPLE 1,
+//! even when not enclosed in a marked-content sequence using the tag Artifact", and its EXAMPLE 1,
 //! `/Artifact BMC … EMC`, is the form "used to identify a generic artifact". So the expected page
 //! content is the marks' invocation enclosed in that sequence, and the expected tree is the
 //! producer's, untouched: nothing was added to it.

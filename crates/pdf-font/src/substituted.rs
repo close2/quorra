@@ -364,7 +364,7 @@ pub(crate) fn substitute_face(
 /// > The PostScript language names of 14 Type 1 fonts, known as the standard 14 fonts, are as
 /// > follows: Times-Roman, Helvetica, Courier, Symbol, Times-Bold, Helvetica-Bold, Courier-Bold,
 /// > ZapfDingbats, Times-Italic, Helvetica-Oblique, Courier-Oblique, Times-BoldItalic,
-/// > Helvetica-BoldOblique, CourierBoldOblique.
+/// > Helvetica-BoldOblique, Courier-BoldOblique.
 ///
 /// — as **one set of Type 1 programs**. A document may draw two of them into one path, as
 /// `OverlappingGlyphClipping.pdf` does with `/Times-Bold` and `/Helvetica`, and the fourteen it

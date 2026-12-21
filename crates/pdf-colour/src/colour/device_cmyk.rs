@@ -33,7 +33,7 @@ pub(super) fn channel(value: f32) -> f32 {
 ///
 /// > A PDF processor should establish CIE-based colour specifications for device colour
 /// > spaces ( DeviceGray , DeviceRGB , or DeviceCMYK ), and thus implicitly remap device
-/// > colour spaces into CIEbased colour spaces, when those device colour spaces do not
+/// > colour spaces into CIE-based colour spaces, when those device colour spaces do not
 /// > match that of the raster output device.
 ///
 /// A display's native space is not CMYK, so the remapping is required of us — and the sentence

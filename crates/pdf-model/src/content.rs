@@ -3155,7 +3155,7 @@ pub fn base_transform(page: &Page) -> Transform {
 /// Which of §11.4.6's two initial backdrops a knockout group composites its elements with.
 ///
 /// > A knockout group may be isolated or non-isolated; that is, isolated and knockout are
-/// > independent attributes. A nonisolated knockout group composites its topmost enclosing
+/// > independent attributes. A non-isolated knockout group composites its topmost enclosing
 /// > element with the group's backdrop. An isolated knockout group composites the element with
 /// > a transparent backdrop.
 ///

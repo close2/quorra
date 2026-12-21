@@ -11,7 +11,7 @@
 //!
 //! > A PDF cross-reference table (see 7.5.4, "Cross-reference table") allocates ten digits to
 //! > represent byte offsets, which limits the size of a PDF file to 10 10 bytes (approximately
-//! > 10 gigabytes). However crossreference streams (see 7.5.8, "Cross-reference streams") allow
+//! > 10 gigabytes). However cross-reference streams (see 7.5.8, "Cross-reference streams") allow
 //! > PDF files to be even larger.
 //!
 //! Three things follow, and all are this module's:

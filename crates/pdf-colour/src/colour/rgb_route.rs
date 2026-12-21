@@ -79,7 +79,7 @@ const RGB_TABLE_SIDE: usize = 33;
 ///   clamped to the range the clause gives it and raised to the reciprocal of its gamma.
 /// - **A device colour of another component count** — a grey, a `DeviceCMYK` — has, in the
 ///   clause's words, "no generally defined method for converting them", and "shall be
-///   converted or mapped to a CIE-based colour space in an implementationdependent fashion".
+///   converted or mapped to a CIE-based colour space in an implementation-dependent fashion".
 ///   This tree's way is the one ADR 0796 chose for a press: the colour's sRGB, which §10.3.2
 ///   has this processor establish for its device spaces, taken to XYZ and in from there.
 ///

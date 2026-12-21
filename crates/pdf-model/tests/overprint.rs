@@ -630,7 +630,7 @@ fn pair_in_a_knockout_group(isolated: bool) -> Vec<u8> {
 /// draw the two backdrops §11.4.6 names.
 ///
 /// > A knockout group may be isolated or non-isolated; that is, isolated and knockout are
-/// > independent attributes. A nonisolated knockout group composites its topmost enclosing
+/// > independent attributes. A non-isolated knockout group composites its topmost enclosing
 /// > element with the group's backdrop. An isolated knockout group composites the element with
 /// > a transparent backdrop.
 ///

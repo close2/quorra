@@ -571,7 +571,7 @@ fn width_named(folded: &str) -> Option<u16> {
 /// > The PostScript language names of 14 Type 1 fonts, known as the standard 14 fonts, are as
 /// > follows: Times-Roman, Helvetica, Courier, Symbol, Times-Bold, Helvetica-Bold, Courier-Bold,
 /// > `ZapfDingbats`, Times-Italic, Helvetica-Oblique, Courier-Oblique, Times-BoldItalic,
-/// > Helvetica-BoldOblique, CourierBoldOblique.
+/// > Helvetica-BoldOblique, Courier-BoldOblique.
 ///
 /// Matched on the family part only, because the weight and slope are already in [`Request`] and
 /// because a `/BaseFont` is folded before it gets here: `Courier-BoldOblique`, the clause's

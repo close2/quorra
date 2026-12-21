@@ -846,7 +846,12 @@ pub enum PadesDeparture {
     /// signed attribute."
     SignerLocationAndLocationEntry,
     /// §12.8.3.4.3 (i): "these attributes shall not be used: counter-signature, content-reference,
-    /// content-identifier, and contenthints."
+    /// content-identifier, and content-hints."
+    ///
+    /// The PDF sets the last word across a line break, after `content-` and before `hints`, and
+    /// writes it nowhere else, so no spelling of it inside a line witnesses the hyphen. It is
+    /// read as `content-hints` because the three attributes before it in the same list are
+    /// hyphenated compounds: a choice, not a reading the PDF settles.
     ///
     /// One variant per attribute, because they are four separate facts about a file. The
     /// identifiers come from two documents this tree holds: RFC 5652 assigns `counter-signature`
@@ -862,7 +867,8 @@ pub enum PadesDeparture {
     ContentReference,
     /// Its third — RFC 5035's `id-aa-contentIdentifier`.
     ContentIdentifier,
-    /// Its fourth, which the clause spells "contenthints" — RFC 5035's `id-aa-contentHint`.
+    /// Its fourth, which the clause breaks across a line after `content-` (`content-hints`
+    /// above) — RFC 5035's `id-aa-contentHint`.
     ContentHints,
     /// §12.8.3.4.3 (b), through ETSI EN 319 122-1 clause 5.3: the `signature-time-stamp` attribute
     /// is among the *signed* attributes.

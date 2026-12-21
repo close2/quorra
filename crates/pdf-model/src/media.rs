@@ -1266,7 +1266,7 @@ impl Walk<'_> {
         }
 
         // Table 287's `/BU` in an `MH`: "If BU is in the MH dictionary and the base URL is not
-        // honoured the media clip data shall be nonviable", and a player handed only the file is
+        // honoured the media clip data shall be non-viable", and a player handed only the file is
         // told no base URL. This program's own player honours it: §13.2.4.2's base URL is for
         // "resolving any relative URLs found within the media data", and the player resolves none
         // — it plays a WAVE file's samples, and an MP4 file only where every data reference says
@@ -2135,7 +2135,7 @@ fn content_type(document: &Document, data: &Dictionary) -> Option<String> {
 /// §14.9.2.4's search of a multi-language text array for the reader's language.
 ///
 /// > When a PDF processor searches a multi-language text array to find text for a given language,
-/// > it shall look for an exact (though caseinsensitive) match between the given language's
+/// > it shall look for an exact (though case-insensitive) match between the given language's
 /// > identifier and the language identifiers in the array.
 ///
 /// Then prefix matching "in increasing array order: a match shall be declared if the given

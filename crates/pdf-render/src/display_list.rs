@@ -369,7 +369,7 @@ pub enum Command {
         ///
         /// With `isolated` `false` beside this flag, the initial backdrop every
         /// element composites with is **the group's own backdrop** rather than
-        /// transparency — "\[a] nonisolated knockout group composites its topmost enclosing
+        /// transparency — "\[a] non-isolated knockout group composites its topmost enclosing
         /// element with the group's backdrop" — and the staged reading above no longer
         /// holds, because an element's blend mode now has that backdrop to blend against.
         /// §11.4.6's two stages per element `i`, in premultiplied form with `B` the
@@ -1284,7 +1284,7 @@ impl DisplayList {
     /// entered, soft masks not.
     ///
     /// For a list that is one spot plane of §10.8.3's separations, whose compositor ISO 32000-2
-    /// §11.7.4.2 restricts: "only separable, whitepreserving blend modes shall be used for spot
+    /// §11.7.4.2 restricts: "only separable, white-preserving blend modes shall be used for spot
     /// colours" — [`crate::BlendMode::on_spot_colourants`]. A soft mask is not entered because
     /// §11.7.3 keeps spot colours out of one ("spot colours shall not be available in a
     /// transparency group XObject that is used to define a soft mask"), so its elements composite

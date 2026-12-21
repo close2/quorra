@@ -5,7 +5,7 @@
 //! name the element it belongs to. ISO 32000-2 §14.7.5.4:
 //!
 //! > Because a stream cannot contain object references, there is no way for content items that
-//! > are markedcontent sequences to refer directly back to their parent structure elements (the
+//! > are marked-content sequences to refer directly back to their parent structure elements (the
 //! > ones to which they belong as content items). Instead, a different mechanism, the structural
 //! > parent tree , shall be provided for this purpose.
 //!

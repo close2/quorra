@@ -6,7 +6,7 @@ annotations are the **errata**, and `doc/md/` presents struck-out passages as th
 current text. Reading all of them found **four clauses this tree implemented differently** —
 §12.5.2's `/BM`, §14.13.5's `/MCAF`, §7.8.3's Type 3 glyph resources and §8.9.5.4, the last of
 which is implemented as the erratum states it (ADR 0375).
-**What is left is step 5 below, and the 28 doc comments step 4 found owed.** Step 3b was the 27 struck passages the
+**What is left is step 5 below.** Step 3b was the 27 struck passages the
 repair of the comparison made visible (ADR 0426), all read: three findings, one owed behaviour,
 and an unread remainder of nineteen.
 **That nineteen was step 3b's count and is spent; it is not the number a round sent to "the
@@ -148,9 +148,9 @@ defect in the standard. ADR 0252 has the argument.
    the standard**: `conformance::quote::occurs_in`'s space-free comparison kept hyphens, so a
    quotation corrected to the PDF's `cross-reference` failed and the conversion's `crossreference`
    passed. It now takes out a hyphen between two letters and keeps one beside a digit. The ledger's
-   nine spans quoting a lost compound are corrected; **28 doc comments in `crates/` are owed**, listed
-   by site in `doc/errata-read.md`, each a one-word edit for a round whose gates cover their crates,
-   and two in `pdf-signature` are owed a reading. The sweep's `doc/md/` findings (minus signs lost
+   nine spans quoting a lost compound are corrected, and so are the 28 doc comments in `crates/` that
+   quoted one; `content-hints` under §12.8.3.4.3 (i), set across a line break with no spelling inside
+   a line to witness it, is a stated choice in `pdf-signature`. The sweep's `doc/md/` findings (minus signs lost
    inside a line, the `Goto errata` link text set inline, running heads kept) are recorded there and
    not edited.
 5. **Only then** the substrate question (the old step 4) — and **the cost is measured now rather than
@@ -212,9 +212,8 @@ comments.
 
 The replacement condition, for whoever picks it up: **the reading half is done for every passage the
 instrument can see, the correctness question it was asked to answer is answered, items 1 to 4 are
-closed, and step 4's owed comments are listed by site.** What is left is step 5, the substrate
-question, which is *work* rather than documentation debt, and the 28 one-word edits. When both are
-done, what remains is one API question and this file should become a paragraph in `doc/todo/01`
+closed, and step 4's comments are corrected.** What is left is step 5, the substrate
+question, which is *work* rather than documentation debt. When it is done, what remains is one API question and this file should become a paragraph in `doc/todo/01`
 rather than a file. The rates
 are worth carrying: 66 passages gave two findings, the next 54 gave one, and the *quotation* sweep —
 a different question over the same errata — gave nine in one round, six in the next, three in the

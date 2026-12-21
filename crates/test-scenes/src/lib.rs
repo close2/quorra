@@ -662,7 +662,7 @@ pub fn four_component_page() -> DisplayList {
 /// > In a knockout group, each individual element shall be composited with the group's
 /// > initial backdrop rather than with the stack of preceding elements in the group.
 ///
-/// and for a non-isolated group that backdrop is not transparency: "\[a] nonisolated
+/// and for a non-isolated group that backdrop is not transparency: "\[a] non-isolated
 /// knockout group composites its topmost enclosing element with the group's backdrop." So a
 /// backend has to retain the backdrop beside the accumulation and composite each element
 /// against *it* — the construction ADR 0307 priced and ADR 0327 built — and every element

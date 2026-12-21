@@ -179,7 +179,7 @@ pub(super) const DRAWN_FILE_IN_A_TAGGED_DOCUMENT: &str = "this attachment's page
 /// the division:
 ///
 /// > Any content that is not included in the structure tree is an artifact even when not enclosed
-/// > in a markedcontent sequence using the tag Artifact .
+/// > in a marked-content sequence using the tag Artifact .
 ///
 /// So a page of marks the tree does not reach is described — as an artifact — and the page encloses
 /// them in the generic form §14.8.2.2.2's EXAMPLE 1 gives, `/Artifact BMC … EMC`, so that the

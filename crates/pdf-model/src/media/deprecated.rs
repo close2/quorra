@@ -591,7 +591,7 @@ fn position(
 /// a sound a file a player can be handed:
 ///
 /// > In particular, if it contains an F (file specification) entry, the sound shall be defined in
-/// > an external file. This sound file shall be selfdescribing, containing all information needed
+/// > an external file. This sound file shall be self-describing, containing all information needed
 /// > to render the sound; no additional information need be present in the PDF file.
 ///
 /// # Errors

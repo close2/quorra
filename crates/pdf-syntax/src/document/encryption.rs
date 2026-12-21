@@ -54,7 +54,7 @@ impl Document {
             // of noise while reporting nothing, and §7.6.2 is what forbids reading the
             // absence of a *readable* dictionary as the absence of the entry:
             //
-            // > Encryptionrelated information shall be stored in a document's encryption
+            // > Encryption-related information shall be stored in a document's encryption
             // > dictionary, which shall be the value of the Encrypt entry in the do cument's
             // > trailer dictionary (see "Table 15 -Entries in the file trailer dictionary").
             // > The absence of this entry from the trailer dictionary means that a PDF

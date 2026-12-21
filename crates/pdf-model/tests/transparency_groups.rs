@@ -3640,7 +3640,7 @@ fn a_knockout_group_under_a_mode_of_its_own_is_composited_as_one_object() {
 /// # The arithmetic, from two clauses
 ///
 /// The page is opaque **yellow**, and the group states `/I false /K true`, so every
-/// element's initial backdrop is the page itself: "[a] nonisolated knockout group
+/// element's initial backdrop is the page itself: "[a] non-isolated knockout group
 /// composites its topmost enclosing element with the group's backdrop." Element 1 is an
 /// opaque cyan fill under Normal; element 2 an opaque **magenta** fill under `Multiply`,
 /// whose §11.3.5.2 value against yellow is `(1, 1, 0) × (1, 0, 1) = (1, 0, 0)` — red. The
@@ -5064,7 +5064,7 @@ const WHITE_HALF_BLACK_TWO_GREYS: &str = "1 g 0 0 100 100 re f\n\
 /// graphics object shall be the CIE-based space of the nearest such ancestor" — so
 /// `0.5 0.5 0.5 rg` *is* the components (½, ½, ½) and shows as 188 — while a `DeviceGray`
 /// has a different number of colourants, is "converted or mapped to a CIE-based colour space
-/// in an implementationdependent fashion", and this tree's way is the colour's sRGB (§10.3.2),
+/// in an implementation-dependent fashion", and this tree's way is the colour's sRGB (§10.3.2),
 /// whose linear light is 0.214 in the group and 128 back out. The control is the same content
 /// with no page group, where both greys are 128.
 #[test]

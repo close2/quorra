@@ -560,7 +560,7 @@ impl BlendMode {
     ///
     /// ISO 32000-2 §11.7.4.2:
     ///
-    /// > Specifically, only separable, whitepreserving blend modes shall be used for spot colours.
+    /// > Specifically, only separable, white-preserving blend modes shall be used for spot colours.
     /// > If the specified blend mode is not separable or not white-preserving, it shall apply only
     /// > to process colour components, and the Normal blend mode shall be substituted for spot
     /// > colours.

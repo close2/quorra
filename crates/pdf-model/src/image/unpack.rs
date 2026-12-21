@@ -62,7 +62,7 @@ pub(super) struct Painting<'a> {
 /// The clause states the blending as `c′ = m + α × (c - m)`, "performed independently for
 /// each component", and requires the inversion to run where the blending did:
 ///
-/// > The preblending computation shall be done in the colour space specified by the parent
+/// > The pre-blending computation shall be done in the colour space specified by the parent
 /// > image's ColorSpace entry. This is independent of the group colour space into which the
 /// > image may be painted. If a colour conversion is required, inversion of the pre-blending
 /// > shall precede the colour conversion.

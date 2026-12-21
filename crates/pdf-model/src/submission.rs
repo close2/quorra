@@ -278,7 +278,7 @@ struct SelectedFile {
 /// > interactive form except those listed in the Fields array.
 ///
 /// > Fields with no value (that is, whose field dictionary does not contain a V entry) are
-/// > ordinarily not included in the submission. The submitform action's IncludeNoValueFields flag
+/// > ordinarily not included in the submission. The submit-form action's IncludeNoValueFields flag
 /// > may override this behaviour. If this flag is set, such valueless fields shall be included in
 /// > the submission by name only, with no associated value.
 ///

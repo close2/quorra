@@ -10,7 +10,7 @@
 //! - **§11.4.6 on the group's own backdrop.** "In a knockout group, each individual element
 //!   shall be composited with the group's initial backdrop rather than with the stack of
 //!   preceding elements in the group", and for a non-isolated group that backdrop is the
-//!   page — "[a] nonisolated knockout group composites its topmost enclosing element with
+//!   page — "[a] non-isolated knockout group composites its topmost enclosing element with
 //!   the group's backdrop."
 //! - **§11.6.6's group blending colour space.** "all blending and compositing computations
 //!   shall be done in that space" (§11.7.2), with the pair of element lists resolved

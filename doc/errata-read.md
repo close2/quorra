@@ -2993,26 +2993,16 @@ whole, and the 94 spans are the conversion's markers against the extraction's gl
 space-free comparison kept hyphens, so a quotation corrected to the PDF's spelling failed. It no
 longer does (ADR 9286). The ledger's nine spans that quoted a lost compound are corrected (§7.3.5,
 the Annex C sentence under 7.5.1's row, §11.4.6, §11.7.2, §13.2.4.2 twice, §13.3, §13.6.5,
-§14.9.2.4). **Owed: 28 doc comments quoting the conversion's spelling of a compound**, each a
-one-word edit, for a round whose gates cover the crates they are in:
+§14.9.2.4). The doc comments that quote one of these compounds spell it as the PDF does, each checked against how
+the extraction writes the word inside a line elsewhere: `non-isolated` (§11.4.6), `marked-content`
+(§14.8.2.2.2, §14.7.5.4), `Courier-BoldOblique` (§9.6.2.2, decided by Issue #384),
+`implementation-dependent` (§11.7.2), `white-preserving` (§11.7.4.2), `pre-blending` (§11.6.5.2),
+`cross-reference` (Annex C), `Encryption-related` (§7.6.2), `White-space` (§7.3.5), `CIE-based`,
+`case-insensitive` (§14.9.2.4), `non-viable` (§13.2.4.2), `self-describing` (§13.3) and `submit-form`
+(§12.7.6.2).
 
-| PDF's spelling | sites |
-|---|---|
-| `non-isolated` (§11.4.6) | `crates/pdf-model/src/content.rs:3158`, `crates/pdf-model/src/content/transparency/knockout.rs:239`, `crates/pdf-model/tests/transparency_groups.rs:3643`, `crates/pdf-model/tests/overprint.rs:633`, `crates/pdf-model/tests/tiling.rs:1630`, `crates/pdf-render/src/display_list.rs:372`, `crates/render-cpu/tests/all/group_constructions.rs:13`, `crates/test-scenes/src/lib.rs:665` |
-| `marked-content` (§14.8.2.2.2, §14.7.5.4) | `crates/pdf-archive-convert/src/tagged.rs:182`, `crates/pdf-archive-convert/src/parent_tree.rs:8`, `crates/pdf-archive-convert/tests/archive/tagging_of_preserved_marks.rs:6` |
-| `Courier-BoldOblique` (§9.6.2.2, Issue #384) | `crates/pdf-font/src/substituted.rs:367`, `crates/pdf-font/src/standard.rs:373`, `crates/pdf-font/src/substitute.rs:574` |
-| `implementation-dependent` (§11.7.2) | `crates/pdf-colour/src/colour/rgb_route.rs:82`, `crates/pdf-model/tests/transparency_groups.rs:5067` |
-| `white-preserving` (§11.7.4.2) | `crates/pdf-render/src/display_list.rs:1287`, `crates/pdf-render/src/paint.rs:563` |
-| `pre-blending` (§11.6.5.2) | `crates/pdf-model/src/image/unpack.rs:65`, `crates/pdf-model/tests/image_masks.rs:1708` |
-| `cross-reference` (Annex C) | `crates/pdf-syntax/src/file.rs:14` |
-| `Encryption-related` (§7.6.2) | `crates/pdf-syntax/src/document/encryption.rs:57` |
-| `White-space` (§7.3.5) | `crates/pdf-syntax/src/object.rs:102` |
-| `CIE-based` | `crates/pdf-colour/src/colour/device_cmyk.rs:36` |
-| `case-insensitive` (§14.9.2.4) | `crates/pdf-model/src/media.rs:2138` |
-| `non-viable` (§13.2.4.2) | `crates/pdf-model/src/media.rs:1269` |
-| `self-describing` (§13.3) | `crates/pdf-model/src/media/deprecated.rs:594` |
-| `submit-form` (§12.7.6.2) | `crates/pdf-model/src/submission.rs:281` |
-
-Two more are undecided and owed a reading of the PDF rather than an edit: `crates/pdf-signature/src/signature.rs:846`
-and `:862` say the clause spells `contenthints`, where the PDF breaks the word at a hyphen
-(§12.8.3.4.3) and writes it nowhere else.
+**One spelling is a choice, and `pdf-signature` says so.** §12.8.3.4.3 (i) sets its last word across a
+line break, `content-` and `hints`, and the PDF writes the word nowhere else, so no spelling inside
+a line witnesses the hyphen. `PadesDeparture::ContentHints` reads it as `content-hints` because the
+three attributes before it in the same list are hyphenated compounds; the conversion's `contenthints`
+is the lost hyphen of the same shape as the others.

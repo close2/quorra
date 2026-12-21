@@ -1705,7 +1705,7 @@ fn a_soft_mask_in_a_calibrated_grey_states_its_samples_and_is_reported() {
 
 /// §11.6.5.2: the pre-blending is undone in the image's own colour space, whatever it is.
 ///
-/// > The preblending computation shall be done in the colour space specified by the parent
+/// > The pre-blending computation shall be done in the colour space specified by the parent
 /// > image's ColorSpace entry. … If a colour conversion is required, inversion of the
 /// > pre-blending shall precede the colour conversion.
 ///

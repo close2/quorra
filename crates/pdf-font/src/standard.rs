@@ -370,7 +370,7 @@ const fn describe(request: Request) -> &'static str {
 /// > The PostScript language names of 14 Type 1 fonts, known as the standard 14 fonts, are as
 /// > follows: Times-Roman, Helvetica, Courier, Symbol, Times-Bold, Helvetica-Bold, Courier-Bold,
 /// > `ZapfDingbats`, Times-Italic, Helvetica-Oblique, Courier-Oblique, Times-BoldItalic,
-/// > Helvetica-BoldOblique, `CourierBoldOblique`.
+/// > Helvetica-BoldOblique, `Courier-BoldOblique`.
 ///
 /// **This is a different question from [`crate::substitute`]'s**, and the difference is what
 /// makes the narrowness necessary. That module asks whether a `/BaseFont` — a *typeface's* name,
