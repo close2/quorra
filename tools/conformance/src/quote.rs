@@ -149,6 +149,17 @@ pub(crate) fn dropped(character: char) -> bool {
 /// by [`MIN_WORDS`], and by the length of anything a blockquote holds; and the alternative
 /// is a gate whose findings are its own conversion's defects, which teaches a round to edit
 /// correct comments until an incorrect file agrees with them.
+///
+/// # And the hyphens inside a word
+///
+/// **The conversion also loses the hyphen of a compound it finds broken across a line**:
+/// `doc/md/` writes `crossreference`, `markedcontent` and `nonisolated` where the PDF sets
+/// `cross-reference`, `marked-content` and `non-isolated`. `doc/todo/48`'s disagreement sweep
+/// (`tools/pdf-retrieve/examples/disagreement_sweep.rs`) counts those losses over the whole
+/// standard, and while the second attempt kept the hyphens, a quotation corrected to the PDF's
+/// spelling failed here and the conversion's spelling passed — the gate required the loss. So
+/// the second attempt also takes out every hyphen that stands between two letters. A hyphen
+/// beside a digit is kept, because there it is a minus sign and changes a value (ADR 9286).
 #[must_use]
 pub fn occurs_in(haystack: &str, quotation: &str) -> bool {
     // Case is the writer's, not the standard's. A sentence quoted inside another one has its
@@ -159,7 +170,7 @@ pub fn occurs_in(haystack: &str, quotation: &str) -> bool {
     let haystack = haystack.to_lowercase();
     let quotation = normalise(quotation).to_lowercase();
     occurs_as_written(&haystack, &quotation)
-        || occurs_as_written(&without_spaces(&haystack), &without_spaces(&quotation))
+        || occurs_as_written(&squeezed(&haystack), &squeezed(&quotation))
 }
 
 /// [`occurs_in`]'s ordered-fragment search over one pair of already-prepared strings.
@@ -229,8 +240,27 @@ fn plain(character: char) -> char {
 }
 
 /// The same text with every space gone, the ellipsis kept so fragments stay separated.
-fn without_spaces(text: &str) -> String {
-    text.chars().filter(|character| *character != ' ').collect()
+/// A [`normalise`]d text with its spaces taken out, and then every hyphen that stands between
+/// two letters, for [`occurs_in`]'s second attempt.
+///
+/// The spaces go first because the conversion also writes a compound as `block- progression`,
+/// with its hyphen kept and a space after it; the hyphen is judged by the letters it joins once
+/// the space has gone.
+fn squeezed(text: &str) -> String {
+    let characters: Vec<char> = text.chars().filter(|character| *character != ' ').collect();
+    let letter = |position: Option<usize>| {
+        position
+            .and_then(|position| characters.get(position))
+            .is_some_and(|neighbour| neighbour.is_alphabetic())
+    };
+    characters
+        .iter()
+        .enumerate()
+        .filter(|&(at, character)| {
+            *character != '-' || !(letter(at.checked_sub(1)) && letter(at.checked_add(1)))
+        })
+        .map(|(_, character)| *character)
+        .collect()
 }
 
 /// The shortest span between two marks that is treated as a quotation at all.
@@ -462,6 +492,27 @@ fn closes_single(after: Option<char>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The PDF's `cross-reference`, quoted, is found in the conversion's `crossreference`; a
+    /// minus sign is not a hyphen and is not taken out (ADR 9286).
+    #[test]
+    fn a_compound_s_hyphen_the_conversion_lost_is_not_a_misquotation() {
+        let conversion = normalise("However crossreference streams allow larger files");
+        assert!(occurs_in(
+            &conversion,
+            "However cross-reference streams allow larger files"
+        ));
+        let broken = normalise("measured in the block- progression direction");
+        assert!(occurs_in(
+            &broken,
+            "measured in the block-progression direction"
+        ));
+        let formula = normalise("the value shall be 1 at the start of the range");
+        assert!(!occurs_in(
+            &formula,
+            "the value shall be -1 at the start of the range"
+        ));
+    }
 
     #[test]
     fn layout_markup_and_typography_are_noise() {

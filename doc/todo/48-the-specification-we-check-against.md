@@ -1,12 +1,12 @@
 # The copy of the standard this project checks itself against is lossy
 
-Status: **census run, step 2 built, all 120 known passages read, and items 1 to 3 closed (ADR
-0375)** — on ADRs 0252, 0253 and 0254. The census answered the question the item turned on and answered it the bad way: the
+Status: **census run, step 2 built, all 120 known passages read, items 1 to 3 closed (ADR
+0375), and step 4's sweep built and read (ADR 9286)** — on ADRs 0252, 0253 and 0254. The census answered the question the item turned on and answered it the bad way: the
 annotations are the **errata**, and `doc/md/` presents struck-out passages as the standard's
 current text. Reading all of them found **four clauses this tree implemented differently** —
 §12.5.2's `/BM`, §14.13.5's `/MCAF`, §7.8.3's Type 3 glyph resources and §8.9.5.4, the last of
 which is implemented as the erratum states it (ADR 0375).
-**What is left is steps 4 and 5 below.** Step 3b was the 27 struck passages the
+**What is left is step 5 below, and the 28 doc comments step 4 found owed.** Step 3b was the 27 struck passages the
 repair of the comparison made visible (ADR 0426), all read: three findings, one owed behaviour,
 and an unread remainder of nineteen.
 **That nineteen was step 3b's count and is spent; it is not the number a round sent to "the
@@ -21,9 +21,10 @@ Priority: 48 — kept, by the convention that the `40`–`49` band is *the proje
 principle 5 rests on.
 Corpus: —, the subject is `doc/md/` and the fourteen documents under `doc/`
 Code: `tools/spec-errata` (built), `conformance::prose` and its `quotations` binary (the sixth
-population, ADR 0309),
+population, ADR 0309), `tools/pdf-retrieve/examples/disagreement_sweep.rs` (step 4, ADR 9286),
 `crates/pdf-model/examples/spec_annotation_census.rs` (the census)
-Read: `doc/errata-read.md` — every passage `check` names, its verdict, and what is owed
+Read: `doc/errata-read.md` — every passage `check` names, its verdict, and what is owed; its last
+section is step 4's sweep, by shape, with the owed sites
 
 ## What the census found
 
@@ -137,9 +138,21 @@ defect in the standard. ADR 0252 has the argument.
    the same fallback argument, a test only the new step can answer, a corpus count, and §12.3.2.4's
    row moved from `implemented` to `partial` until it lands. The other two findings are annotations
    — one comment in `crates/pdf-font/src/standard.rs` and the ledger notes already written.
-4. **The disagreement sweep** (the old step 3), unchanged: compare our extraction against `doc/md/`
-   and report every span where they differ. The annotations were one loss of four; three others are
-   recorded in this file's history and none has been swept for.
+4. ~~**The disagreement sweep**~~ — **built and read** (ADR 9286). `disagreement_sweep` cuts this
+   tree's extraction and `doc/md/` at the numbered headings both share, compares each pair of pieces
+   word by word, and gives every differing span one shape; its standard output is clauses, shapes
+   and counts, and `--spans` writes the words to a file outside the repository. It re-finds all three
+   witnesses this file records without being pointed at them. A hyphen at a line break is judged by how the
+   extraction spells the word inside a line elsewhere — a compound's, a typesetter's, or undecided —
+   because the glyphs do not say. **The finding that changed the tree was about the gate rather than
+   the standard**: `conformance::quote::occurs_in`'s space-free comparison kept hyphens, so a
+   quotation corrected to the PDF's `cross-reference` failed and the conversion's `crossreference`
+   passed. It now takes out a hyphen between two letters and keeps one beside a digit. The ledger's
+   nine spans quoting a lost compound are corrected; **28 doc comments in `crates/` are owed**, listed
+   by site in `doc/errata-read.md`, each a one-word edit for a round whose gates cover their crates,
+   and two in `pdf-signature` are owed a reading. The sweep's `doc/md/` findings (minus signs lost
+   inside a line, the `Goto errata` link text set inline, running heads kept) are recorded there and
+   not edited.
 5. **Only then** the substrate question (the old step 4) — and **the cost is measured now rather than
    feared**, by `tools/pdf-retrieve/examples/substitution_cost.rs`, which asks the gate's own two
    questions of both substrates (ADR 0257). **Clause existence is free**: all 506
@@ -191,13 +204,18 @@ fifteenth entry for the fourteen names and a doc comment arguing that the missin
 the standard's own typography rather than as a distinct name". It reads as the conversion's. That is
 the third witness for step 4 after the truncated `/OpenAction` row and shifted Table 179 (ADR 0309), and the first that cost an argument rather than a suspect.
 
+**An eighth run, over step 4, passed** (ADR 9286), and it is the first whose finding was in the
+instrument this file exists to distrust: the gate that checks quotations against `doc/md/` could
+not accept the standard's own spelling of a compound the conversion had joined, so every
+quotation of one in the tree carried the conversion's spelling — nine ledger spans and 28 doc
+comments.
+
 The replacement condition, for whoever picks it up: **the reading half is done for every passage the
-instrument can see, the correctness question it was asked to answer is answered, and items 1 to 3b
-are closed.** What is left is steps 4
-and 5, the disagreement sweep and the substrate question, which this file has carried since it was
-written and which are *work* rather than documentation debt. The item stays where it is with that
-scope and no other. If a round closes step 4 and it turns up nothing, what remains is one
-API question and this file should become a paragraph in `doc/todo/01` rather than a file. The rates
+instrument can see, the correctness question it was asked to answer is answered, items 1 to 4 are
+closed, and step 4's owed comments are listed by site.** What is left is step 5, the substrate
+question, which is *work* rather than documentation debt, and the 28 one-word edits. When both are
+done, what remains is one API question and this file should become a paragraph in `doc/todo/01`
+rather than a file. The rates
 are worth carrying: 66 passages gave two findings, the next 54 gave one, and the *quotation* sweep —
 a different question over the same errata — gave nine in one round, six in the next, three in the
 one that read the Markdown documents and three more in the one that read the ledger's notes, over

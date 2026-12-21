@@ -2943,3 +2943,76 @@ heading; the row named here is the one whose table the caret sits in.
 | #127 | §13.7.2.2.2 and §13.7.2.3.1 (filed under §13.7.2.2.4 and §13.7.2.3.2) | Table 335's `/View` and Table 341's `/Views` point at §13.7.2.3.5's view dictionary rather than Table 315. | **Confirms.** §13.7.2.3.5 makes that dictionary Table 315's entries with Table 344's, which is how `views::view` reads one: Table 344's `/Snapshot` and `/Params`, and Table 315's components said for a clip. |
 | #166 | §13.7.2.3.1 (filed under §13.7.2.3.2) | Table 341's `/Configurations` becomes *Required* and a non-empty array. | **Confirms.** Content that names no configuration, in `/Configurations` or in the activation's `/Configuration`, is refused out loud with nothing loaded; the erratum makes that file non-conforming and asks nothing more of a reader. |
 | #58 | §13.7.2.3.4 (filed under §13.7.2.3.5) | Table 343's `/Asset` *may also be* in the assets name tree, where it *is also*; a NOTE says the instance's own asset is not looked up by name. | **Confirms.** The reader reads `/Asset` as a file specification directly and never asks the assets tree for it. |
+
+## The disagreement sweep: this tree's extraction against `doc/md/` (`doc/todo/48` step 4, ADR 9286)
+
+`cargo run --profile gates -p pdf-retrieve --example disagreement_sweep` prints the table below; with
+`--spans <file>` it writes every span, both sides' words, to a file that stays out of the repository.
+The run of 2026-12-21 on this tree (content order, artifacts dropped) cut both texts at 945 shared
+headings and compared 945 pieces. A span is a maximal run of word edits; neither side is taken as
+the standard.
+
+| shape | spans | words | clauses |
+|---|---|---|---|
+| spacing only (not a disagreement) | 5415 | 14299 | 584 |
+| dash | 2402 | 4358 | 508 |
+| quotation mark | 128 | 339 | 75 |
+| page furniture the conversion keeps | 75 | 634 | 66 |
+| annotation text the conversion sets inline | 21 | 112 | 14 |
+| line-break hyphen lost: a compound's | 87 | 178 | 68 |
+| line-break hyphen dropped: a break's | 2 | 4 | 2 |
+| line-break hyphen dropped: undecided | 31 | 59 | 28 |
+| hyphen lost inside a line | 34 | 41 | 32 |
+| equation the conversion dropped | 94 | 2268 | 43 |
+| words missing from a table row | 81 | 949 | 43 |
+| words missing outside a table | 47 | 1238 | 33 |
+| words only the conversion has | 205 | 1591 | 59 |
+| words moved (shifted columns, reordering) | 1536 | 5352 | 109 |
+| words substituted | 269 | 817 | 38 |
+
+**By `48`'s loss shapes.** *Annotations*: the struck errata are the same text on both sides, so this
+sweep cannot see them and `tools/spec-errata check` remains their instrument; what it does see is the
+sponsored edition's `Goto errata` link text, which the conversion sets inline in 14 clauses and no
+page's content draws. *Truncated rows*: 81 spans in 43 clauses, Table 29's `/OpenAction` row under
+§7.7.2 among them, and most of the rest a cell's last line (`Default value: …`) the conversion did
+not carry into its row. *Shifted columns*: counted with every other reordering as *moved*; Annex K's
+tables are 1094 of the 1536, and Table 179's under §12.5.6.7 is among the rest. *Hyphens*: 87 at a
+line break are a compound's by the extraction's own spelling of the word elsewhere, 2 are the
+typesetter's (the conversion was right), 31 are undecided — `Courier-BoldOblique` under §9.6.2.2 is
+one, decided by Issue #384 — and 34 more are lost inside a line. *Dashes*: 2402 spans in 508 clauses,
+the conversion's hyphen for the standard's em dash in nearly all.
+
+**Findings in `doc/md/`**, recorded and not edited: the minus sign lost inside a line under §8.9.4,
+§10.4.2.3 and §11.5.3, and a date's negative offset under §12.3.5.2, each of which changes a value;
+§7.5.2's `%PDF–1.n` and `%PDF–2.n` without their dash; the quotation marks the conversion writes
+single where the PDF sets double (`48`'s §14.8.6 finding, here in 75 clauses); and the running heads
+and the copyright foot kept as text in 66 clauses. Neither text holds the standard's equations
+whole, and the 94 spans are the conversion's markers against the extraction's glyphs.
+
+**What the findings change in this tree.** The quotation gate required the hyphen lost: its
+space-free comparison kept hyphens, so a quotation corrected to the PDF's spelling failed. It no
+longer does (ADR 9286). The ledger's nine spans that quoted a lost compound are corrected (§7.3.5,
+the Annex C sentence under 7.5.1's row, §11.4.6, §11.7.2, §13.2.4.2 twice, §13.3, §13.6.5,
+§14.9.2.4). **Owed: 28 doc comments quoting the conversion's spelling of a compound**, each a
+one-word edit, for a round whose gates cover the crates they are in:
+
+| PDF's spelling | sites |
+|---|---|
+| `non-isolated` (§11.4.6) | `crates/pdf-model/src/content.rs:3158`, `crates/pdf-model/src/content/transparency/knockout.rs:239`, `crates/pdf-model/tests/transparency_groups.rs:3643`, `crates/pdf-model/tests/overprint.rs:633`, `crates/pdf-model/tests/tiling.rs:1630`, `crates/pdf-render/src/display_list.rs:372`, `crates/render-cpu/tests/all/group_constructions.rs:13`, `crates/test-scenes/src/lib.rs:665` |
+| `marked-content` (§14.8.2.2.2, §14.7.5.4) | `crates/pdf-archive-convert/src/tagged.rs:182`, `crates/pdf-archive-convert/src/parent_tree.rs:8`, `crates/pdf-archive-convert/tests/archive/tagging_of_preserved_marks.rs:6` |
+| `Courier-BoldOblique` (§9.6.2.2, Issue #384) | `crates/pdf-font/src/substituted.rs:367`, `crates/pdf-font/src/standard.rs:373`, `crates/pdf-font/src/substitute.rs:574` |
+| `implementation-dependent` (§11.7.2) | `crates/pdf-colour/src/colour/rgb_route.rs:82`, `crates/pdf-model/tests/transparency_groups.rs:5067` |
+| `white-preserving` (§11.7.4.2) | `crates/pdf-render/src/display_list.rs:1287`, `crates/pdf-render/src/paint.rs:563` |
+| `pre-blending` (§11.6.5.2) | `crates/pdf-model/src/image/unpack.rs:65`, `crates/pdf-model/tests/image_masks.rs:1708` |
+| `cross-reference` (Annex C) | `crates/pdf-syntax/src/file.rs:14` |
+| `Encryption-related` (§7.6.2) | `crates/pdf-syntax/src/document/encryption.rs:57` |
+| `White-space` (§7.3.5) | `crates/pdf-syntax/src/object.rs:102` |
+| `CIE-based` | `crates/pdf-colour/src/colour/device_cmyk.rs:36` |
+| `case-insensitive` (§14.9.2.4) | `crates/pdf-model/src/media.rs:2138` |
+| `non-viable` (§13.2.4.2) | `crates/pdf-model/src/media.rs:1269` |
+| `self-describing` (§13.3) | `crates/pdf-model/src/media/deprecated.rs:594` |
+| `submit-form` (§12.7.6.2) | `crates/pdf-model/src/submission.rs:281` |
+
+Two more are undecided and owed a reading of the PDF rather than an edit: `crates/pdf-signature/src/signature.rs:846`
+and `:862` say the clause spells `contenthints`, where the PDF breaks the word at a hyphen
+(§12.8.3.4.3) and writes it nowhere else.
