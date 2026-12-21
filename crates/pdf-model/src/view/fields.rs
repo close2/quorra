@@ -976,10 +976,16 @@ pub(super) fn named_field(document: &Document, widget: ObjectId) -> ObjectId {
 ///   shall include only a drop-down list"), hold one or more of their own options, so typed
 ///   characters are a value of theirs only where they are one of the options' labels.
 ///
+/// One more refuses a value of its own type: Table 229 bit 15 `NoToggleToOff`, "(Radio buttons
+/// only) If set, exactly one radio button shall be selected at all times", so a radio set with the
+/// flag takes neither §12.7.5.2.3's `Off` nor a clear, which would leave no button selected. The
+/// hosts' `viewer_host::form::toggling` refuses the click first; this is the core's own refusal,
+/// which a host sending the value directly meets as well.
+///
 /// Every other shape is the field's own, and what the field then does with it is
 /// [`ViewState::set_field`]'s.
 fn takes(document: &Document, widget: ObjectId, scripted: &[Property], value: &Entered) -> bool {
-    use crate::appearance::{FLAG_EDIT, Field, FieldKind};
+    use crate::appearance::{FLAG_EDIT, FLAG_NO_TOGGLE_TO_OFF, FLAG_RADIO, Field, FieldKind};
     let object = document.get(widget);
     let Some(stored) = object.as_dict() else {
         return true;
@@ -988,6 +994,11 @@ fn takes(document: &Document, widget: ObjectId, scripted: &[Property], value: &E
     let field = Field::read(document, &annotation, FieldValue::Stored);
     match (field.kind, value) {
         (Some(FieldKind::Button { toggling: false }), _) => false,
+        (Some(FieldKind::Button { toggling: true }), Entered::Text(_) | Entered::Cleared)
+            if field.flags & FLAG_RADIO != 0 && field.flags & FLAG_NO_TOGGLE_TO_OFF != 0 =>
+        {
+            matches!(value, Entered::Text(text) if text.as_bytes() != crate::appearance::OFF)
+        }
         (Some(FieldKind::Choice { combo }), Entered::Text(text))
             if !(combo && field.flags & FLAG_EDIT != 0) =>
         {

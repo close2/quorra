@@ -198,6 +198,34 @@ fn the_button_selected_is_the_one_shown_and_saved() {
     );
 }
 
+/// Table 229 bit 15 `NoToggleToOff`: "If set, exactly one radio button shall be selected at all
+/// times". The core refuses `Off` and a clear for such a set, whichever host sent them; with the
+/// flag clear both are the field's to take.
+#[test]
+fn a_set_that_keeps_one_button_on_takes_no_off() {
+    let radio = 49_152; // Table 229 bits 15 and 16: NoToggleToOff, Radio.
+    let document = opened(shared_name_radios(radio));
+    let mut view = ViewState::of(&document);
+    assert_eq!(
+        view.set_field(&document, "r", &Entered::Selected(ObjectId::new(5, 0))),
+        2
+    );
+    for off in [Entered::Text("Off".to_owned()), Entered::Cleared] {
+        assert_eq!(view.set_field(&document, "r", &off), 0, "{off:?} refused");
+        assert_eq!(buttons_on(&document, &view), vec![true, false], "{off:?}");
+    }
+
+    let toggling = 1 << 15; // Table 229 bit 16 alone: Radio, NoToggleToOff clear.
+    let document = opened(shared_name_radios(toggling));
+    let mut view = ViewState::of(&document);
+    view.set_field(&document, "r", &Entered::Selected(ObjectId::new(5, 0)));
+    assert_eq!(
+        view.set_field(&document, "r", &Entered::Text("Off".to_owned())),
+        2
+    );
+    assert_eq!(buttons_on(&document, &view), vec![false, false]);
+}
+
 /// 2148-B05's control the audit test does not hold: typed text naming one of a list box's own
 /// options is that option, and an editable combo box takes any text.
 #[test]

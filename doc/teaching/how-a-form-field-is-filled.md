@@ -228,7 +228,11 @@ is not a field's key in any window: `quorra`'s field declines it
 sends `Command::Focused` for Tab itself, whatever has the keyboard
 (`crates/viewer-ui/src/bin/quorra-confined/typing.rs::field_key`); and
 `crates/viewer-core/src/viewer/editing.rs`'s `move_focus` commits the field it leaves as the focus
-moves on.
+moves on. §12.5.1 states the order "on a page" and nothing about a document, so what follows a
+page's last stop is a choice (ADR 9440): the walk goes on to the next page that has a stop, turning
+the page, and a form that spans pages is filled by Tab alone. The stops are the annotations
+`crates/pdf-model/src/tab_order.rs::takes_focus` admits — one a person may interact with that the
+page shows, a closed popup being none.
 
 ```mermaid
 flowchart TD
@@ -263,9 +267,9 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086 and ADR 9326, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs` and
-`crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
-`quorra` places a toolkit control, when a field starts taking Tab, when a new host joins — the .NET host of
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326 and ADR 9440, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+`crates/pdf-model/src/tab_order.rs` and `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
+`quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will — or when the commit stops
 being a message of its own.
 
@@ -306,8 +310,13 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    that an undo and a redo replay the log (ADR 1787), and marks the page stale. An undo stops only
    where `open.rs::steps_at` allows: a field's typing and the commit that ended it are one step, so
    no undo leaves a field typed and uncommitted after the focus has left it (ADR 7933).
-3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` finds every
-   widget of the field by name (stage 1), drops the ones Table 227's bit 1 (or a script's
+3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks
+   `fields.rs::takes` whether a field of this type can take a value of this shape from a person at
+   all: a push button takes nothing, a list box takes only its own options, and a radio set with
+   Table 229's `NoToggleToOff` takes neither `Off` nor a clear, because "exactly one radio button
+   shall be selected at all times" (the hosts' `crates/viewer-host/src/form.rs::toggling` refuses the click first;
+   this is the core's own refusal, which a host sending the value directly meets too). It then
+   finds every widget of the field by name (stage 1), drops the ones Table 227's bit 1 (or a script's
    `readonly`) makes read-only — unless the reader's level for `ChangeReadOnly` is below `on`, in
    which case the host has lifted the flag through `ViewState::reach_read_only` and those widgets
    take the value too (`viewer.rs::reach_read_only`, ADR 4007) — asks the
@@ -360,7 +369,7 @@ sequenceDiagram
     E->>P: ChangeReadOnly (Table 227 bit 1) at its own level
     P-->>E: the stricter verdict: proceed, warn, ask or refuse
     E->>O: Done::SetField
-    O->>V: apply: read-only unless lifted, keystroke script, fits
+    O->>V: apply: type takes it, read-only unless lifted, keystroke script, fits
     V-->>O: widgets that took it
     O-->>H: Event::Dirty, the page stale
     H->>E: Command::CommitField (or Tab: Command::Focused)

@@ -257,14 +257,9 @@ pub(crate) fn run_the_print_dialogue(
     // document's scaling, by [`the_paper_tab`] (ADRs 2840, 2908).
     let held = defaults.held_scaling(scaling_held);
     let page_count = usize::try_from(pages).unwrap_or_default();
+    let defaults = defaults.within(page_count);
     glib::idle_add_local_once(move || {
-        let operation = gtk4::PrintOperation::new();
-        operation.set_n_pages(pages);
-        operation.set_print_settings(Some(&print_settings(&defaults)));
-        // Points, so that the context's coordinates are §8.3.2.3's default user space units and
-        // the only scaling left is the one the window applies to its own raster.
-        operation.set_unit(gtk4::Unit::Points);
-        operation.set_embed_page_setup(true);
+        let operation = the_operation(pages, &defaults);
         let said = Rc::clone(&side);
         let (by_page_size, scaling) = the_paper_tab(
             &operation,
@@ -941,6 +936,27 @@ fn answered_now(me: &std::rc::Weak<RefCell<Host>>, question: &viewer_host::Quest
         turning.run();
     }
     answer.get().unwrap_or(false)
+}
+
+/// The operation a print dialogue opens on: `pages` pages, the document's defaults as its
+/// settings, and its context the whole sheet.
+///
+/// **Points**, so that the context's coordinates are §8.3.2.3's default user space units and the
+/// only scaling left is the one the window applies to its own raster.
+///
+/// **The full page**, because [`sheet_of_context`] hands the context's extent to the core as
+/// §12.5.6.22's target media, and Table 194 positions a `/FixedPrint` watermark "as a percentage of
+/// the width of the target media". Without it GTK's context is the printable area, its origin
+/// inside the printer's hard margins: the watermark would be placed against that area and every
+/// page shifted by the margins. The Qt host sets `QPrinter::setFullPage` for the same reason.
+fn the_operation(pages: i32, defaults: &viewer_host::PrintDefaults) -> gtk4::PrintOperation {
+    let operation = gtk4::PrintOperation::new();
+    operation.set_n_pages(pages);
+    operation.set_print_settings(Some(&print_settings(defaults)));
+    operation.set_unit(gtk4::Unit::Points);
+    operation.set_use_full_page(true);
+    operation.set_embed_page_setup(true);
+    operation
 }
 
 /// §12.2's Table 147, as the settings a `GtkPrintOperation` opens its dialogue on.
@@ -1711,6 +1727,34 @@ mod tests {
         operation
             .print_settings()
             .map_or(f64::NAN, |settings| settings.scale())
+    }
+
+    /// The operation a dialogue opens on: its context the whole sheet, which Table 194's
+    /// `/FixedPrint` percentages are "of the width of the target media" against, and the
+    /// document's `/NumCopies` and `/PrintPageRange` as `viewer_host::PrintDefaults` held them —
+    /// a reversed pair left out, the rest ending at the last page — and a huge count as stated,
+    /// which the dialogue shows before anything is sent (ADR 9441).
+    #[gtk4::test]
+    fn the_operation_is_the_whole_sheet_and_opens_on_held_defaults() {
+        let defaults =
+            viewer_host::PrintDefaults::of(&pdf_model::viewer_preferences::ViewerPreferences {
+                print_page_range: vec![(5, 2), (1, 999)],
+                num_copies: Some(2_147_483_647),
+                ..pdf_model::viewer_preferences::ViewerPreferences::default()
+            })
+            .within(10);
+        let operation = super::the_operation(10, &defaults);
+        assert!(operation.property::<bool>("use-full-page"));
+        let settings = operation
+            .print_settings()
+            .expect("the operation's settings");
+        assert_eq!(settings.n_copies(), 2_147_483_647);
+        let ranges: Vec<(i32, i32)> = settings
+            .page_ranges()
+            .iter()
+            .map(|range| (range.start(), range.end()))
+            .collect();
+        assert_eq!(ranges, vec![(0, 9)], "GtkPageRange counts from 0");
     }
 
     /// §12.2, Table 147's `/Enforce`: a held preference "shall not be overridden by subsequent

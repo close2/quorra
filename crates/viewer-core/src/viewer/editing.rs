@@ -945,9 +945,18 @@ impl Viewer {
     /// §12.5.1's tab order, applied: the focus moves to the next or previous annotation.
     ///
     /// The order is `pdf_model::tab_order::order`, which is Table 31's `/Tabs` and all five of
-    /// its values; what is decided *here* is the two things the clause leaves to an interface —
-    /// that the move wraps, and that §12.6.3's `/Bl` and `/Fo` are raised in Table 197's own
-    /// order, one thing losing the focus before the next receives it, exactly as a press does.
+    /// its values, over the annotations `pdf_model::tab_order::takes_focus` admits; what is decided
+    /// *here* is the two things the clause leaves to an interface — what follows a page's last
+    /// stop, and that §12.6.3's `/Bl` and `/Fo` are raised in Table 197's own order, one thing
+    /// losing the focus before the next receives it, exactly as a press does.
+    ///
+    /// **Past a page's last stop the walk goes on to the next page that has one**, turning the page,
+    /// and before its first stop to the previous one's last. §12.5.1 states the order "on a page"
+    /// and nothing about a document, so this is a choice (ADR 9440): a form that spans pages is
+    /// then filled by Tab alone, and the turn raises what a turn raises — the field left loses the
+    /// focus (`/Bl`), the page closes (`/PC`), the next opens (`/PO`), and its first stop gains the
+    /// focus (`/Fo`), in that order. The walk wraps from the last page to the first, and wraps
+    /// within the page only where no other page has a stop.
     ///
     /// **`/Fo` and `/Bl` still fire for widgets only**, because Table 197 says so of both, while
     /// the *focus itself* moves through every annotation of the page a person may interact with,
@@ -958,7 +967,7 @@ impl Viewer {
         move_to: crate::command::FocusMove,
         events: &mut Vec<Event>,
     ) {
-        let (Some(id), Some(open)) = (self.focused, self.focused_mut()) else {
+        let (Some(id), Some(open)) = (self.focused, self.focused()) else {
             return;
         };
         // Tabbing to a new field is how a tab commits what the field it leaves holds (XFA 3.3
@@ -967,35 +976,66 @@ impl Viewer {
             crate::command::FocusMove::None => None,
             _ => Some(pdf_model::view::CommitKey::Tab.into()),
         };
-        let wants = match move_to {
-            crate::command::FocusMove::None => None,
-            direction => {
-                let Some(page) = open.shown_page() else {
-                    return;
-                };
-                let Some(page_id) =
-                    page_object(&pdf_model::Pages::new(&open.document), open.page_index)
-                else {
-                    return;
-                };
-                // §12.5.1's order over the annotations that are there for a person: Table 167's
-                // `Hidden` and `NoView` forbid an annotation "to interact with the user", and
-                // taking the focus is interaction. A read-only field's widget keeps the focus,
-                // since Table 227 withholds only the pointer's response from it (ADR 3413).
-                let mut order =
-                    pdf_model::tab_order::order(&open.document, &open.view, page, page_id);
-                order.retain(|annotation| {
-                    pdf_model::view::annotation_present(&open.document, *annotation, &open.view)
-                });
-                match direction {
-                    crate::command::FocusMove::Previous => {
-                        pdf_model::tab_order::previous(&order, open.focus)
-                    }
-                    _ => pdf_model::tab_order::next(&order, open.focus),
-                }
+        let forward = match move_to {
+            crate::command::FocusMove::None => {
+                self.focus_on(id, None, by, events);
+                return;
             }
+            crate::command::FocusMove::Previous => false,
+            crate::command::FocusMove::Next => true,
         };
-        self.focus_on(id, wants, by, events);
+        let pages = pdf_model::Pages::new(&open.document);
+        let here = open.page_index;
+        let order = stops(open, &pages, here);
+        let edge = if forward { order.last() } else { order.first() };
+        let leaving = open.focus.is_some() && open.focus.as_ref() == edge;
+        let elsewhere = if leaving {
+            (1..open.page_count).find_map(|step| {
+                let index = if forward {
+                    here.checked_add(step)?.checked_rem(open.page_count)?
+                } else {
+                    here.checked_add(open.page_count)?
+                        .checked_sub(step)?
+                        .checked_rem(open.page_count)?
+                };
+                let there = stops(open, &pages, index);
+                let first = if forward { there.first() } else { there.last() };
+                first.map(|_| index)
+            })
+        } else {
+            None
+        };
+        let Some(index) = elsewhere else {
+            let wants = if forward {
+                pdf_model::tab_order::next(&order, open.focus)
+            } else {
+                pdf_model::tab_order::previous(&order, open.focus)
+            };
+            self.focus_on(id, wants, by, events);
+            return;
+        };
+        // The field left commits and loses the focus first, so the turn's own `/Bl` finds nothing
+        // focused; the page's events may then change what the new page shows, so its stops are
+        // read again once it is shown.
+        self.focus_on(id, None, by, events);
+        self.go_to(
+            crate::command::PageTarget::Index(index),
+            super::Turn::Requested,
+            events,
+        );
+        let Some(open) = self.documents.get(&id) else {
+            return;
+        };
+        if open.page_index != index {
+            return;
+        }
+        let there = stops(open, &pdf_model::Pages::new(&open.document), index);
+        let wants = if forward {
+            there.first().copied()
+        } else {
+            there.last().copied()
+        };
+        self.focus_on(id, wants, None, events);
     }
 
     /// Moves the keyboard focus of document `id` to `wants`, raising Table 197's `/Bl` on the
@@ -2097,6 +2137,20 @@ fn with_fetched_store(open: &Open, saved: Vec<u8>) -> (Vec<u8>, Option<StoreSaid
         ),
         Err(refusal) => (saved, Some(unextended(refusal.to_string()))),
     }
+}
+
+/// The annotations on page `index` the keyboard's focus stops at, in §12.5.1's order: Table 31's
+/// `/Tabs` over what `pdf_model::tab_order::takes_focus` admits. A read-only field's widget keeps
+/// the focus, since Table 227 withholds only the pointer's response from it (ADR 3413).
+fn stops(open: &Open, pages: &pdf_model::Pages, index: usize) -> Vec<ObjectId> {
+    let (Some(page), Some(page_id)) = (pages.get(index), page_object(pages, index)) else {
+        return Vec::new();
+    };
+    let mut order = pdf_model::tab_order::order(&open.document, &open.view, &page, page_id);
+    order.retain(|annotation| {
+        pdf_model::tab_order::takes_focus(&open.document, &open.view, *annotation)
+    });
+    order
 }
 
 #[cfg(test)]

@@ -837,3 +837,109 @@ fn a_header_cell_the_split_did_not_carry_leaves_the_cells_headers() {
         "where the header is carried, the cell still names it"
     );
 }
+
+/// A one-page tagged file of `objects`, numbered from 1, whose page is object 3.
+fn tagged_file(objects: &[&str]) -> Vec<u8> {
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        let _ = write!(out, "{} 0 obj\n{body}\nendobj\n", index.saturating_add(1));
+    }
+    let xref_at = out.len();
+    let size = objects.len().saturating_add(1);
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+    for offset in offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    );
+    out.into_bytes()
+}
+
+/// Every warning a split said, joined.
+fn said(report: &Report) -> String {
+    report
+        .warnings
+        .iter()
+        .map(|warning| warning.detail.clone())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// §14.7.5.4's `/StructParents` is "\[t]he integer key of this object's entry in the structural
+/// parent tree". A source page stating a key its own tree has no entry for is carried with none,
+/// rather than with a fresh key that names nothing in the tree the piece does state, and the report
+/// counts it — the rule `/StructParent` on an annotation already follows (ADR 0831).
+#[test]
+fn a_page_key_the_source_tree_never_entered_is_not_carried() {
+    let content = "/P << /MCID 0 >> BDC\nEMC\n";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}endstream",
+        content.len()
+    );
+    let bytes = tagged_file(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 4 0 R /StructParents 9 >>",
+        &stream,
+        "<< /Type /StructTreeRoot /K [6 0 R] /ParentTree << /Nums [0 [6 0 R]] >> \
+         /ParentTreeNextKey 10 >>",
+        "<< /Type /StructElem /S /P /P 5 0 R /Pg 3 0 R /K [0] >>",
+    ]);
+    let (report, outputs) = split(&bytes, "1", Pieces::EachPage);
+    let read = Document::open_with_limits(piece(&outputs, "piece-1.pdf"), Limits::DEFAULT)
+        .expect("the piece opens");
+    let pages = support::page_dictionaries(&read);
+    let [page] = pages.as_slice() else {
+        panic!("one page: {pages:?}");
+    };
+    assert_eq!(page.get("StructParents"), None, "no key naming nothing");
+    let check = support::check_structure(&read);
+    assert!(check.carried, "the tree is carried");
+    assert_eq!(check.faults, Vec::<String>::new());
+    assert!(
+        said(&report).contains("§14.7.5.4: 1 page(s) state a /StructParents key"),
+        "the page is counted: {:?}",
+        said(&report)
+    );
+}
+
+/// Table 355 makes `/P` "( Required; shall be an indirect reference )", so an element written
+/// directly into its parent's `/K` is one the carry, which rebuilds the hierarchy by reference,
+/// does not write. Its page is carried, so the report names the element's form as the reason
+/// rather than counting it among those "dropped for reaching no page" (ADR 9439).
+#[test]
+fn an_element_written_inside_its_parent_is_reported_for_what_it_is() {
+    let content = "/P << /MCID 0 >> BDC\nEMC\n/P << /MCID 1 >> BDC\nEMC\n";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}endstream",
+        content.len()
+    );
+    let bytes = tagged_file(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 4 0 R /StructParents 0 >>",
+        &stream,
+        "<< /Type /StructTreeRoot /K [6 0 R] /ParentTree << /Nums [0 [null 7 0 R]] >> \
+         /ParentTreeNextKey 1 >>",
+        "<< /Type /StructElem /S /Sect /P 5 0 R /K [<< /S /P /P 6 0 R /Pg 3 0 R /K 0 >> 7 0 R] >>",
+        "<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K [1] >>",
+    ]);
+    let (report, _) = split(&bytes, "1", Pieces::EachPage);
+    let said = said(&report);
+    assert!(
+        said.contains(
+            "Table 355: 1 structure element(s) are written directly in their parent's /K"
+        ),
+        "the inline element is named: {said:?}"
+    );
+    assert!(
+        said.contains("2 element(s) written, 0 dropped for reaching no page"),
+        "and it is not counted as reaching no page: {said:?}"
+    );
+}

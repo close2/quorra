@@ -81,6 +81,23 @@ impl Carry {
                 self.unplaceable
             ));
         }
+        if self.inline_elements > 0 {
+            said(format!(
+                "Table 355: {} structure element(s) are written directly in their parent's /K \
+                 rather than as objects of their own, and are not carried, with what they hold — \
+                 /P \"shall be an indirect reference\", and this carry rebuilds the hierarchy by \
+                 reference; their content keeps no structure in the output",
+                self.inline_elements
+            ));
+        }
+        if self.keyless_pages > 0 {
+            said(format!(
+                "§14.7.5.4: {} page(s) state a /StructParents key the source's parent tree has no \
+                 entry for, and are written with none — a key naming nothing would claim \
+                 structure for content the tree does not give",
+                self.keyless_pages
+            ));
+        }
         if self.duplicated_pages > 0 {
             said(format!(
                 "§14.7.5.4: {} page(s) are in the output twice and the second placement states \

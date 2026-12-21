@@ -2162,14 +2162,14 @@ fn a_press_over_an_annotation_still_anchors_a_selection() {
     );
 }
 
-/// §12.5.1's tab key: the focus walks the page's annotations and wraps.
+/// §12.5.1's tab key: the focus walks the page's annotations, and on past them (ADR 9440).
 ///
 /// > Interactive PDF processors may permit the user to navigate through the annotations on a page
 /// > by using the keyboard (in particular, the tab key).
 ///
 /// The clause names a key this crate does not have, so what crosses is the *direction*; the order
-/// is the document's (Table 31's `/Tabs`, `pdf_model::tab_order`) and the wrap is this crate's
-/// choice. What is asserted here is the part `pdf-model`'s own fixture cannot see: that the focus
+/// is the document's (Table 31's `/Tabs`, `pdf_model::tab_order`) and what follows a page is this
+/// crate's choice. What is asserted here is the part `pdf-model`'s own fixture cannot see: that the focus
 /// is state the viewer keeps, that moving it is a change to the *viewport* and not to the page —
 /// a focus ring is chrome the host draws — and that a document with no annotations is unmoved.
 #[test]

@@ -243,6 +243,20 @@ pub(crate) struct StructureCheck {
 ///    pruned tree from a half-carried one.
 /// 4. §14.7.5.4's `/ParentTreeNextKey` "shall hold an integer value greater than any that is
 ///    currently in use as a key in the structural parent tree".
+///
+/// And the four that ask the same tree from the other direction, so that an output whose keys
+/// all resolve but resolve to the wrong thing fails as well:
+///
+/// 5. Every form `XObject` stating Table 359's `/StructParents` has an array entry, as a page does.
+/// 6. Each array member `i` that names an element names one whose `/K` holds marked-content
+///    identifier `i` in that stream: §14.7.5.4's array is "indexed by their marked-content
+///    identifiers", and an entry is the parent of the sequence it indexes, so the element's
+///    content items (Table 358's `/MCID`, `/Pg` and `/Stm`) have to include it.
+/// 7. Every Table 359 object reference's `/Obj` names an object that is there; Table 359 makes
+///    it "[a]n indirect reference to the referenced object", and a reference to nothing is null.
+/// 8. Every Table 384 `/Headers` string is a key of Table 354's `/IDTree`, which maps "element
+///    identifiers to the structure elements they denote": a header named by an identifier the
+///    tree does not map is a header no reader can find.
 pub(crate) fn check_structure(read: &Document) -> StructureCheck {
     let mut out = StructureCheck {
         carried: false,
@@ -283,13 +297,34 @@ pub(crate) fn check_structure(read: &Document) -> StructureCheck {
         *largest = Some(largest.map_or(key, |seen: i64| seen.max(key)));
     };
 
-    for (index, page) in page_dictionaries(read).iter().enumerate() {
+    let ids = read.get_key(root, "IDTree");
+    let ids = ids.as_dict().cloned();
+    let mut pages: Vec<(usize, ObjectId)> = pdf_model::Pages::new(read)
+        .indices()
+        .into_iter()
+        .map(|(id, index)| (index, id))
+        .collect();
+    pages.sort_unstable();
+    for (index, page_id) in pages {
+        let page = read.get(page_id);
+        let Some(page) = page.as_dict() else {
+            continue;
+        };
         let Some(key) = read.get_key(page, "StructParents").as_integer() else {
             continue;
         };
         note(key, &mut largest);
         match entry(key) {
-            Some(Object::Array(_)) => out.resolved_pages = out.resolved_pages.saturating_add(1),
+            Some(Object::Array(members)) => {
+                out.resolved_pages = out.resolved_pages.saturating_add(1);
+                check_members(
+                    read,
+                    &members,
+                    Owner::Page(page_id),
+                    &format!("page {}", index.saturating_add(1)),
+                    &mut out,
+                );
+            }
             Some(other) => out.faults.push(format!(
                 "§14.7.5.4: page {}'s /StructParents {key} names {other:?} and the clause makes a \
                  content stream's value \"an array of indirect references\"",
@@ -303,33 +338,15 @@ pub(crate) fn check_structure(read: &Document) -> StructureCheck {
     }
 
     for number in read.xref().object_numbers() {
-        let id = ObjectId::new(number, 0);
-        let value = read.get(id);
-        let dict = match &value {
-            Object::Dictionary(dict) => dict,
-            Object::Stream(stream) => &stream.dict,
-            _ => continue,
-        };
-        if let Some(key) = dict.get("StructParent").and_then(Object::as_integer) {
-            note(key, &mut largest);
-            check_object_key(&entry, number, key, &mut out);
-        }
-        // A structure element is a dictionary with Table 355's two required entries; asked of
-        // the file rather than of a `/Type`, which the table makes optional.
-        if dict.get("S").is_none() || dict.get("P").is_none() {
-            continue;
-        }
-        out.elements = out.elements.saturating_add(1);
-        let Some(page) = dict.get("Pg").and_then(Object::as_reference) else {
-            continue;
-        };
-        if !held.contains(&page) {
-            out.faults.push(format!(
-                "Table 355: structure element {number}'s /Pg names object {} and this document \
-                 holds no such page",
-                page.number
-            ));
-        }
+        check_one_object(
+            read,
+            number,
+            &entry,
+            ids.as_ref(),
+            &held,
+            &mut largest,
+            &mut out,
+        );
     }
 
     if let Some(next) = read.get_key(root, "ParentTreeNextKey").as_integer()
@@ -340,6 +357,199 @@ pub(crate) fn check_structure(read: &Document) -> StructureCheck {
             "§14.7.5.4: /ParentTreeNextKey is {next} and \"shall hold an integer value greater \
              than any that is currently in use as a key\", which is {largest}"
         ));
+    }
+    out
+}
+
+/// [`check_structure`]'s properties 2, 3 and 5 to 8 for object `number`, noting each key it
+/// states in `largest`.
+fn check_one_object(
+    read: &Document,
+    number: u32,
+    entry: &dyn Fn(i64) -> Option<Object>,
+    ids: Option<&Dictionary>,
+    held: &BTreeSet<ObjectId>,
+    largest: &mut Option<i64>,
+    out: &mut StructureCheck,
+) {
+    let note = |key: i64, largest: &mut Option<i64>| {
+        *largest = Some(largest.map_or(key, |seen: i64| seen.max(key)));
+    };
+    let id = ObjectId::new(number, 0);
+    let value = read.get(id);
+    let dict = match &value {
+        Object::Dictionary(dict) => dict,
+        Object::Stream(stream) => &stream.dict,
+        _ => return,
+    };
+    if let Some(key) = dict.get("StructParent").and_then(Object::as_integer) {
+        note(key, largest);
+        check_object_key(entry, number, key, out);
+    }
+    if matches!(value, Object::Stream(_))
+        && let Some(key) = dict.get("StructParents").and_then(Object::as_integer)
+    {
+        note(key, largest);
+        match entry(key) {
+            Some(Object::Array(members)) => check_members(
+                read,
+                &members,
+                Owner::Form(id),
+                &format!("form XObject {number}"),
+                out,
+            ),
+            Some(other) => out.faults.push(format!(
+                "§14.7.5.4: form XObject {number}'s /StructParents {key} names {other:?} and \
+                 the clause makes a content stream's value \"an array of indirect references\""
+            )),
+            None => out.faults.push(format!(
+                "§14.7.5.4: form XObject {number}'s /StructParents {key} has no entry in the \
+                 parent tree"
+            )),
+        }
+    }
+    if dict
+        .get("Type")
+        .and_then(Object::as_name)
+        .is_some_and(|name| name.as_bytes() == b"OBJR")
+        && matches!(
+            dict.get("Obj").map(|target| read.resolve(target)),
+            None | Some(Object::Null)
+        )
+    {
+        out.faults.push(format!(
+            "Table 359: object reference {number}'s /Obj names no object this document holds"
+        ));
+    }
+    // A structure element is a dictionary with Table 355's two required entries; asked of
+    // the file rather than of a `/Type`, which the table makes optional.
+    if dict.get("S").is_none() || dict.get("P").is_none() {
+        return;
+    }
+    out.elements = out.elements.saturating_add(1);
+    for header in headers(read, dict) {
+        let known = ids.as_ref().is_some_and(|tree| {
+            pdf_syntax::tree::lookup_unresolved(
+                tree,
+                &pdf_syntax::tree::TreeKey::Name(&header),
+                &|value: &Object| read.resolve(value),
+            )
+            .is_some()
+        });
+        if !known {
+            out.faults.push(format!(
+                "Table 384: element {number}'s /Headers names {:?}, which /IDTree does not map",
+                String::from_utf8_lossy(&header)
+            ));
+        }
+    }
+    let Some(page) = dict.get("Pg").and_then(Object::as_reference) else {
+        return;
+    };
+    if !held.contains(&page) {
+        out.faults.push(format!(
+            "Table 355: structure element {number}'s /Pg names object {} and this document \
+             holds no such page",
+            page.number
+        ));
+    }
+}
+
+/// The content stream a parent-tree array is for: a page's contents or a form `XObject`'s.
+#[derive(Clone, Copy)]
+enum Owner {
+    Page(ObjectId),
+    Form(ObjectId),
+}
+
+/// Property 6 of [`check_structure`] for one parent-tree array: each member naming an element
+/// names one holding the marked-content identifier the member is indexed by, in `owner`.
+fn check_members(
+    read: &Document,
+    members: &[Object],
+    owner: Owner,
+    what: &str,
+    out: &mut StructureCheck,
+) {
+    for (mcid, member) in members.iter().enumerate() {
+        let Some(element) = member.as_reference() else {
+            continue;
+        };
+        let Ok(mcid) = i64::try_from(mcid) else {
+            continue;
+        };
+        let object = read.get(element);
+        let Some(dict) = object.as_dict() else {
+            continue;
+        };
+        if !holds(read, dict, mcid, owner) {
+            out.faults.push(format!(
+                "§14.7.5.4: {what}'s parent-tree array names element {} for marked content {mcid}, \
+                 and that element's /K holds no such content item",
+                element.number
+            ));
+        }
+    }
+}
+
+/// Whether `element`'s `/K` holds marked-content identifier `mcid` in `owner`'s stream.
+///
+/// Table 355: an integer in `/K` is a marked-content identifier on the element's `/Pg`; Table 358's
+/// marked-content reference states its `/MCID`, its own `/Pg` where it differs, and `/Stm` where
+/// the sequence is in a form `XObject` rather than the page's contents. A page item with no `/Pg`
+/// anywhere is matched by its identifier alone, since the stream it is in is then not stated.
+fn holds(read: &Document, element: &Dictionary, mcid: i64, owner: Owner) -> bool {
+    let element_page = element.get("Pg").and_then(Object::as_reference);
+    let kids = match element.get("K").map(|kids| read.resolve(kids)) {
+        Some(Object::Array(kids)) => kids.to_vec(),
+        Some(kid) => vec![kid],
+        None => Vec::new(),
+    };
+    kids.iter().any(|kid| match (read.resolve(kid), owner) {
+        (Object::Integer(stated), Owner::Page(page)) => {
+            stated == mcid && element_page.is_none_or(|stated_page| stated_page == page)
+        }
+        (Object::Dictionary(reference), _) => {
+            if reference.get("MCID").and_then(Object::as_integer) != Some(mcid) {
+                return false;
+            }
+            let stream = reference.get("Stm").and_then(Object::as_reference);
+            let page = reference
+                .get("Pg")
+                .and_then(Object::as_reference)
+                .or(element_page);
+            match owner {
+                Owner::Form(form) => stream == Some(form),
+                Owner::Page(on) => stream.is_none() && page.is_none_or(|page| page == on),
+            }
+        }
+        _ => false,
+    })
+}
+
+/// Table 384's `/Headers` strings in `element`'s attribute objects: Table 355's `/A` is one
+/// attribute object or an array of them, each optionally followed by a revision number.
+fn headers(read: &Document, element: &Dictionary) -> Vec<Vec<u8>> {
+    let attributes = match element.get("A").map(|attributes| read.resolve(attributes)) {
+        Some(Object::Array(items)) => items.to_vec(),
+        Some(item) => vec![item],
+        None => Vec::new(),
+    };
+    let mut out = Vec::new();
+    for attribute in &attributes {
+        let attribute = read.resolve(attribute);
+        let Some(attribute) = attribute.as_dict() else {
+            continue;
+        };
+        if let Some(Object::Array(named)) =
+            attribute.get("Headers").map(|value| read.resolve(value))
+        {
+            out.extend(
+                named
+                    .iter()
+                    .filter_map(|name| read.resolve(name).as_string().map(<[u8]>::to_vec)),
+            );
+        }
     }
     out
 }

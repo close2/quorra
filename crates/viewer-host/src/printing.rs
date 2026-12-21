@@ -277,12 +277,16 @@ pub struct Defaults {
     /// > zero-based page numbering.
     ///
     /// A converted value would be indistinguishable from the other kind at the point of use.
-    /// Empty where the document states none.
+    /// Empty where the document states none. A pair whose last page comes before its first names
+    /// no page and is left out; [`Self::within`] holds the rest to the pages the document has.
     pub page_range: Vec<(i64, i64)>,
     /// `/NumCopies`: how many copies the dialogue opens with, where the document says.
     ///
-    /// `None` is "implementation dependent". The value is the document's, unclamped: a host that
-    /// thinks a number is unreasonable is the party that has a person to ask.
+    /// `None` is "implementation dependent", and it is also the answer for a count below one,
+    /// which names no copy to print. A count of one or more is the document's, unclamped: Table 147
+    /// names no limit, and what a count cannot be carried as is each host's to say where it has its
+    /// person — a dialogue shows the count before anything is sent, and the winit panel says a count
+    /// past RFC 8011's `copies` on its card (ADR 9441).
     pub copies: Option<i64>,
     /// `/PrintArea`, **deprecated in PDF 2.0**: the boundary a printed page is rendered to.
     ///
@@ -307,11 +311,34 @@ impl Defaults {
             scaling_enforced: preferences.enforce_print_scaling,
             duplex: preferences.duplex,
             pick_tray_by_page_size: preferences.pick_tray_by_pdf_size,
-            page_range: preferences.print_page_range.clone(),
-            copies: preferences.num_copies,
+            page_range: preferences
+                .print_page_range
+                .iter()
+                .copied()
+                .filter(|&(first, last)| first <= last)
+                .collect(),
+            copies: preferences.num_copies.filter(|&copies| copies >= 1),
             area: preferences.print_area,
             clip: preferences.print_clip,
         }
+    }
+
+    /// These defaults with `/PrintPageRange` held to a document of `pages` pages.
+    ///
+    /// §12.2, Table 147 states that "\[t]he first page of the PDF file shall be denoted by 1", so a
+    /// range runs from 1 to the page count: a pair that begins past the last page names none of
+    /// them and is left out, and a pair that ends past it ends at it. Both hosts open their
+    /// dialogue on what this leaves.
+    #[must_use]
+    pub fn within(mut self, pages: usize) -> Self {
+        let last_page = i64::try_from(pages).unwrap_or(i64::MAX);
+        self.page_range = self
+            .page_range
+            .into_iter()
+            .filter(|&(first, _)| first <= last_page)
+            .map(|(first, last)| (first, last.min(last_page)))
+            .collect();
+        self
     }
 
     /// Whether this page — **one-based**, as `/PrintPageRange` counts — is in the document's range.
@@ -560,6 +587,32 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// Table 147's `/NumCopies` and `/PrintPageRange` as a dialogue opens on them: a count below
+    /// one is no count, a huge one is carried as stated, a reversed pair is left out, and the
+    /// rest is held to the pages the document has — "\[t]he first page of the PDF file shall be
+    /// denoted by 1", so no range names a page past the last.
+    #[test]
+    fn copies_and_ranges_open_a_dialogue_a_printer_can_follow() {
+        let copies = |num_copies| {
+            Defaults::of(&ViewerPreferences {
+                num_copies,
+                ..ViewerPreferences::default()
+            })
+            .copies
+        };
+        assert_eq!(copies(Some(0)), None);
+        assert_eq!(copies(Some(-3)), None);
+        assert_eq!(copies(Some(1)), Some(1));
+        assert_eq!(copies(Some(2_147_483_647)), Some(2_147_483_647));
+
+        let ten_pages = Defaults::of(&ViewerPreferences {
+            print_page_range: vec![(5, 2), (1, 999), (11, 12)],
+            ..ViewerPreferences::default()
+        })
+        .within(10);
+        assert_eq!(ten_pages.page_range, vec![(1, 10)]);
     }
 
     /// Table 147's print half reaches a dialogue entry by entry, and its absence is its defaults.

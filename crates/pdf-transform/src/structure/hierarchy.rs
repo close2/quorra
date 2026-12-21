@@ -44,8 +44,9 @@ impl Carry {
             let Some(id) = child.as_reference() else {
                 // Table 355 makes `/P` "( Required; shall be an indirect reference )", so an
                 // element written directly into its parent cannot be named by its own children,
-                // and a hierarchy this module rebuilds by reference cannot hold it.
-                self.dropped = self.dropped.saturating_add(1);
+                // and a hierarchy this module rebuilds by reference cannot hold it: counted apart
+                // from the elements that reach no page, and reported for what it is (ADR 9439).
+                self.inline_elements = self.inline_elements.saturating_add(1);
                 continue;
             };
             if self.keep(host, at, id, None, carried, &mut seen, 0)? == Reach::Page {
@@ -243,8 +244,9 @@ impl Carry {
                     }
                 } else {
                     {
+                        // An element written directly into this one's `/K`, as at the root.
                         let Some(id) = child.as_reference() else {
-                            self.dropped = self.dropped.saturating_add(1);
+                            self.inline_elements = self.inline_elements.saturating_add(1);
                             return Ok(Outcome::Dropped);
                         };
                         Ok(

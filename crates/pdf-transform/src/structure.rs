@@ -291,6 +291,12 @@ pub(crate) struct Carry {
     dangling_headers: u64,
     /// Pages the output holds a second time, whose `/StructParents` is therefore not written.
     duplicated_pages: u64,
+    /// Carried pages stating a `/StructParents` the source's parent tree has no entry for, which
+    /// are therefore written with none.
+    keyless_pages: u64,
+    /// Structure elements written directly into their parent's `/K`, which this carry does not
+    /// write, with their subtrees.
+    inline_elements: u64,
     /// The one `Document` under the root that holds every top-level element, where Annex L or a
     /// part 1 claim needs it ([`Carry::wrap_documents`]).
     wrapper: Option<Wrapper>,
@@ -371,6 +377,8 @@ impl Carry {
             dropped_items: 0,
             dangling_headers: 0,
             duplicated_pages: 0,
+            keyless_pages: 0,
+            inline_elements: 0,
             wrapper: None,
             languages: BTreeMap::new(),
         };
@@ -395,11 +403,23 @@ impl Carry {
                 .entry(page.at)
                 .or_default()
                 .insert(page.source, page.placed);
-            let old = host.source(page.at).and_then(|document| {
+            let source = host.source(page.at);
+            let old = source.and_then(|document| {
                 document
                     .get_key_of(page.source, "StructParents")
                     .as_ref()
                     .and_then(Object::as_integer)
+            });
+            // A key the source's tree has no entry for would be carried as a key naming nothing in
+            // a tree the output states, which [`Carry::object_key`] refuses for the same reason:
+            // the page is written with no `/StructParents` and counted (ADR 0831).
+            let old = old.filter(|&old| {
+                let entered =
+                    source.is_some_and(|document| Self::source_entry(document, old).is_some());
+                if !entered {
+                    carry.keyless_pages = carry.keyless_pages.saturating_add(1);
+                }
+                entered
             });
             if let Some(old) = old {
                 let key = carry.next_key;
